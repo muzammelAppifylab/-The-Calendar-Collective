@@ -73,15 +73,19 @@ const description = appointment
   ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durationText}, ${appointment.locationKind === 'ONLINE' ? 'online' : 'in person'}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
   : '';
 const L = BOOKING_LIMITS;
+// The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
+const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
+const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot' : appointment.capacity > 1 ? 'Group session' : 'One-to-one';
 ---
 
 {
   appointment ? (
     <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description}>
-      <main id="main" tabindex="-1" class="wrap book-page">
+      <main id="main" tabindex="-1" class="book-page">
+        <div class="wrap">
         {paid && <TestModeBadge />}
         <div
-          class="booking-shell"
+          class:list={['booking-shell', 'book-panel', tag]}
           data-booking
           data-slug={appointment.slug}
           data-capacity={appointment.capacity}
@@ -97,14 +101,14 @@ const L = BOOKING_LIMITS;
           <div class="book-pane">
             <!-- Step 1: a day and a time -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
-              <h2 id="pick-title" class="t-display-s">Choose a day and time</h2>
+              <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
               <div class="booking-picker" data-picker>
-                <div data-cal>
+                <div class="bk-col-cal" data-cal>
                   <noscript>
                     <p class="notice">Turn on JavaScript to see the open times and book.</p>
                   </noscript>
                 </div>
-                <div data-slots aria-live="polite"></div>
+                <div class="bk-col-times" data-slots aria-live="polite"></div>
               </div>
             </section>
 
@@ -114,7 +118,7 @@ const L = BOOKING_LIMITS;
                 <Icon name="arrow-left" size={16} />
                 Change time
               </button>
-              <h2 id="details-title" class="t-display-s" tabindex="-1">Your details</h2>
+              <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
 
               <form class="guest-form" data-book-form novalidate hidden>
                 <p class="guest-form-signin" data-bk-guest>
@@ -221,7 +225,7 @@ const L = BOOKING_LIMITS;
 
         <!-- Step 3: done -->
         <section class="bk-confirm-wrap booking-step" data-step="done" hidden>
-          <div class="booking-confirm" tabindex="-1" data-confirm>
+          <div class:list={['booking-confirm', tag]} tabindex="-1" data-confirm>
             <span class="confirm-mark" aria-hidden="true">
               <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
                 <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
@@ -229,46 +233,64 @@ const L = BOOKING_LIMITS;
             </span>
             <h2 class="confirm-title">You’re booked.</h2>
             <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
-            <dl class="facts">
-              <div class="fact">
-                <dt><Icon name="calendar" size={16} /><span class="visually-hidden">When</span></dt>
-                <dd><span data-confirm-when></span><span class="fact-hint" data-confirm-tz></span></dd>
-              </div>
-              {
-                appointment.host && (
+
+            <div class="bk-details-card">
+              <div class="bk-details-main">
+                <p class="bk-ticket" aria-hidden="true">
+                  <span class="bk-ticket-month" data-ticket-month></span>
+                  <span class="bk-ticket-day" data-ticket-day></span>
+                  <span class="bk-ticket-weekday" data-ticket-weekday></span>
+                  <span class="bk-ticket-time" data-ticket-time></span>
+                </p>
+                <dl class="facts">
+                  <div class="fact">
+                    <dt><span class="type-dot"></span><span class="visually-hidden">What</span></dt>
+                    <dd>
+                      <span class="fact-strong">{appointment.title}</span>
+                      <span class="fact-hint">{kind} · {durationText}</span>
+                    </dd>
+                  </div>
+                  {
+                    appointment.host && (
+                      <div class="fact">
+                        <dt>
+                          <Icon name="user" size={16} />
+                          <span class="visually-hidden">With</span>
+                        </dt>
+                        <dd>{appointment.host.name}</dd>
+                      </div>
+                    )
+                  }
+                  <div class="fact">
+                    <dt><Icon name="calendar" size={16} /><span class="visually-hidden">When</span></dt>
+                    <dd data-confirm-when></dd>
+                  </div>
+                  <div class="fact">
+                    <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
+                    <dd data-confirm-tz></dd>
+                  </div>
                   <div class="fact">
                     <dt>
-                      <Icon name="user" size={16} />
-                      <span class="visually-hidden">With</span>
+                      <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
                     </dt>
-                    <dd>{appointment.host.name}</dd>
+                    <dd data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</dd>
                   </div>
-                )
-              }
-              <div class="fact">
-                <dt>
-                  <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
-                </dt>
-                <dd data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</dd>
+                </dl>
               </div>
-            </dl>
-            <div class="confirm-actions">
-              <details class="bk-calendar-menu">
-                <summary class="button ghost">
-                  <Icon name="calendar" size={16} />
-                  Add to calendar
-                </summary>
-                <ul>
-                  <li><a data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google Calendar</a></li>
-                  <li><a data-cal-outlook href="#" rel="noopener noreferrer" target="_blank">Outlook</a></li>
-                  <li><a data-cal-ics href="#" download="booking.ics">Apple / other (.ics)</a></li>
-                </ul>
-              </details>
+              <div class="bk-details-add" role="group" aria-labelledby="bk-add-label">
+                <span class="bk-details-label" id="bk-add-label">Add to calendar</span>
+                <div class="bk-add-buttons">
+                  <a class="button ghost small-button" data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google</a>
+                  <a class="button ghost small-button" data-cal-outlook href="#" rel="noopener noreferrer" target="_blank">Outlook</a>
+                  <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
+                </div>
+              </div>
+              <p class="bk-details-foot">Need to change it? Use the link in your confirmation email to cancel or pick another time.</p>
             </div>
-            <p class="confirm-redirect">To cancel or pick another time, use the link in your confirmation email.</p>
             <p class="confirm-redirect" data-redirect hidden></p>
           </div>
         </section>
+        </div>
       </main>
     </Base>
   ) : missing ? (
@@ -290,7 +312,7 @@ const L = BOOKING_LIMITS;
 <script>
   import {type Slot} from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
-  import {createPicker, maskEmail, whenText} from '../../lib/booking-picker';
+  import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
   import {rules, type Rule} from '../../lib/rules';
   import {siteFetch} from '../../platform/browser';
@@ -321,7 +343,6 @@ const L = BOOKING_LIMITS;
     const form = $<HTMLFormElement>('[data-book-form]', root);
     const signin = $('[data-signin]', root);
     const when = $('[data-when]', root);
-    const tzFact = $('[data-tz-fact]', root);
     let chosen: Slot | null = null;
     let zone = 'UTC';
     let mode: 'guest' | 'user' | null = null;
@@ -353,10 +374,10 @@ const L = BOOKING_LIMITS;
       capacity: Number(root.dataset.capacity) || 1,
       windowDays: Number(root.dataset.window) || 60,
       initialStart,
+      tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
       onSelect(slot, tz) {
         chosen = slot;
         zone = tz;
-        tzFact.textContent = `Times in ${tz.replaceAll('_', ' ')}`;
         when.hidden = !slot;
         if (slot) {
           $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
@@ -371,7 +392,7 @@ const L = BOOKING_LIMITS;
         await openDetails();
       },
     });
-    if (picker) tzFact.textContent = `Times in ${picker.timezone().replaceAll('_', ' ')}`;
+    if (picker) zone = picker.timezone();
 
     async function openDetails() {
       if (!mode) {
@@ -514,6 +535,11 @@ const L = BOOKING_LIMITS;
       lede.textContent = masked ? `A confirmation is on its way to ${masked}.` : 'A confirmation is on its way to your email.';
       $('[data-confirm-when]', done).textContent = whenText(booking.startsAt, booking.endsAt, zone);
       $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
+      const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
+      $('[data-ticket-month]', done).textContent = ticket.month;
+      $('[data-ticket-day]', done).textContent = ticket.day;
+      $('[data-ticket-weekday]', done).textContent = ticket.weekday;
+      $('[data-ticket-time]', done).textContent = ticket.time;
       const meeting = booking.appointment.meetingUrl;
       if (meeting && /^https:\/\//.test(meeting)) {
         const where = $('[data-confirm-where]', done);

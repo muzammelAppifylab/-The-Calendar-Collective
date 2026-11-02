@@ -62,19 +62,35 @@ const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' |
 const status = booking ? STATUS[booking.status] : null;
 const canChange = Boolean(booking && booking.status === 'CONFIRMED' && booking.canChange);
 const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.appointment.meetingUrl) ? booking.appointment.meetingUrl : null;
+/** The date ticket (month / day / weekday / time range) in the booking's own zone. */
+const ticket = (b: BookingView) => {
+  const part = (options: Intl.DateTimeFormatOptions, at = b.startsAt) => {
+    try {
+      return new Intl.DateTimeFormat('en-GB', {...options, timeZone: b.timezone}).format(new Date(at));
+    } catch {
+      return '';
+    }
+  };
+  const time = {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'} as const;
+  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: `${part(time)}–${part(time, b.endsAt)}`};
+};
+const t = booking ? ticket(booking) : null;
+// The type's colour (`.tag-N`) when the public view was read; the picker adds it otherwise.
+const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
 
 <Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl>
-  <main id="main" tabindex="-1" class="wrap book-page">
+  <main id="main" tabindex="-1" class="book-page">
+   <div class="wrap">
     {
       booking && status ? (
         <div
-          class="bk-manage"
+          class:list={['bk-manage', tag]}
           data-manage
           data-slug={booking.appointment.slug}
           data-capacity={appointment?.capacity ?? 1}
           data-window={appointment?.bookingWindowDays ?? 60}>
-          <section class="book-pane bk-manage-card" aria-labelledby="manage-title">
+          <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
               <p class="t-label">Your booking</p>
               <span class="booking-status" data-status={status.key} data-status-badge>
@@ -83,94 +99,111 @@ const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.ap
                 <span data-status-text>{status.label}</span>
               </span>
             </div>
-            <h1 id="manage-title" class="t-display-m">
+            <h1 id="manage-title" class="bk-manage-title">
               {booking.appointment.title}
             </h1>
-            <dl class="facts">
-              <div class="fact">
-                <dt>
-                  <Icon name="calendar" size={16} />
-                  <span class="visually-hidden">When</span>
-                </dt>
-                <dd>
-                  <span data-when>{when(booking)}</span>
-                  <span class="fact-hint" data-when-tz>{zoneLabel(booking.timezone)}</span>
-                </dd>
-              </div>
-              <div class="fact">
-                <dt>
-                  <Icon name="clock" size={16} />
-                  <span class="visually-hidden">Duration</span>
-                </dt>
-                <dd>
-                  <span class="num">{booking.appointment.durationMin}</span> min
-                </dd>
-              </div>
-              <div class="fact">
-                <dt>
-                  <Icon name={booking.appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} />
-                  <span class="visually-hidden">Where</span>
-                </dt>
-                <dd>
-                  {meeting ? (
-                    <a href={meeting} rel="noopener noreferrer" target="_blank">
-                      Join online
-                    </a>
-                  ) : booking.appointment.locationKind === 'ONLINE' ? (
-                    'Online'
-                  ) : (
-                    booking.appointment.locationText || 'In person'
-                  )}
-                </dd>
-              </div>
-            </dl>
 
-            <p class="notice" data-manage-status role="status" hidden></p>
-
-            {canChange ? (
-              <>
-                <div class="bk-actions" data-manage-actions>
-                  <button class="button ghost" type="button" data-reschedule-open>
-                    Pick a new time
-                  </button>
-                  <button class="button danger" type="button" data-cancel-open>
-                    Cancel booking
-                  </button>
-                </div>
-                <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
-                  <p id="cancel-q">
-                    <strong>Cancel this booking?</strong> The host is told and the time goes back on the calendar. This can’t be undone.
+            <div class="bk-details-card">
+              <div class="bk-details-main">
+                {t && (
+                  <p class="bk-ticket" aria-hidden="true">
+                    <span class="bk-ticket-month" data-ticket-month>{t.month}</span>
+                    <span class="bk-ticket-day" data-ticket-day>{t.day}</span>
+                    <span class="bk-ticket-weekday" data-ticket-weekday>{t.weekday}</span>
+                    <span class="bk-ticket-time" data-ticket-time>{t.time}</span>
                   </p>
-                  <p class="field-error" data-cancel-error role="alert" hidden></p>
-                  <div class="bk-actions">
-                    <button class="button danger" type="button" data-cancel-yes>
-                      Yes, cancel booking
-                    </button>
-                    <button class="button ghost" type="button" data-cancel-no>
-                      Keep my booking
-                    </button>
+                )}
+                <dl class="facts">
+                  <div class="fact">
+                    <dt>
+                      <Icon name="calendar" size={16} />
+                      <span class="visually-hidden">When</span>
+                    </dt>
+                    <dd>
+                      <span data-when>{when(booking)}</span>
+                      <span class="fact-hint" data-when-tz>{zoneLabel(booking.timezone)}</span>
+                    </dd>
                   </div>
-                </div>
-              </>
-            ) : booking.status === 'CONFIRMED' ? (
-              <p class="muted">Less than 4 hours to go, so this booking can no longer be changed online. Contact the host if your plans change.</p>
-            ) : booking.status === 'PENDING_PAYMENT' ? (
-              <p class="muted">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
-            ) : booking.status === 'CANCELLED' ? (
-              <p class="muted">
-                This booking is cancelled. <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>Book another time</a>
-              </p>
-            ) : null}
+                  <div class="fact">
+                    <dt>
+                      <Icon name="clock" size={16} />
+                      <span class="visually-hidden">Duration</span>
+                    </dt>
+                    <dd>
+                      <span class="num">{booking.appointment.durationMin}</span> min
+                    </dd>
+                  </div>
+                  <div class="fact">
+                    <dt>
+                      <Icon name={booking.appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} />
+                      <span class="visually-hidden">Where</span>
+                    </dt>
+                    <dd>
+                      {meeting ? (
+                        <a href={meeting} rel="noopener noreferrer" target="_blank">
+                          Join online
+                        </a>
+                      ) : booking.appointment.locationKind === 'ONLINE' ? (
+                        'Online'
+                      ) : (
+                        booking.appointment.locationText || 'In person'
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <p class="notice" data-manage-status role="status" hidden></p>
+
+              {canChange ? (
+                <>
+                  <div class="bk-details-add" data-manage-actions>
+                    <span class="bk-details-label">Need to change it?</span>
+                    <div class="bk-add-buttons">
+                      <button class="button ghost small-button" type="button" data-reschedule-open>
+                        Pick a new time
+                      </button>
+                      <button class="button danger small-button" type="button" data-cancel-open>
+                        Cancel booking
+                      </button>
+                    </div>
+                  </div>
+                  <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
+                    <p id="cancel-q">
+                      <strong>Cancel this booking?</strong> The host is told and the time goes back on the calendar. This can’t be undone.
+                    </p>
+                    <p class="field-error" data-cancel-error role="alert" hidden></p>
+                    <div class="bk-actions">
+                      <button class="button danger" type="button" data-cancel-yes>
+                        Yes, cancel booking
+                      </button>
+                      <button class="button ghost" type="button" data-cancel-no>
+                        Keep my booking
+                      </button>
+                    </div>
+                  </div>
+                  <p class="bk-details-foot" data-manage-policy>You can cancel or reschedule up to 4 hours before the start.</p>
+                </>
+              ) : booking.status === 'CONFIRMED' ? (
+                <p class="bk-details-foot">Less than 4 hours to go, so this booking can no longer be changed online. Contact the host if your plans change.</p>
+              ) : booking.status === 'PENDING_PAYMENT' ? (
+                <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
+              ) : booking.status === 'CANCELLED' ? (
+                <p class="bk-details-foot">
+                  This booking is cancelled. <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>Book another time</a>
+                </p>
+              ) : null}
+            </div>
           </section>
 
           {canChange && appointment && (
-            <section class="book-pane booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>
-              <h2 id="reschedule-title" class="t-display-s" tabindex="-1">
+            <section class="bk-reschedule booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>
+              <h2 id="reschedule-title" class="bk-step-title" tabindex="-1">
                 Pick a new time
               </h2>
               <div class="booking-picker">
-                <div data-cal></div>
-                <div data-slots aria-live="polite"></div>
+                <div class="bk-col-cal" data-cal></div>
+                <div class="bk-col-times" data-slots aria-live="polite"></div>
               </div>
               <div class="bk-confirm-box bk-move-box" data-move-box hidden>
                 <p>
@@ -212,11 +245,12 @@ const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.ap
         </div>
       )
     }
+   </div>
   </main>
 </Base>
 
 <script>
-  import {createPicker, whenText} from '../../../lib/booking-picker';
+  import {createPicker, ticketParts, whenText} from '../../../lib/booking-picker';
   import type {BookingView, Slot} from '../../../lib/booking';
   import {siteFetch} from '../../../platform/browser';
 
@@ -294,6 +328,7 @@ const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.ap
       }
       cancelBox!.hidden = true;
       actions?.remove();
+      q<HTMLElement>('[data-manage-policy]')?.remove();
       q<HTMLElement>('[data-reschedule]')?.remove();
       const badge = q<HTMLElement>('[data-status-badge]');
       if (badge) {
@@ -368,6 +403,11 @@ const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.ap
         if (whenEl) whenEl.textContent = whenText(booking.startsAt, booking.endsAt, booking.timezone);
         const tzEl = q<HTMLElement>('[data-when-tz]');
         if (tzEl) tzEl.textContent = booking.timezone.replaceAll('_', ' ');
+        const parts = ticketParts(booking.startsAt, booking.endsAt, booking.timezone);
+        for (const [name, value] of Object.entries(parts)) {
+          const node = q<HTMLElement>(`[data-ticket-${name}]`);
+          if (node) node.textContent = value;
+        }
       }
       if (moveBox) moveBox.hidden = true;
       if (panel) panel.hidden = true;

@@ -9,12 +9,12 @@
 /* ---------------------------------------------------------------- shared -- */
 
 .home-section {
-  padding-block: var(--space-9);
+  padding-block: var(--space-8);
 }
 
+/* A tinted band: the colour change is the edge, no rules. */
 .home-band {
   background: var(--surface);
-  border-block: 1px solid var(--line);
 }
 
 .home .t-label {
@@ -75,7 +75,7 @@
 /* ------------------------------------------------------------------ hero -- */
 
 .home-hero {
-  padding-block: var(--space-8) var(--space-9);
+  padding-block: var(--space-7) var(--space-8);
   background: var(--bg);
 }
 
@@ -105,61 +105,80 @@
   margin-top: var(--space-6);
 }
 
-/* The hero widget (components/home/HeroVisual.astro): a sheet over a paper month. */
-.hv {
-  position: relative;
-  padding: var(--space-6) 0 var(--space-7) var(--space-6);
-  user-select: none;
-}
-
-.hv-paper {
-  position: absolute;
-  inset: 0 var(--space-7) var(--space-5) 0;
+/* A short feature list under the headline: icon + one line each. */
+.home-points {
   display: grid;
-  align-content: start;
-  gap: var(--space-3);
-  padding: var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  color: var(--subtle);
-}
-
-.hv-paper-month {
-  font-family: var(--font-display);
-  font-size: 1.5rem;
-  font-style: normal;
+  gap: var(--space-2);
+  margin: var(--space-5) 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
 }
 
-.hv-paper-grid {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
+.home-points li {
+  display: flex;
+  align-items: center;
   gap: var(--space-3);
-  font-family: var(--font-display);
-  font-variant-numeric: tabular-nums;
-  opacity: 0.6;
+}
+
+.home-points svg {
+  flex: none;
+  color: var(--accent-text);
+}
+
+/* The hero picture (components/home/HeroVisual.astro): ONE booking panel,
+   details | calendar | times split by hairlines, in a soft tinted frame (no
+   ghost card behind it). Narrow frames put the details on top. */
+.hv {
+  container-type: inline-size;
+  padding: var(--space-6);
+  border-radius: calc(var(--radius-lg) + 6px);
+  background: var(--tag-1-soft);
+  user-select: none;
 }
 
 .hv-widget {
-  position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.4fr);
-  gap: var(--space-4);
-  padding: var(--space-4);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr) minmax(0, 0.85fr);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
   background: var(--card);
   box-shadow: var(--shadow-md);
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
+}
+
+.hv-summary,
+.hv-cal,
+.hv-slots {
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.hv-cal,
+.hv-slots {
+  border-left: 1px solid var(--line);
+}
+
+@container (max-width: 34rem) {
+  .hv-widget {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  }
+
+  .hv-summary {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .hv-cal {
+    border-left: 0;
+  }
 }
 
 .hv-summary {
   display: grid;
   align-content: start;
+  justify-items: start;
   gap: var(--space-3);
-  padding-right: var(--space-4);
-  border-right: 1px solid var(--line);
 }
 
 .hv-summary .summary-host > span:last-child {
@@ -167,15 +186,11 @@
 }
 
 .hv-summary .summary-host-name {
-  font-size: 1rem;
+  font-size: 0.875rem;
 }
 
 .hv-summary .summary-host-org {
-  font-size: 0.75rem;
-}
-
-.hv-summary .type-chip {
-  justify-self: start;
+  font-size: 0.6875rem;
 }
 
 .hv-avatar {
@@ -193,7 +208,7 @@
 
 .hv-title {
   font-family: var(--font-display);
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 450;
   line-height: 1.15;
   font-variation-settings: 'opsz' 48;
@@ -203,7 +218,7 @@
   display: grid;
   gap: var(--space-2);
   color: var(--muted);
-  font-size: 0.8125rem;
+  font-size: 0.75rem;
 }
 
 .hv-fact {
@@ -212,19 +227,21 @@
   gap: var(--space-2);
 }
 
+.hv-fact svg {
+  flex: none;
+}
+
 .hv-fact .fact-duration {
   color: var(--ink);
+  font-size: 0.875rem;
 }
 
-.hv-picker {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
-  gap: var(--space-3);
-  align-items: start;
+.hv-cal .cal {
+  gap: var(--space-2);
 }
 
-.hv-picker .cal-title {
-  font-size: 1rem;
+.hv-cal .cal-title {
+  font-size: 0.9375rem;
 }
 
 .hv-nav {
@@ -241,22 +258,52 @@
 }
 
 .home .hv-grid .cal-day {
-  min-width: 0;
-  min-height: 0;
   font-size: 0.75rem;
+  cursor: default;
 }
 
 .home .hv-grid .cal-weekday {
+  padding-bottom: 2px;
   font-size: 0.625rem;
 }
 
 .hv-slots {
   display: grid;
-  gap: var(--space-2);
+  align-content: start;
+}
+
+.hv-slots .slots-head {
+  margin-bottom: var(--space-2);
 }
 
 .hv-slots .slots-date {
-  font-size: 0.9375rem;
+  font-size: 0.8125rem;
+}
+
+.hv-seg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.625rem;
+  font-weight: 600;
+}
+
+.hv-seg > span {
+  padding: 1px 5px;
+  border-radius: var(--radius-xs);
+}
+
+.hv-seg > .is-on {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 0 0 1px var(--line-strong);
+}
+
+.hv-slots .slots {
+  gap: 6px;
 }
 
 .hv-slots .slot-row.is-selected {
@@ -265,26 +312,16 @@
 
 .home .hv-slots .slot,
 .home .hv-slots .slot-next {
-  min-height: 36px;
-  padding-inline: var(--space-3);
-  font-size: 0.8125rem;
-}
-
-.hv-chips {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-2);
+  min-height: 32px;
+  padding-inline: var(--space-2);
+  font-size: 0.75rem;
+  cursor: default;
 }
 
 /* --------------------------------------------------------- proof strip -- */
 
 .home-proof {
-  border-block: 1px solid var(--line);
-  background: var(--card);
+  background: var(--bg);
 }
 
 .home-proof-list {
@@ -335,7 +372,7 @@
   align-content: start;
   gap: var(--space-3);
   padding-top: var(--space-4);
-  border-top: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line);
 }
 
 .home-step-num {
@@ -516,9 +553,8 @@
   gap: var(--space-3);
   margin: 0;
   padding: var(--space-6);
-  border: 1px solid var(--line);
   border-radius: var(--radius-lg);
-  background: var(--card);
+  background: var(--surface);
   list-style: none;
 }
 
@@ -714,7 +750,7 @@
 @media (max-width: 640px) {
   .home-section,
   .home-close {
-    padding-block: var(--space-8);
+    padding-block: var(--space-7);
   }
 
   .home-hero {
@@ -737,23 +773,13 @@
   }
 
   .hv {
-    padding: var(--space-4) 0 var(--space-7);
+    padding: var(--space-3);
   }
 
-  .hv-paper {
-    inset: 0 0 var(--space-5);
-  }
-
-  .hv-widget,
-  .hv-picker {
-    grid-template-columns: 1fr;
-  }
-
-  .hv-summary {
-    padding-right: 0;
-    padding-bottom: var(--space-3);
-    border-right: 0;
-    border-bottom: 1px solid var(--line);
+  .hv-summary,
+  .hv-cal,
+  .hv-slots {
+    padding: var(--space-3);
   }
 
   .home-print-item {

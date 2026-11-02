@@ -37,6 +37,12 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const pattern: Record<number, number[]> = {0: [1], 1: [3], 2: [1, 6], 3: [3, 4], 4: [4], 5: [], 6: []};
 const month = Array.from({length: 35}, (_, i) => ({day: i + 1 <= 30 ? i + 1 : 0, tags: i + 1 <= 30 ? pattern[i % 7]! : []}));
 const monthWeeks = Array.from({length: 5}, (_, i) => month.slice(i * 7, i * 7 + 7));
+// A short feature list under the headline (real features of the platform, not claims).
+const heroPoints: {icon: IconName; text: string}[] = [
+  {icon: 'users', text: 'One-to-one calls and group sessions with seats'},
+  {icon: 'card', text: 'Free or paid, with checkout built in'},
+  {icon: 'sparkles', text: 'A Magic Slot for any website'},
+];
 const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'clock', cancelled: 'x', 'no-show': 'user-x'};
 ---
 
@@ -51,6 +57,16 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
             {HOME.hero.title.before}<em class="t-flourish">{HOME.hero.title.flourish}</em>{HOME.hero.title.after}
           </h1>
           <p class="t-lede home-lede">{HOME.hero.body}</p>
+          <ul class="home-points">
+            {
+              heroPoints.map(point => (
+                <li>
+                  <Icon name={point.icon} size={18} />
+                  {point.text}
+                </li>
+              ))
+            }
+          </ul>
           <div class="home-actions" data-guest-only>
             <a class="button button-lg" href={startHref} data-astro-prefetch>
               {HOME.hero.guest.primary}

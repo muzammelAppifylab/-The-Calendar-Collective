@@ -1,9 +1,11 @@
 ---
 /**
- * The booking summary card (docs/design/DESIGN-SYSTEM.md › 6.5): host, title + type chip,
- * facts (duration — the view's one italic flourish —, location, price, seats, time zone)
- * and, once a time is picked, `.summary-when` (filled by the page script, `[data-when]`).
- * Needs `booking.css` + `book-page.css` on the page.
+ * The details column of the booking panel (docs/design/MOBBIN-REFERENCES.md › 1,
+ * DESIGN-SYSTEM.md › 6.5): host avatar + name, the title in the display face with the
+ * type chip (in the type's colour, `.tag-N`), then quiet icon rows: duration (the view's
+ * one italic flourish), location, price, seats and the time zone select (`[data-tz-host]`,
+ * filled by the picker). Once a time is picked, `.summary-when` shows it (filled by the
+ * page script, `[data-when]`). Needs `booking.css` + `book-page.css` on the page.
  */
 import type {PublicAppointment} from '../../lib/booking';
 import {initials} from '../../lib/format';
@@ -18,11 +20,12 @@ interface Props {
   sticky?: boolean;
 }
 
-const {appointment: a, priceText, headingLevel = 'h1', sticky = true} = Astro.props;
+const {appointment: a, priceText, headingLevel = 'h1', sticky = false} = Astro.props;
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
 const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
 const duration = a.durationMin >= 60 && a.durationMin % 60 === 0 ? `${a.durationMin / 60} h` : a.durationMin > 60 ? `${Math.floor(a.durationMin / 60)} h ${a.durationMin % 60} min` : `${a.durationMin} min`;
+const tag = typeof a.tag === 'number' && a.tag >= 1 && a.tag <= 6 ? `tag-${a.tag}` : null;
 const paragraphs = a.description
   .split(/\n\s*\n/)
   .map(p => p.trim())
@@ -30,7 +33,7 @@ const paragraphs = a.description
   .slice(0, 6);
 ---
 
-<aside class:list={['booking-summary', {'is-sticky': sticky}]} aria-label="About this appointment">
+<aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label="About this appointment">
   <div class="summary-host">
     <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? 'The Calendar Collective')}</span>
     <div>
@@ -39,7 +42,7 @@ const paragraphs = a.description
     </div>
   </div>
 
-  <div>
+  <div class="summary-head">
     <Heading class="summary-title">{a.title}</Heading>
     <span class="type-chip">{kind}</span>
   </div>
@@ -82,9 +85,9 @@ const paragraphs = a.description
         </div>
       )
     }
-    <div class="fact">
+    <div class="fact fact-tz">
       <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
-      <dd><span data-tz-fact>Times in your time zone</span></dd>
+      <dd data-tz-host><span>Times in your time zone</span></dd>
     </div>
   </dl>
 

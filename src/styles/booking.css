@@ -120,7 +120,9 @@
   }
 }
 
-/* A step (calendar → form → confirmation) settles in: 12px rise + fade. */
+/* A step (calendar → form → confirmation) settles in: 8px rise + fade. The
+   keyframes END at full opacity and no transform, and nothing is filled
+   afterwards, so a step can never be left faded. Reduced motion: no animation. */
 @media (prefers-reduced-motion: no-preference) {
   .booking-step {
     animation: bk-rise var(--dur-slow) var(--ease-out);
@@ -130,7 +132,12 @@
 @keyframes bk-rise {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 
@@ -151,7 +158,7 @@
 .cal-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.375rem;
+  font-size: 1.125rem;
   font-weight: 450;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -186,22 +193,24 @@
 }
 
 /* Every day is a <button class="cal-day" role="gridcell"> (roving tabindex);
-   an unavailable day is aria-disabled, never removed, so arrows still pass it. */
+   an unavailable day is aria-disabled, never removed, so arrows still pass it.
+   Open days are soft filled squares with no border (less ink, faster scan);
+   unavailable days are plain muted numerals in Inter 400 (shape, weight and
+   fill change, not only colour); the selected day is solid accent. */
 .cal-day {
-  --cal-today-shadow: 0 0 0 0 transparent;
+  --cal-hover-shadow: 0 0 0 0 transparent;
   --cal-focus-shadow: 0 0 0 0 transparent;
   position: relative;
   display: grid;
   place-items: center;
   width: 100%;
-  min-width: var(--bk-day, 44px);
-  min-height: var(--bk-day, 44px);
+  min-width: 0;
   aspect-ratio: 1;
   padding: 0;
-  border: 1px solid var(--slot-line);
+  border: 0;
   border-radius: var(--radius-sm);
-  background: var(--card);
-  color: var(--ink);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-family: var(--font-display);
   font-size: 1rem;
   font-weight: 600;
@@ -209,34 +218,29 @@
   font-variation-settings: 'opsz' 24;
   line-height: 1;
   cursor: pointer;
-  box-shadow: var(--cal-today-shadow), var(--cal-focus-shadow);
+  box-shadow: var(--cal-hover-shadow), var(--cal-focus-shadow);
   transition:
     background-color var(--dur-fast) var(--ease-out),
-    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
     color var(--dur-fast) var(--ease-out);
 }
 
 .cal-day:hover {
-  background: var(--accent-soft);
-  border-color: var(--accent);
+  --cal-hover-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .cal-day:focus-visible {
   outline: none;
-  border-color: var(--accent);
   --cal-focus-shadow: var(--focus-ring);
 }
 
 .cal-day[aria-selected='true'] {
   background: var(--accent);
-  border-color: var(--accent);
   color: var(--accent-ink);
+  --cal-hover-shadow: 0 0 0 0 transparent;
 }
 
-/* Unavailable: calm, not "forbidden": no border, Inter 400, subtle. Shape and
-   weight change, not only colour. Announced by its label ("6 November, no times"). */
 .cal-day[aria-disabled='true'] {
-  border-color: transparent;
   background: none;
   color: var(--subtle);
   font-family: var(--font-sans);
@@ -245,21 +249,20 @@
 }
 
 .cal-day[aria-disabled='true']:hover {
-  background: none;
-  border-color: transparent;
+  --cal-hover-shadow: 0 0 0 0 transparent;
 }
 
-/* Today: a 2px ring on all four sides (never a stripe), combinable with any state. */
-.cal-day[data-today] {
-  --cal-today-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.cal-day[data-today][aria-selected='true'] {
-  --cal-today-shadow: inset 0 0 0 2px var(--accent-ink);
-}
-
-.cal-day[data-today][aria-disabled='true'] {
-  --cal-today-shadow: inset 0 0 0 1px var(--subtle);
+/* Today: a small dot under the numeral, in the day's own text colour. */
+.cal-day[data-today]::after {
+  content: '';
+  position: absolute;
+  bottom: 12%;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 /* Outside the month: an empty cell keeps the grid calm. */
@@ -346,19 +349,23 @@
 
 /* ---------------------------------------------------------- slot list -- */
 
+/* Times column header: "Tue 03" + the 12h / 24h toggle (book-page.css .bk-seg). */
 .slots-head {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   margin-bottom: var(--space-3);
 }
 
 .slots-date {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.25rem;
-  font-weight: 500;
-  line-height: 1.25;
-  font-variation-settings: 'opsz' 24;
+  font-family: var(--font-sans);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
 }
 
 .slots {
@@ -399,7 +406,7 @@
 .slot {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: var(--space-2);
   width: 100%;
   min-height: var(--bk-slot-h, 48px);
@@ -443,6 +450,22 @@
 .slot-next {
   min-height: var(--bk-slot-h, 48px);
   justify-content: center;
+}
+
+/* The tiny availability mark before a time, in the type's colour. */
+.slot-dot {
+  width: 6px;
+  height: 6px;
+}
+
+.slot[aria-disabled='true'] .slot-dot {
+  background: var(--subtle);
+}
+
+/* A selected group time in a one-column list: the half-width time keeps its
+   words ("2 left"); the seat dots step aside (the label still says them). */
+.slots:not(.is-2col) .slot-row.is-selected .seat-meter {
+  display: none;
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -492,11 +515,13 @@
 
 .slots-empty {
   display: grid;
+  justify-items: center;
   gap: var(--space-2);
-  padding: var(--space-5);
-  border: 1px dashed var(--line-strong);
+  padding: var(--space-5) var(--space-3);
   border-radius: var(--radius);
+  background: var(--surface);
   color: var(--muted);
+  font-size: 0.875rem;
   text-align: center;
 }
 
@@ -562,19 +587,12 @@
 
 /* ------------------------------------------------------ summary card -- */
 
+/* The details column of the booking panel (book-page.css frames it). */
 .booking-summary {
   display: grid;
+  align-content: start;
   gap: var(--space-4);
-  padding: var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
-}
-
-.booking-summary > * + * {
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--line);
+  min-width: 0;
 }
 
 .summary-host {
@@ -585,10 +603,9 @@
 
 .summary-host-name {
   margin: 0;
-  font-family: var(--font-display);
-  font-size: 1.125rem;
-  font-weight: 500;
-  line-height: 1.25;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.3;
 }
 
 .summary-host-org {
@@ -597,19 +614,23 @@
   color: var(--muted);
 }
 
+.summary-head {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
 .summary-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 1.75rem;
+  font-size: 1.5rem;
   font-weight: 450;
-  line-height: 1.15;
+  line-height: 1.2;
   letter-spacing: -0.015em;
   font-variation-settings: 'opsz' 48;
 }
 
-.summary-title + .type-chip {
-  margin-top: var(--space-2);
-}
+
 
 /* <dl class="facts">: icon tile + text per line. Also used on the confirmation. */
 .facts {
@@ -618,28 +639,35 @@
   margin: 0;
 }
 
+/* Quiet icon rows: a muted 16px icon aligned to the first line, then the text. */
 .fact {
   display: grid;
-  grid-template-columns: 32px 1fr;
-  align-items: center;
+  grid-template-columns: 20px minmax(0, 1fr);
+  align-items: start;
   gap: var(--space-3);
 }
 
 .fact dt {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
+  width: 20px;
+  height: 1.375rem;
   color: var(--muted);
 }
 
 .fact dd {
+  min-width: 0;
   margin: 0;
   color: var(--ink);
   font-size: 0.9375rem;
+  line-height: 1.45;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.fact-strong {
+  display: block;
+  font-weight: 600;
 }
 
 .fact-hint {
@@ -837,25 +865,26 @@
 
 /* ------------------------------------------------------- confirmation -- */
 
+/* Check + "You're booked." + one line, then the details card (book-page.css
+   .bk-details-card: date ticket, facts, add-to-calendar, change footer). */
 .booking-confirm {
   display: grid;
   justify-items: center;
-  gap: var(--space-4);
-  max-width: 36rem;
+  gap: var(--space-3);
+  max-width: 40rem;
   margin-inline: auto;
-  padding: var(--space-6) var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  box-shadow: var(--shadow-md);
   text-align: center;
+}
+
+.booking-confirm:focus {
+  outline: none;
 }
 
 .confirm-mark {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: var(--success-soft);
   color: var(--success);
@@ -887,7 +916,7 @@
 .confirm-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4vw, 2.75rem);
+  font-size: clamp(1.75rem, 3.5vw, 2.25rem);
   font-weight: 400;
   line-height: 1.08;
   letter-spacing: -0.015em;
@@ -899,12 +928,6 @@
   color: var(--muted);
 }
 
-.booking-confirm .facts {
-  justify-self: stretch;
-  padding-block: var(--space-4);
-  border-block: 1px solid var(--line);
-  text-align: start;
-}
 
 .confirm-actions {
   display: flex;

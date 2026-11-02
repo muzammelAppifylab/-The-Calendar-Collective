@@ -43,6 +43,8 @@ const accent = /^tag-[1-6]$/.test(params.get('accent') ?? '') ? `ms-accent-${par
 const bookPath = `/book/${encodeURIComponent(slug)}/`;
 const bookUrl = absoluteUrl(bookPath) ?? new URL(bookPath, Astro.url.origin).href;
 const snippet = `<a href="${bookUrl}" target="_blank" rel="noopener noreferrer">Book a time</a>`;
+// The type's colour on the chip / dots / slot marks (`.tag-N`); the accent preset stays separate.
+const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 const meta = appointment ? `${appointment.durationMin} min · ${appointment.locationKind === 'ONLINE' ? 'Online' : 'In person'} · ${appointment.free ? 'Free' : 'Paid'}` : '';
 ---
 
@@ -64,7 +66,7 @@ const meta = appointment ? `${appointment.durationMin} min · ${appointment.loca
       {
         appointment ? (
           <>
-            <div class:list={['ms-embed', accent]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays}>
+            <div class:list={['ms-embed', accent, tag]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays}>
               <div class="ms-embed-head">
                 <span class="bk-avatar is-sm" aria-hidden="true">
                   {initials(appointment.host?.name ?? 'The Calendar Collective')}

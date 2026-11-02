@@ -1,8 +1,9 @@
 ---
 /**
- * The home hero's picture: a small booking widget built from the REAL booking components
- * (`src/styles/booking.css`: summary, month calendar, times with a "2 left" group time and
- * the in-row Next), resting on a paper month page, with a few type chips beside it.
+ * The home hero's picture: ONE clean booking panel in a soft tinted frame
+ * (docs/design/MOBBIN-REFERENCES.md › 6), built from the REAL booking components
+ * (`src/styles/booking.css`): details | month calendar | times with the 12h/24h toggle,
+ * a "2 left" group time and the in-row Next, in the type's colour (`.tag-1`).
  * Illustrative only: `aria-hidden`, `inert`, made of spans (nothing to focus or click).
  * Labels come from `HOME.visual` in `src/content/site.ts`.
  */
@@ -19,19 +20,14 @@ const weeks = Array.from({length: cells.length / 7}, (_, i) => cells.slice(i * 7
 const open = new Set([10, 11, 12, 13, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27]);
 const selected = 12;
 const today = 10;
-const dots: Record<number, number[]> = {12: [1], 13: [3], 17: [1, 5], 19: [3], 24: [1], 26: [5, 3]};
 const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+// "Thursday 12" → "Thu 12", the times column header.
+const [dayName = '', dayNum = ''] = v.day.split(' ');
+const columnDay = `${dayName.slice(0, 3)} ${dayNum}`;
 ---
 
 <div class="hv" aria-hidden="true" inert>
-  <div class="hv-paper">
-    <span class="hv-paper-month">{v.month}</span>
-    <span class="hv-paper-grid">
-      {days.map(d => <span>{d}</span>)}
-    </span>
-  </div>
-
-  <div class="hv-widget">
+  <div class="hv-widget tag-1">
     <div class="hv-summary">
       <div class="summary-host">
         <span class="hv-avatar">MO</span>
@@ -41,14 +37,15 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
         </span>
       </div>
       <span class="hv-title">{v.title}</span>
-      <span class="type-chip tag-1">{v.tag}</span>
+      <span class="type-chip">{v.tag}</span>
       <span class="hv-facts">
-        <span class="hv-fact"><Icon name="clock" size={16} /><span class="fact-duration">{v.duration}</span></span>
-        <span class="hv-fact"><Icon name="video" size={16} />{v.location}</span>
+        <span class="hv-fact"><Icon name="clock" size={14} /><span class="fact-duration">{v.duration}</span></span>
+        <span class="hv-fact"><Icon name="video" size={14} />{v.location}</span>
+        <span class="hv-fact"><Icon name="globe" size={14} />Europe/London</span>
       </span>
     </div>
 
-    <div class="hv-picker">
+    <div class="hv-cal">
       <div class="cal">
         <div class="cal-head">
           <span class="cal-title">{v.month} 2026</span>
@@ -74,13 +71,6 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
                           aria-selected={d === selected ? 'true' : undefined}
                           data-today={d === today ? '' : undefined}>
                           <span>{d}</span>
-                          {dots[d] && (
-                            <span class="cal-dots">
-                              {dots[d]!.map(t => (
-                                <i class={`type-dot tag-${t}`} />
-                              ))}
-                            </span>
-                          )}
                         </span>
                       ) : null}
                     </td>
@@ -91,31 +81,34 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
           </tbody>
         </table>
       </div>
-
-      <div class="hv-slots">
-        <span class="slots-date">{v.day}</span>
-        <ul class="slots">
-          {
-            v.slots.map(slot => (
-              <li class:list={['slot-row', {'is-selected': slot.selected}]}>
-                <span class="slot tag-3" aria-pressed={slot.selected ? 'true' : undefined}>
-                  <span class="slot-time">{slot.time}</span>
-                  {slot.left > 0 && (
-                    <span class="slot-meta">
-                      <span class="seat-chip">{slot.left} left</span>
-                    </span>
-                  )}
-                </span>
-                {slot.selected && <span class="button slot-next">Next</span>}
-              </li>
-            ))
-          }
-        </ul>
-      </div>
     </div>
-  </div>
 
-  <div class="hv-chips">
-    {v.chips.map(chip => <span class={`type-chip tag-${chip.tag}`}>{chip.label}</span>)}
+    <div class="hv-slots">
+      <span class="slots-head">
+        <span class="slots-date">{columnDay}</span>
+        <span class="hv-seg">
+          <span>12h</span>
+          <span class="is-on">24h</span>
+        </span>
+      </span>
+      <ul class="slots">
+        {
+          v.slots.map(slot => (
+            <li class:list={['slot-row', {'is-selected': slot.selected}]}>
+              <span class="slot" aria-pressed={slot.selected ? 'true' : undefined}>
+                <i class="type-dot slot-dot" />
+                <span class="slot-time">{slot.time}</span>
+                {slot.left > 0 && (
+                  <span class="slot-meta">
+                    <span class="seat-chip">{slot.left} left</span>
+                  </span>
+                )}
+              </span>
+              {slot.selected && <span class="button slot-next">Next</span>}
+            </li>
+          ))
+        }
+      </ul>
+    </div>
   </div>
 </div>
