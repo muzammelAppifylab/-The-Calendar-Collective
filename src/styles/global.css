@@ -13,123 +13,214 @@
  * Light by default, dark under prefers-color-scheme; `data-theme="light" |
  * "dark"` on <html> (the dashboard's theme menu) forces one or the other.
  */
+/* Merged "Calendar Collective" tokens: docs/design/DESIGN-SYSTEM.md is the
+   reference (contrast ratios recorded there). The two dark blocks below must
+   stay identical copies. Booking components live in booking.css. */
 :root {
   color-scheme: light;
 
-  --bg: #ffffff;
-  --surface: #f5f3ef;
-  --card: #ffffff;
-  --ink: #0e0f0f;
-  --muted: #545b57;
-  --subtle: #6b726e;
-  --line: #e3e1da;
-  --line-strong: #cfccc3;
-  --hover: #f0eee8;
+  /* paper and ink (warm neutrals, never grey) */
+  --bg: #fbf8f2; /* paper */
+  --surface: #f3eee4; /* desk: bands, sidebar, off-days */
+  --card: #fffdf8; /* sheet */
+  --ink: #1f1a15; /* iron-gall ink */
+  --muted: #5e554b;
+  --subtle: #6c6256; /* darkened: 5.2:1 on --surface */
+  --line: #e6dfd2; /* hairline rule, decorative only */
+  --line-strong: #d3c9b8; /* decorative only, never a control's only edge */
+  --hover: #f1ebdf;
 
-  --accent: #0f6b4f;
-  --accent-hover: #0b5640;
-  --accent-ink: #ffffff;
-  --accent-soft: #d6ebdd;
-  --accent-text: #0b5640;
+  /* brand: vermilion ink */
+  --accent: #b4432a;
+  --accent-hover: #953520;
+  --accent-ink: #fffdf8;
+  --accent-soft: #f6e0d6;
+  --accent-text: #9a3a22;
 
-  --success: #1f7a4d;
-  --success-soft: #dcf0e3;
-  --warning: #8a5a00;
-  --warning-soft: #fbeccc;
-  --danger: #b42318;
-  --danger-hover: #912018;
-  --danger-soft: #fde4e1;
-  --info: #1d5fa8;
-  --info-soft: #dfeafa;
+  --success: #2f6b45;
+  --success-soft: #e3efe3;
+  --warning: #8a5300;
+  --warning-soft: #f8ead0;
+  --danger: #a8261b;
+  --danger-hover: #861d14;
+  --danger-soft: #f9e1dc;
+  --danger-ink: #fffdf8; /* text on a filled danger button */
+  --info: #2c5a86;
+  --info-soft: #e1eaf3;
 
-  --shadow-sm: 0 1px 2px rgb(16 24 20 / 0.06), 0 1px 3px rgb(16 24 20 / 0.08);
-  --shadow-md: 0 4px 8px -2px rgb(16 24 20 / 0.08), 0 2px 4px -2px rgb(16 24 20 / 0.06);
-  --shadow-lg: 0 12px 24px -6px rgb(16 24 20 / 0.14), 0 4px 8px -4px rgb(16 24 20 / 0.08);
-  --overlay: rgb(10 14 12 / 0.5);
+  /* controls: 3:1 non-text contrast (WCAG 1.4.11) on bg, card and surface */
+  --field-border: #948670;
+  --slot-line: #928470;
+  --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--accent);
 
-  --radius-sm: 8px;
-  --radius: 12px;
-  --radius-lg: 16px;
+  /* the collective: one colour per appointment type (dot/mark, chip fill, chip text) */
+  --tag-1: #b07a12; --tag-1-soft: #f6e8c8; --tag-1-ink: #77500a; /* marigold */
+  --tag-2: #5a8a3a; --tag-2-soft: #e3edd6; --tag-2-ink: #3b6125; /* fern */
+  --tag-3: #2a8590; --tag-3-soft: #d8ecea; --tag-3-ink: #1c5d65; /* lagoon */
+  --tag-4: #4a6fae; --tag-4-soft: #e0e7f3; --tag-4-ink: #33508a; /* slate */
+  --tag-5: #8a5aa8; --tag-5-soft: #ece2f1; --tag-5-ink: #64407d; /* plum */
+  --tag-6: #b9466f; --tag-6-soft: #f6dfe6; --tag-6-ink: #8e2e52; /* berry */
+  /* solid fill for a host accent preset; --accent-ink text on it is >= 7:1 */
+  --tag-1-fill: var(--tag-1-ink); --tag-2-fill: var(--tag-2-ink); --tag-3-fill: var(--tag-3-ink);
+  --tag-4-fill: var(--tag-4-ink); --tag-5-fill: var(--tag-5-ink); --tag-6-fill: var(--tag-6-ink);
 
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-display: var(--font-sans);
+  /* near-flat: hairline + small shadow */
+  --shadow-sm: 0 1px 0 rgb(60 40 20 / 0.04), 0 1px 2px rgb(60 40 20 / 0.06);
+  --shadow-md: 0 1px 0 rgb(60 40 20 / 0.04), 0 6px 14px -6px rgb(60 40 20 / 0.12);
+  --shadow-lg: 0 2px 0 rgb(60 40 20 / 0.03), 0 18px 40px -12px rgb(60 40 20 / 0.2);
+  --overlay: rgb(31 26 21 / 0.45);
+
+  /* crisp corners */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 999px;
+
+  /* 4px spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+  --space-8: 72px;
+  --space-9: 112px;
+
+  /* motion: things settle, they never bounce */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-fast: 120ms; /* hover, press, colour */
+  --dur: 200ms; /* select, badge swap, popover */
+  --dur-slow: 320ms; /* step change, drawer, month slide */
+
+  /* Fraunces (display) + Inter (body), self-hosted later in public/fonts/ */
+  --font-sans: 'Inter', 'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Fraunces', 'Fraunces Variable', 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif;
   --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 
 :root[data-theme='dark'] {
   color-scheme: dark;
 
-  --bg: #0d1110;
-  --surface: #111614;
-  --card: #171d1b;
-  --ink: #eceeed;
-  --muted: #a3ada8;
-  --subtle: #8b9590;
-  --line: #27302d;
-  --line-strong: #3a4541;
-  --hover: #1e2623;
+  --bg: #171411; /* lamp-lit desk */
+  --surface: #1c1915;
+  --card: #221e1a;
+  --ink: #f1ebe1;
+  --muted: #b8ad9f;
+  --subtle: #9a8f82;
+  --line: #332d27;
+  --line-strong: #4a423a;
+  --hover: #2a2520;
 
-  --accent: #4cc08f;
-  --accent-hover: #6bd0a5;
-  --accent-ink: #04140d;
-  --accent-soft: #163a2c;
-  --accent-text: #7fd1ae;
+  --accent: #ec8a68;
+  --accent-hover: #f4a385;
+  --accent-ink: #1a0c07; /* dark ink on the light vermilion */
+  --accent-soft: #3d231a;
+  --accent-text: #f2a084;
 
-  --success: #5ccf92;
-  --success-soft: #15342a;
-  --warning: #f0b955;
-  --warning-soft: #3a2c12;
-  --danger: #ff8a80;
-  --danger-hover: #ffaaa3;
-  --danger-soft: #3d1a18;
-  --info: #7db4f2;
-  --info-soft: #172b44;
+  --success: #86c79a;
+  --success-soft: #1d2e22;
+  --warning: #e8b765;
+  --warning-soft: #352a16;
+  --danger: #f4978a;
+  --danger-hover: #f8b3a9;
+  --danger-soft: #3c1e1a;
+  --danger-ink: #1a0c07;
+  --info: #93bce4;
+  --info-soft: #1b2a38;
 
-  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-  --shadow-md: 0 4px 10px -2px rgb(0 0 0 / 0.45);
-  --shadow-lg: 0 16px 32px -8px rgb(0 0 0 / 0.6);
-  --overlay: rgb(0 0 0 / 0.6);
+  --field-border: #7d7163;
+  --slot-line: #7d7163;
+
+  --tag-1: #e0b04f; --tag-1-soft: #3a2d14; --tag-1-ink: #f0cd85;
+  --tag-2: #92c06e; --tag-2-soft: #233019; --tag-2-ink: #b8d99c;
+  --tag-3: #5fbfc6; --tag-3-soft: #142f31; --tag-3-ink: #94d8dc;
+  --tag-4: #8eaee8; --tag-4-soft: #1c2638; --tag-4-ink: #b8ccf0;
+  --tag-5: #c09ad8; --tag-5-soft: #2e2236; --tag-5-ink: #d7bfe6;
+  --tag-6: #ec8fb0; --tag-6-soft: #3a1d27; --tag-6-ink: #f4b6cb;
+  --tag-1-fill: var(--tag-1); --tag-2-fill: var(--tag-2); --tag-3-fill: var(--tag-3);
+  --tag-4-fill: var(--tag-4); --tag-5-fill: var(--tag-5); --tag-6-fill: var(--tag-6);
+
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45);
+  --shadow-md: 0 6px 14px -6px rgb(0 0 0 / 0.55);
+  --shadow-lg: 0 20px 44px -12px rgb(0 0 0 / 0.65);
+  --overlay: rgb(8 6 4 / 0.62);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
     color-scheme: dark;
 
-    --bg: #0d1110;
-    --surface: #111614;
-    --card: #171d1b;
-    --ink: #eceeed;
-    --muted: #a3ada8;
-    --subtle: #8b9590;
-    --line: #27302d;
-    --line-strong: #3a4541;
-    --hover: #1e2623;
+    --bg: #171411; /* lamp-lit desk */
+    --surface: #1c1915;
+    --card: #221e1a;
+    --ink: #f1ebe1;
+    --muted: #b8ad9f;
+    --subtle: #9a8f82;
+    --line: #332d27;
+    --line-strong: #4a423a;
+    --hover: #2a2520;
 
-    --accent: #4cc08f;
-    --accent-hover: #6bd0a5;
-    --accent-ink: #04140d;
-    --accent-soft: #163a2c;
-    --accent-text: #7fd1ae;
+    --accent: #ec8a68;
+    --accent-hover: #f4a385;
+    --accent-ink: #1a0c07; /* dark ink on the light vermilion */
+    --accent-soft: #3d231a;
+    --accent-text: #f2a084;
 
-    --success: #5ccf92;
-    --success-soft: #15342a;
-    --warning: #f0b955;
-    --warning-soft: #3a2c12;
-    --danger: #ff8a80;
-    --danger-hover: #ffaaa3;
-    --danger-soft: #3d1a18;
-    --info: #7db4f2;
-    --info-soft: #172b44;
+    --success: #86c79a;
+    --success-soft: #1d2e22;
+    --warning: #e8b765;
+    --warning-soft: #352a16;
+    --danger: #f4978a;
+    --danger-hover: #f8b3a9;
+    --danger-soft: #3c1e1a;
+    --danger-ink: #1a0c07;
+    --info: #93bce4;
+    --info-soft: #1b2a38;
 
-    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 4px 10px -2px rgb(0 0 0 / 0.45);
-    --shadow-lg: 0 16px 32px -8px rgb(0 0 0 / 0.6);
-    --overlay: rgb(0 0 0 / 0.6);
+    --field-border: #7d7163;
+    --slot-line: #7d7163;
+
+    --tag-1: #e0b04f; --tag-1-soft: #3a2d14; --tag-1-ink: #f0cd85;
+    --tag-2: #92c06e; --tag-2-soft: #233019; --tag-2-ink: #b8d99c;
+    --tag-3: #5fbfc6; --tag-3-soft: #142f31; --tag-3-ink: #94d8dc;
+    --tag-4: #8eaee8; --tag-4-soft: #1c2638; --tag-4-ink: #b8ccf0;
+    --tag-5: #c09ad8; --tag-5-soft: #2e2236; --tag-5-ink: #d7bfe6;
+    --tag-6: #ec8fb0; --tag-6-soft: #3a1d27; --tag-6-ink: #f4b6cb;
+    --tag-1-fill: var(--tag-1); --tag-2-fill: var(--tag-2); --tag-3-fill: var(--tag-3);
+    --tag-4-fill: var(--tag-4); --tag-5-fill: var(--tag-5); --tag-6-fill: var(--tag-6);
+
+    --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.45);
+    --shadow-md: 0 6px 14px -6px rgb(0 0 0 / 0.55);
+    --shadow-lg: 0 20px 44px -12px rgb(0 0 0 / 0.65);
+    --overlay: rgb(8 6 4 / 0.62);
   }
 }
 
 * {
   box-sizing: border-box;
+}
+
+/* Every time, date, price and capacity uses tabular numerals so columns align. */
+.num,
+time,
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reduced motion: state still changes (colour, border, fill), only movement goes.
+   The spinner keeps turning (slowed below) so a pending button still reads as busy. */
+@media (prefers-reduced-motion: reduce) {
+  *:not(.spinner),
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* The pages hide sections until their data arrives; keep that stronger than
@@ -230,6 +321,73 @@ h2 {
 
 h3 {
   font-size: 18px;
+}
+
+/* Type scale (DESIGN-SYSTEM.md › Type). Display = Fraunces, everything else Inter.
+   One italic phrase per view at most: wrap it in <em class="t-flourish">. */
+.t-display-xl,
+.t-display-l,
+.t-display-m,
+.t-display-s {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+  margin: 0;
+}
+
+.t-display-xl {
+  font-size: clamp(2.75rem, 6vw, 4.5rem);
+  line-height: 1.02;
+  font-weight: 380;
+  letter-spacing: -0.02em;
+  font-variation-settings: 'opsz' 144, 'SOFT' 50;
+}
+
+.t-display-l {
+  font-size: clamp(2rem, 4vw, 2.75rem);
+  line-height: 1.08;
+  font-variation-settings: 'opsz' 96, 'SOFT' 30;
+}
+
+.t-display-m {
+  font-size: 1.75rem;
+  line-height: 1.15;
+  font-weight: 450;
+  font-variation-settings: 'opsz' 48;
+}
+
+.t-display-s {
+  font-size: 1.25rem;
+  line-height: 1.25;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variation-settings: 'opsz' 24;
+}
+
+.t-flourish {
+  font-family: var(--font-display);
+  font-style: italic;
+}
+
+.t-lede {
+  font-size: 1.125rem;
+  line-height: 1.6;
+  color: var(--muted);
+  max-width: 64ch;
+}
+
+.t-small {
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.t-label {
+  font-size: 0.75rem;
+  line-height: 1.3;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--subtle);
 }
 
 hr {
@@ -565,7 +723,7 @@ hr {
 .button.danger,
 .button.button-danger {
   background: var(--danger);
-  color: #ffffff;
+  color: var(--danger-ink);
 }
 
 .button.danger:hover,
@@ -994,11 +1152,11 @@ hr {
 }
 
 .form-status[data-tone='ok'] {
-  color: #1a7f4b;
+  color: var(--success);
 }
 
 .form-status[data-tone='error'] {
-  color: #c0362c;
+  color: var(--danger);
 }
 
 .search {
@@ -1504,7 +1662,7 @@ hr {
   width: 100%;
   min-height: 40px;
   padding: 0.5rem 0.75rem;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--field-border);
   border-radius: var(--radius-sm);
   background: var(--card);
   color: var(--ink);
@@ -1524,7 +1682,7 @@ hr {
 .field textarea:focus-visible {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: var(--focus-ring);
 }
 
 .field input::placeholder,
