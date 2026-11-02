@@ -3024,6 +3024,15 @@
   white-space: nowrap;
 }
 
+.screen-bookings .bk-excerpt {
+  margin: 0;
+  overflow: hidden;
+  color: var(--subtle);
+  font-size: 0.8rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .screen-bookings .bk-guest strong {
   color: var(--ink);
   font-weight: 500;

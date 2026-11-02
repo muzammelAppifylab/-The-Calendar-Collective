@@ -30,11 +30,7 @@ import {
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 
-/**
- * A list row may carry its prices (`priceKeys`) when the list route sends them; until then
- * (TODO(backend): `priceKeys` on `AppointmentSummary`) the Free / price chip is left out.
- */
-type Row = AppointmentSummary & {priceKeys?: string[]};
+type Row = AppointmentSummary;
 
 /** One meta chip: icon + words (never an icon alone). */
 function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
@@ -64,8 +60,8 @@ export function Appointments() {
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
   const [search, setSearch] = useState('');
   const list = useInfiniteQuery(appointmentsQuery(filter));
-  const rows = list.data?.pages.flatMap(page => page.items) as Row[] | undefined;
-  const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKeys?.length))});
+  const rows = list.data?.pages.flatMap(page => page.items);
+  const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKeys.length))});
 
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
@@ -123,9 +119,8 @@ export function Appointments() {
   };
 
   const priceChip = (a: Row) => {
-    if (!a.priceKeys) return null;
     if (!a.priceKeys.length) return <Chip icon="credit-card">Free</Chip>;
-    const price = prices.data?.prices.find(p => p.key === a.priceKeys![0]);
+    const price = prices.data?.prices.find(p => p.key === a.priceKeys[0]);
     const amount = price ? formatMoney(price.amountCents, price.currency) : 'Paid';
     return <Chip icon="credit-card">{a.priceKeys.length > 1 ? `From ${amount}` : amount}</Chip>;
   };

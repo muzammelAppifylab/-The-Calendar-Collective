@@ -2,13 +2,12 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {type BookingAdminRow, DATE_RE, type LocationKind} from '../../lib/booking';
+import {type BookingAdminRow, DATE_RE} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
   BookingStatusBadge,
   formatDay,
-  formatDuration,
   formatMoney,
   formatTimeRange,
   formatWhen,
@@ -81,15 +80,7 @@ const EMPTY_TEXT: Record<BookingTab, string> = {
   cancelled: 'Bookings cancelled by a guest, a host or an unfinished payment show here.',
 };
 
-/**
- * A row may carry the appointment's place and a short answers excerpt when the list route
- * sends them (TODO(backend): `appointment.locationKind` / `meetingUrl` and `answersExcerpt`
- * on `BookingAdminRow`); until then the row shows the length and the guest's email instead.
- */
-type Row = BookingAdminRow & {
-  appointment: BookingAdminRow['appointment'] & {locationKind?: LocationKind; locationText?: string | null; meetingUrl?: string | null};
-  answersExcerpt?: string | null;
-};
+type Row = BookingAdminRow;
 
 /** The time now, updated once a minute: the "Now / In 25 min" chips. */
 function useNow() {
@@ -130,7 +121,7 @@ export function Bookings() {
   const [range, setRange] = useState({from: '', to: ''});
   const [rangeError, setRangeError] = useState<string | null>(null);
   const list = useInfiniteQuery({...bookingsQuery(filter), enabled: filter.when !== 'range' || Boolean(filter.from && filter.to)});
-  const rows = list.data?.pages.flatMap(page => page.items) as Row[] | undefined;
+  const rows = list.data?.pages.flatMap(page => page.items);
   const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKey))});
   const priceName = (key: string) => {
     const price = prices.data?.prices.find(p => p.key === key);
@@ -222,7 +213,7 @@ export function Bookings() {
     );
   };
 
-  /** Under the time: the join link / address when the row has them, else the length. */
+  /** Under the time: the Join link (online, confirmed, link set) or the address / place. */
   const placeOf = (b: Row) => {
     const kind = b.appointment.locationKind;
     if (kind === 'ONLINE' && b.appointment.meetingUrl && b.status === 'CONFIRMED') {
@@ -234,19 +225,10 @@ export function Bookings() {
         </a>
       );
     }
-    if (kind) {
-      return (
-        <span className="bk-place">
-          <Icon name={LOCATION_ICONS[kind]} size={14} />
-          <span className="bk-place-text">{kind === 'IN_PERSON' && b.appointment.locationText ? b.appointment.locationText : LOCATION_LABELS[kind]}</span>
-        </span>
-      );
-    }
-    const minutes = Math.round((new Date(b.endsAt).getTime() - new Date(b.startsAt).getTime()) / 60_000);
     return (
       <span className="bk-place">
-        <Icon name="clock" size={14} />
-        {formatDuration(minutes)}
+        <Icon name={LOCATION_ICONS[kind]} size={14} />
+        <span className="bk-place-text">{kind === 'IN_PERSON' && b.appointment.locationText ? b.appointment.locationText : LOCATION_LABELS[kind]}</span>
       </span>
     );
   };
@@ -309,7 +291,6 @@ export function Bookings() {
           <ul className="agenda-rows">
             {day.rows.map(b => {
               const chip = b.status === 'CONFIRMED' ? whenChip(b.startsAt, b.endsAt, now) : null;
-              const guestDetail = b.answersExcerpt || b.invitee.email || (b.invitee.kind === 'guest' ? 'Guest, no account' : null);
               return (
                 <li key={b.id} className="bk-row" data-status={BOOKING_STATUS[b.status]?.data} aria-busy={busyKey === b.id || undefined}>
                   <div className="bk-when">
@@ -330,8 +311,8 @@ export function Bookings() {
                     </p>
                     <p className="bk-guest">
                       with <strong>{b.invitee.name}</strong>
-                      {guestDetail && <span className="bk-detail"> · {guestDetail}</span>}
                     </p>
+                    {b.answersExcerpt && <p className="bk-excerpt">{b.answersExcerpt}</p>}
                   </div>
                   <div className="bk-end">
                     <span className={`bk-paid${b.priceKey ? '' : ' is-free'}`}>{b.priceKey ? priceName(b.priceKey) : 'Free'}</span>
