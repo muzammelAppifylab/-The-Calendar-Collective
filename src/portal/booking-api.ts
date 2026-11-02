@@ -40,6 +40,8 @@ export interface AppointmentPayload {
   type: 'STANDARD' | 'MAGIC_SLOT';
   status: 'DRAFT' | 'LIVE';
   title: string;
+  /** Colour tag 1–6 (`.tag-N`); null = the default. */
+  tag?: number | null;
   slug?: string;
   durationMin: number;
   locationKind: 'IN_PERSON' | 'ONLINE';
@@ -71,7 +73,7 @@ export interface AppointmentFilter {
 }
 
 export interface BookingFilter {
-  when: 'upcoming' | 'today' | 'week' | 'month' | 'range';
+  when: 'upcoming' | 'today' | 'week' | 'month' | 'range' | 'past' | 'all';
   /** `YYYY-MM-DD`, only with `when: 'range'`. */
   from: string;
   to: string;
@@ -128,7 +130,6 @@ export const bookingApi = {
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
 
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----
-  // TODO(backend): no route lists the site's prices for the dashboard yet. Expected:
-  // `GET /site-api/appointments/prices` → {prices: PriceOption[]} (staff only, one-time prices).
+  // `GET /site-api/appointments/prices` → {prices, ready, mode} (staff only, one-time prices).
   prices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/appointments/prices`)),
 };

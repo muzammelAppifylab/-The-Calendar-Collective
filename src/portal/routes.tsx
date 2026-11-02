@@ -20,7 +20,10 @@ import {
   auditQuery,
   bookingSettingsQuery,
   bookingsQuery,
-  defaultBookingFilter,
+  bookingFilterOf,
+  type BookingTab,
+  BOOKING_TABS,
+  defaultBookingView,
   firstAuditQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
@@ -446,7 +449,14 @@ const bookingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/bookings',
   staticData: {title: 'Bookings'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(bookingsQuery(defaultBookingFilter()))),
+  // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param).
+  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab} => {
+    const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
+    return tab && tab !== 'upcoming' ? {tab} : {};
+  },
+  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming'}),
+  loader: ({context: {queryClient}, deps}) =>
+    warm(queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab))))),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
 });
 const embedsRoute = createRoute({

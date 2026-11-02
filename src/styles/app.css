@@ -2420,25 +2420,134 @@
   }
 }
 
-/* ---- Appointments list ---- */
-.screen-appointments .appt-cell {
+/* ---- Appointments list: one bordered list of rows (MOBBIN-REFERENCES §3) ---- */
+.screen-appointments .appt-search .search-input {
+  min-width: min(20rem, 100%);
+}
+
+.screen-appointments .appt-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.screen-appointments .appt-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-top: 1px solid var(--line);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.screen-appointments .appt-row:first-child {
+  border-top: 0;
+}
+
+.screen-appointments .appt-row:hover {
+  background: var(--hover);
+}
+
+.screen-appointments .appt-row[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.screen-appointments .appt-row.is-skeleton .type-tile {
+  background: var(--hover);
+}
+
+.screen-appointments .appt-main {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.screen-appointments .appt-title-line {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex-wrap: wrap;
   min-width: 0;
 }
 
-.screen-appointments .appt-cell-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
+.screen-appointments .appt-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
-.screen-appointments .row-actions {
+.screen-appointments .appt-slug {
+  margin: 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.screen-appointments .appt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.screen-appointments .appt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.screen-appointments .appt-chip svg {
+  color: var(--subtle);
+}
+
+.screen-appointments .appt-actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-1);
+}
+
+.screen-appointments .appt-live {
+  margin-right: var(--space-2);
+}
+
+.screen-appointments .appt-live .switch-row {
+  gap: var(--space-2);
+}
+
+.screen-appointments .appt-live .switch-label {
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+@media (max-width: 720px) {
+  .screen-appointments .appt-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    padding: var(--space-4);
+  }
+
+  .screen-appointments .appt-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .screen-appointments .appt-live {
+    margin-right: auto;
+  }
 }
 
 /* ---- The appointment drawer (wizard) ---- */
@@ -2542,57 +2651,178 @@
   list-style: none;
 }
 
+/* Weekly hours (MOBBIN-REFERENCES §5): switch + day | ranges | + and copy-to. */
 .appt-form .hours-day {
   display: grid;
-  grid-template-columns: 5.5rem minmax(0, 1fr) auto;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
   align-items: start;
   gap: var(--space-3);
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
 }
 
-.appt-form .hours-day .checkbox {
-  padding-top: 0.6rem;
+.appt-form .hours-days .hours-day:first-child {
+  border-top: 0;
+}
+
+/* The kit's Switch puts its label first; here the switch leads, then the day. */
+.appt-form .hours-toggle .switch-row {
+  flex-direction: row-reverse;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  min-height: 40px;
+}
+
+.appt-form .hours-day[data-off] .switch-label {
+  color: var(--muted);
 }
 
 .appt-form .hours-ranges {
   display: grid;
   gap: var(--space-2);
+  min-width: 0;
 }
 
+/* Off days: a muted pill, not an empty gap. */
 .appt-form .hours-off {
-  padding-top: 0.6rem;
-  font-size: 0.875rem;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-top: 6px;
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  background: var(--hover);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 
 .appt-form .hours-range {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
   font-variant-numeric: tabular-nums;
 }
 
 .appt-form .hours-range .field {
-  flex: 1 1 7rem;
-  min-width: 7rem;
+  flex: 0 1 8rem;
+  min-width: 6.5rem;
+}
+
+.appt-form .hours-dash {
+  color: var(--subtle);
+}
+
+.appt-form .hours-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 40px;
+}
+
+/* Date-specific hours: date → hours (or Unavailable) → remove. */
+.appt-form .overrides-editor .editor-head {
+  align-items: flex-start;
+}
+
+.appt-form .overrides-editor .editor-head .field-hint {
+  margin: 2px 0 0;
 }
 
 .appt-form .override-row {
-  display: flex;
-  align-items: center;
+  display: grid;
+  grid-template-columns: 11rem minmax(0, 1fr) auto;
+  align-items: start;
   gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
 }
 
-.appt-form .override-row > .field {
-  flex: 0 1 11rem;
+.appt-form .override-hours {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  flex-wrap: wrap;
+  min-height: 40px;
 }
 
-.appt-form .override-row .hours-range {
-  flex: 1 1 14rem;
+.appt-form .override-hours .hours-off {
+  margin-top: 0;
+}
+
+/* Colour tag: six swatches, a native radio group (arrow keys move, Space picks). */
+.appt-form .tag-picker {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.appt-form .tag-picker > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-weight: 500;
+}
+
+.appt-form .tag-picker .field-hint,
+.appt-form .tag-picker .field-error {
+  margin: 0;
+}
+
+.appt-form .tag-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.appt-form .tag-swatch {
+  position: relative;
+  display: inline-grid;
+  cursor: pointer;
+}
+
+.appt-form .tag-swatch-input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.appt-form .tag-swatch-mark {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--t);
+  color: var(--card);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.appt-form .tag-swatch-mark svg {
+  opacity: 0;
+}
+
+.appt-form .tag-swatch:hover .tag-swatch-mark {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 3px var(--line-strong);
+}
+
+/* Picked: a ring in its own colour, a gap of card, and a tick. */
+.appt-form .tag-swatch-input:checked + .tag-swatch-mark {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--t);
+}
+
+.appt-form .tag-swatch-input:checked + .tag-swatch-mark svg {
+  opacity: 1;
+}
+
+.appt-form .tag-swatch-input:focus-visible + .tag-swatch-mark {
+  box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--t), var(--focus-ring);
 }
 
 .appt-form .input-with-unit {
@@ -2646,6 +2876,19 @@
     grid-column: 1 / -1;
     grid-row: 2;
   }
+
+  .appt-form .hours-range .field {
+    flex: 1 1 6.5rem;
+  }
+
+  .appt-form .override-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .appt-form .override-hours {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }
 
 /* ---- Bookings: the agenda ---- */
@@ -2667,13 +2910,171 @@
   border-radius: var(--radius) var(--radius) 0 0;
 }
 
-.screen-bookings .agenda-group:last-child .agenda-row:last-child {
+.screen-bookings .agenda-group:last-child .bk-row:last-child {
   border-bottom: 0;
 }
 
-.screen-bookings .agenda-actions {
+/* Tabs, then one toolbar line (when · type | search), then the list. */
+.screen-bookings .bk-panel {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* A row (MOBBIN-REFERENCES §4): time + place | title, guest, answers | price, status, actions. */
+.screen-bookings .bk-row {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--bk-row-h, 56px);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.screen-bookings .bk-row:hover {
+  background: var(--hover);
+}
+
+.screen-bookings .bk-row[aria-busy='true'] {
+  opacity: 0.6;
+}
+
+.screen-bookings .bk-when,
+.screen-bookings .bk-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.screen-bookings .bk-time {
+  font-weight: 600;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.screen-bookings .bk-row[data-status='cancelled'] .bk-time {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.screen-bookings .bk-when-sub {
   display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.screen-bookings .bk-place,
+.screen-bookings .bk-join {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 0.8rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-bookings .bk-place-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-bookings .bk-join {
+  color: var(--accent-text);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.screen-bookings .bk-join:hover {
+  text-decoration: underline;
+}
+
+.screen-bookings .bk-join:focus-visible {
+  outline: none;
+  border-radius: var(--radius-xs);
+  box-shadow: var(--focus-ring);
+}
+
+.screen-bookings .bk-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+}
+
+.screen-bookings .bk-title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-bookings .bk-guest {
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-bookings .bk-guest strong {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.screen-bookings .bk-end {
+  display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.screen-bookings .bk-paid {
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-bookings .bk-paid.is-free {
+  color: var(--muted);
+}
+
+.screen-bookings .bk-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+@media (max-width: 760px) {
+  .screen-bookings .bk-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .screen-bookings .bk-when {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .screen-bookings .bk-main {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .screen-bookings .bk-end {
+    grid-column: 2;
+    grid-row: 1;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
 }
 
 .screen-bookings .range-form {

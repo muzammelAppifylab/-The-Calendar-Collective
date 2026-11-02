@@ -158,6 +158,48 @@ export const defaultBookingFilter = (): BookingFilter => ({
   tz: browserTimeZone(),
 });
 
+/**
+ * The Bookings screen's view: a status tab, a date window, search and type. It maps onto the
+ * API's filter (`when`, `status`, …) in ONE place, so the route's loader warms the same key.
+ * "Any time" means the tab's own window: upcoming for Upcoming and Pending payment, before now
+ * for Past, everything for Cancelled.
+ */
+export type BookingTab = 'upcoming' | 'pending' | 'past' | 'cancelled';
+export type BookingDate = 'any' | 'today' | 'week' | 'month' | 'range';
+export interface BookingView {
+  tab: BookingTab;
+  date: BookingDate;
+  from: string;
+  to: string;
+  search: string;
+  type: BookingFilter['type'];
+}
+export const BOOKING_TABS: {value: BookingTab; label: string}[] = [
+  {value: 'upcoming', label: 'Upcoming'},
+  {value: 'pending', label: 'Pending payment'},
+  {value: 'past', label: 'Past'},
+  {value: 'cancelled', label: 'Cancelled'},
+];
+const TAB_FILTER: Record<BookingTab, {when: BookingFilter['when']; status: BookingFilter['status']}> = {
+  upcoming: {when: 'upcoming', status: 'CONFIRMED'},
+  pending: {when: 'upcoming', status: 'PENDING_PAYMENT'},
+  past: {when: 'past', status: ''},
+  cancelled: {when: 'all', status: 'CANCELLED'},
+};
+export const defaultBookingView = (tab: BookingTab = 'upcoming'): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: ''});
+export const bookingFilterOf = (view: BookingView): BookingFilter => {
+  const base = TAB_FILTER[view.tab];
+  return {
+    ...defaultBookingFilter(),
+    status: base.status,
+    when: view.date === 'any' ? base.when : view.date,
+    from: view.date === 'range' ? view.from : '',
+    to: view.date === 'range' ? view.to : '',
+    search: view.search,
+    type: view.type,
+  };
+};
+
 /** The overview's tiles: the first page of today's and upcoming bookings (never a count). */
 export const firstTodayBookingsQuery = () =>
   queryOptions({

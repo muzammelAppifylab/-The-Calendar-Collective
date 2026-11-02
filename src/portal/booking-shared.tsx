@@ -14,9 +14,9 @@ export type TagN = (typeof TAGS)[number];
 export const TAG_NAMES: Record<TagN, string> = {1: 'Marigold', 2: 'Fern', 3: 'Lagoon', 4: 'Slate', 5: 'Plum', 6: 'Berry'};
 
 /**
- * An appointment's colour. The design stores `tag: 1..6` per type, "default by creation
- * order"; until the backend keeps one (TODO(backend): `Appointment.tag`), it follows the id,
- * which IS the creation order, so a type keeps its colour everywhere.
+ * An appointment's colour: its stored `tag` (1..6, picked in the appointment drawer). One
+ * saved without a tag (`null` = the default) follows its id, which is the creation order, so
+ * it still keeps one colour everywhere; so do rows that carry no tag (a booking's appointment).
  */
 export const tagOf = (appointment: {id: number; tag?: number | null}): TagN => {
   const stored = appointment.tag;

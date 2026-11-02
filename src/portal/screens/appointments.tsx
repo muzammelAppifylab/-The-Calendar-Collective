@@ -1,22 +1,20 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Link} from '@tanstack/react-router';
-import {type FormEvent, useState} from 'react';
+import {useNavigate} from '@tanstack/react-router';
+import {type FormEvent, type ReactNode, useState} from 'react';
 
 import type {AppointmentAdmin, AppointmentSummary} from '../../lib/booking';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
-import {bookingUrl, capacityLabel, copyText, formatDuration, LOCATION_LABELS, TYPE_LABELS, TypeTile} from '../booking-shared';
-import {appointmentQuery, appointmentsQuery, NO_APPOINTMENT_FILTER} from '../queries';
-import {ago, useMe} from '../shared';
+import {bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
+import {appointmentQuery, appointmentsQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
+import {useMe} from '../shared';
 import {
   Badge,
   Button,
-  buttonClass,
   Card,
-  type Column,
-  DataTable,
   EmptyState,
   ErrorNote,
   Icon,
+  type IconName,
   IconButton,
   LoadMore,
   Menu,
@@ -25,31 +23,49 @@ import {
   SearchInput,
   SegmentedControl,
   Select,
-  StatusBadge,
+  Skeleton,
+  Switch,
   useConfirm,
   useToast,
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 
-const STATUS_TONES = {LIVE: 'success', DRAFT: 'neutral'} as const;
-const STATUS_LABELS = {LIVE: 'Live', DRAFT: 'Draft'} as const;
+/**
+ * A list row may carry its prices (`priceKeys`) when the list route sends them; until then
+ * (TODO(backend): `priceKeys` on `AppointmentSummary`) the Free / price chip is left out.
+ */
+type Row = AppointmentSummary & {priceKeys?: string[]};
+
+/** One meta chip: icon + words (never an icon alone). */
+function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
+  return (
+    <li className="appt-chip">
+      <Icon name={icon} size={14} />
+      {children}
+    </li>
+  );
+}
 
 /**
  * `/dashboard/appointments`: the bookable types (holders of `manageAppointments`,
- * or `manageOwnAppointments` for the ones they host). Create and edit in the
- * wizard drawer; publish / unpublish / delete from the row menu.
+ * or `manageOwnAppointments` for the ones they host), as ONE bordered list of rows
+ * (docs/design/MOBBIN-REFERENCES.md §3). Each row: the type's colour tile, title and
+ * `/book/slug`, meta chips; on the right the Live switch, Copy link, open the booking
+ * page and ⋯ (edit, embed code, delete). Create and edit in the wizard drawer.
  */
 export function Appointments() {
   const me = useMe();
   const canMagic = Boolean(me.data?.abilities.manageMagicSlots);
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const confirm = useConfirm();
   const toast = useToast();
 
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
   const [search, setSearch] = useState('');
   const list = useInfiniteQuery(appointmentsQuery(filter));
-  const rows = list.data?.pages.flatMap(page => page.items);
+  const rows = list.data?.pages.flatMap(page => page.items) as Row[] | undefined;
+  const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKeys?.length))});
 
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
@@ -72,7 +88,7 @@ export function Appointments() {
 
   const busyKey = (setStatus.isPending && setStatus.variables?.id) || (remove.isPending && remove.variables) || null;
 
-  const copyLink = async (a: AppointmentSummary) => {
+  const copyLink = async (a: Row) => {
     const ok = await copyText(bookingUrl(a.slug));
     if (ok) {
       setCopiedId(a.id);
@@ -80,7 +96,7 @@ export function Appointments() {
     } else toast.danger('Copy did not work. Open the booking page and copy its address.');
   };
 
-  const askDelete = (a: AppointmentSummary) =>
+  const askDelete = (a: Row) =>
     void confirm({
       title: `Delete “${a.title}”?`,
       body:
@@ -92,7 +108,10 @@ export function Appointments() {
       action: () => remove.mutateAsync(a.id),
     }).then(ok => ok && toast.success(`Deleted “${a.title}”.`));
 
-  const askUnpublish = (a: AppointmentSummary) =>
+  /** Live → Draft closes a public page: confirm first. Draft → Live applies at once. */
+  const toggleLive = (a: Row, live: boolean) => {
+    setStatus.reset();
+    if (live) return setStatus.mutate({id: a.id, status: 'LIVE', title: a.title});
     void confirm({
       title: `Set “${a.title}” to Draft?`,
       body: 'Its booking page closes and nobody can book it. Bookings already made stay as they are.',
@@ -101,67 +120,93 @@ export function Appointments() {
       tone: 'primary',
       action: () => setStatus.mutateAsync({id: a.id, status: 'DRAFT', title: a.title}),
     });
+  };
 
-  const columns: Column<AppointmentSummary>[] = [
-    {
-      key: 'title',
-      header: 'Appointment',
-      cell: a => (
-        <div className="appt-cell">
-          <TypeTile appointment={a} small />
-          <span className="appt-cell-text">
-            <button type="button" className="cell-title link-button" onClick={() => setDrawer(a.id)} disabled={busyKey !== null}>
+  const priceChip = (a: Row) => {
+    if (!a.priceKeys) return null;
+    if (!a.priceKeys.length) return <Chip icon="credit-card">Free</Chip>;
+    const price = prices.data?.prices.find(p => p.key === a.priceKeys![0]);
+    const amount = price ? formatMoney(price.amountCents, price.currency) : 'Paid';
+    return <Chip icon="credit-card">{a.priceKeys.length > 1 ? `From ${amount}` : amount}</Chip>;
+  };
+
+  const row = (a: Row) => {
+    const busy = busyKey === a.id;
+    const otherBusy = busyKey !== null && !busy;
+    const locked = a.type === 'MAGIC_SLOT' && !canMagic;
+    const live = a.status === 'LIVE';
+    const items: MenuItem[] = [
+      {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
+      ...(a.type === 'MAGIC_SLOT' && canMagic
+        ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
+        : []),
+      'separator',
+      {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a), disabled: locked},
+    ];
+    return (
+      <li key={a.id} className="appt-row" aria-busy={busy || undefined}>
+        <TypeTile appointment={a} />
+        <div className="appt-main">
+          <div className="appt-title-line">
+            <button type="button" className="appt-title link-button" onClick={() => setDrawer(a.id)} disabled={busyKey !== null || locked}>
               {a.title}
             </button>
-            <span className="cell-sub num">
-              {formatDuration(a.durationMin)} · {LOCATION_LABELS[a.locationKind]} · {capacityLabel(a.capacity)}
-            </span>
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: 'type',
-      header: 'Type',
-      width: 'shrink',
-      cell: a => (a.type === 'MAGIC_SLOT' ? <Badge tone="brand" icon="sparkles">Magic Slot</Badge> : <span className="muted">{TYPE_LABELS.STANDARD}</span>),
-    },
-    {key: 'status', header: 'Status', width: 'shrink', cell: a => <StatusBadge tone={STATUS_TONES[a.status]}>{STATUS_LABELS[a.status]}</StatusBadge>},
-    {key: 'host', header: 'Host', hideOnMobile: true, cell: a => a.host?.name ?? <span className="muted">No host</span>},
-    {key: 'updated', header: 'Updated', width: 'shrink', hideOnMobile: true, cell: a => ago(a.updatedAt)},
-    {
-      key: 'actions',
-      header: 'Actions',
-      actions: true,
-      cell: a => {
-        if (busyKey === a.id) return <IconButton icon="more" label={`Working on “${a.title}”`} size="sm" pending />;
-        const locked = a.type === 'MAGIC_SLOT' && !canMagic;
-        const items: MenuItem[] = [
-          {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
-          a.status === 'LIVE'
-            ? {label: 'Set to Draft', icon: 'ban', onSelect: () => askUnpublish(a), disabled: locked}
-            : {label: 'Go live', icon: 'zap', onSelect: () => setStatus.mutate({id: a.id, status: 'LIVE', title: a.title}), disabled: locked},
-          {label: 'Open booking page', icon: 'external', onSelect: () => void window.open(bookingUrl(a.slug), '_blank', 'noopener'), disabled: a.status !== 'LIVE'},
-          'separator',
-          {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a), disabled: locked},
-        ];
-        return (
-          <div className="row-actions">
-            {a.type === 'MAGIC_SLOT' && canMagic && (
-              <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/embeds" search={{id: a.id}}>
-                <Icon name="code" size={16} />
-                <span className="hide-mobile">Embed</span>
-              </Link>
+            {a.type === 'MAGIC_SLOT' && (
+              <Badge tone="brand" icon="sparkles">
+                Magic Slot
+              </Badge>
             )}
-            <Button variant="ghost" size="sm" icon={copiedId === a.id ? 'check' : 'link'} onClick={() => void copyLink(a)} disabled={busyKey !== null || a.status !== 'LIVE'} title={a.status !== 'LIVE' ? 'Go live first: a draft has no public link.' : undefined}>
-              {copiedId === a.id ? 'Copied' : 'Copy link'}
-            </Button>
-            <Menu label={`Actions for “${a.title}”`} disabled={busyKey !== null} items={items} />
+            {!live && <Badge>Draft</Badge>}
           </div>
-        );
-      },
-    },
-  ];
+          <p className="appt-slug">/book/{a.slug}</p>
+          <ul className="appt-chips" aria-label="Details">
+            <Chip icon="clock">{formatDuration(a.durationMin)}</Chip>
+            <Chip icon={LOCATION_ICONS[a.locationKind]}>{LOCATION_LABELS[a.locationKind]}</Chip>
+            <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
+            {priceChip(a)}
+            {a.host && <Chip icon="user">{a.host.name}</Chip>}
+          </ul>
+        </div>
+        <div className="appt-actions">
+          <div className="appt-live">
+            <Switch
+              label={
+                <>
+                  Live<span className="visually-hidden">: “{a.title}”</span>
+                </>
+              }
+              checked={live}
+              pending={busy && setStatus.isPending}
+              disabled={otherBusy || locked || (busy && remove.isPending)}
+              onChange={on => toggleLive(a, on)}
+            />
+          </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon={copiedId === a.id ? 'check' : 'link'}
+            onClick={() => void copyLink(a)}
+            disabled={busyKey !== null || !live}
+            title={!live ? 'Go live first: a draft has no public link.' : undefined}>
+            {copiedId === a.id ? 'Copied' : 'Copy link'}
+          </Button>
+          <IconButton
+            icon="external"
+            size="sm"
+            variant="ghost"
+            label={live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
+            disabled={busyKey !== null || !live}
+            onClick={() => void window.open(bookingUrl(a.slug), '_blank', 'noopener,noreferrer')}
+          />
+          {busy && remove.isPending ? (
+            <IconButton icon="more" label={`Deleting “${a.title}”`} size="sm" pending />
+          ) : (
+            <Menu label={`More actions for “${a.title}”`} disabled={busyKey !== null} items={items} />
+          )}
+        </div>
+      </li>
+    );
+  };
 
   const filtered = Boolean(filter.status || filter.type || filter.search);
   const rowError = setStatus.error;
@@ -169,6 +214,60 @@ export function Appointments() {
     event.preventDefault();
     setFilter(current => ({...current, search: search.trim()}));
   };
+
+  const body = list.error && !rows?.length ? (
+    <div className="card-body">
+      <ErrorNote error={list.error} />
+    </div>
+  ) : list.isPending ? (
+    <ul className="appt-list" aria-hidden="true">
+      {Array.from({length: 4}, (_, i) => (
+        <li key={i} className="appt-row is-skeleton">
+          <span className="type-tile" />
+          <div className="appt-main">
+            <Skeleton width="third" />
+            <Skeleton width="half" />
+          </div>
+        </li>
+      ))}
+      <li className="visually-hidden" role="status">
+        Loading…
+      </li>
+    </ul>
+  ) : !rows?.length ? (
+    filtered ? (
+      <EmptyState
+        icon="search"
+        title="No appointments match"
+        action={
+          <Button
+            variant="secondary"
+            onClick={() => {
+              setSearch('');
+              setFilter(NO_APPOINTMENT_FILTER);
+            }}>
+            Clear filters
+          </Button>
+        }>
+        Try another title, or show every status and type.
+      </EmptyState>
+    ) : (
+      <EmptyState
+        icon="calendar"
+        title="No appointments yet"
+        action={
+          <Button icon="plus" onClick={() => setDrawer('new')}>
+            New appointment
+          </Button>
+        }>
+        Create one, set your hours, and share its booking link.
+      </EmptyState>
+    )
+  ) : (
+    <ul className="appt-list" aria-label="Appointments">
+      {rows.map(row)}
+    </ul>
+  );
 
   return (
     <div className="app-page screen-appointments">
@@ -183,6 +282,12 @@ export function Appointments() {
       />
 
       <div className="toolbar">
+        <form className="toolbar-group appt-search" role="search" onSubmit={onSearch} noValidate>
+          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
+          <Button type="submit" variant="secondary">
+            Search
+          </Button>
+        </form>
         <div className="toolbar-group">
           <SegmentedControl
             label="Status"
@@ -205,57 +310,11 @@ export function Appointments() {
             ]}
           />
         </div>
-        <form className="toolbar-group" role="search" onSubmit={onSearch} noValidate>
-          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-        </form>
       </div>
 
       {rowError && <ErrorNote error={rowError} />}
 
-      <Card flush>
-        <DataTable
-          caption="Appointments"
-          columns={columns}
-          rows={rows}
-          rowKey={a => a.id}
-          loading={list.isPending}
-          error={list.error}
-          busyKey={busyKey}
-          empty={
-            filtered ? (
-              <EmptyState
-                icon="search"
-                title="No appointments match"
-                action={
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setSearch('');
-                      setFilter(NO_APPOINTMENT_FILTER);
-                    }}>
-                    Clear filters
-                  </Button>
-                }>
-                Try another title, or show every status and type.
-              </EmptyState>
-            ) : (
-              <EmptyState
-                icon="calendar"
-                title="No appointments yet"
-                action={
-                  <Button variant="secondary" icon="plus" onClick={() => setDrawer('new')}>
-                    New appointment
-                  </Button>
-                }>
-                Create one, set your hours, and share its booking link.
-              </EmptyState>
-            )
-          }
-        />
-      </Card>
+      <Card flush>{body}</Card>
       <LoadMore query={list} />
 
       <AppointmentDrawer

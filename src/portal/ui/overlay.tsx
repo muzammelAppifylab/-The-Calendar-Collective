@@ -292,6 +292,7 @@ export function Menu({
   items,
   label,
   trigger,
+  icon = 'more',
   disabled,
   align = 'end',
 }: {
@@ -300,6 +301,8 @@ export function Menu({
   label: string;
   /** A custom trigger's content (the user menu's avatar); default ⋯. */
   trigger?: ReactNode;
+  /** The default trigger's icon (⋯); another one for a menu of one kind of action (copy to…). */
+  icon?: IconName;
   disabled?: boolean;
   align?: 'start' | 'end';
 }) {
@@ -376,7 +379,7 @@ export function Menu({
             setOpen(true);
           }
         }}>
-        {trigger ?? <Icon name="more" size={16} />}
+        {trigger ?? <Icon name={icon} size={16} />}
       </button>
       {open && (
         <div ref={list} id={id} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>

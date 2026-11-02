@@ -13,7 +13,7 @@ import {
 } from '../../lib/booking';
 import {ApiError} from '../api';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
-import {formatMoney, LOCATION_ICONS} from '../booking-shared';
+import {formatMoney, LOCATION_ICONS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {browserTimeZone, hostsQuery, pricesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
@@ -25,10 +25,13 @@ import {
   Icon,
   IconButton,
   LoadingBlock,
+  Menu,
+  type MenuItem,
   Notice,
   RadioCards,
   rules,
   Select,
+  Switch,
   useForm,
   useToast,
 } from '../ui';
@@ -144,6 +147,7 @@ const RULES = {
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
 const STEP2_FIELDS = new Set([
   'title',
+  'tag',
   'durationCustom',
   'locationKind',
   'locationText',
@@ -307,6 +311,8 @@ export function AppointmentDrawer({
   const [overrides, setOverrides] = useState<Override[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
+  // The colour tag: null = not picked (the default colour; an old type keeps its id's colour).
+  const [tag, setTag] = useState<TagN | null>(null);
   const [arrayServer, setArrayServer] = useState<Record<string, string>>({});
   const [saveAs, setSaveAsState] = useState<'LIVE' | 'DRAFT'>('LIVE');
   // Read by the submit in the same click as the button that set it (state would still be stale).
@@ -342,6 +348,7 @@ export function AppointmentDrawer({
       setOverrides(state.overrides);
       setQuestions(state.questions);
       setPriceKeys(state.priceKeys);
+      setTag(tagOf(editing));
       setSaveAs(editing.status);
       setStep(2);
     } else {
@@ -350,6 +357,7 @@ export function AppointmentDrawer({
       setOverrides([]);
       setQuestions([]);
       setPriceKeys([]);
+      setTag(null);
       setSaveAs('LIVE');
       setStep(canMagic ? 1 : 2);
     }
@@ -404,6 +412,7 @@ export function AppointmentDrawer({
       type: v.type as AppointmentPayload['type'],
       status: saveAsRef.current,
       title: String(v.title).trim(),
+      tag,
       ...(String(v.slug).trim() ? {slug: String(v.slug).trim().toLowerCase()} : {}),
       durationMin,
       locationKind: v.locationKind as AppointmentPayload['locationKind'],
@@ -453,7 +462,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -511,7 +520,16 @@ export function AppointmentDrawer({
     setWeek(current => current.map((day, d) => (d === weekday ? day.filter((_, i) => i !== index) : day)));
   const toggleDay = (weekday: number, on: boolean) =>
     setWeek(current => current.map((day, d) => (d === weekday ? (on ? [{start: '09:00', end: '17:00'}] : []) : day)));
-  const copyMonday = () => setWeek(current => current.map((day, d) => (d >= 2 && d <= 5 ? current[1]!.map(r => ({...r})) : day)));
+  /** Copy one day's ranges onto other days (the copy-to menu on each row). */
+  const copyDay = (from: number, to: number[]) =>
+    setWeek(current => current.map((day, d) => (to.includes(d) && d !== from ? current[from]!.map(r => ({...r})) : day)));
+  const copyMenu = (from: number): MenuItem[] => [
+    {label: 'Copy to weekdays (Mon–Fri)', icon: 'copy', onSelect: () => copyDay(from, [1, 2, 3, 4, 5])},
+    {label: 'Copy to every day', icon: 'copy', onSelect: () => copyDay(from, [0, 1, 2, 3, 4, 5, 6])},
+    'separator',
+    ...WEEKDAYS.filter(w => w.day !== from).map(w => ({label: `Copy to ${w.name}`, onSelect: () => copyDay(from, [w.day])})),
+  ];
+  const addOverride = () => setOverrides(current => [...current, {key: nextKey(), date: '', closed: true, start: '09:00', end: '17:00'}]);
 
   const setOverride = (key: number, patch: Partial<Override>) =>
     setOverrides(current => current.map(o => (o.key === key ? {...o, ...patch} : o)));
@@ -578,6 +596,29 @@ export function AppointmentDrawer({
           <Field id="f-title" label="Title" error={err('title')} hint="Guests see it on the booking page.">
             <input {...fld('title')} autoComplete="off" placeholder="Intro call" />
           </Field>
+          <fieldset className="tag-picker" aria-describedby={err('tag') ? 'tag-error' : 'tag-hint'}>
+            <legend>Colour</legend>
+            <div className="tag-swatches">
+              {TAGS.map(n => (
+                <label key={n} className={`tag-swatch tag-${n}`} title={TAG_NAMES[n]}>
+                  <input type="radio" name="appointment-tag" value={n} checked={tag === n} onChange={() => setTag(n)} className="tag-swatch-input" />
+                  <span className="tag-swatch-mark" aria-hidden="true">
+                    <Icon name="check" size={14} />
+                  </span>
+                  <span className="visually-hidden">{TAG_NAMES[n]}</span>
+                </label>
+              ))}
+            </div>
+            {err('tag') ? (
+              <p className="field-error editor-error" id="tag-error" role="alert" tabIndex={-1}>
+                {err('tag')}
+              </p>
+            ) : (
+              <p className="field-hint" id="tag-hint">
+                {tag ? `${TAG_NAMES[tag]}: marks it in the dashboard and on its booking page.` : 'Marks it in the dashboard and on its booking page. Not picked: a colour is chosen for you.'}
+              </p>
+            )}
+          </fieldset>
           <RadioCards
             legend="Duration"
             name="duration"
@@ -637,18 +678,18 @@ export function AppointmentDrawer({
               <p className="editor-title" id="hours-title">
                 Weekly hours
               </p>
-              <Button variant="ghost" size="sm" icon="copy" onClick={copyMonday} disabled={!week[1]?.length}>
-                Copy Monday to weekdays
-              </Button>
             </div>
             <ul className="hours-days">
-              {WEEKDAYS.map(({day, name, short}) => {
+              {WEEKDAYS.map(({day, name}) => {
                 const ranges = week[day] ?? [];
+                const on = ranges.length > 0;
                 return (
-                  <li key={day} className="hours-day">
-                    <Checkbox label={short} checked={ranges.length > 0} onChange={on => toggleDay(day, on)} />
+                  <li key={day} className="hours-day" data-off={on ? undefined : ''}>
+                    <div className="hours-toggle">
+                      <Switch label={name} checked={on} onChange={value => toggleDay(day, value)} />
+                    </div>
                     <div className="hours-ranges">
-                      {ranges.length === 0 && <span className="muted hours-off">Unavailable</span>}
+                      {!on && <span className="hours-off">Unavailable</span>}
                       {ranges.map((range, i) => (
                         <div key={i} className="hours-range">
                           <div className="field">
@@ -657,7 +698,9 @@ export function AppointmentDrawer({
                             </label>
                             <input id={`wh-${day}-${i}-s`} type="time" value={range.start} onChange={e => setRange(day, i, {start: e.target.value})} />
                           </div>
-                          <span aria-hidden="true">–</span>
+                          <span className="hours-dash" aria-hidden="true">
+                            –
+                          </span>
                           <div className="field">
                             <label className="visually-hidden" htmlFor={`wh-${day}-${i}-e`}>
                               {name} range {i + 1} end
@@ -668,7 +711,10 @@ export function AppointmentDrawer({
                         </div>
                       ))}
                     </div>
-                    <IconButton icon="plus" size="sm" label={`Add hours on ${name}`} onClick={() => addRange(day)} />
+                    <div className="hours-tools">
+                      <IconButton icon="plus" size="sm" label={on ? `Add another range on ${name}` : `Add hours on ${name}`} onClick={() => addRange(day)} />
+                      <Menu icon="copy" label={`Copy ${name}'s hours to other days`} disabled={!on} items={copyMenu(day)} />
+                    </div>
                   </li>
                 );
               })}
@@ -684,51 +730,55 @@ export function AppointmentDrawer({
             )}
           </div>
 
-          <div className="overrides-editor" role="group" aria-labelledby="overrides-title">
+          <div className="overrides-editor" role="group" aria-labelledby="overrides-title" aria-describedby="overrides-hint">
             <div className="editor-head">
-              <p className="editor-title" id="overrides-title">
-                Date-specific hours
-              </p>
-              <Button
-                variant="ghost"
-                size="sm"
-                icon="plus"
-                disabled={overrides.length >= L.dateOverrides}
-                onClick={() => setOverrides(current => [...current, {key: nextKey(), date: '', closed: true, start: '09:00', end: '17:00'}])}>
-                Add a date
+              <div>
+                <p className="editor-title" id="overrides-title">
+                  Date-specific hours
+                </p>
+                <p className="field-hint" id="overrides-hint">
+                  Close a holiday, or open different hours on one date.
+                </p>
+              </div>
+              <Button variant="secondary" size="sm" icon="plus" disabled={overrides.length >= L.dateOverrides} onClick={addOverride}>
+                Add date
               </Button>
             </div>
-            {overrides.length === 0 ? (
-              <p className="field-hint">Close a holiday, or open different hours on one date.</p>
-            ) : (
+            {overrides.length > 0 && (
               <ul className="overrides-list">
                 {overrides.map((o, i) => (
                   <li key={o.key} className="override-row">
-                    <div className="field">
+                    <div className="field override-date">
                       <label className="visually-hidden" htmlFor={`ov-${o.key}-d`}>
                         Date change {i + 1}: date
                       </label>
                       <input id={`ov-${o.key}-d`} type="date" value={o.date} onChange={e => setOverride(o.key, {date: e.target.value})} />
                     </div>
-                    <Checkbox label="Closed" checked={o.closed} onChange={closed => setOverride(o.key, {closed})} />
-                    {!o.closed && (
-                      <div className="hours-range">
-                        <div className="field">
-                          <label className="visually-hidden" htmlFor={`ov-${o.key}-s`}>
-                            Date change {i + 1}: start
-                          </label>
-                          <input id={`ov-${o.key}-s`} type="time" value={o.start} onChange={e => setOverride(o.key, {start: e.target.value})} />
+                    <div className="override-hours">
+                      {o.closed ? (
+                        <span className="hours-off">Unavailable</span>
+                      ) : (
+                        <div className="hours-range">
+                          <div className="field">
+                            <label className="visually-hidden" htmlFor={`ov-${o.key}-s`}>
+                              Date change {i + 1}: start
+                            </label>
+                            <input id={`ov-${o.key}-s`} type="time" value={o.start} onChange={e => setOverride(o.key, {start: e.target.value})} />
+                          </div>
+                          <span className="hours-dash" aria-hidden="true">
+                            –
+                          </span>
+                          <div className="field">
+                            <label className="visually-hidden" htmlFor={`ov-${o.key}-e`}>
+                              Date change {i + 1}: end
+                            </label>
+                            <input id={`ov-${o.key}-e`} type="time" value={o.end} onChange={e => setOverride(o.key, {end: e.target.value})} />
+                          </div>
                         </div>
-                        <span aria-hidden="true">–</span>
-                        <div className="field">
-                          <label className="visually-hidden" htmlFor={`ov-${o.key}-e`}>
-                            Date change {i + 1}: end
-                          </label>
-                          <input id={`ov-${o.key}-e`} type="time" value={o.end} onChange={e => setOverride(o.key, {end: e.target.value})} />
-                        </div>
-                      </div>
-                    )}
-                    <IconButton icon="trash" size="sm" label={`Remove date change ${i + 1}`} onClick={() => setOverrides(current => current.filter(x => x.key !== o.key))} />
+                      )}
+                      <Checkbox label="Closed all day" checked={o.closed} onChange={closed => setOverride(o.key, {closed})} />
+                    </div>
+                    <IconButton icon="x" size="sm" label={`Remove date change ${i + 1}`} onClick={() => setOverrides(current => current.filter(x => x.key !== o.key))} />
                   </li>
                 ))}
               </ul>
