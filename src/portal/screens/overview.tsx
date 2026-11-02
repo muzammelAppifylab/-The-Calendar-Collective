@@ -1,7 +1,18 @@
 import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
-import {firstAuditQuery, firstJobsQuery, firstUsersQuery, healthQuery, siteQuery, twoFactorQuery} from '../queries';
+import type {BookingAdminRow} from '../../lib/booking';
+import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
+import {
+  firstAuditQuery,
+  firstJobsQuery,
+  firstTodayBookingsQuery,
+  firstUpcomingBookingsQuery,
+  firstUsersQuery,
+  healthQuery,
+  siteQuery,
+  twoFactorQuery,
+} from '../queries';
 import {ago, pageCount, useMe, when} from '../shared';
 import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
@@ -26,6 +37,12 @@ export function Overview() {
   const users = useQuery({...firstUsersQuery, enabled: Boolean(abilities?.manageUsers)});
   const jobs = useQuery({...firstJobsQuery, enabled: Boolean(abilities?.manageJobs)});
   const activity = useQuery({...firstAuditQuery, enabled: Boolean(abilities?.readAudit)});
+  // Bookings: the FIRST page of today's and of upcoming (never a count), under ['bookings'].
+  const seesBookings = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
+  const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
+  const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
+  const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT');
+  const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
   const firstName = viewer?.name?.split(/\s+/)[0];
 
@@ -75,7 +92,12 @@ export function Overview() {
               <Icon name="globe" size={18} />
               View the website
             </a>
-            {abilities?.manageJobs && (
+            {abilities?.manageAppointments || abilities?.manageOwnAppointments ? (
+              <Link className={buttonClass()} to="/appointments">
+                <Icon name="calendar" size={18} />
+                Appointments
+              </Link>
+            ) : abilities?.manageJobs && (
               <Link className={buttonClass()} to="/jobs">
                 <Icon name="plus" size={18} />
                 Post a job
@@ -99,6 +121,24 @@ export function Overview() {
       )}
 
       <div className="stat-grid">
+        {seesBookings && (
+          <>
+            <Stat
+              label="Today's bookings"
+              icon="calendar-check"
+              value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
+              hint={today.error ? 'Could not load' : 'Confirmed or awaiting payment'}
+              to="/bookings"
+            />
+            <Stat
+              label="Upcoming"
+              icon="calendar"
+              value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
+              hint={upcoming.error ? 'Could not load' : 'From now on'}
+              to="/bookings"
+            />
+          </>
+        )}
         {abilities?.manageUsers && (
           <Stat
             label="Users"
@@ -131,6 +171,65 @@ export function Overview() {
           hint={twoFactor.data ? (twoFactor.data.enabled ? 'Two-step sign-in is on' : 'Two-step sign-in is off') : undefined}
         />
       </div>
+
+      {seesBookings && (
+        <Card
+          title="Upcoming"
+          description="The next bookings, soonest first."
+          flush
+          className="upcoming-card"
+          actions={
+            <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/bookings">
+              View all
+              <Icon name="arrow-right" size={16} />
+            </Link>
+          }>
+          {upcoming.error ? (
+            <div className="card-body">
+              <ErrorNote error={upcoming.error} />
+            </div>
+          ) : upcoming.isPending ? (
+            <div className="card-body">
+              <LoadingBlock rows={3} />
+            </div>
+          ) : next.length ? (
+            <ul className="list">
+              {next.map(b => {
+                const start = new Date(b.startsAt);
+                return (
+                  <li key={b.id} className="list-row">
+                    <span className="date-ticket" aria-hidden="true">
+                      <span className="date-ticket-wd">{start.toLocaleDateString(undefined, {weekday: 'short'})}</span>
+                      <span className="date-ticket-day">{start.getDate()}</span>
+                    </span>
+                    <div className="list-row-text">
+                      <p className="list-row-title">
+                        <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
+                          <i className="type-dot" aria-hidden="true" />
+                          {b.appointment.title}
+                        </span>
+                      </p>
+                      <p className="list-row-sub">
+                        <time className="num" dateTime={b.startsAt}>
+                          {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
+                        </time>{' '}
+                        · {b.invitee.name}
+                      </p>
+                    </div>
+                    <span className="list-row-end">
+                      <BookingStatusBadge status={b.status} />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <EmptyState icon="calendar-check" title="Nothing booked yet">
+              New bookings show here, soonest first.
+            </EmptyState>
+          )}
+        </Card>
+      )}
 
       <div className="grid-main-side">
         {abilities?.readAudit ? (

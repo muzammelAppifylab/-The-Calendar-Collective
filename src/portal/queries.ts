@@ -3,6 +3,7 @@ import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 import type {AdminUser, AuditRow, JobsPage, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
 import {api, read} from './api';
+import {type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
 import type {Me} from './shared';
 
 /**
@@ -106,4 +107,92 @@ export type DeviceSession = {id: string; device: string; lastActiveAt: string; c
 export const sessionsQuery = queryOptions({
   queryKey: ['account', 'sessions'],
   queryFn: () => read<{sessions: DeviceSession[]}>(api.auth.sessions.$get()),
+});
+
+// ---- The booking platform (src/portal/booking-api.ts) ----
+// Keys: ['appointments', …], ['bookings', …], ['booking-settings'], ['prices'].
+
+/** `/dashboard/appointments`: newest first, filtered by status, type and title. */
+export const appointmentsQuery = (filter: AppointmentFilter) =>
+  infiniteQueryOptions({
+    queryKey: ['appointments', 'list', filter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.appointments(filter, pageParam),
+    getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
+  });
+
+export const NO_APPOINTMENT_FILTER: AppointmentFilter = {status: '', type: '', search: ''};
+export const MAGIC_SLOT_FILTER: AppointmentFilter = {status: '', type: 'MAGIC_SLOT', search: ''};
+
+/** One appointment with everything the edit drawer needs. */
+export const appointmentQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['appointments', 'one', id],
+    queryFn: () => bookingApi.appointment(id),
+  });
+
+/** `/dashboard/bookings`: the agenda, keyset paged, filters in the key. */
+export const bookingsQuery = (filter: BookingFilter) =>
+  infiniteQueryOptions({
+    queryKey: ['bookings', 'list', filter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.bookings(filter, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+export const browserTimeZone = () => {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+};
+
+export const defaultBookingFilter = (): BookingFilter => ({
+  when: 'upcoming',
+  from: '',
+  to: '',
+  search: '',
+  type: '',
+  status: '',
+  tz: browserTimeZone(),
+});
+
+/** The overview's tiles: the first page of today's and upcoming bookings (never a count). */
+export const firstTodayBookingsQuery = () =>
+  queryOptions({
+    queryKey: ['bookings', 'first', 'today', browserTimeZone()],
+    queryFn: () => bookingApi.bookings({...defaultBookingFilter(), when: 'today'}),
+  });
+export const firstUpcomingBookingsQuery = () =>
+  queryOptions({
+    queryKey: ['bookings', 'first', 'upcoming', browserTimeZone()],
+    queryFn: () => bookingApi.bookings(defaultBookingFilter()),
+  });
+
+/** One booking's details (answers, the guest's email for holders of `site:user:read`). */
+export const bookingQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['bookings', 'one', id],
+    queryFn: () => bookingApi.booking(id),
+  });
+
+export const bookingSettingsQuery = queryOptions({
+  queryKey: ['booking-settings'],
+  queryFn: () => bookingApi.settings(),
+});
+
+/** One-time prices an appointment can charge. Changes rarely. */
+export const pricesQuery = queryOptions({
+  queryKey: ['prices'],
+  queryFn: () => bookingApi.prices(),
+  staleTime: 5 * 60_000,
+  retry: false,
+});
+
+/** Active users, for the host picker (first page: the site's staff are few). */
+export const hostsQuery = queryOptions({
+  queryKey: ['users', 'hosts'],
+  queryFn: () => read<UsersPage>(api.admin.users.$get({query: {before: '', email: '', status: 'active'}})),
+  staleTime: 60_000,
 });

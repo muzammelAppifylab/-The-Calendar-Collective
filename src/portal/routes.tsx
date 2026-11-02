@@ -16,8 +16,16 @@ import {useEffect, useRef, useState} from 'react';
 import type {Abilities} from '../lib/types';
 import {logout} from '../platform/browser';
 import {
+  appointmentsQuery,
   auditQuery,
+  bookingSettingsQuery,
+  bookingsQuery,
+  defaultBookingFilter,
   firstAuditQuery,
+  firstTodayBookingsQuery,
+  firstUpcomingBookingsQuery,
+  MAGIC_SLOT_FILTER,
+  NO_APPOINTMENT_FILTER,
   firstJobsQuery,
   firstUsersQuery,
   healthQuery,
@@ -109,7 +117,11 @@ export function RouteError({error}: ErrorComponentProps) {
   );
 }
 
-type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities};
+/** `ability`: shown when the visitor has it (a list: ANY of them). */
+type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]};
+
+const allowed = (item: NavItem, abilities: Abilities | undefined) =>
+  !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]);
 
 /**
  * The sidebar, in groups. `ability` hides an item the visitor may not use;
@@ -122,6 +134,15 @@ const NAV_GROUPS: {label: string; items: NavItem[]}[] = [
     items: [
       {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
       {to: '/account', label: 'Your account', icon: 'user'},
+    ],
+  },
+  {
+    label: 'Scheduling',
+    items: [
+      {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
+      {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
+      {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
+      {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
     ],
   },
   {
@@ -273,7 +294,7 @@ function Shell() {
         </a>
         <nav className="app-nav" aria-label="Dashboard">
           {NAV_GROUPS.map(group => {
-            const items = group.items.filter(item => !item.ability || abilities?.[item.ability]);
+            const items = group.items.filter(item => allowed(item, abilities));
             if (!items.length) return null;
             return (
               <div className="app-nav-group" key={group.label}>
@@ -366,6 +387,9 @@ const overviewRoute = createRoute({
     const [me] = await Promise.all([queryClient.ensureQueryData(meQuery).catch(() => null), warm(queryClient.ensureQueryData(healthQuery), queryClient.ensureQueryData(twoFactorQuery), queryClient.ensureQueryData(siteQuery))]);
     const can = me?.abilities;
     await warm(
+      ...(can?.seeBookings || can?.seeOwnBookings
+        ? [queryClient.ensureQueryData(firstTodayBookingsQuery()), queryClient.ensureQueryData(firstUpcomingBookingsQuery())]
+        : []),
       ...(can?.manageUsers ? [queryClient.ensureQueryData(firstUsersQuery)] : []),
       ...(can?.manageJobs ? [queryClient.ensureQueryData(firstJobsQuery)] : []),
       ...(can?.readAudit ? [queryClient.ensureQueryData(firstAuditQuery)] : [])
@@ -410,6 +434,40 @@ const rolesRoute = createRoute({
     warm(queryClient.ensureQueryData(rolesQuery), queryClient.ensureQueryData(permissionsQuery)),
   component: lazyRouteComponent(() => import('./screens/roles'), 'Roles'),
 });
+const appointmentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/appointments',
+  staticData: {title: 'Appointments'},
+  loader: ({context: {queryClient}}) =>
+    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
+});
+const bookingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/bookings',
+  staticData: {title: 'Bookings'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(bookingsQuery(defaultBookingFilter()))),
+  component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
+});
+const embedsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/embeds',
+  staticData: {title: 'Magic Slot embeds'},
+  // `?id=12`: open on one Magic Slot (the Appointments row's "Embed" link).
+  validateSearch: (search: Record<string, unknown>): {id?: number} => {
+    const id = Number(search.id);
+    return Number.isSafeInteger(id) && id > 0 ? {id} : {};
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(MAGIC_SLOT_FILTER))),
+  component: lazyRouteComponent(() => import('./screens/embeds'), 'Embeds'),
+});
+const bookingSettingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/booking-settings',
+  staticData: {title: 'Booking settings'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(bookingSettingsQuery)),
+  component: lazyRouteComponent(() => import('./screens/booking-settings'), 'BookingSettings'),
+});
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activity',
@@ -434,6 +492,10 @@ const devRoutes = import.meta.env.DEV
 export const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountRoute,
+  appointmentsRoute,
+  bookingsRoute,
+  embedsRoute,
+  bookingSettingsRoute,
   jobsRoute,
   usersRoute,
   rolesRoute,

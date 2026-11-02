@@ -1,0 +1,116 @@
+import type {AppointmentType, BookingStatus, LocationKind} from '../lib/booking';
+import {Icon, type IconName, type Tone} from './ui';
+
+/**
+ * Small pieces the booking screens share (appointments, bookings, embeds,
+ * overview). Look: `src/styles/booking.css` (tags, status badges, agenda) and
+ * docs/design/DESIGN-SYSTEM.md. No hex, no inline styles: a type's colour is
+ * ONE `.tag-N` class.
+ */
+
+/** The six collective hues. */
+export const TAGS = [1, 2, 3, 4, 5, 6] as const;
+export type TagN = (typeof TAGS)[number];
+export const TAG_NAMES: Record<TagN, string> = {1: 'Marigold', 2: 'Fern', 3: 'Lagoon', 4: 'Slate', 5: 'Plum', 6: 'Berry'};
+
+/**
+ * An appointment's colour. The design stores `tag: 1..6` per type, "default by creation
+ * order"; until the backend keeps one (TODO(backend): `Appointment.tag`), it follows the id,
+ * which IS the creation order, so a type keeps its colour everywhere.
+ */
+export const tagOf = (appointment: {id: number; tag?: number | null}): TagN => {
+  const stored = appointment.tag;
+  if (stored && stored >= 1 && stored <= 6) return stored as TagN;
+  return ((((appointment.id - 1) % 6) + 6) % 6 + 1) as TagN;
+};
+export const tagClass = (appointment: {id: number; tag?: number | null}) => `tag-${tagOf(appointment)}`;
+
+export const TYPE_LABELS: Record<AppointmentType, string> = {STANDARD: 'Standard', MAGIC_SLOT: 'Magic Slot'};
+export const LOCATION_LABELS: Record<LocationKind, string> = {IN_PERSON: 'In person', ONLINE: 'Online'};
+export const LOCATION_ICONS: Record<LocationKind, IconName> = {IN_PERSON: 'map-pin', ONLINE: 'video'};
+
+/** A type's icon tile: `.type-tile.tag-N` (sparkles for a Magic Slot). */
+export function TypeTile({appointment, small}: {appointment: {id: number; type: AppointmentType}; small?: boolean}) {
+  return (
+    <span className={`type-tile ${small ? 'is-sm ' : ''}${tagClass(appointment)}`} aria-hidden="true">
+      <Icon name={appointment.type === 'MAGIC_SLOT' ? 'sparkles' : 'calendar'} size={small ? 16 : 18} />
+    </span>
+  );
+}
+
+/** Booking statuses: ONE map to tones and words (DESIGN-SYSTEM 6.8). */
+export const BOOKING_STATUS: Record<BookingStatus, {label: string; tone: Tone; data: string; icon: IconName}> = {
+  CONFIRMED: {label: 'Confirmed', tone: 'success', data: 'confirmed', icon: 'check'},
+  PENDING_PAYMENT: {label: 'Pending payment', tone: 'warning', data: 'pending', icon: 'clock'},
+  CANCELLED: {label: 'Cancelled', tone: 'neutral', data: 'cancelled', icon: 'x'},
+  NO_SHOW: {label: 'No-show', tone: 'danger', data: 'no-show', icon: 'user-x'},
+};
+
+/** Dot + icon + word, never colour alone (`.booking-status[data-status]`). */
+export function BookingStatusBadge({status}: {status: BookingStatus}) {
+  const info = BOOKING_STATUS[status] ?? BOOKING_STATUS.CONFIRMED;
+  return (
+    <span className="booking-status" data-status={info.data}>
+      <span className="booking-status-dot" aria-hidden="true" />
+      <Icon name={info.icon} size={14} className="booking-status-icon" />
+      {info.label}
+    </span>
+  );
+}
+
+/** "45 min", "1 h", "1 h 30 min". */
+export function formatDuration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
+/** "Group · 8 seats" / "1:1". */
+export const capacityLabel = (capacity: number) => (capacity > 1 ? `Group · ${capacity} seats` : '1:1');
+
+/** The public booking page of an appointment. */
+export const bookingUrl = (slug: string) => `${window.location.origin}/book/${encodeURIComponent(slug)}/`;
+
+/** "£45.00" from minor units. */
+export const formatMoney = (amountCents: number, currency: string) => {
+  try {
+    return new Intl.NumberFormat(undefined, {style: 'currency', currency}).format(amountCents / 100);
+  } catch {
+    return `${(amountCents / 100).toFixed(2)} ${currency}`;
+  }
+};
+
+/** Copy text to the clipboard; false when the browser refuses. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** `YYYY-MM-DD` of an instant in the browser's zone. */
+export const localDateKey = (iso: string | Date) => {
+  const d = typeof iso === 'string' ? new Date(iso) : iso;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const timeFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
+export const formatTime = (iso: string) => timeFormat.format(new Date(iso));
+export const formatTimeRange = (start: string, end: string) => `${formatTime(start)}–${formatTime(end)}`;
+export const formatDay = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short'}).format(new Date(iso));
+export const formatWhen = (iso: string) =>
+  new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}).format(new Date(iso));
+
+/** "Now" while it runs, "In 25 min" when it starts within the hour, else null. */
+export function whenChip(start: string, end: string, now: number): {label: string; now: boolean} | null {
+  const s = new Date(start).getTime();
+  const e = new Date(end).getTime();
+  if (now >= s && now < e) return {label: 'Now', now: true};
+  const minutes = Math.ceil((s - now) / 60_000);
+  if (minutes > 0 && minutes <= 60) return {label: `In ${minutes} min`, now: false};
+  return null;
+}

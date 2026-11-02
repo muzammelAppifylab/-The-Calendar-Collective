@@ -1,0 +1,134 @@
+import type {
+  AppointmentAdmin,
+  AppointmentsPage,
+  BookingAdminDetail,
+  BookingSettings,
+  BookingsPage,
+  BookingStatus,
+  DateOverrideInput,
+  QuestionKind,
+  WeeklyHoursInput,
+} from '../lib/booking';
+import {siteFetch} from '../platform/browser';
+import {read} from './api';
+
+/**
+ * The booking platform's Site API, for the dashboard. Every path in ONE place
+ * (docs/API.md lists them; `src/server/routes/appointments.ts`, `bookings.ts`,
+ * `booking-settings.ts` serve them). Calls go through `siteFetch` (cookies, the
+ * CSRF header on writes, one refresh on an expired session), like the typed
+ * `api` client; shapes come from `src/lib/booking.ts`.
+ */
+
+const BASE = '/site-api';
+
+const qs = (params: Record<string, string | undefined>) => {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) if (value) search.set(key, value);
+  const text = search.toString();
+  return text ? `?${text}` : '';
+};
+
+const json = (method: string, body?: unknown): RequestInit => ({
+  method,
+  headers: body === undefined ? undefined : {'content-type': 'application/json'},
+  body: body === undefined ? undefined : JSON.stringify(body),
+});
+
+/** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
+export interface AppointmentPayload {
+  type: 'STANDARD' | 'MAGIC_SLOT';
+  status: 'DRAFT' | 'LIVE';
+  title: string;
+  slug?: string;
+  durationMin: number;
+  locationKind: 'IN_PERSON' | 'ONLINE';
+  locationText: string | null;
+  meetingUrl: string | null;
+  hostId?: number;
+  description: string;
+  bufferBeforeMin: number;
+  bufferAfterMin: number;
+  timezone: string;
+  bookingWindowDays: number;
+  minNoticeMin: number;
+  capacity: number;
+  confirmationRedirectUrl: string | null;
+  notifyCancelled: boolean;
+  notifyNoShow: boolean;
+  reminderMin: number | null;
+  hostReminders: boolean;
+  weeklyHours: WeeklyHoursInput[];
+  dateOverrides: DateOverrideInput[];
+  questions: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
+  priceKeys: string[];
+}
+
+export interface AppointmentFilter {
+  status: '' | 'DRAFT' | 'LIVE';
+  type: '' | 'STANDARD' | 'MAGIC_SLOT';
+  search: string;
+}
+
+export interface BookingFilter {
+  when: 'upcoming' | 'today' | 'week' | 'month' | 'range';
+  /** `YYYY-MM-DD`, only with `when: 'range'`. */
+  from: string;
+  to: string;
+  search: string;
+  type: '' | 'STANDARD' | 'MAGIC_SLOT';
+  status: '' | BookingStatus;
+  /** The admin's browser zone: Today / This week / This month are theirs (docs/PLAN.md). */
+  tz: string;
+}
+
+/** A one-time price of the site's payments catalogue, offered as an appointment's payment plan. */
+export interface PriceOption {
+  key: string;
+  name: string;
+  amountCents: number;
+  currency: string;
+  interval: 'one_time' | 'month' | 'year';
+}
+
+export const bookingApi = {
+  // ---- appointments (site:appointment:manage | manage_own) ----
+  appointments: (filter: AppointmentFilter, before?: string) =>
+    read<AppointmentsPage>(siteFetch(`${BASE}/appointments/manage${qs({before, ...filter})}`)),
+  appointment: (id: number) => read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`)),
+  createAppointment: (body: AppointmentPayload) =>
+    read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
+  updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
+    read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
+  deleteAppointment: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('DELETE'))),
+
+  // ---- bookings (site:booking:read | read_own, site:booking:manage | manage_own) ----
+  bookings: (filter: BookingFilter, cursor?: string) =>
+    read<BookingsPage>(
+      siteFetch(
+        `${BASE}/bookings/admin${qs({
+          cursor,
+          when: filter.when,
+          from: filter.when === 'range' ? filter.from : undefined,
+          to: filter.when === 'range' ? filter.to : undefined,
+          search: filter.search,
+          type: filter.type,
+          status: filter.status,
+          tz: filter.tz,
+        })}`
+      )
+    ),
+  booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
+  cancelBooking: (id: number) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', {}))),
+  markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
+
+  // ---- settings (public read, site:booking:settings to change) ----
+  settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
+  saveSettings: (settings: BookingSettings) =>
+    read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
+
+  // ---- the payments catalogue's one-time prices, for "Payment plans" ----
+  // TODO(backend): no route lists the site's prices for the dashboard yet. Expected:
+  // `GET /site-api/appointments/prices` → {prices: PriceOption[]} (staff only, one-time prices).
+  prices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/appointments/prices`)),
+};
