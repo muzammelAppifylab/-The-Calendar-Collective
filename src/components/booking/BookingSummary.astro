@@ -1,0 +1,105 @@
+---
+/**
+ * The booking summary card (docs/design/DESIGN-SYSTEM.md › 6.5): host, title + type chip,
+ * facts (duration — the view's one italic flourish —, location, price, seats, time zone)
+ * and, once a time is picked, `.summary-when` (filled by the page script, `[data-when]`).
+ * Needs `booking.css` + `book-page.css` on the page.
+ */
+import type {PublicAppointment} from '../../lib/booking';
+import {initials} from '../../lib/format';
+import Icon from '../home/Icon.astro';
+
+interface Props {
+  appointment: PublicAppointment;
+  /** "Free", "£45.00", "From £30.00", or "Paid" when the price can't be read right now. */
+  priceText: string;
+  /** The page's one <h1> is the title; an embed passes 'h2'. */
+  headingLevel?: 'h1' | 'h2';
+  sticky?: boolean;
+}
+
+const {appointment: a, priceText, headingLevel = 'h1', sticky = true} = Astro.props;
+const Heading = headingLevel;
+const hostName = a.host?.name ?? null;
+const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
+const duration = a.durationMin >= 60 && a.durationMin % 60 === 0 ? `${a.durationMin / 60} h` : a.durationMin > 60 ? `${Math.floor(a.durationMin / 60)} h ${a.durationMin % 60} min` : `${a.durationMin} min`;
+const paragraphs = a.description
+  .split(/\n\s*\n/)
+  .map(p => p.trim())
+  .filter(Boolean)
+  .slice(0, 6);
+---
+
+<aside class:list={['booking-summary', {'is-sticky': sticky}]} aria-label="About this appointment">
+  <div class="summary-host">
+    <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? 'The Calendar Collective')}</span>
+    <div>
+      {hostName && <p class="summary-host-name">{hostName}</p>}
+      <p class="summary-host-org">{hostName ? 'with The Calendar Collective' : 'The Calendar Collective'}</p>
+    </div>
+  </div>
+
+  <div>
+    <Heading class="summary-title">{a.title}</Heading>
+    <span class="type-chip">{kind}</span>
+  </div>
+
+  <dl class="facts">
+    <div class="fact">
+      <dt><Icon name="clock" size={16} /><span class="visually-hidden">Duration</span></dt>
+      <dd><span class="fact-duration">{duration}</span></dd>
+    </div>
+    <div class="fact">
+      <dt>
+        <Icon name={a.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
+      </dt>
+      <dd>
+        {
+          a.locationKind === 'ONLINE' ? (
+            <>
+              Online<span class="fact-hint">The joining link comes with your confirmation</span>
+            </>
+          ) : (
+            <>{a.locationText || 'In person'}</>
+          )
+        }
+      </dd>
+    </div>
+    <div class="fact">
+      <dt><Icon name="card" size={16} /><span class="visually-hidden">Price</span></dt>
+      <dd><span class="fact-price num">{priceText}</span></dd>
+    </div>
+    {
+      a.capacity > 1 && (
+        <div class="fact">
+          <dt>
+            <Icon name="users" size={16} />
+            <span class="visually-hidden">Seats</span>
+          </dt>
+          <dd>
+            Group · <span class="num">{a.capacity}</span> seats
+          </dd>
+        </div>
+      )
+    }
+    <div class="fact">
+      <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
+      <dd><span data-tz-fact>Times in your time zone</span></dd>
+    </div>
+  </dl>
+
+  <p class="summary-when" data-when hidden aria-live="polite">
+    <span data-when-text></span>
+    <small data-when-tz></small>
+  </p>
+
+  {
+    paragraphs.length > 0 && (
+      <div class="book-description">
+        {paragraphs.map(p => (
+          <p>{p}</p>
+        ))}
+      </div>
+    )
+  }
+</aside>

@@ -1,89 +1,86 @@
 ---
 /**
- * The home page: PRERENDERED (built once, served as a static file, no server
- * work per visit) and made of sections. Words in `HOME`, `src/content/site.ts`;
- * styles in `src/styles/home.css` (every rule under `.home`).
+ * The home page of The Calendar Collective: PRERENDERED (built once, served as a static
+ * file, no server work per visit). Sections follow docs/design/DESIGN-SYSTEM.md › 7.
+ * Words in `HOME`, `src/content/site.ts`; styles in `src/styles/home.css` (every rule
+ * under `.home`), the illustrative widgets reuse `src/styles/booking.css`.
  *
- * What changes often is filled in by the browser after load, from the Site API:
- *   - the visitor (`<Base isStatic>`): signed-in users see "Open your dashboard"
- *     (`data-user-only`), guests "Create an account" (`data-guest-only`)
- *   - open roles (a `data-live` section, below)
- * The latest posts come from `src/content/blog/` at build time.
- * A section with no data stays hidden.
+ * The visitor is filled in by the browser (`<Base isStatic>`): signed-in users see
+ * "Open your dashboard" (`data-user-only`), guests "Create your booking page"
+ * (`data-guest-only`). Every widget on this page is an illustration (`aria-hidden`,
+ * `inert`), never data. The latest posts come from `src/content/blog/` at build time.
  */
+import '../styles/booking.css';
 import '../styles/home.css';
 
 import Cover from '../components/Cover.astro';
 import HeroVisual from '../components/home/HeroVisual.astro';
 import Icon, {type IconName} from '../components/home/Icon.astro';
-import {HOME, withName} from '../content/site';
+import {HOME} from '../content/site';
 import Base from '../layouts/Base.astro';
-import {staticContext} from '../server/page';
 import {formatDate, postHref, publishedPosts} from '../lib/posts';
+import {staticContext} from '../server/page';
 
 export const prerender = true;
 
 const {site, viewer} = await staticContext(Astro.request);
-const name = site?.name ?? 'My site';
 const latest = (await publishedPosts()).slice(0, 3);
 
-// The headline, split around the highlighted words (`HOME.hero.highlight`).
-const {title, highlight} = HOME.hero;
-const at = highlight ? title.indexOf(highlight) : -1;
-const headline =
-  at < 0
-    ? {before: title, mark: '', after: ''}
-    : {before: title.slice(0, at), mark: highlight, after: title.slice(at + highlight.length)};
+// Sign up, then land in the dashboard where hosts create appointments.
+const startHref = `/account/register/?next=${encodeURIComponent('/dashboard')}`;
+const secondary = HOME.hero.demoSlug
+  ? {href: `/book/${encodeURIComponent(HOME.hero.demoSlug)}/`, label: HOME.hero.demoLabel}
+  : {href: '#how', label: HOME.hero.howLabel};
+
+// "Colour your week": a 5-week month, each type lighting its own weekdays.
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const pattern: Record<number, number[]> = {0: [1], 1: [3], 2: [1, 6], 3: [3, 4], 4: [4], 5: [], 6: []};
+const month = Array.from({length: 35}, (_, i) => ({day: i + 1 <= 30 ? i + 1 : 0, tags: i + 1 <= 30 ? pattern[i % 7]! : []}));
+const monthWeeks = Array.from({length: 5}, (_, i) => month.slice(i * 7, i * 7 + 7));
+const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'clock', cancelled: 'x', 'no-show': 'user-x'};
 ---
 
 <Base site={site} viewer={viewer} isStatic>
   <main id="main" tabindex="-1" class="home">
+    <!-- Hero -->
     <section class="home-hero">
       <div class="wrap home-hero-grid">
         <div class="home-hero-copy">
-          <p class="home-eyebrow" data-brand-text={HOME.hero.eyebrow}>{withName(HOME.hero.eyebrow, name)}</p>
-          <h1>
-            {headline.before}{headline.mark && <mark>{headline.mark}</mark>}{headline.after}
+          <p class="t-label home-eyebrow">{HOME.hero.eyebrow}</p>
+          <h1 class="t-display-xl">
+            {HOME.hero.title.before}<em class="t-flourish">{HOME.hero.title.flourish}</em>{HOME.hero.title.after}
           </h1>
-          <p class="home-lede">{HOME.hero.body}</p>
+          <p class="t-lede home-lede">{HOME.hero.body}</p>
           <div class="home-actions" data-guest-only>
-            <a class="button home-button-lg" href="/account/register/" data-astro-prefetch>
+            <a class="button button-lg" href={startHref} data-astro-prefetch>
               {HOME.hero.guest.primary}
               <Icon name="arrow-right" size={18} />
             </a>
-            <a class="button ghost home-button-lg" href="#how">{HOME.hero.guest.secondary}</a>
+            <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
           </div>
           <div class="home-actions" data-user-only hidden>
-            <a class="button home-button-lg" href="/dashboard">
+            <a class="button button-lg" href="/dashboard">
               {HOME.hero.user.primary}
               <Icon name="arrow-right" size={18} />
             </a>
-            <a class="button ghost home-button-lg" href="/blog/" data-astro-prefetch>{HOME.hero.user.secondary}</a>
+            <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
           </div>
-          <p class="home-note" data-guest-only>{HOME.hero.note}</p>
         </div>
         <div class="home-hero-visual">
-          <HeroVisual name={name} />
+          <HeroVisual />
         </div>
       </div>
     </section>
 
-    <section class="home-section" aria-labelledby="features-title">
+    <!-- 1. Proof strip: real defaults, not claims -->
+    <section class="home-proof" aria-label="Built in">
       <div class="wrap">
-        <div class="home-head">
-          <p class="home-eyebrow">{HOME.features.eyebrow}</p>
-          <h2 id="features-title">{HOME.features.title}</h2>
-          <p class="home-sub">{HOME.features.body}</p>
-        </div>
-        <ul class="home-features">
+        <ul class="home-proof-list">
           {
-            HOME.features.items.map(feature => (
-              <li class="home-feature">
-                <span class="home-icon-tile">
-                  <Icon name={feature.icon as IconName} />
-                </span>
-                <h3>{feature.title}</h3>
-                <p>{feature.body}</p>
+            HOME.proof.map(item => (
+              <li>
+                <span class="home-proof-figure num">{item.figure}</span>
+                <span class="home-proof-label">{item.label}</span>
               </li>
             ))
           }
@@ -91,18 +88,21 @@ const headline =
       </div>
     </section>
 
-    <section class="home-section home-band" id="how" aria-labelledby="how-title">
+    <!-- 2. How it works -->
+    <section class="home-section" id="how" aria-labelledby="how-title">
       <div class="wrap">
         <div class="home-head">
-          <p class="home-eyebrow">{HOME.how.eyebrow}</p>
-          <h2 id="how-title">{HOME.how.title}</h2>
+          <p class="t-label">{HOME.how.eyebrow}</p>
+          <h2 id="how-title" class="t-display-l">{HOME.how.title}</h2>
         </div>
         <ol class="home-steps">
           {
             HOME.how.steps.map((step, i) => (
               <li class="home-step">
-                <span class="home-step-num">{String(i + 1).padStart(2, '0')}</span>
-                <h3>{step.title}</h3>
+                <span class="home-step-num" aria-hidden="true">
+                  {i + 1}
+                </span>
+                <h3 class="t-display-s">{step.title}</h3>
                 <p>{step.body}</p>
               </li>
             ))
@@ -111,14 +111,277 @@ const headline =
       </div>
     </section>
 
+    <!-- 3. Every kind of session -->
+    <section class="home-section home-band" aria-labelledby="kinds-title">
+      <div class="wrap">
+        <div class="home-head">
+          <p class="t-label">{HOME.kinds.eyebrow}</p>
+          <h2 id="kinds-title" class="t-display-l">{HOME.kinds.title}</h2>
+        </div>
+        <ul class="home-kinds">
+          {
+            HOME.kinds.items.map(kind => (
+              <li class={`type-card tag-${kind.tag}`}>
+                <div class="type-card-head">
+                  <span class={`type-tile tag-${kind.tag}`}>
+                    <Icon name={kind.icon as IconName} size={20} />
+                  </span>
+                  <h3 class="type-card-title">{kind.title}</h3>
+                </div>
+                <p class="home-kind-body">{kind.body}</p>
+                <p class="type-card-meta">{kind.meta}</p>
+                <div class="home-kind-times" aria-hidden="true">
+                  {kind.times.map((time, i) => (
+                    <span class="slot">
+                      <span class="slot-time">{time}</span>
+                      {kind.seats > 0 && i === 0 && (
+                        <span class="slot-meta">
+                          <span class="seat-meter">
+                            {Array.from({length: kind.seats}, (_, s) => (
+                              <span class:list={['seat', {'is-taken': s < kind.taken}]} />
+                            ))}
+                          </span>
+                          <span class="seat-chip">{kind.seats - kind.taken} left</span>
+                        </span>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <!-- 4. Colour your week -->
+    <section class="home-section" aria-labelledby="colour-title">
+      <div class="wrap home-split">
+        <div class="home-head">
+          <p class="t-label">{HOME.colour.eyebrow}</p>
+          <h2 id="colour-title" class="t-display-l">{HOME.colour.title}</h2>
+          <p class="t-lede">{HOME.colour.body}</p>
+          <ul class="home-legend">
+            {
+              HOME.colour.legend.map(item => (
+                <li>
+                  <span class={`type-chip tag-${item.tag}`}>{item.label}</span>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+        <div class="home-month" aria-hidden="true" inert>
+          <table class="cal-grid">
+            <thead>
+              <tr>{weekdays.map(d => <th class="cal-weekday">{d}</th>)}</tr>
+            </thead>
+            <tbody>
+              {
+                monthWeeks.map(week => (
+                  <tr>
+                    {week.map(cell => (
+                      <td class="cal-cell">
+                        {cell.day ? (
+                          <span class="cal-day" aria-disabled={cell.tags.length ? undefined : 'true'}>
+                            <span>{cell.day}</span>
+                            {cell.tags.length > 0 && (
+                              <span class="cal-dots">
+                                {cell.tags.map(t => (
+                                  <i class={`type-dot tag-${t}`} />
+                                ))}
+                              </span>
+                            )}
+                          </span>
+                        ) : null}
+                      </td>
+                    ))}
+                  </tr>
+                ))
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Magic Slot -->
+    <section class="home-section home-band home-magic" id="magic-slot" aria-labelledby="magic-title">
+      <div class="wrap home-split">
+        <div class="home-head">
+          <p class="t-label">{HOME.magic.eyebrow}</p>
+          <h2 id="magic-title" class="t-display-l">{HOME.magic.title}</h2>
+          <p class="t-lede">{HOME.magic.body}</p>
+          <pre class="ms-snippet"><code>{HOME.magic.snippet}</code></pre>
+        </div>
+        <div class="home-site" aria-hidden="true" inert>
+          <div class="home-site-bar">
+            <span class="home-site-dots"><i></i><i></i><i></i></span>
+            <span class="home-site-url">{HOME.magic.site}</span>
+          </div>
+          <div class="home-site-page">
+            <span class="home-site-line is-wide"></span>
+            <span class="home-site-line"></span>
+            <div class="ms-embed ms-accent-tag-3">
+              <div class="ms-embed-head">
+                <span class="hv-avatar">MO</span>
+                <span>
+                  <span class="ms-embed-title">{HOME.visual.title}</span>
+                  <span class="ms-embed-meta">45 min · Online</span>
+                </span>
+              </div>
+              <div class="cal-week">
+                {
+                  ['Mon 9', 'Tue 10', 'Wed 11', 'Thu 12', 'Fri 13'].map((d, i) => (
+                    <span class="cal-day" aria-selected={i === 3 ? 'true' : undefined} aria-disabled={i === 0 ? 'true' : undefined}>
+                      <span class="cal-week-name">{d.split(' ')[0]}</span>
+                      <span>{d.split(' ')[1]}</span>
+                    </span>
+                  ))
+                }
+              </div>
+              <ul class="slots is-2col">
+                {
+                  ['09:30', '11:00', '14:00', '16:30'].map(time => (
+                    <li class="slot-row">
+                      <span class="slot">
+                        <span class="slot-time">{time}</span>
+                      </span>
+                    </li>
+                  ))
+                }
+              </ul>
+              <p class="ms-embed-foot">Booked with The Calendar Collective</p>
+            </div>
+            <span class="ms-pill ms-accent-tag-3">
+              <Icon name="calendar" size={18} />
+              {HOME.magic.pill}
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Paid, without the paperwork -->
+    <section class="home-section" aria-labelledby="paid-title">
+      <div class="wrap home-split">
+        <div class="home-head">
+          <p class="t-label">{HOME.paid.eyebrow}</p>
+          <h2 id="paid-title" class="t-display-l">{HOME.paid.title}</h2>
+          <p class="t-lede">{HOME.paid.body}</p>
+        </div>
+        <ul class="home-statuses">
+          {
+            HOME.paid.statuses.map(item => (
+              <li>
+                <span class="booking-status" data-status={item.status}>
+                  <span class="booking-status-dot" aria-hidden="true" />
+                  <Icon name={statusIcon[item.status]!} size={14} class="booking-status-icon" />
+                  {item.label}
+                </span>
+              </li>
+            ))
+          }
+        </ul>
+      </div>
+    </section>
+
+    <!-- 7. The host's desk -->
+    <section class="home-section home-band" aria-labelledby="desk-title">
+      <div class="wrap">
+        <div class="home-head">
+          <p class="t-label">{HOME.desk.eyebrow}</p>
+          <h2 id="desk-title" class="t-display-l">{HOME.desk.title}</h2>
+          <p class="t-lede">{HOME.desk.body}</p>
+        </div>
+        <div class="home-desk" aria-hidden="true" inert>
+          <div class="home-desk-filters">
+            {HOME.desk.filters.map((f, i) => <span class:list={['home-desk-filter', {'is-on': i === 0}]}>{f}</span>)}
+          </div>
+          <section class="agenda">
+            <div class="agenda-day is-today">{HOME.desk.day} · <span class="num">{HOME.desk.rows.length}</span> bookings</div>
+            <ul class="agenda-rows">
+              {
+                HOME.desk.rows.map(row => (
+                  <li class="agenda-row" data-status={row.status}>
+                    <div class="agenda-when">
+                      <span class="agenda-time">{row.time}</span>
+                      {row.chip && <span class="when-chip">{row.chip}</span>}
+                    </div>
+                    <div class="agenda-guest">{row.name}</div>
+                    <div class={`agenda-appt tag-${row.tag}`}>
+                      <i class="type-dot" />
+                      <span class="agenda-appt-title">{row.appt}</span>
+                    </div>
+                    <div class="agenda-status">
+                      <span class="booking-status" data-status={row.status}>
+                        <span class="booking-status-dot" />
+                        <Icon name={statusIcon[row.status]!} size={14} class="booking-status-icon" />
+                        {row.label}
+                      </span>
+                    </div>
+                    <div class:list={['agenda-paid', {'is-free': row.paid === 'Free'}]}>{row.paid}</div>
+                    <div class="agenda-actions" />
+                  </li>
+                ))
+              }
+            </ul>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- 8. Small print that matters -->
+    <section class="home-section" aria-labelledby="print-title">
+      <div class="wrap">
+        <div class="home-head">
+          <p class="t-label">{HOME.print.eyebrow}</p>
+          <h2 id="print-title" class="t-display-l">{HOME.print.title}</h2>
+        </div>
+        <dl class="home-print">
+          {
+            HOME.print.items.map(item => (
+              <div class="home-print-item">
+                <dt>{item.title}</dt>
+                <dd>{item.body}</dd>
+              </div>
+            ))
+          }
+        </dl>
+      </div>
+    </section>
+
+    <!-- 9. FAQ -->
+    <section class="home-section" aria-labelledby="faq-title">
+      <div class="wrap home-faq-grid">
+        <div class="home-head">
+          <p class="t-label">{HOME.faq.eyebrow}</p>
+          <h2 id="faq-title" class="t-display-l">{HOME.faq.title}</h2>
+        </div>
+        <div class="home-faq">
+          {
+            HOME.faq.items.map(item => (
+              <details>
+                <summary>
+                  {item.q}
+                  <Icon name="plus" size={20} class="home-faq-icon" />
+                </summary>
+                <p>{item.a}</p>
+              </details>
+            ))
+          }
+        </div>
+      </div>
+    </section>
+
     {
       latest.length > 0 && (
         <section class="home-section" aria-labelledby="blog-title">
           <div class="wrap">
             <div class="home-head home-head-row">
-              <h2 id="blog-title">{HOME.blog.title}</h2>
+              <h2 id="blog-title" class="t-display-m">From the blog</h2>
               <a class="home-more" href="/blog/" data-astro-prefetch>
-                {HOME.blog.link}
+                All posts
                 <Icon name="arrow-right" size={16} />
               </a>
             </div>
@@ -143,99 +406,14 @@ const headline =
       )
     }
 
-    <section class="home-section" data-live="jobs" aria-labelledby="jobs-title" hidden>
-      <div class="wrap">
-        <div class="home-head home-head-row">
-          <h2 id="jobs-title">{HOME.jobs.title}</h2>
-          <a class="home-more" href="/jobs/">
-            {HOME.jobs.link}
-            <Icon name="arrow-right" size={16} />
-          </a>
-        </div>
-        <ul class="job-list" data-list data-remote-label={HOME.jobs.remote}></ul>
-      </div>
-    </section>
-
-    <section class="home-section" aria-labelledby="faq-title">
-      <div class="wrap home-faq-grid">
-        <div class="home-head">
-          <p class="home-eyebrow">{HOME.faq.eyebrow}</p>
-          <h2 id="faq-title">{HOME.faq.title}</h2>
-        </div>
-        <div class="home-faq">
-          {
-            HOME.faq.items.map(item => (
-              <details>
-                <summary>
-                  {item.q}
-                  <Icon name="plus" size={20} class="home-faq-icon" />
-                </summary>
-                <p>{item.a}</p>
-              </details>
-            ))
-          }
-        </div>
-      </div>
-    </section>
-
-    <section class="home-section home-section-last" data-guest-only aria-labelledby="cta-title">
-      <div class="wrap">
-        <div class="home-cta">
-          <div>
-            <h2 id="cta-title" data-brand-text={HOME.cta.title}>{withName(HOME.cta.title, name)}</h2>
-            <p>{HOME.cta.body}</p>
-          </div>
-          <div class="home-cta-actions">
-            <a class="button home-button-lg home-cta-primary" href="/account/register/" data-astro-prefetch>{HOME.cta.primary}</a>
-            <a class="button home-button-lg home-cta-ghost" href="/account/login/" data-astro-prefetch>{HOME.cta.secondary}</a>
-          </div>
-        </div>
+    <!-- 10. Closing band -->
+    <section class="home-close" aria-labelledby="cta-title">
+      <div class="wrap home-close-inner">
+        <h2 id="cta-title" class="t-display-l">{HOME.cta.title}</h2>
+        <p>{HOME.cta.body}</p>
+        <a class="button button-lg home-close-button" href={startHref} data-guest-only data-astro-prefetch>{HOME.cta.primary}</a>
+        <a class="button button-lg home-close-button" href="/dashboard" data-user-only hidden>{HOME.cta.user}</a>
       </div>
     </section>
   </main>
 </Base>
-
-<script>
-  import type {JobsPage} from '../lib/types';
-
-  // Client navigation (ClientRouter): a bundled script runs once, so this page's code runs on
-  // every `astro:page-load` (the first load, each navigation, back/forward) while it is this page.
-  document.addEventListener('astro:page-load', () => {
-    if (!document.querySelector('[data-live="jobs"]')) return;
-    /** One element with text: never HTML from an answer. */
-    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
-      const node = document.createElement(tag);
-      if (className) node.className = className;
-      if (text) node.textContent = text;
-      return node;
-    };
-
-    async function live<T>(name: string, path: string, render: (data: T, list: HTMLElement) => number) {
-      const section = document.querySelector<HTMLElement>(`[data-live="${name}"]`);
-      const list = section?.querySelector<HTMLElement>('[data-list]');
-      if (!section || !list) return;
-      try {
-        const res = await fetch(path, {headers: {accept: 'application/json'}});
-        if (!res.ok) return;
-        if (render((await res.json()) as T, list) > 0) section.hidden = false;
-      } catch {
-        // The section stays hidden: the page is complete without it.
-      }
-    }
-
-    void live<JobsPage>('jobs', '/site-api/jobs', (data, list) => {
-      for (const job of data.jobs.slice(0, 3)) {
-        const row = el('a', 'job-row');
-        row.href = `/jobs/${encodeURIComponent(job.slug)}/`;
-        const text = el('div');
-        text.append(el('h3', 'job-title', job.title), el('p', 'muted', `${job.company} · ${job.location}`));
-        row.append(text);
-        if (job.remote) row.append(el('span', 'chip chip-tag', list.dataset.remoteLabel || 'Remote'));
-        const item = el('li');
-        item.append(row);
-        list.append(item);
-      }
-      return Math.min(3, data.jobs.length);
-    });
-  });
-</script>

@@ -1,0 +1,570 @@
+---
+/**
+ * `/book/<slug>/`: the public booking page of a LIVE appointment. Rendered on request
+ * (SSR) from `GET /site-api/appointments/:slug`; an unknown or draft appointment answers a
+ * real 404, a database outage a 503 (never a 404 search engines would drop).
+ *
+ * The page script (below) fills in the month calendar and the day's times in the
+ * visitor's own time zone (`src/lib/booking-picker.ts`, `GET …/:slug/slots`), then:
+ *   - free + guest booking on → the guest form (first, last, email + the host's questions)
+ *   - signed in → the same form with an identity row instead of name / email
+ *   - otherwise (paid, or guest booking off) → "Sign in to book" with a return URL that
+ *     brings the chosen time back (`?start=`)
+ * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
+ * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import BookingSummary from '../../components/booking/BookingSummary.astro';
+import Icon from '../../components/home/Icon.astro';
+import NotFound from '../../components/NotFound.astro';
+import TestModeBadge from '../../components/payments/TestModeBadge.astro';
+import Base from '../../layouts/Base.astro';
+import {BOOKING_LIMITS, type PublicAppointment} from '../../lib/booking';
+import {formatMoney} from '../../lib/format';
+import {listPrices, type Price} from '../../platform/payments';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+// In PARALLEL: the appointment does not depend on the visitor.
+const [{site, viewer}, answer] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  backend(Astro.request)
+    .appointments[':slug'].$get({param: {slug}})
+    .catch(() => null),
+]);
+const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.resolve(answer)) : null;
+const appointment = found?.appointment ?? null;
+const missing = !appointment && answer?.status === 404;
+if (!appointment) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+
+// Prices come from the payments catalogue by KEY (never an amount in code).
+let prices: Price[] = [];
+if (appointment && !appointment.free) {
+  const catalogue = await listPrices(Astro.url, {ttlSeconds: 60}).catch(() => null);
+  if (catalogue?.ok) {
+    const byKey = new Map(catalogue.data.prices.map(p => [p.key, p]));
+    prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Price => Boolean(p));
+  }
+}
+const money = (p: Price) => formatMoney(p.amountCents, p.currency, 'en-GB');
+const priceText = !appointment || appointment.free
+  ? 'Free'
+  : prices.length === 1
+    ? money(prices[0]!)
+    : prices.length > 1
+      ? `From ${money([...prices].sort((x, y) => x.amountCents - y.amountCents)[0]!)}`
+      : 'Paid';
+const paid = Boolean(appointment && !appointment.free);
+const submitLabel = paid ? (prices.length === 1 ? `Continue to payment · ${money(prices[0]!)}` : 'Continue to payment') : 'Confirm booking';
+const signedIn = viewer.state === 'user';
+const backPath = `/book/${encodeURIComponent(slug)}/`;
+const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
+const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
+const durationText = appointment ? `${appointment.durationMin} min` : '';
+const description = appointment
+  ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durationText}, ${appointment.locationKind === 'ONLINE' ? 'online' : 'in person'}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
+  : '';
+const L = BOOKING_LIMITS;
+---
+
+{
+  appointment ? (
+    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description}>
+      <main id="main" tabindex="-1" class="wrap book-page">
+        {paid && <TestModeBadge />}
+        <div
+          class="booking-shell"
+          data-booking
+          data-slug={appointment.slug}
+          data-capacity={appointment.capacity}
+          data-window={appointment.bookingWindowDays}
+          data-guest={appointment.guestBookingAllowed ? '1' : '0'}
+          data-paid={paid ? '1' : '0'}
+          data-signed-in={signedIn ? '1' : '0'}
+          data-host={appointment.host?.name ?? ''}
+          data-title={appointment.title}
+          data-location={appointment.locationKind === 'ONLINE' ? 'Online' : appointment.locationText ?? 'In person'}>
+          <BookingSummary appointment={appointment} priceText={priceText} />
+
+          <div class="book-pane">
+            <!-- Step 1: a day and a time -->
+            <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
+              <h2 id="pick-title" class="t-display-s">Choose a day and time</h2>
+              <div class="booking-picker" data-picker>
+                <div data-cal>
+                  <noscript>
+                    <p class="notice">Turn on JavaScript to see the open times and book.</p>
+                  </noscript>
+                </div>
+                <div data-slots aria-live="polite"></div>
+              </div>
+            </section>
+
+            <!-- Step 2: your details (or sign in) -->
+            <section class="booking-step" data-step="details" aria-labelledby="details-title" hidden>
+              <button class="button link bk-back" type="button" data-back>
+                <Icon name="arrow-left" size={16} />
+                Change time
+              </button>
+              <h2 id="details-title" class="t-display-s" tabindex="-1">Your details</h2>
+
+              <form class="guest-form" data-book-form novalidate hidden>
+                <p class="guest-form-signin" data-bk-guest>
+                  Have an account? <a href={loginHref} data-signin-link>Sign in</a>
+                </p>
+                <div class="bk-name-row" data-bk-guest>
+                  <div class="field">
+                    <label for="bk-first">First name <span class="bk-required">(required)</span></label>
+                    <input id="bk-first" name="firstName" type="text" autocomplete="given-name" maxlength={L.firstName} />
+                  </div>
+                  <div class="field">
+                    <label for="bk-last">Last name <span class="bk-required">(required)</span></label>
+                    <input id="bk-last" name="lastName" type="text" autocomplete="family-name" maxlength={L.lastName} />
+                  </div>
+                </div>
+                <div class="field" data-bk-guest>
+                  <label for="bk-email">Email <span class="bk-required">(required)</span></label>
+                  <input id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength={L.email} placeholder="name@example.com" />
+                  <p class="field-hint" id="bk-email-hint">We send your confirmation and a link to change it here.</p>
+                </div>
+                <p class="bk-identity" data-bk-user hidden>
+                  <Icon name="user" size={18} />
+                  <span>Booking as <strong data-user-name>your account</strong></span>
+                </p>
+
+                {
+                  appointment.questions.map(q =>
+                    q.kind === 'checkbox' ? (
+                      <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'}>
+                        <label class="bk-check" for={`bk-q-${q.id}`}>
+                          <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} type="checkbox" value="true" />
+                          <span>
+                            {q.label} {q.required && <span class="bk-required">(required)</span>}
+                          </span>
+                        </label>
+                      </div>
+                    ) : (
+                      <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'}>
+                        <label for={`bk-q-${q.id}`}>
+                          {q.label} {q.required && <span class="bk-required">(required)</span>}
+                        </label>
+                        {q.kind === 'long_text' ? (
+                          <textarea id={`bk-q-${q.id}`} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
+                        ) : q.kind === 'select' ? (
+                          <select id={`bk-q-${q.id}`} name={`answers.${q.id}`}>
+                            <option value="">Choose…</option>
+                            {q.options.map(option => (
+                              <option value={option}>{option}</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            id={`bk-q-${q.id}`}
+                            name={`answers.${q.id}`}
+                            type={q.kind === 'phone' ? 'tel' : 'text'}
+                            autocomplete={q.kind === 'phone' ? 'tel' : 'off'}
+                            inputmode={q.kind === 'phone' ? 'tel' : undefined}
+                            maxlength="300"
+                            placeholder={q.kind === 'phone' ? '+44 20 7946 0000' : undefined}
+                          />
+                        )}
+                      </div>
+                    )
+                  )
+                }
+
+                {
+                  prices.length > 1 && (
+                    <fieldset class="bk-choices">
+                      <legend>Choose an option</legend>
+                      {prices.map((p, i) => (
+                        <label class="bk-choice">
+                          <input type="radio" name="priceKey" value={p.key} checked={i === 0} />
+                          <span>{p.name}</span>
+                          <span class="bk-choice-price">{money(p)}</span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )
+                }
+                <fieldset class="bk-choices" data-gateways hidden>
+                  <legend>How would you like to pay?</legend>
+                  <div class="bk-choices" data-gateway-list></div>
+                </fieldset>
+
+                <p class="guest-form-policy">You can cancel or reschedule up to 4 hours before the start.</p>
+                <p class="notice" data-form-status hidden></p>
+                <button class="button button-lg" type="submit">{submitLabel}</button>
+              </form>
+
+              <div class="bk-signin" data-signin hidden>
+                <p>
+                  {paid ? 'Sign in or create an account to book and pay for this time.' : 'Sign in or create an account to book this time.'} We’ll bring you straight back here
+                  with your time still chosen.
+                </p>
+                <div class="bk-actions">
+                  <a class="button button-lg" href={loginHref} data-signin-link>Sign in</a>
+                  <a class="button ghost button-lg" href={registerHref} data-register-link>Create an account</a>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+
+        <!-- Step 3: done -->
+        <section class="bk-confirm-wrap booking-step" data-step="done" hidden>
+          <div class="booking-confirm" tabindex="-1" data-confirm>
+            <span class="confirm-mark" aria-hidden="true">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+                <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
+              </svg>
+            </span>
+            <h2 class="confirm-title">You’re booked.</h2>
+            <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
+            <dl class="facts">
+              <div class="fact">
+                <dt><Icon name="calendar" size={16} /><span class="visually-hidden">When</span></dt>
+                <dd><span data-confirm-when></span><span class="fact-hint" data-confirm-tz></span></dd>
+              </div>
+              {
+                appointment.host && (
+                  <div class="fact">
+                    <dt>
+                      <Icon name="user" size={16} />
+                      <span class="visually-hidden">With</span>
+                    </dt>
+                    <dd>{appointment.host.name}</dd>
+                  </div>
+                )
+              }
+              <div class="fact">
+                <dt>
+                  <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
+                </dt>
+                <dd data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</dd>
+              </div>
+            </dl>
+            <div class="confirm-actions">
+              <details class="bk-calendar-menu">
+                <summary class="button ghost">
+                  <Icon name="calendar" size={16} />
+                  Add to calendar
+                </summary>
+                <ul>
+                  <li><a data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google Calendar</a></li>
+                  <li><a data-cal-outlook href="#" rel="noopener noreferrer" target="_blank">Outlook</a></li>
+                  <li><a data-cal-ics href="#" download="booking.ics">Apple / other (.ics)</a></li>
+                </ul>
+              </details>
+            </div>
+            <p class="confirm-redirect">To cancel or pick another time, use the link in your confirmation email.</p>
+            <p class="confirm-redirect" data-redirect hidden></p>
+          </div>
+        </section>
+      </main>
+    </Base>
+  ) : missing ? (
+    <Base site={site} viewer={viewer} title="Page not found" noindex>
+      <NotFound site={site} />
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Booking</p>
+        <h1 class="t-display-m">This booking page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}
+
+<script>
+  import {type Slot} from '../../lib/booking';
+  import {calendarLinks} from '../../lib/booking-calendar';
+  import {createPicker, maskEmail, whenText} from '../../lib/booking-picker';
+  import {bindForm, postJson, type SubmitResult} from '../../lib/form';
+  import {rules, type Rule} from '../../lib/rules';
+  import {siteFetch} from '../../platform/browser';
+
+  const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
+
+  /** The visitor as the server sees them (the editor Preview fills it in in the browser). */
+  async function me(): Promise<{name: string | null} | null> {
+    try {
+      const res = await siteFetch('/site-api/me', {headers: {accept: 'application/json'}});
+      const body = (await res.json()) as {viewer?: {state?: string; name?: string | null}};
+      return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null} : null;
+    } catch {
+      return null;
+    }
+  }
+
+  document.addEventListener('astro:page-load', () => {
+    const root = document.querySelector<HTMLElement>('[data-booking]');
+    if (!root) return;
+    const $ = <T extends HTMLElement>(selector: string, scope: ParentNode = document) => scope.querySelector<T>(selector)!;
+    const slug = root.dataset.slug ?? '';
+    const paid = root.dataset.paid === '1';
+    const guestAllowed = root.dataset.guest === '1';
+    const pick = $('[data-step="pick"]', root);
+    const details = $('[data-step="details"]', root);
+    const done = $<HTMLElement>('[data-step="done"]');
+    const form = $<HTMLFormElement>('[data-book-form]', root);
+    const signin = $('[data-signin]', root);
+    const when = $('[data-when]', root);
+    const tzFact = $('[data-tz-fact]', root);
+    let chosen: Slot | null = null;
+    let zone = 'UTC';
+    let mode: 'guest' | 'user' | null = null;
+    let bound = false;
+    let gatewaysShown = false;
+
+    // `?start=` after signing in: bring the chosen time back, then drop it from the address.
+    const params = new URLSearchParams(window.location.search);
+    const initialStart = params.get('start');
+    if (initialStart) {
+      params.delete('start');
+      const rest = params.toString();
+      history.replaceState(history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+    }
+
+    const returnPath = () => `/book/${encodeURIComponent(slug)}/${chosen ? `?start=${encodeURIComponent(chosen.start)}` : ''}`;
+    const setLinks = () => {
+      for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-signin-link]')) a.href = `/account/login/?next=${encodeURIComponent(returnPath())}`;
+      for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-register-link]')) a.href = `/account/register/?next=${encodeURIComponent(returnPath())}`;
+    };
+
+    const showStep = (step: HTMLElement) => {
+      for (const s of [pick, details]) s.hidden = s !== step;
+    };
+
+    const picker = createPicker({
+      root,
+      slug,
+      capacity: Number(root.dataset.capacity) || 1,
+      windowDays: Number(root.dataset.window) || 60,
+      initialStart,
+      onSelect(slot, tz) {
+        chosen = slot;
+        zone = tz;
+        tzFact.textContent = `Times in ${tz.replaceAll('_', ' ')}`;
+        when.hidden = !slot;
+        if (slot) {
+          $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
+          $('[data-when-tz]', when).textContent = tz.replaceAll('_', ' ');
+        }
+        setLinks();
+      },
+      async onNext(slot, tz) {
+        chosen = slot;
+        zone = tz;
+        setLinks();
+        await openDetails();
+      },
+    });
+    if (picker) tzFact.textContent = `Times in ${picker.timezone().replaceAll('_', ' ')}`;
+
+    async function openDetails() {
+      if (!mode) {
+        const viewer = (await me()) ?? (root.dataset.signedIn === '1' ? {name: null} : null);
+        if (viewer) {
+          mode = 'user';
+          $('[data-user-name]', root).textContent = viewer.name || 'your account';
+        } else if (guestAllowed) mode = 'guest';
+      }
+      showStep(details);
+      form.hidden = !mode;
+      signin.hidden = Boolean(mode);
+      if (mode && !bound) bind(mode);
+      $('#details-title', root).focus();
+    }
+
+    $('[data-back]', root).addEventListener('click', () => {
+      showStep(pick);
+      picker?.focusSelected();
+    });
+
+    function checkboxRule(input: HTMLInputElement, required: boolean): Rule {
+      return () => (required && !input.checked ? 'Tick this box to continue.' : null);
+    }
+
+    function bind(as: 'guest' | 'user') {
+      bound = true;
+      for (const el of root.querySelectorAll<HTMLElement>('[data-bk-guest]')) el.hidden = as !== 'guest';
+      $('[data-bk-user]', root).hidden = as !== 'user';
+      const fieldRules: Record<string, Rule[]> = {};
+      if (as === 'guest') {
+        fieldRules.firstName = [rules.required('Enter your first name.'), rules.maxLength(80)];
+        fieldRules.lastName = [rules.required('Enter your last name.'), rules.maxLength(80)];
+        fieldRules.email = [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)];
+      }
+      for (const field of root.querySelectorAll<HTMLElement>('[data-question]')) {
+        const id = field.dataset.question!;
+        const name = `answers.${id}`;
+        const required = field.dataset.required === '1';
+        const kind = field.dataset.kind;
+        if (kind === 'checkbox') {
+          fieldRules[name] = [checkboxRule($<HTMLInputElement>('input', field), required)];
+          continue;
+        }
+        const list: Rule[] = [];
+        if (required) list.push(rules.required(kind === 'select' ? 'Choose one of the options.' : 'Answer this question.'));
+        list.push(rules.maxLength(kind === 'long_text' ? 2000 : 300));
+        if (kind === 'phone') list.push(rules.pattern(PHONE_RE, 'Enter a phone number, like +44 20 7946 0000.'));
+        fieldRules[name] = list;
+      }
+
+      bindForm(form, {
+        rules: fieldRules,
+        pendingLabel: paid ? 'Opening checkout…' : 'Booking…',
+        submit: () => book(as),
+      });
+    }
+
+    async function book(as: 'guest' | 'user'): Promise<SubmitResult> {
+      if (!chosen) {
+        showStep(pick);
+        return {ok: false, message: 'Choose a time first.'};
+      }
+      const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
+      const answers: Record<string, string | boolean> = {};
+      for (const field of root.querySelectorAll<HTMLElement>('[data-question]')) {
+        const input = field.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
+        if (!input) continue;
+        answers[field.dataset.question!] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value.trim();
+      }
+      const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
+      const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
+      if (gatewaysShown && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
+      const body = {
+        appointment: slug,
+        start: chosen.start,
+        timezone: zone,
+        ...(as === 'guest' ? {firstName: value('firstName'), lastName: value('lastName'), email: value('email')} : {}),
+        answers,
+        ...(priceKey ? {priceKey} : {}),
+        ...(gateway ? {gateway} : {}),
+        successPath: '/thanks/',
+        cancelPath: `/book/${encodeURIComponent(slug)}/`,
+      };
+      const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body);
+      if (res?.status === 201 && data) {
+        const checkout = data.checkout as {redirectUrl?: unknown} | null;
+        if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {
+          return {ok: true, redirect: checkout.redirectUrl};
+        }
+        const booking = data.booking as {startsAt: string; endsAt: string; appointment: {meetingUrl: string | null}};
+        confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
+        return {ok: true};
+      }
+      const code = typeof data?.error === 'string' ? data.error : '';
+      if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
+        showGateways(data.gateways as {slug: string; name: string}[]);
+        return {ok: false, message: 'Choose how you would like to pay, then continue.'};
+      }
+      if (code === 'slot_unavailable') {
+        showStep(pick);
+        picker?.refresh();
+        return result;
+      }
+      if (code === 'sign_in_required') {
+        mode = null;
+        form.hidden = true;
+        signin.hidden = false;
+        return result;
+      }
+      return result;
+    }
+
+    function showGateways(ways: {slug: string; name: string}[]) {
+      const box = $('[data-gateways]', form);
+      const list = $('[data-gateway-list]', box);
+      list.replaceChildren(
+        ...ways.slice(0, 10).map(way => {
+          const label = document.createElement('label');
+          label.className = 'bk-choice';
+          const input = document.createElement('input');
+          input.type = 'radio';
+          input.name = 'gateway';
+          input.value = way.slug;
+          const text = document.createElement('span');
+          text.textContent = way.name;
+          label.append(input, text);
+          return label;
+        })
+      );
+      box.hidden = false;
+      gatewaysShown = true;
+    }
+
+    function confirmed(booking: {startsAt: string; endsAt: string; appointment: {meetingUrl: string | null}}, email: string, redirect: string | null) {
+      root.hidden = true;
+      done.hidden = false;
+      const lede = $('[data-confirm-lede]', done);
+      const masked = email ? maskEmail(email) : '';
+      lede.textContent = masked ? `A confirmation is on its way to ${masked}.` : 'A confirmation is on its way to your email.';
+      $('[data-confirm-when]', done).textContent = whenText(booking.startsAt, booking.endsAt, zone);
+      $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
+      const meeting = booking.appointment.meetingUrl;
+      if (meeting && /^https:\/\//.test(meeting)) {
+        const where = $('[data-confirm-where]', done);
+        const link = document.createElement('a');
+        link.href = meeting;
+        link.rel = 'noopener noreferrer';
+        link.target = '_blank';
+        link.textContent = 'Join online';
+        where.replaceChildren(link);
+      }
+      const links = calendarLinks({
+        title: root.dataset.title ?? 'Booking',
+        start: booking.startsAt,
+        end: booking.endsAt,
+        location: meeting ?? root.dataset.location ?? '',
+        details: root.dataset.host ? `With ${root.dataset.host}` : '',
+      });
+      $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;
+      $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
+      $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
+      $('[data-confirm]', done).focus();
+      if (redirect) startRedirect(redirect);
+    }
+
+    function startRedirect(raw: string) {
+      let url: URL;
+      try {
+        url = new URL(raw);
+      } catch {
+        return;
+      }
+      if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+      const line = $('[data-redirect]', done);
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const go = document.createElement('a');
+      go.href = url.href;
+      go.textContent = 'Go now';
+      const text = document.createElement('span');
+      line.replaceChildren(text, ' · ', go);
+      line.hidden = false;
+      if (reduce) {
+        text.textContent = `Continue to ${url.hostname}`;
+        return;
+      }
+      let left = 3;
+      const tick = () => {
+        text.textContent = `Taking you back to ${url.hostname} in ${left} s`;
+        if (left-- <= 0) window.location.assign(url.href);
+        else window.setTimeout(tick, 1000);
+      };
+      tick();
+    }
+  });
+</script>

@@ -15,7 +15,23 @@ export type IconName =
   | 'arrow-right'
   | 'plus'
   | 'lock'
-  | 'rss';
+  | 'rss'
+  | 'users'
+  | 'card'
+  | 'clock'
+  | 'calendar'
+  | 'map-pin'
+  | 'video'
+  | 'globe'
+  | 'check'
+  | 'x'
+  | 'user-x'
+  | 'sparkles'
+  | 'chevron-left'
+  | 'chevron-right'
+  | 'arrow-left'
+  | 'code'
+  | 'mail';
 
 interface Props {
   name: IconName;
@@ -127,6 +143,121 @@ const {name, size = 24, class: className} = Astro.props;
         <path d="M4 11a9 9 0 0 1 9 9" />
         <path d="M4 4a16 16 0 0 1 16 16" />
         <circle cx="5" cy="19" r="1" />
+      </>
+    )
+  }
+  {
+    name === 'users' && (
+      <>
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+        <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+      </>
+    )
+  }
+  {
+    name === 'card' && (
+      <>
+        <rect width="20" height="14" x="2" y="5" rx="2" />
+        <path d="M2 10h20" />
+      </>
+    )
+  }
+  {
+    name === 'clock' && (
+      <>
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 6v6l4 2" />
+      </>
+    )
+  }
+  {
+    name === 'calendar' && (
+      <>
+        <rect width="18" height="18" x="3" y="4" rx="2" />
+        <path d="M16 2v4" />
+        <path d="M8 2v4" />
+        <path d="M3 10h18" />
+      </>
+    )
+  }
+  {
+    name === 'map-pin' && (
+      <>
+        <path d="M20 10c0 5-5.5 10.2-7.4 11.8a1 1 0 0 1-1.2 0C9.5 20.2 4 15 4 10a8 8 0 0 1 16 0" />
+        <circle cx="12" cy="10" r="3" />
+      </>
+    )
+  }
+  {
+    name === 'video' && (
+      <>
+        <path d="m16 13 5.2 3.5a.5.5 0 0 0 .8-.4V7.9a.5.5 0 0 0-.8-.4L16 11" />
+        <rect width="14" height="12" x="2" y="6" rx="2" />
+      </>
+    )
+  }
+  {
+    name === 'globe' && (
+      <>
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+        <path d="M2 12h20" />
+      </>
+    )
+  }
+  {name === 'check' && <path d="M20 6 9 17l-5-5" />}
+  {
+    name === 'x' && (
+      <>
+        <path d="M18 6 6 18" />
+        <path d="m6 6 12 12" />
+      </>
+    )
+  }
+  {
+    name === 'user-x' && (
+      <>
+        <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+        <circle cx="9" cy="7" r="4" />
+        <path d="m17 8 5 5" />
+        <path d="m22 8-5 5" />
+      </>
+    )
+  }
+  {
+    name === 'sparkles' && (
+      <>
+        <path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.13 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z" />
+        <path d="M20 3v4" />
+        <path d="M22 5h-4" />
+      </>
+    )
+  }
+  {name === 'chevron-left' && <path d="m15 18-6-6 6-6" />}
+  {name === 'chevron-right' && <path d="m9 18 6-6-6-6" />}
+  {
+    name === 'arrow-left' && (
+      <>
+        <path d="m12 19-7-7 7-7" />
+        <path d="M19 12H5" />
+      </>
+    )
+  }
+  {
+    name === 'code' && (
+      <>
+        <path d="m16 18 6-6-6-6" />
+        <path d="m8 6-6 6 6 6" />
+      </>
+    )
+  }
+  {
+    name === 'mail' && (
+      <>
+        <rect width="20" height="16" x="2" y="4" rx="2" />
+        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
       </>
     )
   }

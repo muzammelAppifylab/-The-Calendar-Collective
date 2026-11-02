@@ -13,6 +13,38 @@
  * Light by default, dark under prefers-color-scheme; `data-theme="light" |
  * "dark"` on <html> (the dashboard's theme menu) forces one or the other.
  */
+/* Self-hosted fonts (CSP `font-src 'self'`; DESIGN-SYSTEM.md › Fonts). Latin subsets of
+   Fraunces (variable: opsz, wght, SOFT, WONK; roman + italic) and Inter (variable wght),
+   from @fontsource-variable 5.3.0, SIL OFL 1.1 (public/fonts/*-OFL.txt). The roman
+   Fraunces and Inter files are preloaded in Base.astro. Until a file arrives the
+   fallbacks in --font-display / --font-sans render (font-display: swap). */
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/fraunces-latin-full-normal.woff2') format('woff2-variations'),
+    url('/fonts/fraunces-latin-full-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fraunces';
+  font-style: italic;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/fraunces-latin-full-italic.woff2') format('woff2-variations'),
+    url('/fonts/fraunces-latin-full-italic.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('/fonts/inter-latin-wght-normal.woff2') format('woff2-variations'),
+    url('/fonts/inter-latin-wght-normal.woff2') format('woff2');
+}
+
 /* Merged "Calendar Collective" tokens: docs/design/DESIGN-SYSTEM.md is the
    reference (contrast ratios recorded there). The two dark blocks below must
    stay identical copies. Booking components live in booking.css. */

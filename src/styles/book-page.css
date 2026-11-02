@@ -1,0 +1,399 @@
+/*
+ * Page-level layout for the public booking pages: /book/<slug>/, /book/manage/<token>/
+ * and /embed/<slug>/. The components themselves (calendar, times, summary, guest form,
+ * confirmation, badges, embed) live in booking.css (docs/design/DESIGN-SYSTEM.md › 6);
+ * this file only places them and adds the few small pieces those pages need.
+ * Import AFTER booking.css, on those pages only. Tokens only, no hex.
+ */
+
+.book-page {
+  padding-block: var(--space-6) var(--space-8);
+}
+
+.book-page .booking-shell {
+  max-width: 1040px;
+}
+
+.book-pane {
+  display: grid;
+  align-content: start;
+  gap: var(--space-5);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+}
+
+.book-pane > h2 {
+  margin: 0;
+}
+
+.book-description {
+  display: grid;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.book-description p {
+  margin: 0;
+}
+
+/* Avatar in the summary (48) and the embed head (32): initials on a tile. */
+.bk-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.bk-avatar.is-sm {
+  width: 32px;
+  height: 32px;
+  font-size: 0.75rem;
+}
+
+.summary-host > div {
+  display: grid;
+  min-width: 0;
+}
+
+.booking-summary .summary-when[hidden] {
+  display: none !important;
+}
+
+/* Calendar nav arrows: 44px targets on guest pages. */
+.bk-icon-button {
+  display: inline-grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--slot-line);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out);
+}
+
+.bk-icon-button:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.bk-icon-button:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.bk-icon-button:disabled {
+  border-color: var(--line);
+  background: none;
+  color: var(--subtle);
+  cursor: not-allowed;
+}
+
+.bk-cal-status {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.875rem;
+}
+
+.cal-tz .button.link {
+  min-height: 0;
+  font-size: inherit;
+}
+
+.bk-tz-field select {
+  max-width: 22rem;
+}
+
+/* Visible to screen readers only. */
+.visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --------------------------------------------------------------- the form -- */
+
+.guest-form .field input,
+.guest-form .field select,
+.guest-form .field textarea {
+  min-height: 44px;
+}
+
+.guest-form .field textarea {
+  min-height: 96px;
+  resize: vertical;
+}
+
+.bk-name-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.bk-required {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.bk-back {
+  justify-self: start;
+}
+
+.bk-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 0.9375rem;
+}
+
+/* A checkbox question / terms: a 20px box with a full --field-border edge. */
+.bk-check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: var(--space-3);
+  font-weight: 400;
+}
+
+.field .bk-check input[type='checkbox'] {
+  width: 20px;
+  min-height: 0;
+  height: 20px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+/* Several prices or ways to pay: a list of radio cards (full border when checked). */
+.bk-choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bk-choices legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.bk-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.bk-choice:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.bk-choice:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.bk-choice input {
+  accent-color: var(--accent);
+}
+
+.bk-choice-price {
+  margin-inline-start: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Sign in to book (paid, or guest booking off). */
+.bk-signin {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 32rem;
+}
+
+.bk-signin p {
+  margin: 0;
+}
+
+.bk-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* ---------------------------------------------------------- confirmation -- */
+
+.bk-confirm-wrap {
+  padding-block: var(--space-6) var(--space-8);
+}
+
+.booking-confirm a:focus-visible,
+.bk-calendar-menu summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* "Add to calendar": a <details> menu (no script needed to open it). */
+.bk-calendar-menu {
+  position: relative;
+}
+
+.bk-calendar-menu summary {
+  list-style: none;
+}
+
+.bk-calendar-menu summary::-webkit-details-marker {
+  display: none;
+}
+
+.bk-calendar-menu ul {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + var(--space-1));
+  left: 50%;
+  display: grid;
+  min-width: 12rem;
+  margin: 0;
+  padding: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  list-style: none;
+  text-align: start;
+  transform: translateX(-50%);
+}
+
+.bk-calendar-menu a {
+  display: block;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.bk-calendar-menu a:hover {
+  background: var(--hover);
+}
+
+.fact dd a {
+  color: var(--accent-text);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ manage page -- */
+
+.bk-manage {
+  display: grid;
+  gap: var(--space-5);
+  max-width: 1040px;
+  margin-inline: auto;
+}
+
+.bk-manage-card {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 36rem;
+}
+
+.bk-manage-card .facts {
+  padding-block: var(--space-4);
+  border-block: 1px solid var(--line);
+}
+
+.bk-manage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bk-confirm-box {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  background: var(--danger-soft);
+}
+
+.bk-confirm-box p {
+  margin: 0;
+}
+
+/* ------------------------------------------------------------------ embed -- */
+
+.bk-embed-page {
+  min-height: 100vh;
+  padding: var(--space-4);
+  background: var(--bg);
+}
+
+.bk-embed-page .ms-embed {
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.bk-embed-snippet {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 760px;
+  margin: var(--space-6) auto 0;
+}
+
+.bk-embed-snippet h2 {
+  margin: 0;
+}
+
+.bk-embed-snippet p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+@media (max-width: 640px) {
+  .book-pane {
+    padding: var(--space-4);
+  }
+
+  .bk-name-row {
+    grid-template-columns: 1fr;
+  }
+}

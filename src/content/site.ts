@@ -9,7 +9,8 @@
 /** Search and social basics. The NAME comes from the platform (above). */
 export const SITE = {
   /** One sentence: the meta description of pages that have none of their own. Use `{name}`. */
-  description: 'News, guides, open roles and your own dashboard at {name}.',
+  description:
+    'The Calendar Collective: publish your hours once and let people book a 1:1 or a seat in a group, free or paid, on your own page or any website.',
   /** `en`, `fr`, … : the page language (screen readers, search engines). */
   lang: 'en',
   /**
@@ -33,120 +34,198 @@ export interface NavItem {
 }
 
 /**
- * Top navigation. Every href is a page of THIS site (`/`, `/blog/`, `/jobs/`,
- * `/about/`, `/dashboard`, `/account/…`): plain links.
+ * Top navigation. Every href is a page of THIS site (`/`, `/blog/`, `/about/`,
+ * `/dashboard`, `/account/…`) or a section of the home page: plain links.
+ * The job board (`/jobs/`) still works at its address; it is just not in the menu.
  */
 export const NAV: NavItem[] = [
   {label: 'Home', href: '/'},
+  {label: 'How it works', href: '/#how'},
+  {label: 'Magic Slot', href: '/#magic-slot'},
   {label: 'Blog', href: '/blog/'},
-  {label: 'Jobs', href: '/jobs/', prefetch: false},
   {label: 'About', href: '/about/'},
 ];
 
 /**
- * The home page, top to bottom (`src/pages/index.astro`). Each block is one
- * section; reorder or drop freely. Rewrite every word for the business: what it
- * offers, who it is for, what a visitor does next. No invented reviews or numbers.
+ * The home page, top to bottom (`src/pages/index.astro`, styles in `src/styles/home.css`).
+ * The words follow docs/design/DESIGN-SYSTEM.md › 7. No invented reviews or numbers: every
+ * figure is a real default of the booking platform (src/lib/booking.ts), and the little
+ * widgets are illustrations (hidden from screen readers), not data.
  */
 export const HOME = {
   hero: {
-    eyebrow: 'Welcome to {name}',
-    /** The headline. `highlight` is the part of it shown with a marker behind it (or '' for none). */
-    title: 'Everything you need, in one place',
-    highlight: 'one place',
-    body: 'Create your account in a minute, then keep your work, your files and your updates together in your own dashboard.',
-    note: 'Sign up with your email. No setup needed.',
-    /** Guests: create an account, or jump down the page. */
-    guest: {primary: 'Create an account', secondary: 'See how it works'},
-    /** Signed-in visitors. */
-    user: {primary: 'Open your dashboard', secondary: 'Read the blog'},
+    eyebrow: 'The Calendar Collective',
+    /** The headline: `before` + the italic flourish (the page's one) + `after`. */
+    title: {before: 'Make room for the people who want ', flourish: 'your', after: ' time.'},
+    body: 'Publish your hours once. Let clients, students and teams book a 1:1 or a seat in a group, free or paid, and drop a Magic Slot onto any site.',
+    /** Guests start as a host; signed-in visitors open the dashboard. */
+    guest: {primary: 'Create your booking page'},
+    user: {primary: 'Open your dashboard'},
+    /**
+     * A LIVE appointment's slug to show off: the secondary button becomes
+     * "See a live booking page" → `/book/<slug>/`. Empty = "See how it works" (scrolls down).
+     */
+    demoSlug: '',
+    demoLabel: 'See a live booking page',
+    howLabel: 'See how it works',
   },
-  /** The dashboard picture next to the headline: illustrative only, hidden from screen readers. */
+  /** The illustrative booking widget beside the headline (aria-hidden, not data). */
   visual: {
-    nav: ['Overview', 'Projects', 'Files', 'Messages', 'Settings'],
-    title: 'Overview',
-    stats: [
-      {label: 'Open tasks', value: '12', trend: '+3 this week'},
-      {label: 'Files', value: '48', trend: '+6 this week'},
-      {label: 'Messages', value: '5', trend: '2 unread'},
+    host: 'Maya Okafor',
+    title: 'Coaching session',
+    tag: 'Coaching',
+    duration: '45 min',
+    location: 'Online, link after booking',
+    month: 'November',
+    day: 'Thursday 12',
+    slots: [
+      {time: '09:30', left: 0, selected: false},
+      {time: '11:00', left: 0, selected: true},
+      {time: '14:00', left: 2, selected: false},
+      {time: '16:30', left: 0, selected: false},
     ],
-    chart: 'Activity, last 30 days',
-    rows: [
-      {name: 'Welcome checklist', status: 'Done', tone: 'success'},
-      {name: 'Monthly report', status: 'In progress', tone: 'info'},
-      {name: 'Team photo', status: 'Waiting', tone: 'warning'},
-    ],
-  },
-  features: {
-    eyebrow: 'What you get',
-    title: 'Built for the way you work',
-    body: 'The essentials, ready from the first day, and nothing you have to learn first.',
-    /** `icon`: one of the names in `src/components/home/Icon.astro`. */
-    items: [
-      {icon: 'user', title: 'Your own account', body: 'Sign up with your email and pick up where you left off, on any device.'},
-      {icon: 'dashboard', title: 'A clear dashboard', body: 'Your work, your files and your latest updates together on one screen.'},
-      {icon: 'bell', title: 'Updates that matter', body: 'Hear about what needs you, when it needs you, and nothing else.'},
-      {icon: 'shield', title: 'Private and secure', body: 'Secure sign-in and a private space that only you can open.'},
-      {icon: 'book', title: 'Practical guides', body: 'Stories and how-tos on the blog, written by the team.'},
-      {icon: 'briefcase', title: 'Open roles', body: 'See who is hiring on the job board, updated as new roles open.'},
+    chips: [
+      {tag: 1, label: 'Coaching'},
+      {tag: 3, label: 'Pottery class · 3 left'},
+      {tag: 5, label: 'Office hours'},
     ],
   },
+  proof: [
+    {figure: '60-day', label: 'booking window, adjustable per appointment'},
+    {figure: '4-hour', label: 'minimum notice, so nobody surprises you'},
+    {figure: '1 booking', label: 'per email, and no double-booking'},
+  ],
   how: {
     eyebrow: 'How it works',
-    title: 'Up and running in three steps',
+    title: 'Three steps to a full, calm calendar',
     steps: [
-      {title: 'Create your account', body: 'Enter your email and choose a password. It takes about a minute.'},
-      {title: 'Make it yours', body: 'Add your details and choose what you want to see first.'},
-      {title: 'Open your dashboard', body: 'Everything is there when you come back, on your phone or your computer.'},
+      {
+        title: 'Set your hours',
+        body: 'Choose the days and times you take bookings, how long each session runs and the breaks you need around it.',
+      },
+      {
+        title: 'Share a link or a Magic Slot',
+        body: 'Send people your booking page, or put a Magic Slot on your own website so they book without leaving it.',
+      },
+      {
+        title: 'Get booked (and paid)',
+        body: 'People pick a time in their own time zone. Free sessions confirm at once; paid ones go through checkout first.',
+      },
     ],
   },
-  blog: {title: 'Latest from the blog', link: 'All posts'},
-  jobs: {title: 'Open roles', link: 'All jobs', remote: 'Remote'},
+  kinds: {
+    eyebrow: 'Every kind of session',
+    title: 'One page for every kind of time you offer',
+    items: [
+      {tag: 1, icon: 'user', title: 'Coaching 1:1', body: 'One person, one time, with a reminder before it starts.', meta: 'Free', times: ['09:30', '11:00', '14:00'], seats: 0, taken: 0},
+      {tag: 3, icon: 'users', title: 'Group classes', body: 'Several seats at the same time. People see how many are left.', meta: 'Group', times: ['10:00', '18:30'], seats: 8, taken: 6},
+      {tag: 6, icon: 'card', title: 'Paid consultations', body: 'The fee is taken at checkout before the time is confirmed.', meta: 'Paid', times: ['13:00', '15:30'], seats: 0, taken: 0},
+      {tag: 4, icon: 'clock', title: 'Office hours', body: 'Short drop-in times for questions, open to whoever needs one.', meta: 'Free', times: ['16:00', '16:15', '16:30'], seats: 0, taken: 0},
+    ],
+  },
+  colour: {
+    eyebrow: 'Colour your week',
+    title: 'Each kind of session wears its own colour',
+    body: 'Pick a colour for every appointment type. It follows that type everywhere: on the calendar, in your bookings list, on the embed. A busy week reads at a glance.',
+    legend: [
+      {tag: 1, label: 'Coaching'},
+      {tag: 3, label: 'Pottery class'},
+      {tag: 4, label: 'Office hours'},
+      {tag: 6, label: 'Consultation'},
+    ],
+  },
+  magic: {
+    eyebrow: 'Magic Slot',
+    title: 'Your calendar, on any page.',
+    body: 'Paste one line into your website and a booking widget appears in the page. It follows your visitor’s light or dark mode and wears one of six accent colours. Copy the snippet from your dashboard.',
+    snippet: '<a href="https://your-site/embed/coaching/">Book a time</a>',
+    site: 'studio.example',
+    pill: 'Book a time',
+  },
+  paid: {
+    eyebrow: 'Paid, without the paperwork',
+    title: 'Charge for your time without chasing anyone',
+    body: 'Add a price and checkout opens right on your booking page. The time is held while they pay, then confirmed, with a receipt. Every booking carries a clear status.',
+    statuses: [
+      {status: 'confirmed', label: 'Confirmed'},
+      {status: 'pending', label: 'Pending payment'},
+      {status: 'cancelled', label: 'Cancelled'},
+      {status: 'no-show', label: 'No-show'},
+    ],
+  },
+  desk: {
+    eyebrow: 'The host’s desk',
+    title: 'Your day, in order',
+    body: 'Bookings are grouped by day in your dashboard, with what is about to start marked. Filter by today, this week or this month, mark a no-show, or cancel in a click.',
+    filters: ['Today', 'This week', 'This month'],
+    day: 'Today · Thursday',
+    rows: [
+      {time: '10:30–11:15', chip: 'In 25 min', name: 'Sam Rivera', tag: 1, appt: 'Coaching 1:1', status: 'confirmed', label: 'Confirmed', paid: 'Free'},
+      {time: '13:00–13:30', chip: '', name: 'Priya Shah', tag: 6, appt: 'Consultation', status: 'pending', label: 'Pending payment', paid: 'Paid'},
+      {time: '18:30–20:00', chip: '', name: 'Group · 6 of 8', tag: 3, appt: 'Pottery class', status: 'confirmed', label: 'Confirmed', paid: 'Free'},
+    ],
+  },
+  print: {
+    eyebrow: 'Small print that matters',
+    title: 'The details people notice',
+    items: [
+      {title: 'Reminders', body: 'An email before every session, for the guest and, if you like, for you.'},
+      {title: 'Time zones, detected', body: 'Guests see your hours in their own time zone, worked out by their browser.'},
+      {title: 'Cancel and reschedule links', body: 'Every confirmation carries a private link to change the booking, up to 4 hours before.'},
+      {title: 'One booking per email', body: 'The same person can’t take two places on one appointment by accident.'},
+      {title: 'Guest booking, your call', body: 'Let people book free sessions without an account, or ask everyone to sign in.'},
+      {title: 'Your own thank-you page', body: 'Send people to a page of your choosing once they have booked.'},
+    ],
+  },
   faq: {
     eyebrow: 'Questions',
     title: 'Questions, answered',
     items: [
       {
-        q: 'How do I create an account?',
-        a: 'Choose Create an account at the top of any page, enter your email and pick a password. You can start right away.',
+        q: 'Do the people booking need an account?',
+        a: 'Not for free sessions while guest booking is on: they give their name and email. Paid sessions ask them to sign in or create an account first, so the payment and the booking stay together.',
       },
       {
-        q: 'Can I use it on my phone?',
-        a: 'Yes. Every page works on phones, tablets and computers, and your dashboard is the same wherever you sign in.',
+        q: 'How do time zones work?',
+        a: 'You set your hours in your own time zone. Each visitor sees the open times in theirs, detected by their browser, and can change it.',
       },
       {
-        q: 'Who can see my information?',
-        a: 'Only you, once you are signed in. You can update your details from your dashboard at any time.',
+        q: 'Can people cancel or move a booking?',
+        a: 'Yes. Their confirmation email has a private link to cancel or pick a new time, up to 4 hours before the start.',
       },
       {
-        q: 'I forgot my password. What now?',
-        a: 'Choose Sign in, then Forgot your password. We email you a link to set a new one.',
+        q: 'Can I run group sessions?',
+        a: 'Yes. Give an appointment more than one seat and people book a place until it is full. They see how many seats are left.',
+      },
+      {
+        q: 'What is a Magic Slot?',
+        a: 'A booking widget for your own website: copy the snippet from your dashboard, paste it into your page, and people book from there.',
       },
     ],
   },
   cta: {
-    title: 'Ready to get started with {name}?',
-    body: 'Create your account in a minute and open your dashboard.',
-    primary: 'Create an account',
-    secondary: 'Sign in',
+    title: 'Your hours, kept beautifully.',
+    body: 'Set up your first booking page in a few minutes.',
+    primary: 'Create your booking page',
+    user: 'Open your dashboard',
   },
 };
 
 export const ABOUT = {
-  title: 'About {name}',
-  lede: 'Who we are, and why we do this.',
+  title: 'About The Calendar Collective',
+  lede: 'A calm, well-kept appointment book for coaches, teachers, studios and teams.',
   sections: [
     {
-      heading: 'Our story',
-      body: '{name} started with a simple idea: good things are easier together. Replace this text with your own story.',
+      heading: 'Why we built it',
+      body: 'Booking time with someone should take a minute, not a thread of emails. The Calendar Collective gives every host one clean page where people find an open time and book it, free or paid.',
     },
     {
-      heading: 'What you will find here',
-      body: 'A blog with practical guides, open roles, and a dashboard for everyone with an account.',
+      heading: 'What hosts get',
+      body: 'Weekly hours with breaks and days off, one-to-one and group sessions, questions for the people booking, reminders, paid bookings through checkout, and a Magic Slot to put booking on any website.',
     },
     {
-      heading: 'How to take part',
-      body: 'Create an account and open your dashboard. Everyone is welcome.',
+      heading: 'What guests get',
+      body: 'Times shown in their own time zone, a clear confirmation, a reminder before the session and a private link to cancel or reschedule.',
     },
   ],
 };

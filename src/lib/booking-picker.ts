@@ -1,0 +1,659 @@
+/**
+ * BROWSER: the month calendar + time list of the booking pages (`/book/<slug>/`, the
+ * reschedule step of `/book/manage/<token>/`, `/embed/<slug>/`). Markup and classes follow
+ * docs/design/DESIGN-SYSTEM.md › 6.2–6.4 (`src/styles/booking.css`).
+ *
+ * The server renders the empty shell (`[data-cal]`, `[data-slots]`); this fills it in with
+ * `textContent` / `createElement` only (never HTML from data). Times come from the public
+ * slots route (`GET /site-api/appointments/:slug/slots?from=&to=&tz=`) in the visitor's own
+ * time zone (Intl), one request per month shown, cached per month + zone.
+ *
+ * Keyboard (roving tabindex, one day tabbable): ←/→ day, ↑/↓ week, Home/End start/end of
+ * week, PageUp/PageDown previous/next month (same day, clamped), Enter/Space select. Moving
+ * into another month loads it.
+ */
+import type {Slot, SlotDay, SlotsAnswer} from './booking';
+import {siteFetch} from '../platform/browser';
+
+export interface PickerOptions {
+  /** The element holding `[data-cal]` and `[data-slots]`. */
+  root: HTMLElement;
+  slug: string;
+  /** Seats per time (1 = one-to-one): group times show the seat meter. */
+  capacity: number;
+  /** Days ahead people may book (the calendar stops there). */
+  windowDays: number;
+  /** Two-column time list (embed). */
+  twoColumns?: boolean;
+  /** Label of the in-row button on the selected time. */
+  nextLabel?: string;
+  /** A time to select once its month has loaded (`?start=` after signing in). */
+  initialStart?: string | null;
+  onSelect?: (slot: Slot | null, timezone: string) => void;
+  onNext: (slot: Slot, timezone: string) => void;
+}
+
+export interface Picker {
+  timezone: () => string;
+  /** Forget loaded times (after "that time was just taken") and load the month again. */
+  refresh: () => void;
+  /** Move keyboard focus back to the selected time (after "Change time"). */
+  focusSelected: () => void;
+}
+
+/* ------------------------------------------------------------------ dates -- */
+
+/** The visitor's zone, as the browser reports it; UTC when it can't. */
+export function detectTimeZone(): string {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** Every zone the browser knows (for the "change" select), or just the given ones. */
+export function timeZones(current: string): string[] {
+  const supported = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]}).supportedValuesOf;
+  let list: string[] = [];
+  try {
+    list = supported ? supported('timeZone') : [];
+  } catch {
+    list = [];
+  }
+  if (!list.includes(current)) list = [current, ...list];
+  if (!list.includes('UTC')) list.push('UTC');
+  return list;
+}
+
+const pad = (n: number) => String(n).padStart(2, '0');
+const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
+const toIso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
+export const addDays = (iso: string, days: number) => {
+  const d = toDate(iso);
+  d.setUTCDate(d.getUTCDate() + days);
+  return toIso(d);
+};
+const monthOf = (iso: string) => iso.slice(0, 7);
+const daysInMonth = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y!, m!, 0)).getUTCDate();
+};
+const addMonths = (month: string, n: number) => {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(Date.UTC(y!, m! - 1 + n, 1));
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
+};
+/** Monday = 0 … Sunday = 6. */
+const weekdayMon = (iso: string) => (toDate(iso).getUTCDay() + 6) % 7;
+
+/** Today's date in a zone, `YYYY-MM-DD`. */
+export function todayIn(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date());
+  } catch {
+    return toIso(new Date());
+  }
+}
+
+/** The calendar date of an instant in a zone. */
+export function dateIn(instant: string | Date, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {timeZone, year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date(instant));
+  } catch {
+    return toIso(new Date(instant));
+  }
+}
+
+const fmt = (options: Intl.DateTimeFormatOptions) => {
+  try {
+    return new Intl.DateTimeFormat(undefined, options);
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', options);
+  }
+};
+
+/** "Thursday 6 November" (a calendar date, no zone maths). */
+export const longDate = (iso: string) => fmt({weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'}).format(toDate(iso));
+/** "Thu 6 Nov". */
+export const shortDate = (iso: string) => fmt({weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}).format(toDate(iso));
+/** "9:30" / "14:30" per the visitor's locale, in a zone. */
+export const timeOf = (instant: string, timeZone: string) => {
+  try {
+    return fmt({hour: 'numeric', minute: '2-digit', timeZone}).format(new Date(instant));
+  } catch {
+    return instant.slice(11, 16);
+  }
+};
+/** "Thu 6 Nov, 10:30–11:00". */
+export const whenText = (start: string, end: string, timeZone: string) =>
+  `${shortDate(dateIn(start, timeZone))}, ${timeOf(start, timeZone)}–${timeOf(end, timeZone)}`;
+const monthTitle = (month: string) => fmt({month: 'long', year: 'numeric', timeZone: 'UTC'}).format(toDate(`${month}-01`));
+const weekdayNames = () => {
+  const long = fmt({weekday: 'long', timeZone: 'UTC'});
+  const short = fmt({weekday: 'short', timeZone: 'UTC'});
+  // 2024-01-01 was a Monday.
+  return Array.from({length: 7}, (_, i) => {
+    const d = toDate(addDays('2024-01-01', i));
+    return {long: long.format(d), short: short.format(d)};
+  });
+};
+
+/* ------------------------------------------------------------------- DOM -- */
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text) node.textContent = text;
+  return node;
+};
+
+const SVG = 'http://www.w3.org/2000/svg';
+/** A 16px stroke chevron (decorative). */
+function chevron(dir: 'left' | 'right') {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', dir === 'left' ? 'm15 18-6-6 6-6' : 'm9 18 6-6-6-6');
+  svg.append(path);
+  return svg;
+}
+
+/* ---------------------------------------------------------------- picker -- */
+
+export function createPicker(options: PickerOptions): Picker | null {
+  const calHost = options.root.querySelector<HTMLElement>('[data-cal]');
+  const slotsHost = options.root.querySelector<HTMLElement>('[data-slots]');
+  if (!calHost || !slotsHost) return null;
+
+  let tz = detectTimeZone();
+  let today = todayIn(tz);
+  let lastDay = addDays(today, Math.max(0, options.windowDays));
+  let month = monthOf(today);
+  let selectedDate: string | null = null;
+  let selectedSlot: Slot | null = null;
+  let focusDate: string | null = null;
+  let pendingStart = options.initialStart ?? null;
+  let autoAdvance = !pendingStart; // jump past an empty first month, once
+  let dir: 'next' | 'prev' | '' = '';
+  let loadToken = 0;
+  const cache = new Map<string, Map<string, Slot[]> | 'error'>();
+  const key = (m: string) => `${tz}|${m}`;
+  const names = weekdayNames();
+  const uid = `cal-${Math.random().toString(36).slice(2, 8)}`;
+
+  /* ---- static shell ---- */
+  const section = el('section', 'cal');
+  section.setAttribute('aria-labelledby', `${uid}-title`);
+  const head = el('div', 'cal-head');
+  const title = el('h2', 'cal-title');
+  title.id = `${uid}-title`;
+  title.setAttribute('aria-live', 'polite');
+  const nav = el('div', 'cal-nav');
+  const prev = el('button', 'bk-icon-button');
+  prev.type = 'button';
+  prev.setAttribute('aria-label', 'Previous month');
+  prev.append(chevron('left'));
+  const next = el('button', 'bk-icon-button');
+  next.type = 'button';
+  next.setAttribute('aria-label', 'Next month');
+  next.append(chevron('right'));
+  nav.append(prev, next);
+  head.append(title, nav);
+
+  const grid = el('table', 'cal-grid');
+  grid.setAttribute('role', 'grid');
+  grid.setAttribute('aria-labelledby', `${uid}-title`);
+  const thead = el('thead');
+  const headRow = el('tr');
+  for (const name of names) {
+    const th = el('th', 'cal-weekday', name.short.slice(0, 3));
+    th.setAttribute('abbr', name.long);
+    th.scope = 'col';
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = el('tbody');
+  grid.append(thead, tbody);
+
+  const tzLine = el('p', 'cal-tz');
+  const tzName = el('span', 'bk-tz-name');
+  const tzButton = el('button', 'button link', 'change');
+  tzButton.type = 'button';
+  tzButton.setAttribute('aria-expanded', 'false');
+  tzLine.append('Times in ', tzName, ' · ', tzButton);
+  const tzField = el('div', 'field bk-tz-field');
+  tzField.hidden = true;
+  const tzLabel = el('label', '', 'Your time zone');
+  tzLabel.htmlFor = `${uid}-tz`;
+  const tzSelect = el('select');
+  tzSelect.id = `${uid}-tz`;
+  tzField.append(tzLabel, tzSelect);
+  tzButton.setAttribute('aria-controls', tzSelect.id);
+
+  const status = el('p', 'bk-cal-status');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+
+  section.append(head, grid, status, tzLine, tzField);
+  calHost.replaceChildren(section);
+
+  /* ---- time zone ---- */
+  const fillZones = () => {
+    tzName.textContent = tz.replaceAll('_', ' ');
+    if (tzSelect.options.length) return;
+    for (const zone of timeZones(tz)) {
+      const option = el('option', '', zone.replaceAll('_', ' '));
+      option.value = zone;
+      tzSelect.append(option);
+    }
+  };
+  tzButton.addEventListener('click', () => {
+    fillZones();
+    tzSelect.value = tz;
+    tzField.hidden = !tzField.hidden;
+    tzButton.setAttribute('aria-expanded', String(!tzField.hidden));
+    if (!tzField.hidden) tzSelect.focus();
+  });
+  tzSelect.addEventListener('change', () => {
+    tz = tzSelect.value;
+    today = todayIn(tz);
+    lastDay = addDays(today, Math.max(0, options.windowDays));
+    tzName.textContent = tz.replaceAll('_', ' ');
+    // Keep the chosen instant, if any, and show it in the new zone.
+    pendingStart = selectedSlot?.start ?? null;
+    selectedSlot = null;
+    selectedDate = null;
+    options.onSelect?.(null, tz);
+    if (monthOf(today) > month) month = monthOf(today);
+    void load();
+  });
+
+  /* ---- data ---- */
+  async function fetchMonth(m: string): Promise<Map<string, Slot[]> | 'error'> {
+    const hit = cache.get(key(m));
+    if (hit && hit !== 'error') return hit;
+    const first = `${m}-01`;
+    const last = `${m}-${pad(daysInMonth(m))}`;
+    const from = first < today ? today : first;
+    const to = last > lastDay ? lastDay : last;
+    const days = new Map<string, Slot[]>();
+    if (from > to) {
+      cache.set(key(m), days);
+      return days;
+    }
+    try {
+      const qs = new URLSearchParams({from, to, tz});
+      const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(options.slug)}/slots?${qs}`, {headers: {accept: 'application/json'}});
+      if (!res.ok) return 'error';
+      const answer = (await res.json()) as SlotsAnswer;
+      for (const day of answer.days as SlotDay[]) if (day.slots.length) days.set(day.date, day.slots);
+      cache.set(key(m), days);
+      return days;
+    } catch {
+      return 'error';
+    }
+  }
+
+  const monthDays = () => {
+    const hit = cache.get(key(month));
+    return hit && hit !== 'error' ? hit : null;
+  };
+
+  /* ---- render: calendar ---- */
+  function renderGrid(loading: boolean) {
+    title.textContent = monthTitle(month);
+    prev.disabled = month <= monthOf(today);
+    next.disabled = month >= monthOf(lastDay);
+    const days = monthDays();
+    const first = `${month}-01`;
+    const count = daysInMonth(month);
+    const lead = weekdayMon(first);
+    // The one tabbable day: focus target, else selected, else today, else first available.
+    const inMonth = (d: string | null) => (d && monthOf(d) === month ? d : null);
+    const available = days ? [...days.keys()].sort() : [];
+    const tabbable = inMonth(focusDate) ?? inMonth(selectedDate) ?? inMonth(today) ?? available[0] ?? first;
+
+    const rows: HTMLTableRowElement[] = [];
+    let row = el('tr');
+    for (let i = 0; i < lead; i++) row.append(emptyCell());
+    for (let day = 1; day <= count; day++) {
+      const iso = `${month}-${pad(day)}`;
+      const slots = days?.get(iso) ?? [];
+      const cell = el('td', 'cal-cell');
+      cell.setAttribute('role', 'presentation');
+      const button = el('button', 'cal-day');
+      button.type = 'button';
+      button.setAttribute('role', 'gridcell');
+      button.dataset.date = iso;
+      button.tabIndex = iso === tabbable ? 0 : -1;
+      if (iso === today) button.dataset.today = '';
+      const what = loading ? 'loading times' : slots.length ? `${slots.length} ${slots.length === 1 ? 'time' : 'times'}` : 'no times';
+      if (loading || !slots.length) button.setAttribute('aria-disabled', 'true');
+      button.setAttribute('aria-label', `${iso === today ? 'Today, ' : ''}${longDate(iso)}, ${what}`);
+      button.setAttribute('aria-selected', String(iso === selectedDate));
+      const numeral = el('span', '', String(day));
+      numeral.setAttribute('aria-hidden', 'true');
+      button.append(numeral);
+      if (slots.length) {
+        const dots = el('span', 'cal-dots');
+        dots.setAttribute('aria-hidden', 'true');
+        dots.append(el('i', 'type-dot'));
+        button.append(dots);
+      }
+      cell.append(button);
+      row.append(cell);
+      if (row.children.length === 7) {
+        rows.push(row);
+        row = el('tr');
+      }
+    }
+    if (row.children.length) {
+      while (row.children.length < 7) row.append(emptyCell());
+      rows.push(row);
+    }
+    if (dir) grid.dataset.dir = dir;
+    else delete grid.dataset.dir;
+    grid.setAttribute('aria-busy', String(loading));
+    tbody.replaceChildren(...rows);
+    dir = '';
+  }
+
+  function emptyCell() {
+    const td = el('td', 'cal-cell');
+    td.setAttribute('role', 'presentation');
+    return td;
+  }
+
+  /* ---- render: times ---- */
+  function renderSlots(state: 'loading' | 'error' | 'ready') {
+    if (state === 'loading') {
+      const list = el('ul', 'slots');
+      list.setAttribute('aria-hidden', 'true');
+      for (let i = 0; i < 6; i++) list.append(el('li', 'slot-skeleton'));
+      const label = el('p', 'visually-hidden', 'Loading times…');
+      label.setAttribute('role', 'status');
+      slotsHost!.replaceChildren(label, list);
+      return;
+    }
+    if (state === 'error') {
+      const box = el('div', 'slots-empty');
+      box.append(el('p', '', 'We couldn’t load the open times.'));
+      const retry = el('button', 'button ghost small-button', 'Try again');
+      retry.type = 'button';
+      retry.addEventListener('click', () => {
+        cache.delete(key(month));
+        void load();
+      });
+      box.append(retry);
+      box.setAttribute('role', 'alert');
+      slotsHost!.replaceChildren(box);
+      return;
+    }
+    const days = monthDays();
+    if (!selectedDate) {
+      const box = el('div', 'slots-empty');
+      const nextOpen = days ? [...days.keys()].sort()[0] : undefined;
+      box.append(el('p', '', nextOpen ? 'Choose a day to see its times.' : 'Nothing open this month.'));
+      if (!nextOpen && !next.disabled) {
+        const go = el('button', 'button link', 'See next month');
+        go.type = 'button';
+        go.addEventListener('click', () => changeMonth(1, false));
+        box.append(go);
+      }
+      slotsHost!.replaceChildren(box);
+      return;
+    }
+    const slots = days?.get(selectedDate) ?? [];
+    const head = el('div', 'slots-head');
+    const h = el('h3', 'slots-date', longDate(selectedDate));
+    head.append(h);
+    if (!slots.length) {
+      const box = el('div', 'slots-empty');
+      const weekday = fmt({weekday: 'long', timeZone: 'UTC'}).format(toDate(selectedDate));
+      const after = days ? [...days.keys()].sort().find(d => d > selectedDate!) : undefined;
+      box.append(el('p', '', `Nothing open on ${weekday}.${after ? ` Next opening: ${shortDate(after)}.` : ''}`));
+      if (after) {
+        const go = el('button', 'button link', `Go to ${shortDate(after)}`);
+        go.type = 'button';
+        go.addEventListener('click', () => selectDate(after, true));
+        box.append(go);
+      }
+      slotsHost!.replaceChildren(head, box);
+      return;
+    }
+    const list = el('ul', `slots is-scroll${options.twoColumns ? ' is-2col' : ''}`);
+    list.setAttribute('aria-label', `Times on ${longDate(selectedDate)}`);
+    for (const slot of slots) list.append(slotRow(slot));
+    slotsHost!.replaceChildren(head, list);
+  }
+
+  function slotRow(slot: Slot) {
+    const selected = selectedSlot?.start === slot.start;
+    const li = el('li', `slot-row${selected ? ' is-selected' : ''}`);
+    const button = el('button', 'slot');
+    button.type = 'button';
+    button.dataset.start = slot.start;
+    button.setAttribute('aria-pressed', String(selected));
+    const time = el('span', 'slot-time', timeOf(slot.start, tz));
+    button.append(time);
+    const capacity = Math.max(1, options.capacity);
+    let label = `${timeOf(slot.start, tz)} to ${timeOf(slot.end, tz)}`;
+    if (capacity > 1) {
+      const meta = el('span', 'slot-meta');
+      if (capacity <= 10) {
+        const meter = el('span', 'seat-meter');
+        meter.setAttribute('role', 'img');
+        meter.setAttribute('aria-label', `${slot.remaining} of ${capacity} seats left`);
+        for (let i = 0; i < capacity; i++) meter.append(el('span', `seat${i < capacity - slot.remaining ? ' is-taken' : ''}`));
+        meta.append(meter);
+      }
+      if (slot.remaining <= 3 || capacity > 10) {
+        meta.append(el('span', `seat-chip${slot.remaining === 1 ? ' is-last' : ''}`, slot.remaining === 1 ? 'Last seat' : `${slot.remaining} left`));
+      }
+      label += `, ${slot.remaining} of ${capacity} seats left`;
+      button.append(meta);
+    }
+    button.setAttribute('aria-label', label);
+    button.addEventListener('click', () => {
+      selectedSlot = selected ? null : slot;
+      options.onSelect?.(selectedSlot, tz);
+      renderSlots('ready');
+      slotsHost!.querySelector<HTMLButtonElement>(selectedSlot ? '.slot-next' : `.slot[data-start="${CSS.escape(slot.start)}"]`)?.focus();
+    });
+    li.append(button);
+    if (selected) {
+      const go = el('button', 'button slot-next', options.nextLabel ?? 'Next');
+      go.type = 'button';
+      go.setAttribute('aria-label', `${options.nextLabel ?? 'Next'}: ${timeOf(slot.start, tz)}`);
+      go.addEventListener('click', () => options.onNext(slot, tz));
+      li.append(go);
+    }
+    return li;
+  }
+
+  /* ---- behaviour ---- */
+  function selectDate(iso: string, moveFocus: boolean) {
+    if (monthOf(iso) !== month) {
+      focusDate = iso;
+      selectedDate = iso;
+      dir = iso > `${month}-31` ? 'next' : 'prev';
+      month = monthOf(iso);
+      void load(moveFocus);
+      return;
+    }
+    selectedDate = iso;
+    focusDate = iso;
+    if (selectedSlot && dateIn(selectedSlot.start, tz) !== iso) {
+      selectedSlot = null;
+      options.onSelect?.(null, tz);
+    }
+    renderGrid(false);
+    renderSlots('ready');
+    if (moveFocus) tbody.querySelector<HTMLButtonElement>(`[data-date="${iso}"]`)?.focus();
+  }
+
+  function changeMonth(step: number, keepFocus: boolean) {
+    const target = addMonths(month, step);
+    if (target < monthOf(today) || target > monthOf(lastDay)) return;
+    dir = step > 0 ? 'next' : 'prev';
+    month = target;
+    if (selectedDate && monthOf(selectedDate) !== month) selectedDate = null;
+    if (!keepFocus) focusDate = null;
+    void load(keepFocus);
+  }
+
+  async function load(moveFocus = false) {
+    const token = ++loadToken;
+    const shown = month;
+    renderGrid(true);
+    renderSlots('loading');
+    status.hidden = true;
+    const days = await fetchMonth(shown);
+    if (token !== loadToken) return;
+    if (days === 'error') {
+      renderGrid(false);
+      renderSlots('error');
+      return;
+    }
+    // A time to restore (after sign-in, or a zone change): its day, then the time itself.
+    let restored = false;
+    if (pendingStart) {
+      const date = dateIn(pendingStart, tz);
+      if (monthOf(date) !== shown && date >= today && date <= lastDay) {
+        month = monthOf(date);
+        void load(moveFocus);
+        return;
+      }
+      const slot = days.get(date)?.find(s => s.start === pendingStart) ?? null;
+      pendingStart = null;
+      if (monthOf(date) === shown) {
+        selectedDate = date;
+        focusDate = date;
+        selectedSlot = slot;
+        restored = Boolean(slot);
+        options.onSelect?.(slot, tz);
+        if (!slot) {
+          status.textContent = 'That time is no longer available. Choose another.';
+          status.hidden = false;
+        }
+      }
+    }
+    // Nothing open in the first month shown: look at the next one, once.
+    if (autoAdvance && !days.size && shown < monthOf(lastDay)) {
+      autoAdvance = false;
+      month = addMonths(shown, 1);
+      void load(moveFocus);
+      return;
+    }
+    autoAdvance = false;
+    // Pick the first open day of the month when none is chosen yet.
+    if ((!selectedDate || monthOf(selectedDate) !== shown) && days.size) {
+      selectedDate = [...days.keys()].sort()[0]!;
+      if (!focusDate || monthOf(focusDate) !== shown) focusDate = selectedDate;
+    }
+    renderGrid(false);
+    renderSlots('ready');
+    if (moveFocus && focusDate) tbody.querySelector<HTMLButtonElement>(`[data-date="${focusDate}"]`)?.focus();
+    if (restored) slotsHost!.querySelector<HTMLButtonElement>('.slot-next')?.focus();
+  }
+
+  prev.addEventListener('click', () => changeMonth(-1, false));
+  next.addEventListener('click', () => changeMonth(1, false));
+
+  tbody.addEventListener('click', event => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('.cal-day');
+    if (!button?.dataset.date || button.getAttribute('aria-disabled') === 'true') return;
+    selectDate(button.dataset.date, false);
+  });
+
+  tbody.addEventListener('keydown', event => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>('.cal-day');
+    const current = button?.dataset.date;
+    if (!current) return;
+    let target: string | null = null;
+    switch (event.key) {
+      case 'ArrowLeft':
+        target = addDays(current, -1);
+        break;
+      case 'ArrowRight':
+        target = addDays(current, 1);
+        break;
+      case 'ArrowUp':
+        target = addDays(current, -7);
+        break;
+      case 'ArrowDown':
+        target = addDays(current, 7);
+        break;
+      case 'Home':
+        target = addDays(current, -weekdayMon(current));
+        break;
+      case 'End':
+        target = addDays(current, 6 - weekdayMon(current));
+        break;
+      case 'PageUp':
+      case 'PageDown': {
+        const m = addMonths(monthOf(current), event.key === 'PageUp' ? -1 : 1);
+        const day = Math.min(Number(current.slice(8)), daysInMonth(m));
+        target = `${m}-${pad(day)}`;
+        break;
+      }
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        if (button.getAttribute('aria-disabled') !== 'true') selectDate(current, true);
+        return;
+      default:
+        return;
+    }
+    event.preventDefault();
+    if (!target) return;
+    const firstAllowed = `${monthOf(today)}-01`;
+    const lastAllowed = `${monthOf(lastDay)}-${pad(daysInMonth(monthOf(lastDay)))}`;
+    if (target < firstAllowed || target > lastAllowed) return;
+    focusDate = target;
+    if (monthOf(target) !== month) {
+      dir = target > current ? 'next' : 'prev';
+      month = monthOf(target);
+      if (selectedDate && monthOf(selectedDate) !== month) selectedDate = null;
+      void load(true);
+      return;
+    }
+    for (const b of tbody.querySelectorAll<HTMLButtonElement>('.cal-day')) b.tabIndex = b.dataset.date === target ? 0 : -1;
+    tbody.querySelector<HTMLButtonElement>(`[data-date="${target}"]`)?.focus();
+  });
+
+  fillZones();
+  void load();
+
+  return {
+    timezone: () => tz,
+    refresh() {
+      cache.clear();
+      selectedSlot = null;
+      options.onSelect?.(null, tz);
+      void load();
+    },
+    focusSelected() {
+      const target =
+        slotsHost.querySelector<HTMLButtonElement>('.slot-next') ??
+        slotsHost.querySelector<HTMLButtonElement>('.slot') ??
+        tbody.querySelector<HTMLButtonElement>('.cal-day[tabindex="0"]');
+      target?.focus();
+    },
+  };
+}
+
+/** `s•••@example.com`: enough for the person to recognise their own address. */
+export function maskEmail(email: string): string {
+  const [user = '', domain = ''] = email.trim().split('@');
+  return domain ? `${user.slice(0, 1)}•••@${domain}` : '';
+}
