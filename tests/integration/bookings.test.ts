@@ -106,7 +106,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await host.request('PATCH', `/site-api/appointments/manage/${otherId}`, {title: 'Taken'})).status).toBe(404);
     expect((await host.delete(`/site-api/appointments/manage/${otherId}`)).status).toBe(404);
     const list = await host.get('/site-api/appointments/manage?before=');
-    expect((list.json.items as {title: string}[]).map(i => i.title)).toEqual(['Host call']);
+    expect((list.json.items as {title: string; priceKeys: string[]}[]).map(i => [i.title, i.priceKeys])).toEqual([['Host call', []]]);
     // The admin sees all of them; the Magic Slot one included.
     expect(((await admin.get('/site-api/appointments/manage?before=')).json.items as unknown[]).length).toBe(4 - 1);
   });
@@ -142,6 +142,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const qid = (await db.inviteeQuestion.findFirstOrThrow({select: {id: true}})).id;
     const booked = await visitor.post('/site-api/bookings', guest({answers: {[qid]: 'Pricing'}}));
     expect(booked.status).toBe(201);
+    const staffRow = (await admin.get('/site-api/bookings/admin?when=all')).json.items as {answersExcerpt: string}[];
+    expect(staffRow[0]!.answersExcerpt).toBe('Topic: Pricing');
     expect(booked.json.booking).toMatchObject({status: 'CONFIRMED', startsAt: slot()});
     expect((booked.json.booking as {appointment: {meetingUrl: string}}).appointment.meetingUrl).toBe('https://meet.example.test/room');
     // The confirmation job ran (locally): a manage link to the guest, a lead notice to the host.
@@ -238,8 +240,10 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await member.get('/site-api/bookings/admin')).status).toBe(403);
     const all = await admin.get('/site-api/bookings/admin?when=upcoming&tz=UTC');
     expect(all.status).toBe(200);
-    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string}}[];
+    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string; locationKind: string; meetingUrl: string}; answersExcerpt: string | null}[];
     expect(rows).toHaveLength(2);
+    expect(rows[0]!.appointment).toMatchObject({locationKind: 'ONLINE', meetingUrl: 'https://meet.example.test/room', locationText: null});
+    expect(rows[0]!.answersExcerpt).toBeNull();
     // Owner's rule: only the owner sees full addresses.
     expect(rows.map(r => r.invitee.email).sort()).toEqual(['l•••@example.test', 'm•••@example.test']);
     const ownerRows = (await owner.get('/site-api/bookings/admin?when=upcoming&tz=UTC')).json.items as typeof rows;
@@ -284,6 +288,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     const appointmentId = (created.json.appointment as {id: number}).id;
     await db.appointmentPrice.create({data: {appointmentId, priceKey: 'consult-50'}});
+    const listed = (await admin.get('/site-api/appointments/manage?before=')).json.items as {priceKeys: string[]}[];
+    expect(listed[0]!.priceKeys).toEqual(['consult-50']);
     const memberId = await userId('member@example.test');
     const booking = await db.booking.create({
       data: {

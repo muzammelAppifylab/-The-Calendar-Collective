@@ -175,6 +175,8 @@ export interface AppointmentSummary {
   capacity: number;
   host: {id: number; name: string} | null;
   updatedAt: string;
+  /** Payment plans (catalogue price keys); [] = free. */
+  priceKeys: string[];
 }
 
 export interface AppointmentAdmin extends AppointmentSummary {
@@ -210,7 +212,17 @@ export interface BookingAdminRow {
   startsAt: string;
   endsAt: string;
   timezone: string;
-  appointment: {id: number; slug: string; title: string; type: AppointmentType};
+  appointment: {
+    id: number;
+    slug: string;
+    title: string;
+    type: AppointmentType;
+    locationKind: LocationKind;
+    locationText: string | null;
+    meetingUrl: string | null;
+  };
+  /** The first answer, at most 80 characters (`…` when cut); null when none. */
+  answersExcerpt: string | null;
   invitee: {
     kind: 'user' | 'guest';
     userId: number | null;

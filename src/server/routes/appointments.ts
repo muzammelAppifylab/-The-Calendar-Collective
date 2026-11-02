@@ -610,7 +610,9 @@ const summarySelect = {
   capacity: true,
   hostId: true,
   updatedAt: true,
-} as const;
+  // The payment plans, in the same query (a join).
+  prices: {select: {priceKey: true}, orderBy: {position: 'asc' as const}, take: L.priceKeys},
+} satisfies Prisma.AppointmentSelect;
 
 type SummaryRow = {
   id: number;
@@ -624,6 +626,7 @@ type SummaryRow = {
   capacity: number;
   hostId: number | null;
   updatedAt: Date;
+  prices: {priceKey: string}[];
 };
 
 const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSummary => ({
@@ -638,6 +641,7 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   capacity: row.capacity,
   host: row.hostId && hosts.has(row.hostId) ? {id: row.hostId, name: hosts.get(row.hostId)!} : null,
   updatedAt: row.updatedAt.toISOString(),
+  priceKeys: row.prices.map(p => p.priceKey),
 });
 
 async function hostNames(db: PrismaClient, ids: Array<number | null>): Promise<Map<number, string>> {

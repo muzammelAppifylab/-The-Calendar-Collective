@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {parseAppointment} from '../src/server/routes/appointments';
-import {filterWindow, maskEmail, parseAnswers} from '../src/server/routes/bookings';
+import {answersExcerpt, filterWindow, maskEmail, parseAnswers} from '../src/server/routes/bookings';
 
 /** The booking platform's input rules and admin filters: pure parts, no database. */
 
@@ -124,5 +124,16 @@ describe('filterWindow', () => {
 describe('maskEmail', () => {
   it('shows the first letter and the domain only', () => {
     expect(maskEmail('maria@example.com')).toBe('m•••@example.com');
+  });
+});
+
+describe('answersExcerpt', () => {
+  it('shows the first answer, cut to 80 characters', () => {
+    expect(answersExcerpt([{questionId: 1, label: 'Topic', value: 'Pricing'}])).toBe('Topic: Pricing');
+    const long = answersExcerpt([{questionId: 1, label: 'Notes', value: 'x'.repeat(200)}])!;
+    expect(long).toHaveLength(80);
+    expect(long.endsWith('…')).toBe(true);
+    expect(answersExcerpt([])).toBeNull();
+    expect(answersExcerpt(null)).toBeNull();
   });
 });

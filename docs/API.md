@@ -163,7 +163,7 @@ locationKind, locationText, meetingUrl}}`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/appointments/prices` | `{prices: PriceOption[], ready, mode}`: the catalogue's ONE-TIME prices (`{key, name, amountCents, currency, interval}`); 503 when payments are unreachable |
-| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
 | `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list |
@@ -216,7 +216,9 @@ with `site:booking:emails`); `cursor`.
 // 200 (upcoming/today/week/month/range: soonest first; past/all: latest first; 25 a page)
 {"items": [{
   "id": 41, "status": "CONFIRMED", "startsAt": "…", "endsAt": "…", "timezone": "Europe/London",
-  "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call", "type": "STANDARD"},
+  "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call", "type": "STANDARD",
+                  "locationKind": "ONLINE", "locationText": null, "meetingUrl": "https://meet.example.com/abc"},
+  "answersExcerpt": "Topic: Pricing",     // the first answer, ≤ 80 characters (… when cut); null when none
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
   "priceKey": null, "cancelReason": null, "createdAt": "…"
 }], "nextCursor": "1793786400000.41"}

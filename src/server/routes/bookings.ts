@@ -392,7 +392,8 @@ const adminSelect = {
   priceKey: true,
   cancelReason: true,
   createdAt: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true}},
+  answers: true,
+  appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
 } as const;
 
 type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
@@ -408,6 +409,14 @@ async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: b
   return new Map(users.map(u => [u.id, {email: (u as {email?: string}).email ?? '', name: u.name}]));
 }
 
+/** The first answer as `Label: value`, cut to 80 characters. */
+export function answersExcerpt(answers: unknown): string | null {
+  const first = Array.isArray(answers) ? (answers[0] as {label?: unknown; value?: unknown} | undefined) : undefined;
+  if (!first || first.value === undefined || first.value === '') return null;
+  const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
+  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
+}
+
 function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name: string}>, fullEmails: boolean): BookingAdminRow {
   const user = row.userId ? users.get(row.userId) : undefined;
   const email = row.email ?? user?.email ?? null;
@@ -418,7 +427,16 @@ function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name
     startsAt: row.startsAt.toISOString(),
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
-    appointment: {id: row.appointment.id, slug: row.appointment.slug, title: row.appointment.title, type: row.appointment.type as AppointmentType},
+    appointment: {
+      id: row.appointment.id,
+      slug: row.appointment.slug,
+      title: row.appointment.title,
+      type: row.appointment.type as AppointmentType,
+      locationKind: row.appointment.locationKind as LocationKind,
+      locationText: row.appointment.locationText,
+      meetingUrl: row.appointment.meetingUrl,
+    },
+    answersExcerpt: answersExcerpt(row.answers),
     invitee: {kind: row.userId ? 'user' : 'guest', userId: row.userId, name, email: email ? (fullEmails ? email : maskEmail(email)) : null},
     priceKey: row.priceKey,
     cancelReason: row.cancelReason,
