@@ -1,6 +1,7 @@
 import type {Hono} from 'hono';
 
 import {resetOwnerAccountsForTests} from '../../../src/platform/auth/owner';
+import {setCacheModeForTests} from '../../../src/platform/cache';
 import {PREVIEW_COOKIE_HEADER, PREVIEW_SET_COOKIE_HEADER} from '../../../src/platform/auth/preview-cookies';
 import {createDb, getDb} from '../../../src/platform/db';
 import {inRequestScope} from '../../../src/platform/request-scope';
@@ -140,10 +141,13 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries" RESTART IDENTITY CASCADE'
+    'TRUNCATE "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_attempts", "weekly_hours", "date_overrides", "invitee_questions", "appointment_prices", "appointments" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true');
+  // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
+  setCacheModeForTests('memory');
   emails.length = 0;
   ownerTickets.clear();
   resetOwnerAccountsForTests();

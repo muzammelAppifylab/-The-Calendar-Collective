@@ -1,0 +1,265 @@
+# Booking platform: Site API reference
+
+Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
+Shapes are TypeScript types in `src/lib/booking.ts` (browser-safe: import them in pages and the
+portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`, `booking-settings.ts`,
+slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`.
+
+## Conventions
+
+- Call from the browser with `siteFetch` (website pages) or the portal's `api` / `siteFetch` (it
+  adds the CSRF header on writes and refreshes an expired session once). Never a plain `fetch`.
+- Errors: `{error: 'snake_code', message: 'Words for people.'}`. Field problems:
+  `422 {error: 'invalid_input', message, fields: {fieldName: 'How to fix it.'}}`; put each
+  message under its field. Answers to questions come back as `fields['answers.<questionId>']`.
+- `401 token_expired` = refresh and retry (`siteFetch` does). `401 signed_out` /
+  `401 sign_in_required` = send the visitor to `/account/login/?next=<this page>`.
+- Times are ISO 8601 instants in UTC (`2026-11-04T10:00:00.000Z`). Dates are `YYYY-MM-DD`.
+  Weekly hours and date overrides are `HH:MM` wall-clock times in the APPOINTMENT's `timezone`.
+- Lists are keyset pages: pass the returned `nextBefore` / `nextCursor` back; `null` = last page.
+  No totals.
+- `tz` / `timezone` are IANA zones (`Europe/London`); in the browser:
+  `Intl.DateTimeFormat().resolvedOptions().timeZone`.
+
+## Permissions (catalogue codenames, `src/server/permissions.ts`)
+
+| Codename | `/me` ability | Default | Lets you |
+| --- | --- | --- | --- |
+| `site:appointment:manage` | `manageAppointments` | admin | create/edit/delete every appointment |
+| `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host |
+| `site:appointment:magic_slot` | `manageMagicSlots` | admin | create, switch to, edit or delete a `MAGIC_SLOT` |
+| `site:booking:read` | `seeBookings` | admin | see every booking |
+| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host |
+| `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
+| `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for appointments they host |
+| `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) |
+| `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
+
+Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
+caller may not reach answers **404** (never 403), so ids are not confirmed.
+
+---
+
+## Public: appointments
+
+### `GET /site-api/appointments/:slug`
+Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link.
+```jsonc
+// 200
+{"appointment": {
+  "slug": "intro-call", "tag": 3, "type": "STANDARD", "title": "Intro call", "description": "…",
+  "durationMin": 30, "locationKind": "ONLINE", "locationText": null,   // address when IN_PERSON
+  "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
+  "host": {"name": "Ana"},                       // or null
+  "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
+  "priceKeys": ["consult-50"],                   // [] = free
+  "free": false,
+  "guestBookingAllowed": false                   // free AND guest booking on
+}}
+// 404 not_found
+```
+Show prices with the payments catalogue (`PriceList` / `listPrices()`, `docs/agent/payments.md`)
+using `priceKeys`; never type an amount.
+
+### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>`
+Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days).
+Respects weekly hours, date overrides (closed days), the booking window, minimum notice, buffers,
+the host's other bookings, capacity (group slots) and unpaid holds.
+```jsonc
+// 200
+{"tag": 3, "timezone": "Asia/Tokyo", "from": "2026-11-02", "to": "2026-11-30",
+ "days": [{"date": "2026-11-03", "slots": [
+   {"start": "2026-11-02T23:00:00.000Z", "end": "2026-11-02T23:30:00.000Z", "time": "08:00", "remaining": 1}
+ ]}]}
+// Days without a slot are left out. 404 no such LIVE appointment. 422 fields.from / to / tz.
+```
+`remaining` = seats left (group slots); 1:1 slots show 1. Not cached: ask again after a 409.
+
+### `GET /site-api/appointments/sitemap`
+Auth: none. `{appointments: [{slug, updatedAt}]}`: LIVE `STANDARD` appointments (Magic Slots are
+embeds, left out), newest first, at most 1000; cached and cleared on every appointment save. For
+`/sitemap.xml`: `/book/<slug>/` with `lastmod` = `updatedAt`.
+
+## Public: booking
+
+### `POST /site-api/bookings`
+Auth: none for a FREE appointment while guest booking is on; otherwise signed in. Rate limit:
+10 per 10 minutes per IP (`429 rate_limited`, `Retry-After`).
+```jsonc
+{
+  "appointment": "intro-call",               // slug
+  "start": "2026-11-04T10:00:00.000Z",       // a slot's `start`
+  "timezone": "Europe/London",               // the booker's zone (emails, manage page)
+  "firstName": "Maria", "lastName": "Lopez", // required for guests (≤ 80); optional signed in (defaults to the account name)
+  "email": "maria@example.com",              // guests only (ignored when signed in: the account's address is used)
+  "answers": {"7": "B", "9": true},          // by question id; checkbox = true/false
+  "priceKey": "consult-50",                  // paid only, when the appointment has several prices
+  "gateway": "stripe",                       // paid only, after a 409 choose_gateway
+  "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
+  "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
+}
+```
+Answers:
+```jsonc
+// 201 free → CONFIRMED (the confirmation email with the manage link is on its way)
+{"booking": BookingView, "redirectUrl": "https://example.com/next" /* or null */, "checkout": null}
+// 201 paid → PENDING_PAYMENT, seat held 30 minutes; open the checkout like the Buy button does
+{"booking": BookingView, "redirectUrl": null,
+ "checkout": {"id": "pcs_…", "mode": "test", "embedded": {…}, "redirectUrl": "/checkout/?id=pcs_…"}}
+```
+`BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
+durationMin, locationKind, locationText, meetingUrl /* only when CONFIRMED and online */},
+canChange}`.
+
+Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `checkout.embedded`).
+After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment;
+the booking becomes CONFIRMED and the confirmation email goes out. A failed or abandoned payment
+frees the seat (`payment_failed` / after 30 minutes `payment_timeout`).
+
+Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
+not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot; reload slots) · `409
+already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
+`gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
+`429 rate_limited` · `502/503` payments problem (message in words).
+
+After a 201: when `redirectUrl` is set, send the visitor there (it is an `https:` URL the admin
+chose); otherwise show the confirmation in place.
+
+### The manage link: `/book/manage/<token>/`
+The confirmation email links to that page. `<token>` is 43 base64url characters; only its hash is
+stored, and it only ever travels in that email. The page reads it from its own URL path and calls:
+
+| Method + path | Auth | Body | 200 | Errors |
+| --- | --- | --- | --- | --- |
+| `GET /site-api/bookings/by-token/:token` | the token | — | `{booking: BookingView}` | 404 |
+| `POST /site-api/bookings/by-token/:token/cancel` | the token | `{}` | `{booking}` (status CANCELLED; repeating it answers the same) | 404, 409 `too_late` |
+| `POST /site-api/bookings/by-token/:token/reschedule` | the token | `{start, timezone?}` | `{booking}` at the new time | 404, 409 `too_late` / `slot_unavailable` / `not_bookable`, 422 |
+
+Cancel / reschedule close 4 hours before the start (`canChange` says so). Pick the new time from
+the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs share a limit of 20 per 10 minutes per IP. Keep the token out of
+analytics and logs; don't put it in a query string.
+
+## Signed in: my bookings
+
+| Method + path | Auth | Answer |
+| --- | --- | --- |
+| `GET /site-api/bookings/mine?before=` | signed in | `{items: MyBooking[], nextBefore}` newest first, 25 a page |
+| `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | `{booking: BookingView}`; 404 not mine, 409 `too_late` |
+
+`MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin,
+locationKind, locationText, meetingUrl}}`.
+
+## Settings
+
+| Method + path | Auth | Body | Answer |
+| --- | --- | --- | --- |
+| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled}}` |
+| `PUT /site-api/booking-settings` | `site:booking:settings` | `{guestBookingEnabled: boolean}` | `{settings}`; 422; audited |
+
+---
+
+## Staff: appointments (`site:appointment:manage`, or `_own` for appointments they host)
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/appointments/prices` | `{prices: PriceOption[], ready, mode}`: the catalogue's ONE-TIME prices (`{key, name, amountCents, currency, interval}`); 503 when payments are unreachable |
+| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
+| `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
+| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list |
+| `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
+
+Body (create; every field optional on PATCH):
+```jsonc
+{
+  "type": "STANDARD",                 // or "MAGIC_SLOT" (needs site:appointment:magic_slot)
+  "title": "Intro call",              // 1–120, required on create
+  "tag": 3,                           // colour tag 1–6 from the design system; null = default
+  "slug": "intro-call",               // optional: made from the title; a-z 0-9 and dashes, ≤ 100
+  "durationMin": 30,                  // required on create; presets 15/30/45/60 or any 5–720
+  "slotStepMin": null,                // start every N minutes (5–720); null = the duration
+  "locationKind": "ONLINE",           // or "IN_PERSON" (then locationText is required)
+  "locationText": "12 High St, London",   // ≤ 300
+  "meetingUrl": "https://meet.example.com/abc", // https only, ≤ 500; the host may add it later
+  "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves
+  "description": "",                  // ≤ 5000
+  "bufferBeforeMin": 0, "bufferAfterMin": 0,     // 0–240
+  "timezone": "Europe/London",        // the zone of the hours below (default UTC)
+  "bookingWindowDays": 60,            // 1–365, default 60
+  "minNoticeMin": 240,                // 0–43200, default 240
+  "capacity": 1,                      // seats per slot, 1–1000 (1 = one-to-one)
+  "confirmationRedirectUrl": null,    // https only
+  "notifyCancelled": true, "notifyNoShow": true,
+  "reminderMin": 60,                  // reminder X minutes before (5–10080); null = none
+  "hostReminders": false,             // the host gets the reminder too
+  "status": "DRAFT",                  // or "LIVE"
+  "weeklyHours": [{"weekday": 1, "start": "09:00", "end": "17:00"}], // 0 = Sunday; ranges of a day must not overlap
+  "dateOverrides": [{"date": "2026-12-24", "closed": true},
+                    {"date": "2026-12-27", "closed": false, "start": "10:00", "end": "14:00"}],
+  "questions": [{"label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
+               // kind: text | long_text | phone | select (2–20 options) | checkbox; ≤ 20 questions
+  "priceKeys": ["consult-50"]         // ≤ 5 one-time catalogue prices; [] = free
+}
+```
+`AppointmentAdmin` returns the same fields (hours as `HH:MM`, overrides with `closed`, questions
+with their new `id`s, `host: {id, name}`, `createdAt`, `updatedAt`).
+
+## Staff: bookings (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`)
+
+### `GET /site-api/bookings/admin`
+Query (all optional): `when` = `upcoming` (default) | `today` | `week` (Monday start) | `month` |
+`range` (+ `from`, `to`, inclusive, ≤ 366 days) | `past` | `all`; `tz` = the admin's browser
+zone (Today/This week/This month are theirs, default UTC); `type`; `status` (CONFIRMED,
+PENDING_PAYMENT, CANCELLED, NO_SHOW); `appointmentId`; `search` (first/last name; an email only
+with `site:booking:emails`); `cursor`.
+```jsonc
+// 200 (upcoming/today/week/month/range: soonest first; past/all: latest first; 25 a page)
+{"items": [{
+  "id": 41, "status": "CONFIRMED", "startsAt": "…", "endsAt": "…", "timezone": "Europe/London",
+  "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call", "type": "STANDARD"},
+  "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
+  "priceKey": null, "cancelReason": null, "createdAt": "…"
+}], "nextCursor": "1793786400000.41"}
+// 422 invalid filter
+```
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, value}]`, `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
+| `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
+| `POST /site-api/bookings/admin/:id/cancel` | `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
+
+---
+
+## Magic Slot embed (`/embed/<slug>/`)
+A `MAGIC_SLOT` appointment is meant to be shown inside OTHER sites (an `<iframe>`). It uses the
+same public routes as `/book/<slug>/` (`GET /site-api/appointments/:slug`, `…/slots`,
+`POST /site-api/bookings`); nothing extra on the API side. What the page itself needs (owned by the
+pages/headers side, not this API):
+
+- Frameable: the site sends `X-Frame-Options: DENY` and a CSP (`src/platform/headers.ts`,
+  managed; `public/_headers`). The embed page must be served WITHOUT `X-Frame-Options` and with
+  `Content-Security-Policy: frame-ancestors *` (or the owner's allowed origins) on `/embed/*` ONLY.
+  The managed header code can't be edited: this needs a per-path override (the page setting its own
+  headers, or a platform upgrade). Keep every other path `DENY`.
+- Inside a third-party frame, cookies are third-party (`SameSite=Lax` cookies are NOT sent), so the
+  visitor is a GUEST there: the embed can book free appointments with guest booking on. For paid or
+  sign-in-only bookings, open `/book/<slug>/` in a new tab (`target="_blank" rel="noopener noreferrer"`).
+- Writes need the CSRF cookie, which a third-party frame may not keep either: if `POST
+  /site-api/bookings` answers `403 csrf_failed` inside a frame, fall back to the new-tab link.
+- The confirmation redirect (`redirectUrl`) should navigate the TOP window (`window.top`) only with
+  the user's click, or open in a new tab.
+
+## Emails and background jobs
+Relayed by the platform (`kind: notification`), sent from background jobs
+(`src/server/background.ts`, `background.json`):
+
+| List | When | Sends |
+| --- | --- | --- |
+| `booking-emails` `confirmed` | a booking becomes CONFIRMED (free at once; paid after payment) | invitee: confirmation, where/joining link, the manage link; host: "New booking" (the lead) |
+| `booking-emails` `rescheduled` / `cancelled` / `no-show` | after those actions | invitee (+ host for cancel/reschedule), per the appointment's notification switches |
+| `booking-reminders` | `reminderMin` before the start | invitee; host too when `hostReminders` |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, re-sends missed confirmations |
+
+The Jobs tab shows every run. The site's job send limit (10 a minute by default) covers about 5
+bookings a minute (a confirmation and a reminder each); the owner can raise it in the Jobs tab.

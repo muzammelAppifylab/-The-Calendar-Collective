@@ -394,3 +394,199 @@ model Job {
   @@index([status, id])
   @@map("jobs")
 }
+
+// ---------------------------------------------------------------- appointments + bookings
+// The booking platform (docs/PLAN.md Phase 1, docs/API.md). Times are instants (timestamptz);
+// weekly hours and date overrides are wall-clock minutes in the appointment's own `timezone`.
+// `host_id` / `user_id` point at `users.id` WITHOUT a foreign key (like `jobs.created_by`): the
+// `users` model is managed, and appointments and bookings (the admin's leads) outlive an account.
+
+/// A bookable appointment type: a host's availability people book slots from.
+model Appointment {
+  id                      Int      @id @default(autoincrement())
+  /// `STANDARD` or `MAGIC_SLOT` (Magic Slot: holders of `site:appointment:magic_slot` only).
+  type                    String   @default("STANDARD") @db.VarChar(12)
+  title                   String   @db.VarChar(120)
+  /// Colour tag from the design system (1–6); null = the default.
+  tag                     Int?     @db.SmallInt
+  /// URL name, unique: `/book/<slug>/`.
+  slug                    String   @unique @db.VarChar(100)
+  durationMin             Int      @map("duration_min")
+  /// Minutes between possible starts; null = the duration.
+  slotStepMin             Int?     @map("slot_step_min")
+  /// `IN_PERSON` (address in `location_text`) or `ONLINE` (`meeting_url`, added by the host).
+  locationKind            String   @default("ONLINE") @map("location_kind") @db.VarChar(10)
+  locationText            String?  @map("location_text") @db.VarChar(300)
+  /// The joining link, shown only to people who booked (never on public reads).
+  meetingUrl              String?  @map("meeting_url") @db.VarChar(500)
+  /// The host (`users.id`, no foreign key).
+  hostId                  Int?     @map("host_id")
+  description             String   @default("") @db.VarChar(5000)
+  bufferBeforeMin         Int      @default(0) @map("buffer_before_min")
+  bufferAfterMin          Int      @default(0) @map("buffer_after_min")
+  /// IANA zone the weekly hours and overrides are written in.
+  timezone                String   @default("UTC") @db.VarChar(64)
+  bookingWindowDays       Int      @default(60) @map("booking_window_days")
+  minNoticeMin            Int      @default(240) @map("min_notice_min")
+  /// People per slot (group slots); 1 = one-to-one.
+  capacity                Int      @default(1)
+  confirmationRedirectUrl String?  @map("confirmation_redirect_url") @db.VarChar(500)
+  notifyCancelled         Boolean  @default(true) @map("notify_cancelled")
+  notifyNoShow            Boolean  @default(true) @map("notify_no_show")
+  /// Reminder this many minutes before the start; null = none.
+  reminderMin             Int?     @map("reminder_min")
+  /// The host gets the reminder too.
+  hostReminders           Boolean  @default(false) @map("host_reminders")
+  /// `DRAFT` (hidden) or `LIVE` (bookable).
+  status                  String   @default("DRAFT") @db.VarChar(8)
+  /// Who created it (`users.id`, no foreign key).
+  createdBy               Int      @map("created_by")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  weeklyHours   WeeklyHours[]
+  dateOverrides DateOverride[]
+  questions     InviteeQuestion[]
+  prices        AppointmentPrice[]
+  bookings      Booking[]
+
+  @@index([status, id])
+  @@index([type, id])
+  @@index([hostId, id])
+  @@map("appointments")
+}
+
+/// One open range on a weekday (0 = Sunday … 6 = Saturday), in minutes after local midnight.
+model WeeklyHours {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int      @map("appointment_id")
+  weekday       Int      @db.SmallInt
+  startMin      Int      @map("start_min")
+  endMin        Int      @map("end_min")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, weekday])
+  @@map("weekly_hours")
+}
+
+/// Hours for one date instead of the weekly ones: a range, or closed (`start_min`/`end_min` null).
+model DateOverride {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int      @map("appointment_id")
+  date          DateTime @db.Date
+  startMin      Int?     @map("start_min")
+  endMin        Int?     @map("end_min")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, date])
+  @@map("date_overrides")
+}
+
+/// A question on the booking form.
+model InviteeQuestion {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int      @map("appointment_id")
+  label         String   @db.VarChar(200)
+  /// `text`, `long_text`, `phone`, `select` or `checkbox`.
+  kind          String   @default("text") @db.VarChar(12)
+  required      Boolean  @default(false)
+  /// `select` only: the choices.
+  options       String[] @default([]) @db.VarChar(100)
+  position      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, position])
+  @@map("invitee_questions")
+}
+
+/// A one-time price (a key of the payments catalogue) a booking is paid with. None = free.
+model AppointmentPrice {
+  appointmentId Int      @map("appointment_id")
+  priceKey      String   @map("price_key") @db.VarChar(63)
+  position      Int      @default(0)
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, priceKey])
+  @@map("appointment_prices")
+}
+
+/// One booking (also the admin's lead). A signed-in booker is `user_id` (their email stays in
+/// `users`); a guest's lead fields are kept here. One active booking per email per appointment
+/// (partial unique indexes in the migration).
+model Booking {
+  id                 Int       @id @default(autoincrement())
+  /// Restrict: an appointment with bookings is set to Draft, not deleted.
+  appointmentId      Int       @map("appointment_id")
+  startsAt           DateTime  @map("starts_at") @db.Timestamptz(3)
+  endsAt             DateTime  @map("ends_at") @db.Timestamptz(3)
+  /// The signed-in booker (`users.id`, no foreign key: the lead outlives the account).
+  userId             Int?      @map("user_id")
+  /// Guests only (trimmed, lower-cased); null for account bookings.
+  email              String?   @db.VarChar(254)
+  firstName          String    @default("") @map("first_name") @db.VarChar(80)
+  lastName           String    @default("") @map("last_name") @db.VarChar(80)
+  /// `CONFIRMED`, `PENDING_PAYMENT`, `CANCELLED` or `NO_SHOW`.
+  status             String    @db.VarChar(16)
+  /// The booker's IANA zone (emails, the manage page).
+  timezone           String    @default("UTC") @db.VarChar(64)
+  /// SHA-256 of the manage link's token (the token itself is only ever emailed).
+  manageTokenHash    String?   @unique @map("manage_token_hash") @db.Char(64)
+  /// Snapshot of the form: [{questionId, label, value}]. Never filtered on.
+  answers            Json      @default("[]") @db.JsonB
+  priceKey           String?   @map("price_key") @db.VarChar(63)
+  checkoutId         String?   @unique @map("checkout_id") @db.VarChar(80)
+  /// A PENDING_PAYMENT booking holds its seat until then.
+  holdExpiresAt      DateTime? @map("hold_expires_at") @db.Timestamptz(3)
+  cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  /// `invitee`, `host`, `payment_failed` or `payment_timeout`.
+  cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
+  noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
+  confirmationSentAt DateTime? @map("confirmation_sent_at") @db.Timestamptz(3)
+  reminderSentAt     DateTime? @map("reminder_sent_at") @db.Timestamptz(3)
+  /// The last cancelled / rescheduled / no-show notice sent (`cancelled:<startMs>`): each goes once.
+  lastNotice         String?   @map("last_notice") @db.VarChar(40)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+
+  @@index([appointmentId, startsAt])
+  @@index([startsAt, id])
+  @@index([userId, id])
+  @@index([status, holdExpiresAt])
+  @@map("bookings")
+}
+
+/// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.
+model BookingAttempt {
+  id        BigInt   @id @default(autoincrement())
+  /// `book` or `manage`.
+  kind      String   @db.VarChar(16)
+  ipHash    String   @map("ip_hash") @db.Char(64)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([kind, ipHash, createdAt])
+  @@index([createdAt])
+  @@map("booking_attempts")
+}
+
+/// Site-wide booking settings: one row, `id = 1`.
+model PlatformSetting {
+  id                  Int      @id @default(1)
+  guestBookingEnabled Boolean  @default(true) @map("guest_booking_enabled")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("platform_settings")
+}

@@ -9,6 +9,9 @@ import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
+import {appointmentRoutes} from './routes/appointments';
+import {bookingSettingsRoutes} from './routes/booking-settings';
+import {bookingRoutes} from './routes/bookings';
 import {jobRoutes} from './routes/jobs';
 import {siteRoutes} from './routes/site';
 
@@ -28,6 +31,9 @@ import {siteRoutes} from './routes/site';
  *   *    /jobs/...      the job board (Site Database)           routes/jobs.ts
  *   *    /checkout/...  start and confirm a payment             routes/checkout.ts
  *   *    /memberships/... the member's memberships               routes/checkout.ts
+ *   *    /appointments/... bookable appointments, slots           routes/appointments.ts
+ *   *    /bookings/...  book, manage link, mine, staff list       routes/bookings.ts
+ *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
  * CHAINED so `AppType` carries every route to the typed client. Errors are
@@ -36,6 +42,9 @@ import {siteRoutes} from './routes/site';
  * that must accept a cross-site write gets its own app, mounted before them,
  * with its own authentication).
  */
+/** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
+export const redactPath = (path: string) => path.replace(/(\/by-token\/)[^/]+/g, '$1[token]');
+
 export const app = new Hono()
   .basePath('/site-api')
   // The editor Preview only: auth cookies carried in headers (its gateway drops cookies).
@@ -76,11 +85,14 @@ export const app = new Hono()
   .route('/site', siteRoutes)
   .route('/jobs', jobRoutes)
   .route('/memberships', membershipRoutes)
+  .route('/appointments', appointmentRoutes)
+  .route('/bookings', bookingRoutes)
+  .route('/booking-settings', bookingSettingsRoutes)
 
   .notFound(c => c.json(problem('not_found', 'No such Site API route.'), 404))
   .onError((err, c) => {
     // The message only: an error object can carry request details.
-    console.error(`site-api ${c.req.method} ${c.req.path}: ${err.message}`);
+    console.error(`site-api ${c.req.method} ${redactPath(c.req.path)}: ${err.message}`);
     return c.json(problem('internal_error', 'Something went wrong.'), 500);
   });
 

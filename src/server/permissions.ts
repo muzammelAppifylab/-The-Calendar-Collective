@@ -25,6 +25,89 @@ export const CATALOGUE = definePermissions({
     ability: 'manageJobs',
     roles: ['admin'],
   },
+
+  // ---- The booking platform (docs/API.md) ----
+  /** Create, edit and delete every appointment (`/dashboard/appointments`). */
+  APPOINTMENT_MANAGE: {
+    codename: 'site:appointment:manage',
+    title: 'Manage appointments',
+    description: 'Create, edit, publish and delete every appointment.',
+    group: 'Appointments',
+    ability: 'manageAppointments',
+    roles: ['admin'],
+  },
+  /** The same, only for appointments the user hosts (give it to hosts who are not admins). */
+  APPOINTMENT_MANAGE_OWN: {
+    codename: 'site:appointment:manage_own',
+    title: 'Manage own appointments',
+    description: 'Create and edit appointments they host themselves.',
+    group: 'Appointments',
+    ability: 'manageOwnAppointments',
+  },
+  /** Magic Slot appointments: create, switch to and edit (owners and admins). */
+  MAGIC_SLOT_MANAGE: {
+    codename: 'site:appointment:magic_slot',
+    title: 'Manage Magic Slots',
+    description: 'Create and edit Magic Slot appointments (the embeddable kind).',
+    group: 'Appointments',
+    ability: 'manageMagicSlots',
+    roles: ['admin'],
+  },
+  /** See every booking (the leads list). */
+  BOOKING_READ: {
+    codename: 'site:booking:read',
+    title: 'See bookings',
+    description: 'See every booking and its answers.',
+    group: 'Bookings',
+    ability: 'seeBookings',
+    roles: ['admin'],
+  },
+  /** See bookings of the appointments the user hosts. */
+  BOOKING_READ_OWN: {
+    codename: 'site:booking:read_own',
+    title: 'See own bookings',
+    description: 'See bookings of appointments they host.',
+    group: 'Bookings',
+    ability: 'seeOwnBookings',
+  },
+  /** Cancel bookings and mark no-shows. */
+  BOOKING_MANAGE: {
+    codename: 'site:booking:manage',
+    title: 'Manage bookings',
+    description: 'Cancel any booking and mark no-shows.',
+    group: 'Bookings',
+    ability: 'manageBookings',
+    roles: ['admin'],
+  },
+  /** The same, for bookings of the appointments the user hosts. */
+  BOOKING_MANAGE_OWN: {
+    codename: 'site:booking:manage_own',
+    title: 'Manage own bookings',
+    description: 'Cancel and mark no-shows on bookings of appointments they host.',
+    group: 'Bookings',
+    ability: 'manageOwnBookings',
+  },
+  /**
+   * Full email addresses of invitees in the bookings list (others see `m•••@example.com`).
+   * Owner's rule: an address is visible only to its own user and the owner, so no role gets it
+   * by default (owners hold `*`); an owner may grant it.
+   */
+  BOOKING_EMAILS: {
+    codename: 'site:booking:emails',
+    title: 'See invitee email addresses',
+    description: 'See full email addresses of people who booked (masked otherwise).',
+    group: 'Bookings',
+    ability: 'seeBookingEmails',
+  },
+  /** Site-wide booking settings (guest booking on/off). */
+  BOOKING_SETTINGS: {
+    codename: 'site:booking:settings',
+    title: 'Change booking settings',
+    description: 'Turn guest booking on or off for the whole site.',
+    group: 'Bookings',
+    ability: 'manageBookingSettings',
+    roles: ['admin'],
+  },
 });
 
 /** Codenames by key: `PERMISSIONS.JOB_MANAGE` is `'site:job:manage'`. */

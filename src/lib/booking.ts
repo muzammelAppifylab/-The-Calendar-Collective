@@ -1,0 +1,270 @@
+/**
+ * The booking platform's shared shapes and limits: what the Site API answers with
+ * (`src/server/routes/appointments.ts`, `bookings.ts`, `booking-settings.ts`) and the
+ * rules the forms mirror. Browser-safe: no server code. Every route is documented in
+ * `docs/API.md`.
+ */
+
+export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
+export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
+
+export const APPOINTMENT_STATUSES = ['DRAFT', 'LIVE'] as const;
+export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
+
+export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
+export type LocationKind = (typeof LOCATION_KINDS)[number];
+
+export const QUESTION_KINDS = ['text', 'long_text', 'phone', 'select', 'checkbox'] as const;
+export type QuestionKind = (typeof QUESTION_KINDS)[number];
+
+export const BOOKING_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT', 'CANCELLED', 'NO_SHOW'] as const;
+export type BookingStatus = (typeof BOOKING_STATUSES)[number];
+
+/** Admin list filters (`GET /site-api/bookings/admin?when=`). */
+export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
+export type BookingFilter = (typeof BOOKING_FILTERS)[number];
+
+/** Duration presets the create form offers; any whole number of minutes in range is allowed. */
+export const DURATION_PRESETS = [15, 30, 45, 60] as const;
+
+/** Limits, the same on the server (validators, CHECK constraints) and in the forms. */
+export const BOOKING_LIMITS = {
+  title: 120,
+  slug: 100,
+  description: 5000,
+  locationText: 300,
+  url: 500,
+  durationMin: {min: 5, max: 720},
+  slotStepMin: {min: 5, max: 720},
+  bufferMin: {min: 0, max: 240},
+  bookingWindowDays: {min: 1, max: 365, default: 60},
+  minNoticeMin: {min: 0, max: 43200, default: 240},
+  capacity: {min: 1, max: 1000, default: 1},
+  tag: {min: 1, max: 6},
+  reminderMin: {min: 5, max: 10080},
+  weeklyHours: 50,
+  dateOverrides: 200,
+  questions: 20,
+  questionLabel: 200,
+  questionOptions: 20,
+  optionLength: 100,
+  answer: 2000,
+  priceKeys: 5,
+  firstName: 80,
+  lastName: 80,
+  email: 254,
+  /** Days a slots request may cover at once. */
+  slotRangeDays: 42,
+  /** Cancel / reschedule closes this many minutes before the start. */
+  changeCutoffMin: 240,
+  /** A PENDING_PAYMENT booking holds its seat this long. */
+  paymentHoldMin: 30,
+} as const;
+
+/** `09:00` .. `24:00` (24:00 only as an end). */
+export const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
+export const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const PRICE_KEY_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+export interface WeeklyHoursInput {
+  /** 0 = Sunday … 6 = Saturday. */
+  weekday: number;
+  /** `HH:MM` in the appointment's timezone. */
+  start: string;
+  end: string;
+}
+
+export interface DateOverrideInput {
+  /** `YYYY-MM-DD` in the appointment's timezone. */
+  date: string;
+  /** True = no slots that day (start/end ignored). */
+  closed: boolean;
+  start?: string | null;
+  end?: string | null;
+}
+
+export interface InviteeQuestion {
+  id: number;
+  label: string;
+  kind: QuestionKind;
+  required: boolean;
+  options: string[];
+}
+
+/** The public view of a LIVE appointment (`GET /site-api/appointments/:slug`). Never the meeting link. */
+export interface PublicAppointment {
+  slug: string;
+  /** Colour tag 1–6 (design system); null = default. */
+  tag: number | null;
+  type: AppointmentType;
+  title: string;
+  description: string;
+  durationMin: number;
+  locationKind: LocationKind;
+  /** The address for in-person appointments; null online. */
+  locationText: string | null;
+  timezone: string;
+  capacity: number;
+  bookingWindowDays: number;
+  minNoticeMin: number;
+  host: {name: string} | null;
+  questions: InviteeQuestion[];
+  /** Price keys of the payments catalogue; empty = free. */
+  priceKeys: string[];
+  free: boolean;
+  /** True when a guest (not signed in) may book: free AND guest booking on. */
+  guestBookingAllowed: boolean;
+}
+
+export interface Slot {
+  /** ISO instant (UTC). */
+  start: string;
+  end: string;
+  /** `HH:MM` in the requested timezone. */
+  time: string;
+  /** Seats left (1 for a one-to-one slot). */
+  remaining: number;
+}
+
+export interface SlotDay {
+  /** `YYYY-MM-DD` in the requested timezone. */
+  date: string;
+  slots: Slot[];
+}
+
+export interface SlotsAnswer {
+  /** The appointment's colour tag 1–6, or null. */
+  tag: number | null;
+  timezone: string;
+  from: string;
+  to: string;
+  days: SlotDay[];
+}
+
+/** What the booker sees of their own booking. */
+export interface BookingView {
+  status: BookingStatus;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  firstName: string;
+  appointment: {
+    slug: string;
+    title: string;
+    durationMin: number;
+    locationKind: LocationKind;
+    locationText: string | null;
+    /** The joining link: only once the booking is CONFIRMED. */
+    meetingUrl: string | null;
+  };
+  /** Cancel / reschedule still allowed (more than 4 hours before the start). */
+  canChange: boolean;
+}
+
+export interface AppointmentSummary {
+  id: number;
+  /** Colour tag 1–6; null = default. */
+  tag: number | null;
+  slug: string;
+  title: string;
+  type: AppointmentType;
+  status: AppointmentStatus;
+  durationMin: number;
+  locationKind: LocationKind;
+  capacity: number;
+  host: {id: number; name: string} | null;
+  updatedAt: string;
+}
+
+export interface AppointmentAdmin extends AppointmentSummary {
+  slotStepMin: number | null;
+  locationText: string | null;
+  meetingUrl: string | null;
+  description: string;
+  bufferBeforeMin: number;
+  bufferAfterMin: number;
+  timezone: string;
+  bookingWindowDays: number;
+  minNoticeMin: number;
+  confirmationRedirectUrl: string | null;
+  notifyCancelled: boolean;
+  notifyNoShow: boolean;
+  reminderMin: number | null;
+  hostReminders: boolean;
+  weeklyHours: WeeklyHoursInput[];
+  dateOverrides: DateOverrideInput[];
+  questions: InviteeQuestion[];
+  priceKeys: string[];
+  createdAt: string;
+}
+
+export interface AppointmentsPage {
+  items: AppointmentSummary[];
+  nextBefore: number | null;
+}
+
+export interface BookingAdminRow {
+  id: number;
+  status: BookingStatus;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  appointment: {id: number; slug: string; title: string; type: AppointmentType};
+  invitee: {
+    kind: 'user' | 'guest';
+    userId: number | null;
+    name: string;
+    /** Full address only for holders of `site:booking:emails` (owners); masked (`m•••@example.com`) otherwise. */
+    email: string | null;
+  };
+  priceKey: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+}
+
+export interface BookingAdminDetail extends BookingAdminRow {
+  answers: {questionId: number; label: string; value: string}[];
+  checkoutId: string | null;
+  cancelledAt: string | null;
+  noShowAt: string | null;
+}
+
+export interface BookingsPage {
+  items: BookingAdminRow[];
+  /** Pass back as `?cursor=`; null on the last page. */
+  nextCursor: string | null;
+}
+
+export interface MyBooking {
+  id: number;
+  status: BookingStatus;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  appointment: {slug: string; title: string; durationMin: number; locationKind: LocationKind; locationText: string | null; meetingUrl: string | null};
+}
+
+/** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
+export interface PriceOption {
+  key: string;
+  name: string;
+  amountCents: number;
+  currency: string;
+  interval: 'one_time' | 'month' | 'year';
+}
+
+export interface BookingSettings {
+  guestBookingEnabled: boolean;
+}
+
+/** `570` → `09:30`. */
+export const minutesToTime = (minutes: number): string =>
+  `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+
+/** `09:30` → `570`; null when not `HH:MM` (24:00 → 1440). */
+export function timeToMinutes(value: string): number | null {
+  if (!TIME_RE.test(value)) return null;
+  const [h, m] = value.split(':').map(Number);
+  return h! * 60 + m!;
+}

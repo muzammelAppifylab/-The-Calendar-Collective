@@ -1,5 +1,6 @@
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
+import {afterConfirmed} from './booking-notices';
 
 /**
  * What this site does when money moves (docs/agent/payments.md). YOURS to change.
@@ -85,16 +86,58 @@ export async function recordMembership(membership: PlatformMembership, mode: str
   }
 }
 
+/**
+ * A paid booking fee: the booking whose `checkout_id` is this checkout (set by OUR route when it
+ * started the checkout, never from metadata) becomes CONFIRMED, once. A hold that ran out while
+ * the buyer paid is confirmed too: the money is taken (the seat may then be over capacity; the
+ * admin sees it in the bookings list).
+ */
+export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
+  const db = database();
+  const booking = await db.booking.findUnique({
+    where: {checkoutId: checkout.id},
+    select: {id: true, startsAt: true, priceKey: true, appointment: {select: {reminderMin: true}}},
+  });
+  if (!booking || booking.priceKey !== checkout.price) return false;
+  let count: number;
+  try {
+    ({count} = await db.booking.updateMany({
+      where: {
+        id: booking.id,
+        OR: [{status: 'PENDING_PAYMENT'}, {status: 'CANCELLED', cancelReason: 'payment_timeout'}],
+      },
+      data: {status: 'CONFIRMED', holdExpiresAt: null, cancelledAt: null, cancelReason: null},
+    }));
+  } catch (error) {
+    // P2002: the buyer booked this appointment again after the hold ran out; that booking stands.
+    if ((error as {code?: unknown} | null)?.code === 'P2002') {
+      console.warn(`[bookings] paid booking ${booking.id}: a newer booking of the same person stands`);
+      return false;
+    }
+    throw error;
+  }
+  if (!count) return false;
+  await afterConfirmed(null, {id: booking.id, startsAt: booking.startsAt}, booking.appointment.reminderMin);
+  return true;
+}
+
 export const paymentHooks = definePaymentHooks({
   async onCheckoutPaid(checkout) {
     const {created} = await recordOrder(checkout, 'paid');
     if (created) {
       // One-time work for a new order goes here (or send a background job from here).
     }
+    // Idempotent on its own (a conditional update): runs for the event AND the thanks page's confirm.
+    await confirmPaidBooking(checkout);
   },
 
   async onCheckoutFailed(checkout) {
     await recordOrder(checkout, 'failed');
+    // The seat is free again.
+    await database().booking.updateMany({
+      where: {checkoutId: checkout.id, status: 'PENDING_PAYMENT'},
+      data: {status: 'CANCELLED', cancelReason: 'payment_failed', cancelledAt: new Date(), holdExpiresAt: null},
+    });
   },
 
   async onMembershipChanged(membership, event) {
