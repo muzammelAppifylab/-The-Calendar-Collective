@@ -2,11 +2,13 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery} from '../queries';
-import {Button, Card, EmptyState, ErrorNote, LoadingBlock, PageHeader, SettingRow, Switch, useToast} from '../ui';
+import {Button, Card, EmptyState, ErrorNote, LoadingBlock, PageHeader, Switch, useToast} from '../ui';
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
  * site-wide booking rules. A switch applies at once (PUT /site-api/booking-settings).
+ * Layout (after Zapier Settings): the big page title, then a section card per topic with a bold
+ * title and a muted line; each setting one row: label + description left, its control right.
  */
 export function BookingSettings() {
   const queryClient = useQueryClient();
@@ -22,7 +24,7 @@ export function BookingSettings() {
   const guest = save.isPending ? save.variables : settings.data?.settings.guestBookingEnabled;
 
   return (
-    <div className="app-page screen-booking-settings">
+    <div className="app-page app-page-narrow screen-booking-settings">
       <PageHeader title="Booking settings" description="Rules for every appointment on this site." />
 
       <Card title="Who can book" description="Paid appointments always need an account, so the payment has an owner.">
@@ -40,19 +42,18 @@ export function BookingSettings() {
         ) : settings.isPending ? (
           <LoadingBlock rows={1} />
         ) : (
-          <>
-            <SettingRow
-              title="Guest booking"
-              description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first.">
+          <div className="bs-rows">
+            <div className="bs-row">
               <Switch
                 label="Allow guest booking"
+                description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
                 checked={Boolean(guest)}
                 pending={save.isPending}
                 onChange={on => save.mutate(on)}
               />
-            </SettingRow>
+            </div>
             {save.error && <ErrorNote error={save.error} title="Not saved" />}
-          </>
+          </div>
         )}
       </Card>
     </div>

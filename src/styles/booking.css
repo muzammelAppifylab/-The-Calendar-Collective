@@ -159,10 +159,9 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.125rem;
-  font-weight: 450;
+  font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.01em;
-  font-variation-settings: 'opsz' 48;
 }
 
 .cal-nav {
@@ -215,7 +214,6 @@
   font-size: 1rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
-  font-variation-settings: 'opsz' 24;
   line-height: 1;
   cursor: pointer;
   box-shadow: var(--cal-hover-shadow), var(--cal-focus-shadow);
@@ -624,10 +622,9 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.5rem;
-  font-weight: 450;
+  font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.015em;
-  font-variation-settings: 'opsz' 48;
 }
 
 
@@ -844,9 +841,8 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.25rem;
-  font-weight: 500;
+  font-weight: 650;
   line-height: 1.25;
-  font-variation-settings: 'opsz' 24;
 }
 
 .type-card-meta {
@@ -917,10 +913,9 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: clamp(1.75rem, 3.5vw, 2.25rem);
-  font-weight: 400;
+  font-weight: 650;
   line-height: 1.08;
   letter-spacing: -0.015em;
-  font-variation-settings: 'opsz' 96;
 }
 
 .confirm-lede {
@@ -1084,7 +1079,7 @@
 .date-ticket-day {
   font-family: var(--font-display);
   font-size: 1.25rem;
-  font-weight: 500;
+  font-weight: 650;
   font-variant-numeric: tabular-nums lining-nums;
 }
 
@@ -1134,7 +1129,7 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.125rem;
-  font-weight: 500;
+  font-weight: 650;
   line-height: 1.25;
 }
 

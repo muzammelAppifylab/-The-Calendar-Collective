@@ -1,0 +1,248 @@
+/* Dashboard: account screens. Loaded after app.css and booking.css (App.astro), so rules here refine the kit for these screens only. Tokens only, no hex. */
+
+/* After Zapier Settings: a left section nav (icon + label, a soft accent active item) beside
+   a stack of plain cards, each card a section (bold title + muted line in the head, fields in
+   the body, its action in a foot bar). On phones and tablets the nav is the kit's underline tabs. */
+.account-screen .account-panel {
+  gap: 1.5rem;
+}
+
+.account-screen .tabs {
+  gap: 1.5rem;
+}
+
+.account-screen .account-nav-icon {
+  flex: none;
+  color: var(--subtle);
+}
+
+.account-screen .tab[aria-selected='true'] .account-nav-icon {
+  color: var(--accent-text);
+}
+
+/* Section titles: bigger and bolder, like Zapier's section heads. */
+.account-screen .card-head {
+  padding-top: 1.25rem;
+}
+
+.account-screen .card-head h3 {
+  font-size: 1.125rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.account-screen .card-head p {
+  line-height: 1.5;
+}
+
+@media (min-width: 1000px) {
+  .account-screen .tabs {
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: 2rem;
+  }
+
+  .account-screen .tab-list {
+    position: sticky;
+    top: calc(var(--topbar-h, 60px) + 1.5rem);
+    flex-direction: column;
+    gap: 2px;
+    overflow: visible;
+    border-bottom: 0;
+  }
+
+  .account-screen .tab {
+    justify-content: flex-start;
+    gap: 0.625rem;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 0.75rem;
+    border-radius: var(--radius-sm);
+    color: var(--muted);
+    font-weight: 500;
+    text-align: start;
+  }
+
+  .account-screen .tab:hover {
+    background: var(--hover);
+    color: var(--ink);
+  }
+
+  .account-screen .tab[aria-selected='true'] {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    font-weight: 600;
+  }
+
+  /* No underline in the vertical nav: the soft fill marks the open section. */
+  .account-screen .tab[aria-selected='true']::after {
+    content: none;
+  }
+
+  .account-screen .tab-panel {
+    min-width: 0;
+  }
+}
+
+/* The form fills the card so its action bar can run edge to edge; fields keep a readable width. */
+.account-screen .card-body .form-stack {
+  max-width: none;
+}
+
+.account-screen .card-body .form-stack > .field,
+.account-screen .card-body .form-stack > .account-secret,
+.account-screen .card-body .form-stack > p {
+  max-width: 34rem;
+}
+
+.account-screen .form-grid {
+  max-width: 44rem;
+}
+
+/* A form's own actions: a quiet foot bar, right-aligned (primary last), like the kit's card foot. */
+.account-screen .card-body .account-actions {
+  justify-content: flex-end;
+  margin: 0.25rem -1.25rem -1.25rem;
+  padding: 0.75rem 1.25rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface) 55%, var(--card));
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+
+.account-screen .card-danger .account-actions {
+  border-top-color: color-mix(in srgb, var(--danger) 25%, var(--line));
+  background: color-mix(in srgb, var(--danger-soft) 45%, var(--card));
+}
+
+/* Profile: avatar, name and address as the card's first row. */
+.account-screen .account-who {
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1.25rem;
+}
+
+.account-screen .account-who-name {
+  font-size: 1rem;
+  line-height: 1.3;
+}
+
+.account-screen .account-who-email {
+  font-size: 0.875rem;
+  margin-top: 0.25rem;
+}
+
+/* Two-step sign-in, when on: one row per factor, icon + label + description. */
+.account-screen .account-facts {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.account-screen .account-fact {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+}
+
+.account-screen .account-fact + .account-fact {
+  border-top: 1px solid var(--line);
+}
+
+.account-screen .account-fact-text {
+  min-width: 0;
+}
+
+.account-screen .account-fact-title,
+.account-screen .account-fact-sub {
+  margin: 0;
+}
+
+.account-screen .account-fact-title {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.account-screen .account-fact-sub {
+  margin-top: 0.1rem;
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* Setup: the QR code and its key sit together. */
+.account-screen .qr {
+  margin: 0;
+}
+
+.account-screen .account-secret code {
+  font-size: 0.85rem;
+}
+
+/* Devices: rows edge to edge, the Sign out button right-aligned on every width. */
+.account-screen .card-flush .list {
+  border-top: 1px solid var(--line);
+}
+
+.account-screen .card-flush .list-row {
+  padding-block: 0.875rem;
+}
+
+.account-screen .list-row > .button {
+  flex: none;
+}
+
+.account-screen .card-flush .loading-block,
+.account-screen .account-flush-note {
+  padding: 1rem 1.25rem;
+}
+
+.account-screen .card-flush .list + .account-flush-note {
+  border-top: 1px solid var(--line);
+}
+
+@media (max-width: 560px) {
+  .account-screen .card-head {
+    padding-inline: 1rem;
+  }
+
+  .account-screen .card-body {
+    padding-inline: 1rem;
+  }
+
+  .account-screen .card-flush {
+    padding-inline: 0;
+  }
+
+  .account-screen .card-body .account-actions {
+    margin-inline: -1rem;
+    padding-inline: 1rem;
+  }
+
+  .account-screen .card-flush .list-row {
+    flex-wrap: nowrap;
+    padding-inline: 1rem;
+  }
+
+  .account-screen .card-flush .loading-block,
+  .account-screen .account-flush-note {
+    padding-inline: 1rem;
+  }
+
+  /* "Sign out everywhere" drops under the title, full width, instead of squeezing it. */
+  .account-screen .card-head .card-actions {
+    width: 100%;
+  }
+
+  .account-screen .card-head .card-actions .button {
+    flex: 1 1 auto;
+  }
+}
+
+@media (max-width: 420px) {
+  .account-screen .card-body .account-actions .button {
+    flex: 1 1 auto;
+  }
+}

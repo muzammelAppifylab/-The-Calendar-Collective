@@ -1,6 +1,6 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate} from '@tanstack/react-router';
-import {type FormEvent, type ReactNode, useState} from 'react';
+import {Link, useNavigate, useSearch} from '@tanstack/react-router';
+import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import type {AppointmentAdmin, AppointmentSummary} from '../../lib/booking';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
@@ -10,6 +10,7 @@ import {useMe} from '../shared';
 import {
   Badge,
   Button,
+  buttonClass,
   Card,
   EmptyState,
   ErrorNote,
@@ -32,7 +33,7 @@ import {AppointmentDrawer} from './appointment-form';
 
 type Row = AppointmentSummary;
 
-/** One meta chip: icon + words (never an icon alone). */
+/** One meta item: icon + words (never an icon alone). */
 function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
   return (
     <li className="appt-chip">
@@ -44,16 +45,19 @@ function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
 
 /**
  * `/dashboard/appointments`: the bookable types (holders of `manageAppointments`,
- * or `manageOwnAppointments` for the ones they host), as ONE bordered list of rows
- * (docs/design/MOBBIN-REFERENCES.md §3). Each row: the type's colour tile, title and
- * `/book/slug`, meta chips; on the right the Live switch, Copy link, open the booking
- * page and ⋯ (edit, embed code, delete). Create and edit in the wizard drawer.
+ * or `manageOwnAppointments` for the ones they host), laid out like Zapier's Zaps
+ * list: a big title with the primary action, ONE toolbar row (status segments and
+ * type on the left, search on the right), then a plain list with column heads:
+ * Name (colour tile, title, meta), Booking page (path + copy), Status (the Live
+ * switch) and the row's open / ⋯ actions. Create and edit in the wizard drawer;
+ * `?new=1` (the sidebar's "+ Create" menu) opens the create drawer once.
  */
 export function Appointments() {
   const me = useMe();
   const canMagic = Boolean(me.data?.abilities.manageMagicSlots);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const params = useSearch({from: '/appointments'});
   const confirm = useConfirm();
   const toast = useToast();
 
@@ -67,6 +71,15 @@ export function Appointments() {
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
+
+  // "+ Create" → New appointment: everyone who reaches this screen may create (the
+  // button below is always shown). Open the drawer, then drop the param so a reload
+  // or Back does not open it again.
+  useEffect(() => {
+    if (params.new !== 1) return;
+    setDrawer('new');
+    void navigate({to: '/appointments', search: {}, replace: true});
+  }, [params.new, navigate]);
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['appointments']});
   const setStatus = useMutation({
@@ -140,34 +153,58 @@ export function Appointments() {
     ];
     return (
       <li key={a.id} className="appt-row" aria-busy={busy || undefined}>
-        <TypeTile appointment={a} />
-        <div className="appt-main">
-          <div className="appt-title-line">
-            <button type="button" className="appt-title link-button" onClick={() => setDrawer(a.id)} disabled={busyKey !== null || locked}>
-              {a.title}
-            </button>
-            {a.type === 'MAGIC_SLOT' && (
-              <Badge tone="brand" icon="sparkles">
-                Magic Slot
-              </Badge>
-            )}
-            {!live && <Badge>Draft</Badge>}
+        <div className="appt-name">
+          <TypeTile appointment={a} />
+          <div className="appt-main">
+            <div className="appt-title-line">
+              <button type="button" className="appt-title link-button" onClick={() => setDrawer(a.id)} disabled={busyKey !== null || locked}>
+                {a.title}
+              </button>
+              {a.type === 'MAGIC_SLOT' && (
+                <Badge tone="brand" icon="sparkles">
+                  Magic Slot
+                </Badge>
+              )}
+            </div>
+            <ul className="appt-chips" aria-label="Details">
+              <Chip icon="clock">{formatDuration(a.durationMin)}</Chip>
+              <Chip icon={LOCATION_ICONS[a.locationKind]}>{LOCATION_LABELS[a.locationKind]}</Chip>
+              <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
+              {priceChip(a)}
+              {a.host && <Chip icon="user">{a.host.name}</Chip>}
+            </ul>
           </div>
-          <p className="appt-slug">/book/{a.slug}</p>
-          <ul className="appt-chips" aria-label="Details">
-            <Chip icon="clock">{formatDuration(a.durationMin)}</Chip>
-            <Chip icon={LOCATION_ICONS[a.locationKind]}>{LOCATION_LABELS[a.locationKind]}</Chip>
-            <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
-            {priceChip(a)}
-            {a.host && <Chip icon="user">{a.host.name}</Chip>}
-          </ul>
         </div>
-        <div className="appt-actions">
+
+        <div className="appt-page">
+          <span className="appt-col-label" aria-hidden="true">
+            Booking page
+          </span>
+          <div className="appt-link">
+            <Icon name="link" size={14} />
+            <span className="appt-slug">/book/{a.slug}</span>
+            <IconButton
+              icon={copiedId === a.id ? 'check' : 'copy'}
+              size="sm"
+              variant="ghost"
+              className="appt-copy"
+              label={live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
+              disabled={busyKey !== null || !live}
+              onClick={() => void copyLink(a)}
+            />
+          </div>
+        </div>
+
+        <div className="appt-status">
+          <span className="appt-col-label" aria-hidden="true">
+            Status
+          </span>
           <div className="appt-live">
             <Switch
               label={
                 <>
-                  Live<span className="visually-hidden">: “{a.title}”</span>
+                  <span aria-hidden="true">{live ? 'Live' : 'Draft'}</span>
+                  <span className="visually-hidden">Live: “{a.title}”</span>
                 </>
               }
               checked={live}
@@ -176,15 +213,9 @@ export function Appointments() {
               onChange={on => toggleLive(a, on)}
             />
           </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            icon={copiedId === a.id ? 'check' : 'link'}
-            onClick={() => void copyLink(a)}
-            disabled={busyKey !== null || !live}
-            title={!live ? 'Go live first: a draft has no public link.' : undefined}>
-            {copiedId === a.id ? 'Copied' : 'Copy link'}
-          </Button>
+        </div>
+
+        <div className="appt-actions">
           <IconButton
             icon="external"
             size="sm"
@@ -210,25 +241,40 @@ export function Appointments() {
     setFilter(current => ({...current, search: search.trim()}));
   };
 
+  const head = (
+    <div className="appt-head" aria-hidden="true">
+      <span>Name</span>
+      <span>Booking page</span>
+      <span>Status</span>
+      <span className="visually-hidden">Actions</span>
+    </div>
+  );
+
   const body = list.error && !rows?.length ? (
     <div className="card-body">
       <ErrorNote error={list.error} />
     </div>
   ) : list.isPending ? (
-    <ul className="appt-list" aria-hidden="true">
-      {Array.from({length: 4}, (_, i) => (
-        <li key={i} className="appt-row is-skeleton">
-          <span className="type-tile" />
-          <div className="appt-main">
-            <Skeleton width="third" />
-            <Skeleton width="half" />
-          </div>
+    <>
+      {head}
+      <ul className="appt-list" aria-hidden="true">
+        {Array.from({length: 4}, (_, i) => (
+          <li key={i} className="appt-row is-skeleton">
+            <div className="appt-name">
+              <span className="type-tile" />
+              <div className="appt-main">
+                <Skeleton width="third" />
+                <Skeleton width="half" />
+              </div>
+            </div>
+            <span className="appt-skeleton-actions" />
+          </li>
+        ))}
+        <li className="visually-hidden" role="status">
+          Loading…
         </li>
-      ))}
-      <li className="visually-hidden" role="status">
-        Loading…
-      </li>
-    </ul>
+      </ul>
+    </>
   ) : !rows?.length ? (
     filtered ? (
       <EmptyState
@@ -259,9 +305,12 @@ export function Appointments() {
       </EmptyState>
     )
   ) : (
-    <ul className="appt-list" aria-label="Appointments">
-      {rows.map(row)}
-    </ul>
+    <>
+      {head}
+      <ul className="appt-list" aria-label="Appointments">
+        {rows.map(row)}
+      </ul>
+    </>
   );
 
   return (
@@ -270,20 +319,22 @@ export function Appointments() {
         title="Appointments"
         description="What people can book: each one has its own booking page, hours and questions."
         actions={
-          <Button icon="plus" onClick={() => setDrawer('new')}>
-            New appointment
-          </Button>
+          <>
+            {canMagic && (
+              <Link className={buttonClass({variant: 'ghost'})} to="/embeds">
+                <Icon name="code" size={18} />
+                Embeds
+              </Link>
+            )}
+            <Button icon="plus" onClick={() => setDrawer('new')}>
+              New appointment
+            </Button>
+          </>
         }
       />
 
-      <div className="toolbar">
-        <form className="toolbar-group appt-search" role="search" onSubmit={onSearch} noValidate>
-          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-        </form>
-        <div className="toolbar-group">
+      <div className="toolbar appt-toolbar">
+        <div className="toolbar-group appt-filters">
           <SegmentedControl
             label="Status"
             value={filter.status}
@@ -305,12 +356,26 @@ export function Appointments() {
             ]}
           />
         </div>
+        <form className="toolbar-group appt-search" role="search" onSubmit={onSearch} noValidate>
+          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
+          <Button type="submit" variant="secondary">
+            Search
+          </Button>
+        </form>
       </div>
 
       {rowError && <ErrorNote error={rowError} />}
 
       <Card flush>{body}</Card>
-      <LoadMore query={list} />
+      <div className="appt-foot">
+        {rows && rows.length > 0 && (
+          <p className="appt-count num">
+            {rows.length}
+            {list.hasNextPage ? '+' : ''} {rows.length === 1 && !list.hasNextPage ? 'appointment' : 'appointments'}
+          </p>
+        )}
+        <LoadMore query={list} />
+      </div>
 
       <AppointmentDrawer
         open={drawer !== null}

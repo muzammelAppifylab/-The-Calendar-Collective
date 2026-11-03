@@ -56,6 +56,101 @@
   box-shadow: var(--shadow-md);
 }
 
+/* The signed-out dashboard prompt (pages/dashboard/[...path].astro). */
+main.app-gate {
+  background:
+    radial-gradient(60rem 30rem at 50% -10%, var(--accent-soft), transparent 70%),
+    var(--surface);
+}
+
+.gate {
+  width: 100%;
+  max-width: 420px;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-5);
+}
+
+.gate-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 1.05rem;
+  text-decoration: none;
+}
+
+.app-gate .gate-card {
+  width: 100%;
+  max-width: none;
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-6) var(--space-5);
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+}
+
+.gate-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.gate-card h1 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+  letter-spacing: -0.015em;
+}
+
+.gate-lede {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.95rem;
+  line-height: 1.55;
+}
+
+.gate-actions {
+  width: 100%;
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.gate-actions .button {
+  justify-content: center;
+  width: 100%;
+}
+
+.gate-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--muted);
+  font-size: 0.9rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.gate-back:hover {
+  color: var(--ink);
+}
+
+@media (max-width: 480px) {
+  .app-gate .gate-card {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+
 /* The portal while a one-click sign-in from the dashboard finishes (PortalApp.tsx). */
 .app-signing-in {
   display: grid;
@@ -67,31 +162,58 @@
 
 /* ------------------------------------------------------------ shell -- */
 
+/* After Zapier: a full-width top bar over a sidebar and the screen. */
 .app-shell {
+  --topbar-h: 60px;
   display: grid;
-  grid-template-columns: 256px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr);
+  grid-template-areas:
+    'top top'
+    'side main';
   min-height: 100vh;
 }
 
 .app-sidebar {
+  grid-area: side;
   position: sticky;
-  top: 0;
-  height: 100vh;
+  top: var(--topbar-h);
+  height: calc(100vh - var(--topbar-h));
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 1rem;
   padding: 1rem 0.75rem;
   background: var(--card);
   border-right: 1px solid var(--line);
+}
+
+/* The big Create button at the top of the sidebar (a menu of what this visitor may create). */
+.app-create .menu-trigger {
+  width: 100%;
+  justify-content: center;
+  min-height: 42px;
+  padding: 0 1rem;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+
+.app-create .menu-trigger:hover,
+.app-create .menu-trigger[aria-expanded='true'] {
+  background: var(--accent-hover);
 }
 
 .app-brand {
   display: flex;
   align-items: center;
   gap: 0.625rem;
+  min-width: 0;
   min-height: 40px;
-  padding: 0 0.5rem;
+  padding: 0 0.25rem;
+  border-radius: var(--radius-sm);
   color: var(--ink);
   text-decoration: none;
   font-weight: 700;
@@ -126,24 +248,10 @@
   white-space: nowrap;
 }
 
+/* One flat list: no group headings or dividers. */
 .app-nav {
   display: grid;
-  gap: 1.25rem;
-}
-
-.app-nav-group {
-  display: grid;
   gap: 2px;
-}
-
-.app-nav-label {
-  margin: 0 0 0.25rem;
-  padding: 0 0.625rem;
-  font-size: 0.7rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--subtle);
 }
 
 .app-nav-link {
@@ -153,21 +261,28 @@
   min-height: 36px;
   padding: 0 0.625rem;
   border-radius: var(--radius-sm);
-  color: var(--muted);
+  color: var(--ink);
   text-decoration: none;
   font-size: 0.9rem;
   font-weight: 500;
 }
 
+.app-nav-link .icon {
+  color: var(--muted);
+}
+
 .app-nav-link:hover {
   background: var(--hover);
-  color: var(--ink);
 }
 
 .app-nav-link.active {
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+.app-nav-link.active .icon {
+  color: var(--accent-text);
 }
 
 .app-nav-link:focus-visible,
@@ -190,40 +305,77 @@
   margin-top: auto;
   display: grid;
   gap: 2px;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--line);
+}
+
+/* A small card at the foot of the sidebar (Zapier's plan card): the way back to the website. */
+.app-site-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.875rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.app-site-card-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.app-site-card-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.app-site-card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  justify-self: start;
+  margin-top: 0.25rem;
+  color: var(--accent-text);
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: var(--radius-xs);
+}
+
+.app-site-card-link:hover {
+  text-decoration: underline;
+}
+
+.app-site-card-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .app-main {
+  grid-area: main;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
 .app-topbar {
+  grid-area: top;
   position: sticky;
   top: 0;
-  z-index: 10;
+  z-index: 20;
   display: flex;
   align-items: center;
-  gap: 0.75rem;
-  height: 60px;
-  padding: 0 1.5rem;
-  background: color-mix(in srgb, var(--card) 88%, transparent);
-  backdrop-filter: saturate(1.4) blur(10px);
+  gap: 0.625rem;
+  height: var(--topbar-h);
+  padding: 0 1.25rem 0 1rem;
+  background: var(--card);
   border-bottom: 1px solid var(--line);
 }
 
-.app-title {
-  flex: 1;
-  min-width: 0;
-  margin: 0;
-  font-size: 1rem;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+/* The top bar shows the brand only; the screen's <h1> (`.app-title`) is visually hidden. */
 
 .app-title:focus {
   outline: none;
@@ -233,16 +385,19 @@
   display: flex;
   align-items: center;
   gap: 0.25rem;
+  margin-inline-start: auto;
 }
 
 .app-menu-button {
   display: none;
 }
 
+/* The page container: centered in the space beside the sidebar. */
 .app-content {
   width: 100%;
-  max-width: 1240px;
-  padding: 1.75rem 1.5rem 3rem;
+  max-width: 1320px;
+  margin-inline: auto;
+  padding: 2rem 2rem 3.5rem;
 }
 
 .app-content-wide {
@@ -270,6 +425,15 @@
   cursor: pointer;
 }
 
+/* The top bar's theme menu (icon only): a square, so its rounded hover is a circle, not an oval.
+   `:first-child`: the account menu after it holds a text label (`:only-child` ignores text). */
+.app-topbar-actions > .menu-trigger:first-child {
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+}
+
 .menu-trigger:hover,
 .menu-trigger[aria-expanded='true'] {
   background: var(--hover);
@@ -283,6 +447,9 @@
 @media (max-width: 960px) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'top'
+      'main';
   }
 
   .app-sidebar {
@@ -290,6 +457,7 @@
     inset: 0 auto 0 0;
     z-index: 40;
     width: min(280px, 86vw);
+    height: 100vh;
     transform: translateX(-100%);
     visibility: hidden;
     transition:
@@ -340,8 +508,22 @@
 
 .app-page {
   display: grid;
+  /* One column that may shrink below its content, so tab strips and toolbars scroll, not the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
   align-content: start;
+  width: 100%;
+  margin-inline: auto;
+}
+
+/* Narrower centered containers: settings and form screens (narrow), lists that read
+   better without very long rows (medium). The default width suits tables and the overview. */
+.app-page-narrow {
+  max-width: 880px;
+}
+
+.app-page-medium {
+  max-width: 1160px;
 }
 
 .page-header {
@@ -353,11 +535,13 @@
   margin-bottom: 0.25rem;
 }
 
+/* The screen's big title in the content, as Zapier's "Zap history" (the top bar holds the small <h1>). */
 .page-header h2 {
   margin: 0;
-  font-size: clamp(1.35rem, 1.1rem + 0.8vw, 1.65rem);
+  font-size: clamp(1.5rem, 1.2rem + 1vw, 1.875rem);
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
 }
 
 .page-header p {
@@ -442,12 +626,12 @@
 
 /* ------------------------------------------------------------- card -- */
 
+/* Flat white panels on the warm page, a hairline edge and no shadow (Zapier). */
 .card-panel {
   min-width: 0;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
 }
 
 .card-head {
@@ -608,7 +792,6 @@
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: var(--radius);
-  box-shadow: var(--shadow-sm);
   color: var(--ink);
   text-decoration: none;
 }
@@ -1140,7 +1323,7 @@
 
 .data-table th {
   padding: 0.6rem 1.25rem;
-  background: color-mix(in srgb, var(--surface) 55%, var(--card));
+  background: var(--card);
   border-block: 1px solid var(--line);
   color: var(--muted);
   font-size: 0.75rem;
@@ -1620,6 +1803,7 @@
 
 .tabs {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.25rem;
 }
 
@@ -2230,23 +2414,7 @@
   background: var(--info);
 }
 
-/* screens: jobs, account */
-
-.jobs-screen .jobs-title {
-  display: grid;
-  gap: 0.1rem;
-  min-width: 0;
-}
-
-.jobs-screen .radio-cards-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
-@media (max-width: 480px) {
-  .jobs-screen .radio-cards-grid {
-    grid-template-columns: 1fr;
-  }
-}
+/* screens: account */
 
 .account-screen .account-panel {
   display: grid;

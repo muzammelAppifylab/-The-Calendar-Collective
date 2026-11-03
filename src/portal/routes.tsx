@@ -29,10 +29,8 @@ import {
   firstUpcomingBookingsQuery,
   MAGIC_SLOT_FILTER,
   NO_APPOINTMENT_FILTER,
-  firstJobsQuery,
   firstUsersQuery,
   healthQuery,
-  manageJobsQuery,
   meQuery,
   permissionsQuery,
   rolesQuery,
@@ -54,8 +52,16 @@ import {
   initials,
   LoadingBlock,
   Menu,
+  type MenuItem,
   ToastProvider,
 } from './ui';
+
+/** The top bar's name while the site has none of its own. */
+const PLATFORM_NAME = 'The Calendar Collective';
+
+/** `?new=1`: open the screen's create drawer (the sidebar's Create menu links here). */
+const newSearch = (search: Record<string, unknown>): {new?: 1} =>
+  search.new === 1 || search.new === '1' ? {new: 1} : {};
 
 /**
  * The portal's screens: a TanStack Router app under `/dashboard` (basepath),
@@ -72,7 +78,7 @@ import {
  *      LAZY (`lazyRouteComponent(() => import('./screens/<name>'), 'Name')`)
  *      so its code loads on first use (or on hover), never in the first bundle;
  *   4. its route in `routeTree`;
- *   5. one item in `NAV_GROUPS` if it belongs in the sidebar.
+ *   5. one item in `NAV_ITEMS` if it belongs in the sidebar.
  * Never a plain `<a href>` to a portal path: it reloads the whole app.
  */
 
@@ -127,40 +133,19 @@ const allowed = (item: NavItem, abilities: Abilities | undefined) =>
   !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]);
 
 /**
- * The sidebar, in groups. `ability` hides an item the visitor may not use;
- * that only HIDES it, the route's guard is the enforcement. A group with no
- * visible item is not shown.
+ * The sidebar: one flat list, no group headings. `ability` hides an item the
+ * visitor may not use; that only HIDES it, the route's guard is the enforcement.
  */
-const NAV_GROUPS: {label: string; items: NavItem[]}[] = [
-  {
-    label: 'Workspace',
-    items: [
-      {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
-      {to: '/account', label: 'Your account', icon: 'user'},
-    ],
-  },
-  {
-    label: 'Scheduling',
-    items: [
-      {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
-      {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
-      {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
-      {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
-    ],
-  },
-  {
-    label: 'Manage',
-    items: [
-      {to: '/jobs', label: 'Jobs', icon: 'briefcase', ability: 'manageJobs'},
-      {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
-      {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
-      {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
-    ],
-  },
-  // Only in the Preview and `npm run dev` (never in a build): the UI kit, on screen.
-  ...(import.meta.env.DEV
-    ? [{label: 'Build', items: [{to: '/components', label: 'Components', icon: 'layers' as const}]}]
-    : []),
+const NAV_ITEMS: NavItem[] = [
+  {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
+  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
+  {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
+  {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
+  {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
+  {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
+  {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
+  {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
+  {to: '/account', label: 'Your account', icon: 'user'},
 ];
 
 /** The screen's title for the top bar and the tab: the deepest route's `staticData.title`. */
@@ -223,9 +208,9 @@ function useTheme() {
 }
 
 /**
- * The app shell: a full-height sidebar (brand, grouped nav, way back to the
- * website), a top bar (screen title, theme, the user's menu) and the screen
- * in between; a drawer with a scrim on small screens. Every screen renders
+ * The app shell (after Zapier): a full-width top bar (brand / screen title,
+ * theme, the user's menu), a sidebar (Create menu, flat nav, a card back to
+ * the website) and the screen beside it; a drawer with a scrim on small screens. Every screen renders
  * inside it, with toasts (`useToast`) and confirmations (`useConfirm`)
  * mounted once here. Nothing here reloads the page.
  */
@@ -286,91 +271,123 @@ function Shell() {
   }, [open]);
   if (signedOut) return null;
 
-  const name = siteName ?? 'My site';
+  // The site's name from the platform; the platform's own name until one is set.
+  const name = siteName ?? PLATFORM_NAME;
   const logo = site.data?.site?.logo;
+  // The sidebar's Create menu: only what this visitor may create (the screen opens its drawer on `?new=1`).
+  const createItems: MenuItem[] = [
+    ...(abilities?.manageAppointments || abilities?.manageOwnAppointments
+      ? [{label: 'Appointment', icon: 'calendar' as const, onSelect: () => void navigate({to: '/appointments', search: {new: 1}})}]
+      : []),
+  ];
+  const onlyCreate = createItems.length === 1 && createItems[0] !== 'separator' ? createItems[0] : null;
   return (
     <div className="app-shell" data-nav-open={open ? '' : undefined}>
-      <aside className="app-sidebar" aria-label="Sidebar">
+      <header className="app-topbar">
+        <IconButton
+          className="app-menu-button"
+          icon={open ? 'x' : 'menu'}
+          label={open ? 'Close the menu' : 'Open the menu'}
+          aria-expanded={open}
+          onClick={() => setOpen(value => !value)}
+        />
         <a className="app-brand" href="/">
           <span className="app-brand-mark">{logo ? <img src={logo} alt="" /> : initials(name) || '·'}</span>
           <span className="app-brand-name">{name}</span>
         </a>
+        {/* The screen's title: hidden (the page shows it big), still the <h1> that focus moves to. */}
+        <h1 className="app-title visually-hidden" ref={heading} tabIndex={-1}>
+          {title}
+        </h1>
+        <div className="app-topbar-actions">
+          <Menu
+            label={`Theme: ${theme}`}
+            trigger={<Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'} size={18} />}
+            items={[
+              {label: 'Light', icon: 'sun', onSelect: () => setTheme('light')},
+              {label: 'Dark', icon: 'moon', onSelect: () => setTheme('dark')},
+              {label: 'Same as this device', icon: 'monitor', onSelect: () => setTheme('system')},
+            ]}
+          />
+          {viewer && (
+            <Menu
+              label={`Account menu for ${viewer.name ?? 'you'}`}
+              trigger={
+                <>
+                  {signingOut ? <span className="spinner" aria-hidden="true" /> : <Avatar name={viewer.name ?? ''} size="sm" />}
+                  <span className="app-viewer-name">{signingOut ? 'Signing out…' : viewer.name}</span>
+                  <Icon name="chevron-down" size={16} />
+                </>
+              }
+              disabled={signingOut}
+              items={[
+                {label: 'Your account', icon: 'user', onSelect: () => void navigate({to: '/account'})},
+                {label: 'Back to the website', icon: 'globe', onSelect: () => window.location.assign('/')},
+                'separator',
+                {
+                  label: 'Sign out',
+                  icon: 'log-out',
+                  onSelect: () => {
+                    setSigningOut(true);
+                    void logout();
+                  },
+                },
+              ]}
+            />
+          )}
+        </div>
+      </header>
+
+      <aside className="app-sidebar" aria-label="Sidebar">
+        {/* One thing to create: the button opens its drawer at once, no one-item menu. */}
+        {onlyCreate && (
+          <div className="app-create">
+            <button type="button" className="menu-trigger" onClick={onlyCreate.onSelect}>
+              <Icon name="plus" size={18} />
+              Create
+            </button>
+          </div>
+        )}
+        {createItems.length > 1 && (
+          <div className="app-create">
+            <Menu
+              label="Create"
+              align="start"
+              trigger={
+                <>
+                  <Icon name="plus" size={18} />
+                  Create
+                </>
+              }
+              items={createItems}
+            />
+          </div>
+        )}
         <nav className="app-nav" aria-label="Dashboard">
-          {NAV_GROUPS.map(group => {
-            const items = group.items.filter(item => allowed(item, abilities));
-            if (!items.length) return null;
-            return (
-              <div className="app-nav-group" key={group.label}>
-                <p className="app-nav-label">{group.label}</p>
-                {items.map(item => (
-                  <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
-                    <Icon name={item.icon} size={18} />
-                    {item.label}
-                  </Link>
-                ))}
-              </div>
-            );
-          })}
+          {NAV_ITEMS.filter(item => allowed(item, abilities)).map(item => (
+            <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
+              <Icon name={item.icon} size={18} />
+              {item.label}
+            </Link>
+          ))}
         </nav>
         <div className="app-sidebar-foot">
-          <a className="app-nav-link" href="/">
-            <Icon name="arrow-left" size={18} />
-            Back to the website
-          </a>
+          <div className="app-site-card">
+            <p className="app-site-card-title">
+              <Icon name="globe" size={16} />
+              Your website
+            </p>
+            <p className="app-site-card-text">Where visitors find you and book.</p>
+            <a className="app-site-card-link" href="/">
+              Open the website
+              <Icon name="arrow-right" size={14} />
+            </a>
+          </div>
         </div>
       </aside>
       <button type="button" className="app-scrim" aria-label="Close the menu" tabIndex={-1} onClick={() => setOpen(false)} />
 
       <div className="app-main">
-        <header className="app-topbar">
-          <IconButton
-            className="app-menu-button"
-            icon={open ? 'x' : 'menu'}
-            label={open ? 'Close the menu' : 'Open the menu'}
-            aria-expanded={open}
-            onClick={() => setOpen(value => !value)}
-          />
-          <h1 className="app-title" ref={heading} tabIndex={-1}>
-            {title}
-          </h1>
-          <div className="app-topbar-actions">
-            <Menu
-              label={`Theme: ${theme}`}
-              trigger={<Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'} size={18} />}
-              items={[
-                {label: 'Light', icon: 'sun', onSelect: () => setTheme('light')},
-                {label: 'Dark', icon: 'moon', onSelect: () => setTheme('dark')},
-                {label: 'Same as this device', icon: 'monitor', onSelect: () => setTheme('system')},
-              ]}
-            />
-            {viewer && (
-              <Menu
-                label={`Account menu for ${viewer.name ?? 'you'}`}
-                trigger={
-                  <>
-                    {signingOut ? <span className="spinner" aria-hidden="true" /> : <Avatar name={viewer.name ?? ''} size="sm" />}
-                    <span className="app-viewer-name">{signingOut ? 'Signing out…' : viewer.name}</span>
-                    <Icon name="chevron-down" size={16} />
-                  </>
-                }
-                disabled={signingOut}
-                items={[
-                  {label: 'Your account', icon: 'user', onSelect: () => void navigate({to: '/account'})},
-                  {label: 'Back to the website', icon: 'globe', onSelect: () => window.location.assign('/')},
-                  'separator',
-                  {
-                    label: 'Sign out',
-                    icon: 'log-out',
-                    onSelect: () => {
-                      setSigningOut(true);
-                      void logout();
-                    },
-                  },
-                ]}
-              />
-            )}
-          </div>
-        </header>
         <main className="app-content" id="main">
           <Outlet />
         </main>
@@ -394,7 +411,6 @@ const overviewRoute = createRoute({
         ? [queryClient.ensureQueryData(firstTodayBookingsQuery()), queryClient.ensureQueryData(firstUpcomingBookingsQuery())]
         : []),
       ...(can?.manageUsers ? [queryClient.ensureQueryData(firstUsersQuery)] : []),
-      ...(can?.manageJobs ? [queryClient.ensureQueryData(firstJobsQuery)] : []),
       ...(can?.readAudit ? [queryClient.ensureQueryData(firstAuditQuery)] : [])
     );
   },
@@ -415,13 +431,6 @@ const accountRoute = createRoute({
     ),
   component: lazyRouteComponent(() => import('./screens/account'), 'Account'),
 });
-const jobsRoute = createRoute({
-  getParentRoute: () => rootRoute,
-  path: '/jobs',
-  staticData: {title: 'Jobs'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(manageJobsQuery)),
-  component: lazyRouteComponent(() => import('./screens/jobs'), 'Jobs'),
-});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/users',
@@ -441,6 +450,7 @@ const appointmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/appointments',
   staticData: {title: 'Appointments'},
+  validateSearch: newSearch,
   loader: ({context: {queryClient}}) =>
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
@@ -486,19 +496,6 @@ const activityRoute = createRoute({
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),
 });
 
-// The UI kit on screen, for the owner and their agent. Dev only: the whole route (and its
-// chunk) is left out of a build, because `import.meta.env.DEV` is `false` there.
-const devRoutes = import.meta.env.DEV
-  ? [
-      createRoute({
-        getParentRoute: () => rootRoute,
-        path: '/components',
-        staticData: {title: 'Components'},
-        component: lazyRouteComponent(() => import('./screens/components'), 'Components'),
-      }),
-    ]
-  : [];
-
 export const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountRoute,
@@ -506,9 +503,7 @@ export const routeTree = rootRoute.addChildren([
   bookingsRoute,
   embedsRoute,
   bookingSettingsRoute,
-  jobsRoute,
   usersRoute,
   rolesRoute,
   activityRoute,
-  ...devRoutes,
 ]);

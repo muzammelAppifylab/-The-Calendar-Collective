@@ -12,7 +12,14 @@ import '../styles/global.css';
 import '../styles/app.css';
 // Shared booking pieces (agenda, type tags, status badges, embed preview): after app.css.
 import '../styles/booking.css';
+// Each dashboard screen group's refinements: last, so they win over the shared rules.
+import '../styles/dashboard/overview.css';
+import '../styles/dashboard/scheduling.css';
+import '../styles/dashboard/bookings.css';
+import '../styles/dashboard/admin.css';
+import '../styles/dashboard/account.css';
 
+import {SITE} from '../content/site';
 import type {Site, Viewer} from '../lib/types';
 
 interface Props {
@@ -23,7 +30,7 @@ interface Props {
 }
 
 const {site, viewer, title} = Astro.props;
-const name = site?.name ?? 'My site';
+const name = site?.name ?? SITE.name;
 ---
 
 <!doctype html>

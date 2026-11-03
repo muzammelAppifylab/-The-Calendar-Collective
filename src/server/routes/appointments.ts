@@ -138,7 +138,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         reminderMin: true,
         weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
         dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
-        questions: {select: {id: true, label: true, kind: true, required: true, options: true}, orderBy: {position: 'asc'}, take: L.questions},
+        questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
         prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
       },
     });
@@ -168,7 +168,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       reminderMin: row.reminderMin,
       weekly: row.weeklyHours,
       overrides: row.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
-      questions: row.questions.map(q => ({...q, kind: q.kind as QuestionKind, options: q.options ?? []})),
+      questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
       priceKeys: row.prices.map(p => p.priceKey),
     } satisfies LiveAppointment;
   });
@@ -594,7 +594,7 @@ const adminSelect = {
   updatedAt: true,
   weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
   dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
-  questions: {select: {id: true, label: true, kind: true, required: true, options: true}, orderBy: {position: 'asc' as const}, take: L.questions},
+  questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc' as const}, take: L.questions},
   prices: {select: {priceKey: true}, orderBy: {position: 'asc' as const}, take: L.priceKeys},
 } satisfies Prisma.AppointmentSelect;
 
@@ -677,7 +677,7 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
       start: o.startMin === null ? null : minutesToTime(o.startMin),
       end: o.endMin === null ? null : minutesToTime(o.endMin),
     })),
-    questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: q.options ?? []})),
+    questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
     priceKeys: row.prices.map(p => p.priceKey),
     createdAt: row.createdAt.toISOString(),
   };
@@ -693,10 +693,16 @@ async function checkPrices(requestUrl: string, keys: string[] | undefined): Prom
   return bad ? {fields: {priceKeys: `"${bad}" is not a one-time price in the catalogue.`}} : null;
 }
 
+/** A question as stored: its choices in the `choices` JSON column (never the old `options` array). */
+const questionRow = ({options, ...q}: NonNullable<AppointmentInput['questions']>[number], position: number) => ({...q, choices: options, position});
+
+/** A question's stored choices, as strings (anything else in the JSON is dropped). */
+const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? json.filter((c): c is string => typeof c === 'string') : []);
+
 const childData = (input: AppointmentInput) => ({
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
   ...(input.dateOverrides ? {dateOverrides: {create: input.dateOverrides.map(o => ({...o, date: new Date(`${o.date}T00:00:00Z`)}))}} : {}),
-  ...(input.questions ? {questions: {create: input.questions.map((q, position) => ({...q, position}))}} : {}),
+  ...(input.questions ? {questions: {create: input.questions.map(questionRow)}} : {}),
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
 });
 
@@ -832,7 +838,7 @@ export const appointmentRoutes = new Hono()
       ...(input.dateOverrides
         ? {dateOverrides: {deleteMany: {}, create: input.dateOverrides.map(o => ({...o, date: new Date(`${o.date}T00:00:00Z`)}))}}
         : {}),
-      ...(input.questions ? {questions: {deleteMany: {}, create: input.questions.map((q, position) => ({...q, position}))}} : {}),
+      ...(input.questions ? {questions: {deleteMany: {}, create: input.questions.map(questionRow)}} : {}),
       ...(input.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
     };
     let row;

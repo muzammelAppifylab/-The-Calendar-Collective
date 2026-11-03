@@ -12,6 +12,11 @@
   background: var(--surface);
 }
 
+/* The same surface behind the header, so its bar floats on the page instead of a white band. */
+body:has(.book-page) {
+  background: var(--surface);
+}
+
 /* ------------------------------------------------------- booking panel -- */
 
 /* ONE panel, three columns split by hairlines: details | calendar | times.
@@ -77,9 +82,8 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.25rem;
-  font-weight: 500;
+  font-weight: 650;
   line-height: 1.25;
-  font-variation-settings: 'opsz' 24;
 }
 
 .book-description {
@@ -438,9 +442,8 @@
 .bk-ticket-day {
   font-family: var(--font-display);
   font-size: 2.5rem;
-  font-weight: 450;
+  font-weight: 650;
   line-height: 1;
-  font-variation-settings: 'opsz' 96;
 }
 
 .bk-ticket-weekday {
@@ -496,6 +499,265 @@
 
 .confirm-redirect {
   margin-top: var(--space-2);
+  text-align: center;
+}
+
+/* The confirmation ticket: head (check, title, lede), a torn edge, the booking
+   (appointment + price, date & time, host and place), a torn edge, then a
+   decorative barcode and add-to-calendar. The notches are cut in the page's
+   colour (.book-page sits on --surface). */
+.bk-pass {
+  position: relative;
+  z-index: 1;
+  gap: 0;
+  justify-items: stretch;
+  max-width: 28rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--card);
+  box-shadow: var(--shadow-lg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bk-pass {
+    animation: bk-pass-in 500ms var(--ease-out) both;
+  }
+
+  .bk-pass .confirm-mark {
+    animation: bk-pass-pop 500ms var(--ease-out) 250ms both;
+  }
+}
+
+@keyframes bk-pass-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+}
+
+@keyframes bk-pass-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+.bk-pass-head {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-5) var(--space-5);
+}
+
+.bk-pass-head .confirm-mark {
+  width: 56px;
+  height: 56px;
+  margin-bottom: var(--space-1);
+}
+
+/* A dashed rule with a half-circle notch bitten out of each side. */
+.bk-pass-tear {
+  position: relative;
+  height: 0;
+  margin-inline: var(--space-5);
+  border-top: 2px dashed var(--line-strong);
+}
+
+.bk-pass-tear::before,
+.bk-pass-tear::after {
+  content: '';
+  position: absolute;
+  top: -13px;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+}
+
+.bk-pass-tear::before {
+  left: calc(var(--space-5) * -1 - 13px);
+  clip-path: inset(0 0 0 50%);
+}
+
+.bk-pass-tear::after {
+  right: calc(var(--space-5) * -1 - 13px);
+  clip-path: inset(0 50% 0 0);
+}
+
+.bk-pass-body {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  text-align: start;
+}
+
+.bk-pass-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  margin: 0;
+}
+
+.bk-pass-grid dt {
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.bk-pass-grid dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+
+.bk-pass-end {
+  text-align: end;
+}
+
+.bk-pass-wide {
+  grid-column: 1 / -1;
+}
+
+.bk-pass-strong {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.bk-pass-strong .type-dot {
+  margin-inline-end: var(--space-2);
+  vertical-align: middle;
+}
+
+.bk-pass-end .bk-pass-strong {
+  font-size: 1.125rem;
+}
+
+.bk-pass-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.bk-pass-who {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.bk-pass-avatar {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--t-soft, var(--accent-soft));
+  color: var(--t-ink, var(--accent-text));
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.bk-pass-foot {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-4);
+  padding: var(--space-5);
+}
+
+.bk-barcode {
+  width: min(100%, 250px);
+  height: 48px;
+  fill: var(--ink);
+}
+
+.bk-pass-add {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+}
+
+.bk-pass-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* Confetti: 24 <i> pieces, shown once (.is-on, never with reduced motion). */
+.bk-confetti {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  display: none;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.bk-confetti.is-on {
+  display: block;
+}
+
+.bk-confetti i {
+  position: absolute;
+  top: -5vh;
+  width: 8px;
+  height: 14px;
+  border-radius: 2px;
+  background: var(--accent);
+  animation: bk-fall 3.4s linear forwards;
+}
+
+.bk-confetti i:nth-child(6n + 2) { background: var(--tag-1); }
+.bk-confetti i:nth-child(6n + 3) { background: var(--tag-2); }
+.bk-confetti i:nth-child(6n + 4) { background: var(--tag-3); }
+.bk-confetti i:nth-child(6n + 5) { background: var(--tag-5); }
+.bk-confetti i:nth-child(6n + 6) { background: var(--tag-6); }
+.bk-confetti i:nth-child(3n + 1) { width: 6px; height: 10px; animation-duration: 4.2s; }
+.bk-confetti i:nth-child(4n + 2) { animation-duration: 2.9s; }
+
+.bk-confetti i:nth-child(1) { left: 3%; animation-delay: 0.1s; }
+.bk-confetti i:nth-child(2) { left: 8%; animation-delay: 0.9s; }
+.bk-confetti i:nth-child(3) { left: 12%; animation-delay: 0.4s; }
+.bk-confetti i:nth-child(4) { left: 17%; animation-delay: 1.4s; }
+.bk-confetti i:nth-child(5) { left: 21%; animation-delay: 0.2s; }
+.bk-confetti i:nth-child(6) { left: 25%; animation-delay: 1.1s; }
+.bk-confetti i:nth-child(7) { left: 29%; animation-delay: 0.6s; }
+.bk-confetti i:nth-child(8) { left: 33%; animation-delay: 1.7s; }
+.bk-confetti i:nth-child(9) { left: 37%; animation-delay: 0s; }
+.bk-confetti i:nth-child(10) { left: 41%; animation-delay: 1.2s; }
+.bk-confetti i:nth-child(11) { left: 45%; animation-delay: 0.5s; }
+.bk-confetti i:nth-child(12) { left: 49%; animation-delay: 1.9s; }
+.bk-confetti i:nth-child(13) { left: 53%; animation-delay: 0.3s; }
+.bk-confetti i:nth-child(14) { left: 57%; animation-delay: 1s; }
+.bk-confetti i:nth-child(15) { left: 61%; animation-delay: 0.7s; }
+.bk-confetti i:nth-child(16) { left: 65%; animation-delay: 1.5s; }
+.bk-confetti i:nth-child(17) { left: 69%; animation-delay: 0.15s; }
+.bk-confetti i:nth-child(18) { left: 73%; animation-delay: 1.3s; }
+.bk-confetti i:nth-child(19) { left: 77%; animation-delay: 0.8s; }
+.bk-confetti i:nth-child(20) { left: 81%; animation-delay: 1.8s; }
+.bk-confetti i:nth-child(21) { left: 85%; animation-delay: 0.35s; }
+.bk-confetti i:nth-child(22) { left: 89%; animation-delay: 1.15s; }
+.bk-confetti i:nth-child(23) { left: 93%; animation-delay: 0.55s; }
+.bk-confetti i:nth-child(24) { left: 97%; animation-delay: 1.6s; }
+
+@keyframes bk-fall {
+  from {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  to {
+    transform: translateY(110vh) rotate(720deg);
+    opacity: 0;
+  }
 }
 
 /* ------------------------------------------------------------ manage page -- */
@@ -532,10 +794,9 @@
   margin: 0;
   font-family: var(--font-display);
   font-size: 1.75rem;
-  font-weight: 450;
+  font-weight: 650;
   line-height: 1.2;
   letter-spacing: -0.01em;
-  font-variation-settings: 'opsz' 48;
 }
 
 /* Reschedule: the same calendar | times panel as the booking page. */

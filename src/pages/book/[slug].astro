@@ -76,6 +76,9 @@ const L = BOOKING_LIMITS;
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot' : appointment.capacity > 1 ? 'Group session' : 'One-to-one';
+/** "Maria Lopez" → "ML": the host's mark on the confirmation ticket. */
+const initials = (name: string) =>
+  name.trim().split(/\s+/).slice(0, 2).map(word => word[0]!.toUpperCase()).join('') || '·';
 ---
 
 {
@@ -223,61 +226,62 @@ const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot
           </div>
         </div>
 
-        <!-- Step 3: done -->
+        <!-- Step 3: done: a ticket (check + title, the booking, a barcode, add to calendar) -->
         <section class="bk-confirm-wrap booking-step" data-step="done" hidden>
-          <div class:list={['booking-confirm', tag]} tabindex="-1" data-confirm>
-            <span class="confirm-mark" aria-hidden="true">
-              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
-                <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
-              </svg>
-            </span>
-            <h2 class="confirm-title">You’re booked.</h2>
-            <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
+          <div class="bk-confetti" aria-hidden="true" data-confetti>
+            {Array.from({length: 24}, () => <i />)}
+          </div>
+          <div class:list={['booking-confirm', 'bk-pass', tag]} tabindex="-1" data-confirm>
+            <div class="bk-pass-head">
+              <span class="confirm-mark" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
+                  <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
+                </svg>
+              </span>
+              <h2 class="confirm-title">You’re booked.</h2>
+              <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
+            </div>
 
-            <div class="bk-details-card">
-              <div class="bk-details-main">
-                <p class="bk-ticket" aria-hidden="true">
-                  <span class="bk-ticket-month" data-ticket-month></span>
-                  <span class="bk-ticket-day" data-ticket-day></span>
-                  <span class="bk-ticket-weekday" data-ticket-weekday></span>
-                  <span class="bk-ticket-time" data-ticket-time></span>
-                </p>
-                <dl class="facts">
-                  <div class="fact">
-                    <dt><span class="type-dot"></span><span class="visually-hidden">What</span></dt>
-                    <dd>
-                      <span class="fact-strong">{appointment.title}</span>
-                      <span class="fact-hint">{kind} · {durationText}</span>
-                    </dd>
-                  </div>
-                  {
-                    appointment.host && (
-                      <div class="fact">
-                        <dt>
-                          <Icon name="user" size={16} />
-                          <span class="visually-hidden">With</span>
-                        </dt>
-                        <dd>{appointment.host.name}</dd>
-                      </div>
-                    )
-                  }
-                  <div class="fact">
-                    <dt><Icon name="calendar" size={16} /><span class="visually-hidden">When</span></dt>
-                    <dd data-confirm-when></dd>
-                  </div>
-                  <div class="fact">
-                    <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
-                    <dd data-confirm-tz></dd>
-                  </div>
-                  <div class="fact">
-                    <dt>
-                      <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
-                    </dt>
-                    <dd data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</dd>
-                  </div>
-                </dl>
+            <div class="bk-pass-tear" aria-hidden="true"></div>
+
+            <div class="bk-pass-body">
+              <dl class="bk-pass-grid">
+                <div>
+                  <dt>Appointment</dt>
+                  <dd>
+                    <span class="bk-pass-strong"><span class="type-dot"></span>{appointment.title}</span>
+                    <span class="bk-pass-hint">{kind} · {durationText}</span>
+                  </dd>
+                </div>
+                <div class="bk-pass-end">
+                  <dt>Price</dt>
+                  <dd><span class="bk-pass-strong">{priceText}</span></dd>
+                </div>
+                <div class="bk-pass-wide">
+                  <dt>Date &amp; time</dt>
+                  <dd>
+                    <span class="bk-pass-strong" data-confirm-when></span>
+                    <span class="bk-pass-hint" data-confirm-tz></span>
+                  </dd>
+                </div>
+              </dl>
+
+              <div class="bk-pass-who">
+                <span class="bk-pass-avatar" aria-hidden="true">
+                  {appointment.host ? initials(appointment.host.name) : <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={18} />}
+                </span>
+                <div>
+                  {appointment.host && <p class="bk-pass-strong"><span class="visually-hidden">With </span>{appointment.host.name}</p>}
+                  <p class="bk-pass-hint" data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</p>
+                </div>
               </div>
-              <div class="bk-details-add" role="group" aria-labelledby="bk-add-label">
+            </div>
+
+            <div class="bk-pass-tear" aria-hidden="true"></div>
+
+            <div class="bk-pass-foot">
+              <svg class="bk-barcode" viewBox="0 0 250 48" aria-hidden="true" data-barcode></svg>
+              <div class="bk-pass-add" role="group" aria-labelledby="bk-add-label">
                 <span class="bk-details-label" id="bk-add-label">Add to calendar</span>
                 <div class="bk-add-buttons">
                   <a class="button ghost small-button" data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google</a>
@@ -285,10 +289,10 @@ const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot
                   <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
                 </div>
               </div>
-              <p class="bk-details-foot">Need to change it? Use the link in your confirmation email to cancel or pick another time.</p>
+              <p class="bk-pass-note">Need to change it? Use the link in your confirmation email to cancel or pick another time.</p>
             </div>
-            <p class="confirm-redirect" data-redirect hidden></p>
           </div>
+          <p class="confirm-redirect" data-redirect hidden></p>
         </section>
         </div>
       </main>
@@ -533,13 +537,11 @@ const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot
       const lede = $('[data-confirm-lede]', done);
       const masked = email ? maskEmail(email) : '';
       lede.textContent = masked ? `A confirmation is on its way to ${masked}.` : 'A confirmation is on its way to your email.';
-      $('[data-confirm-when]', done).textContent = whenText(booking.startsAt, booking.endsAt, zone);
-      $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
       const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
-      $('[data-ticket-month]', done).textContent = ticket.month;
-      $('[data-ticket-day]', done).textContent = ticket.day;
-      $('[data-ticket-weekday]', done).textContent = ticket.weekday;
-      $('[data-ticket-time]', done).textContent = ticket.time;
+      $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
+      $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
+      drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
+      celebrate($('[data-confetti]', done));
       const meeting = booking.appointment.meetingUrl;
       if (meeting && /^https:\/\//.test(meeting)) {
         const where = $('[data-confirm-where]', done);
@@ -562,6 +564,36 @@ const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot
       $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
       $('[data-confirm]', done).focus();
       if (redirect) startRedirect(redirect);
+    }
+
+    /** Decorative bars, the same for the same booking (seeded from its slug + start). */
+    function drawBarcode(svg: SVGSVGElement, value: string) {
+      let seed = 0;
+      for (const ch of value) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
+      const rand = (i: number) => {
+        const x = Math.sin(seed + i) * 10000;
+        return x - Math.floor(x);
+      };
+      const widths = Array.from({length: 56}, (_, i) => (rand(i) > 0.7 ? 2.5 : 1.5));
+      const gap = 1.5;
+      let x = (250 - widths.reduce((sum, w) => sum + w + gap, -gap)) / 2;
+      svg.replaceChildren(
+        ...widths.map(w => {
+          const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+          bar.setAttribute('x', x.toFixed(2));
+          bar.setAttribute('width', String(w));
+          bar.setAttribute('height', '48');
+          x += w + gap;
+          return bar;
+        })
+      );
+    }
+
+    /** One burst of confetti (CSS only: `.bk-confetti.is-on`), cleared after it falls. */
+    function celebrate(box: HTMLElement) {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+      box.classList.add('is-on');
+      window.setTimeout(() => box.classList.remove('is-on'), 6000);
     }
 
     function startRedirect(raw: string) {

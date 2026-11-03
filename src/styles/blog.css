@@ -1,0 +1,582 @@
+/*
+ * The blog (src/pages/blog/*) and its cards (components/PostCard.astro, also on the home page).
+ * Tokens from global.css only, so dark mode follows on its own. References: GitBook, Linear,
+ * Twingate and AngelList blogs on Mobbin (docs/design/MOBBIN-REFERENCES.md › 8).
+ */
+
+/* ------------------------------------------------------------- the index -- */
+
+.blog {
+  padding-bottom: var(--space-8);
+}
+
+/* `.blog-head.wrap`: `.wrap`'s `padding: 0 20px` loads later and would zero the block padding. */
+.blog-head.wrap {
+  display: grid;
+  justify-items: center;
+  padding-block: var(--space-7) var(--space-7);
+  text-align: center;
+}
+
+.blog-head h1 {
+  max-width: 16ch;
+  text-wrap: balance;
+}
+
+.blog-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 5px 12px 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  box-shadow: var(--shadow-sm);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.blog-eyebrow-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.blog-lede {
+  margin: var(--space-4) auto 0;
+  text-wrap: pretty;
+}
+
+.blog-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-6);
+}
+
+.blog-topics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.blog-topic {
+  min-height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-transform: capitalize;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+
+.blog-topic:hover {
+  color: var(--ink);
+}
+
+.blog-topic[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm), 0 0 0 1px var(--line);
+}
+
+.blog-topic:focus-visible,
+.blog-rss:focus-visible,
+.post-back:focus-visible,
+.bcard:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.blog-rss {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.blog-rss:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+
+.blog-body {
+  display: grid;
+  gap: var(--space-6);
+}
+
+.blog-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.blog-grid > li {
+  display: grid;
+}
+
+.blog-empty {
+  margin: 0;
+  padding: var(--space-6) 0;
+  text-align: center;
+}
+
+/* -------------------------------------------------------------- the card -- */
+
+.bcard {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--card);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color var(--dur) var(--ease-out),
+    box-shadow var(--dur) var(--ease-out),
+    transform var(--dur) var(--ease-out);
+}
+
+.bcard:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-lg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .bcard:hover {
+    transform: translateY(-3px);
+  }
+
+  .bcard:hover .bcard-cover {
+    transform: scale(1.03);
+  }
+}
+
+.bcard-media {
+  position: relative;
+  margin: 8px 8px 0;
+  overflow: hidden;
+  border-radius: 14px;
+  aspect-ratio: 16 / 9;
+  background: var(--t-soft, var(--surface));
+}
+
+.bcard-media picture,
+.bcard-cover {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.bcard-cover {
+  object-fit: cover;
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+
+/* The placeholder's colour (booking.css has the same classes; the blog does not load it). */
+.bcard-media.tag-1 { --t: var(--tag-1); --t-soft: var(--tag-1-soft); --t-ink: var(--tag-1-ink); }
+.bcard-media.tag-2 { --t: var(--tag-2); --t-soft: var(--tag-2-soft); --t-ink: var(--tag-2-ink); }
+.bcard-media.tag-3 { --t: var(--tag-3); --t-soft: var(--tag-3-soft); --t-ink: var(--tag-3-ink); }
+.bcard-media.tag-4 { --t: var(--tag-4); --t-soft: var(--tag-4-soft); --t-ink: var(--tag-4-ink); }
+.bcard-media.tag-5 { --t: var(--tag-5); --t-soft: var(--tag-5-soft); --t-ink: var(--tag-5-ink); }
+.bcard-media.tag-6 { --t: var(--tag-6); --t-soft: var(--tag-6-soft); --t-ink: var(--tag-6-ink); }
+
+/* No cover: a tinted card in the tag's colour, its name set large and cropped. */
+.bcard-placeholder {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-items: end;
+  padding: 0 0 0 18px;
+  overflow: hidden;
+  background:
+    radial-gradient(90% 120% at 100% 0%, color-mix(in srgb, var(--t, var(--accent)) 35%, transparent), transparent 65%),
+    var(--t-soft, var(--accent-soft));
+}
+
+.bcard-placeholder-word {
+  color: var(--t-ink, var(--accent-text));
+  font-size: clamp(3.5rem, 9vw, 6rem);
+  font-weight: 750;
+  line-height: 0.78;
+  letter-spacing: -0.06em;
+  text-transform: lowercase;
+  white-space: nowrap;
+  opacity: 0.9;
+}
+
+.bcard-badge {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.bcard-body {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+.bcard-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px var(--space-3);
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.bcard-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.bcard-title {
+  margin: 2px 0 0;
+  font-size: 1.1875rem;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.bcard:hover .bcard-title {
+  color: var(--accent-text);
+}
+
+.bcard-desc {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.bcard-byline {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.bcard-byline > span:nth-child(2) {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.bcard-avatar {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+
+.bcard-avatar.is-lg {
+  width: 40px;
+  height: 40px;
+  font-size: 0.9375rem;
+}
+
+/* The featured story: words left, picture right (GitBook), stacked on small screens. */
+.bcard.is-featured {
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  grid-template-rows: none;
+  border-radius: 24px;
+}
+
+.bcard.is-featured .bcard-media {
+  order: 2;
+  margin: 10px;
+  aspect-ratio: 1200 / 630;
+  border-radius: 16px;
+}
+
+.bcard.is-featured .bcard-badge {
+  right: 12px;
+  left: auto;
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.bcard.is-featured .bcard-body {
+  align-content: center;
+  gap: var(--space-3);
+  padding: var(--space-6);
+}
+
+.bcard.is-featured .bcard-title {
+  font-size: clamp(1.625rem, 3vw, 2.25rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.035em;
+}
+
+.bcard.is-featured .bcard-desc {
+  font-size: 1.0625rem;
+}
+
+/* ------------------------------------------------------------ the article -- */
+
+/* `.wrap` would zero the block padding and widen it to 1160px (see `.blog-head.wrap`). */
+.post-head.wrap {
+  display: grid;
+  justify-items: center;
+  max-width: 52rem;
+  padding-block: var(--space-6) var(--space-6);
+  text-align: center;
+}
+
+.post-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: var(--space-6);
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: var(--card);
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.post-back:hover {
+  color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.post-meta-line {
+  justify-content: center;
+  margin-bottom: var(--space-4);
+}
+
+.post-title {
+  font-size: clamp(2.25rem, 5vw, 3.5rem);
+  text-wrap: balance;
+}
+
+.post-subtitle {
+  margin: var(--space-4) auto 0;
+  text-wrap: pretty;
+}
+
+.post-author {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 0;
+  text-align: left;
+}
+
+.post-author > span:last-child {
+  display: grid;
+  line-height: 1.3;
+}
+
+.post-cover-wrap {
+  max-width: 1000px;
+  margin-bottom: var(--space-6);
+}
+
+.post-cover {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1200 / 630;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+}
+
+/* The reading column: Inter at a comfortable size; headings tight; links in the accent. */
+.post-prose {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding-inline: 20px;
+  font-size: 1.125rem;
+  line-height: 1.75;
+}
+
+.post-prose h2 {
+  margin: 2em 0 0.5em;
+  font-size: 1.625rem;
+  letter-spacing: -0.03em;
+}
+
+.post-prose h3 {
+  margin: 1.6em 0 0.4em;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+}
+
+.post-prose a {
+  color: var(--accent-text);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+
+.post-prose blockquote {
+  margin: 1.5em 0;
+  padding: var(--space-4) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+
+.post-prose code {
+  padding: 0.1em 0.35em;
+  border-radius: 6px;
+  background: var(--surface);
+  font-size: 0.9em;
+}
+
+.post-prose pre {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+.post-prose pre code {
+  padding: 0;
+  background: none;
+}
+
+.post-prose img {
+  border-radius: var(--radius-lg);
+}
+
+.post-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-width: 44rem;
+  margin: var(--space-6) auto 0;
+  padding-inline: 20px;
+}
+
+.post-cta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4) var(--space-6);
+  max-width: calc(44rem - 40px);
+  margin: var(--space-7) auto 0;
+  padding: var(--space-5) var(--space-6);
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--line));
+  border-radius: 20px;
+  background:
+    radial-gradient(80% 140% at 100% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 70%),
+    var(--card);
+}
+
+.post-cta h2 {
+  margin: 0 0 4px;
+}
+
+.post-cta p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.post-cta .button {
+  border-radius: 12px;
+}
+
+.post-related {
+  margin-top: var(--space-8);
+}
+
+.post-related h2 {
+  margin-bottom: var(--space-5);
+}
+
+/* ------------------------------------------------------------ responsive -- */
+
+@media (max-width: 1000px) {
+  .blog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .bcard.is-featured {
+    grid-template-columns: 1fr;
+  }
+
+  .bcard.is-featured .bcard-media {
+    order: 0;
+    margin: 8px 8px 0;
+  }
+
+  .bcard.is-featured .bcard-body {
+    padding: var(--space-4) var(--space-5) var(--space-5);
+  }
+}
+
+@media (max-width: 640px) {
+  .blog-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .post-cta {
+    margin-inline: 16px;
+  }
+}

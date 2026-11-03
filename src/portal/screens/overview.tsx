@@ -5,7 +5,6 @@ import type {BookingAdminRow} from '../../lib/booking';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
   firstAuditQuery,
-  firstJobsQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
   firstUsersQuery,
@@ -17,8 +16,8 @@ import {ago, pageCount, useMe, when} from '../shared';
 import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
 /**
- * `/` of the dashboard: a greeting, what needs attention, stat tiles, a
- * setup checklist for whoever runs the site, then recent activity. Every
+ * `/` of the dashboard: a greeting, what needs attention, stat tiles, then
+ * Upcoming bookings beside the setup checklist, then recent activity. Every
  * number is cheap (a first page, never a count): docs/agent/performance.md.
  *
  * Make it YOURS: swap the tiles for the numbers your app is about (bookings
@@ -35,7 +34,6 @@ export function Overview() {
   const twoFactor = useQuery(twoFactorQuery);
   // Under the screens' own query keys, so a save there refreshes these too.
   const users = useQuery({...firstUsersQuery, enabled: Boolean(abilities?.manageUsers)});
-  const jobs = useQuery({...firstJobsQuery, enabled: Boolean(abilities?.manageJobs)});
   const activity = useQuery({...firstAuditQuery, enabled: Boolean(abilities?.readAudit)});
   // Bookings: the FIRST page of today's and of upcoming (never a count), under ['bookings'].
   const seesBookings = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
@@ -70,37 +68,96 @@ export function Overview() {
       to: '/users',
       icon: 'user-plus',
     });
-  if (abilities?.manageJobs)
-    steps.push({
-      label: 'Post your first job',
-      detail: 'It shows on the public job board at once.',
-      done: jobs.data ? jobs.data.jobs.length > 0 : undefined,
-      to: '/jobs',
-      icon: 'briefcase',
-    });
+  // Quick start (Zapier's "Start from scratch"): small link cards, only screens this person can open.
+  const shortcuts: {label: string; detail: string; to: string; icon: IconName; show: boolean}[] = [
+    {
+      label: 'Appointments',
+      detail: 'What people can book, and for how long.',
+      to: '/appointments',
+      icon: 'calendar',
+      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments),
+    },
+    {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
+    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings)},
+    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots)},
+    {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
+    {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
+  ];
+  const quick = shortcuts.filter(item => item.show).slice(0, 4);
   const done = steps.filter(step => step.done).length;
   const setupLeft = steps.some(step => step.done === false);
 
+  // Recent activity (or, without the audit log, a way to the account). It sits beside the
+  // checklist when this person sees no bookings, else full width under Upcoming.
+  const activityCard = abilities?.readAudit ? (
+    <Card
+      title="Recent activity"
+      description="Sign-ups, sign-ins and changes, newest first."
+      flush
+      className="activity-card"
+      actions={
+        <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/activity">
+          View all
+          <Icon name="arrow-right" size={16} />
+        </Link>
+      }>
+      {activity.error ? (
+        <div className="card-body">
+          <ErrorNote error={activity.error} />
+        </div>
+      ) : activity.isPending ? (
+        <div className="card-body">
+          <LoadingBlock rows={3} />
+        </div>
+      ) : recent.length ? (
+        <ul className="list">
+          {recent.map(event => (
+            <li key={event.id} className="list-row">
+              <span className="list-row-icon">
+                <Icon name="activity" size={16} />
+              </span>
+              <div className="list-row-text">
+                <p className="list-row-title">
+                  {event.actor?.name ?? 'System'} <span className="muted">· {event.action.replaceAll('_', ' ')}</span>
+                </p>
+                {event.targetName && event.targetName !== event.actor?.name && <p className="list-row-sub">{event.targetName}</p>}
+              </div>
+              <time className="list-row-end" dateTime={event.createdAt} title={when(event.createdAt)}>
+                {ago(event.createdAt)}
+              </time>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <EmptyState icon="activity" title="Nothing yet">
+          Sign-ups and changes will show here as they happen.
+        </EmptyState>
+      )}
+    </Card>
+  ) : (
+    <Card title="Your account" description="Your name, email, password and devices." className="account-card">
+      <Link className={buttonClass({variant: 'secondary'})} to="/account">
+        Open your account
+        <Icon name="arrow-right" size={16} />
+      </Link>
+    </Card>
+  );
+
   return (
-    <div className="app-page screen-overview">
+    <div className="app-page app-page-medium screen-overview">
       <PageHeader
         title={firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
         description={`Here is what is happening on ${site.data?.site?.name ?? 'your site'}.`}
         actions={
           <>
-            <a className={buttonClass({variant: 'secondary'})} href="/">
+            <a className={buttonClass({variant: 'ghost'})} href="/">
               <Icon name="globe" size={18} />
               View the website
             </a>
-            {abilities?.manageAppointments || abilities?.manageOwnAppointments ? (
+            {(abilities?.manageAppointments || abilities?.manageOwnAppointments) && (
               <Link className={buttonClass()} to="/appointments">
                 <Icon name="calendar" size={18} />
                 Appointments
-              </Link>
-            ) : abilities?.manageJobs && (
-              <Link className={buttonClass()} to="/jobs">
-                <Icon name="plus" size={18} />
-                Post a job
               </Link>
             )}
           </>
@@ -108,16 +165,34 @@ export function Overview() {
       />
 
       {me.error && <ErrorNote error={me.error} />}
-      {health.data && !health.data.ownerSetup && (
-        <Notice tone="warning" title="Nobody can become this site's owner yet">
-          No owner email is set. Publish the site again from the platform, or add the owner's email to
-          ownerEmails in src/server/auth-settings.ts.
-        </Notice>
-      )}
       {health.data && !health.data.siteKey && (
         <Notice tone="info" title="Emails are not sent here">
           This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
         </Notice>
+      )}
+
+      {me.data && (
+        <section className="overview-section" aria-labelledby="overview-quick-title">
+          <h3 id="overview-quick-title" className="overview-section-title">
+            Start here
+          </h3>
+          <ul className="quick-grid">
+            {quick.map(item => (
+              <li key={item.to}>
+                <Link className="quick-card" to={item.to}>
+                  <span className="quick-card-icon" aria-hidden="true">
+                    <Icon name={item.icon} size={18} />
+                  </span>
+                  <span className="quick-card-text">
+                    <span className="quick-card-title">{item.label}</span>
+                    <span className="quick-card-sub">{item.detail}</span>
+                  </span>
+                  <Icon name="arrow-right" size={16} className="quick-card-go" />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
 
       <div className="stat-grid">
@@ -127,7 +202,7 @@ export function Overview() {
               label="Today's bookings"
               icon="calendar-check"
               value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
-              hint={today.error ? 'Could not load' : 'Confirmed or awaiting payment'}
+              hint={today.error ? 'Could not load' : 'Confirmed or unpaid'}
               to="/bookings"
             />
             <Stat
@@ -148,15 +223,6 @@ export function Overview() {
             to="/users"
           />
         )}
-        {abilities?.manageJobs && (
-          <Stat
-            label="Open jobs"
-            icon="briefcase"
-            value={jobs.data ? String(jobs.data.jobs.filter(job => job.status === 'open').length) + (jobs.data.nextBefore ? '+' : '') : null}
-            hint="On the public job board"
-            to="/jobs"
-          />
-        )}
         <Stat
           label="Your access"
           icon="shield"
@@ -168,120 +234,70 @@ export function Overview() {
           label="Sign-in"
           icon="lock"
           value={health.data ? (health.data.auth ? 'Ready' : 'Not set up') : null}
-          hint={twoFactor.data ? (twoFactor.data.enabled ? 'Two-step sign-in is on' : 'Two-step sign-in is off') : undefined}
+          hint={twoFactor.data ? (twoFactor.data.enabled ? 'Two-step is on' : 'Two-step is off') : undefined}
         />
       </div>
 
-      {seesBookings && (
-        <Card
-          title="Upcoming"
-          description="The next bookings, soonest first."
-          flush
-          className="upcoming-card"
-          actions={
-            <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/bookings">
-              View all
-              <Icon name="arrow-right" size={16} />
-            </Link>
-          }>
-          {upcoming.error ? (
-            <div className="card-body">
-              <ErrorNote error={upcoming.error} />
-            </div>
-          ) : upcoming.isPending ? (
-            <div className="card-body">
-              <LoadingBlock rows={3} />
-            </div>
-          ) : next.length ? (
-            <ul className="list">
-              {next.map(b => {
-                const start = new Date(b.startsAt);
-                return (
-                  <li key={b.id} className="list-row">
-                    <span className="date-ticket" aria-hidden="true">
-                      <span className="date-ticket-wd">{start.toLocaleDateString(undefined, {weekday: 'short'})}</span>
-                      <span className="date-ticket-day">{start.getDate()}</span>
-                    </span>
-                    <div className="list-row-text">
-                      <p className="list-row-title">
-                        <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
-                          <i className="type-dot" aria-hidden="true" />
-                          {b.appointment.title}
-                        </span>
-                      </p>
-                      <p className="list-row-sub">
-                        <time className="num" dateTime={b.startsAt}>
-                          {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
-                        </time>{' '}
-                        · {b.invitee.name}
-                      </p>
-                    </div>
-                    <span className="list-row-end">
-                      <BookingStatusBadge status={b.status} />
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <EmptyState icon="calendar-check" title="Nothing booked yet">
-              New bookings show here, soonest first.
-            </EmptyState>
-          )}
-        </Card>
-      )}
-
-      <div className="grid-main-side">
-        {abilities?.readAudit ? (
+      <div className="grid-main-side overview-main">
+        {seesBookings ? (
           <Card
-            title="Recent activity"
-            description="Sign-ups, sign-ins and changes, newest first."
+            title="Upcoming"
+            description="The next bookings, soonest first."
             flush
+            className="upcoming-card"
             actions={
-              <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/activity">
+              <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/bookings">
                 View all
                 <Icon name="arrow-right" size={16} />
               </Link>
             }>
-            {activity.error ? (
+            {upcoming.error ? (
               <div className="card-body">
-                <ErrorNote error={activity.error} />
+                <ErrorNote error={upcoming.error} />
               </div>
-            ) : activity.isPending ? (
+            ) : upcoming.isPending ? (
               <div className="card-body">
                 <LoadingBlock rows={3} />
               </div>
-            ) : recent.length ? (
+            ) : next.length ? (
               <ul className="list">
-                {recent.map(event => (
-                  <li key={event.id} className="list-row">
-                    <span className="list-row-icon">
-                      <Icon name="activity" size={16} />
-                    </span>
-                    <div className="list-row-text">
-                      <p className="list-row-title">
-                        {event.actor?.name ?? 'System'} <span className="muted">· {event.action.replaceAll('_', ' ')}</span>
-                      </p>
-                      {event.targetName && event.targetName !== event.actor?.name && <p className="list-row-sub">{event.targetName}</p>}
-                    </div>
-                    <time className="list-row-end" dateTime={event.createdAt} title={when(event.createdAt)}>
-                      {ago(event.createdAt)}
-                    </time>
-                  </li>
-                ))}
+                {next.map(b => {
+                  const start = new Date(b.startsAt);
+                  return (
+                    <li key={b.id} className="list-row">
+                      <span className="date-ticket" aria-hidden="true">
+                        <span className="date-ticket-wd">{start.toLocaleDateString(undefined, {weekday: 'short'})}</span>
+                        <span className="date-ticket-day">{start.getDate()}</span>
+                      </span>
+                      <div className="list-row-text">
+                        <p className="list-row-title">
+                          <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
+                            <i className="type-dot" aria-hidden="true" />
+                            {b.appointment.title}
+                          </span>
+                        </p>
+                        <p className="list-row-sub">
+                          <time className="num" dateTime={b.startsAt}>
+                            {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
+                          </time>{' '}
+                          · {b.invitee.name}
+                        </p>
+                      </div>
+                      <span className="list-row-end">
+                        <BookingStatusBadge status={b.status} />
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             ) : (
-              <EmptyState icon="activity" title="Nothing yet">
-                Sign-ups and changes will show here as they happen.
+              <EmptyState icon="calendar-check" title="Nothing booked yet">
+                New bookings show here, soonest first.
               </EmptyState>
             )}
           </Card>
         ) : (
-          <Card title="Your account" description="Your name, email, password and devices.">
-            <Link className={buttonClass({variant: 'secondary'})} to="/account">
-              Open your account
-            </Link>
-          </Card>
+          activityCard
         )}
 
         <Card
@@ -322,6 +338,8 @@ export function Overview() {
           </ul>
         </Card>
       </div>
+
+      {seesBookings && activityCard}
     </div>
   );
 }

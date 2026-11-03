@@ -31,7 +31,7 @@ type Accent = 'default' | `${TagN}`;
 /**
  * The contract with the public embed page (`src/pages/embed/[slug].astro`, built by the
  * public-ui agent): `/embed/<slug>/?mode=inline|pill&accent=1..6&theme=auto|light|dark`.
- * No `accent` = the site's Vermilion. Only these presets, never a free colour.
+ * No `accent` = the site's own accent. Only these presets, never a free colour.
  */
 export function embedUrl(slug: string, mode: Mode, accent: Accent, theme: Theme) {
   const params = new URLSearchParams({mode});
@@ -133,52 +133,58 @@ export function Embeds() {
       {head}
 
       <div className="embed-layout">
-        <Card title="Options">
-          <div className="form-stack">
-            <div className="field">
-              <label htmlFor="embed-appointment">Magic Slot</label>
-              <Select
-                id="embed-appointment"
-                value={String(selected.id)}
-                onChange={event => void navigate({to: '/embeds', search: {id: Number(event.target.value)}, replace: true})}
-                options={items.map(a => ({value: String(a.id), label: a.status === 'LIVE' ? a.title : `${a.title} (draft)`}))}
+        <Card title="Settings" description="Pick the Magic Slot and how it shows on your site." className="embed-settings">
+          <div className="embed-options">
+            <div className="embed-group">
+              <div className="field">
+                <label htmlFor="embed-appointment">Magic Slot</label>
+                <Select
+                  id="embed-appointment"
+                  value={String(selected.id)}
+                  onChange={event => void navigate({to: '/embeds', search: {id: Number(event.target.value)}, replace: true})}
+                  options={items.map(a => ({value: String(a.id), label: a.status === 'LIVE' ? a.title : `${a.title} (draft)`}))}
+                />
+              </div>
+              <LoadMore query={list} />
+              {selected.status !== 'LIVE' && (
+                <Notice tone="warning" title="This Magic Slot is a draft">
+                  The embed shows “not available” until it goes live in Appointments.
+                </Notice>
+              )}
+            </div>
+            <div className="embed-group">
+              <RadioCards
+                legend="Style"
+                name="embed-mode"
+                value={mode}
+                onChange={setMode}
+                options={[
+                  {value: 'inline', title: 'Inline', description: 'The calendar sits in the page, where you paste it.'},
+                  {value: 'pill', title: 'Floating button', description: 'A “Book a time” pill in the corner opens it.'},
+                ]}
               />
             </div>
-            <LoadMore query={list} />
-            {selected.status !== 'LIVE' && (
-              <Notice tone="warning" title="This Magic Slot is a draft">
-                The embed shows “not available” until it goes live in Appointments.
-              </Notice>
-            )}
-            <RadioCards
-              legend="Style"
-              name="embed-mode"
-              value={mode}
-              onChange={setMode}
-              options={[
-                {value: 'inline', title: 'Inline', description: 'The calendar sits in the page, where you paste it.'},
-                {value: 'pill', title: 'Floating button', description: 'A “Book a time” pill in the corner opens it.'},
-              ]}
-            />
-            <RadioCards
-              legend="Accent colour"
-              name="embed-accent"
-              value={accent}
-              onChange={setAccent}
-              columns={3}
-              options={[
-                {value: 'default', title: <span className="swatch-option"><i className="type-dot" aria-hidden="true" /> Vermilion</span>},
-                ...TAGS.map(n => ({
-                  value: `${n}` as Accent,
-                  title: (
-                    <span className={`swatch-option tag-${n}`}>
-                      <i className="type-dot" aria-hidden="true" /> {TAG_NAMES[n]}
-                    </span>
-                  ),
-                })),
-              ]}
-            />
-            <div className="field">
+            <div className="embed-group embed-accents">
+              <RadioCards
+                legend="Accent colour"
+                name="embed-accent"
+                value={accent}
+                onChange={setAccent}
+                columns={2}
+                options={[
+                  {value: 'default', title: <span className="swatch-option"><i className="type-dot" aria-hidden="true" /> Site accent</span>},
+                  ...TAGS.map(n => ({
+                    value: `${n}` as Accent,
+                    title: (
+                      <span className={`swatch-option tag-${n}`}>
+                        <i className="type-dot" aria-hidden="true" /> {TAG_NAMES[n]}
+                      </span>
+                    ),
+                  })),
+                ]}
+              />
+            </div>
+            <div className="field embed-group">
               <span className="field-label" id="embed-theme-label">
                 Light or dark
               </span>
@@ -196,18 +202,22 @@ export function Embeds() {
           </div>
         </Card>
 
-        <div className="form-stack">
-          <Card
-            title="Embed code"
-            description="Paste it into your website's HTML."
-            actions={
-              <Button variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} onClick={() => void copy()}>
-                {copied ? 'Copied' : 'Copy'}
-              </Button>
-            }>
-            <pre className="ms-snippet" aria-label="Embed code">
-              <code>{snippet}</code>
-            </pre>
+        <div className="form-stack embed-output">
+          <Card title="Embed code" description="Paste it into your website's HTML, where the booking should appear.">
+            <div className="code-field">
+              <div className="code-field-bar">
+                <span className="code-field-label">
+                  <Icon name="code" size={16} />
+                  HTML · {mode === 'inline' ? 'Inline' : 'Floating button'}
+                </span>
+                <Button size="sm" variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} onClick={() => void copy()}>
+                  {copied ? 'Copied' : 'Copy code'}
+                </Button>
+              </div>
+              <pre className="ms-snippet" aria-label="Embed code">
+                <code>{snippet}</code>
+              </pre>
+            </div>
           </Card>
 
           <Card title="Preview" description="How it looks, in this dashboard's theme. The real one follows your choice above.">

@@ -12,13 +12,14 @@
  */
 import '../styles/booking.css';
 import '../styles/home.css';
+import '../styles/blog.css';
 
-import Cover from '../components/Cover.astro';
 import HeroVisual from '../components/home/HeroVisual.astro';
 import Icon, {type IconName} from '../components/home/Icon.astro';
+import PostCard from '../components/PostCard.astro';
 import {HOME} from '../content/site';
 import Base from '../layouts/Base.astro';
-import {formatDate, postHref, publishedPosts} from '../lib/posts';
+import {publishedPosts} from '../lib/posts';
 import {staticContext} from '../server/page';
 
 export const prerender = true;
@@ -37,12 +38,8 @@ const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const pattern: Record<number, number[]> = {0: [1], 1: [3], 2: [1, 6], 3: [3, 4], 4: [4], 5: [], 6: []};
 const month = Array.from({length: 35}, (_, i) => ({day: i + 1 <= 30 ? i + 1 : 0, tags: i + 1 <= 30 ? pattern[i % 7]! : []}));
 const monthWeeks = Array.from({length: 5}, (_, i) => month.slice(i * 7, i * 7 + 7));
-// A short feature list under the headline (real features of the platform, not claims).
-const heroPoints: {icon: IconName; text: string}[] = [
-  {icon: 'users', text: 'One-to-one calls and group sessions with seats'},
-  {icon: 'card', text: 'Free or paid, with checkout built in'},
-  {icon: 'sparkles', text: 'A Magic Slot for any website'},
-];
+// A quiet reassurance line under the buttons (real features of the platform, not claims).
+const heroPoints = ['1:1 and group sessions', 'Free or paid, checkout built in', 'Times in each guest’s time zone'];
 const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'clock', cancelled: 'x', 'no-show': 'user-x'};
 ---
 
@@ -50,40 +47,48 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
   <main id="main" tabindex="-1" class="home">
     <!-- Hero -->
     <section class="home-hero">
-      <div class="wrap home-hero-grid">
-        <div class="home-hero-copy">
-          <p class="t-label home-eyebrow">{HOME.hero.eyebrow}</p>
-          <h1 class="t-display-xl">
-            {HOME.hero.title.before}<em class="t-flourish">{HOME.hero.title.flourish}</em>{HOME.hero.title.after}
-          </h1>
-          <p class="t-lede home-lede">{HOME.hero.body}</p>
-          <ul class="home-points">
-            {
-              heroPoints.map(point => (
-                <li>
-                  <Icon name={point.icon} size={18} />
-                  {point.text}
-                </li>
-              ))
-            }
-          </ul>
-          <div class="home-actions" data-guest-only>
-            <a class="button button-lg" href={startHref} data-astro-prefetch>
-              {HOME.hero.guest.primary}
-              <Icon name="arrow-right" size={18} />
-            </a>
-            <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
+      <div class="home-hero-panel">
+        <div class="wrap">
+          <div class="home-hero-grid">
+            <div class="home-hero-copy">
+              <a class="home-badge" href={HOME.hero.announce.href}>
+                <span class="home-badge-tag">{HOME.hero.announce.tag}</span>
+                {HOME.hero.announce.label}
+                <Icon name="chevron-right" size={14} />
+              </a>
+              <h1 class="t-display-xl">
+                {HOME.hero.title.before}<em class="t-flourish">{HOME.hero.title.flourish}</em>{HOME.hero.title.after}
+              </h1>
+              <p class="t-lede home-lede">{HOME.hero.body}</p>
+              <div class="home-actions" data-guest-only>
+                <a class="button button-lg" href={startHref} data-astro-prefetch>
+                  {HOME.hero.guest.primary}
+                  <Icon name="arrow-right" size={18} />
+                </a>
+                <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
+              </div>
+              <div class="home-actions" data-user-only hidden>
+                <a class="button button-lg" href="/dashboard">
+                  {HOME.hero.user.primary}
+                  <Icon name="arrow-right" size={18} />
+                </a>
+                <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
+              </div>
+              <ul class="home-points">
+                {
+                  heroPoints.map(point => (
+                    <li>
+                      <Icon name="check" size={16} />
+                      {point}
+                    </li>
+                  ))
+                }
+              </ul>
+            </div>
+            <div class="home-hero-visual">
+              <HeroVisual />
+            </div>
           </div>
-          <div class="home-actions" data-user-only hidden>
-            <a class="button button-lg" href="/dashboard">
-              {HOME.hero.user.primary}
-              <Icon name="arrow-right" size={18} />
-            </a>
-            <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
-          </div>
-        </div>
-        <div class="home-hero-visual">
-          <HeroVisual />
         </div>
       </div>
     </section>
@@ -116,8 +121,63 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
             HOME.how.steps.map((step, i) => (
               <li class="home-step">
                 <span class="home-step-num" aria-hidden="true">
-                  {i + 1}
+                  {String(i + 1).padStart(2, '0')}
                 </span>
+                <div class="home-step-visual" aria-hidden="true" inert>
+                  {i === 0 && (
+                    <ul class="hs-hours">
+                      {[['Mon', '09:00', '17:00'], ['Tue', '09:00', '17:00'], ['Wed', '10:00', '18:30']].map(([d, a, b]) => (
+                        <li>
+                          <span class="hs-switch" />
+                          <span class="hs-day">{d}</span>
+                          <span class="hs-time num">{a}</span>
+                          <span class="hs-dash">–</span>
+                          <span class="hs-time num">{b}</span>
+                        </li>
+                      ))}
+                      <li class="is-off">
+                        <span class="hs-switch" />
+                        <span class="hs-day">Sat</span>
+                        <span class="hs-off">Unavailable</span>
+                      </li>
+                    </ul>
+                  )}
+                  {i === 1 && (
+                    <div class="hs-share">
+                      <span class="hs-link">
+                        <Icon name="globe" size={14} />
+                        your-site/book/<b>coaching</b>
+                      </span>
+                      <span class="hs-copy">
+                        <Icon name="check" size={14} />
+                        Link copied
+                      </span>
+                      <span class="hs-code num">&lt;a href="…/embed/coaching/"&gt;</span>
+                    </div>
+                  )}
+                  {i === 2 && (
+                    <div class="hs-notes">
+                      <span class="hs-note">
+                        <span class="hs-note-icon is-ok">
+                          <Icon name="check" size={14} />
+                        </span>
+                        <span>
+                          <b>New booking confirmed</b>
+                          <small>Sam booked Coaching 1:1, Thu 11:00</small>
+                        </span>
+                      </span>
+                      <span class="hs-note is-faded">
+                        <span class="hs-note-icon">
+                          <Icon name="card" size={14} />
+                        </span>
+                        <span>
+                          <b>Payment received</b>
+                          <small>Consultation · receipt sent</small>
+                        </span>
+                      </span>
+                    </div>
+                  )}
+                </div>
                 <h3 class="t-display-s">{step.title}</h3>
                 <p>{step.body}</p>
               </li>
@@ -130,38 +190,47 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
     <!-- 3. Every kind of session -->
     <section class="home-section home-band" aria-labelledby="kinds-title">
       <div class="wrap">
-        <div class="home-head">
+        <div class="home-head is-center">
           <p class="t-label">{HOME.kinds.eyebrow}</p>
           <h2 id="kinds-title" class="t-display-l">{HOME.kinds.title}</h2>
+          <p class="t-lede">{HOME.kinds.body}</p>
         </div>
+        <!-- Each kind: a picture of its booking widget on top, the words below (Perplexity, Cal.com on Mobbin). -->
         <ul class="home-kinds">
           {
             HOME.kinds.items.map(kind => (
-              <li class={`type-card tag-${kind.tag}`}>
-                <div class="type-card-head">
-                  <span class={`type-tile tag-${kind.tag}`}>
-                    <Icon name={kind.icon as IconName} size={20} />
-                  </span>
-                  <h3 class="type-card-title">{kind.title}</h3>
-                </div>
-                <p class="home-kind-body">{kind.body}</p>
-                <p class="type-card-meta">{kind.meta}</p>
-                <div class="home-kind-times" aria-hidden="true">
-                  {kind.times.map((time, i) => (
-                    <span class="slot">
-                      <span class="slot-time">{time}</span>
-                      {kind.seats > 0 && i === 0 && (
-                        <span class="slot-meta">
-                          <span class="seat-meter">
-                            {Array.from({length: kind.seats}, (_, s) => (
-                              <span class:list={['seat', {'is-taken': s < kind.taken}]} />
-                            ))}
-                          </span>
-                          <span class="seat-chip">{kind.seats - kind.taken} left</span>
+              <li class={`home-kind tag-${kind.tag}`}>
+                <div class="home-kind-preview" aria-hidden="true">
+                  <div class="home-kind-widget">
+                    <p class="home-kind-day">{HOME.kinds.day}</p>
+                    <div class="home-kind-times">
+                      {kind.times.slice(0, 3).map((time, i) => (
+                        <span class:list={['slot', {'is-picked': i === 0}]}>
+                          <span class="slot-time">{time}</span>
+                          {kind.seats > 0 && i === 0 && (
+                            <span class="slot-meta">
+                              <span class="seat-meter">
+                                {Array.from({length: kind.seats}, (_, s) => (
+                                  <span class:list={['seat', {'is-taken': s < kind.taken}]} />
+                                ))}
+                              </span>
+                              <span class="seat-chip">{kind.seats - kind.taken} left</span>
+                            </span>
+                          )}
                         </span>
-                      )}
+                      ))}
+                    </div>
+                  </div>
+                </div>
+                <div class="home-kind-text">
+                  <div class="home-kind-head">
+                    <span class={`type-tile is-sm tag-${kind.tag}`}>
+                      <Icon name={kind.icon as IconName} size={18} />
                     </span>
-                  ))}
+                    <span class="home-kind-meta">{kind.meta}</span>
+                  </div>
+                  <h3 class="home-kind-title">{kind.title}</h3>
+                  <p class="home-kind-body">{kind.body}</p>
                 </div>
               </li>
             ))
@@ -228,49 +297,114 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
           <p class="t-label">{HOME.magic.eyebrow}</p>
           <h2 id="magic-title" class="t-display-l">{HOME.magic.title}</h2>
           <p class="t-lede">{HOME.magic.body}</p>
-          <pre class="ms-snippet"><code>{HOME.magic.snippet}</code></pre>
+          <div class="ms-code">
+            <div class="ms-code-bar">
+              <span class="ms-code-file">
+                <Icon name="code" size={14} />
+                {HOME.magic.file}
+              </span>
+              <span class="ms-code-copied">
+                <Icon name="check" size={14} />
+                {HOME.magic.copied}
+              </span>
+            </div>
+            <pre class="ms-code-body"><code><span class="tk-tag">&lt;a</span> <span class="tk-attr">href</span>=<span class="tk-str">"{HOME.magic.snippet.href}"</span><span class="tk-tag">&gt;</span>{HOME.magic.snippet.text}<span class="tk-tag">&lt;/a&gt;</span></code></pre>
+          </div>
+          <ul class="ms-points">
+            {
+              HOME.magic.points.map(point => (
+                <li>
+                  <span class="ms-point-icon">
+                    <Icon name={point.icon as IconName} size={16} />
+                  </span>
+                  <span>
+                    <b>{point.title}</b>
+                    {point.body}
+                  </span>
+                </li>
+              ))
+            }
+          </ul>
+          <div class="ms-try" role="group" aria-labelledby="ms-try-label">
+            <span id="ms-try-label" class="ms-try-label">{HOME.magic.tryLabel}</span>
+            <span class="ms-swatches">
+              {
+                HOME.magic.accents.map(accent => (
+                  <button
+                    type="button"
+                    class={`ms-swatch ms-accent-tag-${accent.tag}`}
+                    data-ms-accent={accent.tag}
+                    aria-pressed={accent.tag === HOME.magic.defaultAccent ? 'true' : 'false'}
+                    aria-label={accent.label}
+                    title={accent.label}
+                  />
+                ))
+              }
+            </span>
+          </div>
         </div>
-        <div class="home-site" aria-hidden="true" inert>
+        <div class={`home-site ms-accent-tag-${HOME.magic.defaultAccent}`} data-ms-preview aria-hidden="true" inert>
           <div class="home-site-bar">
             <span class="home-site-dots"><i></i><i></i><i></i></span>
-            <span class="home-site-url">{HOME.magic.site}</span>
+            <span class="home-site-url">
+              <Icon name="lock" size={12} />
+              {HOME.magic.site}
+            </span>
           </div>
           <div class="home-site-page">
-            <span class="home-site-line is-wide"></span>
-            <span class="home-site-line"></span>
-            <div class="ms-embed ms-accent-tag-3">
-              <div class="ms-embed-head">
-                <span class="hv-avatar">MO</span>
-                <span>
-                  <span class="ms-embed-title">{HOME.visual.title}</span>
-                  <span class="ms-embed-meta">45 min · Online</span>
-                </span>
-              </div>
-              <div class="cal-week">
-                {
-                  ['Mon 9', 'Tue 10', 'Wed 11', 'Thu 12', 'Fri 13'].map((d, i) => (
-                    <span class="cal-day" aria-selected={i === 3 ? 'true' : undefined} aria-disabled={i === 0 ? 'true' : undefined}>
-                      <span class="cal-week-name">{d.split(' ')[0]}</span>
-                      <span>{d.split(' ')[1]}</span>
-                    </span>
-                  ))
-                }
-              </div>
-              <ul class="slots is-2col">
-                {
-                  ['09:30', '11:00', '14:00', '16:30'].map(time => (
-                    <li class="slot-row">
-                      <span class="slot">
-                        <span class="slot-time">{time}</span>
-                      </span>
-                    </li>
-                  ))
-                }
-              </ul>
-              <p class="ms-embed-foot">Booked with The Calendar Collective</p>
+            <div class="home-site-nav">
+              <span class="home-site-logo">{HOME.magic.siteName}</span>
+              <span class="home-site-links"><i></i><i></i><i></i></span>
             </div>
-            <span class="ms-pill ms-accent-tag-3">
-              <Icon name="calendar" size={18} />
+            <div class="home-site-body">
+              <div class="home-site-copy">
+                <span class="home-site-line is-title"></span>
+                <span class="home-site-line is-title is-short"></span>
+                <span class="home-site-line"></span>
+                <span class="home-site-line"></span>
+                <span class="home-site-line is-short"></span>
+                <span class="home-site-photo"></span>
+              </div>
+              <div class="home-site-slot">
+                <span class="home-site-badge">
+                  <Icon name="sparkles" size={12} />
+                  {HOME.magic.badge}
+                </span>
+                <div class="ms-embed">
+                  <div class="ms-embed-head">
+                    <span class="hv-avatar">MO</span>
+                    <span>
+                      <span class="ms-embed-title">{HOME.visual.title}</span>
+                      <span class="ms-embed-meta">45 min · Online</span>
+                    </span>
+                  </div>
+                  <div class="cal-week">
+                    {
+                      ['Mon 9', 'Tue 10', 'Wed 11', 'Thu 12'].map((d, i) => (
+                        <span class="cal-day" aria-selected={i === 3 ? 'true' : undefined} aria-disabled={i === 0 ? 'true' : undefined}>
+                          <span class="cal-week-name">{d.split(' ')[0]}</span>
+                          <span>{d.split(' ')[1]}</span>
+                        </span>
+                      ))
+                    }
+                  </div>
+                  <ul class="slots is-2col">
+                    {
+                      ['09:30', '11:00', '14:00', '16:30'].map((time, i) => (
+                        <li class="slot-row">
+                          <span class="slot" aria-pressed={i === 1 ? 'true' : undefined}>
+                            <span class="slot-time">{time}</span>
+                          </span>
+                        </li>
+                      ))
+                    }
+                  </ul>
+                  <p class="ms-embed-foot">Booked with The Calendar Collective</p>
+                </div>
+              </div>
+            </div>
+            <span class="ms-pill">
+              <Icon name="calendar" size={16} />
               {HOME.magic.pill}
             </span>
           </div>
@@ -305,12 +439,25 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
     <!-- 7. The host's desk -->
     <section class="home-section home-band" aria-labelledby="desk-title">
       <div class="wrap">
-        <div class="home-head">
-          <p class="t-label">{HOME.desk.eyebrow}</p>
-          <h2 id="desk-title" class="t-display-l">{HOME.desk.title}</h2>
-          <p class="t-lede">{HOME.desk.body}</p>
+        <div class="home-desk-intro">
+          <div class="home-head">
+            <p class="t-label">{HOME.desk.eyebrow}</p>
+            <h2 id="desk-title" class="t-display-l">{HOME.desk.title}</h2>
+            <p class="t-lede">{HOME.desk.body}</p>
+          </div>
+          <ul class="home-desk-points">
+            {HOME.desk.points.map(point => (
+              <li><Icon name="check" size={16} />{point}</li>
+            ))}
+          </ul>
         </div>
+        <!-- The dashboard in a window on a soft backdrop (Tana, Sprig on Mobbin). -->
+        <div class="home-desk-stage">
         <div class="home-desk" aria-hidden="true" inert>
+          <div class="home-desk-bar">
+            <span class="home-desk-lights"><i /><i /><i /></span>
+            <span class="home-desk-title">Bookings</span>
+          </div>
           <div class="home-desk-filters">
             {HOME.desk.filters.map((f, i) => <span class:list={['home-desk-filter', {'is-on': i === 0}]}>{f}</span>)}
           </div>
@@ -344,6 +491,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
             </ul>
           </section>
         </div>
+        </div>
       </div>
     </section>
 
@@ -354,16 +502,19 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
           <p class="t-label">{HOME.print.eyebrow}</p>
           <h2 id="print-title" class="t-display-l">{HOME.print.title}</h2>
         </div>
-        <dl class="home-print">
+        <ul class="home-features">
           {
             HOME.print.items.map(item => (
-              <div class="home-print-item">
-                <dt>{item.title}</dt>
-                <dd>{item.body}</dd>
-              </div>
+              <li class="home-feature">
+                <span class="home-feature-icon">
+                  <Icon name={item.icon as IconName} size={20} />
+                </span>
+                <h3 class="home-feature-title">{item.title}</h3>
+                <p>{item.body}</p>
+              </li>
             ))
           }
-        </dl>
+        </ul>
       </div>
     </section>
 
@@ -401,22 +552,13 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
                 <Icon name="arrow-right" size={16} />
               </a>
             </div>
-            <div class="grid grid-3">
+            <ul class="blog-grid">
               {latest.map(post => (
-                <a class="post-card" href={postHref(post)} data-astro-prefetch>
-                  {post.data.cover ? (
-                    <Cover class="cover" src={post.data.cover} alt={post.data.coverAlt} width={640} height={360} sizes="(min-width: 1100px) 350px, (min-width: 640px) 50vw, 100vw" />
-                  ) : (
-                    <span class="cover cover-empty" aria-hidden="true" />
-                  )}
-                  <div class="post-card-body">
-                    <p class="meta">{formatDate(post.data.publishedAt)}</p>
-                    <h3>{post.data.title}</h3>
-                    <p class="muted small">{post.data.description}</p>
-                  </div>
-                </a>
+                <li>
+                  <PostCard post={post} />
+                </li>
               ))}
-            </div>
+            </ul>
           </div>
         </section>
       )
@@ -424,12 +566,43 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
 
     <!-- 10. Closing band -->
     <section class="home-close" aria-labelledby="cta-title">
-      <div class="wrap home-close-inner">
-        <h2 id="cta-title" class="t-display-l">{HOME.cta.title}</h2>
-        <p>{HOME.cta.body}</p>
-        <a class="button button-lg home-close-button" href={startHref} data-guest-only data-astro-prefetch>{HOME.cta.primary}</a>
-        <a class="button button-lg home-close-button" href="/dashboard" data-user-only hidden>{HOME.cta.user}</a>
+      <div class="wrap">
+        <!-- A light panel on a faint week grid, words centred, two buttons (incident.io on Mobbin). -->
+        <div class="home-close-panel">
+          <div class="home-close-grid" aria-hidden="true"></div>
+          <p class="home-close-eyebrow">{HOME.cta.eyebrow}</p>
+          <h2 id="cta-title" class="t-display-l">{HOME.cta.title}</h2>
+          <p class="home-close-body">{HOME.cta.body}</p>
+          <div class="home-close-actions">
+            <a class="button button-lg" href={startHref} data-guest-only data-astro-prefetch>{HOME.cta.primary}</a>
+            <a class="button button-lg" href="/dashboard" data-user-only hidden>{HOME.cta.user}</a>
+            <a class="button button-lg button-secondary" href="#how">{HOME.cta.secondary}</a>
+          </div>
+          <ul class="home-points">
+            {heroPoints.map(point => (
+              <li><Icon name="check" size={14} />{point}</li>
+            ))}
+          </ul>
+        </div>
       </div>
     </section>
   </main>
 </Base>
+
+<script>
+  // Magic Slot: the accent swatches restyle the preview beside them (presentation only).
+  document.addEventListener('astro:page-load', () => {
+    const preview = document.querySelector<HTMLElement>('[data-ms-preview]');
+    const swatches = document.querySelectorAll<HTMLButtonElement>('[data-ms-accent]');
+    if (!preview || swatches.length === 0) return;
+    for (const swatch of swatches) {
+      swatch.addEventListener('click', () => {
+        for (const other of swatches) {
+          preview.classList.remove(`ms-accent-tag-${other.dataset.msAccent}`);
+          other.setAttribute('aria-pressed', String(other === swatch));
+        }
+        preview.classList.add(`ms-accent-tag-${swatch.dataset.msAccent}`);
+      });
+    }
+  });
+</script>

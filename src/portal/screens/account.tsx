@@ -36,6 +36,18 @@ const TABS = [
 ] as const;
 type TabKey = (typeof TABS)[number]['value'];
 
+/** Zapier's settings nav: each section with its icon (a vertical nav on wide screens, tabs on phones). */
+const TAB_ICONS = {profile: 'user', security: 'shield', devices: 'laptop', danger: 'trash'} as const;
+const TAB_ITEMS = TABS.map(item => ({
+  value: item.value,
+  label: (
+    <>
+      <Icon name={TAB_ICONS[item.value]} size={16} className="account-nav-icon" />
+      {item.label}
+    </>
+  ),
+}));
+
 /** A form's error that belongs to no field: shown in its status line, not on a field. */
 const formError = (error: Error | null) =>
   error && !(error instanceof ApiError && Object.keys(error.fields).length) ? <ErrorNote error={error} /> : null;
@@ -57,7 +69,7 @@ export function Account() {
   const [codes, setCodes] = useState<string[] | null>(null);
 
   return (
-    <div className="app-page account-screen">
+    <div className="app-page app-page-medium account-screen">
       <PageHeader title="Your account" description="Your profile, how you sign in, and the devices signed in to this account." />
       {!viewer ? (
         me.error ? (
@@ -68,7 +80,13 @@ export function Account() {
           </Card>
         )
       ) : (
-        <Tabs label="Account sections" items={[...TABS]} value={tab} onChange={pick}>
+        viewer.platformOwner ? (
+          <Card
+            title="You're the site owner"
+            description="Your access comes from the dashboard. Open this admin from there, with View as admin. There's no separate password, email or two-step sign-in here."
+          />
+        ) : (
+        <Tabs label="Account sections" items={TAB_ITEMS} value={tab} onChange={pick}>
           <div className="account-panel">
             {tab === 'profile' && (
               <>
@@ -86,6 +104,7 @@ export function Account() {
             {tab === 'danger' && <DeleteSection />}
           </div>
         </Tabs>
+        )
       )}
     </div>
   );
@@ -129,7 +148,7 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
         {saveProfile.error && !(saveProfile.error instanceof ApiError && saveProfile.error.fields.name) && (
           <ErrorNote error={saveProfile.error} />
         )}
-        <div className="form-actions">
+        <div className="form-actions account-actions">
           <Button type="submit" pending={saveProfile.isPending} pendingLabel="Saving…">
             Save
           </Button>
@@ -139,7 +158,7 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
   );
 }
 
-/** The current password, when the account has one (an account made by the dashboard's "Open admin" may not). */
+/** The current password, when the account has one (an account that only signs in by emailed code may not). */
 function usePasswordNeeded() {
   const status = useQuery(twoFactorQuery);
   return status.data?.hasPassword ?? true;
@@ -181,7 +200,7 @@ function EmailSection({viewer}: {viewer: Viewer}) {
         )}
         {formError(change.error)}
         {sent && <Notice tone="success">{sent}</Notice>}
-        <div className="form-actions">
+        <div className="form-actions account-actions">
           <Button type="submit" variant="secondary" icon="mail" pending={change.isPending} pendingLabel="Sending…">
             Send the link
           </Button>
@@ -265,7 +284,7 @@ function PasswordSection({viewer}: {viewer: Viewer}) {
         </div>
         {formError(changePassword.error)}
         {passwordDone && <Notice tone="success">{passwordDone}</Notice>}
-        <div className="form-actions">
+        <div className="form-actions account-actions">
           <Button type="submit" pending={changePassword.isPending} pendingLabel="Changing…">
             Change password
           </Button>
@@ -385,12 +404,31 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
               const action = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value');
               passwordForm.submit(values => (action === 'renew' ? renew : disable).mutate({password: values.password}))(event);
             }}>
-            <p className="muted">
-              Signing in asks for a code from your authenticator app. Recovery codes left: {status.data.recoveryCodesLeft}.
-            </p>
+            <ul className="account-facts">
+              <li className="account-fact">
+                <span className="list-row-icon" data-tone="brand">
+                  <Icon name="phone" size={18} />
+                </span>
+                <div className="account-fact-text">
+                  <p className="account-fact-title">Authenticator app</p>
+                  <p className="account-fact-sub">Signing in asks for a code from the app.</p>
+                </div>
+              </li>
+              <li className="account-fact">
+                <span className="list-row-icon" data-tone={status.data.recoveryCodesLeft > 2 ? undefined : 'warning'}>
+                  <Icon name="key" size={18} />
+                </span>
+                <div className="account-fact-text">
+                  <p className="account-fact-title">Recovery codes</p>
+                  <p className="account-fact-sub">
+                    {status.data.recoveryCodesLeft} left. Each one signs you in once if you lose your phone.
+                  </p>
+                </div>
+              </li>
+            </ul>
             {passwordField}
             {formError(failed)}
-            <div className="form-actions">
+            <div className="form-actions account-actions">
               <Button
                 type="submit"
                 value="renew"
@@ -423,12 +461,12 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
               <input {...codeForm.field('code')} autoComplete="one-time-code" inputMode="numeric" maxLength={8} />
             </Field>
             {formError(enable.error)}
-            <div className="form-actions">
-              <Button type="submit" pending={enable.isPending} pendingLabel="Checking…">
-                Turn on
-              </Button>
+            <div className="form-actions account-actions">
               <Button variant="secondary" onClick={() => setSetup(null)} disabled={enable.isPending}>
                 Cancel
+              </Button>
+              <Button type="submit" pending={enable.isPending} pendingLabel="Checking…">
+                Turn on
               </Button>
             </div>
           </form>
@@ -437,7 +475,7 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
             <p className="muted">Turn it on and signing in also asks for a code from your phone.</p>
             {passwordField}
             {formError(start.error)}
-            <div className="form-actions">
+            <div className="form-actions account-actions">
               <Button type="submit" variant="secondary" icon="shield" pending={start.isPending} pendingLabel="Starting…">
                 Set up two-step sign-in
               </Button>
@@ -523,7 +561,7 @@ function DevicesSection() {
                 <p className="list-row-sub">Active {ago(session.lastActiveAt)}</p>
               </div>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="sm"
                 pending={signingOut === session.id}
                 disabled={(signingOut != null && signingOut !== session.id) || endingAll}
@@ -573,7 +611,7 @@ function DeleteSection() {
           <input {...form.field('confirm')} autoComplete="off" spellCheck={false} />
         </Field>
         {formError(remove.error)}
-        <div className="form-actions">
+        <div className="form-actions account-actions">
           <Button type="submit" variant="danger" icon="trash" pending={remove.isPending} pendingLabel="Deleting…">
             Delete my account
           </Button>

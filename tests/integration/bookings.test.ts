@@ -5,7 +5,7 @@ import type {Checkout} from '../../src/platform/payments';
 import {app} from '../../src/server/app';
 import {confirmPaidBooking} from '../../src/server/payments-hooks';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, resetDatabase, signedIn, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * The booking platform against a real Postgres: who may manage appointments and see bookings
@@ -65,7 +65,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
   afterAll(() => db.$disconnect());
   beforeEach(async () => {
     await resetDatabase();
-    owner = await signedIn(app, 'owner@example.test', undefined, '203.0.113.1');
+    owner = await ownerSignedIn(app, undefined, '203.0.113.1');
     admin = await signedIn(app, 'admin@example.test', undefined, '203.0.113.2');
     member = await signedIn(app, 'member@example.test', undefined, '203.0.113.3');
     host = await signedIn(app, 'host@example.test', undefined, '203.0.113.4');
@@ -130,6 +130,27 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const days = slots.json.days as {date: string; slots: {start: string; remaining: number}[]}[];
     expect(days.flatMap(d => d.slots).map(s => s.start)).toContain(slot(10));
     expect((await new Browser(app).get(`/site-api/appointments/intro-call/slots?from=${day}&to=${addDays(day, 60)}&tz=UTC`)).status).toBe(422);
+  });
+
+  it('choice questions keep their choices (JSON column) through create, edit, public read and booking', async () => {
+    const questions = [{label: 'Session', kind: 'select', required: true, options: ['Morning', 'Afternoon']}];
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions}));
+    expect(created.status).toBe(201);
+    const id = (created.json.appointment as {id: number}).id;
+    expect((await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment.questions).toMatchObject(questions);
+    const edited = [{label: 'Session', kind: 'select', required: true, options: ['Morning', 'Evening']}];
+    expect((await admin.request('PATCH', `/site-api/appointments/manage/${id}`, {questions: edited})).status).toBe(200);
+
+    const read = await new Browser(app).get('/site-api/appointments/intro-call');
+    const [q] = read.json.appointment.questions as {id: number; options: string[]}[];
+    expect(q!.options).toEqual(['Morning', 'Evening']);
+    // The old array column is no longer written.
+    expect(await db.inviteeQuestion.findFirstOrThrow({where: {id: q!.id}, select: {options: true}})).toEqual({options: []});
+
+    const wrong = await new Browser(app).post('/site-api/bookings', guest({answers: {[q!.id]: 'Afternoon'}}));
+    expect(wrong.status).toBe(422);
+    expect(Object.keys(wrong.json.fields as object)).toEqual([`answers.${q!.id}`]);
+    expect((await new Browser(app).post('/site-api/bookings', guest({answers: {[q!.id]: 'Evening'}}))).status).toBe(201);
   });
 
   it('a guest books once per email; a taken slot is refused; the email carries the manage link', async () => {

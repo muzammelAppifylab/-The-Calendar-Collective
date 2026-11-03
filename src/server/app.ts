@@ -2,7 +2,7 @@ import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 
 import {isPreview} from '../platform/api';
-import {adminRoutes, authRoutes, getAccess, getViewer, ownerClaimMode} from '../platform/auth';
+import {adminRoutes, authRoutes, getAccess, getViewer} from '../platform/auth';
 import {config} from '../platform/config';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
@@ -12,7 +12,6 @@ import {abilitiesFor, CATALOGUE} from './permissions';
 import {appointmentRoutes} from './routes/appointments';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
-import {jobRoutes} from './routes/jobs';
 import {siteRoutes} from './routes/site';
 
 /**
@@ -28,7 +27,6 @@ import {siteRoutes} from './routes/site';
  *   *    /auth/...      sign-up, sign-in, sessions, passwords   platform/auth/routes.ts
  *   *    /admin/...     users, roles, audit log (admins)        platform/auth/admin.ts
  *   GET  /site          the site's brand                        routes/site.ts
- *   *    /jobs/...      the job board (Site Database)           routes/jobs.ts
  *   *    /checkout/...  start and confirm a payment             routes/checkout.ts
  *   *    /memberships/... the member's memberships               routes/checkout.ts
  *   *    /appointments/... bookable appointments, slots           routes/appointments.ts
@@ -66,8 +64,6 @@ export const app = new Hono()
       database: Boolean(config.databaseUrl),
       auth: Boolean(config.jwtSecret && config.databaseUrl),
       siteKey: Boolean(config.siteKey),
-      // false = the live site has no owner email, so nobody can become owner.
-      ownerSetup: !authSettings.firstUserBecomesOwner || ownerClaimMode(authSettings) !== 'off',
     })
   )
 
@@ -83,7 +79,6 @@ export const app = new Hono()
   .route('/auth', authRoutes(authSettings))
   .route('/admin', adminRoutes)
   .route('/site', siteRoutes)
-  .route('/jobs', jobRoutes)
   .route('/memberships', membershipRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)

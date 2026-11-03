@@ -27,16 +27,19 @@ import {
   PageHeader,
   Person,
   SearchInput,
-  SegmentedControl,
   StatusBadge,
+  Tabs,
   useConfirm,
   useToast,
 } from '../ui';
 
 type StatusFilter = '' | 'active' | 'suspended';
 
-const STATUS_FILTERS: {value: StatusFilter; label: string}[] = [
-  {value: '', label: 'All'},
+type StatusTab = 'all' | 'active' | 'suspended';
+
+/** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
+const STATUS_TABS: {value: StatusTab; label: string}[] = [
+  {value: 'all', label: 'All users'},
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
 ];
@@ -96,8 +99,8 @@ export function Users() {
   const askEndSessions = async (user: AdminUser) => {
     const done = await confirm({
       title: `Sign ${user.name} out everywhere?`,
-      body: 'Every device they are signed in on is signed out. They can sign in again.',
-      confirmLabel: 'End sessions',
+      body: 'Every device they use is signed out now; they can sign in again whenever they like.',
+      confirmLabel: 'Sign out everywhere',
       pendingLabel: 'Ending…',
       tone: 'primary',
       action: () => endSessions.mutateAsync(user.id),
@@ -108,8 +111,8 @@ export function Users() {
   const askDisableTwoFactor = async (user: AdminUser) => {
     const done = await confirm({
       title: `Turn off two-step sign-in for ${user.name}?`,
-      body: 'For someone who lost their phone and their recovery codes. They sign in with their password or an emailed code, then can set it up again.',
-      confirmLabel: 'Turn it off',
+      body: 'For someone who lost their phone and recovery codes: they sign in with a password or an emailed code, then set it up again.',
+      confirmLabel: 'Turn off two-step sign-in',
       pendingLabel: 'Turning off…',
       tone: 'danger',
       action: () => disableTwoFactor.mutateAsync(user.id),
@@ -124,7 +127,7 @@ export function Users() {
         ? {
             title: `Suspend ${user.name}?`,
             body: 'They are signed out at once and cannot sign in until you reactivate them.',
-            confirmLabel: 'Suspend',
+            confirmLabel: 'Suspend and sign out',
             pendingLabel: 'Suspending…',
             tone: 'danger',
             action: () => setUserStatus.mutateAsync({id: user.id, status: 'suspended'}),
@@ -132,7 +135,7 @@ export function Users() {
         : {
             title: `Reactivate ${user.name}?`,
             body: 'They can sign in again with their usual details.',
-            confirmLabel: 'Reactivate',
+            confirmLabel: 'Let them sign in',
             pendingLabel: 'Reactivating…',
             tone: 'primary',
             action: () => setUserStatus.mutateAsync({id: user.id, status: 'active'}),
@@ -147,10 +150,10 @@ export function Users() {
   const columns: Column<AdminUser>[] = [
     {
       key: 'person',
-      header: 'User',
+      header: 'Name',
       cell: user => (
         <span className="users-person">
-          <Person name={user.name} detail={user.email} />
+          <Person name={user.name} detail={user.platformOwner ? 'Comes from the dashboard' : user.email} />
           {!user.emailVerified && <Badge tone="warning">Unconfirmed</Badge>}
         </span>
       ),
@@ -162,7 +165,7 @@ export function Users() {
         user.roles.length ? (
           <span className="badges">
             {user.roles.map(slug => (
-              <Badge key={slug} tone={slug === 'owner' ? 'brand' : 'neutral'}>
+              <Badge key={slug} tone={slug === 'owner' ? 'brand' : 'info'}>
                 {roleNames.get(slug) ?? slug}
               </Badge>
             ))}
@@ -206,6 +209,7 @@ export function Users() {
       header: 'Actions',
       actions: true,
       cell: user => {
+        if (user.platformOwner) return null;
         const self = user.id === viewerId;
         const items: MenuItem[] = [];
         if (abilities.manageRoles)
@@ -257,70 +261,77 @@ export function Users() {
 
   return (
     <div className="app-page screen-users">
-      <PageHeader title="Users" description="Everyone with an account on this site." />
+      <PageHeader
+        title="Users"
+        description="Everyone with an account on this site, their roles and when they last signed in."
+      />
 
-      <div className="toolbar">
-        <form className="users-search" role="search" onSubmit={search} noValidate>
-          <SearchInput
-            label="Find a user by their exact email"
-            placeholder="Exact email, then Enter"
-            value={email}
-            maxLength={254}
-            autoComplete="off"
-            onChange={event => {
-              setEmail(event.target.value);
-              // The box's clear button: show everyone again.
-              if (!event.target.value && filter.email)
-                setFilter(current => ({...current, email: ''}));
-            }}
-          />
-        </form>
-        <SegmentedControl
-          label="Status"
-          options={STATUS_FILTERS}
-          value={filter.status}
-          onChange={status => setFilter(current => ({...current, status}))}
-        />
-      </div>
+      <Tabs
+        label="Users by status"
+        items={STATUS_TABS}
+        value={filter.status || 'all'}
+        onChange={tab => setFilter(current => ({...current, status: tab === 'all' ? '' : tab}))}>
+        <div className="users-panel">
+          <div className="toolbar admin-toolbar">
+            <form className="users-search" role="search" onSubmit={search} noValidate>
+              <SearchInput
+                label="Find a user by their exact email"
+                placeholder="Exact email, then Enter"
+                value={email}
+                maxLength={254}
+                autoComplete="off"
+                onChange={event => {
+                  setEmail(event.target.value);
+                  // The box's clear button: show everyone again.
+                  if (!event.target.value && filter.email)
+                    setFilter(current => ({...current, email: ''}));
+                }}
+              />
+            </form>
+          </div>
 
-      <Card flush>
-        <DataTable
-          caption="Users"
-          columns={columns}
-          rows={rows}
-          rowKey={user => user.id}
-          loading={users.isPending}
-          error={users.error}
-          busyKey={busyId}
-          empty={
-            filtered ? (
-              <EmptyState
-                icon="search"
-                title={filter.email ? 'No user has that email' : 'No users match'}
-                action={
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setEmail('');
-                      setFilter({email: '', status: ''});
-                    }}>
-                    Show everyone
-                  </Button>
-                }>
-                {filter.email
-                  ? 'Check the spelling: the search needs the whole address.'
-                  : 'Try another status.'}
-              </EmptyState>
-            ) : (
-              <EmptyState icon="users" title="No users yet">
-                People show here once they sign up.
-              </EmptyState>
-            )
-          }
-        />
-      </Card>
-      {users.error && rows?.length ? <ErrorNote error={users.error} /> : null}
-      <LoadMore query={users} />
+          <Card flush>
+            <DataTable
+              caption="Users"
+              columns={columns}
+              rows={rows}
+              rowKey={user => user.id}
+              loading={users.isPending}
+              error={users.error}
+              busyKey={busyId}
+              empty={
+                filtered ? (
+                  <EmptyState
+                    icon="search"
+                    title={filter.email ? 'No user has that email' : 'Nobody here'}
+                    action={
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setEmail('');
+                          setFilter({email: '', status: ''});
+                        }}>
+                        Show everyone
+                      </Button>
+                    }>
+                    {filter.email
+                      ? 'Check the spelling: the search needs the whole address.'
+                      : filter.status === 'suspended'
+                        ? 'No account is suspended right now.'
+                        : 'No account matches this status.'}
+                  </EmptyState>
+                ) : (
+                  <EmptyState icon="users" title="No users yet">
+                    People show here once they sign up.
+                  </EmptyState>
+                )
+              }
+            />
+          </Card>
+          {users.error && rows?.length ? <ErrorNote error={users.error} /> : null}
+          <LoadMore query={users} />
+        </div>
+      </Tabs>
 
       {editing && (
         <RoleEditor

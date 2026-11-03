@@ -575,6 +575,8 @@ export const bookingRoutes = new Hono()
       successPath: input.successPath,
       cancelPath: input.cancelPath ?? `/book/${a.slug}/`,
       metadata: {bookingId: String(id), appointment: a.slug},
+      // One checkout per hold: a retry for this booking gets the same checkout, never a second charge.
+      idempotencyKey: `booking-hold-${String(id).padStart(8, '0')}`,
       customerRef: String(userId),
       ...(viewer.email ? {email: viewer.email} : {}),
       ...(viewer.name ? {name: viewer.name} : {}),

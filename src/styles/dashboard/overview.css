@@ -1,0 +1,356 @@
+/* Dashboard: overview screens. Loaded after app.css and booking.css (App.astro), so rules here refine the kit for these screens only. Tokens only, no hex.
+   Style: Zapier's home + Zap history (sections with a bold title, quick-start cards with an
+   accent icon tile, stat cards with icon + label on top), Kit's calm airy spacing. */
+
+/* ---- Rhythm: header, notices, quick start, tiles, then the work, with even calm gaps. ---- */
+.screen-overview {
+  gap: var(--space-6);
+}
+
+.screen-overview .page-header {
+  align-items: center;
+  margin-bottom: 0;
+}
+
+/* ---- Sections: a bold title above, like Zapier's "Start from scratch". ---- */
+.screen-overview .overview-section {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.screen-overview .overview-section-title {
+  margin: 0;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* ---- Quick start: small white link cards, accent icon tile + title + one muted line. ---- */
+.screen-overview .quick-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.screen-overview .quick-grid > li {
+  min-width: 0;
+}
+
+/* Never an orphan: one row when all fit, else two by two, else one column. */
+.screen-overview .overview-section {
+  container-type: inline-size;
+}
+
+@container (min-width: 440px) {
+  .screen-overview .quick-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 880px) {
+  .screen-overview .quick-grid {
+    grid-template-columns: none;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+  }
+}
+
+.screen-overview .quick-card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 100%;
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  color: var(--ink);
+  text-decoration: none;
+  transition:
+    border-color var(--dur-fast) ease,
+    box-shadow var(--dur-fast) ease;
+}
+
+.screen-overview .quick-card:hover {
+  border-color: var(--line-strong);
+  box-shadow: var(--shadow-sm);
+}
+
+.screen-overview .quick-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.screen-overview .quick-card-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+
+.screen-overview .quick-card:hover .quick-card-icon {
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.screen-overview .quick-card-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.screen-overview .quick-card-title {
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.screen-overview .quick-card-sub {
+  font-size: 0.8rem;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* The arrow slides in on hover (always shown on a phone, below). */
+.screen-overview .quick-card-go {
+  flex: none;
+  color: var(--accent-text);
+  opacity: 0;
+  transform: translateX(-4px);
+  transition:
+    opacity var(--dur-fast) ease,
+    transform var(--dur) var(--ease-out);
+}
+
+.screen-overview .quick-card:hover .quick-card-go,
+.screen-overview .quick-card:focus-visible .quick-card-go {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .screen-overview .quick-card-go {
+    transform: none;
+  }
+}
+
+/* ---- Stat cards: icon + label on one line (the label never wraps beside the icon), the
+   number large under them, one muted hint. Up to five share a row; six fall into 3 + 3. ---- */
+.screen-overview .stat-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: var(--space-3);
+}
+
+.screen-overview .stat-grid:has(> :nth-child(6)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.screen-overview .stat {
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'icon label'
+    'value value'
+    'hint hint';
+  column-gap: var(--space-2);
+  row-gap: 0;
+  align-items: center;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  box-shadow: none;
+}
+
+.screen-overview .stat-link:hover {
+  box-shadow: var(--shadow-sm);
+}
+
+.screen-overview .stat-top {
+  display: contents;
+}
+
+.screen-overview .stat-label {
+  grid-area: label;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.screen-overview .stat-icon {
+  grid-area: icon;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+}
+
+.screen-overview .stat-value {
+  grid-area: value;
+  margin: var(--space-3) 0 0;
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+
+.screen-overview .stat-hint {
+  grid-area: hint;
+  margin-top: var(--space-1);
+}
+
+/* ---- The work: Upcoming (or activity) beside the checklist, equal height. ---- */
+.screen-overview .overview-main {
+  gap: var(--space-5);
+  align-items: stretch;
+}
+
+/* Panels read like Zapier's "Unfinished Zaps": a bold title inside, the action at the right. */
+.screen-overview .card-panel {
+  box-shadow: none;
+}
+
+.screen-overview .card-head {
+  align-items: center;
+  padding: var(--space-5) var(--space-5) 0;
+}
+
+.screen-overview .card-head h3 {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.screen-overview .card-head + .card-flush {
+  padding-top: var(--space-3);
+}
+
+.screen-overview .list-row:not(:has(.checklist-link)) {
+  padding: var(--space-3) var(--space-5);
+}
+
+.screen-overview .card-body {
+  padding-inline: var(--space-5);
+}
+
+.screen-overview .checklist-link {
+  padding: var(--space-3) var(--space-5);
+}
+
+/* Upcoming rows: ticket | what and when | status. */
+.screen-overview .upcoming-card .list-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-4);
+  align-items: center;
+}
+
+.screen-overview .upcoming-card .list-row-title {
+  font-weight: 600;
+}
+
+.screen-overview .upcoming-card .list-row-sub {
+  margin-top: var(--space-1);
+}
+
+/* Activity rows: the time stays on one line at the end. */
+.screen-overview .activity-card .list-row-end {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.screen-overview .account-card .card-body {
+  padding-top: var(--space-3);
+}
+
+/* Empty states inside cards: lighter, so an empty dashboard still feels calm. */
+.screen-overview .card-panel .empty-state {
+  padding: var(--space-6) var(--space-5);
+}
+
+/* ---- Phone (~375px) ---- */
+@media (max-width: 560px) {
+  .screen-overview {
+    gap: var(--space-5);
+  }
+
+  /* Actions sit under the title, side by side, the primary one widest. */
+  .screen-overview .page-header-actions {
+    width: 100%;
+  }
+
+  .screen-overview .page-header-actions > * {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+
+  .screen-overview .quick-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+
+  .screen-overview .stat-grid,
+  .screen-overview .stat-grid:has(> :nth-child(6)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3);
+  }
+
+  /* The kit hides the icon on a phone: the tile becomes one column. */
+  .screen-overview .stat {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'label'
+      'value'
+      'hint';
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .screen-overview .stat-value {
+    margin-top: var(--space-2);
+    font-size: 1.4rem;
+  }
+
+  .screen-overview .quick-card-go {
+    opacity: 1;
+    transform: none;
+  }
+
+  .screen-overview .card-head,
+  .screen-overview .card-body {
+    padding-inline: var(--space-4);
+  }
+
+  .screen-overview .card-head {
+    padding-top: var(--space-4);
+  }
+
+  .screen-overview .list-row:not(:has(.checklist-link)),
+  .screen-overview .checklist-link {
+    padding-inline: var(--space-4);
+  }
+
+  /* The status badge moves under the time, beside the ticket. */
+  .screen-overview .upcoming-card .list-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--space-2) var(--space-3);
+  }
+
+  .screen-overview .upcoming-card .date-ticket {
+    grid-row: span 2;
+    align-self: start;
+  }
+
+  .screen-overview .upcoming-card .list-row-end {
+    grid-column: 2;
+    justify-self: start;
+  }
+}

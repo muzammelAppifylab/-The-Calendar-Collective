@@ -1,0 +1,60 @@
+---
+/**
+ * One story as a card (blog index, "Keep reading", the home page's latest posts): cover
+ * (or a tinted placeholder from its first tag), tag, title, description, byline.
+ * `featured` lays it out wide: words left, cover right (styles in src/styles/blog.css).
+ */
+import {type BlogPost, formatDate, postHref, readingMinutes} from '../lib/posts';
+import Cover from './Cover.astro';
+
+interface Props {
+  post: BlogPost;
+  featured?: boolean;
+  /** The one image above the fold (the LCP): load it first. */
+  eager?: boolean;
+}
+
+const {post, featured = false, eager = false} = Astro.props;
+const {title, description, author, publishedAt, cover, coverAlt, tags} = post.data;
+const tag = tags[0];
+// A stable colour (1–6) per tag, so a placeholder always wears the same one.
+const tint = tag ? ([...tag].reduce((sum, c) => sum + c.charCodeAt(0), 0) % 6) + 1 : 4;
+const initial = (author ?? 'Team').trim().charAt(0).toUpperCase();
+---
+
+<a class:list={['bcard', {'is-featured': featured}]} href={postHref(post)} data-astro-prefetch>
+  <div class:list={['bcard-media', `tag-${tint}`]}>
+    {
+      cover ? (
+        <Cover
+          class="bcard-cover"
+          src={cover}
+          alt={coverAlt}
+          width={featured ? 1200 : 640}
+          height={featured ? 630 : 336}
+          sizes={featured ? '(min-width: 1000px) 560px, calc(100vw - 32px)' : '(min-width: 1000px) 360px, (min-width: 640px) 50vw, 100vw'}
+          eager={eager}
+        />
+      ) : (
+        <span class="bcard-placeholder" aria-hidden="true">
+          <span class="bcard-placeholder-word">{tag ?? 'Blog'}</span>
+        </span>
+      )
+    }
+    {featured && <span class="bcard-badge">Featured</span>}
+  </div>
+  <div class="bcard-body">
+    <p class="bcard-meta">
+      {tag && <span class="bcard-tag">{tag}</span>}
+      <time datetime={publishedAt.toISOString()}>{formatDate(publishedAt)}</time>
+    </p>
+    {featured ? <h2 class="bcard-title">{title}</h2> : <h3 class="bcard-title">{title}</h3>}
+    <p class="bcard-desc">{description}</p>
+    <p class="bcard-byline">
+      <span class="bcard-avatar" aria-hidden="true">{initial}</span>
+      <span>{author ?? 'The team'}</span>
+      <span class="bcard-dot" aria-hidden="true">·</span>
+      <span>{readingMinutes(post.body)} min read</span>
+    </p>
+  </div>
+</a>

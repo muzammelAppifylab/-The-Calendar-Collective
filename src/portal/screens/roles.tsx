@@ -64,8 +64,8 @@ export function Roles() {
   const askDelete = async (role: RoleRow) => {
     const done = await confirm({
       title: `Delete the “${role.name}” role?`,
-      body: 'People who have it lose what it allowed. This cannot be undone.',
-      confirmLabel: 'Delete role',
+      body: 'Everyone who has it loses what it allowed at once, and this cannot be undone.',
+      confirmLabel: 'Remove from everyone and delete',
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(role.slug),
     });
@@ -73,7 +73,7 @@ export function Roles() {
   };
 
   return (
-    <div className="app-page screen-roles">
+    <div className="app-page app-page-medium screen-roles">
       <PageHeader
         title="Roles"
         description="A role is a set of permissions. Give roles to people on the Users screen."
@@ -89,13 +89,12 @@ export function Roles() {
       {roles.error ? (
         <ErrorNote error={roles.error} />
       ) : roles.isPending ? (
-        <div className="grid-2">
-          <Card>
-            <LoadingBlock rows={2} />
-          </Card>
-          <Card>
-            <LoadingBlock rows={2} />
-          </Card>
+        <div className="grid-2 roles-grid">
+          {[0, 1, 2, 3].map(i => (
+            <Card key={i}>
+              <LoadingBlock rows={2} />
+            </Card>
+          ))}
         </div>
       ) : roles.data.roles.length === 0 ? (
         <Card>
@@ -103,13 +102,17 @@ export function Roles() {
             icon="shield"
             title="No roles yet"
             action={
-              canEdit && <Button onClick={() => setEditing('new')}>New role</Button>
+              canEdit && (
+                <Button variant="secondary" icon="plus" onClick={() => setEditing('new')}>
+                  New role
+                </Button>
+              )
             }>
             A role groups permissions you can give to people.
           </EmptyState>
         </Card>
       ) : (
-        <div className="grid-2">
+        <div className="grid-2 roles-grid">
           {roles.data.roles.map(role => {
             const fixed = role.slug === OWNER;
             const busy = remove.isPending && remove.variables === role.slug;
@@ -130,6 +133,16 @@ export function Roles() {
                   </span>
                 }
                 description={<code>{role.slug}</code>}
+                footer={
+                  role.members && (
+                    <p className="roles-members">
+                      <Icon name="users" size={14} />
+                      {role.members.count === 0
+                        ? 'Nobody has this role yet'
+                        : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
+                    </p>
+                  )
+                }
                 actions={
                   canEdit &&
                   !fixed && (
@@ -157,20 +170,12 @@ export function Roles() {
                   {role.description && (
                     <p className="roles-description">{role.description}</p>
                   )}
-                  {role.members && (
-                    <p className="roles-members">
-                      <Icon name="users" size={14} />
-                      {role.members.count === 0
-                        ? 'Nobody has this role yet'
-                        : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
-                    </p>
-                  )}
                   {fixed ? (
                     <p className="muted">
                       Everything, always. The owner role cannot be changed.
                     </p>
                   ) : role.permissions.length ? (
-                    <span className="badges">
+                    <span className="badges roles-permissions">
                       {role.permissions.map(codename => (
                         <span key={codename} title={codename}>
                           <Badge>{titles.get(codename) ?? codename}</Badge>

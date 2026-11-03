@@ -30,6 +30,7 @@ import {
 } from '../queries';
 import {useMe, when} from '../shared';
 import {
+  Badge,
   Button,
   Card,
   DefinitionList,
@@ -44,7 +45,6 @@ import {
   type MenuItem,
   PageHeader,
   SearchInput,
-  SegmentedControl,
   Select,
   Skeleton,
   Tabs,
@@ -93,9 +93,10 @@ function useNow() {
 }
 
 /**
- * `/dashboard/bookings`: the agenda (DESIGN-SYSTEM 6.10, MOBBIN-REFERENCES §4). Status tabs
- * (`?tab=`), then one toolbar: the date window, the type and search. Grouped by day with
- * sticky day heads; each row: time + place | title, guest, answers | status + actions.
+ * `/dashboard/bookings`: the agenda, after Zapier's Zap history (DESIGN-SYSTEM 6.10). One row of
+ * outlined filter fields (when, type, search, "Clear all"), then underline status tabs (`?tab=`).
+ * Grouped by day, each day a bordered list; each row like a Zap run: status icon + word |
+ * time + place | title, guest, answers | price + actions.
  * Filters are in the query key; keyset pages. Cancel and no-show for holders of
  * `manageBookings` (`manageOwnBookings`: the ones they host; the server decides which).
  */
@@ -249,6 +250,9 @@ export function Bookings() {
       <ul className="agenda-rows">
         {Array.from({length: 5}, (_, i) => (
           <li key={i} className="bk-row">
+            <div className="bk-status">
+              <Skeleton />
+            </div>
             <div className="bk-when">
               <Skeleton />
             </div>
@@ -286,13 +290,23 @@ export function Bookings() {
       {days.map(day => (
         <div key={day.key} className="agenda-group">
           <h3 className={`agenda-day${day.today ? ' is-today' : ''}`}>
-            {day.today ? `Today · ${day.label}` : day.label} · <span className="num">{day.rows.length}</span> booking{day.rows.length === 1 ? '' : 's'}
+            <span className="agenda-day-label">
+              {day.today && <Badge tone="brand">Today</Badge>}
+              {day.label}
+            </span>
+            <span className="agenda-day-count">
+              <span className="num">{day.rows.length}</span> booking{day.rows.length === 1 ? '' : 's'}
+            </span>
           </h3>
           <ul className="agenda-rows">
             {day.rows.map(b => {
               const chip = b.status === 'CONFIRMED' ? whenChip(b.startsAt, b.endsAt, now) : null;
               return (
                 <li key={b.id} className="bk-row" data-status={BOOKING_STATUS[b.status]?.data} aria-busy={busyKey === b.id || undefined}>
+                  {/* Like a Zap run: the status first, as an icon + word. */}
+                  <div className="bk-status">
+                    <BookingStatusBadge status={b.status} />
+                  </div>
                   <div className="bk-when">
                     <time className="bk-time" dateTime={b.startsAt}>
                       {formatTimeRange(b.startsAt, b.endsAt)}
@@ -316,7 +330,6 @@ export function Bookings() {
                   </div>
                   <div className="bk-end">
                     <span className={`bk-paid${b.priceKey ? '' : ' is-free'}`}>{b.priceKey ? priceName(b.priceKey) : 'Free'}</span>
-                    <BookingStatusBadge status={b.status} />
                     <div className="bk-actions">{actionsFor(b)}</div>
                   </div>
                 </li>
@@ -328,80 +341,97 @@ export function Bookings() {
     </section>
   );
 
+  /** The day groups render as their own bordered lists; every other state sits in one card. */
+  const showsRows = Boolean(rows?.length) && !list.isPending && !(filter.when === 'range' && !(filter.from && filter.to));
   const d = details.data?.booking;
 
   return (
-    <div className="app-page screen-bookings density-dense">
+    <div className="app-page app-page-medium screen-bookings density-dense">
       <PageHeader title="Bookings" description={`Every booking, by day, in your time (${filter.tz.replaceAll('_', ' ')}).`} />
 
-      <Tabs label="Booking status" items={BOOKING_TABS} value={tab} onChange={pickTab}>
-        <div className="bk-panel">
-          <div className="toolbar bk-toolbar">
-            <div className="toolbar-group">
-              <SegmentedControl
-                label="When"
-                value={view.date}
-                onChange={value =>
-                  value === 'range'
-                    ? setView(current => ({...current, date: 'range', from: range.from, to: range.to}))
-                    : setView(current => ({...current, date: value, from: '', to: ''}))
-                }
-                options={DATE_OPTIONS}
-              />
-              <Select
-                aria-label="Appointment type"
-                value={view.type}
-                onChange={event => setView(current => ({...current, type: event.target.value as BookingView['type']}))}
-                options={[
-                  {value: '', label: 'All types'},
-                  {value: 'STANDARD', label: 'Standard'},
-                  {value: 'MAGIC_SLOT', label: 'Magic Slot'},
-                ]}
-              />
-            </div>
-            <form className="toolbar-group" role="search" onSubmit={onSearch} noValidate>
-              <SearchInput
-                label={abilities?.seeBookingEmails ? 'Search bookings by guest name or email' : 'Search bookings by guest name'}
-                placeholder={abilities?.seeBookingEmails ? 'Name or email' : 'Search by name'}
-                value={search}
-                maxLength={80}
-                onChange={event => setSearch(event.target.value)}
-              />
-              <Button type="submit" variant="secondary">
-                Search
-              </Button>
-            </form>
+      {/* Zapier's Zap history: one row of outlined filter fields (icon + label + value), then "Clear all". */}
+      <div className="bk-filter-bar">
+        <div className="bk-filter-row">
+          <div className="bk-filter">
+            <Icon name="calendar" size={16} className="bk-filter-icon" />
+            <label className="bk-filter-label" htmlFor="bk-filter-when">
+              When
+            </label>
+            <Select
+              id="bk-filter-when"
+              value={view.date}
+              onChange={event => {
+                const value = event.target.value as BookingDate;
+                if (value === 'range') setView(current => ({...current, date: 'range', from: range.from, to: range.to}));
+                else setView(current => ({...current, date: value, from: '', to: ''}));
+              }}
+              options={DATE_OPTIONS}
+            />
           </div>
+          <div className="bk-filter">
+            <Icon name="layers" size={16} className="bk-filter-icon" />
+            <label className="bk-filter-label" htmlFor="bk-filter-type">
+              Type
+            </label>
+            <Select
+              id="bk-filter-type"
+              value={view.type}
+              onChange={event => setView(current => ({...current, type: event.target.value as BookingView['type']}))}
+              options={[
+                {value: '', label: 'All types'},
+                {value: 'STANDARD', label: 'Standard'},
+                {value: 'MAGIC_SLOT', label: 'Magic Slot'},
+              ]}
+            />
+          </div>
+          <form className="bk-search" role="search" onSubmit={onSearch} noValidate>
+            <SearchInput
+              label={abilities?.seeBookingEmails ? 'Search bookings by guest name or email' : 'Search bookings by guest name'}
+              placeholder={abilities?.seeBookingEmails ? 'Name or email' : 'Search by name'}
+              value={search}
+              maxLength={80}
+              onChange={event => setSearch(event.target.value)}
+            />
+            <Button type="submit" variant="secondary">
+              Search
+            </Button>
+          </form>
+          {filtered && (
+            <button type="button" className="link-button bk-clear" onClick={clearFilters}>
+              Clear all
+            </button>
+          )}
+        </div>
 
-          {view.date === 'range' && (
-            <form className="toolbar-group range-form" onSubmit={applyRange} noValidate aria-label="Date range">
-              <div className="field" data-invalid={rangeError ? '' : undefined}>
-                <label htmlFor="range-from" className="visually-hidden">
-                  From
-                </label>
+        {view.date === 'range' && (
+          <form className="bk-range" onSubmit={applyRange} noValidate aria-label="Date range">
+            <div className="bk-range-fields">
+              <div className="field bk-range-field" data-invalid={rangeError ? '' : undefined}>
+                <label htmlFor="range-from">From</label>
                 <input id="range-from" type="date" value={range.from} onChange={e => setRange(r => ({...r, from: e.target.value}))} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'range-error' : undefined} />
               </div>
-              <span aria-hidden="true">–</span>
-              <div className="field" data-invalid={rangeError ? '' : undefined}>
-                <label htmlFor="range-to" className="visually-hidden">
-                  To
-                </label>
+              <div className="field bk-range-field" data-invalid={rangeError ? '' : undefined}>
+                <label htmlFor="range-to">To</label>
                 <input id="range-to" type="date" value={range.to} onChange={e => setRange(r => ({...r, to: e.target.value}))} aria-invalid={rangeError ? true : undefined} aria-describedby={rangeError ? 'range-error' : undefined} />
               </div>
               <Button type="submit" variant="secondary">
                 Show
               </Button>
-              {rangeError && (
-                <p className="field-error" id="range-error" role="alert">
-                  {rangeError}
-                </p>
-              )}
-            </form>
-          )}
+            </div>
+            {rangeError && (
+              <p className="field-error" id="range-error" role="alert">
+                {rangeError}
+              </p>
+            )}
+          </form>
+        )}
+      </div>
 
+      <Tabs label="Booking status" items={BOOKING_TABS} value={tab} onChange={pickTab}>
+        <div className="bk-panel">
           {rowError && <ErrorNote error={rowError} />}
 
-          <Card flush>{body}</Card>
+          {showsRows ? body : <Card flush>{body}</Card>}
           <LoadMore query={list} />
         </div>
       </Tabs>

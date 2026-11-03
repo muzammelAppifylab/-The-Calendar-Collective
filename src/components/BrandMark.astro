@@ -5,6 +5,7 @@
  * the whole brand.
  */
 import type {Site} from '../lib/types';
+import {SITE} from '../content/site';
 import {initials} from '../lib/format';
 
 interface Props {
@@ -17,7 +18,7 @@ interface Props {
 }
 
 const {site, size = 32} = Astro.props;
-const name = site?.name ?? 'My site';
+const name = site?.name ?? SITE.name;
 ---
 
 {

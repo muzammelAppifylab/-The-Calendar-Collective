@@ -155,60 +155,101 @@ function roleChanges(meta: Record<string, unknown>): string | undefined {
   return parts.length ? parts.join(' · ') : undefined;
 }
 
+const dayKey = (date: Date) =>
+  `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+
+/** "Today", "Yesterday", "Thursday 30 July" (with the year when it is not this year). */
+function dayLabel(date: Date): string {
+  const today = new Date();
+  const yesterday = new Date(today);
+  yesterday.setDate(today.getDate() - 1);
+  if (dayKey(date) === dayKey(today)) return 'Today';
+  if (dayKey(date) === dayKey(yesterday)) return 'Yesterday';
+  return new Intl.DateTimeFormat('en-GB', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    ...(date.getFullYear() === today.getFullYear() ? {} : {year: 'numeric'}),
+  }).format(date);
+}
+
+const timeOfDay = (iso: string) =>
+  new Intl.DateTimeFormat('en-GB', {timeStyle: 'short'}).format(new Date(iso));
+
+/** The feed in days, newest first: one heading per day, its events under it. */
+function byDay(rows: AuditRow[]) {
+  const days: {key: string; label: string; events: AuditRow[]}[] = [];
+  for (const event of rows) {
+    const date = new Date(event.createdAt);
+    const key = dayKey(date);
+    const last = days[days.length - 1];
+    if (last?.key === key) last.events.push(event);
+    else days.push({key, label: dayLabel(date), events: [event]});
+  }
+  return days;
+}
+
 /** `/activity` (site:audit:read): the audit log, newest first. */
 export function Activity() {
   const events = useInfiniteQuery(auditQuery);
   const rows = events.data?.pages.flatMap(page => page.events) ?? [];
 
   return (
-    <div className="app-page screen-activity">
+    <div className="app-page app-page-medium screen-activity">
       <PageHeader
         title="Activity"
         description="Sign-ups, password changes, role changes and security events."
       />
       {events.error && !rows.length ? (
         <ErrorNote error={events.error} />
+      ) : events.isPending ? (
+        <Card flush>
+          <LoadingBlock rows={5} />
+        </Card>
+      ) : rows.length === 0 ? (
+        <Card>
+          <EmptyState icon="activity" title="Nothing yet">
+            Sign-ups, sign-ins with a code, password and role changes show here as they
+            happen.
+          </EmptyState>
+        </Card>
       ) : (
         <Card flush>
-          {events.isPending ? (
-            <LoadingBlock rows={5} />
-          ) : rows.length === 0 ? (
-            <EmptyState icon="activity" title="Nothing yet">
-              Sign-ups, sign-ins with a code, password and role changes show here as they
-              happen.
-            </EmptyState>
-          ) : (
-            <ul className="list">
-              {rows.map(event => {
-                const line = describe(event);
-                return (
-                  <li key={event.id} className="list-row">
-                    <span className="list-row-icon" data-tone={line.tone}>
-                      <Icon name={line.icon} size={16} />
-                    </span>
-                    <div className="list-row-text">
-                      <p className="list-row-title">
-                        {line.who ? (
-                          <>
-                            <strong>{line.who}</strong> {line.what}
-                          </>
-                        ) : (
-                          line.what
-                        )}
-                      </p>
-                      {line.detail && <p className="list-row-sub">{line.detail}</p>}
-                    </div>
-                    <time
-                      className="list-row-end"
-                      dateTime={event.createdAt}
-                      title={when(event.createdAt)}>
-                      {ago(event.createdAt)}
-                    </time>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+          {byDay(rows).map(day => (
+            <section key={day.key} className="activity-day">
+              <h3 className="activity-day-label">{day.label}</h3>
+              <ul className="list">
+                {day.events.map(event => {
+                  const line = describe(event);
+                  return (
+                    <li key={event.id} className="list-row">
+                      <span className="list-row-icon" data-tone={line.tone}>
+                        <Icon name={line.icon} size={16} />
+                      </span>
+                      <div className="list-row-text">
+                        <p className="list-row-title">
+                          {line.who ? (
+                            <>
+                              <strong>{line.who}</strong> {line.what}
+                            </>
+                          ) : (
+                            line.what
+                          )}
+                        </p>
+                        {line.detail && <p className="list-row-sub">{line.detail}</p>}
+                      </div>
+                      <time
+                        className="list-row-end"
+                        dateTime={event.createdAt}
+                        title={`${when(event.createdAt)} (${ago(event.createdAt)})`}>
+                        {timeOfDay(event.createdAt)}
+                      </time>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
         </Card>
       )}
       {events.error && rows.length > 0 && <ErrorNote error={events.error} />}

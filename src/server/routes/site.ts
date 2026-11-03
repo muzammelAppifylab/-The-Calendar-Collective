@@ -1,5 +1,6 @@
 import {Hono} from 'hono';
 
+import {SITE} from '../../content/site';
 import type {Site} from '../../lib/types';
 import {publicGet} from '../../platform/api';
 
@@ -15,7 +16,7 @@ export const siteRoutes = new Hono().get('/', async c => {
   const site: Site | null = raw
     ? {
         id: Number(raw.id),
-        name: String(raw.name ?? '') || 'My site',
+        name: String(raw.name ?? '') || SITE.name,
         favIcon: (raw.favIcon as string | null) ?? null,
         logo: (raw.logo as string | null) ?? null,
       }

@@ -1,0 +1,254 @@
+/* Dashboard: admin screens (Users, Roles, Activity). Loaded after app.css and booking.css (App.astro), so rules here refine the kit for these screens only. Tokens only, no hex.
+   Zapier's admin pages are the model: a big title + muted line, underline tabs, one toolbar row,
+   then a plain white table (Members, Zaps) or a plain log (Audit log); Kit's calm, airy cards. */
+
+/* ------------------------------------------- shared rhythm: users ------- */
+
+.screen-users,
+.screen-activity,
+.screen-roles {
+  gap: 1.25rem;
+}
+
+/* A calm row height; the narrow columns (status, dates, actions) packed to the right. */
+@media (min-width: 721px) {
+  .screen-users .data-table td {
+    padding-block: 0.875rem;
+  }
+
+  .screen-users .data-table th {
+    padding-block: 0.7rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    letter-spacing: 0;
+    color: var(--muted);
+  }
+
+  .screen-users .data-table .cell-shrink {
+    padding-inline: 0.75rem;
+  }
+
+  .screen-users .data-table .cell-actions {
+    padding-inline: 0.5rem 1rem;
+  }
+}
+
+/* ---------------------------------------------------------------- users -- */
+
+/* Underline tabs (All users · Active · Suspended), then the search row, then the table. */
+.screen-users .tabs {
+  gap: 1rem;
+}
+
+.screen-users .users-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+.screen-users .admin-toolbar {
+  flex-wrap: nowrap;
+}
+
+.screen-users .users-search {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+
+.screen-users .users-person {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.screen-users .users-person .person {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.screen-users .users-person .person-name {
+  font-weight: 600;
+}
+
+.screen-users .users-person .badge {
+  flex: none;
+}
+
+/* Role badges: soft and rounded, as Zapier's role chip. */
+.screen-users .data-table .badges .badge {
+  border-radius: var(--radius-pill);
+  padding-inline: 0.625rem;
+}
+
+@media (max-width: 720px) {
+  .screen-users .admin-toolbar {
+    flex-wrap: wrap;
+  }
+
+  .screen-users .users-search {
+    flex-basis: 100%;
+  }
+
+  /* The person cell: name and email first, the "Unconfirmed" badge under them. */
+  .screen-users .users-person {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---------------------------------------------------------------- roles -- */
+
+/* Settings cards (Zapier's settings, Kit's calm panels): name + badge, its id, what it
+   allows as soft chips; the member count in a quiet foot. Cards in a row share one height. */
+.screen-roles .roles-grid {
+  align-items: stretch;
+  gap: 1rem;
+}
+
+.screen-roles .roles-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.screen-roles .roles-card > .card-head {
+  padding-bottom: 0.25rem;
+  border-bottom: 0;
+}
+
+.screen-roles .roles-card .card-head h3 {
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+
+.screen-roles .roles-title {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.screen-roles .roles-card .card-head p code {
+  font-size: 0.8em;
+  color: var(--subtle);
+}
+
+.screen-roles .roles-card > .card-body {
+  flex: 1;
+}
+
+.screen-roles .roles-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.875rem;
+}
+
+.screen-roles .roles-description {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.925rem;
+  line-height: 1.55;
+}
+
+.screen-roles .roles-permissions .badge {
+  min-height: 26px;
+  padding-inline: 0.625rem;
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 500;
+  box-shadow: inset 0 0 0 1px var(--line);
+  white-space: normal;
+  line-height: 1.2;
+}
+
+.screen-roles .roles-card > .card-foot {
+  justify-content: flex-start;
+  padding-block: 0.7rem;
+  background: transparent;
+}
+
+.screen-roles .roles-card > .card-foot .roles-members {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.825rem;
+}
+
+/* ------------------------------------------------------------- activity -- */
+
+/* The audit log: one plain card, a day heading per day, then rows that read like a table:
+   icon | who did what (details under it) | the time, lined up on the right. */
+.screen-activity .activity-day + .activity-day {
+  border-top: 1px solid var(--line);
+}
+
+.screen-activity .activity-day-label {
+  margin: 0;
+  padding: 0.7rem 1.25rem;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.screen-activity .activity-day:first-child .activity-day-label {
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+
+.screen-activity .list-row {
+  align-items: flex-start;
+  gap: 0.875rem;
+  padding-block: 0.875rem;
+}
+
+.screen-activity .list-row:hover {
+  background: color-mix(in srgb, var(--hover) 55%, transparent);
+}
+
+.screen-activity .list-row-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+}
+
+.screen-activity .list-row-text {
+  align-self: center;
+}
+
+.screen-activity .list-row-title {
+  font-size: 0.9rem;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.screen-activity .list-row-title strong {
+  font-weight: 600;
+}
+
+.screen-activity .list-row-end {
+  align-self: center;
+  min-width: 3.25rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.screen-activity .card-flush > .loading-block {
+  padding: 1.25rem;
+}
+
+@media (max-width: 560px) {
+  .screen-activity .list-row,
+  .screen-activity .activity-day-label {
+    padding-inline: 1rem;
+  }
+
+  .screen-activity .list-row-end {
+    align-self: flex-start;
+    min-width: 0;
+    padding-top: 0.45rem;
+  }
+}

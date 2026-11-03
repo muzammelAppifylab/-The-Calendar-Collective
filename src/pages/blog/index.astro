@@ -1,48 +1,110 @@
 ---
 /**
- * The blog, as a publication: masthead, featured story, the list. Built from
- * the Markdown files in `src/content/blog/` (PRERENDERED: a new post goes live
- * with the next Publish). To add a post, add a Markdown file.
+ * The blog: a header with topic filters, the newest story as a wide featured card, then
+ * the rest as a grid (GitBook, Linear, Twingate on Mobbin). Built from the Markdown files
+ * in `src/content/blog/` (PRERENDERED: a new post goes live with the next Publish). To add
+ * a post, add a Markdown file. The topic filter is a small script: without it every post
+ * shows and the filter stays hidden.
  */
-import BrandMark from '../../components/BrandMark.astro';
-import Cover from '../../components/Cover.astro';
-import PostRow from '../../components/PostRow.astro';
+import '../../styles/blog.css';
+
+import PostCard from '../../components/PostCard.astro';
+import {SITE} from '../../content/site';
 import Base from '../../layouts/Base.astro';
-import {postHref, publishedPosts} from '../../lib/posts';
+import {publishedPosts} from '../../lib/posts';
 import {staticContext} from '../../server/page';
 
 export const prerender = true;
 
 const {site, viewer} = await staticContext(Astro.request);
-const name = site?.name ?? 'My site';
-const [featured, ...rest] = await publishedPosts();
+const name = site?.name ?? SITE.name;
+const posts = await publishedPosts();
+const [featured, ...rest] = posts;
+const topics = [...new Set(posts.flatMap(post => post.data.tags))].sort();
 ---
 
 <Base site={site} viewer={viewer} isStatic title="Blog" description={`Stories and updates from ${name}.`}>
-  <main id="main" tabindex="-1" class="pub">
-    <header class="pub-masthead">
-      <BrandMark site={site} size={64} />
-      <h1 data-brand-text="{name}">{name}</h1>
-      <p class="pub-tagline">Stories, guides and updates.</p>
-      <a class="button" href="/account/register/?next=%2Fblog%2F" data-astro-prefetch data-guest-only>Create an account</a>
+  <main id="main" tabindex="-1" class="blog">
+    <header class="blog-head wrap">
+      <p class="blog-eyebrow">
+        <span class="blog-eyebrow-dot" aria-hidden="true"></span>
+        The blog
+      </p>
+      <h1 class="t-display-xl">Stories, guides <span class="t-flourish">and updates</span></h1>
+      <p class="t-lede blog-lede">How hosts fill their calendars, what is new in the product, and small tips that save a booking.</p>
+      <div class="blog-toolbar">
+        {
+          topics.length > 0 && (
+            <div class="blog-topics" role="group" aria-label="Filter by topic" data-blog-topics hidden>
+              <button type="button" class="blog-topic" aria-pressed="true" data-topic="">
+                All
+              </button>
+              {topics.map(topic => (
+                <button type="button" class="blog-topic" aria-pressed="false" data-topic={topic}>
+                  {topic}
+                </button>
+              ))}
+            </div>
+          )
+        }
+        <a class="blog-rss" href="/rss.xml">
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+            ><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg
+          >
+          RSS feed
+        </a>
+      </div>
     </header>
 
-    {
-      featured ? (
-        <a class="pub-featured" href={postHref(featured)} data-astro-prefetch>
-          {featured.data.cover && (
-            <Cover src={featured.data.cover} alt={featured.data.coverAlt} width={1200} height={630} sizes="(min-width: 760px) 720px, calc(100vw - 32px)" eager />
-          )}
-          <h2>{featured.data.title}</h2>
-          <p class="pub-subtitle">{featured.data.description}</p>
-        </a>
-      ) : (
-        <p class="lede center">No posts published yet.</p>
-      )
-    }
-
-    <div class="pub-list">
-      {rest.map(post => <PostRow post={post} />)}
+    <div class="wrap blog-body">
+      {
+        featured ? (
+          <>
+            <div class="blog-featured" data-blog-item data-tags={featured.data.tags.join('|')}>
+              <PostCard post={featured} featured eager />
+            </div>
+            {rest.length > 0 && (
+              <ul class="blog-grid">
+                {rest.map(post => (
+                  <li data-blog-item data-tags={post.data.tags.join('|')}>
+                    <PostCard post={post} />
+                  </li>
+                ))}
+              </ul>
+            )}
+            <p class="blog-empty muted" data-blog-empty hidden>
+              No posts on this topic yet.
+            </p>
+          </>
+        ) : (
+          <p class="blog-empty muted">No posts published yet.</p>
+        )
+      }
     </div>
   </main>
 </Base>
+
+<script>
+  // Topic filter: show only the posts carrying the chosen tag. Runs on each visit (ClientRouter).
+  document.addEventListener('astro:page-load', () => {
+    const bar = document.querySelector<HTMLElement>('[data-blog-topics]');
+    if (!bar) return;
+    bar.hidden = false;
+    const buttons = [...bar.querySelectorAll<HTMLButtonElement>('[data-topic]')];
+    const items = [...document.querySelectorAll<HTMLElement>('[data-blog-item]')];
+    const empty = document.querySelector<HTMLElement>('[data-blog-empty]');
+    for (const button of buttons) {
+      button.addEventListener('click', () => {
+        const topic = button.dataset.topic ?? '';
+        for (const b of buttons) b.setAttribute('aria-pressed', String(b === button));
+        let shown = 0;
+        for (const item of items) {
+          const match = !topic || (item.dataset.tags ?? '').split('|').includes(topic);
+          item.hidden = !match;
+          if (match) shown++;
+        }
+        if (empty) empty.hidden = shown > 0;
+      });
+    }
+  });
+</script>

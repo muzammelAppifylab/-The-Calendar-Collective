@@ -1,5 +1,5 @@
 /**
- * The site's own words: navigation, home and about copy.
+ * The site's own words: navigation and home copy.
  *
  * Edit freely. The site's NAME and LOGO are not here: they come from the
  * platform (`GET /site-api/site`), so a rename in the dashboard shows
@@ -8,6 +8,8 @@
 
 /** Search and social basics. The NAME comes from the platform (above). */
 export const SITE = {
+  /** The site's name when the platform has none to give (local dev, an outage): header, footer, titles. */
+  name: 'The Calendar Collective',
   /** One sentence: the meta description of pages that have none of their own. Use `{name}`. */
   description:
     'The Calendar Collective: publish your hours once and let people book a 1:1 or a seat in a group, free or paid, on your own page or any website.',
@@ -26,7 +28,7 @@ export interface NavItem {
   label: string;
   href: string;
   /**
-   * `false` for a page rendered on every visit (SSR, like `/jobs/`): it is
+   * `false` for a page rendered on every visit (SSR, like `/book/<slug>/`): it is
    * private (`no-store`), so fetching it ahead would be wasted. Every other
    * item is prerendered and prefetched as soon as the nav is on screen.
    */
@@ -34,17 +36,31 @@ export interface NavItem {
 }
 
 /**
- * Top navigation. Every href is a page of THIS site (`/`, `/blog/`, `/about/`,
+ * Top navigation. Every href is a page of THIS site (`/`, `/blog/`,
  * `/dashboard`, `/account/…`) or a section of the home page: plain links.
- * The job board (`/jobs/`) still works at its address; it is just not in the menu.
  */
 export const NAV: NavItem[] = [
   {label: 'Home', href: '/'},
   {label: 'How it works', href: '/#how'},
   {label: 'Magic Slot', href: '/#magic-slot'},
   {label: 'Blog', href: '/blog/'},
-  {label: 'About', href: '/about/'},
 ];
+
+/**
+ * The footer (src/layouts/Base.astro): a tagline, then the site's pages laid out as a day of
+ * time slots (each a link, in one of the six appointment colours), the account links, and the
+ * site name set huge at the bottom. The times are decoration, not data.
+ */
+export const FOOTER = {
+  tagline: 'Make room for the time that matters.',
+  body: 'One calm page for every kind of session you offer. Free to start.',
+  dayLabel: 'A day with {name}',
+  slots: [
+    {time: '09:00', label: 'How it works', note: 'Three steps to a full, calm calendar', href: '/#how', tag: 3},
+    {time: '10:30', label: 'Magic Slot', note: 'Booking on any website', href: '/#magic-slot', tag: 5},
+    {time: '13:00', label: 'Blog', note: 'Stories, guides and updates', href: '/blog/', tag: 1},
+  ],
+};
 
 /**
  * The home page, top to bottom (`src/pages/index.astro`, styles in `src/styles/home.css`).
@@ -55,6 +71,8 @@ export const NAV: NavItem[] = [
 export const HOME = {
   hero: {
     eyebrow: 'The Calendar Collective',
+    /** The pill above the headline (Cal.com, Crisp): a short "new" note that links to a section. */
+    announce: {tag: 'New', label: 'Magic Slot: take bookings on any website', href: '#magic-slot'},
     /** The headline: `before` + the italic flourish (the page's one) + `after`. */
     title: {before: 'Make room for the people who want ', flourish: 'your', after: ' time.'},
     body: 'Publish your hours once. Let clients, students and teams book a 1:1 or a seat in a group, free or paid, and drop a Magic Slot onto any site.',
@@ -116,6 +134,9 @@ export const HOME = {
   kinds: {
     eyebrow: 'Every kind of session',
     title: 'One page for every kind of time you offer',
+    body: 'Set each kind up once: its length, its seats, its price. People see only the times that are still free.',
+    /** The day shown on each card's little booking widget. */
+    day: 'Thu 12',
     items: [
       {tag: 1, icon: 'user', title: 'Coaching 1:1', body: 'One person, one time, with a reminder before it starts.', meta: 'Free', times: ['09:30', '11:00', '14:00'], seats: 0, taken: 0},
       {tag: 3, icon: 'users', title: 'Group classes', body: 'Several seats at the same time. People see how many are left.', meta: 'Group', times: ['10:00', '18:30'], seats: 8, taken: 6},
@@ -137,9 +158,30 @@ export const HOME = {
   magic: {
     eyebrow: 'Magic Slot',
     title: 'Your calendar, on any page.',
-    body: 'Paste one line into your website and a booking widget appears in the page. It follows your visitor’s light or dark mode and wears one of six accent colours. Copy the snippet from your dashboard.',
-    snippet: '<a href="https://your-site/embed/coaching/">Book a time</a>',
+    body: 'Paste one line into your website and a booking widget appears right in the page. Visitors pick a time without ever leaving your site.',
+    /** The snippet card: rendered as coloured tokens, so kept in parts. */
+    file: 'index.html',
+    copied: 'Copied',
+    snippet: {href: 'https://your-site/embed/coaching/', text: 'Book a time'},
+    points: [
+      {icon: 'code', title: 'One line of HTML', body: 'Copy it from your dashboard; paste it anywhere that takes HTML.'},
+      {icon: 'calendar', title: 'Inline or floating', body: 'Sit the calendar in your page, or open it from a “Book a time” button.'},
+      {icon: 'globe', title: 'Light or dark, by itself', body: 'It follows each visitor’s own light or dark mode.'},
+    ],
+    /** The six accent presets (`?accent=tag-N`); the buttons restyle the preview beside them. */
+    tryLabel: 'Try an accent',
+    accents: [
+      {tag: 1, label: 'Marigold'},
+      {tag: 2, label: 'Fern'},
+      {tag: 3, label: 'Lagoon'},
+      {tag: 4, label: 'Slate'},
+      {tag: 5, label: 'Plum'},
+      {tag: 6, label: 'Berry'},
+    ],
+    defaultAccent: 3,
     site: 'studio.example',
+    siteName: 'Clay & Co.',
+    badge: 'Magic Slot',
     pill: 'Book a time',
   },
   paid: {
@@ -156,7 +198,8 @@ export const HOME = {
   desk: {
     eyebrow: 'The host’s desk',
     title: 'Your day, in order',
-    body: 'Bookings are grouped by day in your dashboard, with what is about to start marked. Filter by today, this week or this month, mark a no-show, or cancel in a click.',
+    body: 'Bookings are grouped by day in your dashboard, with what is about to start marked.',
+    points: ['Grouped by day, the next one marked', 'Today, this week or this month', 'No-show or cancel in one click'],
     filters: ['Today', 'This week', 'This month'],
     day: 'Today · Thursday',
     rows: [
@@ -169,12 +212,12 @@ export const HOME = {
     eyebrow: 'Small print that matters',
     title: 'The details people notice',
     items: [
-      {title: 'Reminders', body: 'An email before every session, for the guest and, if you like, for you.'},
-      {title: 'Time zones, detected', body: 'Guests see your hours in their own time zone, worked out by their browser.'},
-      {title: 'Cancel and reschedule links', body: 'Every confirmation carries a private link to change the booking, up to 4 hours before.'},
-      {title: 'One booking per email', body: 'The same person can’t take two places on one appointment by accident.'},
-      {title: 'Guest booking, your call', body: 'Let people book free sessions without an account, or ask everyone to sign in.'},
-      {title: 'Your own thank-you page', body: 'Send people to a page of your choosing once they have booked.'},
+      {icon: 'bell', title: 'Reminders', body: 'An email before every session, for the guest and, if you like, for you.'},
+      {icon: 'globe', title: 'Time zones, detected', body: 'Guests see your hours in their own time zone, worked out by their browser.'},
+      {icon: 'calendar', title: 'Cancel and reschedule links', body: 'Every confirmation carries a private link to change the booking, up to 4 hours before.'},
+      {icon: 'mail', title: 'One booking per email', body: 'The same person can’t take two places on one appointment by accident.'},
+      {icon: 'user', title: 'Guest booking, your call', body: 'Let people book free sessions without an account, or ask everyone to sign in.'},
+      {icon: 'sparkles', title: 'Your own thank-you page', body: 'Send people to a page of your choosing once they have booked.'},
     ],
   },
   faq: {
@@ -204,30 +247,13 @@ export const HOME = {
     ],
   },
   cta: {
+    eyebrow: 'Free to start',
     title: 'Your hours, kept beautifully.',
-    body: 'Set up your first booking page in a few minutes.',
+    body: 'Set up your first booking page in a few minutes, then share the link or drop it into your own site.',
     primary: 'Create your booking page',
     user: 'Open your dashboard',
+    secondary: 'See how it works',
   },
-};
-
-export const ABOUT = {
-  title: 'About The Calendar Collective',
-  lede: 'A calm, well-kept appointment book for coaches, teachers, studios and teams.',
-  sections: [
-    {
-      heading: 'Why we built it',
-      body: 'Booking time with someone should take a minute, not a thread of emails. The Calendar Collective gives every host one clean page where people find an open time and book it, free or paid.',
-    },
-    {
-      heading: 'What hosts get',
-      body: 'Weekly hours with breaks and days off, one-to-one and group sessions, questions for the people booking, reminders, paid bookings through checkout, and a Magic Slot to put booking on any website.',
-    },
-    {
-      heading: 'What guests get',
-      body: 'Times shown in their own time zone, a clear confirmation, a reminder before the session and a private link to cancel or reschedule.',
-    },
-  ],
 };
 
 /** Fill `{name}` with the site's name. */

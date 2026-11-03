@@ -6,7 +6,6 @@
  * (`src/styles/app.css`), export it here, and use it everywhere; never a
  * second UI library.
  *
- * On screen while you work: `/dashboard/components` in the Preview (dev only).
  */
 export * from './button';
 export * from './display';

@@ -9,7 +9,7 @@ import {
   ownCodename,
   scopeOf,
 } from '../src/platform/auth/codenames';
-import {type Abilities, abilitiesFor, CATALOGUE, NO_ABILITIES, PERMISSIONS} from '../src/server/permissions';
+import {type Abilities, abilitiesFor, CATALOGUE, NO_ABILITIES} from '../src/server/permissions';
 
 describe('the permission catalogue', () => {
   it('is well formed', () => {
@@ -22,11 +22,9 @@ describe('the permission catalogue', () => {
     expect(CORE.ROLE_READ).toBe('site:role:read');
     expect(CORE.ROLE_UPDATE).toBe('site:role:update');
     expect(CORE.AUDIT_READ).toBe('site:audit:read');
-    expect(PERMISSIONS.JOB_MANAGE).toBe('site:job:manage');
     expect(Object.keys(NO_ABILITIES).sort()).toEqual(
       [
         'editRoles',
-        'manageJobs',
         'manageRoles',
         'manageUsers',
         'readAudit',
@@ -48,15 +46,14 @@ describe('the permission catalogue', () => {
   it('derives the abilities from granted codenames, wildcards included', () => {
     const owner = abilitiesFor(new Set(['*']));
     expect(Object.values(owner).every(Boolean)).toBe(true);
-    const admin = abilitiesFor(new Set(['site:user:*', 'site:role:read', 'site:audit:read', 'site:job:manage']));
+    const admin = abilitiesFor(new Set(['site:user:*', 'site:role:read', 'site:audit:read', 'site:appointment:manage']));
     expect(admin).toEqual({
       manageUsers: true,
       updateUsers: true,
       manageRoles: true,
       editRoles: false,
       readAudit: true,
-      manageJobs: true,
-      manageAppointments: false,
+      manageAppointments: true,
       manageOwnAppointments: false,
       manageMagicSlots: false,
       seeBookings: false,
