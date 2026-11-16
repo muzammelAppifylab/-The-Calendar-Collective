@@ -11,3 +11,6 @@ src/generated
 
 # Live platform docs fetched by `npm run platform -- docs`.
 .platform/
+
+# Local Claude Code settings (hidden dirs are refused in a submission).
+.claude/

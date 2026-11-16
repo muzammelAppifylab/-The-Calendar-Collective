@@ -14,8 +14,19 @@ export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 
-export const QUESTION_KINDS = ['text', 'long_text', 'phone', 'select', 'checkbox'] as const;
+export const QUESTION_KINDS = ['text', 'long_text', 'email', 'phone', 'number', 'date', 'url', 'select', 'radio', 'checkboxes', 'checkbox'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
+
+/** Kinds answered from the host's list of choices (2 to `questionOptions` of them). */
+export const CHOICE_KINDS = ['select', 'radio', 'checkboxes'] as const;
+export const isChoiceKind = (kind: string): kind is (typeof CHOICE_KINDS)[number] => (CHOICE_KINDS as readonly string[]).includes(kind);
+
+/** Answer formats, the same on the server and in the booking form. */
+export const ANSWER_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+export const ANSWER_NUMBER_RE = /^-?\d{1,15}(?:[.,]\d{1,6})?$/;
+export const ANSWER_URL_RE = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
+/** Most characters a one-line answer may have (a paragraph: `answer`). */
+export const ANSWER_LINE_MAX = 300;
 
 export const BOOKING_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT', 'CANCELLED', 'NO_SHOW'] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
@@ -55,6 +66,9 @@ export const BOOKING_LIMITS = {
   email: 254,
   /** Days a slots request may cover at once. */
   slotRangeDays: 42,
+  /** Days the staff calendar asks for at once (a month grid is 42), and most bookings it gets back. */
+  calendarRangeDays: 42,
+  calendarMax: 500,
   /** Cancel / reschedule closes this many minutes before the start. */
   changeCutoffMin: 240,
   /** A PENDING_PAYMENT booking holds its seat this long. */
@@ -90,6 +104,19 @@ export interface InviteeQuestion {
   kind: QuestionKind;
   required: boolean;
   options: string[];
+}
+
+/**
+ * One answer as saved on the booking (a snapshot: the question may change later).
+ * `value` is the answer as text; `values` the ticked choices of a `checkboxes` question;
+ * `kind` is missing on answers saved before it was recorded.
+ */
+export interface BookingAnswer {
+  questionId: number;
+  label: string;
+  kind?: QuestionKind;
+  value: string;
+  values?: string[];
 }
 
 /** The public view of a LIVE appointment (`GET /site-api/appointments/:slug`). Never the meeting link. */
@@ -236,7 +263,8 @@ export interface BookingAdminRow {
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {
-  answers: {questionId: number; label: string; value: string}[];
+  /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
+  answers: BookingAnswer[];
   checkoutId: string | null;
   cancelledAt: string | null;
   noShowAt: string | null;
@@ -246,6 +274,22 @@ export interface BookingsPage {
   items: BookingAdminRow[];
   /** Pass back as `?cursor=`; null on the last page. */
   nextCursor: string | null;
+}
+
+/** One booking on the staff calendar (`GET /site-api/bookings/admin/calendar`): no emails, no answers. */
+export interface CalendarBooking {
+  id: number;
+  status: BookingStatus;
+  startsAt: string;
+  endsAt: string;
+  appointment: {id: number; title: string; tag: number | null; type: AppointmentType};
+  invitee: {name: string};
+}
+
+export interface CalendarBookings {
+  items: CalendarBooking[];
+  /** True when the range held more than `calendarMax` bookings (the first ones by time are sent). */
+  truncated: boolean;
 }
 
 export interface MyBooking {

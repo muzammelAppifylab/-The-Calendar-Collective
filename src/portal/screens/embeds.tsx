@@ -1,17 +1,17 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
-import {useState} from 'react';
+import {useEffect, useState} from 'react';
 
 import type {AppointmentSummary} from '../../lib/booking';
-import {capacityLabel, copyText, formatDuration, TAG_NAMES, TAGS, type TagN, tagClass, TypeTile} from '../booking-shared';
+import {copyText, TAG_NAMES, TAGS, type TagN, tagClass, TypeTile} from '../booking-shared';
 import {appointmentsQuery, MAGIC_SLOT_FILTER} from '../queries';
 import {
-  Avatar,
   Button,
   buttonClass,
   Card,
   EmptyState,
   ErrorNote,
+  Field,
   Icon,
   LoadingBlock,
   LoadMore,
@@ -28,27 +28,50 @@ type Mode = 'inline' | 'pill';
 type Theme = 'auto' | 'light' | 'dark';
 type Accent = 'default' | `${TagN}`;
 
+/** The pill's words: what `/embed/<slug>/?text=` and `/embed.js` accept. */
+export const BUTTON_TEXT_MAX = 40;
+export const DEFAULT_BUTTON_TEXT = 'Book a time';
+
+/** Why the button text can't be used, or null when it can. */
+export function buttonTextError(text: string): string | null {
+  const t = text.trim();
+  if (!t) return 'Write the words on the button, for example “Book a time”.';
+  if (t.length > BUTTON_TEXT_MAX) return `Keep it to ${BUTTON_TEXT_MAX} characters or fewer.`;
+  return null;
+}
+
 /**
- * The contract with the public embed page (`src/pages/embed/[slug].astro`, built by the
- * public-ui agent): `/embed/<slug>/?mode=inline|pill&accent=1..6&theme=auto|light|dark`.
+ * The public embed page (`src/pages/embed/[slug].astro`):
+ * `/embed/<slug>/?mode=inline|pill&accent=1..6&theme=auto|light|dark&text=`.
  * No `accent` = the site's own accent. Only these presets, never a free colour.
  */
-export function embedUrl(slug: string, mode: Mode, accent: Accent, theme: Theme) {
-  const params = new URLSearchParams({mode});
+export function embedPath(slug: string, accent: Accent, theme: Theme, pill?: {text: string}) {
+  const params = new URLSearchParams();
+  if (pill) params.set('mode', 'pill');
   if (accent !== 'default') params.set('accent', accent);
   params.set('theme', theme);
-  return `${window.location.origin}/embed/${encodeURIComponent(slug)}/?${params.toString()}`;
+  if (pill && pill.text.trim() !== DEFAULT_BUTTON_TEXT) params.set('text', pill.text.trim());
+  return `/embed/${encodeURIComponent(slug)}/?${params.toString()}`;
 }
 
 const attr = (text: string) => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-/** The HTML a host pastes into their own site (inline styles there are theirs, not ours). */
-export function embedSnippet(a: {slug: string; title: string}, mode: Mode, accent: Accent, theme: Theme) {
-  const src = attr(embedUrl(a.slug, mode, accent, theme));
-  const title = attr(`Book: ${a.title}`);
-  return mode === 'inline'
-    ? `<iframe src="${src}"\n  title="${title}" loading="lazy" allow="payment"\n  style="width:100%;max-width:760px;height:640px;border:0;"></iframe>`
-    : `<iframe src="${src}"\n  title="${title}" allow="payment"\n  style="position:fixed;right:0;bottom:0;width:min(440px,100vw);height:min(760px,100vh);border:0;background:transparent;z-index:2147483000;"></iframe>`;
+/**
+ * The HTML a host pastes into their own site (inline styles there are theirs, not ours).
+ * Inline: an iframe of the embed page. Floating: `/embed.js`, which draws the pill on THEIR
+ * page and opens the embed page in an overlay only when clicked (a fixed, mostly empty
+ * iframe would block clicks on their page).
+ */
+export function embedSnippet(a: {slug: string; title: string}, mode: Mode, accent: Accent, theme: Theme, text: string) {
+  const origin = window.location.origin;
+  if (mode === 'inline') {
+    const src = attr(origin + embedPath(a.slug, accent, theme));
+    return `<iframe src="${src}"\n  title="${attr(`Book: ${a.title}`)}" loading="lazy" allow="payment"\n  style="width:100%;max-width:760px;height:640px;border:0;"></iframe>`;
+  }
+  const data = [`data-slug="${attr(a.slug)}"`, `data-text="${attr(text.trim())}"`];
+  if (accent !== 'default') data.push(`data-accent="${accent}"`);
+  data.push(`data-theme="${theme}"`);
+  return `<script src="${attr(origin)}/embed.js"\n  ${data.join(' ')} async></script>`;
 }
 
 /**
@@ -65,13 +88,24 @@ export function Embeds() {
   const [mode, setMode] = useState<Mode>('inline');
   const [accent, setAccent] = useState<Accent>('default');
   const [theme, setTheme] = useState<Theme>('auto');
+  const [text, setText] = useState(DEFAULT_BUTTON_TEXT);
   const [copied, setCopied] = useState(false);
+  const textError = mode === 'pill' ? buttonTextError(text) : null;
+  // The preview reloads its frame on change: wait for typing to pause.
+  const [previewText, setPreviewText] = useState(text);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setPreviewText(text), 400);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
   const selected: AppointmentSummary | undefined = items.find(a => a.id === search.id) ?? items.find(a => a.status === 'LIVE') ?? items[0];
-  const snippet = selected ? embedSnippet(selected, mode, accent, theme) : '';
-  const accentClass = accent === 'default' ? '' : `ms-accent-tag-${accent}`;
+  const snippet = selected && !textError ? embedSnippet(selected, mode, accent, theme, text) : '';
+  const previewSrc = selected
+    ? embedPath(selected.slug, accent, theme, mode === 'pill' ? {text: buttonTextError(previewText) ? DEFAULT_BUTTON_TEXT : previewText} : undefined)
+    : '';
 
   const copy = async () => {
+    if (!snippet) return;
     if (await copyText(snippet)) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
@@ -160,9 +194,24 @@ export function Embeds() {
                 onChange={setMode}
                 options={[
                   {value: 'inline', title: 'Inline', description: 'The calendar sits in the page, where you paste it.'},
-                  {value: 'pill', title: 'Floating button', description: 'A “Book a time” pill in the corner opens it.'},
+                  {value: 'pill', title: 'Floating button', description: 'A button in the corner opens it.'},
                 ]}
               />
+              {mode === 'pill' && (
+                <Field id="embed-text" label="Button text" hint={`What the floating button says. Up to ${BUTTON_TEXT_MAX} characters.`} error={textError ?? undefined}>
+                  <input
+                    id="embed-text"
+                    type="text"
+                    value={text}
+                    maxLength={BUTTON_TEXT_MAX}
+                    placeholder={DEFAULT_BUTTON_TEXT}
+                    autoComplete="off"
+                    aria-invalid={textError ? true : undefined}
+                    aria-describedby={textError ? 'embed-text-error' : 'embed-text-hint'}
+                    onChange={event => setText(event.target.value)}
+                  />
+                </Field>
+              )}
             </div>
             <div className="embed-group embed-accents">
               <RadioCards
@@ -210,49 +259,36 @@ export function Embeds() {
                   <Icon name="code" size={16} />
                   HTML · {mode === 'inline' ? 'Inline' : 'Floating button'}
                 </span>
-                <Button size="sm" variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} onClick={() => void copy()}>
+                <Button size="sm" variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} disabled={!snippet} onClick={() => void copy()}>
                   {copied ? 'Copied' : 'Copy code'}
                 </Button>
               </div>
               <pre className="ms-snippet" aria-label="Embed code">
-                <code>{snippet}</code>
+                <code>{snippet || 'Fix the button text to get the code.'}</code>
               </pre>
             </div>
           </Card>
 
-          <Card title="Preview" description="How it looks, in this dashboard's theme. The real one follows your choice above.">
-            <div className={`embed-preview ${mode === 'pill' ? 'is-pill' : ''}`} aria-hidden="true">
-              {mode === 'inline' ? (
-                <div className={`ms-embed ${accentClass}`}>
-                  <div className="ms-embed-head">
-                    <Avatar name={selected.host?.name ?? selected.title} size="sm" />
-                    <div>
-                      <p className="ms-embed-title">{selected.title}</p>
-                      <p className="ms-embed-meta">
-                        {formatDuration(selected.durationMin)} · {capacityLabel(selected.capacity)}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="embed-preview-slots">
-                    {['9:00', '9:30', '10:30', '11:00'].map((time, i) => (
-                      <span key={time} className={`embed-preview-slot${i === 1 ? ' is-selected' : ''}`}>
-                        {time}
-                      </span>
-                    ))}
-                  </div>
-                  <p className="ms-embed-foot">Booked with The Calendar Collective</p>
-                </div>
-              ) : (
-                <span className={`ms-pill ${accentClass}`}>
-                  <Icon name="calendar" size={18} />
-                  Book a time
-                </span>
-              )}
+          <Card
+            title="Preview"
+            description={
+              mode === 'pill'
+                ? 'The real thing, with your choices: click the button to open the calendar, pick a time and Book.'
+                : 'The real thing, with your choices: pick a day and a time, then Book.'
+            }>
+            <div className={`embed-preview${mode === 'pill' ? ' is-pill' : ''}`}>
+              <iframe key={previewSrc} className="embed-preview-frame" src={previewSrc} title={`Preview: ${selected.title}`} />
             </div>
-            <div className="embed-preview-meta">
-              <TypeTile appointment={selected} small />
-              <span className={tagClass(selected)}>{selected.title}</span>
-              <StatusBadge tone={selected.status === 'LIVE' ? 'success' : 'neutral'}>{selected.status === 'LIVE' ? 'Live' : 'Draft'}</StatusBadge>
+            <div className="embed-preview-actions">
+              <div className="embed-preview-meta">
+                <TypeTile appointment={selected} small />
+                <span className={tagClass(selected)}>{selected.title}</span>
+                <StatusBadge tone={selected.status === 'LIVE' ? 'success' : 'neutral'}>{selected.status === 'LIVE' ? 'Live' : 'Draft'}</StatusBadge>
+              </div>
+              <a className={buttonClass({variant: 'ghost', size: 'sm'})} href={previewSrc} target="_blank" rel="noopener noreferrer">
+                <Icon name="external" size={16} />
+                Open in a new tab
+              </a>
             </div>
           </Card>
         </div>

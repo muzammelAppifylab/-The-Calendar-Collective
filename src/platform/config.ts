@@ -1,5 +1,7 @@
 import {env} from 'cloudflare:workers';
 
+import {localDevAllowed, nodeEnv} from './local-dev';
+
 /**
  * The ONLY file that reads the platform's environment. The names on the left
  * of each line are the hosting platform's contract (it sets them; you cannot
@@ -58,6 +60,16 @@ export const config = {
     if (!/^[A-Z][A-Z0-9_]{1,63}$/.test(name) || PLATFORM_NAMES.test(name)) return null;
     const value = (env as unknown as Record<string, unknown>)[name];
     return typeof value === 'string' && value ? value : null;
+  },
+  /** Local development mode on your own machine (`local-dev.ts`): never with a Site Key, never in a build. */
+  get localDev(): boolean {
+    return localDevAllowed({
+      siteKey: env.SITE_KEY,
+      preview: this.preview,
+      prodBuild: import.meta.env.PROD,
+      devBuild: import.meta.env.DEV,
+      nodeEnv: nodeEnv(),
+    });
   },
   get production(): boolean {
     return import.meta.env.PROD === true && !this.preview;

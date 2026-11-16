@@ -153,6 +153,71 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await new Browser(app).post('/site-api/bookings', guest({answers: {[q!.id]: 'Evening'}}))).status).toBe(201);
   });
 
+  it('the staff calendar: active bookings in a range, own-only for a host, names and no emails', async () => {
+    expect((await admin.post('/site-api/appointments/manage', appointment({questions: []}))).status).toBe(201);
+    expect((await host.post('/site-api/appointments/manage', appointment({title: 'Host call', questions: []}))).status).toBe(201);
+    expect((await new Browser(app).post('/site-api/bookings', guest())).status).toBe(201);
+    expect((await new Browser(app).post('/site-api/bookings', guest({appointment: 'host-call', start: slot(12)}))).status).toBe(201);
+    const gone = await new Browser(app).post('/site-api/bookings', guest({start: slot(14), email: 'li@example.test', firstName: 'Li', lastName: 'Wei'}));
+    expect(gone.status).toBe(201);
+    const goneId = (await db.booking.findFirstOrThrow({where: {email: 'li@example.test'}, select: {id: true}})).id;
+    expect((await admin.post(`/site-api/bookings/admin/${goneId}/cancel`)).status).toBe(200);
+
+    const range = `from=${today()}&to=${addDays(today(), 6)}&tz=UTC`;
+    const all = await admin.get(`/site-api/bookings/admin/calendar?${range}`);
+    expect(all.status).toBe(200);
+    expect(all.json.truncated).toBe(false);
+    const items = all.json.items as {startsAt: string; appointment: {title: string}; invitee: Record<string, unknown>}[];
+    expect(items.map(i => [i.startsAt, i.appointment.title, i.invitee.name])).toEqual([
+      [slot(10), 'Intro call', 'Maria Lopez'],
+      [slot(12), 'Host call', 'Maria Lopez'],
+    ]);
+    expect(JSON.stringify(all.json)).not.toContain('@');
+
+    // A host sees only what they host; a member nothing; signed out 401.
+    const own = await host.get(`/site-api/bookings/admin/calendar?${range}`);
+    expect((own.json.items as {appointment: {title: string}}[]).map(i => i.appointment.title)).toEqual(['Host call']);
+    expect((await member.get(`/site-api/bookings/admin/calendar?${range}`)).status).toBe(403);
+    expect((await new Browser(app).get(`/site-api/bookings/admin/calendar?${range}`)).status).toBe(401);
+
+    // Outside the range, and ranges the route refuses.
+    expect(((await admin.get(`/site-api/bookings/admin/calendar?from=${addDays(today(), 3)}&to=${addDays(today(), 9)}&tz=UTC`)).json.items as unknown[]).length).toBe(0);
+    expect((await admin.get(`/site-api/bookings/admin/calendar?from=${today()}&to=${addDays(today(), 42)}&tz=UTC`)).status).toBe(422);
+    expect((await admin.get(`/site-api/bookings/admin/calendar?from=${today()}&to=${addDays(today(), -1)}&tz=UTC`)).status).toBe(422);
+    expect((await admin.get(`/site-api/bookings/admin/calendar?from=${today()}&to=${today()}&tz=Mars/Base`)).status).toBe(422);
+  });
+
+  it('checkboxes and the other new kinds are saved and shown to staff with their kind', async () => {
+    const questions = [
+      {label: 'Interests', kind: 'checkboxes', required: true, options: ['Yoga', 'Pilates', 'Running']},
+      {label: 'Level', kind: 'radio', required: false, options: ['New', 'Regular']},
+      {label: 'Start date', kind: 'date', required: false, options: []},
+    ];
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions}));
+    expect(created.status).toBe(201);
+    const read = await new Browser(app).get('/site-api/appointments/intro-call');
+    const [interests, level, start] = read.json.appointment.questions as {id: number; kind: string; options: string[]}[];
+    expect(interests).toMatchObject({kind: 'checkboxes', options: ['Yoga', 'Pilates', 'Running']});
+
+    const none = await new Browser(app).post('/site-api/bookings', guest({answers: {[interests!.id]: []}}));
+    expect(none.status).toBe(422);
+    expect(Object.keys(none.json.fields as object)).toEqual([`answers.${interests!.id}`]);
+
+    const booked = await new Browser(app).post(
+      '/site-api/bookings',
+      guest({answers: {[interests!.id]: ['Running', 'Yoga'], [level!.id]: 'New', [start!.id]: '2026-12-01'}}),
+    );
+    expect(booked.status).toBe(201);
+    const [row] = (await admin.get('/site-api/bookings/admin?when=all')).json.items as {id: number; answersExcerpt: string}[];
+    expect(row!.answersExcerpt).toBe('Interests: Yoga, Running');
+    const detail = await admin.get(`/site-api/bookings/admin/${row!.id}`);
+    expect(detail.json.booking.answers).toEqual([
+      {questionId: interests!.id, label: 'Interests', kind: 'checkboxes', value: 'Yoga, Running', values: ['Yoga', 'Running']},
+      {questionId: level!.id, label: 'Level', kind: 'radio', value: 'New'},
+      {questionId: start!.id, label: 'Start date', kind: 'date', value: '2026-12-01'},
+    ]);
+  });
+
   it('a guest books once per email; a taken slot is refused; the email carries the manage link', async () => {
     await admin.post('/site-api/appointments/manage', appointment());
     const visitor = new Browser(app, '198.51.100.7');

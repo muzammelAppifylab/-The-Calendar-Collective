@@ -87,6 +87,7 @@ model Role {
 
   permissions RolePermission[]
   users       UserRole[]
+  invites     RoleInvite[]
 
   @@map("roles")
 }
@@ -216,6 +217,25 @@ model SignInCode {
   @@map("sign_in_codes")
 }
 
+/// A sign-up waiting for its emailed code. No account exists until the same browser enters the
+/// code: that proves it chose this password and that it reads the inbox.
+model PendingSignUp {
+  id           Int       @id @default(autoincrement())
+  email        String    @db.VarChar(254)
+  name         String    @db.VarChar(80)
+  passwordHash String    @map("password_hash") @db.VarChar(255)
+  browserHash  String    @map("browser_hash") @db.Char(64)
+  expiresAt    DateTime  @map("expires_at")
+  usedAt       DateTime? @map("used_at")
+  ipHash       String?   @map("ip_hash") @db.Char(64)
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  @@unique([email, browserHash])
+  @@index([browserHash])
+  @@index([expiresAt])
+  @@map("pending_sign_ups")
+}
+
 /// Rate-limit ledger: one row per attempt. Keyed hashes only (never the raw
 /// email or IP). Rows older than a day are swept on the way.
 model LoginAttempt {
@@ -280,6 +300,10 @@ model AuditEvent {
 
   @@index([actorUserId, id])
   @@index([targetType, targetId, id])
+  /// Activity screen: the "What" filter (`action IN (…)`, newest first).
+  @@index([action, id])
+  /// Activity screen: where a "Last 7 days" window starts.
+  @@index([createdAt])
   @@map("audit_events")
 }
 
@@ -511,10 +535,10 @@ model InviteeQuestion {
   id            Int      @id @default(autoincrement())
   appointmentId Int      @map("appointment_id")
   label         String   @db.VarChar(200)
-  /// `text`, `long_text`, `phone`, `select` or `checkbox`.
+  /// `text`, `long_text`, `email`, `phone`, `number`, `date`, `url`, `select`, `radio`, `checkboxes` or `checkbox`.
   kind          String   @default("text") @db.VarChar(12)
   required      Boolean  @default(false)
-  /// `select` only: the choices, a JSON array of strings.
+  /// `select`, `radio` and `checkboxes` only: the choices, a JSON array of strings.
   choices       Json     @default("[]")
   /// OLD: the choices as a Postgres array, which the Prisma Postgres driver mishandles. Not read or
   /// written any more (`choices` replaced it); dropped in a later release.
@@ -563,7 +587,7 @@ model Booking {
   timezone           String    @default("UTC") @db.VarChar(64)
   /// SHA-256 of the manage link's token (the token itself is only ever emailed).
   manageTokenHash    String?   @unique @map("manage_token_hash") @db.Char(64)
-  /// Snapshot of the form: [{questionId, label, value}]. Never filtered on.
+  /// Snapshot of the form: [{questionId, label, kind, value, values?}] (`values`: ticked checkboxes). Never filtered on.
   answers            Json      @default("[]") @db.JsonB
   priceKey           String?   @map("price_key") @db.VarChar(63)
   checkoutId         String?   @unique @map("checkout_id") @db.VarChar(80)
@@ -610,4 +634,25 @@ model PlatformSetting {
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("platform_settings")
+}
+
+/// A pending invitation to a role (src/server/routes/role-access.ts). The link's token is stored
+/// only as its SHA-256; the invited address only as a keyed hash plus a masked copy for display
+/// (never the address itself). Accepting adds the role to the SIGNED-IN user whose address matches.
+model RoleInvite {
+  id         Int       @id @default(autoincrement())
+  roleId     Int       @map("role_id")
+  emailHash  String    @map("email_hash") @db.Char(64)
+  emailMask  String    @map("email_mask") @db.VarChar(80)
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  invitedBy  Int?      @map("invited_by")
+  expiresAt  DateTime  @map("expires_at")
+  acceptedAt DateTime? @map("accepted_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@index([roleId, id])
+  @@index([expiresAt])
+  @@map("role_invites")
 }

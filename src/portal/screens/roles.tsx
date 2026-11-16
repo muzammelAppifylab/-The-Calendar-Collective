@@ -5,6 +5,7 @@ import {rules} from '../../lib/rules';
 import type {PermissionRow, RoleRow} from '../../lib/types';
 import {api, ApiError, read} from '../api';
 import {permissionsQuery, rolesQuery} from '../queries';
+import {RolePeople} from './role-people';
 import {useMe} from '../shared';
 import {
   Badge,
@@ -48,10 +49,12 @@ const OWNER = 'owner';
 export function Roles() {
   const me = useMe();
   const canEdit = Boolean(me.data?.abilities.editRoles);
+  const canChangePeople = Boolean(me.data?.abilities.updateUsers);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const [editing, setEditing] = useState<RoleRow | 'new' | null>(null);
+  const [people, setPeople] = useState<RoleRow | null>(null);
 
   const roles = useQuery(rolesQuery);
   const catalogue = useQuery(permissionsQuery);
@@ -135,12 +138,23 @@ export function Roles() {
                 description={<code>{role.slug}</code>}
                 footer={
                   role.members && (
-                    <p className="roles-members">
-                      <Icon name="users" size={14} />
-                      {role.members.count === 0
-                        ? 'Nobody has this role yet'
-                        : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
-                    </p>
+                    <div className="roles-footer">
+                      <p className="roles-members">
+                        <Icon name="users" size={14} />
+                        {role.members.count === 0
+                          ? 'Nobody has this role yet'
+                          : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
+                      </p>
+                      {!fixed && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          icon={canChangePeople ? 'user-plus' : 'users'}
+                          onClick={() => setPeople(role)}>
+                          {canChangePeople ? 'Invite & assign' : 'People'}
+                        </Button>
+                      )}
+                    </div>
                   )
                 }
                 actions={
@@ -190,6 +204,15 @@ export function Roles() {
             );
           })}
         </div>
+      )}
+
+      {people && (
+        <RolePeople
+          key={people.slug}
+          role={people}
+          canChange={canChangePeople}
+          onClose={() => setPeople(null)}
+        />
       )}
 
       {editing !== null && (

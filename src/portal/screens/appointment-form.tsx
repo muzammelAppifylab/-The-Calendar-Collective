@@ -6,6 +6,7 @@ import {
   BOOKING_LIMITS as L,
   DATE_RE,
   DURATION_PRESETS,
+  isChoiceKind,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
@@ -24,6 +25,7 @@ import {
   Field,
   Icon,
   IconButton,
+  InfoTip,
   LoadingBlock,
   Menu,
   type MenuItem,
@@ -61,9 +63,23 @@ const WEEKDAYS = [
 const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
   text: 'Short answer',
   long_text: 'Paragraph',
+  email: 'Email address',
   phone: 'Phone number',
-  select: 'One of several choices',
-  checkbox: 'Tick box',
+  number: 'Number',
+  date: 'Date',
+  url: 'Website link',
+  select: 'Dropdown (pick one)',
+  radio: 'Multiple choice (pick one)',
+  checkboxes: 'Checkboxes (pick any)',
+  checkbox: 'Single tick box (e.g. "I agree")',
+};
+
+/** What the guest sees, under the kind picker. */
+const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
+  select: 'A dropdown list; the guest picks one.',
+  radio: 'Every choice shown in a list; the guest picks one.',
+  checkboxes: 'Every choice shown with a tick box; the guest picks as many as apply.',
+  checkbox: 'One tick box with the question as its label. Required = the guest must tick it.',
 };
 
 type Range = {start: string; end: string};
@@ -105,6 +121,7 @@ const EMPTY = {
   meetingUrl: '',
   timezone: 'UTC',
   bookingWindowDays: String(L.bookingWindowDays.default),
+  slotStepMin: '',
   minNotice: '4',
   minNoticeUnit: 'h',
   hostId: '',
@@ -154,6 +171,7 @@ const STEP2_FIELDS = new Set([
   'meetingUrl',
   'timezone',
   'bookingWindowDays',
+  'slotStepMin',
   'minNotice',
   'hostId',
   'weeklyHours',
@@ -212,10 +230,15 @@ function checkQuestions(list: Question[]): string | null {
   for (const q of list) {
     const label = q.label.trim();
     if (!label || label.length > L.questionLabel) return `Each question needs 1 to ${L.questionLabel} characters.`;
-    if (q.kind === 'select') {
+    if (isChoiceKind(q.kind)) {
       const options = optionsOf(q);
-      if (options.length < 2 || options.length > L.questionOptions || options.some(o => o.length > L.optionLength)) {
-        return `A choice question needs 2 to ${L.questionOptions} choices of at most ${L.optionLength} characters.`;
+      if (
+        options.length < 2 ||
+        options.length > L.questionOptions ||
+        options.some(o => o.length > L.optionLength) ||
+        new Set(options).size !== options.length
+      ) {
+        return `A choice question needs 2 to ${L.questionOptions} different choices of at most ${L.optionLength} characters.`;
       }
     }
   }
@@ -232,6 +255,32 @@ const timeZones = (() => {
   return ['UTC', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'Asia/Dhaka', 'Asia/Tokyo', 'Australia/Sydney'];
 })();
 
+/** `00:00` .. `24:00` in 15-minute steps: the hours dropdowns (starts drop 24:00, ends drop 00:00). */
+const QUARTERS = Array.from({length: 97}, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
+const clockFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', timeZone: 'UTC'});
+const clockLabel = (value: string) => {
+  const minutes = timeToMinutes(value);
+  if (minutes === null) return value;
+  return minutes === 1440 ? 'Midnight' : clockFormat.format(Date.UTC(2000, 0, 1, 0, minutes));
+};
+
+/** One end of a range: a dropdown of quarter hours; a saved time off that grid (09:10) stays in the list. */
+function TimeSelect({id, label, value, end, onChange}: {id: string; label: string; value: string; end?: boolean; onChange: (value: string) => void}) {
+  const grid = end ? QUARTERS.slice(1) : QUARTERS.slice(0, -1);
+  const values = !value || grid.includes(value) ? grid : [...grid, value].sort();
+  return (
+    <div className="field hours-time">
+      <label className="visually-hidden" htmlFor={id}>
+        {label}
+      </label>
+      <Select id={id} value={value} onChange={e => onChange(e.target.value)} options={values.map(v => ({value: v, label: clockLabel(v)}))} />
+    </div>
+  );
+}
+
+/** Time-slot interval: how far apart the start times are; '' = the meeting's length. */
+const SLOT_STEPS = [5, 10, 15, 20, 30, 45, 60, 75, 90, 105, 120];
+
 function noticeOf(minutes: number): {minNotice: string; minNoticeUnit: NoticeUnit} {
   if (minutes && minutes % 1440 === 0) return {minNotice: String(minutes / 1440), minNoticeUnit: 'd'};
   if (minutes && minutes % 60 === 0) return {minNotice: String(minutes / 60), minNoticeUnit: 'h'};
@@ -242,7 +291,7 @@ function noticeOf(minutes: number): {minNotice: string; minNoticeUnit: NoticeUni
 function fromAppointment(a: AppointmentAdmin) {
   const preset = (DURATION_PRESETS as readonly number[]).includes(a.durationMin);
   const week: Range[][] = Array.from({length: 7}, () => []);
-  for (const w of a.weeklyHours) week[w.weekday]?.push({start: w.start, end: w.end === '24:00' ? '23:59' : w.end});
+  for (const w of a.weeklyHours) week[w.weekday]?.push({start: w.start, end: w.end});
   return {
     values: {
       ...EMPTY,
@@ -256,6 +305,7 @@ function fromAppointment(a: AppointmentAdmin) {
       meetingUrl: a.meetingUrl ?? '',
       timezone: a.timezone,
       bookingWindowDays: String(a.bookingWindowDays),
+      slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
       hostId: a.host ? String(a.host.id) : '',
       description: a.description,
@@ -424,6 +474,7 @@ export function AppointmentDrawer({
       bufferAfterMin: Number(v.bufferAfterMin),
       timezone: String(v.timezone),
       bookingWindowDays: Number(v.bookingWindowDays),
+      slotStepMin: v.slotStepMin ? Number(v.slotStepMin) : null,
       minNoticeMin: notice,
       capacity: v.group ? Number(v.capacity) : 1,
       confirmationRedirectUrl: String(v.confirmationRedirectUrl).trim() || null,
@@ -437,7 +488,7 @@ export function AppointmentDrawer({
         label: q.label.trim(),
         kind: q.kind,
         required: q.required,
-        options: q.kind === 'select' ? optionsOf(q) : [],
+        options: isChoiceKind(q.kind) ? optionsOf(q) : [],
       })),
       priceKeys,
     };
@@ -512,7 +563,7 @@ export function AppointmentDrawer({
         const last = day.at(-1);
         const start = last ? last.end : '09:00';
         const startMin = timeToMinutes(start) ?? 540;
-        const end = startMin + 60 < 1440 ? `${String(Math.floor((startMin + 60) / 60)).padStart(2, '0')}:${String((startMin + 60) % 60).padStart(2, '0')}` : '23:59';
+        const end = startMin + 60 < 1440 ? `${String(Math.floor((startMin + 60) / 60)).padStart(2, '0')}:${String((startMin + 60) % 60).padStart(2, '0')}` : '24:00';
         return [...day, last ? {start, end} : {start: '09:00', end: '17:00'}];
       })
     );
@@ -593,11 +644,18 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>The basics</legend>
         <div className="form-stack">
-          <Field id="f-title" label="Title" error={err('title')} hint="Guests see it on the booking page.">
+          <Field id="f-title" label="Title" error={err('title')} info="Guests see it on the booking page.">
             <input {...fld('title')} autoComplete="off" placeholder="Intro call" />
           </Field>
           <fieldset className="tag-picker" aria-describedby={err('tag') ? 'tag-error' : 'tag-hint'}>
-            <legend>Colour</legend>
+            <legend>
+              <span className="field-label-row">
+                Colour
+                <InfoTip id="tag-hint" label="About colour">
+                  Marks it in the dashboard and on its booking page. Not picked: a colour is chosen for you.
+                </InfoTip>
+              </span>
+            </legend>
             <div className="tag-swatches">
               {TAGS.map(n => (
                 <label key={n} className={`tag-swatch tag-${n}`} title={TAG_NAMES[n]}>
@@ -609,13 +667,9 @@ export function AppointmentDrawer({
                 </label>
               ))}
             </div>
-            {err('tag') ? (
+            {err('tag') && (
               <p className="field-error editor-error" id="tag-error" role="alert" tabIndex={-1}>
                 {err('tag')}
-              </p>
-            ) : (
-              <p className="field-hint" id="tag-hint">
-                {tag ? `${TAG_NAMES[tag]}: marks it in the dashboard and on its booking page.` : 'Marks it in the dashboard and on its booking page. Not picked: a colour is chosen for you.'}
               </p>
             )}
           </fieldset>
@@ -628,7 +682,7 @@ export function AppointmentDrawer({
             options={[...DURATION_PRESETS.map(m => ({value: String(m), title: `${m} min`})), {value: 'custom', title: 'Custom'}]}
           />
           {v.duration === 'custom' ? (
-            <Field id="f-durationCustom" label="Length in minutes" error={err('durationCustom')} hint={`${L.durationMin.min} to ${L.durationMin.max} minutes.`}>
+            <Field id="f-durationCustom" label="Length in minutes" error={err('durationCustom')} info={`${L.durationMin.min} to ${L.durationMin.max} minutes.`}>
               <input {...fld('durationCustom')} inputMode="numeric" placeholder="90" />
             </Field>
           ) : (
@@ -659,7 +713,7 @@ export function AppointmentDrawer({
               <textarea {...fld('locationText')} rows={2} placeholder="12 Market Street, Bristol BS1 1AA" />
             </Field>
           ) : (
-            <Field id="f-meetingUrl" label="Meeting link" optional error={err('meetingUrl')} hint="An https:// link (Zoom, Google Meet, Teams…). Only booked guests see it.">
+            <Field id="f-meetingUrl" label="Meeting link" optional error={err('meetingUrl')} info="An https:// link (Zoom, Google Meet, Teams…). Only booked guests see it.">
               <input {...fld('meetingUrl')} inputMode="url" placeholder="https://meet.example.com/your-room" />
             </Field>
           )}
@@ -669,7 +723,7 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>Availability</legend>
         <div className="form-stack">
-          <Field id="f-timezone" label="Time zone" error={err('timezone')} hint="The weekly hours below are in this zone; guests see times in their own.">
+          <Field id="f-timezone" label="Time zone" error={err('timezone')} info="The weekly hours below are in this zone; guests see times in their own.">
             <Select {...fld('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
           </Field>
 
@@ -681,40 +735,42 @@ export function AppointmentDrawer({
             </div>
             <ul className="hours-days">
               {WEEKDAYS.map(({day, name}) => {
+                const rangeCount = week.reduce((n, d) => n + d.length, 0);
                 const ranges = week[day] ?? [];
                 const on = ranges.length > 0;
+                // Another range starts where the last one ends, so none fits after midnight.
+                const canAdd = rangeCount < L.weeklyHours && (timeToMinutes(ranges.at(-1)?.end ?? '') ?? 0) < 1440;
                 return (
                   <li key={day} className="hours-day" data-off={on ? undefined : ''}>
                     <div className="hours-toggle">
                       <Switch label={name} checked={on} onChange={value => toggleDay(day, value)} />
                     </div>
-                    <div className="hours-ranges">
-                      {!on && <span className="hours-off">Unavailable</span>}
-                      {ranges.map((range, i) => (
-                        <div key={i} className="hours-range">
-                          <div className="field">
-                            <label className="visually-hidden" htmlFor={`wh-${day}-${i}-s`}>
-                              {name} range {i + 1} start
-                            </label>
-                            <input id={`wh-${day}-${i}-s`} type="time" value={range.start} onChange={e => setRange(day, i, {start: e.target.value})} />
+                    {on ? (
+                      <div className="hours-ranges">
+                        {ranges.map((range, i) => (
+                          <div key={i} className="hours-range">
+                            <TimeSelect id={`wh-${day}-${i}-s`} label={`${name} range ${i + 1} start`} value={range.start} onChange={start => setRange(day, i, {start})} />
+                            <span className="hours-dash" aria-hidden="true">
+                              –
+                            </span>
+                            <TimeSelect id={`wh-${day}-${i}-e`} label={`${name} range ${i + 1} end`} value={range.end} end onChange={end => setRange(day, i, {end})} />
+                            {/* The first line adds and copies; each later line only removes itself. */}
+                            <div className="hours-tools">
+                              {i === 0 ? (
+                                <>
+                                  <IconButton icon="plus" size="sm" label={`Add another range on ${name}`} disabled={!canAdd} onClick={() => addRange(day)} />
+                                  <Menu icon="copy" label={`Copy ${name}'s hours to other days`} items={copyMenu(day)} />
+                                </>
+                              ) : (
+                                <IconButton icon="trash" size="sm" label={`Remove ${name} range ${i + 1}`} onClick={() => removeRange(day, i)} />
+                              )}
+                            </div>
                           </div>
-                          <span className="hours-dash" aria-hidden="true">
-                            –
-                          </span>
-                          <div className="field">
-                            <label className="visually-hidden" htmlFor={`wh-${day}-${i}-e`}>
-                              {name} range {i + 1} end
-                            </label>
-                            <input id={`wh-${day}-${i}-e`} type="time" value={range.end} onChange={e => setRange(day, i, {end: e.target.value})} />
-                          </div>
-                          <IconButton icon="x" size="sm" label={`Remove ${name} range ${i + 1}`} onClick={() => removeRange(day, i)} />
-                        </div>
-                      ))}
-                    </div>
-                    <div className="hours-tools">
-                      <IconButton icon="plus" size="sm" label={on ? `Add another range on ${name}` : `Add hours on ${name}`} onClick={() => addRange(day)} />
-                      <Menu icon="copy" label={`Copy ${name}'s hours to other days`} disabled={!on} items={copyMenu(day)} />
-                    </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <span className="hours-off">Unavailable</span>
+                    )}
                   </li>
                 );
               })}
@@ -732,13 +788,13 @@ export function AppointmentDrawer({
 
           <div className="overrides-editor" role="group" aria-labelledby="overrides-title" aria-describedby="overrides-hint">
             <div className="editor-head">
-              <div>
+              <div className="field-label-row">
                 <p className="editor-title" id="overrides-title">
                   Date-specific hours
                 </p>
-                <p className="field-hint" id="overrides-hint">
+                <InfoTip id="overrides-hint" label="About date-specific hours">
                   Close a holiday, or open different hours on one date.
-                </p>
+                </InfoTip>
               </div>
               <Button variant="secondary" size="sm" icon="plus" disabled={overrides.length >= L.dateOverrides} onClick={addOverride}>
                 Add date
@@ -759,21 +815,11 @@ export function AppointmentDrawer({
                         <span className="hours-off">Unavailable</span>
                       ) : (
                         <div className="hours-range">
-                          <div className="field">
-                            <label className="visually-hidden" htmlFor={`ov-${o.key}-s`}>
-                              Date change {i + 1}: start
-                            </label>
-                            <input id={`ov-${o.key}-s`} type="time" value={o.start} onChange={e => setOverride(o.key, {start: e.target.value})} />
-                          </div>
+                          <TimeSelect id={`ov-${o.key}-s`} label={`Date change ${i + 1}: start`} value={o.start} onChange={start => setOverride(o.key, {start})} />
                           <span className="hours-dash" aria-hidden="true">
                             –
                           </span>
-                          <div className="field">
-                            <label className="visually-hidden" htmlFor={`ov-${o.key}-e`}>
-                              Date change {i + 1}: end
-                            </label>
-                            <input id={`ov-${o.key}-e`} type="time" value={o.end} onChange={e => setOverride(o.key, {end: e.target.value})} />
-                          </div>
+                          <TimeSelect id={`ov-${o.key}-e`} label={`Date change ${i + 1}: end`} value={o.end} end onChange={end => setOverride(o.key, {end})} />
                         </div>
                       )}
                       <Checkbox label="Closed all day" checked={o.closed} onChange={closed => setOverride(o.key, {closed})} />
@@ -791,11 +837,26 @@ export function AppointmentDrawer({
           </div>
 
           <div className="form-grid">
-            <Field id="f-bookingWindowDays" label="Booking window (days)" error={err('bookingWindowDays')} hint="How far ahead people can book.">
+            <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
+              <Select
+                {...fld('slotStepMin')}
+                options={[
+                  {value: '', label: `Use meeting length (${durationMin > 0 ? `${durationMin} min` : 'default'})`},
+                  ...SLOT_STEPS.map(m => ({value: String(m), label: `${m} minutes`})),
+                  ...(v.slotStepMin && !SLOT_STEPS.includes(Number(v.slotStepMin)) ? [{value: String(v.slotStepMin), label: `${v.slotStepMin} minutes`}] : []),
+                ]}
+              />
+            </Field>
+            <Field id="f-bookingWindowDays" label="Booking window (days)" error={err('bookingWindowDays')} info="How far ahead people can book.">
               <input {...fld('bookingWindowDays')} inputMode="numeric" />
             </Field>
             <div className="field" data-invalid={err('minNotice') ? '' : undefined}>
-              <label htmlFor="f-minNotice">Minimum notice</label>
+              <div className="field-label-row">
+                <label htmlFor="f-minNotice">Minimum notice</label>
+                <InfoTip id="f-minNotice-hint" label="About minimum notice">
+                  No bookings closer to now than this.
+                </InfoTip>
+              </div>
               <div className="input-with-unit">
                 <input {...fld('minNotice')} inputMode="numeric" aria-invalid={err('minNotice') ? true : undefined} aria-describedby={err('minNotice') ? 'f-minNotice-error' : 'f-minNotice-hint'} />
                 <Select
@@ -809,13 +870,9 @@ export function AppointmentDrawer({
                   ]}
                 />
               </div>
-              {err('minNotice') ? (
+              {err('minNotice') && (
                 <p className="field-error" id="f-minNotice-error" role="alert">
                   {err('minNotice')}
-                </p>
-              ) : (
-                <p className="field-hint" id="f-minNotice-hint">
-                  No bookings closer to now than this.
                 </p>
               )}
             </div>
@@ -826,7 +883,7 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>Host</legend>
         {canPickHost ? (
-          <Field id="f-hostId" label="Who hosts it" error={err('hostId')} hint={hosts.error ? 'The list of people could not load; you host it.' : 'Their other bookings block these times too.'}>
+          <Field id="f-hostId" label="Who hosts it" error={err('hostId')} info="Their other bookings block these times too." hint={hosts.error ? 'The list of people could not load; you host it.' : undefined}>
             <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
           </Field>
         ) : (
@@ -841,10 +898,10 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>Description and link</legend>
         <div className="form-stack">
-          <Field id="f-description" label="Description" optional error={err('description')} hint="What guests should know before they book.">
+          <Field id="f-description" label="Description" optional error={err('description')} info="What guests should know before they book.">
             <textarea {...fld('description')} rows={4} />
           </Field>
-          <Field id="f-slug" label="Booking link" optional error={err('slug')} hint={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title.`}>
+          <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title.`}>
             <input {...fld('slug')} autoComplete="off" placeholder="intro-call" />
           </Field>
         </div>
@@ -863,8 +920,14 @@ export function AppointmentDrawer({
       </fieldset>
 
       <fieldset className="form-section">
-        <legend>Invitee questions</legend>
-        <p className="field-hint">Guests always give their name and email. Add anything else you need, in order.</p>
+        <legend>
+          <span className="field-label-row">
+            Invitee questions
+            <InfoTip id="questions-hint" label="About invitee questions">
+              Guests always give their name and email. Add anything else you need, in order.
+            </InfoTip>
+          </span>
+        </legend>
         <ol className="questions-list">
           {questions.map((q, i) => (
             <li key={q.key} className="question-row">
@@ -891,13 +954,16 @@ export function AppointmentDrawer({
                   />
                 </div>
               </div>
-              {q.kind === 'select' && (
+              {QUESTION_KIND_HINTS[q.kind] && <p className="field-hint">{QUESTION_KIND_HINTS[q.kind]}</p>}
+              {isChoiceKind(q.kind) && (
                 <div className="field">
-                  <label htmlFor={`q-${q.key}-options`}>Choices</label>
+                  <div className="field-label-row">
+                    <label htmlFor={`q-${q.key}-options`}>Choices</label>
+                    <InfoTip id={`q-${q.key}-options-hint`} label="About choices">
+                      One per line, 2 to {L.questionOptions}.
+                    </InfoTip>
+                  </div>
                   <textarea id={`q-${q.key}-options`} rows={3} value={q.options} onChange={e => setQuestion(q.key, {options: e.target.value})} placeholder={'Morning\nAfternoon'} aria-describedby={`q-${q.key}-options-hint`} />
-                  <p className="field-hint" id={`q-${q.key}-options-hint`}>
-                    One per line, 2 to {L.questionOptions}.
-                  </p>
                 </div>
               )}
               <Checkbox label="Required" checked={q.required} onChange={required => setQuestion(q.key, {required})} />
@@ -934,7 +1000,16 @@ export function AppointmentDrawer({
       </fieldset>
 
       <fieldset className="form-section">
-        <legend>Payment</legend>
+        <legend>
+          <span className="field-label-row">
+            Payment
+            {!prices.isPending && !prices.error && oneTimePrices.length > 0 && (
+              <InfoTip id="prices-hint" label="About payment">
+                None ticked: free. Guests pick one of the ticked prices when they book.
+              </InfoTip>
+            )}
+          </span>
+        </legend>
         {prices.isPending ? (
           <LoadingBlock rows={1} />
         ) : prices.error ? (
@@ -946,7 +1021,6 @@ export function AppointmentDrawer({
           <p className="field-hint">Free. Add a one-time price to the site's payments catalogue to charge for it.</p>
         ) : (
           <div className="form-stack">
-            <p className="field-hint">None ticked: free. Guests pick one of the ticked prices when they book.</p>
             {oneTimePrices.map(price => (
               <Checkbox
                 key={price.key}
@@ -982,7 +1056,7 @@ export function AppointmentDrawer({
 
       <fieldset className="form-section">
         <legend>After booking</legend>
-        <Field id="f-confirmationRedirectUrl" label="Redirect to" optional error={err('confirmationRedirectUrl')} hint="An https:// page guests go to after booking, instead of the confirmation.">
+        <Field id="f-confirmationRedirectUrl" label="Redirect to" optional error={err('confirmationRedirectUrl')} info="An https:// page guests go to after booking, instead of the confirmation.">
           <input {...fld('confirmationRedirectUrl')} inputMode="url" placeholder="https://example.com/thanks" />
         </Field>
       </fieldset>

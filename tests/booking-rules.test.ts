@@ -87,10 +87,53 @@ describe('parseAnswers', () => {
     const {answers, fields} = parseAnswers(questions, {'1': 'B', '2': '+44 20 7946 0000', '3': true, '99': 'ignored'});
     expect(fields).toEqual({});
     expect(answers).toEqual([
-      {questionId: 1, label: 'Topic', value: 'B'},
-      {questionId: 2, label: 'Phone', value: '+44 20 7946 0000'},
-      {questionId: 3, label: 'Terms', value: 'Yes'},
+      {questionId: 1, label: 'Topic', kind: 'select', value: 'B'},
+      {questionId: 2, label: 'Phone', kind: 'phone', value: '+44 20 7946 0000'},
+      {questionId: 3, label: 'Terms', kind: 'checkbox', value: 'Yes'},
     ]);
+  });
+
+  const more = [
+    {id: 4, label: 'Interests', kind: 'checkboxes' as const, required: true, options: ['Yoga', 'Pilates', 'Running']},
+    {id: 5, label: 'Level', kind: 'radio' as const, required: false, options: ['New', 'Regular']},
+    {id: 6, label: 'Work email', kind: 'email' as const, required: false, options: []},
+    {id: 7, label: 'Group size', kind: 'number' as const, required: false, options: []},
+    {id: 8, label: 'Start date', kind: 'date' as const, required: false, options: []},
+    {id: 9, label: 'Website', kind: 'url' as const, required: false, options: []},
+  ];
+
+  it('keeps several ticked choices in the host order, each once', () => {
+    const {answers, fields} = parseAnswers(more, {
+      '4': ['Running', 'Yoga', 'Yoga'],
+      '5': 'Regular',
+      '6': 'li@example.com',
+      '7': '3.5',
+      '8': '2026-03-14',
+      '9': 'https://example.com/about',
+    });
+    expect(fields).toEqual({});
+    expect(answers).toEqual([
+      {questionId: 4, label: 'Interests', kind: 'checkboxes', value: 'Yoga, Running', values: ['Yoga', 'Running']},
+      {questionId: 5, label: 'Level', kind: 'radio', value: 'Regular'},
+      {questionId: 6, label: 'Work email', kind: 'email', value: 'li@example.com'},
+      {questionId: 7, label: 'Group size', kind: 'number', value: '3.5'},
+      {questionId: 8, label: 'Start date', kind: 'date', value: '2026-03-14'},
+      {questionId: 9, label: 'Website', kind: 'url', value: 'https://example.com/about'},
+    ]);
+  });
+
+  it('refuses unknown choices, a missing required tick and badly formed answers', () => {
+    const {fields} = parseAnswers(more, {'4': [], '5': 'Expert', '6': 'li@', '7': 'three', '8': '2026-02-30', '9': 'javascript:alert(1)'});
+    expect(fields).toEqual({
+      'answers.4': 'Choose at least one option.',
+      'answers.5': 'Choose one of the options.',
+      'answers.6': 'Enter an email address like name@example.com.',
+      'answers.7': 'Enter a number, like 12 or 3.5.',
+      'answers.8': 'Enter a date like 2026-03-14.',
+      'answers.9': 'Enter a link that starts with https://.',
+    });
+    expect(parseAnswers(more, {'4': ['Yoga', 'Swimming']}).fields['answers.4']).toBe('Choose from the options shown.');
+    expect(parseAnswers(more, {'4': [{}]}).fields['answers.4']).toBe('Choose from the options shown.');
   });
 
   it('names each wrong answer', () => {

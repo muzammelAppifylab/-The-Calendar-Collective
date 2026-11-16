@@ -252,3 +252,69 @@
     padding-top: 0.45rem;
   }
 }
+
+/* ------------------------------------------------- role people (drawer) -- */
+.screen-roles .roles-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+}
+
+.role-people {
+  gap: 1.5rem;
+}
+
+.role-people-heading {
+  margin: 0 0 0.6rem;
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.role-people-invite {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+}
+
+.role-people-invite > .field,
+.role-people-invite > div:first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.role-people-list {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.75rem;
+  padding: 0;
+  list-style: none;
+}
+
+.role-people-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.role-people-list > li > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.role-people-link {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.role-people-link input {
+  flex: 1 1 14rem;
+  min-width: 0;
+}

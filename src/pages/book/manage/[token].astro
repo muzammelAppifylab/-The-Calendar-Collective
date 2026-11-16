@@ -79,7 +79,7 @@ const t = booking ? ticket(booking) : null;
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
 
-<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl>
+<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {

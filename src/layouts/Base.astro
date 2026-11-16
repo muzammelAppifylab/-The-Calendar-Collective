@@ -59,6 +59,11 @@ interface Props {
   secretInUrl?: boolean;
   /** The page's own structured data (src/lib/seo.ts): `postJsonLd(…)`. */
   jsonLd?: JsonLd;
+  /**
+   * A focused page with no site header or footer (the public booking pages, like a scheduling
+   * link): only the page itself and a small "Scheduling by <site>" link home under it.
+   */
+  bare?: boolean;
 }
 
 const {
@@ -76,6 +81,7 @@ const {
   noindex = false,
   secretInUrl = false,
   jsonLd,
+  bare = false,
 } = Astro.props;
 const name = site?.name ?? SITE.name;
 const fullTitle = title ? `${title} · ${name}` : name;
@@ -136,8 +142,9 @@ const structured = indexable
         portal has no router, so a link to it is a normal page load. Page scripts run on `astro:page-load`. */}
     <ClientRouter />
   </head>
-  <body data-viewer={viewer.state} data-static={hydrate ? '1' : undefined}>
+  <body data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
     <a class="skip-link" href="#main">Skip to content</a>
+    {!bare && (
     <header class="site-header">
       <div class="wrap site-header-inner">
         <a href="/" class="brand" data-astro-prefetch>
@@ -188,9 +195,18 @@ const structured = indexable
         </div>
       </div>
     </header>
+    )}
 
     <slot />
 
+    {bare ? (
+      <footer class="bare-footer">
+        <a href="/" class="bare-footer-brand" data-astro-prefetch>
+          <BrandMark site={site} />
+          <span data-brand-text="Scheduling by {name}">Scheduling by {name}</span>
+        </a>
+      </footer>
+    ) : (
     <footer class="site-footer">
       <div class="site-footer-panel">
         <div class="footer-grid-bg" aria-hidden="true"></div>
@@ -253,6 +269,7 @@ const structured = indexable
         </div>
       </div>
     </footer>
+    )}
 
     <script>
       import {logout, refreshSession, siteFetch} from '../platform/browser';

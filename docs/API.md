@@ -92,7 +92,7 @@ Auth: none for a FREE appointment while guest booking is on; otherwise signed in
   "timezone": "Europe/London",               // the booker's zone (emails, manage page)
   "firstName": "Maria", "lastName": "Lopez", // required for guests (≤ 80); optional signed in (defaults to the account name)
   "email": "maria@example.com",              // guests only (ignored when signed in: the account's address is used)
-  "answers": {"7": "B", "9": true},          // by question id; checkbox = true/false
+  "answers": {"7": "B", "9": true, "11": ["Yoga", "Running"]}, // by question id; checkbox = true/false; checkboxes = the ticked options; date = YYYY-MM-DD
   "priceKey": "consult-50",                  // paid only, when the appointment has several prices
   "gateway": "stripe",                       // paid only, after a 409 choose_gateway
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
@@ -197,7 +197,7 @@ Body (create; every field optional on PATCH):
   "dateOverrides": [{"date": "2026-12-24", "closed": true},
                     {"date": "2026-12-27", "closed": false, "start": "10:00", "end": "14:00"}],
   "questions": [{"label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
-               // kind: text | long_text | phone | select (2–20 options) | checkbox; ≤ 20 questions
+               // kind: text | long_text | email | phone | number | date | url | select, radio, checkboxes (2–20 different options) | checkbox; ≤ 20 questions
   "priceKeys": ["consult-50"]         // ≤ 5 one-time catalogue prices; [] = free
 }
 ```
@@ -227,7 +227,7 @@ with `site:booking:emails`); `cursor`.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, value}]`, `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
 
@@ -239,11 +239,15 @@ same public routes as `/book/<slug>/` (`GET /site-api/appointments/:slug`, `…/
 `POST /site-api/bookings`); nothing extra on the API side. What the page itself needs (owned by the
 pages/headers side, not this API):
 
-- Frameable: the site sends `X-Frame-Options: DENY` and a CSP (`src/platform/headers.ts`,
-  managed; `public/_headers`). The embed page must be served WITHOUT `X-Frame-Options` and with
-  `Content-Security-Policy: frame-ancestors *` (or the owner's allowed origins) on `/embed/*` ONLY.
-  The managed header code can't be edited: this needs a per-path override (the page setting its own
-  headers, or a platform upgrade). Keep every other path `DENY`.
+- Frameable: every other path sends `X-Frame-Options: DENY` (`src/platform/headers.ts`, managed).
+  The embed page sets `Content-Security-Policy: frame-ancestors *` on its own response, which
+  browsers apply instead of X-Frame-Options; nothing else is frameable.
+- Query: `mode=inline|pill`, `accent=1…6` (or `tag-1…6`), `theme=auto|light|dark`,
+  `text=` (the pill's words, trimmed, ≤ 40 characters, default "Book a time").
+- Snippets (from `/dashboard/embeds`): inline is an `<iframe>` of `/embed/<slug>/`; the floating
+  button is `<script src="<site>/embed.js" data-slug data-text data-accent data-theme async>`
+  (`public/embed.js`), which draws the pill on the host page and opens the embed in an overlay.
+- "Book" inside a frame opens `/book/<slug>/?start=` in a new tab (that page can't be framed).
 - Inside a third-party frame, cookies are third-party (`SameSite=Lax` cookies are NOT sent), so the
   visitor is a GUEST there: the embed can book free appointments with guest booking on. For paid or
   sign-in-only bookings, open `/book/<slug>/` in a new tab (`target="_blank" rel="noopener noreferrer"`).

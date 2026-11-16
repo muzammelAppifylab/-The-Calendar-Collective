@@ -13,16 +13,19 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useRef, useState} from 'react';
 
+import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
 import type {Abilities} from '../lib/types';
 import {logout} from '../platform/browser';
 import {
+  activityQuery,
   appointmentsQuery,
-  auditQuery,
+  bookingCalendarQuery,
   bookingSettingsQuery,
   bookingsQuery,
   bookingFilterOf,
   type BookingTab,
   BOOKING_TABS,
+  browserTimeZone,
   defaultBookingView,
   firstAuditQuery,
   firstTodayBookingsQuery,
@@ -39,6 +42,7 @@ import {
   twoFactorQuery,
   usersQuery,
 } from './queries';
+import {visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
 import {
   Avatar,
@@ -145,8 +149,10 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
   {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
   {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
-  {to: '/account', label: 'Your account', icon: 'user'},
 ];
+
+/** Pinned to the bottom of the sidebar: the visitor's own things. (The way back to the website: the logo and the user menu.) */
+const NAV_FOOT_ITEMS: NavItem[] = [{to: '/account', label: 'Your account', icon: 'user'}];
 
 /** The screen's title for the top bar and the tab: the deepest route's `staticData.title`. */
 function useScreenTitle() {
@@ -372,17 +378,14 @@ function Shell() {
           ))}
         </nav>
         <div className="app-sidebar-foot">
-          <div className="app-site-card">
-            <p className="app-site-card-title">
-              <Icon name="globe" size={16} />
-              Your website
-            </p>
-            <p className="app-site-card-text">Where visitors find you and book.</p>
-            <a className="app-site-card-link" href="/">
-              Open the website
-              <Icon name="arrow-right" size={14} />
-            </a>
-          </div>
+          <nav className="app-nav app-nav-foot" aria-label="Your account">
+            {NAV_FOOT_ITEMS.filter(item => allowed(item, abilities)).map(item => (
+              <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
+                <Icon name={item.icon} size={18} />
+                {item.label}
+              </Link>
+            ))}
+          </nav>
         </div>
       </aside>
       <button type="button" className="app-scrim" aria-label="Close the menu" tabIndex={-1} onClick={() => setOpen(false)} />
@@ -446,6 +449,12 @@ const rolesRoute = createRoute({
     warm(queryClient.ensureQueryData(rolesQuery), queryClient.ensureQueryData(permissionsQuery)),
   component: lazyRouteComponent(() => import('./screens/roles'), 'Roles'),
 });
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite',
+  staticData: {title: 'Role invitation'},
+  component: lazyRouteComponent(() => import('./screens/invite'), 'Invite'),
+});
 const appointmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/appointments',
@@ -459,14 +468,19 @@ const bookingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/bookings',
   staticData: {title: 'Bookings'},
-  // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param).
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab} => {
+  // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
+  // `?view=calendar`: the calendar instead of the list.
+  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
-    return tab && tab !== 'upcoming' ? {tab} : {};
+    return {...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
   },
-  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming'}),
+  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', calendar: search.view === 'calendar'}),
   loader: ({context: {queryClient}, deps}) =>
-    warm(queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab))))),
+    warm(
+      deps.calendar
+        ? queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date()), tz: browserTimeZone(), type: ''}))
+        : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab))))
+    ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
 });
 const embedsRoute = createRoute({
@@ -492,7 +506,17 @@ const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activity',
   staticData: {title: 'Activity'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(auditQuery)),
+  // `?kind=&period=&who=`: the filters live in the URL, so a filtered view can be shared or reloaded.
+  validateSearch: (search: Record<string, unknown>): {kind?: ActivityKind; period?: ActivityPeriod; who?: string} => {
+    const who = typeof search.who === 'string' ? search.who.trim().slice(0, ACTIVITY_SEARCH_MAX) : '';
+    return {
+      ...(isActivityKind(search.kind) ? {kind: search.kind} : {}),
+      ...(isActivityPeriod(search.period) ? {period: search.period} : {}),
+      ...(who ? {who} : {}),
+    };
+  },
+  loaderDeps: ({search}) => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
+  loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureInfiniteQueryData(activityQuery(deps))),
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),
 });
 
@@ -505,5 +529,6 @@ export const routeTree = rootRoute.addChildren([
   bookingSettingsRoute,
   usersRoute,
   rolesRoute,
+  inviteRoute,
   activityRoute,
 ]);

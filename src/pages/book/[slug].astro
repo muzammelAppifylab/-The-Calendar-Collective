@@ -21,7 +21,7 @@ import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
-import {BOOKING_LIMITS, type PublicAppointment} from '../../lib/booking';
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -54,6 +54,15 @@ if (appointment && !appointment.free) {
     prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Price => Boolean(p));
   }
 }
+// One-line answers: the input each kind of question gets (the server checks the same formats).
+const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>> = {
+  text: {type: 'text', autocomplete: 'off', maxlength: ANSWER_LINE_MAX},
+  email: {type: 'email', autocomplete: 'off', inputmode: 'email', maxlength: BOOKING_LIMITS.email, placeholder: 'name@example.com'},
+  phone: {type: 'tel', autocomplete: 'tel', inputmode: 'tel', maxlength: 32, placeholder: '+44 20 7946 0000'},
+  number: {type: 'text', autocomplete: 'off', inputmode: 'decimal', maxlength: 24, placeholder: '12'},
+  date: {type: 'date', autocomplete: 'off'},
+  url: {type: 'url', autocomplete: 'url', inputmode: 'url', maxlength: BOOKING_LIMITS.url, placeholder: 'https://example.com'},
+};
 const money = (p: Price) => formatMoney(p.amountCents, p.currency, 'en-GB');
 const priceText = !appointment || appointment.free
   ? 'Free'
@@ -83,7 +92,7 @@ const initials = (name: string) =>
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description}>
+    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} bare>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge />}
@@ -158,6 +167,30 @@ const initials = (name: string) =>
                           </span>
                         </label>
                       </div>
+                    ) : q.kind === 'radio' || q.kind === 'checkboxes' ? (
+                      <fieldset
+                        class="field bk-choices bk-options"
+                        id={`bk-q-${q.id}`}
+                        data-group
+                        data-question={q.id}
+                        data-kind={q.kind}
+                        data-required={q.required ? '1' : '0'}
+                        aria-describedby={q.kind === 'checkboxes' ? `bk-q-${q.id}-hint` : undefined}>
+                        <legend>
+                          {q.label} {q.required && <span class="bk-required">(required)</span>}
+                        </legend>
+                        {q.kind === 'checkboxes' && (
+                          <p class="field-hint" id={`bk-q-${q.id}-hint`}>
+                            Choose all that apply.
+                          </p>
+                        )}
+                        {q.options.map((option, i) => (
+                          <label class="bk-choice" for={`bk-q-${q.id}-${i}`}>
+                            <input id={`bk-q-${q.id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
+                            <span>{option}</span>
+                          </label>
+                        ))}
+                      </fieldset>
                     ) : (
                       <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'}>
                         <label for={`bk-q-${q.id}`}>
@@ -173,15 +206,7 @@ const initials = (name: string) =>
                             ))}
                           </select>
                         ) : (
-                          <input
-                            id={`bk-q-${q.id}`}
-                            name={`answers.${q.id}`}
-                            type={q.kind === 'phone' ? 'tel' : 'text'}
-                            autocomplete={q.kind === 'phone' ? 'tel' : 'off'}
-                            inputmode={q.kind === 'phone' ? 'tel' : undefined}
-                            maxlength="300"
-                            placeholder={q.kind === 'phone' ? '+44 20 7946 0000' : undefined}
-                          />
+                          <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} {...INPUT_ATTRS[q.kind]} />
                         )}
                       </div>
                     )
@@ -314,10 +339,11 @@ const initials = (name: string) =>
 }
 
 <script>
-  import {type Slot} from '../../lib/booking';
+  import {ANSWER_EMAIL_RE, ANSWER_LINE_MAX, ANSWER_NUMBER_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, DATE_RE, type Slot} from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
   import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
+  import {attemptKey, forgetAttempt} from '../../lib/idempotency';
   import {rules, type Rule} from '../../lib/rules';
   import {siteFetch} from '../../platform/browser';
 
@@ -442,9 +468,23 @@ const initials = (name: string) =>
           continue;
         }
         const list: Rule[] = [];
-        if (required) list.push(rules.required(kind === 'select' ? 'Choose one of the options.' : 'Answer this question.'));
-        list.push(rules.maxLength(kind === 'long_text' ? 2000 : 300));
+        if (required) {
+          list.push(
+            rules.required(
+              kind === 'checkboxes' ? 'Choose at least one option.' : kind === 'select' || kind === 'radio' ? 'Choose one of the options.' : 'Answer this question.',
+            ),
+          );
+        }
+        if (kind === 'checkboxes' || kind === 'radio' || kind === 'select') {
+          fieldRules[name] = list;
+          continue;
+        }
+        list.push(rules.maxLength(kind === 'long_text' ? L.answer : kind === 'url' ? L.url : kind === 'email' ? L.email : ANSWER_LINE_MAX));
         if (kind === 'phone') list.push(rules.pattern(PHONE_RE, 'Enter a phone number, like +44 20 7946 0000.'));
+        if (kind === 'email') list.push(rules.pattern(ANSWER_EMAIL_RE, 'Enter an email address like name@example.com.'));
+        if (kind === 'number') list.push(rules.pattern(ANSWER_NUMBER_RE, 'Enter a number, like 12 or 3.5.'));
+        if (kind === 'date') list.push(rules.pattern(DATE_RE, 'Enter a date like 2026-03-14.'));
+        if (kind === 'url') list.push(rules.pattern(ANSWER_URL_RE, 'Enter a link that starts with https://.'));
         fieldRules[name] = list;
       }
 
@@ -461,11 +501,20 @@ const initials = (name: string) =>
         return {ok: false, message: 'Choose a time first.'};
       }
       const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
-      const answers: Record<string, string | boolean> = {};
+      const answers: Record<string, string | boolean | string[]> = {};
       for (const field of root.querySelectorAll<HTMLElement>('[data-question]')) {
+        const id = field.dataset.question!;
+        if (field.dataset.kind === 'checkboxes') {
+          answers[id] = [...field.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.value);
+          continue;
+        }
+        if (field.dataset.kind === 'radio') {
+          answers[id] = field.querySelector<HTMLInputElement>('input:checked')?.value ?? '';
+          continue;
+        }
         const input = field.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea');
         if (!input) continue;
-        answers[field.dataset.question!] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value.trim();
+        answers[id] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value.trim();
       }
       const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
       const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
@@ -481,7 +530,11 @@ const initials = (name: string) =>
         successPath: '/thanks/',
         cancelPath: `/book/${encodeURIComponent(slug)}/`,
       };
-      const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body);
+      // One key per booking attempt: a double click, a retry or a reload gets the same booking, never a second.
+      const attempt = ['booking', slug, chosen.start, priceKey ?? '', gateway ?? '', as === 'guest' ? value('email') : ''];
+      const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body, {'idempotency-key': attemptKey(attempt)});
+      // A final answer (anything but "no answer" or a server error) ends this attempt.
+      if (res && res.status < 500) forgetAttempt(attempt);
       if (res?.status === 201 && data) {
         const checkout = data.checkout as {redirectUrl?: unknown} | null;
         if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {

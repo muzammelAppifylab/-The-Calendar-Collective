@@ -10,7 +10,6 @@ import {useMe} from '../shared';
 import {
   Badge,
   Button,
-  buttonClass,
   Card,
   EmptyState,
   ErrorNote,
@@ -319,17 +318,9 @@ export function Appointments() {
         title="Appointments"
         description="What people can book: each one has its own booking page, hours and questions."
         actions={
-          <>
-            {canMagic && (
-              <Link className={buttonClass({variant: 'ghost'})} to="/embeds">
-                <Icon name="code" size={18} />
-                Embeds
-              </Link>
-            )}
-            <Button icon="plus" onClick={() => setDrawer('new')}>
-              New appointment
-            </Button>
-          </>
+          <Button icon="plus" onClick={() => setDrawer('new')}>
+            New appointment
+          </Button>
         }
       />
 

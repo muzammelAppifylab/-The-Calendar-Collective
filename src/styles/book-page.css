@@ -6,10 +6,55 @@
  * pieces those pages need. Import AFTER booking.css, on those pages only. Tokens only, no hex.
  */
 
-/* A quiet surface page; the panel is the one card on it. */
+/* A quiet surface page with no site header or footer (Base `bare`), like a scheduling link:
+   the panel is the one card on it, centred in the window, with a small link home under it. */
 .book-page {
-  padding-block: var(--space-6) var(--space-8);
+  padding-block: var(--space-7) var(--space-5);
   background: var(--surface);
+}
+
+body[data-bare]:has(.book-page) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+body[data-bare] .book-page {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.bare-footer {
+  display: flex;
+  justify-content: center;
+  padding: var(--space-3) var(--space-4) var(--space-6);
+}
+
+.bare-footer-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.bare-footer-brand:hover {
+  color: var(--ink);
+}
+
+.bare-footer-brand:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.bare-footer-brand :is(.brand-logo, .brand-monogram) {
+  --brand-size: 20px;
 }
 
 /* The same surface behind the header, so its bar floats on the page instead of a white band. */
@@ -38,8 +83,22 @@ body:has(.book-page) {
 }
 
 .book-pane {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
   border-left: 1px solid var(--line);
+}
+
+/* The picker fills the pane's full height, so when the summary grows (a time is picked and
+   its "when" card appears) the calendar and times columns grow with it: no empty strip under them. */
+.book-pane > [data-step='pick']:not([hidden]) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+.book-pane > [data-step='pick'] > .booking-picker {
+  flex: 1 1 auto;
 }
 
 :is(.book-panel, .bk-reschedule) .booking-picker {
@@ -53,9 +112,11 @@ body:has(.book-page) {
   padding: var(--space-5);
 }
 
-/* Square days stay a calm size on a wide column. */
+/* The month fills its column (no dead strip on the right); on a wide single column (tablet)
+   it stops at a calm size and sits in the middle. */
 .bk-col-cal .cal {
-  max-width: 28rem;
+  max-width: 32rem;
+  margin-inline: auto;
 }
 
 .bk-col-times {
@@ -64,11 +125,23 @@ body:has(.book-page) {
   border-left: 1px solid var(--line);
 }
 
-/* The times scroll inside a fixed height; the column never grows the panel. */
+/* The times column is exactly as tall as the calendar beside it: `contain: size` keeps its long
+   list from sizing the row, the row's stretch gives it the calendar's height, and the list fills
+   what is left under its header and scrolls there. No gap under the last time, no taller panel. */
+:is(.book-panel, .bk-reschedule) .bk-col-times {
+  display: flex;
+  flex-direction: column;
+  contain: size;
+}
+
 :is(.book-panel, .bk-reschedule) .slots.is-scroll {
-  height: 24rem;
+  flex: 1 1 0;
+  min-height: 0;
+  height: auto;
   max-height: none;
   align-content: start;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 
 .book-panel [data-step='details'] {
@@ -353,6 +426,35 @@ body:has(.book-page) {
 
 .bk-choice input {
   accent-color: var(--accent);
+}
+
+/* A multiple-choice or checkboxes question: the same cards, inside a `.field`. */
+.bk-options .field-hint {
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.field .bk-choice input[type='radio'],
+.field .bk-choice input[type='checkbox'] {
+  flex: none;
+  width: 18px;
+  min-height: 0;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.bk-options .bk-choice {
+  font-weight: 400;
+}
+
+.bk-options .bk-choice span {
+  overflow-wrap: anywhere;
+}
+
+.bk-options[data-invalid] .bk-choice {
+  border-color: var(--danger);
 }
 
 .bk-choice-price {
@@ -846,21 +948,41 @@ body:has(.book-page) {
   margin-inline: auto;
 }
 
-.bk-embed-snippet {
-  display: grid;
-  gap: var(--space-3);
-  max-width: 760px;
-  margin: var(--space-6) auto 0;
+/* Pill mode: the page is the host's stand-in; the pill opens the calendar in a dialog. */
+.bk-embed-page.is-pill {
+  background: var(--surface);
 }
 
-.bk-embed-snippet h2 {
-  margin: 0;
+.bk-embed-page .ms-dialog .ms-embed {
+  max-width: none;
 }
 
-.bk-embed-snippet p {
-  margin: 0;
+.ms-embed-heading {
+  flex: 1;
+  min-width: 0;
+}
+
+.ms-close {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
   color: var(--muted);
-  font-size: 0.9375rem;
+  cursor: pointer;
+}
+
+.ms-close:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+.ms-close:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 /* ------------------------------------------------------------- responsive -- */
@@ -880,7 +1002,7 @@ body:has(.book-page) {
 /* Phone: everything stacks; the times keep their own short scroll. */
 @media (max-width: 640px) {
   .book-page {
-    padding-block: var(--space-4) var(--space-7);
+    padding-block: var(--space-4) var(--space-3);
   }
 
   :is(.book-panel, .bk-reschedule) .booking-picker {
@@ -900,6 +1022,12 @@ body:has(.book-page) {
 
   .bk-col-cal .cal-grid {
     border-spacing: 3px;
+  }
+
+  /* Stacked: the times sit under the calendar, sized by their own list, with a short scroll. */
+  :is(.book-panel, .bk-reschedule) .bk-col-times {
+    display: block;
+    contain: none;
   }
 
   :is(.book-panel, .bk-reschedule) .slots.is-scroll {

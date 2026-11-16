@@ -465,3 +465,18 @@
     padding: var(--space-4);
   }
 }
+
+/* A booking's answers (the detail drawer): ticked choices as chips; paragraphs keep their lines. */
+.answer-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answer-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

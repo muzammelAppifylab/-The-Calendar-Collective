@@ -1,0 +1,57 @@
+/**
+ * Pure date helpers for the bookings calendar, in the admin's browser zone (the same zone
+ * the list uses). Weeks start on Monday, like the server's "This week". Kept apart from the
+ * (lazy) screen so the route's loader can warm the same range the screen asks for.
+ */
+import {localDateKey} from './booking-shared';
+
+export type CalendarMode = 'month' | 'week' | 'day';
+export const CALENDAR_MODES: CalendarMode[] = ['month', 'week', 'day'];
+
+export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+/** Monday of the week holding `d`. */
+export const startOfWeek = (d: Date) => addDays(startOfDay(d), -((d.getDay() + 6) % 7));
+
+/** The days a mode shows around `anchor`: 42 for a month grid (6 weeks), 7 for a week, 1 for a day. */
+export function visibleDays(mode: CalendarMode, anchor: Date): Date[] {
+  const first =
+    mode === 'month' ? startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1)) : mode === 'week' ? startOfWeek(anchor) : startOfDay(anchor);
+  const count = mode === 'month' ? 42 : mode === 'week' ? 7 : 1;
+  return Array.from({length: count}, (_, i) => addDays(first, i));
+}
+
+/** The `from` / `to` dates (inclusive, YYYY-MM-DD) the calendar route is asked for. */
+export function visibleRange(mode: CalendarMode, anchor: Date): {from: string; to: string} {
+  const days = visibleDays(mode, anchor);
+  return {from: localDateKey(days[0]!), to: localDateKey(days.at(-1)!)};
+}
+
+/** The next / previous month, week or day. */
+export function stepAnchor(mode: CalendarMode, anchor: Date, by: 1 | -1): Date {
+  if (mode === 'month') return new Date(anchor.getFullYear(), anchor.getMonth() + by, 1);
+  return addDays(anchor, mode === 'week' ? 7 * by : by);
+}
+
+const monthTitle = new Intl.DateTimeFormat(undefined, {
+  month: 'long',
+  year: 'numeric',
+});
+const dayTitle = new Intl.DateTimeFormat(undefined, {
+  weekday: 'long',
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+});
+const shortDay = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+});
+
+/** "November 2026", "16 – 22 Nov 2026", "Thursday, 19 November 2026". */
+export function calendarTitle(mode: CalendarMode, anchor: Date): string {
+  if (mode === 'month') return monthTitle.format(anchor);
+  if (mode === 'day') return dayTitle.format(anchor);
+  const days = visibleDays('week', anchor);
+  return `${shortDay.format(days[0]!)} – ${shortDay.format(days[6]!)} ${days[6]!.getFullYear()}`;
+}

@@ -14,19 +14,42 @@ rebuild what is here.
 Placeholders written as double braces around an UPPER_CASE name are filled in by the platform.
 The filled-in copy, which wins over this file when they differ, is what the editor
 gives you (`/etc/claude-code/CLAUDE.md`, `{{DOCS_DIR}}/`); outside the editor,
-`npm run platform -- docs` saves it to `.platform/docs/` (start with `core.md`).
+`npm run platform -- docs --site <a hosted site's address>` saves it to `.platform/docs/` (start with `core.md`).
+**A placeholder still in double braces is not filled in** (on a developer's own computer, or any copy
+outside the editor): never fetch, open or paste it as a URL, path or value, and never fill it in (this file
+is compared byte for byte). Read `docs/agent/<topic>.md` in this folder instead of `{{DOCS_DIR}}` or
+`{{DOCS_URL}}`; for any other one, `DEVELOPERS.md` or `STORE-LISTING.md`, if present, says what it is on
+that computer; otherwise it isn't available there: do the task without it and say so in one line.
 
-## First: is this site on the required template version? (0.10.11)
-Read `version` in `template.json` at the start of a session, new or resumed, before anything else. **If it's below 0.10.11, this site
-has security problems these rules can't fix for it:** someone could take over its admin, password sign-up and sign-in don't
-work once deployed, and every database query is slow.
+## First: is this site on the required template version? (0.10.22)
+Read `version` in `template.json` at the start of a session, new or resumed, before anything else. **If it's below 0.10.22, this site
+has problems these rules can't fix for it:** below 0.10.22 file uploads can fail on a custom domain and are limited to 100 MB; below 0.10.21 a list bound as one raw-SQL parameter (`unnest(${ids}::text[])`,
+`= ANY(${ids})`) fails on the live database with `malformed array literal` although every local test passes; below 0.10.20 `npm run platform -- check` puts a half-done merge back
+with the wrong file, and on a developer's computer its AI can open a placeholder as a link; below 0.10.19 it can't tell when the template's own files
+were changed, and a Windows copy can change their line endings; below 0.10.18 its sample data doesn't stop on a database in use, and it can't be
+signed in to on a developer's own computer; below 0.10.17 it ships packages with known security problems (`undici`);
+below 0.10.16 someone could take over an account by signing up with its address first, and
+limits on sign-in can be got around. Below 0.10.11, someone could also take
+over its admin, password sign-up and sign-in don't work once deployed, and every database query is slow.
 
 **Upgrade it now, as your first step, without asking.** The owner won't know what to answer, and nothing reaches visitors until they
-publish. Say one plain line, such as "I'm updating your site first because of a security problem, then I'll do what you asked", follow
+publish. Say one plain line, such as "I'm updating your site first. Hold off publishing until I'm done, then I'll do what you asked", follow
 `upgrade.md`, then do their task. A question from the owner that changes nothing can be answered first. Upgrade before anything that
-changes a file. If the owner has said not to upgrade, do their task, and upgrade next session unless they say no again.
-If it can't finish, `upgrade.md` says how to put everything back: then do their task, say so in plain words, and try again next session. Never patch
+changes a file. No `template.json` means this site wasn't built from a template: skip this. A `.review/REVIEW.md` means this is a read-only review copy: never upgrade it. If `.platform/upgrade-failed` holds this required version, an upgrade already failed: skip it, do their task, and say so in one line. If the owner has said not to upgrade, do their task, and upgrade next session unless they say no again.
+If it can't finish, `upgrade.md` says how to put everything back: then do their task and say so in plain words. Never patch
 these problems by hand in your own code, and never publish a half-done upgrade.
+
+**On a developer's own computer.** If `DEVELOPERS.md` exists at the top of this project, read it first: it says how this
+copy is set up and kept up to date. If `git remote -v` lists `upstream` (the template repository it was cloned from), an
+upgrade is a merge, not `upgrade.md` step 1: commit everything, `git fetch upstream --tags`, then
+`git merge "$(git describe --tags --abbrev=0 upstream/main)"` (the newest release, at least the required version), solve conflicts (`package-lock.json`: `git checkout --theirs package-lock.json`, then `npm install`;
+the template's managed files and `AGENTS.md`: take the template's), then follow `upgrade.md` from step 2 and check it. A
+copy with no shared history merges once with `--allow-unrelated-histories`. No `upstream` and no editor: add the template's
+repository as `upstream` (`DEVELOPERS.md` names it) and merge; there is no copy to download. Never edit the template's own
+files: `src/platform/`, `docs/agent/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `template.json`, `CHANGELOG.md`, `scripts/platform.mjs`,
+`scripts/managed-files.json`. They are compared byte for byte with the release `template.json` names, and a store
+submission that changed or deleted one is refused; put one back with `git checkout v<the version in template.json> -- <file>`.
+`npm run platform -- check` compares them. Before saying a store listing is ready: `DEVELOPERS.md` "For your AI".
 
 ## Every task: the current rules first, then the owner's words
 These rules are kept up to date by the platform and can be newer than this site's code, which stays
@@ -41,6 +64,7 @@ as it was built. The owner is not an engineer: they say WHAT they want; HOW is y
 4. A doc names something this site does not have yet (a helper in `src/platform/`, a script command):
    its platform code is older than the doc. The required version above comes first. Otherwise never add
    it inside `src/platform/` (managed); do the task in your own code (`src/server/`, `src/pages/`…) following the doc's pattern.
+   Asked for a security check, or asked to go live for the first time: run "The full security check" in `review.md`.
 5. Before saying it's done, check it works: `npm run build`, `npm test`, and the page in the Preview.
 6. **Then review it, every task that touched a route, a query, a page that reads data, a permission,
    a form, a payment, a job or an outside call: run `review.md` (security with AUTHORIZATION first,
@@ -67,7 +91,7 @@ upgraded and can be older; when they differ, the current copy wins:
 | `site-api.md` | any server route or backend code |
 | `background-jobs.md` | anything that happens later, on a schedule, with retries: reminders, follow-ups, summaries, cleanups |
 | `files.md` | anything that stores a file a person picks (photos, documents, attachments, avatars, audio, video) or shows one back |
-| `publishing.md` | git, scripts, dependencies, config, the Preview, going live |
+| `publishing.md` | git, scripts, dependencies, config, redirects, the Preview, going live |
 | `payments.md` | anything sold: a Buy or Subscribe button, a price, checkout, a membership or paid page, orders, refunds |
 | `orders-and-stock.md` | anything charged, booked or limited: bookings, tickets, seats, stock, coupons with a limit, your own payment provider |
 | `plans-catalogue.md` | the platform's plans an owner resells (sign-up links to their studio), not the site's own products; their real plans: `npm run platform -- plans --write` |
@@ -91,7 +115,8 @@ browser ──► /dashboard (React SPA) ──── fetch ─────► H
 - **`src/platform/` is the MANAGED core** (config, platform client, guards, the whole auth
   system in `src/platform/auth/`, browser helpers, sanitizer). Never edit it:
   `npm run platform -- upgrade` replaces it (that is how security fixes reach this site).
-  `docs/agent/` is managed the same way. Your code: `src/server/`, `src/pages/`, `src/portal/`,
+  `docs/agent/`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `template.json`, `CHANGELOG.md`, `scripts/platform.mjs` and
+  `scripts/managed-files.json` are managed the same way (`npm run platform -- check` compares them). Your code: `src/server/`, `src/pages/`, `src/portal/`,
   `src/content/`, `src/lib/`, `src/styles/`, `prisma/`.
 - **One Worker, one build, one deploy.** No second Worker, no KV/R2/D1/queues/Durable Objects.
   Later and scheduled work is the platform's background jobs (`background-jobs.md`): handlers in
@@ -155,6 +180,8 @@ with "View as admin" on the app's page in the dashboard, or the shield in the Pr
 the only way in, with no password or sign-up, so never create, seed or change an admin. Other admins
 are made in its Users screen. Say exactly that when they ask how
 to reach the admin, and put the app's admin screens inside `/dashboard`.
+On a developer's own computer with no Site Key only, local development mode prints account codes in the
+terminal and `npm run platform -- dev-admin <email>` makes a local admin, never an owner (`auth.md`).
 
 ## Which kind of page (decide FIRST, every time)
 | The page is… | Build it as |
@@ -250,7 +277,7 @@ whole-table loops, nothing big in module memory (`performance.md`).
   `NAV_GROUPS` item with its `icon`; gated: an `ability` on its
   catalogue entry (`/me` and `Abilities` follow).
 - **An admin-only feature**: ONE entry in `CATALOGUE` (`src/server/permissions.ts`: codename,
-  title, group, `ability`, default `roles`; no migration), routes behind
+  title, group, `ability`, default `roles`; no migration) and its line in `tests/permissions.test.ts`, routes behind
   `requirePermission(PERMISSIONS.X)` (own records: `can`), nav item `ability: '<ability>'`
   (`roles-and-permissions.md`). Never gate on a role slug.
 - **A list + detail** (data in the Site Database, like `/jobs`): data route first; the list is a list
@@ -279,10 +306,12 @@ whole-table loops, nothing big in module memory (`performance.md`).
   query shape, `migrate dev --create-only`, BEGIN/COMMIT, `migrate dev`, then
   `npx prisma generate`), then a Site API route (`site-api.md`), then the page or portal screen
   that calls it.
-- **A file upload** (photos, documents, attachments): `files.md`. Your route asks
-  `createUpload()` (`src/platform/files.ts`), the browser sends the bytes with `putFile()`, your
-  route confirms with `completeUpload()` and keeps the file id in your own table. Private by
-  default; show files through your route (it checks access, then redirects to a short link).
+- **A file upload** (photos, documents, attachments): `files.md`. Your route checks the file
+  against THIS feature's own limits first (types, a max size that fits it: an avatar is not a
+  video, who may upload), then asks `createUpload()` (`src/platform/files.ts`); the browser sends
+  the bytes straight to storage with `putFile()` (the page calls `allowFileUploads()`); your route
+  confirms with `completeUpload()` and keeps the file id in your own table. Private by default;
+  show files through your route (it checks access, then redirects to a short link).
 - **Something to sell** (a product, a booking fee, a membership): `payments.md`. Create the
   sandbox price (`npm run platform -- prices add …`), put `<BuyButton price="<key>" />` on the
   page, record what was bought in `src/server/payments-hooks.ts`, gate member pages with
@@ -329,6 +358,9 @@ whole-table loops, nothing big in module memory (`performance.md`).
   to 7 days: long when a route clears it on change, short when nothing does; `cache.md` "How long to
   keep it"), and every route that saves it calls `cache.del` / `delPrefix` right after the write.
   Never cache sessions, permissions, carts, or the prices a quote or order charges.
+- **Redirects**: exact ones may stay in astro.config `redirects`; a catch-all (`[...rest]`, `[...slug]`)
+  never goes there (the publish fails): put it in `public/_redirects` as `/old/* /new/:splat 301`
+  (`publishing.md` "Redirects").
 - Keep `@astrojs/cloudflare` 14.x, npm + committed `package-lock.json`, no wrangler config,
   `imageService: 'compile'` (build-time only; never a runtime transform), `session: false`,
   `security.csp` on, `public/_headers` in step with `src/platform/headers.ts`.
@@ -348,7 +380,7 @@ whole-table loops, nothing big in module memory (`performance.md`).
   others can read, or an outside service the person didn't ask for. Show a name instead; if a
   person must recognise an address, mask it (`m•••@gmail.com`). Never copy emails into your own
   tables (join on `users.id`).
-- Edit `src/platform/**` or `docs/agent/**` (managed), weaken a guard, `sameOrigin`, `csrf`,
+- Edit `src/platform/**`, `docs/agent/**` or another managed file (above), weaken a guard, `sameOrigin`, `csrf`,
   the rate limits, the cookie flags or the CSP, or write auth, token, cookie or password code.
 - Put a secret in code, a file, a log, the browser or git; read `env` outside `config`; ask for
   a secret's value; call another service with a key from anywhere but `config.ownerSecret`, or

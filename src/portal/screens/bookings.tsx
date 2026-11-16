@@ -2,7 +2,7 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {type BookingAdminRow, DATE_RE} from '../../lib/booking';
+import {ANSWER_EMAIL_RE, ANSWER_URL_RE, type BookingAdminRow, type BookingAnswer, DATE_RE} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
@@ -29,6 +29,7 @@ import {
   pricesQuery,
 } from '../queries';
 import {useMe, when} from '../shared';
+import {BookingCalendar} from './booking-calendar';
 import {
   Badge,
   Button,
@@ -45,6 +46,7 @@ import {
   type MenuItem,
   PageHeader,
   SearchInput,
+  SegmentedControl,
   Select,
   Skeleton,
   Tabs,
@@ -82,6 +84,64 @@ const EMPTY_TEXT: Record<BookingTab, string> = {
 
 type Row = BookingAdminRow;
 
+/** A calendar date answer (`2026-03-14`) as "14 Mar 2026", read in UTC so it never shifts a day. */
+const answerDate = (value: string) =>
+  DATE_RE.test(value)
+    ? new Date(`${value}T00:00:00Z`).toLocaleDateString(undefined, {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'UTC',
+      })
+    : value;
+
+/** One saved answer, shown by the kind of question it answered (old answers have no kind: plain text). */
+function AnswerValue({answer}: {answer: BookingAnswer}) {
+  const {kind, value} = answer;
+  const values = answer.values ?? (kind === 'checkboxes' && value ? value.split(', ') : null);
+  if (!value && !values?.length) return <span className="muted">No answer</span>;
+  if (kind === 'checkboxes' && values) {
+    return (
+      <ul className="answer-chips" aria-label={`${values.length} chosen`}>
+        {values.map(v => (
+          <li key={v}>
+            <Badge icon="check">{v}</Badge>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+  if (kind === 'radio' || kind === 'select') return <Badge>{value}</Badge>;
+  if (kind === 'checkbox')
+    return (
+      <Badge tone={value === 'Yes' ? 'success' : 'neutral'} icon={value === 'Yes' ? 'check' : undefined}>
+        {value}
+      </Badge>
+    );
+  if (kind === 'date') return <span className="num">{answerDate(value)}</span>;
+  if (kind === 'url' && ANSWER_URL_RE.test(value)) {
+    return (
+      <a href={value} target="_blank" rel="noopener noreferrer nofollow" className="answer-text">
+        {value}
+      </a>
+    );
+  }
+  if (kind === 'email' && ANSWER_EMAIL_RE.test(value))
+    return (
+      <a href={`mailto:${value}`} className="answer-text">
+        {value}
+      </a>
+    );
+  if (kind === 'phone')
+    return (
+      <a href={`tel:${value.replace(/[^+0-9]/g, '')}`} className="num">
+        {value}
+      </a>
+    );
+  if (kind === 'number') return <span className="num">{value}</span>;
+  return <span className="answer-text">{value}</span>;
+}
+
 /** The time now, updated once a minute: the "Now / In 25 min" chips. */
 function useNow() {
   const [now, setNow] = useState(() => Date.now());
@@ -111,6 +171,10 @@ export function Bookings() {
   const navigate = useNavigate();
   const params = useSearch({from: '/bookings'});
   const tab: BookingTab = params.tab ?? 'upcoming';
+  // `?view=calendar`: the calendar instead of the list (the status tabs, When and search are list-only).
+  const calendar = params.view === 'calendar';
+  const pickLayout = (layout: 'list' | 'calendar') =>
+    void navigate({to: '/bookings', search: {...(params.tab ? {tab: params.tab} : {}), ...(layout === 'calendar' ? {view: 'calendar' as const} : {})}, replace: true});
 
   const [view, setView] = useState<BookingView>(() => defaultBookingView(tab));
   // The tab lives in the URL; the rest of the view follows it.
@@ -121,7 +185,7 @@ export function Bookings() {
   const [search, setSearch] = useState('');
   const [range, setRange] = useState({from: '', to: ''});
   const [rangeError, setRangeError] = useState<string | null>(null);
-  const list = useInfiniteQuery({...bookingsQuery(filter), enabled: filter.when !== 'range' || Boolean(filter.from && filter.to)});
+  const list = useInfiniteQuery({...bookingsQuery(filter), enabled: !calendar && (filter.when !== 'range' || Boolean(filter.from && filter.to))});
   const rows = list.data?.pages.flatMap(page => page.items);
   const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKey))});
   const priceName = (key: string) => {
@@ -188,14 +252,15 @@ export function Bookings() {
     day.rows.push(row);
   }
 
-  const filtered = Boolean(view.search || view.type || view.date !== 'any');
+  const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.date !== 'any');
   const rowError = cancel.error ?? noShow.error;
 
   const actionsFor = (b: Row) => {
     if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
     if (!canManage) return <IconButton icon="eye" size="sm" label={`View ${b.invitee.name}'s booking`} onClick={() => setViewing(b.id)} />;
     const started = new Date(b.startsAt).getTime() <= now;
-    const cancellable = (b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT') && new Date(b.endsAt).getTime() > now;
+    // An unpaid booking frees its seat by itself when the payment hold ends (the server refuses to cancel it).
+    const cancellable = b.status === 'CONFIRMED' && new Date(b.endsAt).getTime() > now;
     const items: MenuItem[] = [
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
       {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
@@ -347,12 +412,16 @@ export function Bookings() {
 
   return (
     <div className="app-page app-page-medium screen-bookings density-dense">
-      <PageHeader title="Bookings" description={`Every booking, by day, in your time (${filter.tz.replaceAll('_', ' ')}).`} />
+      <PageHeader
+        title="Bookings"
+        description={`${calendar ? 'Every active booking on a calendar' : 'Every booking, by day'}, in your time (${filter.tz.replaceAll('_', ' ')}).`}
+      />
 
       {/* Zapier's Zap history: one row of outlined filter fields (icon + label + value), then "Clear all". */}
       <div className="bk-filter-bar">
         <div className="bk-filter-row">
-          <div className="bk-filter">
+          {!calendar && (
+            <div className="bk-filter">
             <Icon name="calendar" size={16} className="bk-filter-icon" />
             <label className="bk-filter-label" htmlFor="bk-filter-when">
               When
@@ -367,7 +436,8 @@ export function Bookings() {
               }}
               options={DATE_OPTIONS}
             />
-          </div>
+            </div>
+          )}
           <div className="bk-filter">
             <Icon name="layers" size={16} className="bk-filter-icon" />
             <label className="bk-filter-label" htmlFor="bk-filter-type">
@@ -384,6 +454,7 @@ export function Bookings() {
               ]}
             />
           </div>
+          {!calendar && (
           <form className="bk-search" role="search" onSubmit={onSearch} noValidate>
             <SearchInput
               label={abilities?.seeBookingEmails ? 'Search bookings by guest name or email' : 'Search bookings by guest name'}
@@ -396,14 +467,26 @@ export function Bookings() {
               Search
             </Button>
           </form>
+          )}
           {filtered && (
             <button type="button" className="link-button bk-clear" onClick={clearFilters}>
               Clear all
             </button>
           )}
+          <div className="bk-layout">
+            <SegmentedControl
+              label="Show bookings as"
+              value={calendar ? 'calendar' : 'list'}
+              onChange={pickLayout}
+              options={[
+                {value: 'list', label: <><Icon name="list" size={16} /> List</>},
+                {value: 'calendar', label: <><Icon name="calendar" size={16} /> Calendar</>},
+              ]}
+            />
+          </div>
         </div>
 
-        {view.date === 'range' && (
+        {!calendar && view.date === 'range' && (
           <form className="bk-range" onSubmit={applyRange} noValidate aria-label="Date range">
             <div className="bk-range-fields">
               <div className="field bk-range-field" data-invalid={rangeError ? '' : undefined}>
@@ -427,6 +510,9 @@ export function Bookings() {
         )}
       </div>
 
+      {calendar ? (
+        <BookingCalendar type={view.type} tz={filter.tz} onOpen={setViewing} />
+      ) : (
       <Tabs label="Booking status" items={BOOKING_TABS} value={tab} onChange={pickTab}>
         <div className="bk-panel">
           {rowError && <ErrorNote error={rowError} />}
@@ -435,6 +521,7 @@ export function Bookings() {
           <LoadMore query={list} />
         </div>
       </Tabs>
+      )}
 
       <Drawer
         open={viewing !== null}
@@ -479,7 +566,7 @@ export function Bookings() {
             />
             <Card title="Answers">
               {d.answers.length ? (
-                <DefinitionList items={d.answers.map(a => ({label: a.label, value: a.value || <span className="muted">No answer</span>}))} />
+                <DefinitionList items={d.answers.map(a => ({label: a.label, value: <AnswerValue answer={a} />}))} />
               ) : (
                 <p className="muted">No questions were asked.</p>
               )}

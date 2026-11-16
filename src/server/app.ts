@@ -9,9 +9,11 @@ import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
+import {activityRoutes} from './routes/activity';
 import {appointmentRoutes} from './routes/appointments';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
+import {roleAccessRoutes} from './routes/role-access';
 import {siteRoutes} from './routes/site';
 
 /**
@@ -26,6 +28,7 @@ import {siteRoutes} from './routes/site';
  *   GET  /me            the visitor + what the UI may show them
  *   *    /auth/...      sign-up, sign-in, sessions, passwords   platform/auth/routes.ts
  *   *    /admin/...     users, roles, audit log (admins)        platform/auth/admin.ts
+ *   *    /role-access/... who has a role, role invitations       routes/role-access.ts
  *   GET  /site          the site's brand                        routes/site.ts
  *   *    /checkout/...  start and confirm a payment             routes/checkout.ts
  *   *    /memberships/... the member's memberships               routes/checkout.ts
@@ -78,11 +81,13 @@ export const app = new Hono()
 
   .route('/auth', authRoutes(authSettings))
   .route('/admin', adminRoutes)
+  .route('/role-access', roleAccessRoutes)
   .route('/site', siteRoutes)
   .route('/memberships', membershipRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
+  .route('/activity', activityRoutes)
 
   .notFound(c => c.json(problem('not_found', 'No such Site API route.'), 404))
   .onError((err, c) => {

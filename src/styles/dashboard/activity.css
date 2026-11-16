@@ -1,0 +1,155 @@
+/* =================================================== activity screen ==
+ * /dashboard/activity: one card holding the toolbar (search + filters) and the table.
+ */
+
+.screen-activity .activity-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.screen-activity .activity-search {
+  display: flex;
+  flex: 1 1 18rem;
+  min-width: 0;
+  max-width: 26rem;
+}
+
+.screen-activity .activity-search .search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* An outlined field: icon + label + a borderless select; the field shows the focus ring. */
+.screen-activity .activity-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 40px;
+  padding-inline-start: 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.screen-activity .activity-filter:hover {
+  border-color: var(--ink);
+}
+
+.screen-activity .activity-filter:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.screen-activity .activity-filter-icon {
+  flex: none;
+  color: var(--subtle);
+}
+
+.screen-activity .activity-filter-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.screen-activity .activity-filter .select {
+  min-width: 0;
+}
+
+.screen-activity .activity-filter .select select {
+  width: 100%;
+  min-height: 38px;
+  padding: 0 2.25rem 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.screen-activity .activity-filter .select select:focus-visible {
+  outline: none;
+}
+
+.screen-activity .activity-clear {
+  padding: var(--space-2) var(--space-1);
+  color: var(--accent-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* ---- Table cells ---- */
+.screen-activity .activity-event {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.screen-activity .activity-event .list-row-icon {
+  flex: none;
+}
+
+.screen-activity .activity-event-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.screen-activity .activity-event-title {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.screen-activity .activity-event-title strong {
+  font-weight: 600;
+}
+
+.screen-activity .activity-event-sub {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.screen-activity .activity-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+}
+
+.screen-activity .activity-when {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The empty state sits inside the card, under the toolbar. */
+.screen-activity .card > .empty-state {
+  border: 0;
+}
+
+@media (max-width: 720px) {
+  .screen-activity .activity-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .screen-activity .activity-filter {
+    flex: 1 1 12rem;
+  }
+}

@@ -10,7 +10,7 @@ read-when: before git push, when the owner asks how changes go live, when the Pr
   Migrate (pending `prisma/migrations` on the live Site Database; a failure keeps the old version
   live; destructive SQL waits for approval) → Deploy → Live. Redeploy of an earlier deployment is
   the rollback (database migrations stay applied: they must be backward-compatible, `database.md`).
-- **A publish failed on a migration, or you're about to write one:** read `/opt/ezy/live-migrations.json` first (`database.md`
+- **A publish failed on a migration, or you're about to write one:** read `{{LIVE_MIGRATIONS_FILE}}` first (`database.md`
   "What the live database has").
 - The site answers on its free address (`{{SITE_ORIGIN_PATTERN}}`) and on any custom domain the
   owner connects in the site's Domains tab. `{{API_PREFIX}}/*` on every one of those hosts is the
@@ -32,6 +32,19 @@ read-when: before git push, when the owner asks how changes go live, when the Pr
   canonical URLs and the sitemap know it); nothing secret reaches the Build.
 - The project sits at the repository root. `node_modules`, `dist`, `.env`, `.dev.vars`,
   `src/generated` are never committed (`.gitignore`).
+
+## Redirects
+- An exact redirect (one old address to one new one) may stay in astro.config `redirects`:
+  `redirects: {'/old-page': '/new-page/'}`.
+- NEVER a catch-all there: no `[...rest]` or `[...slug]` in a `redirects` source or
+  destination. Astro turns it into a `_redirects` rule the hosting refuses (a destination with `*`,
+  or one ending in `/index.html`, read as an endless loop), and the publish fails.
+- Catch-all redirects go in `public/_redirects`, one rule per line, in Cloudflare's format:
+  `/old/* /new/:splat 301` (`*` in the source, `:splat` in the destination; a named part:
+  `/posts/:slug /blog/:slug/ 301`). Never a destination ending in `.html` or `/index.html`: link to
+  the page's address (`/new/`).
+- Limits: 2,000 exact and 100 catch-all rules, 1,000 characters a rule. The publish checks
+  `_redirects` before it goes live and names the line to fix.
 
 ## Preview (the editor)
 - The editor runs `npm run dev` for the Preview pane: keep it working and serving at `/`. Never

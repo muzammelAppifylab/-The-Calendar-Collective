@@ -4,7 +4,13 @@ import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
 import {
+  ANSWER_EMAIL_RE,
+  ANSWER_LINE_MAX,
+  ANSWER_NUMBER_RE,
+  ANSWER_URL_RE,
   APPOINTMENT_TYPES,
+  type BookingAnswer,
+  type CalendarBookings,
   BOOKING_FILTERS,
   BOOKING_LIMITS as L,
   BOOKING_STATUSES,
@@ -16,6 +22,8 @@ import {
   type BookingView,
   type LocationKind,
   type MyBooking,
+  QUESTION_KINDS,
+  type QuestionKind,
   SLUG_RE,
   type AppointmentType,
 } from '../../lib/booking';
@@ -25,6 +33,7 @@ import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
 import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {afterCancelled, afterConfirmed, afterNoShow, afterRescheduled, MANAGE_TOKEN_RE} from '../booking-notices';
@@ -146,25 +155,33 @@ interface NewBooking {
   lastName: string;
   status: 'CONFIRMED' | 'PENDING_PAYMENT';
   timezone: string;
-  answers: {questionId: number; label: string; value: string}[];
+  answers: BookingAnswer[];
   priceKey: string | null;
   holdExpiresAt: Date | null;
 }
 
 /** Inserts the booking only if its seat is still free. id, or null when the slot was just taken. */
-async function insertIfFree(db: PrismaClient, a: LiveAppointment, b: NewBooking): Promise<number | null> {
+/** Thrown inside an idempotent attempt when the seat is gone: rolls the attempt (and its key) back. */
+class SlotTaken extends Error {}
+
+async function insertIfFree(db: PrismaClient | Prisma.TransactionClient, a: LiveAppointment, b: NewBooking): Promise<number | null> {
   const [k1, k2] = lockOf(a);
   const now = new Date();
-  const [, rows] = await db.$transaction([
-    db.$executeRaw`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`,
-    db.$queryRaw<{id: number}[]>`
+  const lock = () => db.$executeRaw`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`;
+  const insert = () => db.$queryRaw<{id: number}[]>`
       INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
         "status", "timezone", "answers", "price_key", "hold_expires_at", "created_at", "updated_at")
       SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
         ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${now}, ${now}
       WHERE ${seatFreeSql(a, b.start, b.end, 0)}
-      RETURNING "id"`,
-  ]);
+      RETURNING "id"`;
+  if ('$transaction' in db) {
+    const [, rows] = await db.$transaction([lock(), insert()]);
+    return rows[0]?.id ?? null;
+  }
+  // Already inside a transaction (an idempotent attempt): the lock lasts until it commits.
+  await lock();
+  const rows = await insert();
   return rows[0]?.id ?? null;
 }
 
@@ -203,22 +220,52 @@ export function parseAnswers(questions: LiveAppointment['questions'], raw: unkno
   for (const q of questions) {
     const key = `answers.${q.id}`;
     const value = given[String(q.id)];
+    const base = {questionId: q.id, label: q.label, kind: q.kind};
     if (q.kind === 'checkbox') {
       const checked = value === true || value === 'true';
       if (q.required && !checked) fields[key] = 'Tick this box to continue.';
-      else if (value !== undefined) answers.push({questionId: q.id, label: q.label, value: checked ? 'Yes' : 'No'});
+      else if (value !== undefined) answers.push({...base, value: checked ? 'Yes' : 'No'});
+      continue;
+    }
+    if (q.kind === 'checkboxes') {
+      const list = value === undefined || value === null || value === '' ? [] : Array.isArray(value) ? value : [value];
+      if (list.length > q.options.length || list.some(v => typeof v !== 'string' || !q.options.includes(v))) {
+        fields[key] = 'Choose from the options shown.';
+        continue;
+      }
+      // Kept in the host's order, each once.
+      const ticked = q.options.filter(o => (list as string[]).includes(o));
+      if (!ticked.length) {
+        if (q.required) fields[key] = 'Choose at least one option.';
+        continue;
+      }
+      answers.push({...base, value: ticked.join(', '), values: ticked});
       continue;
     }
     const text = typeof value === 'string' ? value.trim() : '';
     if (!text) {
-      if (q.required) fields[key] = 'Answer this question.';
+      if (q.required) fields[key] = q.kind === 'select' || q.kind === 'radio' ? 'Choose one of the options.' : 'Answer this question.';
       continue;
     }
-    const max = q.kind === 'long_text' ? L.answer : 300;
-    if (text.length > max) fields[key] = `Use at most ${max} characters.`;
-    else if (q.kind === 'phone' && !PHONE_RE.test(text)) fields[key] = 'Enter a phone number, like +44 20 7946 0000.';
-    else if (q.kind === 'select' && !q.options.includes(text)) fields[key] = 'Choose one of the options.';
-    else answers.push({questionId: q.id, label: q.label, value: text});
+    const max = q.kind === 'long_text' ? L.answer : q.kind === 'url' ? L.url : ANSWER_LINE_MAX;
+    const error =
+      text.length > max
+        ? `Use at most ${max} characters.`
+        : q.kind === 'phone' && !PHONE_RE.test(text)
+          ? 'Enter a phone number, like +44 20 7946 0000.'
+          : q.kind === 'email' && (text.length > L.email || !ANSWER_EMAIL_RE.test(text))
+            ? 'Enter an email address like name@example.com.'
+            : q.kind === 'number' && !ANSWER_NUMBER_RE.test(text)
+              ? 'Enter a number, like 12 or 3.5.'
+              : q.kind === 'date' && !isCalendarDate(text)
+                ? 'Enter a date like 2026-03-14.'
+                : q.kind === 'url' && !ANSWER_URL_RE.test(text)
+                  ? 'Enter a link that starts with https://.'
+                  : (q.kind === 'select' || q.kind === 'radio') && !q.options.includes(text)
+                    ? 'Choose one of the options.'
+                    : null;
+    if (error) fields[key] = error;
+    else answers.push({...base, value: text});
   }
   return {answers, fields};
 }
@@ -350,6 +397,23 @@ const adminQuery = validator('query', (value, c) => {
   return {when, tz, from, to, status, type, appointmentId, search, cursor};
 });
 
+const calendarQuery = validator('query', (value, c) => {
+  const fields: Fields = {};
+  const tz = typeof value.tz === 'string' && value.tz ? value.tz : 'UTC';
+  if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
+  const from = typeof value.from === 'string' ? value.from : '';
+  const to = typeof value.to === 'string' ? value.to : '';
+  if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
+  if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
+  if (!fields.from && !fields.to && (daysBetween(from, to) < 0 || daysBetween(from, to) >= L.calendarRangeDays)) {
+    fields.to = `Choose at most ${L.calendarRangeDays} days.`;
+  }
+  const type = typeof value.type === 'string' && value.type ? value.type : '';
+  if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return {tz, from, to, type: type as AppointmentType | ''};
+});
+
 /** The [start, end) of a filter in the admin's zone, and its order. Pure. */
 export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = ''): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
   const today = dateIn(now, tz);
@@ -407,6 +471,22 @@ async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: b
     take: unique.length,
   });
   return new Map(users.map(u => [u.id, {email: (u as {email?: string}).email ?? '', name: u.name}]));
+}
+
+/** A booking's saved answers, read defensively (older rows have no `kind` or `values`). */
+export function storedAnswers(json: unknown): BookingAnswer[] {
+  if (!Array.isArray(json)) return [];
+  return (json as Array<Record<string, unknown> | null>).slice(0, 50).map(a => {
+    const kind = typeof a?.kind === 'string' && (QUESTION_KINDS as readonly string[]).includes(a.kind) ? (a.kind as QuestionKind) : undefined;
+    const values = Array.isArray(a?.values) ? a.values.filter((v): v is string => typeof v === 'string').slice(0, L.questionOptions) : undefined;
+    return {
+      questionId: Number(a?.questionId) || 0,
+      label: String(a?.label ?? ''),
+      ...(kind ? {kind} : {}),
+      value: String(a?.value ?? ''),
+      ...(values ? {values} : {}),
+    };
+  });
 }
 
 /** The first answer as `Label: value`, cut to 80 characters. */
@@ -500,14 +580,23 @@ export const bookingRoutes = new Hono()
       if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
     }
 
+    // A booking attempt carries a key from the browser: a double click, a retry or a reload gets the SAME booking.
+    // A repeat of an attempt that already booked skips the "slot is free" and "one per email" checks below,
+    // because the first request's own booking would make them fail.
+    const key = idempotencyKeyOf(c.req.raw);
+    const scope = `booking:${userId ?? `guest:${email}`}`;
+    const replay = key
+      ? (await db.$queryRaw<{one: number}[]>`SELECT 1 AS one FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} LIMIT 1`).length > 0
+      : false;
+
     // Free the person's own unpaid holds that ran out, check the slot, and the "one per email" rule (in parallel).
     const [, free, duplicate] = await Promise.all([
       db.booking.updateMany({
         where: {appointmentId: a.id, status: 'PENDING_PAYMENT', holdExpiresAt: {lt: now}, ...(userId ? {userId} : {email})},
         data: {status: 'CANCELLED', cancelReason: 'payment_timeout', cancelledAt: now, holdExpiresAt: null},
       }),
-      isFreeSlot(db, a, input.start),
-      email
+      replay ? Promise.resolve(true) : isFreeSlot(db, a, input.start),
+      email && !replay
         ? // A guest using the address of an account that already booked: the same rule.
           db.user
             .findUnique({where: {email}, select: {id: true}})
@@ -527,21 +616,38 @@ export const bookingRoutes = new Hono()
 
     const end = new Date(input.start.getTime() + a.durationMin * MINUTE);
     let id: number | null;
+    const draft: NewBooking = {
+      start: input.start,
+      end,
+      userId,
+      email,
+      firstName,
+      lastName,
+      status: paid ? 'PENDING_PAYMENT' : 'CONFIRMED',
+      timezone: input.timezone,
+      answers: parsed.answers,
+      priceKey,
+      holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
+    };
     try {
-      id = await insertIfFree(db, a, {
-        start: input.start,
-        end,
-        userId,
-        email,
-        firstName,
-        lastName,
-        status: paid ? 'PENDING_PAYMENT' : 'CONFIRMED',
-        timezone: input.timezone,
-        answers: parsed.answers,
-        priceKey,
-        holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
-      });
+      if (key) {
+        // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
+        const done = await idempotent(
+          db,
+          {scope, key, request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers}},
+          async tx => {
+            const created = await insertIfFree(tx, a, draft);
+            if (!created) throw new SlotTaken();
+            return {id: created};
+          }
+        );
+        id = done.value.id;
+      } else {
+        id = await insertIfFree(db, a, draft);
+      }
     } catch (error) {
+      if (error instanceof SlotTaken) return c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'This key was already used for a different booking.'), 409);
       if (isUniqueViolation(error)) return already();
       throw error;
     }
@@ -682,10 +788,14 @@ export const bookingRoutes = new Hono()
     const me = c.var.viewer.id!;
     const now = new Date();
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
-    const {count} = await db.booking.updateMany({
-      where: {id, userId: me, status: {in: ACTIVE_STATUSES}, startsAt: {gt: new Date(now.getTime() + CUTOFF_MS)}},
-      data: {status: 'CANCELLED', cancelReason: 'invitee', cancelledAt: now, holdExpiresAt: null},
-    });
+    const own = {id, userId: me, startsAt: {gt: new Date(now.getTime() + CUTOFF_MS)}};
+    const [confirmed, unpaid] = await Promise.all([
+      db.booking.updateMany({where: {...own, status: 'CONFIRMED'}, data: {status: 'CANCELLED', cancelReason: 'invitee', cancelledAt: now, holdExpiresAt: null}}),
+      // Walking away from an unpaid hold is the same as the hold running out: the checkout may still be open, and a
+      // payment that arrives later confirms the booking again (confirmPaidBooking) instead of taking money for nothing.
+      db.booking.updateMany({where: {...own, status: 'PENDING_PAYMENT'}, data: {status: 'CANCELLED', cancelReason: 'payment_timeout', cancelledAt: now, holdExpiresAt: null}}),
+    ]);
+    const count = confirmed.count + unpaid.count;
     const row = await db.booking.findFirst({where: {id, userId: me}, select: viewSelect});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     if (!count) {
@@ -697,6 +807,51 @@ export const bookingRoutes = new Hono()
   })
 
   // ---- staff ----
+  // The calendar: every active booking (not cancelled) in a range of days, in the admin's zone.
+  // Before `/admin/:id`. Names only: the calendar shows no emails and no answers.
+  .get('/admin/calendar', calendarQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const q = c.req.valid('query');
+    const db = c.var.db;
+    const scope = await permissionScope(c, PERMISSIONS.BOOKING_READ);
+    const rows = await db.booking.findMany({
+      where: {
+        startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
+        status: {not: 'CANCELLED'},
+        ...(q.type || scope !== 'all'
+          ? {appointment: {...(q.type ? {type: q.type} : {}), ...(scope !== 'all' ? {hostId: c.var.viewer.id!} : {})}}
+          : {}),
+      },
+      select: {
+        id: true,
+        status: true,
+        startsAt: true,
+        endsAt: true,
+        userId: true,
+        firstName: true,
+        lastName: true,
+        appointment: {select: {id: true, title: true, tag: true, type: true}},
+      },
+      orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
+      take: L.calendarMax + 1,
+    });
+    const page = rows.slice(0, L.calendarMax);
+    // Account names for signed-in bookers who left the name fields empty (one query, never per row).
+    const users = await userEmails(db, page.filter(r => !r.firstName && !r.lastName).map(r => r.userId), false);
+    c.header('Cache-Control', 'private, no-store');
+    const answer: CalendarBookings = {
+      items: page.map(r => ({
+        id: r.id,
+        status: r.status as BookingStatus,
+        startsAt: r.startsAt.toISOString(),
+        endsAt: r.endsAt.toISOString(),
+        appointment: {id: r.appointment.id, title: r.appointment.title, tag: r.appointment.tag, type: r.appointment.type as AppointmentType},
+        invitee: {name: [r.firstName, r.lastName].filter(Boolean).join(' ') || (r.userId ? users.get(r.userId)?.name : '') || 'Unknown'},
+      })),
+      truncated: rows.length > L.calendarMax,
+    };
+    return c.json(answer);
+  })
+
   .get('/admin', adminQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');
     const db = c.var.db;
@@ -767,13 +922,7 @@ export const bookingRoutes = new Hono()
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const users = await userEmails(db, [row.userId], fullEmails);
-    const answers = Array.isArray(row.answers)
-      ? (row.answers as Array<{questionId?: unknown; label?: unknown; value?: unknown}>).slice(0, 50).map(a => ({
-          questionId: Number(a?.questionId) || 0,
-          label: String(a?.label ?? ''),
-          value: String(a?.value ?? ''),
-        }))
-      : [];
+    const answers = storedAnswers(row.answers);
     const booking: BookingAdminDetail = {
       ...toAdminRow(row, users, fullEmails),
       answers,
@@ -810,12 +959,20 @@ export const bookingRoutes = new Hono()
     const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
     const now = new Date();
     const {count} = await db.booking.updateMany({
-      where: {...where, status: {in: ACTIVE_STATUSES}},
+      // Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it here could leave a
+      // later payment taking money for a cancelled booking. Its hold ends by itself and frees the seat.
+      where: {...where, status: 'CONFIRMED'},
       data: {status: 'CANCELLED', cancelReason: 'host', cancelledAt: now, holdExpiresAt: null},
     });
     const row = await db.booking.findFirst({where, select: {id: true, status: true, startsAt: true}});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (!count && row.status !== 'CANCELLED') return c.json(problem('not_allowed', 'Only a confirmed or unpaid booking can be cancelled.'), 409);
+    if (!count && row.status !== 'CANCELLED') {
+      const message =
+        row.status === 'PENDING_PAYMENT'
+          ? 'This booking is waiting for payment. It frees its seat by itself when the payment hold ends.'
+          : 'Only a confirmed booking can be cancelled.';
+      return c.json(problem('not_allowed', message), 409);
+    }
     if (count) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_cancelled', target: ['booking', id]});
       await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});

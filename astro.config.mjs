@@ -72,7 +72,8 @@ export default defineConfig({
         "base-uri 'self'",
         "form-action 'self'",
         // Blog posts may embed these players (src/platform/sanitize.ts allows them).
-        'frame-src https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com',
+        // 'self': the Magic Slot embeds screen previews the real `/embed/<slug>/` page.
+        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
       ],
     },
   },

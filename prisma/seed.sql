@@ -1,18 +1,80 @@
--- Fake starter data for the PREVIEW Database only: the editor runs it after
--- `npx prisma migrate reset`, or on demand with `npx prisma db seed`.
--- Live data never comes from here. No users: create them by signing up. Safe to run twice: each block only fills an
--- empty table.
-INSERT INTO "jobs" ("slug", "title", "company", "location", "type", "remote", "description", "apply_url", "status", "created_by", "updated_at")
-SELECT v.slug, v.title, v.company, v.location, v.type, v.remote, v.description, v.apply_url, 'open', 0, now()
+-- prisma/seed.sql: made-up sample data for the booking app. Never for a live database.
+-- Where it is loaded: a review copy and a public preview of this site, the staging database
+-- when the owner presses "Load sample data" (never their live one), and your own machine with
+-- `npx prisma db seed`. No users, no admin: people sign up. Safe to run twice, all or nothing.
+BEGIN;
+
+-- Stop when real data is there: this booking app is already in use.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM "appointments"
+    WHERE "slug" NOT IN ('sample-intro-call', 'sample-strategy-session', 'sample-office-visit')
+  ) OR EXISTS (
+    SELECT 1 FROM "bookings"
+    WHERE "email" IS NULL OR "email" NOT LIKE '%@example.com'
+  ) THEN
+    RAISE EXCEPTION 'prisma/seed.sql is sample data and this booking app is already in use. Nothing was changed.';
+  END IF;
+END $$;
+
+-- Appointment types. Unique slugs and ON CONFLICT DO NOTHING: safe to run twice.
+INSERT INTO "appointments" ("type", "title", "tag", "slug", "duration_min", "slot_step_min", "location_kind", "location_text",
+  "description", "buffer_before_min", "buffer_after_min", "timezone", "booking_window_days", "min_notice_min", "capacity",
+  "reminder_min", "status", "created_by", "updated_at") VALUES
+  ('STANDARD', 'Intro call (sample)', 1, 'sample-intro-call', 30, 30, 'ONLINE', NULL,
+   'A relaxed 30-minute call to say hello and see how we can help.', 0, 5, 'Europe/London', 60, 240,
+   1, 60, 'LIVE', 0, now()),
+  ('STANDARD', 'Strategy session (sample)', 3, 'sample-strategy-session', 60, 30, 'ONLINE', NULL,
+   'A focused hour to plan your next steps together.', 5, 10, 'Europe/London', 90, 720,
+   1, 1440, 'LIVE', 0, now()),
+  ('STANDARD', 'Office visit (sample)', 5, 'sample-office-visit', 45, 45, 'IN_PERSON', '1 Example Street, London',
+   'Come and meet the team in person.', 0, 15, 'Europe/London', 30, 1440,
+   3, NULL, 'DRAFT', 0, now())
+ON CONFLICT ("slug") DO NOTHING;
+
+-- Weekly hours: Monday to Friday (1-5), written in each appointment's own time zone.
+INSERT INTO "weekly_hours" ("appointment_id", "weekday", "start_min", "end_min", "updated_at")
+SELECT a."id", d.weekday, h.start_min, h.end_min, now()
+FROM "appointments" a
+CROSS JOIN (VALUES (1), (2), (3), (4), (5)) AS d(weekday)
+CROSS JOIN (VALUES (540, 720), (780, 1020)) AS h(start_min, end_min)
+WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session', 'sample-office-visit')
+  AND NOT EXISTS (SELECT 1 FROM "weekly_hours" w WHERE w."appointment_id" = a."id");
+
+-- One closed day as a date override example (three weeks from today).
+INSERT INTO "date_overrides" ("appointment_id", "date", "start_min", "end_min", "updated_at")
+SELECT a."id", (CURRENT_DATE + 21), NULL, NULL, now()
+FROM "appointments" a
+WHERE a."slug" = 'sample-intro-call'
+  AND NOT EXISTS (SELECT 1 FROM "date_overrides" o WHERE o."appointment_id" = a."id");
+
+-- Questions on the booking form.
+INSERT INTO "invitee_questions" ("appointment_id", "label", "kind", "required", "choices", "position", "updated_at")
+SELECT a."id", q.label, q.kind, q.required, q.choices::jsonb, q.position, now()
+FROM "appointments" a
+CROSS JOIN (VALUES
+  ('What would you like to talk about?', 'long_text', true, '[]', 0),
+  ('How did you hear about us?', 'select', false, '["A friend","Search","Social media","Other"]', 1)
+) AS q(label, kind, required, choices, position)
+WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session')
+  AND NOT EXISTS (SELECT 1 FROM "invitee_questions" iq WHERE iq."appointment_id" = a."id");
+
+-- Sample bookings: guests with @example.com addresses, in the coming days.
+INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "timezone",
+  "answers", "created_at", "updated_at")
+SELECT a."id", b.starts_at, b.starts_at + make_interval(mins => a."duration_min"), b.email, b.first_name, b.last_name,
+  b.status, 'Europe/London', b.answers::jsonb, now(), now()
 FROM (VALUES
-  ('customer-success-manager', 'Customer Success Manager', 'Example Co', 'London', 'full-time', true,
-   E'Help our customers get the most out of what we make.\n\nYou will run onboarding sessions, answer questions and keep every conversation kind.',
-   'mailto:jobs@example.com'),
-  ('frontend-developer', 'Frontend Developer', 'Sample Labs', 'Berlin', 'contract', true,
-   E'Build fast, accessible pages with Astro and React.\n\nThree-month contract, possible extension.',
-   'https://example.com/careers/frontend'),
-  ('content-writer', 'Content Writer', 'Demo Media', 'New York', 'part-time', false,
-   E'Write guides and stories for our blog.\n\nTwo days a week, flexible hours.',
-   'https://example.com/careers/writer')
-) AS v(slug, title, company, location, type, remote, description, apply_url)
-WHERE NOT EXISTS (SELECT 1 FROM "jobs");
+  ('sample-intro-call', date_trunc('day', now()) + interval '3 days 10 hours', 'alex.sample@example.com', 'Alex', 'Sample', 'CONFIRMED',
+   '[{"label":"What would you like to talk about?","kind":"long_text","value":"A quick hello and a few questions."}]'),
+  ('sample-intro-call', date_trunc('day', now()) + interval '4 days 14 hours', 'sam.demo@example.com', 'Sam', 'Demo', 'CONFIRMED', '[]'),
+  ('sample-strategy-session', date_trunc('day', now()) + interval '6 days 11 hours', 'jo.example@example.com', 'Jo', 'Example', 'CONFIRMED', '[]'),
+  ('sample-strategy-session', date_trunc('day', now()) - interval '2 days' + interval '15 hours', 'pat.test@example.com', 'Pat', 'Test', 'CANCELLED', '[]')
+) AS b(slug, starts_at, email, first_name, last_name, status, answers)
+JOIN "appointments" a ON a."slug" = b.slug
+WHERE NOT EXISTS (
+  SELECT 1 FROM "bookings" x WHERE x."appointment_id" = a."id" AND x."email" = b.email
+);
+
+COMMIT;

@@ -1,5 +1,6 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
+import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
 import {api, read} from './api';
@@ -63,13 +64,18 @@ export const usersQuery = (filter: {email: string; status: string}) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 
-/** `/dashboard/activity`: the audit log, newest first. */
-export const auditQuery = infiniteQueryOptions({
-  queryKey: ['audit'],
-  initialPageParam: undefined as string | undefined,
-  queryFn: ({pageParam}) => read<AuditPage>(api.admin.audit.$get({query: {before: pageParam ?? ''}})),
-  getNextPageParam: last => last.nextBefore ?? undefined,
-});
+/** The Activity screen's filters (src/lib/activity.ts); '' = not filtered. */
+export type ActivityFilter = {kind: '' | ActivityKind; period: '' | ActivityPeriod; who: string};
+export const NO_ACTIVITY_FILTER: ActivityFilter = {kind: '', period: '', who: ''};
+
+/** `/dashboard/activity`: the audit log, newest first, narrowed by kind, date window and who. */
+export const activityQuery = (filter: ActivityFilter) =>
+  infiniteQueryOptions({
+    queryKey: ['audit', 'filtered', filter],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => read<AuditPage>(api.activity.$get({query: {before: pageParam ?? '', ...filter}})),
+    getNextPageParam: last => last.nextBefore ?? undefined,
+  });
 
 export const rolesQuery = queryOptions({
   queryKey: ['roles'],
@@ -126,6 +132,13 @@ export const bookingsQuery = (filter: BookingFilter) =>
     initialPageParam: undefined as string | undefined,
     queryFn: ({pageParam}) => bookingApi.bookings(filter, pageParam),
     getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** The bookings calendar: one visible range (a month grid, a week or a day), in the admin's zone. */
+export const bookingCalendarQuery = (range: {from: string; to: string; tz: string; type: BookingFilter['type']}) =>
+  queryOptions({
+    queryKey: ['bookings', 'calendar', range],
+    queryFn: () => bookingApi.calendar(range),
   });
 
 export const browserTimeZone = () => {

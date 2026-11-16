@@ -19,6 +19,7 @@ import {
   PRICE_KEY_RE,
   type PriceOption,
   type PublicAppointment,
+  isChoiceKind,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
@@ -500,12 +501,13 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
           !Array.isArray(options) ||
           options.length > L.questionOptions ||
           options.some(o => typeof o !== 'string' || !o.trim() || o.trim().length > L.optionLength) ||
-          (kind === 'select' && options.length < 2)
+          (isChoiceKind(String(kind)) && new Set(options.map(o => String(o).trim())).size !== options.length) ||
+          (isChoiceKind(String(kind)) && options.length < 2)
         ) {
-          fields.questions = `A choice question needs 2 to ${L.questionOptions} choices of at most ${L.optionLength} characters.`;
+          fields.questions = `A choice question needs 2 to ${L.questionOptions} different choices of at most ${L.optionLength} characters.`;
           break;
         }
-        out.push({label, kind: kind as QuestionKind, required: item.required === true, options: kind === 'select' ? (options as string[]).map(o => o.trim()) : []});
+        out.push({label, kind: kind as QuestionKind, required: item.required === true, options: isChoiceKind(String(kind)) ? (options as string[]).map(o => o.trim()) : []});
       }
       if (!fields.questions) input.questions = out;
     }

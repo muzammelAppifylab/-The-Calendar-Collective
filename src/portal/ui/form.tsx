@@ -31,6 +31,7 @@ import {Icon} from './icon';
 export function Field({
   label,
   hint,
+  info,
   error,
   id,
   optional,
@@ -38,17 +39,31 @@ export function Field({
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** Extra explanation behind an (i) beside the label; it keeps the `<id>-hint` id the control points at. */
+  info?: ReactNode;
   error?: string;
   id: string;
   optional?: boolean;
   children: ReactElement;
 }) {
+  const labelNode = (
+    <label htmlFor={id}>
+      {label}
+      {optional && <span className="muted"> (optional)</span>}
+    </label>
+  );
   return (
     <div className="field" data-invalid={error ? '' : undefined}>
-      <label htmlFor={id}>
-        {label}
-        {optional && <span className="muted"> (optional)</span>}
-      </label>
+      {info ? (
+        <div className="field-label-row">
+          {labelNode}
+          <InfoTip id={hint ? `${id}-info` : `${id}-hint`} label={`About ${typeof label === 'string' ? label.toLowerCase() : 'this field'}`}>
+            {info}
+          </InfoTip>
+        </div>
+      ) : (
+        labelNode
+      )}
       {children}
       {hint && !error && (
         <p className="field-hint" id={`${id}-hint`}>
@@ -61,6 +76,42 @@ export function Field({
         </p>
       )}
     </div>
+  );
+}
+
+/**
+ * An (i) button whose text shows on hover, keyboard focus or tap, and hides on Escape or when
+ * focus leaves. Never inside a `<label>` (a click there would reach the input): put it beside one,
+ * in `.field-label-row`, which anchors the bubble across the field's full width. The text stays in
+ * the page under `id`, so a control's `aria-describedby` still reads it.
+ */
+export function InfoTip({id, label = 'More info', children}: {id: string; label?: string; children: ReactNode}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <span className="info-tip" data-open={open ? '' : undefined} onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+      <button
+        type="button"
+        className="info-tip-button"
+        aria-label={label}
+        aria-describedby={id}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onClick={() => setOpen(true)}
+        onKeyDown={e => {
+          // Escape closes the bubble first; a surrounding <dialog> closes only on the next one.
+          if (e.key === 'Escape' && open) {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen(false);
+          }
+        }}
+      >
+        <Icon name="info" size={14} />
+      </button>
+      <span role="tooltip" id={id} className="info-tip-text">
+        {children}
+      </span>
+    </span>
   );
 }
 

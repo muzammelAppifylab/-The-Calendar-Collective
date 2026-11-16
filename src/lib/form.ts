@@ -44,12 +44,32 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
   const serverErrors = new Map<string, string>();
   let submitted = false;
 
-  const control = (name: string) => form.elements.namedItem(name) as Control | null;
+  /** Every input with this name: one, or the radios / checkboxes of a group. */
+  const inputs = (name: string): Control[] => {
+    const item = form.elements.namedItem(name);
+    if (!item) return [];
+    return item instanceof RadioNodeList ? ([...item] as Control[]) : [item as Control];
+  };
+  /** A group of radios / checkboxes under one `<fieldset class="field" data-group id="…">`. */
+  const groupOf = (name: string) => inputs(name)[0]?.closest<HTMLElement>('[data-group]') ?? null;
+  /** The input focused and described for a field (a group's first input). */
+  const control = (name: string): Control | null => inputs(name)[0] ?? null;
+
+  /** A field's value; a group's ticked values, one per line. */
+  const valueOf = (name: string): string => {
+    if (groupOf(name)) {
+      return inputs(name)
+        .filter(input => input instanceof HTMLInputElement && input.checked)
+        .map(input => input.value)
+        .join('\n');
+    }
+    return control(name)?.value ?? '';
+  };
 
   const check = (name: string): string | null => {
     const server = serverErrors.get(name);
     if (server) return server;
-    const value = control(name)?.value ?? '';
+    const value = valueOf(name);
     for (const rule of options.rules[name] ?? []) {
       const message = rule(value);
       if (message) return message;
@@ -57,7 +77,39 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
     return null;
   };
 
+  const showGroup = (group: HTMLElement, name: string, message: string | null) => {
+    const id = `${group.id}-error`;
+    let note = document.getElementById(id);
+    const hint = document.getElementById(`${group.id}-hint`);
+    if (message) {
+      if (!note) {
+        note = document.createElement('p');
+        note.id = id;
+        note.className = 'field-error';
+        note.setAttribute('role', 'alert');
+        group.append(note);
+      }
+      note.textContent = message;
+      group.setAttribute('data-invalid', '');
+      group.setAttribute('aria-describedby', id);
+      for (const input of inputs(name)) input.setAttribute('aria-invalid', 'true');
+      if (hint) hint.hidden = true;
+    } else {
+      note?.remove();
+      group.removeAttribute('data-invalid');
+      for (const input of inputs(name)) input.removeAttribute('aria-invalid');
+      if (hint) {
+        hint.hidden = false;
+        group.setAttribute('aria-describedby', hint.id);
+      } else {
+        group.removeAttribute('aria-describedby');
+      }
+    }
+  };
+
   const show = (name: string, message: string | null) => {
+    const group = groupOf(name);
+    if (group) return showGroup(group, name, message);
     const input = control(name);
     if (!input) return;
     const field = input.closest('.field');
@@ -102,6 +154,23 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
   };
 
   for (const name of Object.keys(options.rules)) {
+    const group = groupOf(name);
+    if (group) {
+      // A group checks as soon as a choice changes, and when focus leaves the whole group.
+      for (const input of inputs(name)) {
+        input.addEventListener('change', () => {
+          serverErrors.delete(name);
+          touched.add(name);
+          show(name, check(name));
+        });
+      }
+      group.addEventListener('focusout', event => {
+        if (group.contains(event.relatedTarget as Node | null)) return;
+        touched.add(name);
+        show(name, check(name));
+      });
+      continue;
+    }
     const input = control(name);
     if (!input) continue;
     input.addEventListener('blur', () => {
@@ -188,11 +257,12 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
 export async function postJson(
   send: (path: string, init: RequestInit) => Promise<Response>,
   path: string,
-  body: unknown
+  body: unknown,
+  headers?: Record<string, string>
 ): Promise<{res: Response | null; data: Record<string, unknown> | null; result: SubmitResult}> {
   let res: Response;
   try {
-    res = await send(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+    res = await send(path, {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)});
   } catch {
     return {res: null, data: null, result: {ok: false, message: 'The site did not answer. Check your connection and try again.'}};
   }

@@ -4,6 +4,7 @@
  * email confirmation on (the default) the answer is the same whether or not
  * the email already has an account: "check your inbox".
  */
+import AuthShowcase from '../../components/AuthShowcase.astro';
 import Base from '../../layouts/Base.astro';
 import {staticContext} from '../../server/page';
 
@@ -13,9 +14,12 @@ const {site, viewer} = await staticContext(Astro.request);
 ---
 
 <Base site={site} viewer={viewer} isStatic noindex title="Create an account">
-  <main id="main" tabindex="-1" class="wrap auth-wrap section">
-    <div class="card auth-card">
-      <h1>Create an account</h1>
+  <main id="main" tabindex="-1" class="wrap auth-split">
+    <div class="auth-pane">
+      <div class="auth-head">
+        <h1>Create your account</h1>
+        <p>Free to start. Set up your hours and share your booking page in minutes.</p>
+      </div>
       <form id="register-form" class="auth-form" novalidate>
         <div class="field">
           <label for="register-name">Your name</label>
@@ -37,15 +41,20 @@ const {site, viewer} = await staticContext(Astro.request);
         <p class="notice" data-form-status hidden></p>
         <button class="button" type="submit">Create account</button>
       </form>
-      <p class="auth-links">
+      <p class="auth-switch">
         Already have an account? <a href="/account/login/" data-keep-next>Sign in</a>
       </p>
     </div>
+
+    <AuthShowcase
+      title="Make room for the time that matters."
+      points={['Publish your hours once', 'Let people book a 1:1 or a seat in a group', 'Take payments for paid sessions']}
+    />
   </main>
 </Base>
 
 <script>
-  import {nextPath, replaceWithMessage, signedIn} from '../../lib/account';
+  import {nextPath, rememberSignUpEmail, signedIn} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {bindPasswordChecks, bindPasswordReveal} from '../../lib/password-checks';
   import {AUTH_RULES, passwordMeetsRules} from '../../lib/rules';
@@ -70,10 +79,10 @@ const {site, viewer} = await staticContext(Astro.request);
       rules: {name: AUTH_RULES.name, email: AUTH_RULES.email, password: [passwordMeetsRules(() => email.value)]},
       pendingLabel: 'Creating account…',
       async submit(values) {
-        const {res, result} = await postJson(siteFetch, '/site-api/auth/register', values);
-        if (res?.status === 201) return {ok: true, redirect: next};
-        if (result.ok) replaceWithMessage(form, result.message ?? 'Check your inbox to continue.');
-        return result;
+        const {result} = await postJson(siteFetch, '/site-api/auth/register', values);
+        if (!result.ok) return result;
+        rememberSignUpEmail(String(values.email));
+        return {ok: true, redirect: `/account/verify/?next=${encodeURIComponent(next)}`};
       },
     });
   });

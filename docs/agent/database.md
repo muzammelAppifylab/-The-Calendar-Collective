@@ -64,6 +64,20 @@ before. Don't import `db-socket.ts`, open a session, or write your own connectio
 - **Don't use `String[]` or other Prisma scalar lists.** Prisma's Prisma Postgres driver mishandles
   them (a write fails with `malformed array literal`, a read crashes, raw SQL returns `{a,b}` as text),
   with HTTPS too. Use a related table, or `Json` for an opaque list.
+- **Don't fetch ids, then fetch rows by those ids.** A listing that reads a page of ids and then the rows
+  for them (`unnest(${ids}::text[])`, `= ANY(${ids})`, `findMany({where: {id: {in: ids}}})`) is two round
+  trips and ships a list back to the database for nothing. Read it in ONE statement: the page's ids in a
+  `WITH` / subquery, joined to the rows (`WITH page AS (SELECT id … ORDER BY … LIMIT …) SELECT p.* FROM page
+  JOIN products p USING (id) ORDER BY …`), or one `findMany` with the filters, order and `take`. Pass a list
+  only when it comes from the request itself (the rows an admin ticked for a bulk action) or when no join
+  can exist (names for one page of audit rows whose users may be gone), and cap it.
+- **A JS array bound as one raw-SQL parameter works since template 0.10.21**: the platform
+  (`src/platform/db-socket.ts`, `toParams`) sends it as a Postgres array literal. Before 0.10.21 the live
+  driver sent it as the text `a,b` and Postgres refused it with `22P02 malformed array literal`, only once
+  deployed (local `adapter-pg` accepts arrays, so every local test passed). On a site below 0.10.21 that can't
+  upgrade yet, bind one array literal as text and cast it:
+  `'{' + ids.map(v => v == null ? 'NULL' : '"' + String(v).replace(/[\\"]/g, '\\$&') + '"').join(',') + '}'`
+  then `${literal}::text[]`, or expand a short list with `IN (${Prisma.join(ids)})`.
 - **Leave the managed files alone**: `src/platform/db-socket*.ts` come from the template. Bumping
   `@prisma/adapter-ppg` means copying its conversion again: `tests/db-socket.test.ts` fails until
   someone does. Don't change the Prisma version without a template upgrade.
@@ -286,8 +300,16 @@ tables: never point it at a database you care about. Without the variable they a
 Add an integration test for every new route that guards data (who may, who may not).
 
 ## Seed and tools
-- `prisma/seed.sql`: fake rows for the Preview Database only (example.com addresses, no users or
-  passwords), idempotent (`WHERE NOT EXISTS`). `npx prisma db seed` runs it.
+- `prisma/seed.sql`: made-up sample rows, never for a live database. It is loaded into a review copy, a
+  public preview and, when the owner presses "Load sample data", the staging database; `npm run db:seed`
+  runs it on a developer's own computer (run it twice: both must pass). Every seed: wrapped in `BEGIN;` … `COMMIT;` (all or nothing); starts with a `DO $$ … $$`
+  block that stops with `RAISE EXCEPTION` when real data is there (the database is in use); safe to run
+  twice (`ON CONFLICT DO NOTHING` on a unique key, or `WHERE NOT EXISTS`); `@example.com` addresses, no
+  users or passwords, only this site's tables. No roles, functions, `EXECUTE`, `COPY` or extensions: the
+  platform refuses a seed that has them. The template's own `prisma/seed.sql` is the example to copy.
+  A web app built for the store MUST have one, with at least one `INSERT` of sample data for its own tables
+  (a store submission without it is refused): when you change the schema, update the seed in the same task
+  so it still loads, and replace the template's job-board rows with this app's own.
 - `npm run studio` opens Prisma Studio on port 5555 (Preview Database). Resetting the Preview
   Database (`prisma migrate reset`) is the owner's call: ask first.
 - No `DATABASE_URL` = the Site Database is not enabled: routes answer 503. Ask the owner to enable
@@ -295,7 +317,7 @@ Add an integration test for every new route that guards data (who may, who may n
 
 ## What the live database has
 You can't reach the live database, and never ask for its address. The platform writes what it has applied to
-`/opt/ezy/live-migrations.json` in the editor: names and statuses, never rows. It's refreshed each time the editor opens and after
+`{{LIVE_MIGRATIONS_FILE}}` in the editor: names and statuses, never rows. It's refreshed each time the editor opens and after
 each publish, and `readAt` says when. Read it before you write a migration, and first thing when a publish fails on one.
 
 | Field | Meaning |

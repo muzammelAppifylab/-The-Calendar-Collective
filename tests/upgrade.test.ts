@@ -16,6 +16,6 @@ describe('this site has what the managed code needs (docs/agent/upgrade.md)', ()
     expect(readFileSync(new URL('../src/server/routes/checkout.ts', import.meta.url), 'utf8')).toContain('idempotencyKey');
   });
   it('both generators: relationJoins', () => {
-    expect(schema.match(/previewFeatures\s*=\s*\[[^\]]*"relationJoins"/g)?.length).toBeGreaterThanOrEqual(1);
+    expect(schema.match(/previewFeatures\s*=\s*\[[^\]]*"relationJoins"/g)?.length).toBe(2);
   });
 });

@@ -1,0 +1,71 @@
+/**
+ * The Activity screen's filters, shared by the route (`src/server/routes/activity.ts`) and the
+ * screen (`src/portal/screens/activity.tsx`), so the browser and the server agree on them.
+ */
+
+/** "What": each kind is a FIXED list of audit actions (`grep -rn "audit(" src`). */
+export const ACTIVITY_KINDS = {
+  accounts: ['user_registered', 'registered', 'email_verified', 'email_change_requested', 'email_change_cancelled', 'email_changed', 'account_deleted'],
+  security: [
+    'signed_in_with_code',
+    'owner_signed_in',
+    'owner_link_two_factor',
+    'logout_all',
+    'device_signed_out',
+    'password_changed',
+    'password_reset',
+    'password_reset_requested',
+    'two_factor_enabled',
+    'two_factor_disabled',
+    'recovery_codes_renewed',
+    'recovery_code_used',
+    'user_two_factor_disabled',
+    'refresh_reuse_detected',
+    'user_sessions_revoked',
+    'user_suspended',
+    'user_reactivated',
+  ],
+  roles: [
+    'user_roles_changed',
+    'role_created',
+    'role_updated',
+    'role_deleted',
+    'role_invite_created',
+    'role_invite_accepted',
+    'role_invite_revoked',
+    'owner_claimed',
+    'owner_transferred',
+    'owner_removed',
+  ],
+  appointments: ['appointment_created', 'appointment_type_changed', 'appointment_deleted', 'booking_settings_changed'],
+  bookings: ['booking_cancelled', 'booking_no_show'],
+} as const satisfies Record<string, readonly string[]>;
+
+export type ActivityKind = keyof typeof ACTIVITY_KINDS;
+
+export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] = [
+  {value: '', label: 'Everything'},
+  {value: 'accounts', label: 'Sign-ups and emails'},
+  {value: 'security', label: 'Sign-in and security'},
+  {value: 'roles', label: 'Roles and access'},
+  {value: 'appointments', label: 'Appointments'},
+  {value: 'bookings', label: 'Bookings'},
+];
+
+/** "When": a window back from now. */
+export const ACTIVITY_PERIODS = {day: 1, week: 7, month: 30, quarter: 90} as const;
+export type ActivityPeriod = keyof typeof ACTIVITY_PERIODS;
+
+export const ACTIVITY_PERIOD_OPTIONS: {value: '' | ActivityPeriod; label: string}[] = [
+  {value: '', label: 'Any time'},
+  {value: 'day', label: 'Last 24 hours'},
+  {value: 'week', label: 'Last 7 days'},
+  {value: 'month', label: 'Last 30 days'},
+  {value: 'quarter', label: 'Last 90 days'},
+];
+
+/** "Who": part of the name of the person who did it. */
+export const ACTIVITY_SEARCH_MAX = 80;
+
+export const isActivityKind = (value: unknown): value is ActivityKind => typeof value === 'string' && Object.hasOwn(ACTIVITY_KINDS, value);
+export const isActivityPeriod = (value: unknown): value is ActivityPeriod => typeof value === 'string' && Object.hasOwn(ACTIVITY_PERIODS, value);

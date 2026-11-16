@@ -5,6 +5,7 @@ import type {
   BookingSettings,
   BookingsPage,
   BookingStatus,
+  CalendarBookings,
   DateOverrideInput,
   QuestionKind,
   WeeklyHoursInput,
@@ -44,6 +45,8 @@ export interface AppointmentPayload {
   tag?: number | null;
   slug?: string;
   durationMin: number;
+  /** Minutes between start times; null = the duration. */
+  slotStepMin?: number | null;
   locationKind: 'IN_PERSON' | 'ONLINE';
   locationText: string | null;
   meetingUrl: string | null;
@@ -120,6 +123,9 @@ export const bookingApi = {
         })}`
       )
     ),
+  /** The calendar: active bookings from `from` to `to` (YYYY-MM-DD, at most 42 days) in the zone `tz`. */
+  calendar: (range: {from: string; to: string; tz: string; type: BookingFilter['type']}) =>
+    read<CalendarBookings>(siteFetch(`${BASE}/bookings/admin/calendar${qs(range)}`)),
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', {}))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),

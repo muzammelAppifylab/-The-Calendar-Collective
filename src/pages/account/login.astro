@@ -1,15 +1,15 @@
 ---
 /**
- * Sign in. PRERENDERED (a file, no server work). The usual way is a 6-digit code
- * emailed to the account (`/site-api/auth/code`, then `/code/verify`): no password
- * needed, and the site's admin signs in this way. "Use a password instead" posts to
- * `/site-api/auth/login` for an account that set one. `?next=<path>` is where to go
- * afterwards (checked: same-site paths only). With two-step sign-in on, the first
- * step answers a challenge and the authenticator step
- * (`/site-api/auth/login/two-factor`) finishes it; `?mfa=<challenge>` opens that
- * step directly (a one-click sign-in from the dashboard, owner.ts). `?notice=` explains
- * why the visitor landed here (a dashboard link that expired).
+ * Sign in. PRERENDERED (a file, no server work). The default is email + password
+ * (`/site-api/auth/login`). "Email me a sign-in code" sends a 6-digit code instead
+ * (`/site-api/auth/code`, then `/code/verify`): no password needed, for an account that
+ * never set one. `?next=<path>` is where to go afterwards (checked: same-site paths
+ * only). With two-step sign-in on, the first step answers a challenge and the
+ * authenticator step (`/site-api/auth/login/two-factor`) finishes it; `?mfa=<challenge>`
+ * opens that step directly (a one-click sign-in from the dashboard, owner.ts). `?notice=`
+ * explains why the visitor landed here (a dashboard link that expired).
  */
+import AuthShowcase from '../../components/AuthShowcase.astro';
 import Base from '../../layouts/Base.astro';
 import {staticContext} from '../../server/page';
 
@@ -19,14 +19,36 @@ const {site, viewer} = await staticContext(Astro.request);
 ---
 
 <Base site={site} viewer={viewer} isStatic noindex title="Sign in">
-  <main id="main" tabindex="-1" class="wrap auth-wrap section">
-    <div class="card auth-card">
-      <h1 id="login-title">Sign in</h1>
+  <main id="main" tabindex="-1" class="wrap auth-split">
+    <div class="auth-pane">
+      <div class="auth-head">
+        <h1 id="login-title">Welcome back</h1>
+        <p id="login-lead">Sign in to see your bookings and manage your availability.</p>
+      </div>
       <p class="notice notice-error" id="login-notice" role="alert" hidden></p>
 
-      <!-- 1. The usual way: a code by email (no password needed). -->
-      <form id="email-form" class="auth-form" novalidate>
-        <p class="muted" id="email-lead">Enter your email and we'll send you a 6-digit code. No password needed.</p>
+      <!-- 1. The default: email + password. -->
+      <form id="login-form" class="auth-form" novalidate>
+        <div class="field">
+          <label for="login-password-email">Email</label>
+          <input id="login-password-email" name="email" type="email" autocomplete="username" inputmode="email" placeholder="name@example.com" />
+        </div>
+        <div class="field">
+          <div class="auth-label-row">
+            <label for="login-password">Password</label>
+            <a href="/account/forgot/">Forgot password?</a>
+          </div>
+          <div class="pw-input">
+            <input id="login-password" name="password" type="password" autocomplete="current-password" />
+            <button class="pw-reveal" type="button" data-reveal-password aria-controls="login-password" aria-pressed="false" aria-label="Show password" hidden>Show</button>
+          </div>
+        </div>
+        <p class="notice" data-form-status hidden></p>
+        <button class="button" type="submit">Sign in</button>
+      </form>
+
+      <!-- Or a code by email (no password needed). -->
+      <form id="email-form" class="auth-form" novalidate hidden>
         <div class="field">
           <label for="login-email">Email</label>
           <input id="login-email" name="email" type="email" autocomplete="username" inputmode="email" placeholder="name@example.com" />
@@ -35,7 +57,7 @@ const {site, viewer} = await staticContext(Astro.request);
         <button class="button" type="submit">Email me a code</button>
       </form>
 
-      <!-- 2. The emailed code. -->
+      <!-- The emailed code. -->
       <form id="email-code-form" class="auth-form" novalidate hidden>
         <p class="muted" id="email-code-lead" aria-live="polite"></p>
         <div class="field">
@@ -51,26 +73,8 @@ const {site, viewer} = await staticContext(Astro.request);
         </p>
       </form>
 
-      <!-- Or a password, for an account that set one. -->
-      <form id="login-form" class="auth-form" novalidate hidden>
-        <div class="field">
-          <label for="login-password-email">Email</label>
-          <input id="login-password-email" name="email" type="email" autocomplete="username" inputmode="email" placeholder="name@example.com" />
-        </div>
-        <div class="field">
-          <label for="login-password">Password</label>
-          <div class="pw-input">
-            <input id="login-password" name="password" type="password" autocomplete="current-password" />
-            <button class="pw-reveal" type="button" data-reveal-password aria-controls="login-password" aria-pressed="false" aria-label="Show password" hidden>Show</button>
-          </div>
-        </div>
-        <p class="notice" data-form-status hidden></p>
-        <button class="button" type="submit">Sign in</button>
-      </form>
-
       <!-- Two-step sign-in: the authenticator code, after a password, an emailed code or one click. -->
       <form id="code-form" class="auth-form" novalidate hidden>
-        <p class="muted">Open your authenticator app and enter the 6-digit code for this site. Lost your phone? Enter one of your recovery codes instead.</p>
         <div class="field">
           <label for="login-code">Code</label>
           <input id="login-code" name="code" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="20" spellcheck="false" />
@@ -79,20 +83,26 @@ const {site, viewer} = await staticContext(Astro.request);
         <button class="button" type="submit">Continue</button>
       </form>
 
-      <p class="auth-links" id="login-links">
-        <button class="button link" type="button" id="use-password">Use a password instead</button>
-        <button class="button link" type="button" id="use-code" hidden>Email me a code instead</button>
-        <span aria-hidden="true">·</span>
-        <a href="/account/forgot/">Forgot your password?</a>
-        <span aria-hidden="true">·</span>
-        <a href="/account/register/" data-keep-next>Create an account</a>
+      <div class="auth-alt" id="login-alt">
+        <p class="auth-divider">or</p>
+        <button class="button ghost" type="button" id="use-code">Email me a sign-in code</button>
+        <button class="button ghost" type="button" id="use-password" hidden>Sign in with a password</button>
+      </div>
+
+      <p class="auth-switch" id="login-links">
+        New here? <a href="/account/register/" data-keep-next>Create an account</a>
       </p>
     </div>
+
+    <AuthShowcase
+      title="Your calendar, calm and full."
+      points={['Publish your hours once', 'One-to-one or group sessions, free or paid', 'Bookings on your page or any website']}
+    />
   </main>
 </Base>
 
 <script>
-  import {nextPath, signedIn} from '../../lib/account';
+  import {nextPath, signedIn, rememberSignUpEmail} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {bindPasswordReveal} from '../../lib/password-checks';
   import {AUTH_RULES, rules} from '../../lib/rules';
@@ -129,12 +139,21 @@ const {site, viewer} = await staticContext(Astro.request);
     let challenge = '';
     let email = '';
 
-    function show(form: HTMLFormElement, title: string, focus: string) {
+    const LEADS = {
+      password: 'Sign in to see your bookings and manage your availability.',
+      code: "Enter your email and we'll send you a 6-digit code. No password needed.",
+      twoFactor: 'Open your authenticator app and enter the 6-digit code for this site. Lost your phone? Enter one of your recovery codes instead.',
+    };
+
+    /** One step at a time: its form, heading and lead; the other way in only on the first steps. */
+    function show(form: HTMLFormElement, title: string, lead: string, focus: string) {
       for (const f of forms) f.hidden = f !== form;
       $('login-title').textContent = title;
+      $('login-lead').textContent = lead;
+      $('login-lead').hidden = !lead;
       $('use-password').hidden = form !== emailForm;
       $('use-code').hidden = form !== loginForm;
-      $('login-links').hidden = form === codeForm || form === emailCodeForm;
+      $('login-alt').hidden = form === codeForm || form === emailCodeForm;
       $<HTMLInputElement>(focus).focus();
     }
 
@@ -142,7 +161,7 @@ const {site, viewer} = await staticContext(Astro.request);
     function askTwoFactor(value: string) {
       challenge = value;
       noticeBox.hidden = true;
-      show(codeForm, 'Enter your code', 'login-code');
+      show(codeForm, 'Enter your code', LEADS.twoFactor, 'login-code');
     }
 
     /** After a one-click sign-in from the dashboard when two-step sign-in is on (`?mfa=`, 5 minutes). */
@@ -171,7 +190,7 @@ const {site, viewer} = await staticContext(Astro.request);
       async submit(values) {
         const result = await sendCode(String(values.email).trim());
         if (result.ok) {
-          show(emailCodeForm, 'Check your email', 'email-code');
+          show(emailCodeForm, 'Check your email', '', 'email-code');
           return {ok: true};
         }
         return result;
@@ -197,14 +216,15 @@ const {site, viewer} = await staticContext(Astro.request);
       status.textContent = result.ok ? 'We sent a new code. Only the newest one works.' : result.message ?? 'That did not work. Try again in a moment.';
       status.hidden = false;
     });
-    $('code-other-email').addEventListener('click', () => show(emailForm, 'Sign in', 'login-email'));
+    const showCodeStep = () => show(emailForm, 'Sign in with a code', LEADS.code, 'login-email');
+    $('code-other-email').addEventListener('click', showCodeStep);
     $('use-password').addEventListener('click', () => {
       $<HTMLInputElement>('login-password-email').value = $<HTMLInputElement>('login-email').value;
-      show(loginForm, 'Sign in with your password', 'login-password-email');
+      show(loginForm, 'Welcome back', LEADS.password, 'login-password-email');
     });
     $('use-code').addEventListener('click', () => {
       $<HTMLInputElement>('login-email').value = $<HTMLInputElement>('login-password-email').value;
-      show(emailForm, 'Sign in', 'login-email');
+      showCodeStep();
     });
 
     bindForm(loginForm, {
@@ -215,6 +235,11 @@ const {site, viewer} = await staticContext(Astro.request);
         if (result.ok && data?.twoFactor === true && typeof data.challenge === 'string') {
           askTwoFactor(data.challenge);
           return {ok: true};
+        }
+        // Never confirmed: this browser knows the password, and the emailed code finishes it.
+        if ((data as {needsCode?: unknown} | null)?.needsCode) {
+          rememberSignUpEmail(String(values.email));
+          return {ok: true, redirect: `/account/verify/?next=${encodeURIComponent(next)}`};
         }
         // A wrong email or password is ONE generic line (the server never says which).
         return result.ok ? done(data) : result;
