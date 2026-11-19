@@ -76,65 +76,60 @@
 
 /* ------------------------------------------------------------------ hero -- */
 
-/* Centered hero (Fresha, Linear): badge, headline, lede, actions, feature chips, then the
-   product panel below in a soft glow. A faint radial wash of the accent sits behind it all. */
-/* Full width, edge to edge, starting under the floating menu (it is sticky and takes 80px of
-   flow; the hero pulls up behind it and pads its content back down). */
+/* Split hero (Calendly, Clockwise on Mobbin): the words on the left, a collage of what a host's
+   week produces on the right. No pill, no grid wash, no tick list. Full width, starting under the
+   floating menu (it is sticky and takes 80px of flow; the hero pulls up behind it). */
 .home-hero {
   --header-space: 80px;
+  position: relative;
   margin-top: calc(-1 * var(--header-space));
-  padding-bottom: var(--space-7);
+  padding-bottom: 150px;
+  /* The footer's feel: a pale sky above soft hills (.home-hills), in the brand's indigo. */
+  background:
+    radial-gradient(48% 55% at 78% 6%, color-mix(in srgb, var(--card) 90%, transparent), transparent 72%),
+    linear-gradient(180deg, var(--bg) 0%, var(--accent-soft) 100%);
 }
 
-/* One big rounded panel: a soft accent wash, a faint plus-grid (Crisp), the product picture
-   rising out of its bottom edge. */
 .home-hero-panel {
   position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  padding: calc(var(--header-space) + clamp(40px, 7vw, 88px)) 0 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--accent) 14%, var(--line));
-  background:
-    radial-gradient(70% 60% at 50% 0%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 100% 100%, color-mix(in srgb, var(--tag-3) 14%, transparent), transparent 70%),
-    radial-gradient(50% 50% at 0% 100%, color-mix(in srgb, var(--tag-6) 12%, transparent), transparent 70%),
-    var(--surface);
-}
-
-.home-hero-panel::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(to right, color-mix(in srgb, var(--line-strong) 55%, transparent) 1px, transparent 1px),
-    linear-gradient(to bottom, color-mix(in srgb, var(--line-strong) 55%, transparent) 1px, transparent 1px);
-  background-size: 48px 48px;
-  background-position: center top;
-  -webkit-mask-image: radial-gradient(70% 60% at 50% 30%, #000, transparent 80%);
-  mask-image: radial-gradient(70% 60% at 50% 30%, #000, transparent 80%);
+  overflow-x: clip;
+  padding: calc(var(--header-space) + clamp(32px, 6vw, 72px)) 0 0;
 }
 
 .home-hero-grid {
   display: grid;
-  justify-items: center;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 1fr);
+  align-items: center;
   gap: var(--space-7);
 }
 
 .home-hero-copy {
   display: grid;
-  justify-items: center;
-  max-width: 52rem;
-  text-align: center;
+  justify-items: start;
+  text-align: left;
 }
 
 .home-hero-visual {
   width: 100%;
-  max-width: 64rem;
 }
 
 .home-hero h1 {
+  font-size: clamp(2.75rem, 5.4vw, 4.5rem);
+  line-height: 0.98;
+  letter-spacing: -0.045em;
   text-wrap: balance;
+}
+
+/* The one flourish: the footer's serif italic, in the brand colour. */
+.home-hero h1 .t-flourish {
+  color: var(--accent-text);
+  font-family: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.06em;
+  letter-spacing: -0.02em;
+  padding-inline: 0.04em;
+  background: none;
 }
 
 .home-lede {
@@ -142,48 +137,8 @@
 }
 
 .home-hero .home-lede {
-  margin-inline: auto;
-  max-width: 40rem;
+  max-width: 34rem;
   text-wrap: pretty;
-}
-
-.home-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0 0 var(--space-5);
-  padding: 4px 12px 4px 4px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-pill);
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
-  color: var(--ink);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  text-decoration: none;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    box-shadow var(--dur-fast) var(--ease-out);
-}
-
-.home-badge:hover {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--line));
-  box-shadow: var(--shadow-md);
-}
-
-.home-badge svg {
-  color: var(--muted);
-}
-
-.home-badge-tag {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
 }
 
 .home-actions {
@@ -193,9 +148,41 @@
   margin-top: var(--space-6);
 }
 
-.home-hero .home-actions {
-  justify-content: center;
+/* Two quiet lines under the buttons, plain words: what is built in, and the news. */
+.home-hero-facts {
+  margin: var(--space-5) 0 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.6;
 }
+
+.home-hero-news {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+  color: var(--ink);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.home-hero-news b {
+  color: var(--accent-text);
+  font-weight: 700;
+}
+
+.home-hero-news span {
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 4px;
+  transition: text-decoration-color var(--dur-fast) var(--ease-out);
+}
+
+.home-hero-news:hover span {
+  text-decoration-color: var(--ink);
+}
+
 
 .home-actions .button {
   border-radius: 12px;
@@ -225,204 +212,281 @@
   color: var(--accent-text);
 }
 
-/* The hero picture (components/home/HeroVisual.astro): ONE booking panel,
-   details | calendar | times split by hairlines, in a soft tinted frame (no
-   ghost card behind it). Narrow frames put the details on top. */
+/* The hero picture (components/home/HeroVisual.astro): a hatched stage with three
+   overlapping pieces: the booking panel, a group-class ticket tucked behind it and the
+   note that lands after a booking. Decorative; the narrow layout stacks them tighter. */
 .hv {
+  position: relative;
+  isolation: isolate;
   container-type: inline-size;
-  padding: 10px 10px 0;
-  border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--line));
-  border-bottom: 0;
-  border-radius: 22px 22px 0 0;
-  background: color-mix(in srgb, var(--card) 55%, transparent);
-  box-shadow: var(--shadow-lg);
+  display: grid;
+  padding: 124px 28px 84px;
+  border-radius: 28px;
+  background:
+    repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--accent) 9%, transparent) 9px 10px),
+    var(--accent-soft);
   user-select: none;
 }
 
-.hv .hv-widget {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.hv-widget {
+.hv-card {
+  z-index: 1;
   display: grid;
-  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr) minmax(0, 0.85fr);
+  gap: var(--space-3);
+  width: min(100%, 21rem);
+  margin-left: auto;
+  padding: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border-radius: 18px;
   background: var(--card);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--shadow-lg);
   font-size: 0.8125rem;
 }
 
-.hv-summary,
-.hv-cal,
-.hv-slots {
-  min-width: 0;
-  padding: var(--space-4);
-}
-
-.hv-cal,
-.hv-slots {
-  border-left: 1px solid var(--line);
-}
-
-@container (max-width: 34rem) {
-  .hv-widget {
-    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
-  }
-
-  .hv-summary {
-    grid-column: 1 / -1;
-    border-bottom: 1px solid var(--line);
-  }
-
-  .hv-cal {
-    border-left: 0;
-  }
-}
-
-.hv-summary {
-  display: grid;
-  align-content: start;
-  justify-items: start;
-  gap: var(--space-3);
-}
-
-.hv-summary .summary-host > span:last-child {
-  display: grid;
-}
-
-.hv-summary .summary-host-name {
-  font-size: 0.875rem;
-}
-
-.hv-summary .summary-host-org {
-  font-size: 0.6875rem;
+.hv-host {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .hv-avatar {
   display: inline-grid;
   place-items: center;
   flex: none;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   border-radius: 50%;
-  background: var(--surface);
-  color: var(--muted);
+  background: var(--tag-1-soft);
+  color: var(--tag-1-ink);
   font-size: 0.75rem;
-  font-weight: 600;
+  font-weight: 700;
 }
 
-.hv-title {
-  font-family: var(--font-display);
-  font-size: 1.125rem;
+.hv-host-text {
+  display: grid;
+  min-width: 0;
+}
+
+.hv-host-name {
+  font-size: 0.875rem;
   font-weight: 650;
-  line-height: 1.15;
+}
+
+.hv-host-sub {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.hv-host .type-chip {
+  margin-left: auto;
 }
 
 .hv-facts {
-  display: grid;
-  gap: var(--space-2);
-  color: var(--muted);
-  font-size: 0.75rem;
-}
-
-.hv-fact {
   display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.hv-fact svg {
-  flex: none;
-}
-
-.hv-fact .fact-duration {
-  color: var(--ink);
-  font-size: 0.875rem;
-}
-
-.hv-cal .cal {
-  gap: var(--space-2);
-}
-
-.hv-cal .cal-title {
-  font-size: 0.9375rem;
-}
-
-.hv-nav {
-  display: inline-grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-xs);
+  flex-wrap: wrap;
+  gap: 4px 12px;
   color: var(--muted);
-}
-
-.home .hv-grid {
-  border-spacing: 2px;
-}
-
-.home .hv-grid .cal-day {
   font-size: 0.75rem;
-  cursor: default;
 }
 
-.home .hv-grid .cal-weekday {
-  padding-bottom: 2px;
-  font-size: 0.625rem;
+.hv-facts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
-.hv-slots {
-  display: grid;
-  align-content: start;
+.hv-day {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
 }
 
-.hv-slots .slots-head {
-  margin-bottom: var(--space-2);
-}
-
-.hv-slots .slots-date {
+.hv-day-name,
+.hv-day-month {
+  color: var(--muted);
   font-size: 0.8125rem;
 }
 
-.hv-seg {
-  display: inline-flex;
-  gap: 2px;
-  padding: 2px;
-  border-radius: var(--radius-sm);
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 0.625rem;
+.hv-day-num {
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1;
+}
+
+.hv-times {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hv-time {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  font-size: 0.8125rem;
   font-weight: 600;
 }
 
-.hv-seg > span {
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
+.hv-time .seat-chip {
+  margin-left: auto;
 }
 
-.hv-seg > .is-on {
-  background: var(--card);
-  color: var(--ink);
-  box-shadow: 0 0 0 1px var(--line-strong);
+.hv-time.is-selected {
+  padding-right: 4px;
+  border-color: var(--tag-1);
+  background: var(--tag-1-soft);
+  color: var(--tag-1-ink);
 }
 
-.hv-slots .slots {
-  gap: 6px;
-}
-
-.hv-slots .slot-row.is-selected {
-  grid-template-columns: 1fr;
-}
-
-.home .hv-slots .slot,
-.home .hv-slots .slot-next {
-  min-height: 32px;
-  padding-inline: var(--space-2);
+.hv-next {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 5px 10px;
+  border-radius: 7px;
+  background: var(--tag-1-fill);
+  color: var(--card);
   font-size: 0.75rem;
-  cursor: default;
+  font-weight: 700;
 }
+
+/* The group class: a ticket with a perforated date stub, turned a little. */
+.hv-ticket {
+  position: absolute;
+  top: 26px;
+  left: 24px;
+  z-index: 0;
+  display: flex;
+  width: min(58%, 20rem);
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  font-size: 0.8125rem;
+  transform: rotate(-3deg);
+}
+
+.hv-ticket-date {
+  display: grid;
+  flex: none;
+  place-content: center;
+  width: 58px;
+  border-right: 2px dashed var(--line-strong);
+  background: var(--tag-3-soft);
+  color: var(--tag-3-ink);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-align: center;
+  text-transform: uppercase;
+}
+
+.hv-ticket-date b {
+  font-family: var(--font-display);
+  font-size: 1.5rem;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+}
+
+.hv-ticket-body {
+  display: grid;
+  gap: 3px;
+  padding: 11px 12px;
+}
+
+.hv-ticket-title {
+  font-weight: 650;
+}
+
+.hv-ticket-time {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.hv-ticket-seats {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 4px;
+}
+
+.hv-ticket-price {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+/* What lands after someone books: dark on the light stage, so it reads as a notification. */
+.hv-note {
+  position: absolute;
+  bottom: 26px;
+  left: 18px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px 10px 10px;
+  border-radius: 14px;
+  background: var(--ink);
+  color: var(--bg);
+  box-shadow: var(--shadow-lg);
+  font-size: 0.8125rem;
+  transform: rotate(1.5deg);
+}
+
+.hv-note-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--tag-2-fill);
+  color: var(--card);
+}
+
+.hv-note-text {
+  display: grid;
+}
+
+.hv-note-text small {
+  opacity: 0.72;
+  font-size: 0.75rem;
+}
+
+@container (max-width: 25rem) {
+  .hv {
+    padding-inline: 16px;
+  }
+
+  .hv-ticket {
+    left: 12px;
+    width: 72%;
+  }
+
+  .hv-note {
+    left: 8px;
+  }
+
+  .hv-card {
+    width: 100%;
+  }
+}
+
 
 /* --------------------------------------------------------- proof strip -- */
 
@@ -499,7 +563,7 @@
 .home-step-visual {
   display: grid;
   align-content: center;
-  min-height: 200px;
+  min-height: 190px;
   margin-bottom: var(--space-2);
   padding: var(--space-4);
   border-radius: var(--radius);
@@ -1179,19 +1243,6 @@
   }
 }
 
-/* ------------------------------------------------------------------ paid -- */
-
-.home-statuses {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-6);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
-  list-style: none;
-}
-
 /* ----------------------------------------------------------- host's desk -- */
 
 /* Words left, a short checklist right; the dashboard window full width below. */
@@ -1523,6 +1574,11 @@
 }
 
 @media (max-width: 900px) {
+  .home-hero-grid {
+    grid-template-columns: 1fr;
+    gap: var(--space-6);
+  }
+
   .home-split,
   .home-desk-intro,
   .home-faq-grid {
@@ -1544,7 +1600,7 @@
   }
 
   .home-hero {
-    padding-bottom: var(--space-8);
+    padding-bottom: 140px;
   }
 
   .home-proof-list,
@@ -1562,16 +1618,6 @@
     border-top: 1px solid var(--line);
   }
 
-  .hv {
-    padding: var(--space-3);
-  }
-
-  .hv-summary,
-  .hv-cal,
-  .hv-slots {
-    padding: var(--space-3);
-  }
-
   .home-features {
     grid-template-columns: 1fr;
   }
@@ -1583,5 +1629,126 @@
 
   .home-close-actions {
     width: 100%;
+  }
+}
+
+/* Soft hills along the bottom of the hero, the footer's landscape: decoration only. */
+.home-hero-crowd {
+  position: absolute;
+  inset: auto 0 0 0;
+  z-index: 0;
+  height: 150px;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.home-hero .wrap {
+  position: relative;
+  z-index: 1;
+}
+
+.home-hills {
+  position: absolute;
+  inset: auto 0 0 0;
+  width: 100%;
+  height: 100%;
+}
+
+.home-hills .hill-far {
+  fill: color-mix(in srgb, var(--accent) 12%, var(--bg));
+}
+
+.home-hills .hill-mid {
+  fill: color-mix(in srgb, var(--accent) 7%, var(--bg));
+}
+
+.home-hills .hill-near {
+  fill: var(--bg);
+}
+
+/* ------------------------------------------- the footer's feel, down the page -- */
+
+/* Serif italic accents in every title, as in the hero and the footer. */
+.home h2 .t-flourish {
+  color: var(--accent-text);
+  font-family: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: 1.06em;
+  letter-spacing: -0.02em;
+}
+
+/* Tinted bands: a pale indigo sky with a glow in one corner, instead of flat grey. */
+.home-band {
+  background:
+    radial-gradient(55% 60% at 88% 0%, color-mix(in srgb, var(--accent) 9%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 60%, var(--bg)), var(--bg));
+}
+
+.home-proof-figure {
+  color: var(--accent-text);
+  font-family: 'Fraunces', 'Iowan Old Style', Georgia, serif;
+  font-size: 2.25rem;
+  font-weight: 450;
+  letter-spacing: -0.02em;
+}
+
+/* Cards: rounder, a breath of indigo in the edge, and a soft lift on hover. */
+.home-step,
+.home-kind,
+.home-feature,
+.home-faq {
+  border-color: color-mix(in srgb, var(--accent) 10%, var(--line));
+  border-radius: 22px;
+  transition:
+    transform 0.55s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.45s ease,
+    border-color 0.45s ease;
+}
+
+.home-step:hover,
+.home-kind:hover,
+.home-feature:hover {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--accent) 28%, var(--line));
+  box-shadow: var(--shadow-md);
+}
+
+.home-close-panel {
+  border-radius: 32px;
+  border-color: color-mix(in srgb, var(--accent) 14%, var(--line));
+  background:
+    radial-gradient(60% 70% at 50% 0%, color-mix(in srgb, var(--accent) 20%, transparent), transparent 70%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent-soft) 70%, var(--bg)), var(--bg));
+}
+
+/* Rise into view as the page scrolls (the footer's reveal). The class is added by a script, so
+   nothing is hidden without JavaScript; the motion uses `translate`, leaving `transform` to hover. */
+.reveal-ready .rv {
+  opacity: 0;
+  translate: 0 20px;
+  filter: blur(4px);
+  transition:
+    opacity 0.9s ease,
+    translate 1.1s cubic-bezier(0.16, 1, 0.3, 1),
+    filter 0.9s ease,
+    transform 0.55s cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 0.45s ease,
+    border-color 0.45s ease;
+  transition-delay: calc(var(--i, 0) * 70ms), calc(var(--i, 0) * 70ms), calc(var(--i, 0) * 70ms), 0s, 0s, 0s;
+}
+
+.reveal-ready .rv.is-in {
+  opacity: 1;
+  translate: 0 0;
+  filter: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-ready .rv {
+    opacity: 1;
+    translate: none;
+    filter: none;
+    transition: none;
   }
 }

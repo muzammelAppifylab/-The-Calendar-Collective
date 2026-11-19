@@ -102,6 +102,10 @@ export const HOME = {
       {time: '14:00', left: 2, selected: false},
       {time: '16:30', left: 0, selected: false},
     ],
+    /** A group class peeking out behind the booking panel. */
+    group: {title: 'Pottery class', when: 'Sat', date: '14', time: '10:00 – 12:00', seats: 8, taken: 5, price: '€35'},
+    /** The note that lands after a booking. */
+    confirm: {title: 'Booking confirmed', body: 'Sam booked Thu 11:00', meta: 'Receipt sent'},
     chips: [
       {tag: 1, label: 'Coaching'},
       {tag: 3, label: 'Pottery class · 3 left'},
@@ -115,7 +119,7 @@ export const HOME = {
   ],
   how: {
     eyebrow: 'How it works',
-    title: 'Three steps to a full, calm calendar',
+    title: 'Three steps to a *full, calm calendar*',
     steps: [
       {
         title: 'Set your hours',
@@ -133,7 +137,7 @@ export const HOME = {
   },
   kinds: {
     eyebrow: 'Every kind of session',
-    title: 'One page for every kind of time you offer',
+    title: 'One page for every *kind of time* you offer',
     body: 'Set each kind up once: its length, its seats, its price. People see only the times that are still free.',
     /** The day shown on each card's little booking widget. */
     day: 'Thu 12',
@@ -146,7 +150,7 @@ export const HOME = {
   },
   colour: {
     eyebrow: 'Colour your week',
-    title: 'Each kind of session wears its own colour',
+    title: 'Each kind of session wears *its own colour*',
     body: 'Pick a colour for every appointment type. It follows that type everywhere: on the calendar, in your bookings list, on the embed. A busy week reads at a glance.',
     legend: [
       {tag: 1, label: 'Coaching'},
@@ -157,7 +161,7 @@ export const HOME = {
   },
   magic: {
     eyebrow: 'Magic Slot',
-    title: 'Your calendar, on any page.',
+    title: 'Your calendar, on *any page.*',
     body: 'Paste one line into your website and a booking widget appears right in the page. Visitors pick a time without ever leaving your site.',
     /** The snippet card: rendered as coloured tokens, so kept in parts. */
     file: 'index.html',
@@ -186,7 +190,7 @@ export const HOME = {
   },
   paid: {
     eyebrow: 'Paid, without the paperwork',
-    title: 'Charge for your time without chasing anyone',
+    title: 'Charge for your time without *chasing anyone*',
     body: 'Add a price and checkout opens right on your booking page. The time is held while they pay, then confirmed, with a receipt. Every booking carries a clear status.',
     statuses: [
       {status: 'confirmed', label: 'Confirmed'},
@@ -197,7 +201,7 @@ export const HOME = {
   },
   desk: {
     eyebrow: 'The host’s desk',
-    title: 'Your day, in order',
+    title: 'Your day, *in order*',
     body: 'Bookings are grouped by day in your dashboard, with what is about to start marked.',
     points: ['Grouped by day, the next one marked', 'Today, this week or this month', 'No-show or cancel in one click'],
     filters: ['Today', 'This week', 'This month'],
@@ -210,7 +214,7 @@ export const HOME = {
   },
   print: {
     eyebrow: 'Small print that matters',
-    title: 'The details people notice',
+    title: 'The details *people notice*',
     items: [
       {icon: 'bell', title: 'Reminders', body: 'An email before every session, for the guest and, if you like, for you.'},
       {icon: 'globe', title: 'Time zones, detected', body: 'Guests see your hours in their own time zone, worked out by their browser.'},
@@ -222,7 +226,7 @@ export const HOME = {
   },
   faq: {
     eyebrow: 'Questions',
-    title: 'Questions, answered',
+    title: 'Questions, *answered*',
     items: [
       {
         q: 'Do the people booking need an account?',
@@ -248,7 +252,7 @@ export const HOME = {
   },
   cta: {
     eyebrow: 'Free to start',
-    title: 'Your hours, kept beautifully.',
+    title: 'Your hours, *kept beautifully.*',
     body: 'Set up your first booking page in a few minutes, then share the link or drop it into your own site.',
     primary: 'Create your booking page',
     user: 'Open your dashboard',

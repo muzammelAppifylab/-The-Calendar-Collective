@@ -53,7 +53,6 @@ import {
   Icon,
   IconButton,
   type IconName,
-  initials,
   LoadingBlock,
   Menu,
   type MenuItem,
@@ -298,7 +297,7 @@ function Shell() {
           onClick={() => setOpen(value => !value)}
         />
         <a className="app-brand" href="/">
-          <span className="app-brand-mark">{logo ? <img src={logo} alt="" /> : initials(name) || '·'}</span>
+          <span className="app-brand-mark"><img src={logo || '/logo.svg'} alt="" /></span>
           <span className="app-brand-name">{name}</span>
         </a>
         {/* The screen's title: hidden (the page shows it big), still the <h1> that focus moves to. */}

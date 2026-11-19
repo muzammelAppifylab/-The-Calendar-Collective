@@ -515,9 +515,22 @@ hr {
 /* In the page's flow, not sticky: it scrolls away with the top of the page, so it never sits
    over the content. Transparent around the bar, so the page's own background shows behind it. */
 .site-header {
-  position: relative;
+  position: sticky;
+  top: 0;
   z-index: 50;
   padding: 14px 0 6px;
+  transition: transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Hidden while scrolling down, back as soon as the visitor scrolls up (Base.astro script). */
+.site-header.is-hidden {
+  transform: translateY(-130%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .site-header {
+    transition: none;
+  }
 }
 
 /* A floating rounded bar (Calendly, Linear): its own width, a gap on every side,
@@ -534,7 +547,7 @@ hr {
   padding-inline: 12px 10px;
   border: 1px solid color-mix(in srgb, var(--line) 85%, transparent);
   border-radius: 18px;
-  background: color-mix(in srgb, var(--card) 90%, transparent);
+  background: color-mix(in srgb, var(--card) 96%, transparent);
   box-shadow: 0 1px 0 color-mix(in srgb, var(--card) 60%, transparent) inset, var(--shadow-lg);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   backdrop-filter: saturate(180%) blur(20px);
@@ -2628,5 +2641,71 @@ hr {
 @media (prefers-reduced-motion: reduce) {
   .list-skeleton-row span {
     animation: none;
+  }
+}
+
+/* ---------- the footer's pill button, site-wide ----------
+   Pill shape; on hover a circle of ink grows from where the pointer entered and the label
+   flips to the page colour; an arrow icon nudges forward. Public pages only (.is-site): the
+   dashboard keeps its compact buttons. Links, danger buttons and disabled ones are left alone. */
+.is-site .button:not(.link):not(.button-link):not(.danger):not(.button-danger) {
+  --fill: var(--ink);
+  --fx: 50%;
+  --fy: 50%;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--radius-pill);
+  transition:
+    color 0.45s ease,
+    border-color 0.45s ease,
+    box-shadow 0.45s ease;
+}
+
+.is-site .button.header-cta {
+  --fill: var(--accent);
+}
+
+.is-site .button:not(.link):not(.button-link):not(.danger):not(.button-danger)::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  left: var(--fx);
+  top: var(--fy);
+  width: calc(var(--fr, 320px) * 2);
+  height: calc(var(--fr, 320px) * 2);
+  margin: calc(var(--fr, 320px) * -1) 0 0 calc(var(--fr, 320px) * -1);
+  border-radius: 50%;
+  background: var(--fill);
+  transform: scale(0);
+  transition: transform 0.65s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.is-site .button:not(.link):not(.button-link):not(.danger):not(.button-danger):not(:disabled):hover::before,
+.is-site .button:not(.link):not(.button-link):not(.danger):not(.button-danger):not(:disabled):focus-visible::before {
+  transform: scale(1);
+}
+
+.is-site .button:not(.link):not(.button-link):not(.danger):not(.button-danger):not(:disabled):hover {
+  color: var(--bg);
+}
+
+.is-site .button.header-cta:not(:disabled):hover {
+  color: var(--accent-ink);
+}
+
+.is-site .button svg {
+  transition: transform 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.is-site .button:not(:disabled):hover svg {
+  transform: translateX(3px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .is-site .button,
+  .is-site .button::before,
+  .is-site .button svg {
+    transition: none !important;
   }
 }

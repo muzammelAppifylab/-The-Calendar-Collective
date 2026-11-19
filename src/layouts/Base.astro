@@ -23,6 +23,7 @@ import '../styles/global.css';
 import {ClientRouter} from 'astro:transitions';
 
 import BrandMark from '../components/BrandMark.astro';
+import MeadowRiseFooter from '../components/ui/meadow-rise-footer';
 import {FOOTER, NAV, SITE, withName} from '../content/site';
 import type {Site, Viewer} from '../lib/types';
 import {initials} from '../lib/format';
@@ -142,7 +143,7 @@ const structured = indexable
         portal has no router, so a link to it is a normal page load. Page scripts run on `astro:page-load`. */}
     <ClientRouter />
   </head>
-  <body data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
+  <body class="is-site" data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
     <a class="skip-link" href="#main">Skip to content</a>
     {!bare && (
     <header class="site-header">
@@ -207,68 +208,31 @@ const structured = indexable
         </a>
       </footer>
     ) : (
-    <footer class="site-footer">
-      <div class="site-footer-panel">
-        <div class="footer-grid-bg" aria-hidden="true"></div>
-        <div class="wrap">
-          <div class="site-footer-inner">
-            <div class="footer-intro">
-              <a href="/" class="brand footer-brand-link" data-astro-prefetch>
-                <BrandMark site={site} />
-                <span class="footer-brand-name" data-brand-text="{name}">{name}</span>
-              </a>
-              <p class="footer-tagline">{FOOTER.tagline}</p>
-              <p class="footer-about">{FOOTER.body}</p>
-              <div class="footer-actions" data-guest-only hidden={viewer.state === 'user'}>
-                <a class="button footer-cta" href={`/account/register/?next=${encodeURIComponent('/dashboard')}`} data-astro-prefetch>Get started free</a>
-                <a class="button footer-ghost" href={`/account/login/?next=${back}`} data-astro-prefetch>Sign in</a>
-              </div>
-              <div class="footer-actions" data-user-only hidden={viewer.state !== 'user'}>
-                <a class="button footer-cta" href="/dashboard">Open your dashboard</a>
-              </div>
-            </div>
-
-            <nav class="footer-day" aria-labelledby="footer-day-title">
-              <div class="footer-day-head">
-                <p id="footer-day-title" class="footer-title" data-brand-text={FOOTER.dayLabel}>{withName(FOOTER.dayLabel, name)}</p>
-                <span class="footer-day-chip">Today</span>
-              </div>
-              <ul class="footer-slots">
-                {FOOTER.slots.map(slot => (
-                  <li>
-                    <a class={`footer-slot ftag-${slot.tag}`} href={slot.href} data-astro-prefetch={slot.href.startsWith('/#') ? undefined : ''}>
-                      <time class="footer-slot-time">{slot.time}</time>
-                      <span class="footer-slot-text">
-                        <span class="footer-slot-label">{slot.label}</span>
-                        <span class="footer-slot-note">{slot.note}</span>
-                      </span>
-                      <svg class="footer-slot-arrow" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7"></path><path d="M7 7h10v10"></path></svg>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-              <p class="footer-account">
-                <a href={`/account/login/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>Sign in</a>
-                <a href={`/account/register/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>Create account</a>
-                <a href="/dashboard" data-user-only hidden={viewer.state !== 'user'}>Dashboard</a>
-                <a href="/account/forgot/" data-astro-prefetch>Forgot your password?</a>
-              </p>
-            </nav>
-          </div>
-
-          <p class:list={['footer-wordmark', wordmarkSize]} aria-hidden="true" data-brand-text="{name}">{name}</p>
-
-          <div class="site-footer-bottom">
-            <span data-brand-text="© {year} {name}">© {new Date().getUTCFullYear()} {name}</span>
-            <span class="footer-bottom-links">
-              <a href="/sitemap.xml">Sitemap</a>
-              <a href="/rss.xml">RSS</a>
-              <a href="#main">Back to top ↑</a>
-            </span>
-          </div>
-        </div>
-      </div>
-    </footer>
+    <MeadowRiseFooter
+      client:only="react"
+      transition:persist="site-footer"
+      name={name}
+      brandHref="/"
+      logoSrc={site?.logo || '/logo.svg'}
+      heading="Make room for the *time that matters.*"
+      subheading={FOOTER.body}
+      cta={viewer.state === 'user' ? {label: 'Open your dashboard', href: '/dashboard'} : {label: 'Get started free', href: `/account/register/?next=${encodeURIComponent('/dashboard')}`}}
+      tagline=""
+      newsletter={false}
+      socials={[]}
+      preset="auto"
+      height="900px"
+      columns={[
+        {title: 'Explore', links: FOOTER.slots.map(slot => ({label: slot.label, href: slot.href}))},
+        {
+          title: 'Account',
+          links: viewer.state === 'user'
+            ? [{label: 'Dashboard', href: '/dashboard'}]
+            : [{label: 'Sign in', href: `/account/login/?next=${back}`}, {label: 'Create account', href: `/account/register/?next=${back}`}, {label: 'Forgot password', href: '/account/forgot/'}],
+        },
+      ]}
+      legal={[{label: 'Sitemap', href: '/sitemap.xml'}, {label: 'RSS', href: '/rss.xml'}]}
+    />
     )}
 
     <script>
@@ -279,6 +243,48 @@ const structured = indexable
       import {installPageProgress} from '../lib/page-progress';
 
       installPageProgress();
+
+      // The fill circle starts at (x, y) and is big enough to reach the farthest corner, so a wide
+      // button is covered completely.
+      const fillFrom = (button: HTMLElement, x: number, y: number) => {
+        const box = button.getBoundingClientRect();
+        const dx = Math.max(x - box.left, box.right - x);
+        const dy = Math.max(y - box.top, box.bottom - y);
+        button.style.setProperty('--fx', `${x - box.left}px`);
+        button.style.setProperty('--fy', `${y - box.top}px`);
+        button.style.setProperty('--fr', `${Math.ceil(Math.hypot(dx, dy)) + 2}px`);
+      };
+
+      // The pill buttons fill from where the pointer enters (the footer's button, site-wide).
+      document.addEventListener('pointerover', event => {
+        const button = (event.target as Element | null)?.closest?.<HTMLElement>('.is-site .button');
+        if (!button) return;
+        fillFrom(button, event.clientX, event.clientY);
+      });
+      document.addEventListener('focusin', event => {
+        const button = (event.target as Element | null)?.closest?.<HTMLElement>('.is-site .button');
+        if (!button) return;
+        const box = button.getBoundingClientRect();
+        fillFrom(button, box.left + box.width / 2, box.top + box.height / 2);
+      });
+
+      // The header leaves while scrolling down and returns on the first scroll up (or at the top).
+      let lastY = window.scrollY;
+      window.addEventListener(
+        'scroll',
+        () => {
+          const header = document.querySelector<HTMLElement>('.site-header');
+          if (!header) return;
+          const y = window.scrollY;
+          if (y < 80 || y < lastY - 2 || header.contains(document.activeElement)) header.classList.remove('is-hidden');
+          else if (y > lastY + 4 && y > 160) header.classList.add('is-hidden');
+          lastY = y;
+        },
+        {passive: true},
+      );
+      document.addEventListener('astro:page-load', () => {
+        lastY = window.scrollY;
+      });
 
       // Every button shows when it is busy (AGENTS.md "Buttons and forms").
       const busy = (button: HTMLButtonElement, label?: string) => {

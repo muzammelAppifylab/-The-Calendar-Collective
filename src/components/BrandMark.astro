@@ -6,7 +6,6 @@
  */
 import type {Site} from '../lib/types';
 import {SITE} from '../content/site';
-import {initials} from '../lib/format';
 
 interface Props {
   site: Site | null;
@@ -21,12 +20,4 @@ const {site, size = 32} = Astro.props;
 const name = site?.name ?? SITE.name;
 ---
 
-{
-  site?.logo ? (
-    <img class:list={['brand-logo', `brand-size-${size}`]} src={site.logo} alt={name} height={size} decoding="async" />
-  ) : (
-    <span class:list={['brand-monogram', `brand-size-${size}`]} aria-hidden="true">
-      {initials(name)}
-    </span>
-  )
-}
+<img class:list={['brand-logo', `brand-size-${size}`]} src={site?.logo || '/logo.svg'} alt={name} height={size} decoding="async" />

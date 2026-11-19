@@ -14,6 +14,7 @@ import '../styles/booking.css';
 import '../styles/home.css';
 import '../styles/blog.css';
 
+import Accent from '../components/home/Accent.astro';
 import HeroVisual from '../components/home/HeroVisual.astro';
 import Icon, {type IconName} from '../components/home/Icon.astro';
 import PostCard from '../components/PostCard.astro';
@@ -51,11 +52,6 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
         <div class="wrap">
           <div class="home-hero-grid">
             <div class="home-hero-copy">
-              <a class="home-badge" href={HOME.hero.announce.href}>
-                <span class="home-badge-tag">{HOME.hero.announce.tag}</span>
-                {HOME.hero.announce.label}
-                <Icon name="chevron-right" size={14} />
-              </a>
               <h1 class="t-display-xl">
                 {HOME.hero.title.before}<em class="t-flourish">{HOME.hero.title.flourish}</em>{HOME.hero.title.after}
               </h1>
@@ -74,22 +70,27 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
                 </a>
                 <a class="button ghost button-lg" href={secondary.href}>{secondary.label}</a>
               </div>
-              <ul class="home-points">
-                {
-                  heroPoints.map(point => (
-                    <li>
-                      <Icon name="check" size={16} />
-                      {point}
-                    </li>
-                  ))
-                }
-              </ul>
+              <p class="home-hero-facts">{heroPoints.join(' · ')}</p>
+              <a class="home-hero-news" href={HOME.hero.announce.href}>
+                <b>{HOME.hero.announce.tag}</b>
+                <span>{HOME.hero.announce.label}</span>
+                <Icon name="arrow-right" size={14} />
+              </a>
             </div>
             <div class="home-hero-visual">
               <HeroVisual />
             </div>
           </div>
         </div>
+      </div>
+      <div class="home-hero-crowd" aria-hidden="true">
+        <svg class="home-hills" viewBox="0 0 1440 180" preserveAspectRatio="none" focusable="false">
+          <path class="hill-far" d="M0 96C140 40 260 52 380 84S600 120 740 78 1000 14 1160 58s200 46 280 6V180H0Z" />
+          <path class="hill-mid" d="M0 120C160 78 300 92 440 118S700 142 860 104 1120 56 1260 92s130 22 180 8V180H0Z" />
+          </svg>
+        <svg class="home-hills is-front" viewBox="0 0 1440 180" preserveAspectRatio="none" focusable="false">
+          <path class="hill-near" d="M0 138C180 114 320 122 500 134S800 142 980 128 1260 110 1440 126V180H0Z" />
+        </svg>
       </div>
     </section>
 
@@ -114,7 +115,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       <div class="wrap">
         <div class="home-head">
           <p class="t-label">{HOME.how.eyebrow}</p>
-          <h2 id="how-title" class="t-display-l">{HOME.how.title}</h2>
+          <h2 id="how-title" class="t-display-l"><Accent text={HOME.how.title} /></h2>
         </div>
         <ol class="home-steps">
           {
@@ -192,7 +193,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       <div class="wrap">
         <div class="home-head is-center">
           <p class="t-label">{HOME.kinds.eyebrow}</p>
-          <h2 id="kinds-title" class="t-display-l">{HOME.kinds.title}</h2>
+          <h2 id="kinds-title" class="t-display-l"><Accent text={HOME.kinds.title} /></h2>
           <p class="t-lede">{HOME.kinds.body}</p>
         </div>
         <!-- Each kind: a picture of its booking widget on top, the words below (Perplexity, Cal.com on Mobbin). -->
@@ -244,7 +245,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       <div class="wrap home-split">
         <div class="home-head">
           <p class="t-label">{HOME.colour.eyebrow}</p>
-          <h2 id="colour-title" class="t-display-l">{HOME.colour.title}</h2>
+          <h2 id="colour-title" class="t-display-l"><Accent text={HOME.colour.title} /></h2>
           <p class="t-lede">{HOME.colour.body}</p>
           <ul class="home-legend">
             {
@@ -295,7 +296,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       <div class="wrap home-split">
         <div class="home-head">
           <p class="t-label">{HOME.magic.eyebrow}</p>
-          <h2 id="magic-title" class="t-display-l">{HOME.magic.title}</h2>
+          <h2 id="magic-title" class="t-display-l"><Accent text={HOME.magic.title} /></h2>
           <p class="t-lede">{HOME.magic.body}</p>
           <div class="ms-code">
             <div class="ms-code-bar">
@@ -412,37 +413,13 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       </div>
     </section>
 
-    <!-- 6. Paid, without the paperwork -->
-    <section class="home-section" aria-labelledby="paid-title">
-      <div class="wrap home-split">
-        <div class="home-head">
-          <p class="t-label">{HOME.paid.eyebrow}</p>
-          <h2 id="paid-title" class="t-display-l">{HOME.paid.title}</h2>
-          <p class="t-lede">{HOME.paid.body}</p>
-        </div>
-        <ul class="home-statuses">
-          {
-            HOME.paid.statuses.map(item => (
-              <li>
-                <span class="booking-status" data-status={item.status}>
-                  <span class="booking-status-dot" aria-hidden="true" />
-                  <Icon name={statusIcon[item.status]!} size={14} class="booking-status-icon" />
-                  {item.label}
-                </span>
-              </li>
-            ))
-          }
-        </ul>
-      </div>
-    </section>
-
     <!-- 7. The host's desk -->
-    <section class="home-section home-band" aria-labelledby="desk-title">
+    <section class="home-section" aria-labelledby="desk-title">
       <div class="wrap">
         <div class="home-desk-intro">
           <div class="home-head">
             <p class="t-label">{HOME.desk.eyebrow}</p>
-            <h2 id="desk-title" class="t-display-l">{HOME.desk.title}</h2>
+            <h2 id="desk-title" class="t-display-l"><Accent text={HOME.desk.title} /></h2>
             <p class="t-lede">{HOME.desk.body}</p>
           </div>
           <ul class="home-desk-points">
@@ -496,11 +473,11 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
     </section>
 
     <!-- 8. Small print that matters -->
-    <section class="home-section" aria-labelledby="print-title">
+    <section class="home-section home-band" aria-labelledby="print-title">
       <div class="wrap">
         <div class="home-head">
           <p class="t-label">{HOME.print.eyebrow}</p>
-          <h2 id="print-title" class="t-display-l">{HOME.print.title}</h2>
+          <h2 id="print-title" class="t-display-l"><Accent text={HOME.print.title} /></h2>
         </div>
         <ul class="home-features">
           {
@@ -523,7 +500,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
       <div class="wrap home-faq-grid">
         <div class="home-head">
           <p class="t-label">{HOME.faq.eyebrow}</p>
-          <h2 id="faq-title" class="t-display-l">{HOME.faq.title}</h2>
+          <h2 id="faq-title" class="t-display-l"><Accent text={HOME.faq.title} /></h2>
         </div>
         <div class="home-faq">
           {
@@ -571,7 +548,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
         <div class="home-close-panel">
           <div class="home-close-grid" aria-hidden="true"></div>
           <p class="home-close-eyebrow">{HOME.cta.eyebrow}</p>
-          <h2 id="cta-title" class="t-display-l">{HOME.cta.title}</h2>
+          <h2 id="cta-title" class="t-display-l"><Accent text={HOME.cta.title} /></h2>
           <p class="home-close-body">{HOME.cta.body}</p>
           <div class="home-close-actions">
             <a class="button button-lg" href={startHref} data-guest-only data-astro-prefetch>{HOME.cta.primary}</a>
@@ -604,5 +581,33 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
         preview.classList.add(`ms-accent-tag-${swatch.dataset.msAccent}`);
       });
     }
+  });
+</script>
+
+<script>
+  // Sections rise into view as they are scrolled to (home.css `.rv`). Nothing is hidden until this
+  // runs, and not at all with reduced motion.
+  document.addEventListener('astro:page-load', () => {
+    const home = document.querySelector('main.home');
+    if (!home || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const targets = home.querySelectorAll<HTMLElement>(
+      '.home-section .home-head, .home-step, .home-kind, .home-month, .home-site, .home-feature, .home-faq, .home-desk-stage, .home-close-panel, .home-proof-list li',
+    );
+    const io = new IntersectionObserver(
+      entries => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          entry.target.classList.add('is-in');
+          io.unobserve(entry.target);
+        }
+      },
+      {rootMargin: '0px 0px -8% 0px', threshold: 0.08},
+    );
+    targets.forEach((el, i) => {
+      el.style.setProperty('--i', String(i % 4));
+      el.classList.add('rv');
+      io.observe(el);
+    });
+    document.documentElement.classList.add('reveal-ready');
   });
 </script>

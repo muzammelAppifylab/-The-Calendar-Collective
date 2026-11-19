@@ -1,0 +1,8 @@
+---
+/** A section title where the words between asterisks take the serif italic accent (the footer's look). */
+interface Props {
+  text: string;
+}
+const parts = Astro.props.text.split('*');
+---
+{parts.map((part, i) => (i % 2 ? <em class="t-flourish">{part}</em> : part))}
