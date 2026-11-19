@@ -558,6 +558,7 @@ export function Bookings() {
                 },
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
                 {label: 'Payment', value: d.priceKey ? priceName(d.priceKey) : 'Free'},
+                ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: this paid booking was cancelled. Refund it in your payment provider.'}] : []),
                 ...(d.cancelReason ? [{label: 'Why cancelled', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
                 ...(d.cancelledAt ? [{label: 'Cancelled', value: when(d.cancelledAt)}] : []),
                 ...(d.noShowAt ? [{label: 'Marked no-show', value: when(d.noShowAt)}] : []),

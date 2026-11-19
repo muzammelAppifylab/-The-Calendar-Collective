@@ -10,6 +10,7 @@
  * explains why the visitor landed here (a dashboard link that expired).
  */
 import AuthShowcase from '../../components/AuthShowcase.astro';
+import DemoLogin from '../../platform/DemoLogin.astro';
 import Base from '../../layouts/Base.astro';
 import {staticContext} from '../../server/page';
 
@@ -26,6 +27,9 @@ const {site, viewer} = await staticContext(Astro.request);
         <p id="login-lead">Sign in to see your bookings and manage your availability.</p>
       </div>
       <p class="notice notice-error" id="login-notice" role="alert" hidden></p>
+
+      <!-- The store preview's read-only demo admin: shows only where the platform set it (docs/agent/store-apps.md). -->
+      <DemoLogin />
 
       <!-- 1. The default: email + password. -->
       <form id="login-form" class="auth-form" novalidate>

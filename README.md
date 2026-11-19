@@ -1,25 +1,33 @@
 # Calendar Collective: booking platform (Astro app)
 
-A booking and scheduling platform (appointments, public booking pages, bookings, the Magic Slot
-embed: see `docs/API.md` and `docs/PLAN.md`) built on the Astro app template below.
-The booking code lives in `src/lib/booking.ts`, `src/server/routes/` (appointments, bookings,
-booking-settings) and `src/portal/screens/`.
+A booking and scheduling platform: appointments (one-to-one, group, magic-slot), public booking
+pages, paid bookings, reminders, a staff dashboard and an embeddable booking widget. Built on the
+EzyStudio web-app template (Astro on one Cloudflare Worker, Hono backend, Postgres through Prisma 7).
+More detail: `docs/API.md` and `docs/PLAN.md`.
 
-The template is a starter for a **website plus its own app**, built with [Astro](https://astro.build) on one
-Cloudflare Worker:
+## Where things live
 
-- **pages**: a home page made of sections and an about page (prerendered), a **blog** written as
-  Markdown files, and a **job board** with search and detail pages;
-- **accounts of its own**: sign-up with an emailed code, sign-in, two-step sign-in, password reset,
-  signed-in devices — scrypt passwords, short-lived signed tokens, rotating refresh tokens, rate limits;
-- **roles and permissions**: owner, admin and member out of the box, custom roles, and admin screens
-  for users, roles and an activity log;
-- a **dashboard** at `/dashboard`: a React app ([TanStack Router](https://tanstack.com/router) and
-  [Query](https://tanstack.com/query)) on its own UI kit (`src/portal/ui/`), light and dark;
-- your own **backend** at `/site-api`: a [Hono](https://hono.dev) app every page and screen reads through;
-- your own **database**: Postgres, through [Prisma ORM 7](https://www.prisma.io).
+| Area | Code |
+| --- | --- |
+| Public pages | `src/pages/`: `index`, `book/[slug]`, `book/manage/[token]`, `embed/[slug]`, `checkout`, `thanks`, `blog/`, `account/*` |
+| Booking logic | `src/lib/booking.ts`, `src/server/slots.ts`, `src/server/booking-notices.ts` |
+| Site API | `src/server/routes/`: `appointments`, `bookings`, `booking-settings`, `checkout`, `activity`, `role-access` |
+| Payments | `src/server/payments-hooks.ts` (records what was bought; a paid booking is confirmed there) |
+| Background jobs | `src/server/background.ts`, schedules in `background.json` (confirmation, reminders, cleanup) |
+| Dashboard screens | `src/portal/screens/` (appointments, bookings, calendar, settings, users, roles, activity) |
+| Words and navigation | `src/content/site.ts` |
 
-One project, one build, one deploy.
+**Tables of this app:** `appointments`, `weekly_hours`, `date_overrides`, `invitee_questions`,
+`appointment_prices`, `bookings`, `booking_attempts`, `platform_settings`, `role_invites`, on top of the
+template's own (users, roles, permissions, sessions, audit events, orders, idempotency keys, jobs).
+Settings the owner edits live in `platform_settings` (the booking settings screen), not in files.
+
+**Keep when updating the template:** everything in `src/server/`, `src/portal/screens/`, `src/pages/book/`,
+`src/pages/embed/`, `src/pages/checkout`, `src/pages/thanks`, `src/lib/booking.ts`, `src/content/site.ts`,
+the brand styles (`src/styles/`, `src/components/home/`, `src/components/ui/`), `prisma/migrations/` and
+`prisma/seed.sql`. Never edit the template's managed files (`src/platform/`, `docs/agent/`, `AGENTS.md`…).
+
+A paid booking that is cancelled is flagged "Refund owed" in the dashboard; the owner refunds it in the payment provider.
 
 ## Contents
 
@@ -209,7 +217,7 @@ src/
   content/site.ts        navigation, home sections, about copy, the site's name and address
   content/blog/          blog posts (Markdown)
   assets/                images optimised at build
-  pages/                 pages: index, about, blog/, jobs/, account/, portal/, site-api/, sitemap, RSS
+  pages/                 pages: index, book/, embed/, checkout, thanks, blog/, account/, dashboard/, site-api/, sitemap, RSS
   portal/                the dashboard (React): routes.tsx, screens/, ui/ (the UI kit)
   server/                YOUR backend: app.ts, routes/, auth-settings.ts, permissions.ts
   platform/              the template's managed core (auth, guards, platform calls): never edit
@@ -372,7 +380,7 @@ Add a Markdown file to `src/content/blog/` (`my-post.md` → `/blog/my-post/`) w
 
 | Address | Served by |
 | --- | --- |
-| `/`, `/about/`, `/blog/`, `/jobs/` | this site |
+| `/`, `/book/<slug>/`, `/embed/<slug>/`, `/blog/` | this site |
 | `/sitemap.xml`, `/robots.txt`, `/rss.xml` | this site (search engines, feed readers) |
 | `/account/login`, `/account/register`, `/account/forgot`, … | this site (sign-in) |
 | `/dashboard/…` | this site (the dashboard) |

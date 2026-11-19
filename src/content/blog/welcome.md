@@ -1,4 +1,5 @@
 ---
+draft: true
 title: Welcome to the blog
 description: What you will find here, and how often we write.
 publishedAt: 2026-10-01

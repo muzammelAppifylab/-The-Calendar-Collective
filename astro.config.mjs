@@ -73,7 +73,7 @@ export default defineConfig({
         "form-action 'self'",
         // Blog posts may embed these players (src/platform/sanitize.ts allows them).
         // 'self': the Magic Slot embeds screen previews the real `/embed/<slug>/` page.
-        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com",
+        "frame-src 'self' https://www.youtube.com https://www.youtube-nocookie.com https://player.vimeo.com https://fast.wistia.net",
       ],
     },
   },

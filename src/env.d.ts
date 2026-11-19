@@ -17,6 +17,7 @@
 declare namespace Cloudflare {
   interface Env {
     SITE_URL?: string;
+    SITE_DEMO_LOGIN?: string;
     SITE_PREVIEW?: string;
     DATABASE_URL?: string;
     SITE_KEY?: string;

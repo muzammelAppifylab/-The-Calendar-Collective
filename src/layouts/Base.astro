@@ -210,7 +210,6 @@ const structured = indexable
     ) : (
     <MeadowRiseFooter
       client:only="react"
-      transition:persist="site-footer"
       name={name}
       brandHref="/"
       logoSrc={site?.logo || '/logo.svg'}
@@ -284,6 +283,11 @@ const structured = indexable
       );
       document.addEventListener('astro:page-load', () => {
         lastY = window.scrollY;
+      });
+      // Tabbing into the header brings it back (it is never hidden from the keyboard).
+      document.addEventListener('focusin', e => {
+        const header = document.querySelector<HTMLElement>('.site-header');
+        if (header && e.target instanceof Node && header.contains(e.target)) header.classList.remove('is-hidden');
       });
 
       // Every button shows when it is busy (AGENTS.md "Buttons and forms").

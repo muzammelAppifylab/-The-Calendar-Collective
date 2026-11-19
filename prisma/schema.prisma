@@ -540,9 +540,6 @@ model InviteeQuestion {
   required      Boolean  @default(false)
   /// `select`, `radio` and `checkboxes` only: the choices, a JSON array of strings.
   choices       Json     @default("[]")
-  /// OLD: the choices as a Postgres array, which the Prisma Postgres driver mishandles. Not read or
-  /// written any more (`choices` replaced it); dropped in a later release.
-  options       String[] @default([]) @db.VarChar(100)
   position      Int      @default(0)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -596,6 +593,8 @@ model Booking {
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
   /// `invitee`, `host`, `payment_failed` or `payment_timeout`.
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
+  /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
+  needsRefund        Boolean   @default(false) @map("needs_refund")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
   confirmationSentAt DateTime? @map("confirmation_sent_at") @db.Timestamptz(3)
   reminderSentAt     DateTime? @map("reminder_sent_at") @db.Timestamptz(3)

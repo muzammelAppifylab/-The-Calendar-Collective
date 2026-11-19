@@ -83,7 +83,7 @@ const idOf = (value: unknown) => {
 
 /* ------------------------------ rate limit ------------------------------ */
 
-const LIMITS = {book: {max: 10, windowMin: 10}, manage: {max: 20, windowMin: 10}} as const;
+const LIMITS = {book: {max: 10, windowMin: 10}, manage: {max: 20, windowMin: 10}, guestEmail: {max: 3, windowMin: 60}} as const;
 
 async function ipHashOf(c: Context): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
@@ -92,9 +92,10 @@ async function ipHashOf(c: Context): Promise<string> {
 }
 
 /** Records this attempt and says whether the IP is over its limit. ONE statement. */
-async function overLimit(c: Context, db: PrismaClient, kind: keyof typeof LIMITS): Promise<boolean> {
+async function overLimit(c: Context, db: PrismaClient, kind: keyof typeof LIMITS, key?: string): Promise<boolean> {
   const {max, windowMin} = LIMITS[kind];
-  const ipHash = await ipHashOf(c);
+  // `key` (a guest's email, lowercased) limits per address, so one person can't be mailed in bulk through this form.
+  const ipHash = key === undefined ? await ipHashOf(c) : config.jwtSecret ? await subjectHash(config.jwtSecret, 'booking-email', key) : await sha256Hex(`booking-email:${key}`);
   const since = new Date(Date.now() - windowMin * MINUTE);
   // The CTE's insert is not visible to the count: `n` is the attempts BEFORE this one.
   const rows = await db.$queryRaw<{n: number}[]>`
@@ -108,6 +109,13 @@ const tooMany = (c: Context) => {
   c.header('Retry-After', '600');
   return c.json(problem('rate_limited', 'Too many tries from here. Wait a few minutes and try again.'), 429);
 };
+
+/** A paid booking the invitee or host just cancelled needs a refund by the owner: flag it (once, safe to repeat). */
+const flagRefund = (db: PrismaClient, id: number) =>
+  db.booking.updateMany({
+    where: {id, status: 'CANCELLED', checkoutId: {not: null}, cancelReason: {in: ['invitee', 'host']}, needsRefund: false},
+    data: {needsRefund: true},
+  });
 
 /* ---------------------------- seats, atomically ---------------------------- */
 
@@ -455,6 +463,7 @@ const adminSelect = {
   lastName: true,
   priceKey: true,
   cancelReason: true,
+  needsRefund: true,
   createdAt: true,
   answers: true,
   appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
@@ -490,8 +499,11 @@ export function storedAnswers(json: unknown): BookingAnswer[] {
 }
 
 /** The first answer as `Label: value`, cut to 80 characters. */
-export function answersExcerpt(answers: unknown): string | null {
-  const first = Array.isArray(answers) ? (answers[0] as {label?: unknown; value?: unknown} | undefined) : undefined;
+export function answersExcerpt(answers: unknown, fullEmails = false): string | null {
+  // Without the emails permission an email answer is never shown: take the first answer that is not one.
+  const first = Array.isArray(answers)
+    ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || a.kind !== 'email'))
+    : undefined;
   if (!first || first.value === undefined || first.value === '') return null;
   const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
@@ -516,10 +528,11 @@ function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name
       locationText: row.appointment.locationText,
       meetingUrl: row.appointment.meetingUrl,
     },
-    answersExcerpt: answersExcerpt(row.answers),
+    answersExcerpt: answersExcerpt(row.answers, fullEmails),
     invitee: {kind: row.userId ? 'user' : 'guest', userId: row.userId, name, email: email ? (fullEmails ? email : maskEmail(email)) : null},
     priceKey: row.priceKey,
     cancelReason: row.cancelReason,
+    needsRefund: row.needsRefund,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -565,6 +578,7 @@ export const bookingRoutes = new Hono()
       if (!priceKey || !a.priceKeys.includes(priceKey)) fields.priceKey = 'Choose a price.';
     }
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+    if (!signedIn && (await overLimit(c, db, 'guestEmail', input.email!.trim().toLowerCase()))) return tooMany(c);
 
     const userId = signedIn ? viewer.id! : null;
     const email = signedIn ? null : input.email!;
@@ -737,6 +751,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)}); // already done: same answer
       return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
     }
+    await flagRefund(db, row.id);
     await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
     return c.json({booking: toView(row)});
   })
@@ -802,6 +817,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
       return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
     }
+    await flagRefund(db, row.id);
     await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
     return c.json({booking: toView(row)});
   })
@@ -922,7 +938,10 @@ export const bookingRoutes = new Hono()
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const users = await userEmails(db, [row.userId], fullEmails);
-    const answers = storedAnswers(row.answers);
+    // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
+    const answers = storedAnswers(row.answers).map(a =>
+      !fullEmails && a.kind === 'email' ? {...a, value: maskEmail(a.value), values: undefined} : a,
+    );
     const booking: BookingAdminDetail = {
       ...toAdminRow(row, users, fullEmails),
       answers,
@@ -974,6 +993,7 @@ export const bookingRoutes = new Hono()
       return c.json(problem('not_allowed', message), 409);
     }
     if (count) {
+      await flagRefund(db, row.id);
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_cancelled', target: ['booking', id]});
       await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
     }

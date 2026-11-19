@@ -259,6 +259,8 @@ export interface BookingAdminRow {
   };
   priceKey: string | null;
   cancelReason: string | null;
+  /** A paid booking that was cancelled: refund it in the payment provider. */
+  needsRefund: boolean;
   createdAt: string;
 }
 

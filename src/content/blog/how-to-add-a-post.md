@@ -1,4 +1,5 @@
 ---
+draft: true
 title: How to add a post
 description: Add a Markdown file, fill in the front matter, publish.
 publishedAt: 2026-10-10
