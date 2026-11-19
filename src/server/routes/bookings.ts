@@ -37,6 +37,7 @@ import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {afterCancelled, afterConfirmed, afterNoShow, afterRescheduled, MANAGE_TOKEN_RE} from '../booking-notices';
+import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {addDays, computeSlots, daysBetween, dateIn, isCalendarDate, isTimeZone, weekdayOf, zonedToUtc} from '../slots';
 import {type LiveAppointment, loadBusy, loadLiveAppointment, slotRulesOf} from './appointments';
@@ -547,7 +548,7 @@ async function staffWhere(c: Context, codename: string, id: number) {
 
 export const bookingRoutes = new Hono()
   // ---- book ----
-  .post('/', bookBody, withViewer, withDb, async c => {
+  .post('/', bookBody, withViewer, refuseDemo, withDb, async c => {
     const input = c.req.valid('json');
     const db = c.var.db;
     const viewer = c.var.viewer;
@@ -797,7 +798,7 @@ export const bookingRoutes = new Hono()
     return c.json({items, nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null});
   })
 
-  .post('/mine/:id/cancel', withViewer, requireAuth, withDb, async c => {
+  .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const me = c.var.viewer.id!;

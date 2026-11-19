@@ -43,7 +43,6 @@ export const NAV: NavItem[] = [
   {label: 'Home', href: '/'},
   {label: 'How it works', href: '/#how'},
   {label: 'Magic Slot', href: '/#magic-slot'},
-  {label: 'Blog', href: '/blog/'},
 ];
 
 /**
@@ -58,7 +57,6 @@ export const FOOTER = {
   slots: [
     {time: '09:00', label: 'How it works', note: 'Three steps to a full, calm calendar', href: '/#how', tag: 3},
     {time: '10:30', label: 'Magic Slot', note: 'Booking on any website', href: '/#magic-slot', tag: 5},
-    {time: '13:00', label: 'Blog', note: 'Stories, guides and updates', href: '/blog/', tag: 1},
   ],
 };
 

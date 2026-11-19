@@ -17,6 +17,7 @@ import {
   membershipOf,
   type PaymentEventInfo,
 } from '../../platform/payments';
+import {refuseDemo} from '../demo-guard';
 import {paymentHooks, recordMembership} from '../payments-hooks';
 
 /**
@@ -141,7 +142,7 @@ export const checkoutRoutes = new Hono()
   .use(bodyLimit({maxSize: 8 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)}))
   .use(formCsrf)
 
-  .post('/', checkoutBody, withViewer, async c => {
+  .post('/', checkoutBody, withViewer, refuseDemo, async c => {
     const input = c.var.input;
     const viewer: Viewer = c.var.viewer;
     const signedIn = viewer.state === 'user' && viewer.id !== null;
@@ -270,7 +271,7 @@ export const membershipRoutes = new Hono()
     });
   })
 
-  .post('/:id/cancel', cancelBody, withViewer, requireAuth, withDb, async c => {
+  .post('/:id/cancel', cancelBody, withViewer, requireAuth, refuseDemo, withDb, async c => {
     const subscriptionId = c.req.param('id');
     const mine = await c.var.db.membership.findFirst({
       where: {subscriptionId, ...ownedBy(c.var.viewer)},
