@@ -15,6 +15,13 @@ export const roleMembersQuery = (slug: string) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 
+/** Every open invitation across roles (the Users screen's Invitations tab). */
+export type OpenInviteRow = RoleInviteRow & {role: {slug: string; name: string}};
+export const allInvitesQuery = queryOptions({
+  queryKey: ['roles', 'invites'],
+  queryFn: () => read<{invites: OpenInviteRow[]}>(api['role-access'].invites.$get()),
+});
+
 /** Open invitations to a role (the address is masked). */
 export type RoleInviteRow = {id: number; email: string; expiresAt: string; createdAt: string};
 export const roleInvitesQuery = (slug: string) =>

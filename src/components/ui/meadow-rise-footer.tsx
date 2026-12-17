@@ -1098,7 +1098,7 @@ export default function MeadowRiseFooter({
 
       const ox = W * ((night ? 0.84 : 0.7) + px * 0.3)
       const oy = H * (night ? 0.1 : 0.14) + py * H * 0.08
-      const dawn = dt < 0 ? 0 : mrfSmooth(0, 1600, dt)
+      const dawn = dt < 0 ? 0 : mrfSmooth(0, 700, dt)
       if (night) {
         for (let i = 0; i < stars.length; i += 4) {
           const tw = reduced ? 0.8 : 0.55 + 0.45 * Math.sin(now * 0.0013 + stars[i + 3])
@@ -1126,10 +1126,10 @@ export default function MeadowRiseFooter({
         ctx.fill()
       }
 
-      if (dt < 1400 && (dt >= 0 || seenAt !== null)) {
-        const p = dt >= 0 ? 1 : Math.min(progress(), mrfEase((now - (seenAt || now)) / 900))
+      if (dt < 700 && (dt >= 0 || seenAt !== null)) {
+        const p = dt >= 0 ? 1 : Math.min(progress(), mrfEase((now - (seenAt || now)) / 400))
         const lw = mrfEase(p) * W * 0.78
-        const la = (1 - (dt < 0 ? 0 : mrfSmooth(150, 1100, dt))) * 0.42
+        const la = (1 - (dt < 0 ? 0 : mrfSmooth(60, 500, dt))) * 0.42
         if (la > 0 && lw > 0.5) {
           const y = Math.round(H * specs[0].base)
           const lg = ctx.createLinearGradient(W / 2 - lw / 2, 0, W / 2 + lw / 2, 0)
@@ -1146,7 +1146,7 @@ export default function MeadowRiseFooter({
       for (let i = 0; i < (dt < 0 ? 0 : n); i++) {
         const L = layers[i]
         if (!L) continue
-        const e = dt < 0 ? 0 : mrfEase((dt - 150 - i * 120) / 1700)
+        const e = dt < 0 ? 0 : mrfEase((dt - 60 - i * 50) / 800)
         const rise = (1 - e) * H * (0.2 + 0.07 * i)
         const sy = par * (10 + i * 22)
         const lx = -px * (2 + i * 5)
@@ -1158,7 +1158,7 @@ export default function MeadowRiseFooter({
           const speed = (i === 1 ? 7 : 11) * o.drift
           const off = reduced ? 0 : ((now * speed) / 1000) % bw
           const y = H * specs[i + 1].base - bh * 0.62 + rise * 0.6 + sy
-          ctx.globalAlpha = o.mist * (i === 1 ? 0.9 : 0.65) * (dt < 0 ? 0 : mrfSmooth(900, 2600, dt))
+          ctx.globalAlpha = o.mist * (i === 1 ? 0.9 : 0.65) * (dt < 0 ? 0 : mrfSmooth(300, 1200, dt))
           ctx.drawImage(mistC, -off + lx * 1.4, y, bw, bh)
           ctx.drawImage(mistC, bw - off + lx * 1.4, y, bw, bh)
           ctx.globalAlpha = 1
@@ -1173,7 +1173,7 @@ export default function MeadowRiseFooter({
       ctx.fillRect(0, 0, W, SH)
       ctx.globalCompositeOperation = "source-over"
 
-      const fog = dt < 0 ? 1 : 1 - mrfSmooth(100, 2100, dt)
+      const fog = dt < 0 ? 1 : 1 - mrfSmooth(0, 800, dt)
       if (fog > 0) {
         const f = ctx.createLinearGradient(0, 0, 0, SH)
         f.addColorStop(0, css(sky0, fog))
@@ -1195,7 +1195,7 @@ export default function MeadowRiseFooter({
       const o = opts.current
       const busy = building < n
       if (busy) work(revealAt.current === null ? 14 : visible ? 8 : 6)
-      if (revealAt.current === null && seenAt !== null && building >= n && (reduced || now - seenAt > 650)) {
+      if (revealAt.current === null && seenAt !== null && building >= n && (reduced || now - seenAt > 0)) {
         revealAt.current = reduced ? -1e9 : now
         setInView(true)
       }
@@ -1216,7 +1216,7 @@ export default function MeadowRiseFooter({
         root.style.setProperty("--mrf-k", k.toFixed(4))
       }
       const easing = Math.abs((live ? tx : 0) - px) > 0.001 || Math.abs((live ? ty : 0) - py) > 0.001 || Math.abs(kT - k) > 0.001
-      const intro = (revealAt.current === null && seenAt !== null) || (revealAt.current !== null && now - revealAt.current < 3000)
+      const intro = (revealAt.current === null && seenAt !== null) || (revealAt.current !== null && now - revealAt.current < 1400)
       const ambient = !reduced && ((o.mist > 0 && o.drift > 0) || night)
       if (busy || intro || easing || now - last > 33) {
         draw(now)
@@ -1261,10 +1261,10 @@ export default function MeadowRiseFooter({
         const e = entries[0]
         if (!e) return
         visible = e.isIntersecting
-        if (e.isIntersecting && e.intersectionRatio >= 0.12 && seenAt === null) seenAt = performance.now()
+        if (e.isIntersecting && seenAt === null) seenAt = performance.now()
         if (visible) wake()
       },
-      { threshold: [0, 0.12, 0.3] },
+      { threshold: [0, 0.12, 0.3], rootMargin: "0px 0px 25% 0px" },
     )
     io.observe(root)
     wake()

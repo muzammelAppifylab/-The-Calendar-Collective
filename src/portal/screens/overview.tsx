@@ -23,7 +23,6 @@ import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, Lo
  * Make it YOURS: swap the tiles for the numbers your app is about (bookings
  * today, open orders), each from a first page or a counter kept on write.
  */
-const capitalise = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 export function Overview() {
   const me = useMe();
@@ -223,19 +222,6 @@ export function Overview() {
             to="/users"
           />
         )}
-        <Stat
-          label="Your access"
-          icon="shield"
-          value={me.data ? capitalise(me.data.roles.find(role => role !== 'member') ?? 'member') : null}
-          hint={me.data ? `${me.data.roles.length} role${me.data.roles.length === 1 ? '' : 's'}` : undefined}
-          to="/account"
-        />
-        <Stat
-          label="Sign-in"
-          icon="lock"
-          value={health.data ? (health.data.auth ? 'Ready' : 'Not set up') : null}
-          hint={twoFactor.data ? (twoFactor.data.enabled ? 'Two-step is on' : 'Two-step is off') : undefined}
-        />
       </div>
 
       <div className="grid-main-side overview-main">

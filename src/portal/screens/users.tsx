@@ -9,7 +9,9 @@ import {type FormEvent, useState} from 'react';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
 import {rolesQuery, usersQuery} from '../queries';
+import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
 import {ago, useMe, when} from '../shared';
+import {InviteUser} from './invite-user';
 import {
   Badge,
   Button,
@@ -35,14 +37,81 @@ import {
 
 type StatusFilter = '' | 'active' | 'suspended';
 
-type StatusTab = 'all' | 'active' | 'suspended';
+type StatusTab = 'all' | 'active' | 'suspended' | 'invites';
 
 /** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
 const STATUS_TABS: {value: StatusTab; label: string}[] = [
   {value: 'all', label: 'All users'},
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
+  {value: 'invites', label: 'Invitations'},
 ];
+
+const dateOf = (iso: string) =>
+  new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
+
+/** Open invitations across roles: who was invited to what, when it lapses, and revoke. */
+function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () => void}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const invites = useQuery(allInvitesQuery);
+  const revoke = useMutation({
+    mutationFn: (id: number) => read(api['role-access'].invites[':id'].$delete({param: {id: String(id)}})),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({queryKey: ['roles']});
+      toast.success('The invitation is revoked.');
+    },
+    onError: err => toast.danger(err instanceof Error ? err.message : 'Could not revoke the invitation.'),
+  });
+  const columns: Column<OpenInviteRow>[] = [
+    {key: 'email', header: 'Invited', cell: row => <Person name={row.email} detail={`Sent ${dateOf(row.createdAt)}`} />},
+    {key: 'role', header: 'Role', cell: row => <Badge tone="info">{row.role.name}</Badge>},
+    {
+      key: 'expires',
+      header: 'Expires',
+      width: 'shrink',
+      cell: row => <span className="muted">{dateOf(row.expiresAt)}</span>,
+    },
+  ];
+  if (canChange)
+    columns.push({
+      key: 'actions',
+      header: 'Actions',
+      actions: true,
+      cell: row => (
+        <Button
+          variant="ghost"
+          size="sm"
+          pending={revoke.isPending && revoke.variables === row.id}
+          pendingLabel="Revoking…"
+          disabled={revoke.isPending}
+          onClick={() => revoke.mutate(row.id)}
+          aria-label={`Revoke the invitation for ${row.email}`}>
+          Revoke
+        </Button>
+      ),
+    });
+  return (
+    <Card flush>
+      <DataTable
+        caption="Open invitations"
+        columns={columns}
+        rows={invites.data?.invites}
+        rowKey={row => row.id}
+        loading={invites.isPending}
+        error={invites.error}
+        empty={
+          <EmptyState
+            icon="user-plus"
+            title="No open invitations"
+            action={onInvite && <Button icon="user-plus" onClick={onInvite}>Invite user</Button>}>
+            Invite someone by email, give them a role, and they show here until they accept.
+          </EmptyState>
+        }
+      />
+    </Card>
+  );
+}
 
 /**
  * `/users` (site:user:read): every account, newest first, keyset-paged.
@@ -62,6 +131,10 @@ export function Users() {
     status: '',
   });
   const [editing, setEditing] = useState<AdminUser | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const [tab, setTab] = useState<StatusTab>('all');
+  // Inviting hands out a role: it needs both abilities, and the server checks again.
+  const canInvite = Boolean(abilities?.updateUsers && abilities?.manageRoles);
 
   const users = useInfiniteQuery(usersQuery(filter));
   // Role names for the badges; only people who may see roles can read them.
@@ -264,13 +337,29 @@ export function Users() {
       <PageHeader
         title="Users"
         description="Everyone with an account on this site, their roles and when they last signed in."
+        actions={
+          canInvite && (
+            <Button icon="user-plus" onClick={() => setInviting(true)}>
+              Invite user
+            </Button>
+          )
+        }
       />
 
       <Tabs
         label="Users by status"
-        items={STATUS_TABS}
-        value={filter.status || 'all'}
-        onChange={tab => setFilter(current => ({...current, status: tab === 'all' ? '' : tab}))}>
+        items={abilities?.manageRoles ? STATUS_TABS : STATUS_TABS.filter(t => t.value !== 'invites')}
+        value={tab}
+        onChange={next => {
+          setTab(next);
+          if (next !== 'invites')
+            setFilter(current => ({...current, status: next === 'all' ? '' : next}));
+        }}>
+        {tab === 'invites' ? (
+          <div className="users-panel">
+            <Invitations canChange={canInvite} onInvite={canInvite ? () => setInviting(true) : undefined} />
+          </div>
+        ) : (
         <div className="users-panel">
           <div className="toolbar admin-toolbar">
             <form className="users-search" role="search" onSubmit={search} noValidate>
@@ -321,8 +410,17 @@ export function Users() {
                         : 'No account matches this status.'}
                   </EmptyState>
                 ) : (
-                  <EmptyState icon="users" title="No users yet">
-                    People show here once they sign up.
+                  <EmptyState
+                    icon="users"
+                    title="No users yet"
+                    action={
+                      canInvite && (
+                        <Button icon="user-plus" onClick={() => setInviting(true)}>
+                          Invite user
+                        </Button>
+                      )
+                    }>
+                    People show here once they sign up, or invite them with a role.
                   </EmptyState>
                 )
               }
@@ -331,7 +429,10 @@ export function Users() {
           {users.error && rows?.length ? <ErrorNote error={users.error} /> : null}
           <LoadMore query={users} />
         </div>
+        )}
       </Tabs>
+
+      {inviting && <InviteUser onClose={() => setInviting(false)} />}
 
       {editing && (
         <RoleEditor

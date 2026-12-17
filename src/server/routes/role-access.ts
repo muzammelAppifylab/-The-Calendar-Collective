@@ -177,6 +177,25 @@ export const roleAccessRoutes = new Hono<Env>()
   })
 
   // ------------------------------------------------------------------ invitations
+  // Every open invitation across roles (the Users screen's "Invitations" tab). Address masked, bounded.
+  .get('/invites', withViewer, requireAuth, requirePermission(CORE.ROLE_READ), withAuthCore, async c => {
+    const rows = await c.var.db.roleInvite.findMany({
+      where: {acceptedAt: null, expiresAt: {gt: new Date()}},
+      select: {id: true, emailMask: true, expiresAt: true, createdAt: true, role: {select: {slug: true, name: true}}},
+      orderBy: {id: 'desc'},
+      take: 100,
+    });
+    return c.json({
+      invites: rows.map(r => ({
+        id: r.id,
+        email: r.emailMask,
+        role: {slug: r.role.slug, name: r.role.name},
+        expiresAt: r.expiresAt.toISOString(),
+        createdAt: r.createdAt.toISOString(),
+      })),
+    });
+  })
+
   .get('/:slug/invites', withViewer, requireAuth, requirePermission(CORE.ROLE_READ), withAuthCore, async c => {
     const role = await loadRole(c.var.db, c.req.param('slug'));
     if (!role) return notFound(c);
