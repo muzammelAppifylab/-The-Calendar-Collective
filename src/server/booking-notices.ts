@@ -314,15 +314,19 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
 /** `booking-cleanup` (every 15 minutes): bounded batches, safe to repeat. */
 export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   const now = new Date();
-  // 1. Unpaid holds past their time free their seat.
+  // 1. Unpaid holds past their time free their seat (the booking and its interval, in one statement).
   await db.$executeRaw`
-    UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout',
-      "cancelled_at" = ${now}, "updated_at" = ${now}
-    WHERE "id" IN (
-      SELECT "id" FROM "bookings"
-      WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
-      ORDER BY "hold_expires_at" LIMIT 200
-    )`;
+    WITH c AS (
+      UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout',
+        "cancelled_at" = ${now}, "version" = "version" + 1, "updated_at" = ${now}
+      WHERE "id" IN (
+        SELECT "id" FROM "bookings"
+        WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
+        ORDER BY "hold_expires_at" LIMIT 200
+      )
+      RETURNING "id"
+    )
+    UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c)`;
   // 2. The rate-limit ledger keeps a day.
   await db.$executeRaw`
     DELETE FROM "booking_attempts" WHERE "id" IN (

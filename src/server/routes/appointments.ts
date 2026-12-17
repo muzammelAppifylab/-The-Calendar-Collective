@@ -11,6 +11,7 @@ import {
   type AppointmentSummary,
   type AppointmentType,
   BOOKING_LIMITS as L,
+  type HostLimits,
   type DateOverrideInput,
   type InviteeQuestion,
   LOCATION_KINDS,
@@ -37,12 +38,15 @@ import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
 import {
   addDays,
-  type BusyBooking,
   computeSlots,
   daysBetween,
   groupByDate,
+  type Interval,
+  intervalWindow,
   isCalendarDate,
   isTimeZone,
+  type MeetingLimits,
+  NO_LIMITS,
   type SlotRules,
   zonedToUtc,
 } from '../slots';
@@ -58,6 +62,8 @@ import {loadBookingSettings} from './booking-settings';
  *
  * Holders of `site:appointment:manage` (all) or `site:appointment:manage_own` (those they host):
  *   GET    /site-api/appointments/prices                   one-time prices of the catalogue (the price picker)
+ *   GET    /site-api/appointments/host-limits?hostId=      a host's meeting limits (default: mine)
+ *   PUT    /site-api/appointments/host-limits              {hostId?, maxPerDay, maxPerWeek, maxPerMonth}
  *   GET    /site-api/appointments/manage?before=&status=&type=&search=
  *   GET    /site-api/appointments/manage/:id
  *   POST   /site-api/appointments/manage
@@ -71,7 +77,7 @@ const PAGE_SIZE = 20;
 /** `can` for a route context (its variables are wider than the guard expects). */
 const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 const DAY_SECONDS = 86_400;
-const RESERVED_SLUGS = new Set(['manage', 'prices', 'sitemap', 'by-token', 'mine', 'admin', 'thanks', 'embed']);
+const RESERVED_SLUGS = new Set(['manage', 'prices', 'sitemap', 'by-token', 'mine', 'admin', 'thanks', 'embed', 'host-limits']);
 
 /* ------------------------------ public loader ------------------------------ */
 
@@ -102,6 +108,10 @@ export interface LiveAppointment {
   overrides: {date: string; startMin: number | null; endMin: number | null}[];
   questions: InviteeQuestion[];
   priceKeys: string[];
+  /** This appointment's meeting limits. */
+  limits: MeetingLimits;
+  /** The host's meeting limits across all their appointments (`host_profiles`); null = none. */
+  hostLimits: MeetingLimits | null;
 }
 
 const cacheKey = (slug: string) => `appointment:slug:${slug}`;
@@ -109,7 +119,7 @@ const cacheKey = (slug: string) => `appointment:slug:${slug}`;
 const SITEMAP_KEY = 'appointment:sitemap';
 const SITEMAP_LIMIT = 1000;
 
-/** A LIVE appointment by slug, or null. One query on a miss (+ the host's name). */
+/** A LIVE appointment by slug, or null. One query on a miss (+ the host's name and limits, together). */
 export async function loadLiveAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
   return cache.getOrSet(cacheKey(slug), DAY_SECONDS, async () => {
@@ -137,6 +147,9 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         capacity: true,
         confirmationRedirectUrl: true,
         reminderMin: true,
+        maxPerDay: true,
+        maxPerWeek: true,
+        maxPerMonth: true,
         weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
         dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
         questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
@@ -144,7 +157,12 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       },
     });
     if (!row) return null;
-    const host = row.hostId ? await db.user.findUnique({where: {id: row.hostId}, select: {name: true}}) : null;
+    const [host, profile] = row.hostId
+      ? await Promise.all([
+          db.user.findUnique({where: {id: row.hostId}, select: {name: true}}),
+          db.hostProfile.findUnique({where: {userId: row.hostId}, select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true}}),
+        ])
+      : [null, null];
     return {
       id: row.id,
       tag: row.tag,
@@ -171,9 +189,17 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       overrides: row.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
       questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
       priceKeys: row.prices.map(p => p.priceKey),
+      limits: limitsOf(row),
+      hostLimits: profile ? limitsOf(profile) : null,
     } satisfies LiveAppointment;
   });
 }
+
+const limitsOf = (row: {maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null}): MeetingLimits => ({
+  day: row.maxPerDay,
+  week: row.maxPerWeek,
+  month: row.maxPerMonth,
+});
 
 export const slotRulesOf = (a: LiveAppointment): SlotRules => ({
   appointmentId: a.id,
@@ -187,38 +213,38 @@ export const slotRulesOf = (a: LiveAppointment): SlotRules => ({
   timezone: a.timezone,
   weekly: a.weekly,
   overrides: a.overrides,
+  // An entry cached before limits existed has none.
+  limits: a.limits ?? NO_LIMITS,
+  hostLimits: a.hostLimits ?? null,
 });
 
-/** Active bookings that can clash with `a` between `start` and `end`: this appointment's and the host's others. One query. */
-export async function loadBusy(
-  db: PrismaClient,
-  a: {id: number; hostId: number | null},
-  start: Date,
-  end: Date,
-  exceptBookingId?: number
-): Promise<BusyBooking[]> {
-  const margin = DAY_SECONDS * 1000; // buffers are at most 4 h each side
-  const now = new Date();
-  const rows = await db.booking.findMany({
-    where: {
-      startsAt: {lt: new Date(end.getTime() + margin)},
-      endsAt: {gt: new Date(start.getTime() - margin)},
-      ...(exceptBookingId ? {id: {not: exceptBookingId}} : {}),
-      AND: [
-        {OR: a.hostId ? [{appointmentId: a.id}, {appointment: {hostId: a.hostId}}] : [{appointmentId: a.id}]},
-        {OR: [{status: 'CONFIRMED'}, {status: 'PENDING_PAYMENT', holdExpiresAt: {gt: now}}]},
-      ],
-    },
-    select: {appointmentId: true, startsAt: true, endsAt: true, appointment: {select: {bufferBeforeMin: true, bufferAfterMin: true}}},
-    orderBy: {startsAt: 'asc'},
-    take: 5000,
-  });
+/**
+ * Whose calendar a booking of `a` goes in: the host's `users.id`, or minus the appointment's id when it
+ * has no host (sample data). The key of `booking_hosts.host_id`, of the slot read and of the lock.
+ */
+export const hostKeyOf = (a: {id: number; hostId: number | null}): number => a.hostId ?? -a.id;
+
+type IntervalRow = {appointment_id: number; start_min: number; blocked_from: Date; blocked_to: Date};
+
+/**
+ * The host's active booked time over `intervalWindow` (every appointment of that host; holds that
+ * ran out are left out): ONE query on the `booking_hosts_no_overlap` GiST index, so it reads that
+ * host's rows only, however many bookings the site has. `except`: a booking being moved.
+ */
+export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0): Promise<Interval[]> {
+  const window = intervalWindow(slotRulesOf(a), range);
+  const rows = await db.$queryRaw<IntervalRow[]>`
+    SELECT ("seat_key" >> 32)::int AS appointment_id, ("seat_key" & 4294967295)::int AS start_min, "blocked_from", "blocked_to"
+    FROM "booking_hosts"
+    WHERE "host_id" = ${hostKeyOf(a)} AND "active" AND ("hold_until" IS NULL OR "hold_until" > now())
+      AND tstzrange("blocked_from", "blocked_to") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
+      AND "booking_id" <> ${except}
+    LIMIT 5000`;
   return rows.map(r => ({
-    appointmentId: r.appointmentId,
-    startsAt: r.startsAt,
-    endsAt: r.endsAt,
-    bufferBeforeMin: r.appointment.bufferBeforeMin,
-    bufferAfterMin: r.appointment.bufferAfterMin,
+    appointmentId: r.appointment_id,
+    startMs: r.start_min * 60_000,
+    from: new Date(r.blocked_from).getTime(),
+    to: new Date(r.blocked_to).getTime(),
   }));
 }
 
@@ -296,6 +322,9 @@ export interface AppointmentInput {
   notifyNoShow?: boolean;
   reminderMin?: number | null;
   hostReminders?: boolean;
+  maxPerDay?: number | null;
+  maxPerWeek?: number | null;
+  maxPerMonth?: number | null;
   status?: AppointmentStatus;
   weeklyHours?: {weekday: number; startMin: number; endMin: number}[];
   dateOverrides?: {date: string; startMin: number | null; endMin: number | null}[];
@@ -417,6 +446,9 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     input.reminderMin = optionalInt('reminderMin', L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`);
   }
   if (need('hostReminders')) input.hostReminders = bool('hostReminders', false);
+  for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
+    if (has(key)) input[key] = optionalInt(key, L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`);
+  }
   if (need('status')) {
     const status = v.status ?? 'DRAFT';
     if (!(APPOINTMENT_STATUSES as readonly unknown[]).includes(status)) fields.status = 'Choose Draft or Live.';
@@ -592,6 +624,9 @@ const adminSelect = {
   notifyNoShow: true,
   reminderMin: true,
   hostReminders: true,
+  maxPerDay: true,
+  maxPerWeek: true,
+  maxPerMonth: true,
   createdAt: true,
   updatedAt: true,
   weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
@@ -672,6 +707,9 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     notifyNoShow: row.notifyNoShow,
     reminderMin: row.reminderMin,
     hostReminders: row.hostReminders,
+    maxPerDay: row.maxPerDay,
+    maxPerWeek: row.maxPerWeek,
+    maxPerMonth: row.maxPerMonth,
     weeklyHours: row.weeklyHours.map(w => ({weekday: w.weekday, start: minutesToTime(w.startMin), end: minutesToTime(w.endMin)})),
     dateOverrides: row.dateOverrides.map(o => ({
       date: o.date.toISOString().slice(0, 10),
@@ -716,6 +754,62 @@ function scalarData(input: AppointmentInput) {
 
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 
+/** Postgres refused an overlap (`23P01`, the `booking_hosts_no_overlap` exclusion constraint), however the driver reports it. */
+export function isOverlapError(error: unknown): boolean {
+  const e = error as {code?: unknown; meta?: {code?: unknown; driverAdapterError?: {cause?: {originalCode?: unknown}}}; message?: unknown} | null;
+  return (
+    e?.meta?.code === '23P01' ||
+    e?.meta?.driverAdapterError?.cause?.originalCode === '23P01' ||
+    (typeof e?.message === 'string' && /23P01|booking_hosts_no_overlap|exclusion constraint/i.test(e.message))
+  );
+}
+
+/* ------------------------------ host limits ------------------------------ */
+
+const limitsBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const out: {hostId?: number; maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null} = {maxPerDay: null, maxPerWeek: null, maxPerMonth: null};
+  if (v.hostId !== undefined && v.hostId !== null) {
+    if (typeof v.hostId !== 'number' || !Number.isSafeInteger(v.hostId) || v.hostId < 1) fields.hostId = 'Choose a host.';
+    else out.hostId = v.hostId;
+  }
+  for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
+    const n = v[key];
+    if (n === undefined || n === null || n === '') continue;
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < L.meetingLimit.min || n > L.meetingLimit.max) {
+      fields[key] = `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`;
+    } else out[key] = n;
+  }
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return out;
+});
+
+const hostQuery = validator('query', (value, c) => {
+  if (value.hostId === undefined || value.hostId === '') return {hostId: undefined};
+  const hostId = idOf(value.hostId);
+  return hostId ? {hostId} : c.json(problem('not_found', 'No such host.'), 404);
+});
+
+/**
+ * The host a limits request is about: mine by default; another user only for holders of
+ * `site:appointment:manage` (all), and only an active user. Anything else is a 404 (no oracle).
+ */
+async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined): Promise<number | null> {
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  if (asked === undefined || asked === me) return me;
+  if ((await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) !== 'all') return null;
+  const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
+  return user?.id ?? null;
+}
+
+const hostLimitsOf = (hostId: number, row: {maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null} | null): HostLimits => ({
+  hostId,
+  maxPerDay: row?.maxPerDay ?? null,
+  maxPerWeek: row?.maxPerWeek ?? null,
+  maxPerMonth: row?.maxPerMonth ?? null,
+});
+
 export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
   .get('/prices', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
@@ -727,6 +821,34 @@ export const appointmentRoutes = new Hono()
       .slice(0, 100)
       .map(p => ({key: p.key, name: p.name, amountCents: p.amountCents, currency: p.currency, interval: p.interval}));
     return c.json({prices, ready: catalogue.data.ready, mode: catalogue.data.mode});
+  })
+
+  .get('/host-limits', hostQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const hostId = await limitsHost(c, c.var.db, c.req.valid('query').hostId);
+    if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
+    const row = await c.var.db.hostProfile.findUnique({where: {userId: hostId}, select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true}});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({limits: hostLimitsOf(hostId, row)});
+  })
+
+  .put('/host-limits', limitsBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const {hostId: asked, ...limits} = c.req.valid('json');
+    const db = c.var.db;
+    const hostId = await limitsHost(c, db, asked);
+    if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
+    const [row, slugs] = await Promise.all([
+      db.hostProfile.upsert({
+        where: {userId: hostId},
+        create: {userId: hostId, ...limits},
+        update: limits,
+        select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true},
+      }),
+      // Every cached appointment of this host carries its limits (bounded: a host has a handful).
+      db.appointment.findMany({where: {hostId}, select: {slug: true}, orderBy: {id: 'desc'}, take: 500}),
+    ]);
+    await Promise.all(slugs.map(a => cache.del(cacheKey(a.slug))));
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'host_limits_changed', target: ['user', hostId], meta: limits});
+    return c.json({limits: hostLimitsOf(hostId, row)});
   })
 
   .get('/manage', listQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -843,11 +965,33 @@ export const appointmentRoutes = new Hono()
       ...(input.questions ? {questions: {deleteMany: {}, create: input.questions.map(questionRow)}} : {}),
       ...(input.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
     };
+    const update = db.appointment.update({where: {id: found.id}, data: {...scalarData(input), ...children} satisfies Prisma.AppointmentUncheckedUpdateInput, select: adminSelect});
     let row;
     try {
-      row = await db.appointment.update({where: {id: found.id}, data: {...scalarData(input), ...children} satisfies Prisma.AppointmentUncheckedUpdateInput, select: adminSelect});
+      if (input.hostId !== undefined && input.hostId !== found.hostId) {
+        // A new host takes over the bookings still to come, in the same transaction: their time now
+        // blocks the new host's calendar (the exclusion constraint refuses it if it overlaps theirs).
+        const [updated] = await db.$transaction([
+          update,
+          db.$executeRaw`
+            WITH moved AS (
+              UPDATE "bookings" SET "host_id" = ${input.hostId}, "updated_at" = now()
+              WHERE "appointment_id" = ${found.id} AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+                AND "starts_at" > now() - interval '1 day' AND "ends_at" > now()
+              RETURNING "id"
+            )
+            UPDATE "booking_hosts" SET "host_id" = ${input.hostId}
+            WHERE "booking_id" IN (SELECT "id" FROM moved) AND "host_id" = ${hostKeyOf(found)}`,
+        ]);
+        row = updated;
+      } else {
+        row = await update;
+      }
     } catch (error) {
       if (isUnique(error)) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
+      if (isOverlapError(error)) {
+        return c.json(invalid({hostId: 'That host already has bookings at times this appointment has bookings. Choose another host.'}), 409);
+      }
       throw error;
     }
     await Promise.all([cache.del(cacheKey(found.slug)), row.slug !== found.slug ? cache.del(cacheKey(row.slug)) : null, cache.del(SITEMAP_KEY)]);
@@ -911,9 +1055,9 @@ export const appointmentRoutes = new Hono()
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
     const opens = now.getTime() + appointment.minNoticeMin * 60_000;
     const closes = now.getTime() + appointment.bookingWindowDays * DAY_SECONDS * 1000;
-    // Wholly outside notice + window: no database read.
-    const busy = range.end.getTime() <= opens || range.start.getTime() > closes ? null : await loadBusy(c.var.db, appointment, range.start, range.end);
-    const slots = busy ? computeSlots(slotRulesOf(appointment), busy, range, now) : [];
+    // Wholly outside notice + window: no database read. Otherwise ONE query, then the in-memory sweep.
+    const intervals = range.end.getTime() <= opens || range.start.getTime() > closes ? null : await loadIntervals(c.var.db, appointment, range);
+    const slots = intervals ? computeSlots(slotRulesOf(appointment), intervals, range, now) : [];
     c.header('Cache-Control', 'no-store');
     const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz)};
     return c.json(answer);

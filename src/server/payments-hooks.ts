@@ -1,6 +1,7 @@
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
 import {afterConfirmed} from './booking-notices';
+import {isOverlapError} from './routes/appointments';
 
 /**
  * What this site does when money moves (docs/agent/payments.md). YOURS to change.
@@ -117,6 +118,14 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
     throw error;
   }
   if (!count) return false;
+  // Its time is held for good now. A hold that ran out may have given the time away meanwhile: the booking
+  // stands (the money is taken) and the overlap is refused only for the interval (the admin sees both).
+  try {
+    await db.bookingHost.updateMany({where: {bookingId: booking.id}, data: {active: true, holdUntil: null}});
+  } catch (error) {
+    if (!isOverlapError(error)) throw error;
+    console.warn(`[bookings] paid booking ${booking.id}: its time was taken while the payment was open`);
+  }
   await afterConfirmed(null, {id: booking.id, startsAt: booking.startsAt}, booking.appointment.reminderMin);
   return true;
 }
@@ -133,11 +142,15 @@ export const paymentHooks = definePaymentHooks({
 
   async onCheckoutFailed(checkout) {
     await recordOrder(checkout, 'failed');
-    // The seat is free again.
-    await database().booking.updateMany({
-      where: {checkoutId: checkout.id, status: 'PENDING_PAYMENT'},
-      data: {status: 'CANCELLED', cancelReason: 'payment_failed', cancelledAt: new Date(), holdExpiresAt: null},
-    });
+    // The seat is free again (ONE statement: the booking and its interval).
+    await database().$executeRaw`
+      WITH c AS (
+        UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
+          "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+        WHERE "checkout_id" = ${checkout.id} AND "status" = 'PENDING_PAYMENT'
+        RETURNING "id"
+      )
+      UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c)`;
   },
 
   async onMembershipChanged(membership, event) {

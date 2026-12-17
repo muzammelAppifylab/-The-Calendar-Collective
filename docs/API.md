@@ -64,7 +64,9 @@ using `priceKeys`; never type an amount.
 ### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>`
 Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days).
 Respects weekly hours, date overrides (closed days), the booking window, minimum notice, buffers,
-the host's other bookings, capacity (group slots) and unpaid holds.
+the host's other bookings, capacity (group slots), unpaid holds and meeting limits (per
+appointment and per host, a day / week from Monday / month in the appointment's zone; a seat in
+a group slot that already has a booking is not a new meeting). One query on `booking_hosts`.
 ```jsonc
 // 200
 {"tag": 3, "timezone": "Asia/Tokyo", "from": "2026-11-02", "to": "2026-11-30",
@@ -117,7 +119,8 @@ the booking becomes CONFIRMED and the confirmation email goes out. A failed or a
 frees the seat (`payment_failed` / after 30 minutes `payment_timeout`).
 
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
-not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot; reload slots) · `409
+not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
+reached; reload slots) · `409
 already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `502/503` payments problem (message in words).
@@ -166,8 +169,10 @@ locationKind, locationText, meetingUrl}}`.
 | `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
-| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list |
+| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list; a new `hostId` moves upcoming bookings to that host (409 `fields.hostId` when they clash with that host's) |
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
+| `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` (else 404); 404 unknown host |
+| `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; same rules as GET; 422; audited |
 
 Body (create; every field optional on PATCH):
 ```jsonc
@@ -188,6 +193,7 @@ Body (create; every field optional on PATCH):
   "bookingWindowDays": 60,            // 1–365, default 60
   "minNoticeMin": 240,                // 0–43200, default 240
   "capacity": 1,                      // seats per slot, 1–1000 (1 = one-to-one)
+  "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, // meeting limits, 1–9999; null = none
   "confirmationRedirectUrl": null,    // https only
   "notifyCancelled": true, "notifyNoShow": true,
   "reminderMin": 60,                  // reminder X minutes before (5–10080); null = none

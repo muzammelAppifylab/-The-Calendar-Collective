@@ -21,16 +21,16 @@ END $$;
 -- Appointment types. Unique slugs and ON CONFLICT DO NOTHING: safe to run twice.
 INSERT INTO "appointments" ("type", "title", "tag", "slug", "duration_min", "slot_step_min", "location_kind", "location_text",
   "description", "buffer_before_min", "buffer_after_min", "timezone", "booking_window_days", "min_notice_min", "capacity",
-  "reminder_min", "status", "created_by", "updated_at") VALUES
+  "reminder_min", "max_per_day", "status", "created_by", "updated_at") VALUES
   ('STANDARD', 'Intro call (sample)', 1, 'sample-intro-call', 30, 30, 'ONLINE', NULL,
    'A relaxed 30-minute call to say hello and see how we can help.', 0, 5, 'Europe/London', 60, 240,
-   1, 60, 'LIVE', 0, now()),
+   1, 60, NULL, 'LIVE', 0, now()),
   ('STANDARD', 'Strategy session (sample)', 3, 'sample-strategy-session', 60, 30, 'ONLINE', NULL,
    'A focused hour to plan your next steps together.', 5, 10, 'Europe/London', 90, 720,
-   1, 1440, 'LIVE', 0, now()),
+   1, 1440, 3, 'LIVE', 0, now()),
   ('STANDARD', 'Office visit (sample)', 5, 'sample-office-visit', 45, 45, 'IN_PERSON', '1 Example Street, London',
    'Come and meet the team in person.', 0, 15, 'Europe/London', 30, 1440,
-   3, NULL, 'DRAFT', 0, now())
+   3, NULL, NULL, 'DRAFT', 0, now())
 ON CONFLICT ("slug") DO NOTHING;
 
 -- Weekly hours: Monday to Friday (1-5), written in each appointment's own time zone.
@@ -76,5 +76,18 @@ JOIN "appointments" a ON a."slug" = b.slug
 WHERE NOT EXISTS (
   SELECT 1 FROM "bookings" x WHERE x."appointment_id" = a."id" AND x."email" = b.email
 );
+
+-- The time each confirmed sample booking takes on its host's calendar (buffers included). The
+-- sample appointments have no host, so each is its own calendar: host -appointment id.
+INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key")
+SELECT b."id", COALESCE(a."host_id", -a."id"), a."id",
+  b."starts_at" - make_interval(mins => a."buffer_before_min"),
+  b."ends_at" + make_interval(mins => a."buffer_after_min"),
+  (a."id"::bigint << 32) | floor(extract(epoch FROM b."starts_at") / 60)::bigint
+FROM "bookings" b
+JOIN "appointments" a ON a."id" = b."appointment_id"
+WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session', 'sample-office-visit')
+  AND b."status" = 'CONFIRMED'
+ON CONFLICT DO NOTHING;
 
 COMMIT;

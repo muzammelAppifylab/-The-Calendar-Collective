@@ -233,6 +233,13 @@ export const pricesQuery = queryOptions({
   retry: false,
 });
 
+/** A host's meeting limits (`null` = the viewer's own). Read when the drawer opens; never stale-cached. */
+export const hostLimitsQuery = (hostId: number | null) =>
+  queryOptions({
+    queryKey: ['host-limits', hostId ?? 'me'],
+    queryFn: () => bookingApi.hostLimits(hostId ?? undefined),
+  });
+
 /** Active users, for the host picker (first page: the site's staff are few). */
 export const hostsQuery = queryOptions({
   queryKey: ['users', 'hosts'],
