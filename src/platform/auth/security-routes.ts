@@ -1,10 +1,12 @@
 import {Hono} from 'hono';
+import {createFactory} from 'hono/factory';
 import {renderSVG} from 'uqr';
 
 import {cache, userKey} from '../cache';
 import {problem, requireAuth, withAuthCore, withViewer} from '../guards';
 import {afterSignIn} from './after-sign-in';
 import {audit} from './audit';
+import {bearerOf, isTokenClient} from './bearer';
 import {ACCESS_COOKIE, cookieName, readCookie} from './cookies';
 import {emailAccepted, EMAIL_NOT_REAL} from './email-check';
 import {sha256Hex, toHex, utf8} from './encoding';
@@ -44,6 +46,9 @@ import {
   sealSecret,
   verifyChallenge,
 } from './two-factor';
+import {asTokenClient} from './token-client';
+
+const factory = createFactory<Env>();
 
 /**
  * `/site-api/auth/*`, account security (docs/agent/auth.md). Signed in unless noted.
@@ -95,7 +100,8 @@ const passwordBody = body(v => ({password: raw(v.password).slice(0, PASSWORD_LIM
 
 /** The access token's sign-in (refresh family), to mark "this device". */
 async function currentFamily(c: Ctx): Promise<string | null> {
-  const token = readCookie(c.req.header('cookie'), cookieName(ACCESS_COOKIE, c.req.url));
+  // A phone app's sign-in is its bearer token (`bearer.ts`); a browser's, its cookie.
+  const token = isTokenClient(c.req.raw) ? bearerOf(c.req.raw) : readCookie(c.req.header('cookie'), cookieName(ACCESS_COOKIE, c.req.url));
   if (!token) return null;
   const verified = await verifyAccessToken(c.var.secret, token);
   return verified.ok ? verified.claims.sid : null;
@@ -112,9 +118,12 @@ async function freshRecoveryCodes(c: Ctx, userId: number): Promise<string[]> {
 }
 
 /** A short device name from a User-Agent: "Chrome on macOS". Never shown to anyone but the user. */
-export function deviceName(userAgent: string | null): string {
+export function deviceName(userAgent: string | null, app = false): string {
   const ua = userAgent ?? '';
-  const browser = /Edg\//.test(ua)
+  // A phone app's sign-in (`/token`): its user agent names no browser.
+  const browser = app
+    ? 'The app'
+    : /Edg\//.test(ua)
     ? 'Edge'
     : /Firefox\//.test(ua)
       ? 'Firefox'
@@ -138,77 +147,80 @@ export function deviceName(userAgent: string | null): string {
 }
 
 export function securityRoutes(settings: AuthSettings) {
+  const twoFactorSignIn = factory.createHandlers(
+    body((v, c) => {
+      const code = text(v.code, 40);
+      if (!code) return invalid(c, {code: 'Enter the 6-digit code from your app, or a recovery code.'});
+      return {challenge: v.challenge, code, next: v.next};
+    }),
+    withAuthCore,
+    async c => {
+      const {challenge, code, next} = c.req.valid('json');
+      const db = c.var.db;
+      const claim = await verifyChallenge(c.var.secret, challenge);
+      if (!claim) return c.json(problem('challenge_expired', 'This sign-in took too long. Sign in again.'), 401);
+      const keys = await keysFor(c, `user:${claim.userId}`);
+      const {stop, id: attemptId} = await attempt(c, 'mfa', keys);
+      if (stop) return stop;
+
+      const user = await db.user.findUnique({
+        where: {id: claim.userId},
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          status: true,
+          emailVerifiedAt: true,
+          sessionVersion: true,
+          totpSecretSealed: true,
+          totpEnabledAt: true,
+          totpLastStep: true,
+        },
+      });
+      // A password change or "sign out everywhere" since the password step voids the challenge.
+      if (!user || user.status !== 'active' || user.sessionVersion !== claim.sessionVersion || !user.totpEnabledAt) {
+        return c.json(problem('challenge_expired', 'This sign-in took too long. Sign in again.'), 401);
+      }
+
+      let ok = false;
+      const digits = code.replace(/\s/g, '');
+      if (/^\d{6}$/.test(digits)) {
+        const secret = await openSecret(c.var.secret, user.id, user.totpSecretSealed);
+        const step = secret ? await matchTotp(secret, digits, user.totpLastStep) : null;
+        if (step !== null) {
+          // One use per code: only the request that moves `totpLastStep` forward wins.
+          const {count} = await db.user.updateMany({
+            where: {id: user.id, OR: [{totpLastStep: null}, {totpLastStep: {lt: step}}]},
+            data: {totpLastStep: step},
+          });
+          ok = count === 1;
+        }
+      } else if (looksLikeRecoveryCode(code)) {
+        const {count} = await db.recoveryCode.updateMany({
+          // Older codes were stored unkeyed, and keep working until they are used or replaced.
+          where: {userId: user.id, codeHash: {in: [await recoveryCodeHash(c.var.secret, code), await legacyRecoveryCodeHash(code)]}, usedAt: null},
+          data: {usedAt: new Date()},
+        });
+        ok = count === 1;
+        if (ok) await audit(db, {actorUserId: user.id, action: 'recovery_code_used', target: ['user', user.id], ipHash: keys.ipHash});
+      }
+      if (!ok) {
+        maybeSweep(c);
+        return invalid(c, {code: 'That code is not right. Try the newest code in your app.'});
+      }
+      await settle(c, attemptId, true);
+      await db.user.update({where: {id: user.id}, data: {lastLoginAt: new Date()}, select: {id: true}});
+      await startSession(c, user, keys.ipHash);
+      return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, next, settings)});
+    }
+  );
+
   return (
     new Hono<Env>()
       // ------------------------------------------------------- second step --
-      .post(
-        '/login/two-factor',
-        body((v, c) => {
-          const code = text(v.code, 40);
-          if (!code) return invalid(c, {code: 'Enter the 6-digit code from your app, or a recovery code.'});
-          return {challenge: v.challenge, code, next: v.next};
-        }),
-        withAuthCore,
-        async c => {
-          const {challenge, code, next} = c.req.valid('json');
-          const db = c.var.db;
-          const claim = await verifyChallenge(c.var.secret, challenge);
-          if (!claim) return c.json(problem('challenge_expired', 'This sign-in took too long. Sign in again.'), 401);
-          const keys = await keysFor(c, `user:${claim.userId}`);
-          const {stop, id: attemptId} = await attempt(c, 'mfa', keys);
-          if (stop) return stop;
-
-          const user = await db.user.findUnique({
-            where: {id: claim.userId},
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              status: true,
-              emailVerifiedAt: true,
-              sessionVersion: true,
-              totpSecretSealed: true,
-              totpEnabledAt: true,
-              totpLastStep: true,
-            },
-          });
-          // A password change or "sign out everywhere" since the password step voids the challenge.
-          if (!user || user.status !== 'active' || user.sessionVersion !== claim.sessionVersion || !user.totpEnabledAt) {
-            return c.json(problem('challenge_expired', 'This sign-in took too long. Sign in again.'), 401);
-          }
-
-          let ok = false;
-          const digits = code.replace(/\s/g, '');
-          if (/^\d{6}$/.test(digits)) {
-            const secret = await openSecret(c.var.secret, user.id, user.totpSecretSealed);
-            const step = secret ? await matchTotp(secret, digits, user.totpLastStep) : null;
-            if (step !== null) {
-              // One use per code: only the request that moves `totpLastStep` forward wins.
-              const {count} = await db.user.updateMany({
-                where: {id: user.id, OR: [{totpLastStep: null}, {totpLastStep: {lt: step}}]},
-                data: {totpLastStep: step},
-              });
-              ok = count === 1;
-            }
-          } else if (looksLikeRecoveryCode(code)) {
-            const {count} = await db.recoveryCode.updateMany({
-              // Older codes were stored unkeyed, and keep working until they are used or replaced.
-              where: {userId: user.id, codeHash: {in: [await recoveryCodeHash(c.var.secret, code), await legacyRecoveryCodeHash(code)]}, usedAt: null},
-              data: {usedAt: new Date()},
-            });
-            ok = count === 1;
-            if (ok) await audit(db, {actorUserId: user.id, action: 'recovery_code_used', target: ['user', user.id], ipHash: keys.ipHash});
-          }
-          if (!ok) {
-            maybeSweep(c);
-            return invalid(c, {code: 'That code is not right. Try the newest code in your app.'});
-          }
-          await settle(c, attemptId, true);
-          await db.user.update({where: {id: user.id}, data: {lastLoginAt: new Date()}, select: {id: true}});
-          await startSession(c, user, keys.ipHash);
-          return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, next, settings)});
-        }
-      )
+      .post('/login/two-factor', ...twoFactorSignIn)
+      // A phone app's second step: tokens, not cookies (token.ts).
+      .post('/token/two-factor', asTokenClient, ...twoFactorSignIn)
 
       // -------------------------------------------------------- two-step --
       .get('/two-factor', withViewer, requireAuth, withAuthCore, async c => {
@@ -438,7 +450,7 @@ export function securityRoutes(settings: AuthSettings) {
         const now = new Date();
         const rows = await c.var.db.refreshToken.findMany({
           where: {userId: id, revokedAt: null, absoluteExpiresAt: {gt: now}},
-          select: {familyId: true, userAgent: true, createdAt: true},
+          select: {familyId: true, userAgent: true, deviceIdHash: true, createdAt: true},
           orderBy: {createdAt: 'desc'},
           take: 500,
         });
@@ -448,7 +460,7 @@ export function securityRoutes(settings: AuthSettings) {
           if (families.has(row.familyId)) continue;
           families.set(row.familyId, {
             id: row.familyId,
-            device: deviceName(row.userAgent),
+            device: deviceName(row.userAgent, row.deviceIdHash !== null),
             lastActiveAt: row.createdAt,
             current: row.familyId === current,
           });

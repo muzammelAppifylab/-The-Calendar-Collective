@@ -146,7 +146,7 @@ Take the stock when the buyer starts paying, not when the money arrives. Otherwi
 4. **Release** on `onCheckoutFailed`, and in a job every minute for expired holds. Change the status and give the stock
    back in one transaction, conditional on `status: 'held'`, so it's only given back once.
 5. **Paid after the hold was released:** try to take the stock again. If it's gone, mark the order `needs_refund` and
-   email the owner (kind `notification`, no `to`). Never ignore money that arrived.
+   email the owner at the address they saved in the app's settings (`email.md`). Never ignore money that arrived.
 
 ## The cache never decides
 Never use the Site Cache for keys, locks, stock or "is it taken", even though it's fast and looks like Redis. It has no

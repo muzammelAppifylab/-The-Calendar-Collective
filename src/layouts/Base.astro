@@ -15,6 +15,10 @@
  * the header nav as soon as it is on screen). Pages rendered per visit
  * (`/book/*`, `/dashboard`) answer `no-store`: a prefetch of them is thrown away.
  *
+ * Backend only (`site-mode.json`, `src/platform/backend-only.ts`): the only pages are the sign-in pages
+ * and the error pages, and every public page answers 404. So no site menu, no feed or sitemap links, and
+ * the brand goes to the dashboard instead of a home page that isn't there.
+ *
  * Structured data (JSON-LD, src/lib/seo.ts): the home page gets `WebSite` +
  * `Organization`; a page passes its own in `jsonLd` (a post).
  */
@@ -28,6 +32,7 @@ import {FOOTER, NAV, SITE, withName} from '../content/site';
 import type {Site, Viewer} from '../lib/types';
 import {initials} from '../lib/format';
 import {absoluteUrl, type JsonLd, jsonLdText, siteJsonLd} from '../lib/seo';
+import {backendOnly} from '../platform/backend-only';
 import {config} from '../platform/config';
 
 interface Props {
@@ -85,6 +90,9 @@ const {
   bare = false,
 } = Astro.props;
 const name = site?.name ?? SITE.name;
+// Backend only: no public pages, so no menu of them, and "home" is the dashboard.
+const nav = backendOnly ? [] : NAV;
+const home = backendOnly ? '/dashboard' : '/';
 const fullTitle = title ? `${title} · ${name}` : name;
 const description = pageDescription ?? withName(SITE.description, name);
 const path = Astro.url.pathname;
@@ -136,8 +144,8 @@ const structured = indexable
     {/* The one font every page uses (src/styles/global.css @font-face). */}
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     {site?.favIcon ? <link rel="icon" href={site.favIcon} /> : <link rel="icon" href="/favicon.svg" type="image/svg+xml" />}
-    <link rel="alternate" type="application/rss+xml" title={`${name} blog`} href="/rss.xml" />
-    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
+    {!backendOnly && <link rel="alternate" type="application/rss+xml" title={`${name} blog`} href="/rss.xml" />}
+    {!backendOnly && <link rel="sitemap" type="application/xml" href="/sitemap.xml" />}
     {structured.map(data => <script type="application/ld+json" set:html={jsonLdText(data)} />)}
     {/* Client navigation: a click swaps the next page in without a reload (prefetched on hover). The
         portal has no router, so a link to it is a normal page load. Page scripts run on `astro:page-load`. */}
@@ -148,12 +156,12 @@ const structured = indexable
     {!bare && (
     <header class="site-header">
       <div class="wrap site-header-inner">
-        <a href="/" class="brand" data-astro-prefetch>
+        <a href={home} class="brand" data-astro-prefetch={backendOnly ? undefined : ''}>
           <BrandMark site={site} />
           <span class="brand-name" data-brand-text="{name}" data-built-name={name}>{name}</span>
         </a>
         <nav class="site-nav" aria-label="Main">
-          {NAV.map(item => (
+          {nav.map(item => (
             <a
               href={item.href}
               class:list={{active: active(item.href)}}

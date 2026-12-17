@@ -13,6 +13,7 @@ how the site talks to the platform and how it signs people in, safely:
 | `db.ts`              | the Site Database client (one per request)                           |
 | `browser.ts`         | browser: `siteFetch`, session refresh, sign out, CSRF header         |
 | `payment-providers/` | the owner's own Ezypay, Stripe or PayPal, server side: prices, checkout, subscriptions, webhook checks, access (`docs/agent/payments-providers.md`) |
+| `email.ts`           | the app's own email, server side: `sendEmail`, `sendEmailBatch`, `previewEmail`, `emailStatus` (`docs/agent/email.md`) |
 | `video.ts`           | video on demand, server side: uploads, confirm, playback links, usage, `allowVideo` |
 | `video-browser.ts`   | video, browser side: `uploadVideo` (resumable), `attachVideo` (HLS), state words |
 | `player/`            | the video player (Video.js 10): HLS and embeds, captions, key moments, watermark, resume, link renewal; `player.css` |

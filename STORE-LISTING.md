@@ -1,10 +1,10 @@
 # Store listing: a whole web app
 
-This repository is the Web App template (`astro-app`), release 0.10.24: exactly what every new
+This repository is the Web App template (`astro-app`), release 0.10.36: exactly what every new
 site starts from, plus four files for you, the developer:
 - `DEVELOPERS.md`: setting up, your admin account, updates by `git merge`, and steps for your AI.
 - `STORE-LISTING.md` (this file): what the store needs from a whole-site listing, and how review works.
-- `store-check.mjs`: the store's checks for release 0.10.24, run on your machine with `node store-check.mjs`.
+- `store-check.mjs`: the store's checks for release 0.10.36, run on your machine with `node store-check.mjs`.
 - `LICENSE`: what you may do with the template.
 
 Keep them committed: each release updates them when you merge it. Submit leaves all four out, so they
@@ -23,6 +23,8 @@ on your machine:
 - `{{DOCS_DIR}}`: the current rules folder, in the editor. On your machine: `docs/agent/` in this folder.
 - `{{TEMPLATE_ZIP}}`: the copy of the newest template the platform provides in the editor. On your machine: the newest release tag of this repository (`git fetch upstream --tags`, then `git merge` it: DEVELOPERS.md).
 - `{{LIVE_MIGRATIONS_FILE}}`: which migrations the live database has, in the editor. On your machine: `npx prisma migrate status` on your own database.
+- `{{PREVIEW_COMMAND}}`: the editor's command to see, read and restart the Preview's dev server. On your machine: not available: you run `npm run dev` yourself and restart it with Ctrl+C.
+- `{{PREVIEW_LOG}}`: the Preview dev server's log file, in the editor. On your machine: the terminal where `npm run dev` runs.
 - `{{SITE_URL_ENV}}`: the variable holding the site's own address (`SITE_URL`). On your machine: leave it empty.
 - `{{SITE_KEY_ENV}}`: the variable holding the Site Key, a secret (`SITE_KEY`). On your machine: leave it empty: local development mode is on without it.
 - `{{SITE_KEY_PREFIX}}`: how a Site Key starts (`stk_`). On your machine: there is none.
@@ -75,20 +77,20 @@ This repository is for a **web app**.
 ## 3. The rules
 Submit refuses a version on the first one it breaks, and says which file and how to fix it.
 `node store-check.mjs` runs the same checks before you push.
-- **`template.json`** stays as the template wrote it (version `0.10.24` in this release).
+- **`template.json`** stays as the template wrote it (version `0.10.36` in this release).
   The version must be the template's CURRENT release on the day you submit, for a first version and for every
   update: older is refused, and so is any version that isn't a release. When a newer one comes out, merge it:
   `git fetch upstream --tags`, then `git merge "$(git describe --tags --abbrev=0 upstream/main)"`
   (a conflict in `package-lock.json`: `git checkout --theirs package-lock.json`, then `npm install`),
   then `npm install`, `npm run check` and `node store-check.mjs` (the merge brings its new copy). Follow the new release's `docs/agent/upgrade.md`
   for the steps a merge leaves to you. (`bad_template`, `template_outdated`)
-- **`src/platform/` untouched.** It is the template's managed core (88 files): nothing
+- **`src/platform/` untouched.** It is the template's managed core (99 files): nothing
   changed, added or deleted. The checks compare every byte with this release's copy. Your code goes in
   `src/server/`, `src/lib/`, your pages and components. (`platform_changed`)
 - **The template's own files untouched:** `template.json`, `CHANGELOG.md`, `scripts/platform.mjs`, `scripts/managed-files.json`. Byte for byte this release's copies,
   none deleted. (`managed_file_changed`)
 - **Put any of them back** with git, from the release tag you are on:
-  `git checkout v0.10.24 -- src/platform docs/agent AGENTS.md CLAUDE.md GEMINI.md template.json CHANGELOG.md scripts/platform.mjs scripts/managed-files.json`
+  `git checkout v0.10.36 -- src/platform docs/agent AGENTS.md CLAUDE.md GEMINI.md template.json CHANGELOG.md scripts/platform.mjs scripts/managed-files.json`
   Line endings count: the template's `.gitattributes` keeps every text file LF, also on Windows.
 - **Instructions for the customer's AI untouched.** Keep `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `docs/agent/`
   as the template has them: they are the template's instructions for the AI that works on the customer's site

@@ -19,6 +19,9 @@ function memoryStore() {
     async findByHash(tokenHash) {
       return rows.find(row => row.tokenHash === tokenHash) ?? null;
     },
+    async findSuccessor(familyId, id) {
+      return rows.find(row => row.familyId === familyId && row.rotatedFromId === id) ?? null;
+    },
     async markUsed(id, at) {
       const row = rows.find(r => r.id === id);
       if (!row || row.usedAt || row.revokedAt) return false;
@@ -92,6 +95,45 @@ describe('refresh tokens: rotation and reuse detection', () => {
     expect(await rotate(mem.store, first.token, device, at(62))).toEqual({kind: 'race'});
     expect(mem.rows.some(row => row.revokedAt)).toBe(false);
     expect((await rotate(mem.store, second.token, device, at(63))).kind).toBe('ok');
+  });
+
+  it('an app whose refresh answer was lost gets new tokens, not a sign-out', async () => {
+    const app = {...device, deviceIdHash: 'd'.repeat(64)};
+    const first = await issueFamily(mem.store, 7, app, t0);
+    const lost = await rotate(mem.store, first.token, app, at(60));
+    if (lost.kind !== 'ok') throw new Error('rotation failed');
+    const again = await rotate(mem.store, first.token, app, at(60 + REFRESH_POLICY.reuseGraceSeconds + 30));
+    if (again.kind !== 'ok') throw new Error(`recovery failed: ${again.kind}`);
+    expect(mem.rows.some(row => row.revokedAt)).toBe(false);
+    expect((await rotate(mem.store, again.token, app, at(200))).kind).toBe('ok');
+    // The answer that never arrived is retired: it can't be used later.
+    expect((await rotate(mem.store, lost.token, app, at(60 + REFRESH_POLICY.appRecoverySeconds + 300))).kind).toBe('reuse');
+  });
+
+  it('an app token replayed after its new one was used, or after the recovery window, is a reuse', async () => {
+    const app = {...device, deviceIdHash: 'e'.repeat(64)};
+    const first = await issueFamily(mem.store, 7, app, t0);
+    const second = await rotate(mem.store, first.token, app, at(60));
+    if (second.kind !== 'ok') throw new Error('rotation failed');
+    expect((await rotate(mem.store, second.token, app, at(90))).kind).toBe('ok');
+    expect((await rotate(mem.store, first.token, app, at(100))).kind).toBe('reuse');
+
+    const other = memoryStore();
+    const one = await issueFamily(other.store, 8, app, t0);
+    expect((await rotate(other.store, one.token, app, at(60))).kind).toBe('ok');
+    expect((await rotate(other.store, one.token, app, at(60 + REFRESH_POLICY.appRecoverySeconds + 1))).kind).toBe('reuse');
+  });
+
+  it('two retries of a lost app answer: one gets the tokens, the other a race', async () => {
+    const app = {...device, deviceIdHash: 'f'.repeat(64)};
+    const first = await issueFamily(mem.store, 7, app, t0);
+    expect((await rotate(mem.store, first.token, app, at(60))).kind).toBe('ok');
+    const [a, b] = await Promise.all([
+      rotate(mem.store, first.token, app, at(70)),
+      rotate(mem.store, first.token, app, at(70)),
+    ]);
+    expect([a.kind, b.kind].sort()).toEqual(['ok', 'race']);
+    expect(mem.rows.filter(row => !row.usedAt && !row.revokedAt)).toHaveLength(1);
   });
 
   it('lets exactly one of two concurrent refreshes win', async () => {

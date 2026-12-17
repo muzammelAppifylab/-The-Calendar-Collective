@@ -105,6 +105,10 @@ read of `users` (status must be `active`, `session_version` must match the token
   `src/platform/`, never log it. Rotating it signs everyone out and makes sealed authenticator
   secrets unreadable (those users sign in with a recovery code, or an admin switches it off).
 
+- A phone app signs in with the same accounts through `POST /site-api/auth/token` and sends
+  `Authorization: Bearer` (`mobile-api.md`): the same checks and limits, tokens bound to the app install, no cookies, and
+  never the owner. Every guard reads it; don't add another sign-in for an app.
+
 ## Passwords
 scrypt, N=2^14, r=8, p=5 (one of OWASP's settings), 16-byte salt per user, NFKC-normalized, stored as
 `scrypt$v1$16384$8$5$<salt>$<key>`. Don't change the algorithm or cost by hand: Workers refuse PBKDF2 above
@@ -165,7 +169,7 @@ single-use token and hash only after it checks out.
   never ask the owner for a password, and never add another way in. That includes a "make me admin" route
   or a hardcoded address (the platform's own `dev-admin`, for a local database only, is the one
   exception, above). Reading `SITE_OWNER_EMAILS` is wrong too: it's gone on this template. To email
-  the owner, send kind `notification` with no `to`.
+  the owner, send to an address they saved in the app's settings (`email.md`).
 - OTHER ADMINS: the owner gives people `admin` or a custom role in the portal (Users). Nobody can give
   or take `owner` there.
 - WHEN THE SITE CHANGES HANDS: `SITE_OWNER_ID` changes at the handover deploy. Every admin right goes

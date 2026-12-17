@@ -152,11 +152,14 @@ model RefreshToken {
   absoluteExpiresAt DateTime  @map("absolute_expires_at")
   userAgent         String?   @map("user_agent") @db.VarChar(255)
   ipHash            String?   @map("ip_hash") @db.Char(64)
+  /// The app install a phone's sign-in is bound to (SHA-256 of its device id). NULL = a browser's cookies.
+  deviceIdHash      String?   @map("device_id_hash") @db.Char(64)
   createdAt         DateTime  @default(now()) @map("created_at")
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([familyId])
+  @@index([deviceIdHash])
   @@index([userId, revokedAt])
   @@index([expiresAt])
   @@map("refresh_tokens")

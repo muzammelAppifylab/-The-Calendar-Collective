@@ -37,6 +37,7 @@
     "astro": "^7.4.7",
     "hono": "^4.13.16",
     "pg-types": "4.0.2",
+    "phoenix": "1.8.17",
     "postgres-array": "3.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -45,6 +46,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "@types/phoenix": "1.6.8",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "prisma": "7.10.1",
@@ -56,5 +58,9 @@
     "workerd@1.20261006.1": true,
     "@prisma/engines@7.10.1": true,
     "fsevents": false
+  },
+  "overrides": {
+    "effect": "3.22.5",
+    "ws": "^8.23.0"
   }
 }

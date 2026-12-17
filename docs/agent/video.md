@@ -59,6 +59,11 @@ how long your videos are (hours kept) and how long people watch them each month 
 shows both under Storage → Video on demand." Never name the provider behind it; it is "video" or "the platform".
 `videoUsage()` gives the numbers for the OWNER's screens; never show them to viewers.
 
+## In short
+**Video people watch** (lessons, a course, a library): `video.md`. Only through `src/platform/video.ts`: never store,
+serve or proxy video bytes yourself. Check who may watch by THIS app's rules first, then a fresh `playback()` link per
+viewer, every view, never cached or shared; a guest's sends `guest: true` and the visitor's IP (`viewerIp`).
+
 ## How it works
 ```
 UPLOAD (the owner or staff, in /dashboard)
@@ -223,6 +228,12 @@ await allowVideo(Astro.csp, Astro.url);
 itself stays the same for everyone and holds no link. A video your app lets guests watch: `<VideoPlayer guest … />`
 sends a random id for the browser session as `x-viewer-session`, which the route above passes on (`guestId`) with
 `guest: true` and the visitor's IP.
+
+## Videos the owner uploaded
+The owner can upload videos themselves, without code: the editor's **Files** button or the dashboard's Storage →
+Video on demand. When they say "add the welcome video", find it with `npm run platform -- files videos <words>`
+(`files.md` "Files the owner uploaded": one match → use it; several → list them and ask which; none → say so and ask
+them to upload it). Keep its video id, and play it with the player like any other video (a fresh link per viewer).
 
 ## Uploading
 - Every upload is three steps: your route asks (`createUpload`), the browser sends (`uploadVideo`), your route

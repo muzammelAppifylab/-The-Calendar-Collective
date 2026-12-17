@@ -2,6 +2,7 @@ import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminRow} from '../../lib/booking';
+import {backendOnly} from '../../platform/backend-only';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
   firstAuditQuery,
@@ -24,10 +25,25 @@ import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, Lo
  * today, open orders), each from a first page or a counter kept on write.
  */
 
+/**
+ * The name the owner's account gets when "View as admin" first makes it (`src/platform/auth/owner.ts`).
+ * It is a placeholder, not a name: "Welcome back, Site" would read as a mistake.
+ */
+const OWNER_PLACEHOLDER_NAME = 'Site owner';
+
+/** A first name to greet, or null: never the owner's placeholder. */
+function firstNameOf(viewer: {name?: string | null; platformOwner?: boolean} | undefined): string | null {
+  const name = viewer?.name?.trim();
+  if (!name || (viewer?.platformOwner && name === OWNER_PLACEHOLDER_NAME)) return null;
+  return name.split(/\s+/)[0] ?? null;
+}
+
 export function Overview() {
   const me = useMe();
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
+  // Backend only (`site-mode.json`): no website, so no "View the website".
+  const hasWebsite = !backendOnly;
   const health = useQuery(healthQuery);
   const site = useQuery(siteQuery);
   const twoFactor = useQuery(twoFactorQuery);
@@ -41,7 +57,7 @@ export function Overview() {
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
-  const firstName = viewer?.name?.split(/\s+/)[0];
+  const firstName = firstNameOf(viewer);
 
   // The checklist: only steps this person can do, each done from real data.
   const steps: {label: string; detail: string; done: boolean | undefined; to?: string; icon: IconName}[] = [
@@ -62,7 +78,7 @@ export function Overview() {
   if (abilities?.manageUsers)
     steps.push({
       label: 'Give someone else admin access',
-      detail: 'So the site never depends on one person.',
+      detail: 'So it never depends on one person.',
       done: users.data ? users.data.users.filter(user => user.roles.some(role => role === 'admin' || role === 'owner')).length > 1 : undefined,
       to: '/users',
       icon: 'user-plus',
@@ -146,13 +162,15 @@ export function Overview() {
     <div className="app-page app-page-medium screen-overview">
       <PageHeader
         title={firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
-        description={`Here is what is happening on ${site.data?.site?.name ?? 'your site'}.`}
+        description={`Here is what is happening on ${site.data?.site?.name ?? (hasWebsite ? 'your site' : 'your app')}.`}
         actions={
           <>
-            <a className={buttonClass({variant: 'ghost'})} href="/">
-              <Icon name="globe" size={18} />
-              View the website
-            </a>
+            {hasWebsite && (
+              <a className={buttonClass({variant: 'ghost'})} href="/">
+                <Icon name="globe" size={18} />
+                View the website
+              </a>
+            )}
             {(abilities?.manageAppointments || abilities?.manageOwnAppointments) && (
               <Link className={buttonClass()} to="/appointments">
                 <Icon name="calendar" size={18} />

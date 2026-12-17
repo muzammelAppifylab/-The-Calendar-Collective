@@ -20,7 +20,19 @@ import {attemptStore, refreshStore, sweep} from './store';
  * into a feature route (use `requireAuth` / `requirePermission` there).
  */
 
-export type Env = {Variables: {db: PrismaClient; secret: string; viewer: Viewer}};
+/**
+ * A phone app signing in (`token.ts`): the session goes back in the answer as tokens, never as
+ * cookies, and its refresh family is bound to this app install.
+ */
+export interface TokenClient {
+  deviceIdHash: string;
+  /** Set by `startSession`: what `asTokenClient` adds to the answer. */
+  issued?: {accessToken: string; refreshToken: string; refreshExpiresAt: Date};
+  /** Set by `startSession` when it refused (the owner's account): why. */
+  refused?: 'owner_account';
+}
+
+export type Env = {Variables: {db: PrismaClient; secret: string; viewer: Viewer; tokenClient?: TokenClient}};
 export type Ctx = Context<Env>;
 
 // ------------------------------------------------------------------ input --
@@ -172,12 +184,30 @@ export async function settledSessionVersion(db: PrismaClient, userId: number): P
   return row ? Number(row.version) : null;
 }
 
-/** Signs a user in on this device: a new refresh family + an access token, as cookies. */
+/**
+ * Signs a user in on this device: a new refresh family + an access token, as cookies. On a token
+ * route (`asTokenClient`) the same session is bound to the app install and handed back as tokens.
+ */
 export async function startSession(c: Ctx, user: {id: number; sessionVersion: number; email?: string}, ipHash: string) {
   const store = refreshStore(c.var.db);
+  const client = c.get('tokenClient');
+  if (client) {
+    // The owner comes only from "View as admin" in the dashboard: never as a token.
+    const row = await c.var.db.user.findUnique({where: {id: user.id}, select: {platformOwnerId: true}});
+    if (!row || row.platformOwnerId) {
+      client.refused = 'owner_account';
+      return;
+    }
+    // One live sign-in per app install: signing in again ends the one before.
+    await c.var.db.refreshToken.updateMany({
+      where: {userId: user.id, deviceIdHash: client.deviceIdHash, revokedAt: null},
+      data: {revokedAt: new Date(), revokedReason: 'device'},
+    });
+  }
   const family = await issueFamily(store, user.id, {
     userAgent: c.req.header('user-agent') ?? null,
     ipHash,
+    deviceIdHash: client?.deviceIdHash ?? null,
   });
   // The account's sessions ended while this sign-in was being checked (hashing a password takes a
   // moment): this one ends with them, and the person signs in again.
@@ -185,12 +215,16 @@ export async function startSession(c: Ctx, user: {id: number; sessionVersion: nu
     await store.revokeFamily(family.familyId, new Date(), 'password');
     return;
   }
-  if (user.email) await rememberDevice(c, user.email, user.sessionVersion);
   const access = await signAccessToken(c.var.secret, {
     userId: user.id,
     familyId: family.familyId,
     sessionVersion: user.sessionVersion,
   });
+  if (client) {
+    client.issued = {accessToken: access, refreshToken: family.token, refreshExpiresAt: family.expiresAt};
+    return;
+  }
+  if (user.email) await rememberDevice(c, user.email, user.sessionVersion);
   setSession(c, access, family.token, family.expiresAt);
 }
 
