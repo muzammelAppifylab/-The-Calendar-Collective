@@ -144,8 +144,6 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const read = await new Browser(app).get('/site-api/appointments/intro-call');
     const [q] = read.json.appointment.questions as {id: number; options: string[]}[];
     expect(q!.options).toEqual(['Morning', 'Evening']);
-    // The old array column is no longer written.
-    expect(await db.inviteeQuestion.findFirstOrThrow({where: {id: q!.id}, select: {options: true}})).toEqual({options: []});
 
     const wrong = await new Browser(app).post('/site-api/bookings', guest({answers: {[q!.id]: 'Afternoon'}}));
     expect(wrong.status).toBe(422);

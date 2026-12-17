@@ -615,7 +615,7 @@ model Booking {
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.
 model BookingAttempt {
   id        BigInt   @id @default(autoincrement())
-  /// `book` or `manage`.
+  /// `book`, `manage` or `guestEmail` (a guest's address, hashed, in `ipHash`).
   kind      String   @db.VarChar(16)
   ipHash    String   @map("ip_hash") @db.Char(64)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
