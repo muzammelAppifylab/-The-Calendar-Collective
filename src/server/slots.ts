@@ -1,7 +1,7 @@
 /**
  * Slot computation: PURE (no database, no clock of its own, no I/O), unit-tested in
- * `tests/slots.test.ts`. The routes load the appointment and the bookings that could clash,
- * then ask this module which starts are free.
+ * `tests/slots.test.ts`. The slot route reads the host's booked intervals in ONE query
+ * (`loadIntervals`, `routes/appointments.ts`), then asks this module which starts are free.
  *
  * Rules, in order, for every candidate start:
  *   1. Candidates come from the day's hours in the APPOINTMENT's timezone: the date overrides
@@ -9,11 +9,19 @@
  *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range.
  *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`.
  *   3. Inside the requested range [rangeStart, rangeEnd).
- *   4. Capacity: bookings of THIS appointment at the SAME start take seats; `remaining` =
- *      capacity − taken, and a full slot is left out.
- *   5. Clashes: any other busy booking (another appointment of the host, or this appointment
- *      at a different start), widened by ITS buffers, must not overlap this slot widened by the
- *      appointment's buffers.
+ *   4. Capacity: intervals with the SAME seat (this appointment, this start) take seats;
+ *      `remaining` = capacity − taken, and a full slot is left out.
+ *   5. Clashes: any other interval of the host (buffers included) must not overlap this slot
+ *      widened by the appointment's buffers.
+ *   6. Meeting limits: a slot that would START a new meeting is left out when its day, week
+ *      (from Monday) or month, in the appointment's zone, already holds the most meetings the
+ *      appointment or the host allows. A seat in a group slot that already has people is not a
+ *      new meeting.
+ *
+ * The sweep: candidates and intervals are sorted once, then walked together, so the cost is
+ * O(c + b) after the sorts instead of O(c × b). The database keeps a host's active intervals
+ * from overlapping unless they share a seat (`booking_hosts_no_overlap`), so merged blocks each
+ * belong to one seat.
  */
 
 const MINUTE = 60_000;
@@ -33,12 +41,24 @@ export interface OverrideRange {
   endMin: number | null;
 }
 
-export interface BusyBooking {
+/** Most meetings a day, a week (Monday to Sunday) and a month; null = no limit. */
+export interface MeetingLimits {
+  day: number | null;
+  week: number | null;
+  month: number | null;
+}
+
+export const NO_LIMITS: MeetingLimits = {day: null, week: null, month: null};
+
+/**
+ * Time a host has booked (a `booking_hosts` row). `appointmentId` + `startMs` is the seat: the seats
+ * of one group slot share it, and may share the time. `from` / `to` include the booking's buffers.
+ */
+export interface Interval {
   appointmentId: number;
-  startsAt: Date;
-  endsAt: Date;
-  bufferBeforeMin: number;
-  bufferAfterMin: number;
+  startMs: number;
+  from: number;
+  to: number;
 }
 
 export interface SlotRules {
@@ -50,10 +70,14 @@ export interface SlotRules {
   capacity: number;
   minNoticeMin: number;
   bookingWindowDays: number;
-  /** IANA zone the hours are written in. */
+  /** IANA zone the hours (and the limits' days, weeks and months) are written in. */
   timezone: string;
   weekly: WeeklyRange[];
   overrides: OverrideRange[];
+  /** This appointment's meeting limits (default: none). */
+  limits?: MeetingLimits;
+  /** The host's meeting limits across all their appointments (default: none). */
+  hostLimits?: MeetingLimits | null;
 }
 
 export interface ComputedSlot {
@@ -185,71 +209,184 @@ export function rangesFor(rules: Pick<SlotRules, 'weekly' | 'overrides'>, date: 
     .sort((a, b) => a[0] - b[0]);
 }
 
+/** The Monday of `date`'s week (weeks run Monday to Sunday). */
+export const weekOf = (date: string): string => addDays(date, -((weekdayOf(date) + 6) % 7));
+
+/** The first day of `date`'s month. */
+export const monthOf = (date: string): string => `${date.slice(0, 7)}-01`;
+
+const nextMonth = (first: string): string => {
+  const [y, m] = first.split('-').map(Number);
+  return m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, '0')}-01`;
+};
+
+/** The [start, end) instants of the day, week and month holding the local `date` in `timeZone`. */
+export function periodsOf(date: string, timeZone: string) {
+  const at = (d: string) => zonedToUtc(d, 0, timeZone);
+  const week = weekOf(date);
+  const month = monthOf(date);
+  return {
+    day: {start: at(date), end: at(addDays(date, 1))},
+    week: {start: at(week), end: at(addDays(week, 7))},
+    month: {start: at(month), end: at(nextMonth(month))},
+  };
+}
+
+const hasLimit = (l: MeetingLimits | null | undefined) => Boolean(l && (l.day || l.week || l.month));
+
 /**
- * Every bookable slot of `rules` that starts in [rangeStart, rangeEnd), with the seats left.
- * `busy` = the active bookings that could clash (this appointment's and the host's others).
- * Sorted by start; at most `limit` slots.
+ * The instants whose intervals a slot read over `range` needs: a day either side (buffers and
+ * durations reach at most 16 hours past a start), widened to whole weeks or months when a weekly or
+ * monthly limit counts meetings outside the range.
  */
-export function computeSlots(
-  rules: SlotRules,
-  busy: readonly BusyBooking[],
-  range: {start: Date; end: Date},
-  now: Date,
-  limit = 5000
-): ComputedSlot[] {
+export function intervalWindow(rules: Pick<SlotRules, 'timezone' | 'limits' | 'hostLimits'>, range: {start: Date; end: Date}): {start: Date; end: Date} {
+  let start = range.start.getTime() - DAY;
+  let end = range.end.getTime() + DAY;
+  const limits = [rules.limits, rules.hostLimits].filter(hasLimit) as MeetingLimits[];
+  if (limits.length) {
+    const first = periodsOf(dateIn(range.start, rules.timezone), rules.timezone);
+    const last = periodsOf(dateIn(range.end.getTime() - 1, rules.timezone), rules.timezone);
+    if (limits.some(l => l.week)) {
+      start = Math.min(start, first.week.start.getTime());
+      end = Math.max(end, last.week.end.getTime());
+    }
+    if (limits.some(l => l.month)) {
+      start = Math.min(start, first.month.start.getTime());
+      end = Math.max(end, last.month.end.getTime());
+    }
+  }
+  return {start: new Date(start), end: new Date(end)};
+}
+
+const seatOf = (appointmentId: number, startMs: number) => `${appointmentId}:${startMs}`;
+
+/** Meetings (distinct seats) per period: `a|d|2026-11-02`, `h|w|2026-11-02`, `h|m|2026-11-01`… */
+function countMeetings(rules: SlotRules, intervals: readonly Interval[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  const seen = new Set<string>();
+  const bump = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  for (const iv of intervals) {
+    const seat = seatOf(iv.appointmentId, iv.startMs);
+    if (seen.has(seat)) continue;
+    seen.add(seat);
+    const date = dateIn(iv.startMs, rules.timezone);
+    const periods = [`d|${date}`, `w|${weekOf(date)}`, `m|${monthOf(date)}`];
+    for (const p of periods) {
+      bump(`h|${p}`);
+      if (iv.appointmentId === rules.appointmentId) bump(`a|${p}`);
+    }
+  }
+  return counts;
+}
+
+/** False when a new meeting on local `date` would pass a limit. */
+function underLimits(rules: SlotRules, counts: Map<string, number>, date: string): boolean {
+  const periods = {day: `d|${date}`, week: `w|${weekOf(date)}`, month: `m|${monthOf(date)}`};
+  for (const [who, limits] of [['a', rules.limits], ['h', rules.hostLimits]] as const) {
+    if (!limits) continue;
+    for (const period of ['day', 'week', 'month'] as const) {
+      const max = limits[period];
+      if (max && (counts.get(`${who}|${periods[period]}`) ?? 0) >= max) return false;
+    }
+  }
+  return true;
+}
+
+interface Block {
+  from: number;
+  to: number;
+  seat: string;
+}
+
+/** Intervals sorted and merged where they overlap AND share a seat. */
+function blocksOf(intervals: readonly Interval[]): Block[] {
+  const sorted = [...intervals].sort((x, y) => x.from - y.from || x.to - y.to);
+  const blocks: Block[] = [];
+  for (const iv of sorted) {
+    const seat = seatOf(iv.appointmentId, iv.startMs);
+    const last = blocks.at(-1);
+    if (last && last.seat === seat && iv.from < last.to) last.to = Math.max(last.to, iv.to);
+    else blocks.push({from: iv.from, to: iv.to, seat});
+  }
+  return blocks;
+}
+
+/** Every candidate start in [earliest, latest), ascending, with its local date. */
+function candidatesOf(rules: SlotRules, earliest: number, latest: number): Array<{start: number; date: string}> {
   const duration = rules.durationMin * MINUTE;
   const step = Math.max(5, rules.slotStepMin ?? rules.durationMin) * MINUTE;
-  const earliest = Math.max(range.start.getTime(), now.getTime() + rules.minNoticeMin * MINUTE);
-  const latest = Math.min(range.end.getTime(), now.getTime() + rules.bookingWindowDays * DAY + 1);
-  if (!(duration > 0) || earliest >= latest) return [];
-
-  const before = rules.bufferBeforeMin * MINUTE;
-  const after = rules.bufferAfterMin * MINUTE;
-
-  // Seats taken at an exact start of THIS appointment; everything else is a clash.
-  const taken = new Map<number, number>();
-  const clashes: Array<[number, number]> = [];
-  for (const b of busy) {
-    const s = b.startsAt.getTime();
-    if (b.appointmentId === rules.appointmentId) taken.set(s, (taken.get(s) ?? 0) + 1);
-    clashes.push([s - b.bufferBeforeMin * MINUTE, b.endsAt.getTime() + b.bufferAfterMin * MINUTE]);
-  }
-  const sameStartSelf = (b: BusyBooking, start: number) => b.appointmentId === rules.appointmentId && b.startsAt.getTime() === start;
-
   // Local dates that can hold a start inside [earliest, latest): one day of margin each side.
   const firstDate = addDays(dateIn(earliest, rules.timezone), -1);
   const lastDate = addDays(dateIn(latest, rules.timezone), 1);
-  const out: ComputedSlot[] = [];
+  const out: Array<{start: number; date: string}> = [];
   const seen = new Set<number>();
-
   for (let date = firstDate, guard = 0; date <= lastDate && guard < 400; date = addDays(date, 1), guard++) {
     for (const [from, to] of rangesFor(rules, date)) {
       const windowStart = zonedToUtc(date, from, rules.timezone).getTime();
       const windowEnd = zonedToUtc(date, to, rules.timezone).getTime();
       for (let start = windowStart; start + duration <= windowEnd; start += step) {
         if (start < earliest || start >= latest || seen.has(start)) continue;
-        const end = start + duration;
-        const remaining = rules.capacity - (taken.get(start) ?? 0);
-        if (remaining <= 0) continue;
-        const lo = start - before;
-        const hi = end + after;
-        let clash = false;
-        for (let i = 0; i < busy.length; i++) {
-          if (sameStartSelf(busy[i]!, start)) continue;
-          const [bs, be] = clashes[i]!;
-          if (bs < hi && be > lo) {
-            clash = true;
-            break;
-          }
-        }
-        if (clash) continue;
         seen.add(start);
-        out.push({start: new Date(start), end: new Date(end), remaining});
-        if (out.length >= limit) return out.sort((a, b) => a.start.getTime() - b.start.getTime());
+        out.push({start, date});
       }
     }
   }
-  return out.sort((a, b) => a.start.getTime() - b.start.getTime());
+  return out.sort((x, y) => x.start - y.start);
+}
+
+/**
+ * Every bookable slot of `rules` that starts in [rangeStart, rangeEnd), with the seats left.
+ * `intervals` = the host's active booked time (this appointment's and every other one's), read
+ * over `intervalWindow(rules, range)`. Sorted by start; at most `limit` slots.
+ */
+export function computeSlots(
+  rules: SlotRules,
+  intervals: readonly Interval[],
+  range: {start: Date; end: Date},
+  now: Date,
+  limit = 5000
+): ComputedSlot[] {
+  const duration = rules.durationMin * MINUTE;
+  const earliest = Math.max(range.start.getTime(), now.getTime() + rules.minNoticeMin * MINUTE);
+  const latest = Math.min(range.end.getTime(), now.getTime() + rules.bookingWindowDays * DAY + 1);
+  if (!(duration > 0) || earliest >= latest) return [];
+
+  const before = rules.bufferBeforeMin * MINUTE;
+  const after = rules.bufferAfterMin * MINUTE;
+  const taken = new Map<string, number>();
+  for (const iv of intervals) {
+    if (iv.appointmentId !== rules.appointmentId) continue;
+    const seat = seatOf(iv.appointmentId, iv.startMs);
+    taken.set(seat, (taken.get(seat) ?? 0) + 1);
+  }
+  const limited = hasLimit(rules.limits) || hasLimit(rules.hostLimits);
+  const counts = limited ? countMeetings(rules, intervals) : null;
+  const blocks = blocksOf(intervals);
+
+  const out: ComputedSlot[] = [];
+  let first = 0; // blocks before it end at or before every later candidate's window
+  for (const {start, date} of candidatesOf(rules, earliest, latest)) {
+    const seat = seatOf(rules.appointmentId, start);
+    const seats = taken.get(seat) ?? 0;
+    const remaining = rules.capacity - seats;
+    if (remaining <= 0) continue;
+    const lo = start - before;
+    const hi = start + duration + after;
+    while (first < blocks.length && blocks[first]!.to <= lo) first++;
+    let clash = false;
+    for (let i = first; i < blocks.length && blocks[i]!.from < hi; i++) {
+      const block = blocks[i]!;
+      if (block.to > lo && block.seat !== seat) {
+        clash = true;
+        break;
+      }
+    }
+    if (clash) continue;
+    if (counts && seats === 0 && !underLimits(rules, counts, date)) continue;
+    out.push({start: new Date(start), end: new Date(start + duration), remaining});
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 /** Groups slots by their local date in `timeZone` (for the visitor's calendar). */

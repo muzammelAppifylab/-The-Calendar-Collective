@@ -482,6 +482,10 @@ model Appointment {
   reminderMin             Int?     @map("reminder_min")
   /// The host gets the reminder too.
   hostReminders           Boolean  @default(false) @map("host_reminders")
+  /// Meeting limits (1–9999 meetings a day / week from Monday / month, in `timezone`); null = none. A group slot is one meeting.
+  maxPerDay               Int?     @map("max_per_day") @db.SmallInt
+  maxPerWeek              Int?     @map("max_per_week") @db.SmallInt
+  maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String   @default("DRAFT") @db.VarChar(8)
   /// Who created it (`users.id`, no foreign key).
@@ -603,16 +607,56 @@ model Booking {
   reminderSentAt     DateTime? @map("reminder_sent_at") @db.Timestamptz(3)
   /// The last cancelled / rescheduled / no-show notice sent (`cancelled:<startMs>`): each goes once.
   lastNotice         String?   @map("last_notice") @db.VarChar(40)
+  /// The host it was booked with (`users.id`, no foreign key); null when the appointment has none.
+  hostId             Int?      @map("host_id")
+  /// +1 on every reschedule and cancel.
+  version            Int       @default(1)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  hosts       BookingHost[]
 
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
   @@index([userId, id])
   @@index([status, holdExpiresAt])
   @@map("bookings")
+}
+
+/// The interval a host has booked (buffers included): what the slot read and the booking check look at.
+/// `host_id` is the host's `users.id`, or minus the appointment's id when it has no host. `seat_key` =
+/// appointment id << 32 | start in minutes since 1970 (seats of one group slot share it). The migration
+/// adds the GiST exclusion constraint `booking_hosts_no_overlap` (no two active intervals of a host
+/// overlap unless they share a seat key); it is also the read index. Prisma's schema can't show it.
+model BookingHost {
+  bookingId     Int       @map("booking_id")
+  hostId        Int       @map("host_id")
+  appointmentId Int       @map("appointment_id")
+  blockedFrom   DateTime  @map("blocked_from") @db.Timestamptz(3)
+  blockedTo     DateTime  @map("blocked_to") @db.Timestamptz(3)
+  seatKey       BigInt    @map("seat_key")
+  /// The booking holds this time (confirmed, or an unpaid hold until `hold_until`).
+  active        Boolean   @default(true)
+  holdUntil     DateTime? @map("hold_until") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@id([bookingId, hostId])
+  @@map("booking_hosts")
+}
+
+/// A host's own settings (`users.id`, no foreign key): their meeting limits across every appointment
+/// they host, in each appointment's time zone; null = none.
+model HostProfile {
+  userId      Int      @id @map("user_id")
+  maxPerDay   Int?     @map("max_per_day") @db.SmallInt
+  maxPerWeek  Int?     @map("max_per_week") @db.SmallInt
+  maxPerMonth Int?     @map("max_per_month") @db.SmallInt
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("host_profiles")
 }
 
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.

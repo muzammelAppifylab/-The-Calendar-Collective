@@ -136,6 +136,9 @@ const EMPTY = {
   reminderMin: '60',
   hostReminders: false,
   confirmationRedirectUrl: '',
+  maxPerDay: '',
+  maxPerWeek: '',
+  maxPerMonth: '',
 };
 type Values = typeof EMPTY;
 
@@ -159,6 +162,9 @@ const RULES = {
   capacity: [intIn(L.capacity.min, L.capacity.max, `Seats per slot are ${L.capacity.min} to ${L.capacity.max}.`)],
   reminderMin: [intIn(L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`)],
   confirmationRedirectUrl: [rules.maxLength(L.url), httpsUrl('The redirect must be an https:// link.')],
+  maxPerDay: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a day, or leave it empty.`)],
+  maxPerWeek: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a week, or leave it empty.`)],
+  maxPerMonth: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a month, or leave it empty.`)],
 };
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -319,6 +325,9 @@ function fromAppointment(a: AppointmentAdmin) {
       reminderMin: a.reminderMin !== null ? String(a.reminderMin) : '60',
       hostReminders: a.hostReminders,
       confirmationRedirectUrl: a.confirmationRedirectUrl ?? '',
+      maxPerDay: a.maxPerDay === null ? '' : String(a.maxPerDay),
+      maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
+      maxPerMonth: a.maxPerMonth === null ? '' : String(a.maxPerMonth),
     } satisfies Values,
     week,
     overrides: a.dateOverrides.map(o => ({key: nextKey(), date: o.date, closed: o.closed, start: o.start ?? '09:00', end: o.end ?? '17:00'})),
@@ -482,6 +491,9 @@ export function AppointmentDrawer({
       notifyNoShow: Boolean(v.notifyNoShow),
       reminderMin: v.reminder ? Number(v.reminderMin) : null,
       hostReminders: Boolean(v.hostReminders),
+      maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
+      maxPerWeek: String(v.maxPerWeek).trim() ? Number(v.maxPerWeek) : null,
+      maxPerMonth: String(v.maxPerMonth).trim() ? Number(v.maxPerMonth) : null,
       weeklyHours: week.flatMap((day, weekday) => day.map(r => ({weekday, start: r.start, end: r.end}))),
       dateOverrides: overrides.map(o => (o.closed ? {date: o.date, closed: true} : {date: o.date, closed: false, start: o.start, end: o.end})),
       questions: questions.map(q => ({
@@ -915,6 +927,28 @@ export function AppointmentDrawer({
           </Field>
           <Field id="f-bufferAfterMin" label="After (minutes)" error={err('bufferAfterMin')}>
             <input {...fld('bufferAfterMin')} inputMode="numeric" />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="form-section">
+        <legend>
+          <span className="field-label-row">
+            Meeting limits
+            <InfoTip id="limits-hint" label="About meeting limits">
+              The most meetings of this appointment people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your appointments are under Appointments, Meeting limits.
+            </InfoTip>
+          </span>
+        </legend>
+        <div className="form-grid">
+          <Field id="f-maxPerDay" label="A day" optional error={err('maxPerDay')}>
+            <input {...fld('maxPerDay')} inputMode="numeric" placeholder="No limit" />
+          </Field>
+          <Field id="f-maxPerWeek" label="A week" optional error={err('maxPerWeek')}>
+            <input {...fld('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
+          </Field>
+          <Field id="f-maxPerMonth" label="A month" optional error={err('maxPerMonth')}>
+            <input {...fld('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
           </Field>
         </div>
       </fieldset>

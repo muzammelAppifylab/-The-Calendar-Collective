@@ -2,16 +2,19 @@ import {describe, expect, it} from 'vitest';
 
 import {
   addDays,
-  type BusyBooking,
   computeSlots,
   dateIn,
   groupByDate,
+  type Interval,
+  intervalWindow,
   isCalendarDate,
   isTimeZone,
+  periodsOf,
   rangesFor,
   type SlotRules,
   timeIn,
   weekdayOf,
+  weekOf,
   zonedToUtc,
 } from '../src/server/slots';
 
@@ -42,14 +45,16 @@ function rules(over: Partial<SlotRules> = {}): SlotRules {
 // Monday 2 November 2026, and the week after.
 const NOW = at('2026-11-01T12:00:00Z');
 const MONDAY = {start: at('2026-11-02T00:00:00Z'), end: at('2026-11-03T00:00:00Z')};
-const busy = (startIso: string, minutes: number, extra: Partial<BusyBooking> = {}): BusyBooking => ({
-  appointmentId: 1,
-  startsAt: at(startIso),
-  endsAt: new Date(at(startIso).getTime() + minutes * MIN),
-  bufferBeforeMin: 0,
-  bufferAfterMin: 0,
-  ...extra,
-});
+/** A booked interval of the host, as `booking_hosts` holds it: the seat (appointment + start) and its time with its buffers. */
+const busy = (startIso: string, minutes: number, extra: {appointmentId?: number; bufferBeforeMin?: number; bufferAfterMin?: number} = {}): Interval => {
+  const start = at(startIso).getTime();
+  return {
+    appointmentId: extra.appointmentId ?? 1,
+    startMs: start,
+    from: start - (extra.bufferBeforeMin ?? 0) * MIN,
+    to: start + minutes * MIN + (extra.bufferAfterMin ?? 0) * MIN,
+  };
+};
 
 describe('time zone helpers', () => {
   it('knows real zones and refuses junk', () => {
@@ -181,6 +186,131 @@ describe('computeSlots', () => {
 
   it('caps the answer', () => {
     expect(computeSlots(rules(), [], MONDAY, NOW, 2)).toHaveLength(2);
+  });
+
+  it('buffers on both sides: the slot and the booking each keep their own', () => {
+    // A booking 10:00–10:30 with 15 min after; this appointment wants 15 min before.
+    const other = busy('2026-11-02T10:00:00Z', 30, {appointmentId: 2, bufferAfterMin: 15});
+    const slots = computeSlots(rules({slotStepMin: 15, bufferBeforeMin: 15}), [other], MONDAY, NOW);
+    // 10:30 – 15 = 10:15 < 10:45: clash. 11:00 – 15 = 10:45: touches, fine. 09:30 ends 10:00: fine.
+    expect(starts(slots)).not.toContain('2026-11-02T10:30:00.000Z');
+    expect(starts(slots)).not.toContain('2026-11-02T09:45:00.000Z');
+    expect(starts(slots)).toContain('2026-11-02T09:30:00.000Z');
+    expect(starts(slots)).toContain('2026-11-02T11:00:00.000Z');
+  });
+
+  it('many intervals: the sweep gives the same answer as checking each pair', () => {
+    const r = rules({weekly: [{weekday: 1, startMin: 0, endMin: 24 * 60}], slotStepMin: 5, durationMin: 25, bufferAfterMin: 5});
+    const intervals: Interval[] = [];
+    for (let i = 0; i < 60; i++) {
+      const start = at('2026-11-02T00:00:00Z').getTime() + ((i * 37) % 280) * 5 * MIN;
+      if (intervals.some(x => x.from < start + 20 * MIN && x.to > start)) continue; // the database never holds overlaps
+      intervals.push({appointmentId: 2 + (i % 3), startMs: start, from: start, to: start + 20 * MIN});
+    }
+    const slots = computeSlots(r, intervals, MONDAY, NOW);
+    const naive = computeSlots(r, [], MONDAY, NOW).filter(
+      s => !intervals.some(x => x.from < s.end.getTime() + 5 * MIN && x.to > s.start.getTime())
+    );
+    expect(starts(slots)).toEqual(starts(naive));
+    expect(slots.length).toBeGreaterThan(0);
+  });
+});
+
+describe('meeting limits', () => {
+  const WEEK = {start: at('2026-11-02T00:00:00Z'), end: at('2026-11-09T00:00:00Z')};
+  const everyDay = Array.from({length: 7}, (_, weekday) => ({weekday, startMin: 9 * 60, endMin: 12 * 60}));
+  const days = (slots: {start: Date}[]) => [...new Set(slots.map(s => s.start.toISOString().slice(0, 10)))];
+
+  it('a day at its daily limit offers no new meeting; other days do', () => {
+    const r = rules({weekly: everyDay, limits: {day: 2, week: null, month: null}});
+    const two = [busy('2026-11-02T09:00:00Z', 30), busy('2026-11-02T11:00:00Z', 30)];
+    const slots = computeSlots(r, two, WEEK, NOW);
+    expect(days(slots)).not.toContain('2026-11-02');
+    expect(days(slots)).toContain('2026-11-03');
+    // One below the limit: the day stays open.
+    expect(days(computeSlots(r, two.slice(0, 1), WEEK, NOW))).toContain('2026-11-02');
+  });
+
+  it('weekly limits count Monday to Sunday; monthly limits the calendar month', () => {
+    const weekly = rules({weekly: everyDay, limits: {day: null, week: 3, month: null}});
+    const three = [busy('2026-11-02T09:00:00Z', 30), busy('2026-11-04T09:00:00Z', 30), busy('2026-11-06T09:00:00Z', 30)];
+    expect(computeSlots(weekly, three, WEEK, NOW)).toEqual([]);
+    // The next week (from Monday 9 November) is open again.
+    const next = {start: at('2026-11-08T00:00:00Z'), end: at('2026-11-10T00:00:00Z')};
+    expect(days(computeSlots(weekly, three, next, NOW))).toEqual(['2026-11-09']);
+
+    const monthly = rules({weekly: everyDay, limits: {day: null, week: null, month: 3}, bookingWindowDays: 90});
+    const range = {start: at('2026-11-28T00:00:00Z'), end: at('2026-12-02T00:00:00Z')};
+    expect(days(computeSlots(monthly, three, range, NOW))).toEqual(['2026-12-01']);
+  });
+
+  it("the host's limits count every appointment they host; the appointment's only its own", () => {
+    const other = [busy('2026-11-02T09:00:00Z', 30, {appointmentId: 7}), busy('2026-11-02T10:00:00Z', 30, {appointmentId: 8})];
+    const own = rules({weekly: everyDay, limits: {day: 2, week: null, month: null}});
+    expect(days(computeSlots(own, other, MONDAY, NOW))).toEqual(['2026-11-02']);
+    const host = rules({weekly: everyDay, hostLimits: {day: 2, week: null, month: null}});
+    expect(computeSlots(host, other, MONDAY, NOW)).toEqual([]);
+  });
+
+  it('a group slot is one meeting: its free seats stay bookable at the limit', () => {
+    const r = rules({capacity: 3, limits: {day: 1, week: null, month: null}});
+    const seats = [busy('2026-11-02T10:00:00Z', 30), busy('2026-11-02T10:00:00Z', 30)];
+    const slots = computeSlots(r, seats, MONDAY, NOW);
+    expect(slots.map(s => [s.start.toISOString(), s.remaining])).toEqual([['2026-11-02T10:00:00.000Z', 1]]);
+  });
+
+  it("days are counted in the appointment's zone", () => {
+    // 23:30 UTC on Monday is Tuesday 08:30 in Tokyo.
+    const r = rules({timezone: 'Asia/Tokyo', weekly: Array.from({length: 7}, (_, weekday) => ({weekday, startMin: 8 * 60, endMin: 10 * 60})), limits: {day: 1, week: null, month: null}});
+    const slots = computeSlots(r, [busy('2026-11-02T23:30:00Z', 30)], {start: at('2026-11-02T00:00:00Z'), end: at('2026-11-04T00:00:00Z')}, NOW);
+    expect(slots.map(s => dateIn(s.start, 'Asia/Tokyo'))).not.toContain('2026-11-03');
+    expect(slots.map(s => dateIn(s.start, 'Asia/Tokyo'))).toContain('2026-11-04');
+  });
+
+  it('the read window widens to whole weeks and months only when such a limit is set', () => {
+    const range = {start: at('2026-11-11T00:00:00Z'), end: at('2026-11-12T00:00:00Z')};
+    expect(intervalWindow(rules(), range)).toEqual({start: at('2026-11-10T00:00:00Z'), end: at('2026-11-13T00:00:00Z')});
+    expect(intervalWindow(rules({limits: {day: null, week: 5, month: null}}), range)).toEqual({start: at('2026-11-09T00:00:00Z'), end: at('2026-11-16T00:00:00Z')});
+    expect(intervalWindow(rules({hostLimits: {day: null, week: null, month: 9}}), range)).toEqual({start: at('2026-11-01T00:00:00Z'), end: at('2026-12-01T00:00:00Z')});
+  });
+
+  it('periods: Monday weeks and calendar months, at local midnight', () => {
+    expect(weekOf('2026-11-08')).toBe('2026-11-02'); // a Sunday belongs to the week before
+    const p = periodsOf('2026-03-29', 'Europe/London');
+    expect(p.day).toEqual({start: at('2026-03-29T00:00:00Z'), end: at('2026-03-29T23:00:00Z')}); // 23 hours: summer time starts
+    expect(p.month.start.toISOString()).toBe('2026-03-01T00:00:00.000Z');
+    expect(p.month.end.toISOString()).toBe('2026-03-31T23:00:00.000Z');
+  });
+});
+
+describe('summer time (DST)', () => {
+  const sunday = (zone: string) => rules({timezone: zone, weekly: [{weekday: 0, startMin: 0, endMin: 3 * 60}]});
+
+  it('the night the clocks go forward has an hour less', () => {
+    // Europe/London, Sunday 29 March 2026: 01:00 becomes 02:00. 00:00 GMT to 03:00 BST is two real hours.
+    const slots = computeSlots(sunday('Europe/London'), [], {start: at('2026-03-28T12:00:00Z'), end: at('2026-03-30T00:00:00Z')}, at('2026-03-01T00:00:00Z'));
+    expect(starts(slots)).toEqual(['2026-03-29T00:00:00.000Z', '2026-03-29T00:30:00.000Z', '2026-03-29T01:00:00.000Z', '2026-03-29T01:30:00.000Z']);
+  });
+
+  it('the night the clocks go back has an hour more, with no start twice', () => {
+    // Sunday 25 October 2026: 02:00 BST becomes 01:00 GMT. 00:00 BST to 03:00 GMT is four real hours.
+    const slots = computeSlots(sunday('Europe/London'), [], {start: at('2026-10-24T12:00:00Z'), end: at('2026-10-26T00:00:00Z')}, at('2026-10-01T00:00:00Z'));
+    expect(slots).toHaveLength(8);
+    expect(starts(slots)[0]).toBe('2026-10-24T23:00:00.000Z');
+    expect(new Set(starts(slots)).size).toBe(8);
+  });
+
+  it('a weekly 09:00 stays 09:00 local across the change', () => {
+    const r = rules({timezone: 'America/New_York', weekly: [{weekday: 5, startMin: 9 * 60, endMin: 9 * 60 + 30}, {weekday: 1, startMin: 9 * 60, endMin: 9 * 60 + 30}]});
+    const slots = computeSlots(r, [], {start: at('2026-10-30T00:00:00Z'), end: at('2026-11-03T00:00:00Z')}, at('2026-10-01T00:00:00Z'));
+    expect(starts(slots)).toEqual(['2026-10-30T13:00:00.000Z', '2026-11-02T14:00:00.000Z']);
+    expect(slots.map(s => timeIn(s.start, 'America/New_York'))).toEqual(['09:00', '09:00']);
+  });
+
+  it("a booking's interval blocks the same real time on a DST night", () => {
+    const slots = computeSlots(sunday('Europe/London'), [busy('2026-10-25T00:30:00Z', 30, {appointmentId: 2})], {start: at('2026-10-24T12:00:00Z'), end: at('2026-10-26T00:00:00Z')}, at('2026-10-01T00:00:00Z'));
+    expect(starts(slots)).not.toContain('2026-10-25T00:30:00.000Z');
+    expect(slots).toHaveLength(7);
   });
 });
 

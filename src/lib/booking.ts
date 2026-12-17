@@ -73,6 +73,8 @@ export const BOOKING_LIMITS = {
   changeCutoffMin: 240,
   /** A PENDING_PAYMENT booking holds its seat this long. */
   paymentHoldMin: 30,
+  /** Meeting limits (a day, a week, a month): an empty field = no limit. */
+  meetingLimit: {min: 1, max: 9999},
 } as const;
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
@@ -221,6 +223,10 @@ export interface AppointmentAdmin extends AppointmentSummary {
   notifyNoShow: boolean;
   reminderMin: number | null;
   hostReminders: boolean;
+  /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
@@ -310,6 +316,14 @@ export interface PriceOption {
   amountCents: number;
   currency: string;
   interval: 'one_time' | 'month' | 'year';
+}
+
+/** A host's meeting limits across every appointment they host (`GET/PUT /site-api/appointments/host-limits`); null = none. */
+export interface HostLimits {
+  hostId: number;
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
 }
 
 export interface BookingSettings {

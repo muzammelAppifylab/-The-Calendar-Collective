@@ -7,6 +7,7 @@ import type {
   BookingStatus,
   CalendarBookings,
   DateOverrideInput,
+  HostLimits,
   QuestionKind,
   WeeklyHoursInput,
 } from '../lib/booking';
@@ -63,6 +64,10 @@ export interface AppointmentPayload {
   notifyNoShow: boolean;
   reminderMin: number | null;
   hostReminders: boolean;
+  /** Meeting limits; null = none. */
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
@@ -129,6 +134,11 @@ export const bookingApi = {
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', {}))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
+
+  // ---- a host's meeting limits (site:appointment:manage for anyone's | manage_own for their own) ----
+  hostLimits: (hostId?: number) => read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits${qs({hostId: hostId ? String(hostId) : undefined})}`)),
+  saveHostLimits: (body: Omit<HostLimits, 'hostId'> & {hostId?: number}) =>
+    read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits`, json('PUT', body))),
 
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),

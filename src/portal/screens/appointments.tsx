@@ -29,6 +29,7 @@ import {
   useToast,
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
+import {HostLimitsDrawer} from './host-limits';
 
 type Row = AppointmentSummary;
 
@@ -68,6 +69,7 @@ export function Appointments() {
 
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
+  const [limitsOpen, setLimitsOpen] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
 
@@ -318,9 +320,14 @@ export function Appointments() {
         title="Appointments"
         description="What people can book: each one has its own booking page, hours and questions."
         actions={
-          <Button icon="plus" onClick={() => setDrawer('new')}>
-            New appointment
-          </Button>
+          <>
+            <Button variant="secondary" icon="clock" onClick={() => setLimitsOpen(true)}>
+              Meeting limits
+            </Button>
+            <Button icon="plus" onClick={() => setDrawer('new')}>
+              New appointment
+            </Button>
+          </>
         }
       />
 
@@ -377,6 +384,7 @@ export function Appointments() {
         onClose={() => setDrawer(null)}
         onSaved={() => setDrawer(null)}
       />
+      <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} />
     </div>
   );
 }
