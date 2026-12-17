@@ -1,8 +1,9 @@
-import {SiteKeyMissing, siteKeyPost} from '../platform/api';
+import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
 import {cancelJob, DontRetry, sendJob} from '../platform/background';
 import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
+import {sendEmail} from '../platform/email';
 
 /**
  * Booking emails and the background jobs that send them (docs/agent/background-jobs.md).
@@ -13,9 +14,10 @@ import type {PrismaClient} from '../platform/db';
  *   booking-cleanup    (schedule)          expire unpaid holds, sweep the rate-limit ledger,
  *                                          re-send confirmations whose job never got out
  *
- * Emails are relayed by the platform (`POST /api/site/v1/emails`, kind `notification`, with the
- * Site Key), like the account emails. Job data carries ids only: the manage link's token is made
- * IN the confirmation job (only its hash is stored) and leaves the server only in that email.
+ * Emails go through the platform's `sendEmail()` (docs/agent/email.md), transactional, each with a
+ * key built from the booking id, the notice and the start (`booking-77-reminder-<ms>-invitee`), so a
+ * retried job sends nothing new. Job data carries ids only: the manage link's token is made IN the
+ * confirmation job (only its hash is stored) and leaves the server only in that email.
  */
 
 export const NOTICE_KINDS = ['confirmed', 'rescheduled', 'cancelled', 'no-show'] as const;
@@ -42,21 +44,44 @@ interface Notice {
   text: string;
   /** A site path the email links to. */
   path?: string;
+  /** The email's own id (`email.md`): the booking, the notice, the start, who. Never an address. */
+  key: string;
 }
 
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
+
+/** The text, as paragraphs, and the link as a button: every value escaped, inline styles only. */
+function noticeHtml(text: string, link: string | null): string {
+  const paragraphs = text
+    .split(/\n{2,}/)
+    .map(block => `<p style="margin:0 0 16px;line-height:1.5">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  const button = link
+    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">Open</a></p>`
+    : '';
+  return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${button}</div>`;
+}
+
+/** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
+const RETRY = new Set(['try_later', 'daily_limit']);
+
 /**
- * Relays one email. Throws to retry (the platform did not take it), `DontRetry` when it refused
- * the payload. Without a Site Key (a bare local checkout) it logs and counts as sent.
+ * Sends one email. Throws to retry (busy, today's limit), `DontRetry` when a retry can't help (not set
+ * up, paused, refused). Without a Site Key (a bare local checkout) it logs and counts as sent.
  */
 export async function sendNotice(notice: Notice): Promise<void> {
-  let status: number;
+  const link = notice.path ? new URL(notice.path, baseUrl()).href : null;
+  const text = link ? `${notice.text}\n\n${link}` : notice.text;
+  let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
-    status = await siteKeyPost(baseUrl(), '/emails', {
-      kind: 'notification',
+    sent = await sendEmail(baseUrl(), {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
-      text: notice.text.slice(0, 4000),
-      ...(notice.path ? {path: notice.path} : {}),
+      text,
+      html: noticeHtml(notice.text, link),
+      tags: ['booking'],
+      idempotencyKey: notice.key,
     });
   } catch (error) {
     if (error instanceof SiteKeyMissing) {
@@ -65,10 +90,10 @@ export async function sendNotice(notice: Notice): Promise<void> {
     }
     throw error;
   }
-  if (status === 200 || status === 202) return;
-  // The status only: the payload holds an address.
-  if (status === 422 || status === 400) throw new DontRetry(`The platform refused a booking email (${status}).`);
-  throw new Error(`The platform did not take a booking email (${status || 'no answer'}).`);
+  if (sent.ok) return;
+  // The problem only: the message can hold an address.
+  if (RETRY.has(sent.problem)) throw new Error(`A booking email was not sent yet (${sent.problem}).`);
+  throw new DontRetry(`A booking email was not sent (${sent.problem}).`);
 }
 
 /** `Monday, November 2, 2026 at 9:30 AM (Europe/London)` */
@@ -168,6 +193,8 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       await sendNotice({
         to: inviteeEmail,
         subject: `Confirmed: ${a.title}`,
+        // A retry makes a new manage link, so a new email: the key carries a piece of its hash.
+        key: `booking-${booking.id}-confirmed-${hash.slice(0, 16)}`,
         text: [
           `Hi ${inviteeName},`,
           '',
@@ -187,6 +214,7 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       await sendNotice({
         to: host.email,
         subject: `New booking: ${a.title}`,
+        key: `booking-${booking.id}-new-host`,
         text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
         path: '/dashboard/bookings',
       }).catch(error => console.warn(`[bookings] host notice ${booking.id}: ${(error as Error).message}`));
@@ -197,6 +225,7 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
   // cancelled / rescheduled / no-show: once per kind and start.
   const mark = `${kind}:${booking.startsAt.getTime()}`;
   if (booking.lastNotice === mark) return;
+  const keyBase = `booking-${booking.id}-${kind}-${booking.startsAt.getTime()}`;
   const notices: Notice[] = [];
   if (kind === 'cancelled') {
     if (booking.status !== 'CANCELLED' || !a.notifyCancelled) return;
@@ -204,12 +233,13 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       notices.push({
         to: inviteeEmail,
         subject: `Cancelled: ${a.title}`,
+        key: `${keyBase}-invitee`,
         text: [`Hi ${inviteeName},`, '', `Your booking for ${a.title} on ${when} is cancelled.`, '', 'You can book another time any day.'].join('\n'),
         path: `/book/${a.slug}/`,
       });
     }
     if (host) {
-      notices.push({to: host.email, subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
+      notices.push({to: host.email, key: `${keyBase}-host`, subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
     }
   } else if (kind === 'rescheduled') {
     if (booking.status !== 'CONFIRMED') return;
@@ -217,6 +247,7 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       notices.push({
         to: inviteeEmail,
         subject: `Rescheduled: ${a.title}`,
+        key: `${keyBase}-invitee`,
         text: [
           `Hi ${inviteeName},`,
           '',
@@ -228,13 +259,14 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       });
     }
     if (host) {
-      notices.push({to: host.email, subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
+      notices.push({to: host.email, key: `${keyBase}-host`, subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
     }
   } else if (kind === 'no-show') {
     if (booking.status !== 'NO_SHOW' || !a.notifyNoShow || !inviteeEmail) return;
     notices.push({
       to: inviteeEmail,
       subject: `We missed you: ${a.title}`,
+      key: `${keyBase}-invitee`,
       text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, '', 'You can book another time any day.'].join('\n'),
       path: `/book/${a.slug}/`,
     });
@@ -263,6 +295,7 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
     await sendNotice({
       to: inviteeEmail,
       subject: `Reminder: ${a.title}`,
+      key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-invitee`,
       text: [`Hi ${inviteeName},`, '', `A reminder of your booking: ${a.title}.`, `When: ${formatWhen(booking.startsAt, booking.timezone)}`, whereLine(a)].join('\n'),
     });
   }
@@ -271,6 +304,7 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
     await sendNotice({
       to: host.email,
       subject: `Reminder: ${a.title} with ${inviteeName}`,
+      key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`,
       text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, whereLine(a)].join('\n'),
       path: '/dashboard/bookings',
     }).catch(error => console.warn(`[bookings] host reminder ${booking.id}: ${(error as Error).message}`));
