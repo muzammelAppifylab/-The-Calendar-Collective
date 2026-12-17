@@ -1,6 +1,7 @@
 import {defineMiddleware} from 'astro:middleware';
 
 import {SELF_FETCH_HEADER} from './platform/api';
+import {backendOnly, backendOnlyNotFound, servedInBackendMode} from './platform/backend-only';
 import {config} from './platform/config';
 import {forwardPlatformFiles, PLATFORM_FILES_PREFIX} from './platform/files';
 import {applySecurityHeaders} from './platform/headers';
@@ -20,9 +21,12 @@ import {inRequestScope} from './platform/request-scope';
  *    (`/__platform/files/*`) to the platform, which answers them itself when deployed
  *    (`src/platform/files.ts`).
  * 4. Adds the security headers (`src/platform/headers.ts`).
+ * 5. In backend-only mode (`site-mode.json`, `src/platform/backend-only.ts`), answers every public
+ *    path with a plain 404: only the API, the platform's paths and the admin are served.
  */
 export const onRequest = defineMiddleware((context, next) =>
   inRequestScope(async () => {
+    if (backendOnly && !servedInBackendMode(context.url.pathname)) return backendOnlyNotFound();
     if (context.url.pathname.startsWith('/api/') && context.request.headers.has(SELF_FETCH_HEADER)) {
       return new Response(JSON.stringify({error: 'not_found'}), {
         status: 404,

@@ -41,7 +41,13 @@ export interface SentEmail {
   code?: string;
   /** The real platform's answer, when TEST_PLATFORM_URL is set. */
   platformStatus?: number;
+  /** The app's own email (`sendEmail`, kind `app`): its subject and idempotency key. */
+  subject?: string;
+  key?: string;
 }
+
+/** `sendEmail()` keys seen (key → body): the same key again sends nothing, with another body it is a conflict. */
+const appEmailKeys = new Map<string, string>();
 
 /** The platform's opaque id for this site's owner. */
 export const OWNER_ID = Buffer.alloc(32, 1).toString('base64url');
@@ -134,6 +140,26 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     emails.push(body);
     return new Response(JSON.stringify({data: {queued: true}}), {status: 202});
   }
+  // The app's own email (`src/platform/email.ts` sendEmail): captured as kind `app`, its link's path in `path`.
+  if (url === `${PLATFORM}/api/site/v1/email/messages`) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('email without the Site Key');
+    const key = new Headers(init?.headers).get('idempotency-key');
+    if (!key) throw new Error('email without an idempotency key');
+    const raw = String(init?.body ?? '{}');
+    const body = JSON.parse(raw) as {to: string[]; subject: string; text?: string};
+    const seen = appEmailKeys.get(key);
+    if (seen !== undefined && seen !== raw) {
+      return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
+    }
+    if (seen === undefined) {
+      appEmailKeys.set(key, raw);
+      const link = body.text?.match(/https?:\/\/\S+$/)?.[0];
+      for (const to of body.to) emails.push({kind: 'app', to, subject: body.subject, key, ...(link ? {path: new URL(link).pathname} : {})});
+    }
+    const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
+    return new Response(JSON.stringify({data: {messages, test: false}}), {status: 202});
+  }
   if (url.startsWith(PLATFORM)) return new Response('{}', {status: 404});
   return realFetch(input, init);
 };
@@ -166,6 +192,7 @@ export async function resetDatabase() {
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;
+  appEmailKeys.clear();
   ownerTickets.clear();
   platformOwner.current = null;
   resetOwnerSeatForTests();

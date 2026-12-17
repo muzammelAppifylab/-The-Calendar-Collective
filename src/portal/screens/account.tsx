@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {matchCheck, passwordChecks} from '../../lib/password-checks';
 import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
+import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
 import {type DeviceSession, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
@@ -593,7 +594,8 @@ function DeleteSection() {
   );
   const remove = useMutation({
     mutationFn: (values: {password: string; confirm: string}) => read(api.auth['delete-account'].$post({json: values})),
-    onSuccess: () => window.location.assign('/'),
+    // Backend only (`site-mode.json`): no home page, so the sign-in page (`/` answers 404 there).
+    onSuccess: () => window.location.assign(backendOnly ? '/account/login/' : '/'),
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
   return (

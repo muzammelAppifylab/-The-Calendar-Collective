@@ -1,8 +1,10 @@
 import {Hono} from 'hono';
+import {createFactory} from 'hono/factory';
 
 import {problem, withAuthCore} from '../guards';
 import {afterSignIn} from './after-sign-in';
 import {audit} from './audit';
+import {deviceIdOf} from './bearer';
 import {sameHex} from './code-routes';
 import {cookieName, readCookie, serializeCookie, SIGN_UP_COOKIE} from './cookies';
 import {emailAccepted, EMAIL_NOT_REAL} from './email-check';
@@ -32,6 +34,9 @@ import {
 } from './kit';
 import {hashPassword, passwordProblem} from './password';
 import {type AuthSettings} from './settings';
+import {asTokenClient} from './token-client';
+
+const factory = createFactory<Env>();
 
 /**
  * Creating an account (docs/agent/auth.md). NO ACCOUNT EXISTS until the inbox is proven:
@@ -110,8 +115,13 @@ async function sendSignUpMail(c: Ctx, email: string) {
   });
 }
 
-/** This browser's id for its sign-ups, set when it has none. Only its hash is stored. */
+/**
+ * This browser's id for its sign-ups, set when it has none. Only its hash is stored. A phone app
+ * has no cookies: its install's `X-Device-Id` is that id (`bearer.ts`).
+ */
 async function browserHashOf(c: Ctx, create: boolean): Promise<string | null> {
+  const deviceId = deviceIdOf(c.req.raw);
+  if (deviceId) return sha256Hex(`app:${deviceId}`);
   let id = readCookie(c.req.header('cookie'), cookieName(SIGN_UP_COOKIE, c.req.url));
   if (!id && !create) return null;
   if (!id) {
@@ -162,6 +172,117 @@ export async function pendingFromLogin(
 }
 
 export function signUpRoutes(settings: AuthSettings) {
+  const finishSignUp = factory.createHandlers(
+    body((v, c) => {
+      const token = text(v.token, 64);
+      if (token) {
+        return /^[A-Za-z0-9_-]{43}$/.test(token) ? {token, next: v.next} : c.json(problem('invalid_token', GENERIC.badLink), 400);
+      }
+      const email = normalizeEmail(v.email);
+      const code = text(v.code, 12).replace(/\s/g, '');
+      const fields: FieldErrors = {};
+      if (!email) fields.email = 'Enter a valid email address, like name@example.com.';
+      if (!/^\d{6}$/.test(code)) fields.code = 'Enter the 6-digit code from the email.';
+      return Object.keys(fields).length ? invalid(c, fields) : {email: email!, code, next: v.next};
+    }),
+    withAuthCore,
+    async c => {
+      const input = c.req.valid('json') as {token?: string; email?: string; code?: string; next?: unknown};
+      const db = c.var.db;
+      const browserHash = await browserHashOf(c, false);
+      const now = new Date();
+      const pendingSelect = {id: true, email: true, name: true, passwordHash: true} as const;
+
+      let row: {id: number; email: string; name: string; passwordHash: string} | null;
+      let attemptId: bigint;
+      let ipHash: string;
+      if (input.token) {
+        // A link can't be guessed: limited per browser and IP only, so nobody else can use it up.
+        const keys = await keysFor(c, `signup-link:${browserHash ?? ''}`);
+        ipHash = keys.ipHash;
+        const taken = await attempt(c, 'codecheck', keys);
+        if (taken.stop) return taken.stop;
+        attemptId = taken.id;
+        // Whichever of this browser's sign-ups the link is for, not only its newest.
+        const rows = browserHash
+          ? await db.pendingSignUp.findMany({
+              where: {browserHash, usedAt: null, expiresAt: {gt: now}},
+              orderBy: {id: 'desc'},
+              take: PENDING_PER_BROWSER,
+              select: pendingSelect,
+            })
+          : [];
+        row = null;
+        for (const one of rows) {
+          if (await accepted(window => tokenFor(c.var.secret, one.email, window), input.token)) row = one;
+        }
+        if (!row) return c.json(problem('invalid_token', GENERIC.badLink), 400);
+      } else {
+        // A code can be guessed: this total per address is what stops that (`RATE_LIMITS.codecheck`).
+        const email = input.email!;
+        const keys = await keysFor(c, `signup:${email}`);
+        ipHash = keys.ipHash;
+        const taken = await attempt(c, 'codecheck', keys, {subjectHint: RESEND_HINT});
+        if (taken.stop) return taken.stop;
+        attemptId = taken.id;
+        row = browserHash
+          ? await db.pendingSignUp.findFirst({where: {email, browserHash, usedAt: null, expiresAt: {gt: now}}, select: pendingSelect})
+          : null;
+        const right = await accepted(window => codeFor(c.var.secret, email, window), input.code!);
+        if (!row || !right) return c.json(problem('invalid_code', GENERIC.wrong), 401);
+      }
+      const pending = row;
+      const email = pending.email;
+
+      const existing = await db.user.findUnique({where: {email}, select: {id: true, emailVerifiedAt: true, status: true}});
+      if (existing && existing.status !== 'active') {
+        return c.json(problem('account_suspended', 'This account is suspended. Contact the site owner.'), 403);
+      }
+      if (!existing && settings.registration !== 'open') {
+        return c.json(problem('registration_closed', 'Sign-up is closed on this site.'), 403);
+      }
+      // One use: only the request that marks it used goes on.
+      const {count} = await db.pendingSignUp.updateMany({where: {id: pending.id, usedAt: null}, data: {usedAt: now}});
+      if (count !== 1) return c.json(problem('invalid_code', GENERIC.wrong), 401);
+      await settle(c, attemptId, true);
+
+      const taken = () => c.json(problem('email_taken', 'This email already has an account. Sign in instead.'), 409);
+      // Someone finished first, or the address got an account since. Its password stays: sign in.
+      if (existing?.emailVerifiedAt) return taken();
+      if (existing) {
+        await claimUnconfirmed(db, existing.id, {now, set: {passwordHash: pending.passwordHash, name: pending.name}});
+      } else {
+        try {
+          await db.user.create({
+            data: {
+              email,
+              name: pending.name,
+              passwordHash: pending.passwordHash,
+              emailVerifiedAt: now,
+              lastLoginAt: now,
+              roles: {create: {role: {connect: {slug: settings.defaultRole}}}},
+            },
+            select: {id: true},
+          });
+        } catch (err) {
+          // A concurrent sign-up with the same address won the unique index.
+          if ((err as {code?: string}).code === 'P2002') return taken();
+          throw err;
+        }
+      }
+      const user = await db.user.findUniqueOrThrow({
+        where: {email},
+        select: {id: true, name: true, email: true, status: true, emailVerifiedAt: true, sessionVersion: true},
+      });
+      // Everyone else's waiting sign-ups for this address are over.
+      await db.pendingSignUp.updateMany({where: {email, usedAt: null}, data: {usedAt: now}});
+      await audit(db, {actorUserId: user.id, action: 'user_registered', target: ['user', user.id], ipHash});
+      await startSession(c, user, ipHash);
+      maybeSweep(c);
+      return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, input.next, settings)}, 201);
+    }
+  );
+
   return new Hono<Env>()
     .post(
       '/register',
@@ -211,115 +332,7 @@ export function signUpRoutes(settings: AuthSettings) {
       }
     )
 
-    .post(
-      '/register/verify',
-      body((v, c) => {
-        const token = text(v.token, 64);
-        if (token) {
-          return /^[A-Za-z0-9_-]{43}$/.test(token) ? {token, next: v.next} : c.json(problem('invalid_token', GENERIC.badLink), 400);
-        }
-        const email = normalizeEmail(v.email);
-        const code = text(v.code, 12).replace(/\s/g, '');
-        const fields: FieldErrors = {};
-        if (!email) fields.email = 'Enter a valid email address, like name@example.com.';
-        if (!/^\d{6}$/.test(code)) fields.code = 'Enter the 6-digit code from the email.';
-        return Object.keys(fields).length ? invalid(c, fields) : {email: email!, code, next: v.next};
-      }),
-      withAuthCore,
-      async c => {
-        const input = c.req.valid('json') as {token?: string; email?: string; code?: string; next?: unknown};
-        const db = c.var.db;
-        const browserHash = await browserHashOf(c, false);
-        const now = new Date();
-        const pendingSelect = {id: true, email: true, name: true, passwordHash: true} as const;
-
-        let row: {id: number; email: string; name: string; passwordHash: string} | null;
-        let attemptId: bigint;
-        let ipHash: string;
-        if (input.token) {
-          // A link can't be guessed: limited per browser and IP only, so nobody else can use it up.
-          const keys = await keysFor(c, `signup-link:${browserHash ?? ''}`);
-          ipHash = keys.ipHash;
-          const taken = await attempt(c, 'codecheck', keys);
-          if (taken.stop) return taken.stop;
-          attemptId = taken.id;
-          // Whichever of this browser's sign-ups the link is for, not only its newest.
-          const rows = browserHash
-            ? await db.pendingSignUp.findMany({
-                where: {browserHash, usedAt: null, expiresAt: {gt: now}},
-                orderBy: {id: 'desc'},
-                take: PENDING_PER_BROWSER,
-                select: pendingSelect,
-              })
-            : [];
-          row = null;
-          for (const one of rows) {
-            if (await accepted(window => tokenFor(c.var.secret, one.email, window), input.token)) row = one;
-          }
-          if (!row) return c.json(problem('invalid_token', GENERIC.badLink), 400);
-        } else {
-          // A code can be guessed: this total per address is what stops that (`RATE_LIMITS.codecheck`).
-          const email = input.email!;
-          const keys = await keysFor(c, `signup:${email}`);
-          ipHash = keys.ipHash;
-          const taken = await attempt(c, 'codecheck', keys, {subjectHint: RESEND_HINT});
-          if (taken.stop) return taken.stop;
-          attemptId = taken.id;
-          row = browserHash
-            ? await db.pendingSignUp.findFirst({where: {email, browserHash, usedAt: null, expiresAt: {gt: now}}, select: pendingSelect})
-            : null;
-          const right = await accepted(window => codeFor(c.var.secret, email, window), input.code!);
-          if (!row || !right) return c.json(problem('invalid_code', GENERIC.wrong), 401);
-        }
-        const pending = row;
-        const email = pending.email;
-
-        const existing = await db.user.findUnique({where: {email}, select: {id: true, emailVerifiedAt: true, status: true}});
-        if (existing && existing.status !== 'active') {
-          return c.json(problem('account_suspended', 'This account is suspended. Contact the site owner.'), 403);
-        }
-        if (!existing && settings.registration !== 'open') {
-          return c.json(problem('registration_closed', 'Sign-up is closed on this site.'), 403);
-        }
-        // One use: only the request that marks it used goes on.
-        const {count} = await db.pendingSignUp.updateMany({where: {id: pending.id, usedAt: null}, data: {usedAt: now}});
-        if (count !== 1) return c.json(problem('invalid_code', GENERIC.wrong), 401);
-        await settle(c, attemptId, true);
-
-        const taken = () => c.json(problem('email_taken', 'This email already has an account. Sign in instead.'), 409);
-        // Someone finished first, or the address got an account since. Its password stays: sign in.
-        if (existing?.emailVerifiedAt) return taken();
-        if (existing) {
-          await claimUnconfirmed(db, existing.id, {now, set: {passwordHash: pending.passwordHash, name: pending.name}});
-        } else {
-          try {
-            await db.user.create({
-              data: {
-                email,
-                name: pending.name,
-                passwordHash: pending.passwordHash,
-                emailVerifiedAt: now,
-                lastLoginAt: now,
-                roles: {create: {role: {connect: {slug: settings.defaultRole}}}},
-              },
-              select: {id: true},
-            });
-          } catch (err) {
-            // A concurrent sign-up with the same address won the unique index.
-            if ((err as {code?: string}).code === 'P2002') return taken();
-            throw err;
-          }
-        }
-        const user = await db.user.findUniqueOrThrow({
-          where: {email},
-          select: {id: true, name: true, email: true, status: true, emailVerifiedAt: true, sessionVersion: true},
-        });
-        // Everyone else's waiting sign-ups for this address are over.
-        await db.pendingSignUp.updateMany({where: {email, usedAt: null}, data: {usedAt: now}});
-        await audit(db, {actorUserId: user.id, action: 'user_registered', target: ['user', user.id], ipHash});
-        await startSession(c, user, ipHash);
-        maybeSweep(c);
-        return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, input.next, settings)}, 201);
-      }
-    );
+    .post('/register/verify', ...finishSignUp)
+    // A phone app's sign-up code: the account, and tokens instead of cookies (token.ts).
+    .post('/token/register/verify', asTokenClient, ...finishSignUp);
 }

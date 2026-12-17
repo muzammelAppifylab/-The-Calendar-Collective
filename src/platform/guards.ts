@@ -4,6 +4,7 @@ import {createMiddleware} from 'hono/factory';
 import type {PrismaClient} from '../generated/prisma/client';
 import type {Viewer} from './types';
 import {isPreview} from './api';
+import {isTokenClient} from './auth/bearer';
 import {allows, scopeOf} from './auth/codenames';
 import {cookieName, CSRF_COOKIE, CSRF_HEADER, readCookie, serializeCookie} from './auth/cookies';
 import {constantTimeEqualText, randomBytes, toBase64Url} from './auth/encoding';
@@ -110,8 +111,13 @@ export const newCsrfToken = () => toBase64Url(randomBytes(32));
  *
  * A route that must accept cross-site writes (a webhook) goes in its own Hono
  * app mounted BEFORE this one, with its own authentication.
+ *
+ * A token client (a phone app: `Authorization: Bearer` or `X-Device-Id`, `auth/bearer.ts`) needs
+ * no token: its requests are never signed in by cookies, and another site's page cannot add those
+ * headers. Never answer a CORS preflight that allows them.
  */
 export const csrf = createMiddleware(async (c, next) => {
+  if (isTokenClient(c.req.raw)) return next();
   const name = cookieName(CSRF_COOKIE, c.req.url);
   const cookie = readCookie(c.req.header('cookie'), name);
   if (SAFE_METHODS.has(c.req.method)) {

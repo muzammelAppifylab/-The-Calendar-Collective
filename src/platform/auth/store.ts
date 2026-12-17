@@ -24,6 +24,22 @@ export function refreshStore(db: PrismaClient): RefreshStore {
           revokedAt: true,
           expiresAt: true,
           absoluteExpiresAt: true,
+          deviceIdHash: true,
+        },
+      });
+    },
+    async findSuccessor(familyId, id): Promise<RefreshRow | null> {
+      return db.refreshToken.findFirst({
+        where: {familyId, rotatedFromId: id},
+        select: {
+          id: true,
+          familyId: true,
+          userId: true,
+          usedAt: true,
+          revokedAt: true,
+          expiresAt: true,
+          absoluteExpiresAt: true,
+          deviceIdHash: true,
         },
       });
     },

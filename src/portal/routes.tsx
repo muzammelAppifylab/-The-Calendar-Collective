@@ -15,6 +15,7 @@ import {useEffect, useRef, useState} from 'react';
 
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
 import type {Abilities} from '../lib/types';
+import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
   activityQuery,
@@ -131,6 +132,9 @@ export function RouteError({error}: ErrorComponentProps) {
 
 /** `ability`: shown when the visitor has it (a list: ANY of them). */
 type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]};
+
+/** Backend only (`site-mode.json`): no website, so no link back to it. */
+const hasWebsite = !backendOnly;
 
 const allowed = (item: NavItem, abilities: Abilities | undefined) =>
   !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]);
@@ -286,6 +290,12 @@ function Shell() {
       : []),
   ];
   const onlyCreate = createItems.length === 1 && createItems[0] !== 'separator' ? createItems[0] : null;
+  // The same three choices in the theme button, the current one checked.
+  const themeItems: MenuItem[] = [
+    {label: 'Light', icon: 'sun', checked: theme === 'light', onSelect: () => setTheme('light')},
+    {label: 'Dark', icon: 'moon', checked: theme === 'dark', onSelect: () => setTheme('dark')},
+    {label: 'Same as this device', icon: 'monitor', checked: theme === 'system', onSelect: () => setTheme('system')},
+  ];
   return (
     <div className="app-shell" data-nav-open={open ? '' : undefined}>
       <header className="app-topbar">
@@ -308,11 +318,7 @@ function Shell() {
           <Menu
             label={`Theme: ${theme}`}
             trigger={<Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'} size={18} />}
-            items={[
-              {label: 'Light', icon: 'sun', onSelect: () => setTheme('light')},
-              {label: 'Dark', icon: 'moon', onSelect: () => setTheme('dark')},
-              {label: 'Same as this device', icon: 'monitor', onSelect: () => setTheme('system')},
-            ]}
+            items={themeItems}
           />
           {viewer && (
             <Menu
@@ -325,9 +331,18 @@ function Shell() {
                 </>
               }
               disabled={signingOut}
+              header={
+                <>
+                  <span className="menu-header-name">{viewer.name || 'Signed in'}</span>
+                  {/* The owner's email is never known to the site (auth.md): say who they are instead. */}
+                  <span className="menu-header-email">{viewer.email || (viewer.platformOwner ? 'Owner of this site' : '')}</span>
+                </>
+              }
               items={[
                 {label: 'Your account', icon: 'user', onSelect: () => void navigate({to: '/account'})},
-                {label: 'Back to the website', icon: 'globe', onSelect: () => window.location.assign('/')},
+                ...(hasWebsite
+                  ? [{label: 'Back to the website', icon: 'globe' as const, onSelect: () => window.location.assign('/')}]
+                  : []),
                 'separator',
                 {
                   label: 'Sign out',

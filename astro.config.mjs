@@ -2,6 +2,8 @@ import cloudflare from '@astrojs/cloudflare';
 import react from '@astrojs/react';
 import {defineConfig} from 'astro/config';
 
+import {backendOnly} from './src/platform/backend-only-build.ts';
+
 // Pages render on request on a Cloudflare Worker (marketing and account pages
 // are prerendered). Beside them the same Worker serves the portal
 // (`/dashboard/*`, a React app) and the Site API (`/site-api/*`, a Hono app).
@@ -32,6 +34,9 @@ export default defineConfig({
     imageService: 'compile',
   }),
   integrations: [
+    // `site-mode.json` with {"mode": "backend"}: no public pages, only the API and the admin
+    // (src/platform/backend-only.ts). Without that file it does nothing.
+    backendOnly(),
     react(),
     {
       // `npm run build` while the Preview's dev server runs in the same folder

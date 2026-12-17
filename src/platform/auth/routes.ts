@@ -1,4 +1,5 @@
 import {Hono} from 'hono';
+import {createFactory} from 'hono/factory';
 
 import {config} from '../config';
 import {requireAuth, withAuthCore, withViewer, problem} from '../guards';
@@ -47,6 +48,10 @@ import {signChallenge} from './two-factor';
 import {getAccess} from './session';
 import {type AuthSettings} from './settings';
 import {refreshStore} from './store';
+import {asTokenClient, asTokenClientIfApp} from './token-client';
+import {tokenRoutes} from './token';
+
+const factory = createFactory<Env>();
 
 /**
  * `/site-api/auth/*`: this site's own sign-in (docs/agent/auth.md).
@@ -58,6 +63,7 @@ import {refreshStore} from './store';
  *   POST  /resend-verification  {email}                  a new code or link; always the same answer
  *   POST  /verify-email         {token}                  a link emailed before sign-up took a code
  *   POST  /login                {email, password}
+ *   POST  /token                {email, password}  the same for a phone app: tokens, not cookies (token.ts)
  *   POST  /refresh              rotates the refresh cookie, new access cookie
  *   POST  /logout               this device
  *   POST  /logout-all           every device (signed in)
@@ -65,7 +71,7 @@ import {refreshStore} from './store';
  *   PATCH /me                   {name} (signed in)
  *   POST  /forgot-password      {email}                  always the same answer
  *   POST  /reset-password       {token, password}        single use, 30 minutes
- *   POST  /change-password      {currentPassword, newPassword} (signed in)
+ *   POST  /change-password      {currentPassword, newPassword} (signed in; an app gets new tokens back)
  *   POST  /code                 {email}                  emails a 6-digit sign-in code (code-routes.ts)
  *   POST  /code/verify          {email, code}            signs in with it (two-step sign-in still asks)
  *   GET   /owner?ticket=…       one click from the dashboard into the admin (owner.ts); POST in the Preview
@@ -124,12 +130,103 @@ async function issuePasswordReset(c: Ctx, user: {id: number; email: string}, ipH
 // ----------------------------------------------------------------- routes --
 
 export function authRoutes(settings: AuthSettings) {
+  const login = factory.createHandlers(
+    body((v, c) => {
+      const email = normalizeEmail(v.email);
+      const password = raw(v.password);
+      const fields: FieldErrors = {};
+      if (!email) fields.email = 'Enter a valid email address, like name@example.com.';
+      if (!password) fields.password = 'Enter your password.';
+      return Object.keys(fields).length
+        ? invalid(c, fields)
+        : {email: email!, password: password.slice(0, PASSWORD_LIMITS.max * 2), next: v.next};
+    }),
+    withAuthCore,
+    async c => {
+      const {email, password, next} = c.req.valid('json');
+      const db = c.var.db;
+      const keys = await keysFor(c, email);
+      const {stop, id: attemptId} = await attempt(c, 'login', keys, {
+        trusted: await deviceTrusted(c, email),
+        subjectHint: 'Too many wrong passwords for this email from different places. Check your inbox for a link from us, or use Forgot password. It works from any browser.',
+      });
+      if (stop) return stop;
+
+      const user = await db.user.findUnique({
+        where: {email},
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          passwordHash: true,
+          status: true,
+          emailVerifiedAt: true,
+          sessionVersion: true,
+          totpEnabledAt: true,
+        },
+      });
+      // Unknown email: verify against a dummy hash, so it takes as long as a wrong password.
+      const check = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
+      if (!user || !check.ok) {
+        // The attempt's row already counts as a failure. Worth a record only when it names an account.
+        if (user) background(c, audit(db, {actorUserId: null, action: 'sign_in_failed', target: ['user', user.id], ipHash: keys.ipHash}));
+        maybeSweep(c);
+        return c.json(problem('invalid_credentials', GENERIC.login), 401);
+      }
+      await settle(c, attemptId, true);
+
+      // The password is right: from here on it is safe to say what is wrong.
+      if (user.status !== 'active') {
+        return c.json(problem('account_suspended', 'This account is suspended. Contact the site owner.'), 403);
+      }
+      if (!user.emailVerifiedAt) {
+        // This browser knows the password; a code from the inbox makes the second half of the proof.
+        await pendingFromLogin(c, user, keys);
+        return c.json(
+          {
+            ...problem('email_unverified', 'Confirm your email address first. We sent you a 6-digit code.'),
+            needsCode: true,
+            next: SIGN_UP_CODE_PATH,
+          },
+          403
+        );
+      }
+
+      await db.user.update({
+        where: {id: user.id},
+        data: {
+          lastLoginAt: new Date(),
+          ...(check.needsRehash ? {passwordHash: await hashPassword(password)} : {}),
+        },
+        select: {id: true},
+      });
+      await audit(db, {actorUserId: user.id, action: 'signed_in_with_password', target: ['user', user.id], ipHash: keys.ipHash});
+      if (user.totpEnabledAt) {
+        // Two-step sign-in: no session until the code (POST /login/two-factor).
+        maybeSweep(c);
+        return c.json(
+          {
+            ok: false,
+            twoFactor: true,
+            challenge: await signChallenge(c.var.secret, user.id, user.sessionVersion),
+            message: 'Enter the 6-digit code from your authenticator app.',
+          },
+          202
+        );
+      }
+      await startSession(c, user, keys.ipHash);
+      maybeSweep(c);
+      return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, next, settings)});
+    }
+  );
+
   return (
     new Hono<Env>()
       .route('/', ownerRoutes(settings))
       .route('/', codeRoutes(settings))
       .route('/', signUpRoutes(settings))
       .route('/', securityRoutes(settings))
+      .route('/', tokenRoutes())
       .get('/csrf', c => {
         // `csrf` (app-wide) has already set the cookie when it was missing;
         // the page script reads it from `document.cookie`.
@@ -222,96 +319,9 @@ export function authRoutes(settings: AuthSettings) {
         }
       )
 
-      .post(
-        '/login',
-        body((v, c) => {
-          const email = normalizeEmail(v.email);
-          const password = raw(v.password);
-          const fields: FieldErrors = {};
-          if (!email) fields.email = 'Enter a valid email address, like name@example.com.';
-          if (!password) fields.password = 'Enter your password.';
-          return Object.keys(fields).length
-            ? invalid(c, fields)
-            : {email: email!, password: password.slice(0, PASSWORD_LIMITS.max * 2), next: v.next};
-        }),
-        withAuthCore,
-        async c => {
-          const {email, password, next} = c.req.valid('json');
-          const db = c.var.db;
-          const keys = await keysFor(c, email);
-          const {stop, id: attemptId} = await attempt(c, 'login', keys, {
-            trusted: await deviceTrusted(c, email),
-            subjectHint: 'Too many wrong passwords for this email from different places. Check your inbox for a link from us, or use Forgot password. It works from any browser.',
-          });
-          if (stop) return stop;
-
-          const user = await db.user.findUnique({
-            where: {email},
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              passwordHash: true,
-              status: true,
-              emailVerifiedAt: true,
-              sessionVersion: true,
-              totpEnabledAt: true,
-            },
-          });
-          // Unknown email: verify against a dummy hash, so it takes as long as a wrong password.
-          const check = await verifyPassword(password, user?.passwordHash ?? DUMMY_PASSWORD_HASH);
-          if (!user || !check.ok) {
-            // The attempt's row already counts as a failure. Worth a record only when it names an account.
-            if (user) background(c, audit(db, {actorUserId: null, action: 'sign_in_failed', target: ['user', user.id], ipHash: keys.ipHash}));
-            maybeSweep(c);
-            return c.json(problem('invalid_credentials', GENERIC.login), 401);
-          }
-          await settle(c, attemptId, true);
-
-          // The password is right: from here on it is safe to say what is wrong.
-          if (user.status !== 'active') {
-            return c.json(problem('account_suspended', 'This account is suspended. Contact the site owner.'), 403);
-          }
-          if (!user.emailVerifiedAt) {
-            // This browser knows the password; a code from the inbox makes the second half of the proof.
-            await pendingFromLogin(c, user, keys);
-            return c.json(
-              {
-                ...problem('email_unverified', 'Confirm your email address first. We sent you a 6-digit code.'),
-                needsCode: true,
-                next: SIGN_UP_CODE_PATH,
-              },
-              403
-            );
-          }
-
-          await db.user.update({
-            where: {id: user.id},
-            data: {
-              lastLoginAt: new Date(),
-              ...(check.needsRehash ? {passwordHash: await hashPassword(password)} : {}),
-            },
-            select: {id: true},
-          });
-          await audit(db, {actorUserId: user.id, action: 'signed_in_with_password', target: ['user', user.id], ipHash: keys.ipHash});
-          if (user.totpEnabledAt) {
-            // Two-step sign-in: no session until the code (POST /login/two-factor).
-            maybeSweep(c);
-            return c.json(
-              {
-                ok: false,
-                twoFactor: true,
-                challenge: await signChallenge(c.var.secret, user.id, user.sessionVersion),
-                message: 'Enter the 6-digit code from your authenticator app.',
-              },
-              202
-            );
-          }
-          await startSession(c, user, keys.ipHash);
-          maybeSweep(c);
-          return c.json({ok: true, user: publicUser(user), next: await afterSignIn(db, user.id, next, settings)});
-        }
-      )
+      .post('/login', ...login)
+      // A phone app's sign-in: the same checks, tokens instead of cookies (token.ts).
+      .post('/token', asTokenClient, ...login)
 
       .post('/refresh', withAuthCore, async c => {
         const token = refreshCookieOf(c);
@@ -500,6 +510,7 @@ export function authRoutes(settings: AuthSettings) {
         requireAuth,
         notForOwnerAccount,
         withAuthCore,
+        asTokenClientIfApp,
         async c => {
           const {currentPassword, newPassword} = c.req.valid('json');
           const db = c.var.db;

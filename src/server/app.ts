@@ -7,6 +7,7 @@ import {config} from '../platform/config';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
+import {mobileRoutes} from './mobile';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
@@ -35,6 +36,7 @@ import {siteRoutes} from './routes/site';
  *   *    /appointments/... bookable appointments, slots           routes/appointments.ts
  *   *    /bookings/...  book, manage link, mine, staff list       routes/bookings.ts
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
+ *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
  * CHAINED so `AppType` carries every route to the typed client. Errors are
@@ -88,6 +90,8 @@ export const app = new Hono()
   .route('/bookings', bookingRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
   .route('/activity', activityRoutes)
+  // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
+  .route('/mobile', mobileRoutes)
 
   .notFound(c => c.json(problem('not_found', 'No such Site API route.'), 404))
   .onError((err, c) => {

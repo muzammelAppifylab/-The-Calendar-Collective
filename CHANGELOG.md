@@ -4,6 +4,163 @@ Template releases. `npm run platform -- check` says when a newer one is out;
 `npm run platform -- upgrade` applies it (see `scripts/platform.mjs`).
 Managed by the template: replaced on upgrade.
 
+## 0.10.36
+Optional upgrade. The AI no longer hides Buy buttons in test mode. `ready` from the catalogue is the only thing
+that shows or hides a Buy or Subscribe button; a live site the owner keeps in test mode still sells, with test
+cards and `<TestModeBadge />`. A site whose code showed buttons only when `mode === 'live'` showed "Coming soon"
+instead, so nobody could try a test purchase. `docs/agent/payments.md` (sandbox, step 1, "Never") and
+`docs/agent/review.md` (a check for `mode` gates). No code changes.
+
+## 0.10.35
+Optional upgrade. The admin of a backend-only app (`site-mode.json`) is about the app, not a website:
+- With `backendOnly` the dashboard leaves out the Jobs screen and its overview tile, setup step and "Post a job"
+  button, and every "View the website" / "Back to the website" link (sidebar, account menu, sign-in prompt). The
+  sign-in pages show no site menu, footer links, feed or sitemap, and their brand goes to `/dashboard`; the error
+  and not-found pages go back to the dashboard, and a deleted account lands on the sign-in page
+  (`src/portal/routes.tsx`, `src/portal/screens/overview.tsx`, `src/portal/screens/account.tsx`,
+  `src/pages/dashboard/[...path].astro`, `src/layouts/Base.astro`, `src/pages/500.astro`,
+  `src/components/NotFound.astro`). Websites are unchanged.
+- The overview no longer greets the owner by the placeholder name "Site owner" ("Welcome back, Site"); it says
+  "Welcome back" until they set their own name.
+- `docs/agent/backend-only.md`: "The admin is about this app", with the steps for a project whose admin still shows them.
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.35".
+
+## 0.10.34
+Optional upgrade. A phone app on this backend. Upgrading to it or later needs the `refresh_tokens.device_id_hash` schema line and migration on every site (`upgrade.md`), phone app or not:
+- Sign-in for a phone app (`src/platform/auth/token.ts`, `token-client.ts`, `bearer.ts`): `POST /site-api/auth/token` and
+  its two-step, code, sign-up, refresh and revoke calls answer a short-lived access token and a refresh token bound to the
+  app install (`X-Device-Id`, required with every bearer token). Every guard reads `Authorization: Bearer`; a token
+  never makes the owner. An app whose refresh answer was lost (a timeout, the app closed mid-refresh) gets new tokens
+  by sending the same refresh token again within 2 minutes, instead of being signed out. `POST
+  /site-api/auth/change-password` from an app answers the install's new tokens (cookies only for a browser). New column
+  `refresh_tokens.device_id_hash` (migration `20261130120000_app_device_tokens`).
+- The phone app's own routes, separate from the website's and versioned by the app's API version:
+  `/site-api/mobile/v1/*` in `src/server/mobile/v1/` (an example `status` and `me`), mounted once in
+  `src/server/app.ts`; `src/platform/mobile-api.ts` (new): `mobileVersion`, `mobileVersions` and `c.var.appClient`
+  (`X-App-Version`, `X-App-Platform`). Contract per version: `docs/api-contract-mobile-v1.md`.
+- Backend-only mode (`site-mode.json`, `src/platform/backend-only*.ts`): no public pages, only the API and the admin.
+- `docs/agent/mobile-api.md` (new): the folder, versions, one-way reuse (mobile code imports only the
+  platform's helpers, `src/lib/`, `src/server/services/` and the Prisma client, never the website's routes; the website
+  never imports the app's), who changes what, app sign-in. `docs/agent/backend-only.md` (new). `AGENTS.md`: one line points to them.
+- Tests: `tests/integration/app-token.test.ts`, `tests/workerd-token.test.ts`, `tests/mobile/v1.test.ts`,
+  `tests/mobile-boundary.test.ts` (the website never imports the app's routes, and the app's code
+  never imports what mounts or patches the website's), `tests/backend-only.test.ts`.
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.34".
+
+## 0.10.33
+**Required upgrade.** Packages with known security problems:
+- `package.json`: `"overrides": { "ws": "^8.23.0" }` (was 8.21.0 and 8.22.0: a high-severity memory exhaustion,
+  GHSA-37g9-w4hg-h9qr, pinned by the Cloudflare build tools), and `package-lock.json`: `cross-spawn` 7.1.2 (was 7.0.6: a
+  critical command injection on Windows, GHSA-ghv9-86vm-4v8m, through a build tool). `npm audit` reports no problem again.
+- `AGENTS.md`: the required version is 0.10.33.
+
+One email, each person's own values ("Hi Maya"), filled in and escaped by the platform:
+- `src/platform/email.ts`: `template` (`{{name}}` tags in subject, html and text, the declared variables and your own
+  `ref`) on `sendEmail` and `sendEmailBatch`, `variables` on `sendEmail` and on each batch recipient, and
+  `previewEmail()` (new): one recipient's copy without sending, or the problem a send would have. A template send in the
+  Preview is checked as a live one would be.
+- `docs/agent/email.md`: "Each person's own values (templates)".
+- `tests/email.test.ts`: templates and previews.
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.33".
+
+## 0.10.32
+Optional upgrade. Checking live updates in the editor:
+- `npm run platform -- realtime` (new): the Preview's own realtime right now: people connected and the limit, the channels
+  pages are listening on, the last 15 minutes (published, delivered to browsers) and the latest connections, with why any
+  was turned away and what to fix.
+- `npm run platform -- realtime send <channel> <event> [--data JSON]` (new): one test event, as your server would send it.
+- `docs/agent/realtime.md`: "Checking it works".
+
+## 0.10.31
+Optional upgrade. Live updates: things that change on screen without a reload (a live order status, chat, new-message
+badges, a live dashboard, who's online), carried by the platform on the site's own address:
+- `src/platform/realtime.ts` (new, server): `publish` (one event to up to 100 channels), `publishBatch` (100 deliveries a
+  call), `connectionToken` / `channelToken` (after your own check, a token granting exactly the channels a person may
+  join), `channelState` and `presenceMembers`. Each answers `{ok: true, test, …}` or `{ok: false, problem, …}`; `problem`
+  is one of `not_enabled`, `limit_reached`, `invalid`, `rate_limited`, `try_later`. Event data is 10 KB at most. In local development
+  nothing is sent and the answer has `test: true`.
+- `src/platform/realtime-client.ts` (new, browser): `useChannel`, `usePresence`, `useRealtimeStatus` and
+  `connectRealtime`. One connection per page to `/__platform/realtime/socket`, a token from your own
+  `POST /site-api/realtime/token`, reconnects and token refresh by themselves.
+- `package.json`: `phoenix` 1.8.17 (the browser's socket client) and `@types/phoenix` 1.6.8.
+- `docs/agent/realtime.md` (new) and its row and rule in `AGENTS.md`: channels and who may listen, the token route,
+  publishing after your write, listening and catching up, the problems to handle, Preview and local development.
+- `tests/realtime.test.ts` (new).
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.31".
+
+## 0.10.30
+Optional upgrade. The app's own email (receipts, reminders, notices, newsletters), sent by the platform from the owner's domain:
+- `src/platform/email.ts` (new): `sendEmail` (transactional or marketing; `to`, `cc`, `bcc`, subject, HTML and text, reply-to,
+  tags, metadata, `scheduledAt`, and a required `idempotencyKey` built from your own record's id), `sendEmailBatch` (the same
+  email to up to 1,000 recipients a call, each addressed alone) and `emailStatus`. Each answers `{ok: true, test, …}` or
+  `{ok: false, problem, …}`; `problem` is one of `not_set_up`, `marketing_not_set_up`, `no_emails`, `marketing_not_included`,
+  `domain_not_verified`, `paused`, `daily_limit`, `trial_recipient`, `try_later`, `invalid`, `conflict`, `not_found`. `html` and
+  `text` are 500,000 characters together at most, and a call is 1 MB at most. In the editor's Preview, on a staging copy and in
+  local development nothing is emailed and the answer has `test: true`.
+- `docs/agent/email.md` (new) and its row in `AGENTS.md`: who may be emailed, transactional or marketing, consent for
+  newsletters, keys from your own ids, lists from a background job, what to do for each problem, test mode.
+- `tests/email.test.ts` (new).
+- `AGENTS.md`: the blog post and content collection recipes moved, word for word, to `docs/agent/seo.md` ("Content in the
+  repo"); the portal screen and separate app recipes to `docs/agent/ui.md`, the file upload recipe to `docs/agent/files.md`
+  and the video recipe to `docs/agent/video.md` ("In short"), so the file stays well under 32 KiB. A short line stays for each.
+- `AGENTS.md`, `docs/agent/auth.md`, `orders-and-stock.md`, `upgrade.md`: to email the owner, the app sends to an address the
+  owner saved in its settings. The `notification` email kind these named was removed from the platform earlier.
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.30".
+
+## 0.10.29
+**Required upgrade.** Live meetings and webinars:
+- `src/platform/meetings.ts` (new): schedule (`createMeeting`, your own id as `externalRef`), go live (`startMeeting`, holds the
+  package's minutes), a link per person after your own check (`meetingLink`), end, cancel, `meetingUsage`, and recordings:
+  `meetingRecording` (where it stands, never a raw link) and `saveMeetingRecording` (keep it as one of this app's videos).
+- `docs/agent/meetings.md` (new) and its row in `AGENTS.md`: meeting or webinar, minutes, the flow, keeping a recording, the
+  errors to handle.
+- Steps for an existing site: `docs/agent/upgrade.md`, "Coming from below 0.10.29".
+
+## 0.10.28
+
+A website the owner turned into an app (the database toggle) moves onto this template. Not a required upgrade.
+- `AGENTS.md` "A website the owner turned into an app" (new): when `template.json` says `astro-static`, move the site first;
+  never refuse an app feature because the code is static.
+- `docs/agent/upgrade.md` "From a website" (new): the steps, keeping every page, post, image and the website's look.
+
+## 0.10.27
+
+**Required upgrade.** The owner's own files: they upload photos, documents and videos in the dashboard (Storage, or the
+editor's Files button) without any code, and the AI finds them by name.
+- `npm run platform -- files search <words> [--kind …] [--library]` and `files videos <words>` (new): the owner's files and
+  videos by name, with the editor's Site Key (never printed). In the editor the key also finds the owner's live library
+  files, read only.
+- `docs/agent/files.md` "Files the owner uploaded" (new), `docs/agent/video.md` "Videos the owner uploaded" (new): find,
+  never guess; one match → use it, several → ask which, none → ask the owner to upload it; how each kind is used.
+- `src/platform/files.ts`: `listFiles` takes `q`, `kind` and `source`; files carry `source`, `publicPath` and
+  `publicUrl` (a public file's permanent link straight from the file CDN: keep it in your table and put it in pages;
+  `publicFileUrl(file)` returns it when the file has it).
+  `src/platform/video.ts`: `listVideos` takes `q`.
+- Steps for an existing site: `docs/agent/upgrade.md` "Coming from below 0.10.27".
+
+## 0.10.26
+
+**Required upgrade.** A package with a known security problem: `effect` 3.20.0 (a high-severity ReDoS,
+GHSA-7589-6fvf-x4pw), which `prisma` pulls in through `@prisma/config` at an exact version. `package.json` now has
+`"overrides": { "effect": "3.22.5" }`, so `npm audit` reports no problem again.
+- The dashboard: clicking the user menu or the theme menu did nothing on a wide screen (the menu opened off screen, measured
+  from the top bar). `Menu` is now drawn in `<body>`; the user menu shows who is signed in and the theme, with the current
+  choice checked, then Your account, Back to the website and Sign out. `Menu` takes a `header` and items with `checked`.
+- Steps for an existing site: `docs/agent/upgrade.md` step 3 (the `effect` override; "Coming from below 0.10.26" for the menus).
+
+## 0.10.25
+Optional upgrade, rules only. What the AI is told about the Preview and git in the editor:
+- `docs/agent/preview.md` (new): the Preview runs on one fixed port per site kind; a command to see, read and restart it, and
+  where its log is; a fix-it checklist (port taken, missing packages, crashed server, stale generated file, merge markers);
+  generated files are never edited by hand; `origin` is the platform's git proxy (a push answers 403 once the editor session
+  ended); a new variable reaches the Preview only at the next Open, which stops every process in the sandbox.
+- `AGENTS.md`: "How changes go live" and the Preview rules come right after "Every task", and the file is under 32 KiB, so an
+  agent that reads only the first 32 KiB (Codex) reads all of it. Moved out, word for word: the version list and the developer
+  merge steps to `docs/agent/upgrade.md`; the full "Buttons and forms" and dashboard rules to `docs/agent/ui.md` (a short
+  version stays). Selling, files and video are said more briefly (the detail is in their topic docs).
+- `docs/agent/publishing.md`: points to `preview.md`; what `origin` is.
+- Steps for an existing site: `docs/agent/upgrade.md` step 8.
+
 ## 0.10.24
 - The player: resume tries again, briefly, when the first seek lands at the start (a source that can't seek yet).
 - The player: YouTube plays on pages that send no referrer (the frame sends the site's origin), Wistia plays on the first press, and a YouTube or Vimeo error shows the site's own "can't play" screen.
