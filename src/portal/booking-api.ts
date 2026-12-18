@@ -9,6 +9,10 @@ import type {
   DateOverrideInput,
   HostLimits,
   QuestionKind,
+  ScheduleDetail,
+  ScheduleSummary,
+  TimeOff,
+  TimeOffPage,
   WeeklyHoursInput,
 } from '../lib/booking';
 import {siteFetch} from '../platform/browser';
@@ -68,10 +72,32 @@ export interface AppointmentPayload {
   maxPerDay: number | null;
   maxPerWeek: number | null;
   maxPerMonth: number | null;
-  weeklyHours: WeeklyHoursInput[];
-  dateOverrides: DateOverrideInput[];
+  /** A schedule of the host (its hours and zone apply); null = the hours below. */
+  scheduleId?: number | null;
+  /** Its own hours: left out while a schedule is linked (the stored ones are kept). */
+  weeklyHours?: WeeklyHoursInput[];
+  dateOverrides?: DateOverrideInput[];
   questions: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
   priceKeys: string[];
+}
+
+/** What the dashboard sends to create or edit a schedule (`parseSchedule` on the server). */
+export interface SchedulePayload {
+  /** Another host's (only with `site:schedule:manage`); left out = mine. Create only. */
+  ownerId?: number;
+  name: string;
+  timezone: string;
+  isDefault?: boolean;
+  weeklyHours: WeeklyHoursInput[];
+  dateOverrides: DateOverrideInput[];
+}
+
+/** What the dashboard sends to add or edit time off: instants with their zone (ISO 8601). */
+export interface TimeOffPayload {
+  hostId?: number;
+  startsAt: string;
+  endsAt: string;
+  note: string | null;
 }
 
 export interface AppointmentFilter {
@@ -139,6 +165,20 @@ export const bookingApi = {
   hostLimits: (hostId?: number) => read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits${qs({hostId: hostId ? String(hostId) : undefined})}`)),
   saveHostLimits: (body: Omit<HostLimits, 'hostId'> & {hostId?: number}) =>
     read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits`, json('PUT', body))),
+
+  // ---- availability schedules and time off (site:schedule:manage for anyone's | manage_own for their own) ----
+  schedules: (ownerId?: number) => read<{items: ScheduleSummary[]}>(siteFetch(`${BASE}/schedules${qs({ownerId: ownerId ? String(ownerId) : undefined})}`)),
+  schedule: (id: number) => read<{schedule: ScheduleDetail}>(siteFetch(`${BASE}/schedules/${id}`)),
+  createSchedule: (body: SchedulePayload) => read<{schedule: ScheduleDetail}>(siteFetch(`${BASE}/schedules`, json('POST', body))),
+  updateSchedule: (id: number, body: Partial<Omit<SchedulePayload, 'ownerId'>>) =>
+    read<{schedule: ScheduleDetail}>(siteFetch(`${BASE}/schedules/${id}`, json('PATCH', body))),
+  deleteSchedule: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/schedules/${id}`, json('DELETE'))),
+  timeOff: (hostId?: number, cursor?: string) =>
+    read<TimeOffPage>(siteFetch(`${BASE}/time-off${qs({hostId: hostId ? String(hostId) : undefined, cursor})}`)),
+  addTimeOff: (body: TimeOffPayload) => read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off`, json('POST', body))),
+  updateTimeOff: (id: number, body: Partial<Omit<TimeOffPayload, 'hostId'>>) =>
+    read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off/${id}`, json('PATCH', body))),
+  deleteTimeOff: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/time-off/${id}`, json('DELETE'))),
 
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),

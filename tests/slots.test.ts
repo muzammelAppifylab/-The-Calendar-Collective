@@ -283,6 +283,39 @@ describe('meeting limits', () => {
   });
 });
 
+describe('busy time (host time off)', () => {
+  /** Time off as the slot read returns it: no seat, `busy`. */
+  const off = (fromIso: string, toIso: string): Interval => ({appointmentId: 0, startMs: at(fromIso).getTime(), from: at(fromIso).getTime(), to: at(toIso).getTime(), busy: true});
+
+  it('blocks every slot it touches, with the appointment’s buffers', () => {
+    const slots = computeSlots(rules({bufferAfterMin: 15}), [off('2026-11-02T10:00:00Z', '2026-11-02T11:00:00Z')], MONDAY, NOW);
+    // 09:30 + 30 min + 15 min after reaches 10:15; 11:00 is free again.
+    expect(starts(slots)).toEqual(['2026-11-02T09:00:00.000Z', '2026-11-02T11:00:00.000Z', '2026-11-02T11:30:00.000Z']);
+  });
+
+  it('a whole day off leaves nothing that day, and a group slot with people in it takes no more', () => {
+    const day = off('2026-11-02T00:00:00Z', '2026-11-03T00:00:00Z');
+    expect(computeSlots(rules(), [day], MONDAY, NOW)).toEqual([]);
+    const seat = busy('2026-11-02T10:00:00Z', 30);
+    expect(computeSlots(rules({capacity: 5}), [seat, day], MONDAY, NOW)).toEqual([]);
+  });
+
+  it('overlapping blocks, and blocks around bookings, all still block', () => {
+    const intervals = [
+      off('2026-11-02T09:00:00Z', '2026-11-02T10:00:00Z'),
+      busy('2026-11-02T10:00:00Z', 30, {appointmentId: 7}),
+      off('2026-11-02T09:30:00Z', '2026-11-02T11:00:00Z'),
+    ];
+    expect(starts(computeSlots(rules(), intervals, MONDAY, NOW))).toEqual(['2026-11-02T11:00:00.000Z', '2026-11-02T11:30:00.000Z']);
+  });
+
+  it('is never a meeting: it takes no seat and counts toward no limit', () => {
+    const r = rules({capacity: 2, limits: {day: 1, week: 1, month: 1}, hostLimits: {day: 1, week: null, month: null}});
+    const slots = computeSlots(r, [off('2026-11-02T09:00:00Z', '2026-11-02T09:30:00Z')], MONDAY, NOW);
+    expect(slots.map(s => [s.start.toISOString(), s.remaining])[0]).toEqual(['2026-11-02T09:30:00.000Z', 2]);
+  });
+});
+
 describe('summer time (DST)', () => {
   const sunday = (zone: string) => rules({timezone: zone, weekly: [{weekday: 0, startMin: 0, endMin: 3 * 60}]});
 

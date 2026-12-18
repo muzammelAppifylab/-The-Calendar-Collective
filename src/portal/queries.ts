@@ -246,3 +246,26 @@ export const hostsQuery = queryOptions({
   queryFn: () => read<UsersPage>(api.admin.users.$get({query: {before: '', email: '', status: 'active'}})),
   staleTime: 60_000,
 });
+
+/** A host's availability schedules (`null` = the viewer's own), the default first. Small: one page. */
+export const schedulesQuery = (ownerId: number | null) =>
+  queryOptions({
+    queryKey: ['schedules', ownerId ?? 'me'],
+    queryFn: () => bookingApi.schedules(ownerId ?? undefined),
+  });
+
+/** One schedule with its hours (the edit drawer). */
+export const scheduleQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['schedules', 'one', id],
+    queryFn: () => bookingApi.schedule(id),
+  });
+
+/** A host's time off still to come (`null` = the viewer's own), by start, keyset paged. */
+export const timeOffQuery = (hostId: number | null) =>
+  infiniteQueryOptions({
+    queryKey: ['time-off', hostId ?? 'me'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.timeOff(hostId ?? undefined, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });

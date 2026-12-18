@@ -38,8 +38,10 @@ import {
   meQuery,
   permissionsQuery,
   rolesQuery,
+  schedulesQuery,
   sessionsQuery,
   siteQuery,
+  timeOffQuery,
   twoFactorQuery,
   usersQuery,
 } from './queries';
@@ -146,6 +148,7 @@ const allowed = (item: NavItem, abilities: Abilities | undefined) =>
 const NAV_ITEMS: NavItem[] = [
   {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
   {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
+  {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
@@ -478,6 +481,14 @@ const appointmentsRoute = createRoute({
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
 });
+const availabilityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/availability',
+  staticData: {title: 'Availability'},
+  loader: ({context: {queryClient}}) =>
+    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
+});
 const bookingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/bookings',
@@ -538,6 +549,7 @@ export const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountRoute,
   appointmentsRoute,
+  availabilityRoute,
   bookingsRoute,
   embedsRoute,
   bookingSettingsRoute,

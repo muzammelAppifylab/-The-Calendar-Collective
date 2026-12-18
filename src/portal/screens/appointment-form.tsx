@@ -1,21 +1,34 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type AppointmentAdmin,
   BOOKING_LIMITS as L,
-  DATE_RE,
   DURATION_PRESETS,
   isChoiceKind,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
-  timeToMinutes,
 } from '../../lib/booking';
 import {ApiError} from '../api';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
 import {formatMoney, LOCATION_ICONS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
-import {browserTimeZone, hostsQuery, pricesQuery} from '../queries';
+import {
+  checkOverrides,
+  checkWeek,
+  DEFAULT_WEEK,
+  HoursEditor,
+  nextKey,
+  type Override,
+  overridesOf,
+  overridesPayload,
+  type Range,
+  timeZones,
+  weekOf,
+  weeklyPayload,
+} from '../hours-editor';
+import {browserTimeZone, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
   Button,
@@ -27,13 +40,10 @@ import {
   IconButton,
   InfoTip,
   LoadingBlock,
-  Menu,
-  type MenuItem,
   Notice,
   RadioCards,
   rules,
   Select,
-  Switch,
   useForm,
   useToast,
 } from '../ui';
@@ -50,15 +60,6 @@ import {
  * land on the same fields.
  */
 
-const WEEKDAYS = [
-  {day: 1, name: 'Monday', short: 'Mon'},
-  {day: 2, name: 'Tuesday', short: 'Tue'},
-  {day: 3, name: 'Wednesday', short: 'Wed'},
-  {day: 4, name: 'Thursday', short: 'Thu'},
-  {day: 5, name: 'Friday', short: 'Fri'},
-  {day: 6, name: 'Saturday', short: 'Sat'},
-  {day: 0, name: 'Sunday', short: 'Sun'},
-] as const;
 
 const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
   text: 'Short answer',
@@ -82,15 +83,8 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
   checkbox: 'One tick box with the question as its label. Required = the guest must tick it.',
 };
 
-type Range = {start: string; end: string};
-type Override = {key: number; date: string; closed: boolean; start: string; end: string};
 type Question = {key: number; label: string; kind: QuestionKind; required: boolean; options: string};
 
-let keySeq = 1;
-const nextKey = () => keySeq++;
-
-const DEFAULT_WEEK = (): Range[][] =>
-  Array.from({length: 7}, (_, day) => (day >= 1 && day <= 5 ? [{start: '09:00', end: '17:00'}] : []));
 
 const NOTICE_UNITS = {min: 1, h: 60, d: 1440} as const;
 type NoticeUnit = keyof typeof NOTICE_UNITS;
@@ -180,50 +174,15 @@ const STEP2_FIELDS = new Set([
   'slotStepMin',
   'minNotice',
   'hostId',
+  'scheduleId',
   'weeklyHours',
   'dateOverrides',
 ]);
 /** Server field → form field. */
 const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice'};
 
-const overlaps = (ranges: Array<[number, number]>) => {
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-  return sorted.some((r, i) => i > 0 && r[0] < sorted[i - 1]![1]);
-};
 
-/** Weekly hours, as the server checks them. */
-function checkWeek(week: Range[][]): string | null {
-  const count = week.reduce((n, day) => n + day.length, 0);
-  if (count > L.weeklyHours) return `Add at most ${L.weeklyHours} ranges.`;
-  for (const day of week) {
-    const mins: Array<[number, number]> = [];
-    for (const r of day) {
-      const s = timeToMinutes(r.start);
-      const e = timeToMinutes(r.end);
-      if (s === null || e === null || s >= e || s >= 1440) return 'Each range needs a start before its end, like 09:00 to 17:00.';
-      mins.push([s, e]);
-    }
-    if (overlaps(mins)) return 'Ranges on the same day must not overlap.';
-  }
-  return null;
-}
 
-function checkOverrides(list: Override[]): string | null {
-  if (list.length > L.dateOverrides) return `Add at most ${L.dateOverrides} date changes.`;
-  for (const o of list) {
-    if (!DATE_RE.test(o.date)) return 'Each date change needs a date like 2026-12-24.';
-    if (o.closed) continue;
-    const s = timeToMinutes(o.start);
-    const e = timeToMinutes(o.end);
-    if (s === null || e === null || s >= e || s >= 1440) return 'Each date change is closed, or has a start before its end.';
-  }
-  for (const date of new Set(list.map(o => o.date))) {
-    const day = list.filter(o => o.date === date);
-    if (day.some(o => o.closed) && day.length > 1) return 'A closed date cannot also have hours.';
-    if (overlaps(day.map(o => [timeToMinutes(o.start)!, timeToMinutes(o.end)!]))) return 'Hours on the same date must not overlap.';
-  }
-  return null;
-}
 
 const optionsOf = (q: Question) =>
   q.options
@@ -251,38 +210,7 @@ function checkQuestions(list: Question[]): string | null {
   return null;
 }
 
-const timeZones = (() => {
-  try {
-    const list = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]}).supportedValuesOf?.('timeZone');
-    if (list?.length) return list.includes('UTC') ? list : ['UTC', ...list];
-  } catch {
-    // Older browser: the short list below.
-  }
-  return ['UTC', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'Asia/Dhaka', 'Asia/Tokyo', 'Australia/Sydney'];
-})();
 
-/** `00:00` .. `24:00` in 15-minute steps: the hours dropdowns (starts drop 24:00, ends drop 00:00). */
-const QUARTERS = Array.from({length: 97}, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
-const clockFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', timeZone: 'UTC'});
-const clockLabel = (value: string) => {
-  const minutes = timeToMinutes(value);
-  if (minutes === null) return value;
-  return minutes === 1440 ? 'Midnight' : clockFormat.format(Date.UTC(2000, 0, 1, 0, minutes));
-};
-
-/** One end of a range: a dropdown of quarter hours; a saved time off that grid (09:10) stays in the list. */
-function TimeSelect({id, label, value, end, onChange}: {id: string; label: string; value: string; end?: boolean; onChange: (value: string) => void}) {
-  const grid = end ? QUARTERS.slice(1) : QUARTERS.slice(0, -1);
-  const values = !value || grid.includes(value) ? grid : [...grid, value].sort();
-  return (
-    <div className="field hours-time">
-      <label className="visually-hidden" htmlFor={id}>
-        {label}
-      </label>
-      <Select id={id} value={value} onChange={e => onChange(e.target.value)} options={values.map(v => ({value: v, label: clockLabel(v)}))} />
-    </div>
-  );
-}
 
 /** Time-slot interval: how far apart the start times are; '' = the meeting's length. */
 const SLOT_STEPS = [5, 10, 15, 20, 30, 45, 60, 75, 90, 105, 120];
@@ -296,8 +224,6 @@ function noticeOf(minutes: number): {minNotice: string; minNoticeUnit: NoticeUni
 /** The drawer's state from a saved appointment. */
 function fromAppointment(a: AppointmentAdmin) {
   const preset = (DURATION_PRESETS as readonly number[]).includes(a.durationMin);
-  const week: Range[][] = Array.from({length: 7}, () => []);
-  for (const w of a.weeklyHours) week[w.weekday]?.push({start: w.start, end: w.end});
   return {
     values: {
       ...EMPTY,
@@ -329,8 +255,9 @@ function fromAppointment(a: AppointmentAdmin) {
       maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
       maxPerMonth: a.maxPerMonth === null ? '' : String(a.maxPerMonth),
     } satisfies Values,
-    week,
-    overrides: a.dateOverrides.map(o => ({key: nextKey(), date: o.date, closed: o.closed, start: o.start ?? '09:00', end: o.end ?? '17:00'})),
+    week: weekOf(a.weeklyHours),
+    overrides: overridesOf(a.dateOverrides),
+    scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
     questions: a.questions.map(q => ({key: nextKey(), label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
     priceKeys: a.priceKeys,
   };
@@ -368,6 +295,14 @@ export function AppointmentDrawer({
   const [tried, setTried] = useState(false);
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [overrides, setOverrides] = useState<Override[]>([]);
+  // The availability schedule its hours come from ('' = its own hours, edited below). A new
+  // appointment starts on its host's default schedule until the person picks something.
+  const [scheduleId, setScheduleIdState] = useState('');
+  const schedulePicked = useRef(false);
+  const setScheduleId = (value: string) => {
+    schedulePicked.current = true;
+    setScheduleIdState(value);
+  };
   const [questions, setQuestions] = useState<Question[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
   // The colour tag: null = not picked (the default colour; an old type keeps its id's colour).
@@ -405,6 +340,8 @@ export function AppointmentDrawer({
       form.reset(state.values);
       setWeek(state.week);
       setOverrides(state.overrides);
+      setScheduleIdState(state.scheduleId);
+      schedulePicked.current = true;
       setQuestions(state.questions);
       setPriceKeys(state.priceKeys);
       setTag(tagOf(editing));
@@ -414,6 +351,8 @@ export function AppointmentDrawer({
       form.reset({...EMPTY, timezone: browserTimeZone(), hostId: viewerId ? String(viewerId) : ''});
       setWeek(DEFAULT_WEEK());
       setOverrides([]);
+      setScheduleIdState('');
+      schedulePicked.current = false;
       setQuestions([]);
       setPriceKeys([]);
       setTag(null);
@@ -424,6 +363,24 @@ export function AppointmentDrawer({
   }, [open, editing, isNew]);
 
   const v = form.values;
+  // Schedules are the host's: the picker lists the chosen host's (all of them for `manageSchedules`,
+  // only the viewer's own for `manageOwnSchedules`); the server checks the pair again.
+  const hostNumber = v.hostId ? Number(v.hostId) : viewerId;
+  const canPickSchedule = Boolean(abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
+  const schedules = useQuery({
+    ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
+    enabled: open && canPickSchedule && hostNumber !== null,
+  });
+  // The host's list arrived: a new appointment takes the default; a schedule that isn't this host's
+  // (the host changed) gives way to the new host's default, or the appointment's own hours.
+  useEffect(() => {
+    const items = schedules.data?.items;
+    if (!open || !items) return;
+    const fallback = items.find(item => item.isDefault);
+    if (!schedulePicked.current) setScheduleIdState(fallback ? String(fallback.id) : '');
+    else if (scheduleId && !items.some(item => String(item.id) === scheduleId)) setScheduleIdState(fallback ? String(fallback.id) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schedules.data, open]);
   const durationMin = v.duration === 'custom' ? Number(v.durationCustom) : Number(v.duration);
 
   // Checks the rules alone cannot express (they depend on other fields), live once tried.
@@ -436,15 +393,16 @@ export function AppointmentDrawer({
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
     if (v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
-    const weekError = checkWeek(week);
+    // Its own hours count only while no schedule is linked (they are hidden and not sent then).
+    const weekError = scheduleId ? null : checkWeek(week);
     if (weekError) errors.weeklyHours = weekError;
-    const overrideError = checkOverrides(overrides);
+    const overrideError = scheduleId ? null : checkOverrides(overrides);
     if (overrideError) errors.dateOverrides = overrideError;
     const questionError = checkQuestions(questions);
     if (questionError) errors.questions = questionError;
     if (priceKeys.length > L.priceKeys) errors.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     return errors;
-  }, [v, week, overrides, questions, priceKeys, canPickHost]);
+  }, [v, week, overrides, questions, priceKeys, canPickHost, scheduleId]);
 
   /** `form.field` plus the cross-field errors: aria-invalid / -describedby follow what is shown. */
   const fld = (name: keyof Values & string) => {
@@ -494,8 +452,8 @@ export function AppointmentDrawer({
       maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
       maxPerWeek: String(v.maxPerWeek).trim() ? Number(v.maxPerWeek) : null,
       maxPerMonth: String(v.maxPerMonth).trim() ? Number(v.maxPerMonth) : null,
-      weeklyHours: week.flatMap((day, weekday) => day.map(r => ({weekday, start: r.start, end: r.end}))),
-      dateOverrides: overrides.map(o => (o.closed ? {date: o.date, closed: true} : {date: o.date, closed: false, start: o.start, end: o.end})),
+      ...(canPickSchedule ? {scheduleId: scheduleId ? Number(scheduleId) : null} : {}),
+      ...(scheduleId ? {} : {weeklyHours: weeklyPayload(week), dateOverrides: overridesPayload(overrides)}),
       questions: questions.map(q => ({
         label: q.label.trim(),
         kind: q.kind,
@@ -525,7 +483,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -566,36 +524,6 @@ export function AppointmentDrawer({
   };
 
   // ---- editors ----
-  const setRange = (weekday: number, index: number, patch: Partial<Range>) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? day.map((r, i) => (i === index ? {...r, ...patch} : r)) : day)));
-  const addRange = (weekday: number) =>
-    setWeek(current =>
-      current.map((day, d) => {
-        if (d !== weekday) return day;
-        const last = day.at(-1);
-        const start = last ? last.end : '09:00';
-        const startMin = timeToMinutes(start) ?? 540;
-        const end = startMin + 60 < 1440 ? `${String(Math.floor((startMin + 60) / 60)).padStart(2, '0')}:${String((startMin + 60) % 60).padStart(2, '0')}` : '24:00';
-        return [...day, last ? {start, end} : {start: '09:00', end: '17:00'}];
-      })
-    );
-  const removeRange = (weekday: number, index: number) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? day.filter((_, i) => i !== index) : day)));
-  const toggleDay = (weekday: number, on: boolean) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? (on ? [{start: '09:00', end: '17:00'}] : []) : day)));
-  /** Copy one day's ranges onto other days (the copy-to menu on each row). */
-  const copyDay = (from: number, to: number[]) =>
-    setWeek(current => current.map((day, d) => (to.includes(d) && d !== from ? current[from]!.map(r => ({...r})) : day)));
-  const copyMenu = (from: number): MenuItem[] => [
-    {label: 'Copy to weekdays (Mon–Fri)', icon: 'copy', onSelect: () => copyDay(from, [1, 2, 3, 4, 5])},
-    {label: 'Copy to every day', icon: 'copy', onSelect: () => copyDay(from, [0, 1, 2, 3, 4, 5, 6])},
-    'separator',
-    ...WEEKDAYS.filter(w => w.day !== from).map(w => ({label: `Copy to ${w.name}`, onSelect: () => copyDay(from, [w.day])})),
-  ];
-  const addOverride = () => setOverrides(current => [...current, {key: nextKey(), date: '', closed: true, start: '09:00', end: '17:00'}]);
-
-  const setOverride = (key: number, patch: Partial<Override>) =>
-    setOverrides(current => current.map(o => (o.key === key ? {...o, ...patch} : o)));
   const setQuestion = (key: number, patch: Partial<Question>) =>
     setQuestions(current => current.map(q => (q.key === key ? {...q, ...patch} : q)));
   const moveQuestion = (index: number, by: -1 | 1) =>
@@ -613,6 +541,17 @@ export function AppointmentDrawer({
     if (current && !list.some(o => o.value === String(current.id))) list.unshift({value: String(current.id), label: current.name});
     return [{value: '', label: 'Choose a host…'}, ...list];
   }, [hosts.data, editing]);
+
+  const scheduleOptions = useMemo(() => {
+    const list = (schedules.data?.items ?? []).map(item => ({
+      value: String(item.id),
+      label: `${item.name} (${item.timezone.replaceAll('_', ' ')})${item.isDefault ? ', default' : ''}`,
+    }));
+    // A linked schedule the list doesn't show (still loading, or not the viewer's to list).
+    if (scheduleId && !list.some(o => o.value === scheduleId)) list.unshift({value: scheduleId, label: 'A schedule from Availability'});
+    return [...list, {value: '', label: 'Custom hours for this appointment'}];
+  }, [schedules.data, scheduleId]);
+  const linked = schedules.data?.items.find(item => String(item.id) === scheduleId);
 
   const oneTimePrices = (prices.data?.prices ?? []).filter(p => p.interval === 'one_time');
 
@@ -735,118 +674,44 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>Availability</legend>
         <div className="form-stack">
-          <Field id="f-timezone" label="Time zone" error={err('timezone')} info="The weekly hours below are in this zone; guests see times in their own.">
-            <Select {...fld('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
-          </Field>
-
-          <div className="hours-editor" role="group" aria-labelledby="hours-title" aria-describedby={err('weeklyHours') ? 'hours-error' : undefined}>
-            <div className="editor-head">
-              <p className="editor-title" id="hours-title">
-                Weekly hours
-              </p>
-            </div>
-            <ul className="hours-days">
-              {WEEKDAYS.map(({day, name}) => {
-                const rangeCount = week.reduce((n, d) => n + d.length, 0);
-                const ranges = week[day] ?? [];
-                const on = ranges.length > 0;
-                // Another range starts where the last one ends, so none fits after midnight.
-                const canAdd = rangeCount < L.weeklyHours && (timeToMinutes(ranges.at(-1)?.end ?? '') ?? 0) < 1440;
-                return (
-                  <li key={day} className="hours-day" data-off={on ? undefined : ''}>
-                    <div className="hours-toggle">
-                      <Switch label={name} checked={on} onChange={value => toggleDay(day, value)} />
-                    </div>
-                    {on ? (
-                      <div className="hours-ranges">
-                        {ranges.map((range, i) => (
-                          <div key={i} className="hours-range">
-                            <TimeSelect id={`wh-${day}-${i}-s`} label={`${name} range ${i + 1} start`} value={range.start} onChange={start => setRange(day, i, {start})} />
-                            <span className="hours-dash" aria-hidden="true">
-                              –
-                            </span>
-                            <TimeSelect id={`wh-${day}-${i}-e`} label={`${name} range ${i + 1} end`} value={range.end} end onChange={end => setRange(day, i, {end})} />
-                            {/* The first line adds and copies; each later line only removes itself. */}
-                            <div className="hours-tools">
-                              {i === 0 ? (
-                                <>
-                                  <IconButton icon="plus" size="sm" label={`Add another range on ${name}`} disabled={!canAdd} onClick={() => addRange(day)} />
-                                  <Menu icon="copy" label={`Copy ${name}'s hours to other days`} items={copyMenu(day)} />
-                                </>
-                              ) : (
-                                <IconButton icon="trash" size="sm" label={`Remove ${name} range ${i + 1}`} onClick={() => removeRange(day, i)} />
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="hours-off">Unavailable</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            {err('weeklyHours') ? (
-              <p className="field-error editor-error" id="hours-error" role="alert" tabIndex={-1}>
-                {err('weeklyHours')}
-              </p>
-            ) : (
-              week.every(day => !day.length) && (
-                <p className="field-hint">No weekly hours: only the dates you add below can be booked.</p>
-              )
-            )}
-          </div>
-
-          <div className="overrides-editor" role="group" aria-labelledby="overrides-title" aria-describedby="overrides-hint">
-            <div className="editor-head">
-              <div className="field-label-row">
-                <p className="editor-title" id="overrides-title">
-                  Date-specific hours
-                </p>
-                <InfoTip id="overrides-hint" label="About date-specific hours">
-                  Close a holiday, or open different hours on one date.
-                </InfoTip>
-              </div>
-              <Button variant="secondary" size="sm" icon="plus" disabled={overrides.length >= L.dateOverrides} onClick={addOverride}>
-                Add date
-              </Button>
-            </div>
-            {overrides.length > 0 && (
-              <ul className="overrides-list">
-                {overrides.map((o, i) => (
-                  <li key={o.key} className="override-row">
-                    <div className="field override-date">
-                      <label className="visually-hidden" htmlFor={`ov-${o.key}-d`}>
-                        Date change {i + 1}: date
-                      </label>
-                      <input id={`ov-${o.key}-d`} type="date" value={o.date} onChange={e => setOverride(o.key, {date: e.target.value})} />
-                    </div>
-                    <div className="override-hours">
-                      {o.closed ? (
-                        <span className="hours-off">Unavailable</span>
-                      ) : (
-                        <div className="hours-range">
-                          <TimeSelect id={`ov-${o.key}-s`} label={`Date change ${i + 1}: start`} value={o.start} onChange={start => setOverride(o.key, {start})} />
-                          <span className="hours-dash" aria-hidden="true">
-                            –
-                          </span>
-                          <TimeSelect id={`ov-${o.key}-e`} label={`Date change ${i + 1}: end`} value={o.end} end onChange={end => setOverride(o.key, {end})} />
-                        </div>
-                      )}
-                      <Checkbox label="Closed all day" checked={o.closed} onChange={closed => setOverride(o.key, {closed})} />
-                    </div>
-                    <IconButton icon="x" size="sm" label={`Remove date change ${i + 1}`} onClick={() => setOverrides(current => current.filter(x => x.key !== o.key))} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {err('dateOverrides') && (
-              <p className="field-error editor-error" role="alert" tabIndex={-1}>
-                {err('dateOverrides')}
-              </p>
-            )}
-          </div>
+          {(canPickSchedule || scheduleId) && (
+            <Field
+              id="f-scheduleId"
+              label="Hours"
+              error={err('scheduleId')}
+              info="A schedule from the Availability screen is shared: editing it changes every appointment that uses it. Custom hours belong to this appointment only."
+              hint={schedules.error ? 'The schedules could not load.' : undefined}>
+              <Select
+                id="f-scheduleId"
+                value={scheduleId}
+                onChange={event => setScheduleId(event.target.value)}
+                options={scheduleOptions}
+                disabled={!canPickSchedule || (schedules.isPending && canPickSchedule)}
+                aria-invalid={err('scheduleId') ? true : undefined}
+                aria-describedby={err('scheduleId') ? 'f-scheduleId-error' : 'f-scheduleId-hint'}
+              />
+            </Field>
+          )}
+          {scheduleId ? (
+            <p className="field-hint">
+              {linked ? `Bookable during “${linked.name}”, in ${linked.timezone.replaceAll('_', ' ')}.` : 'Bookable during the hours of its schedule.'}{' '}
+              Change those hours, date-specific hours and time off on <Link to="/availability">Availability</Link>.
+            </p>
+          ) : (
+            <>
+              <Field id="f-timezone" label="Time zone" error={err('timezone')} info="The weekly hours below are in this zone; guests see times in their own.">
+                <Select {...fld('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
+              </Field>
+              <HoursEditor
+                week={week}
+                setWeek={setWeek}
+                overrides={overrides}
+                setOverrides={setOverrides}
+                weekError={err('weeklyHours')}
+                overridesError={err('dateOverrides')}
+              />
+            </>
+          )}
 
           <div className="form-grid">
             <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">

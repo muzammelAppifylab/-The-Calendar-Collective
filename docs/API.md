@@ -3,6 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts` (browser-safe: import them in pages and the
 portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`, `booking-settings.ts`,
+`schedules.ts`, `time-off.ts`,
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`.
 
 ## Conventions
@@ -15,7 +16,8 @@ slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-noti
 - `401 token_expired` = refresh and retry (`siteFetch` does). `401 signed_out` /
   `401 sign_in_required` = send the visitor to `/account/login/?next=<this page>`.
 - Times are ISO 8601 instants in UTC (`2026-11-04T10:00:00.000Z`). Dates are `YYYY-MM-DD`.
-  Weekly hours and date overrides are `HH:MM` wall-clock times in the APPOINTMENT's `timezone`.
+  Weekly hours and date overrides are `HH:MM` wall-clock times in the APPOINTMENT's `timezone`,
+  or, for an appointment linked to a schedule, in the SCHEDULE's.
 - Lists are keyset pages: pass the returned `nextBefore` / `nextCursor` back; `null` = last page.
   No totals.
 - `tz` / `timezone` are IANA zones (`Europe/London`); in the browser:
@@ -34,6 +36,8 @@ slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-noti
 | `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for appointments they host |
 | `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) |
 | `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
+| `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
+| `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
 caller may not reach answers **404** (never 403), so ids are not confirmed.
@@ -63,10 +67,12 @@ using `priceKeys`; never type an amount.
 
 ### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>`
 Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days).
-Respects weekly hours, date overrides (closed days), the booking window, minimum notice, buffers,
-the host's other bookings, capacity (group slots), unpaid holds and meeting limits (per
-appointment and per host, a day / week from Monday / month in the appointment's zone; a seat in
-a group slot that already has a booking is not a new meeting). One query on `booking_hosts`.
+Respects weekly hours and date overrides (its schedule's when it links one, else its own), the
+booking window, minimum notice, buffers, the host's other bookings, the host's time off, capacity
+(group slots), unpaid holds and meeting limits (per appointment and per host, a day / week from
+Monday / month in the appointment's zone; a seat in a group slot that already has a booking is not
+a new meeting; time off is never a meeting). One query: `booking_hosts` ∪ `busy_blocks`, each on
+its GiST index (that host's rows only).
 ```jsonc
 // 200
 {"tag": 3, "timezone": "Asia/Tokyo", "from": "2026-11-02", "to": "2026-11-30",
@@ -120,7 +126,7 @@ frees the seat (`payment_failed` / after 30 minutes `payment_timeout`).
 
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
-reached; reload slots) · `409
+reached / inside the host's time off; reload slots) · `409
 already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `502/503` payments problem (message in words).
@@ -169,7 +175,7 @@ locationKind, locationText, meetingUrl}}`.
 | `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
-| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list; a new `hostId` moves upcoming bookings to that host (409 `fields.hostId` when they clash with that host's) |
+| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list; a new `hostId` moves upcoming bookings to that host (409 `fields.hostId` when they clash with that host's); a linked schedule must be the (new) host's (422 `fields.scheduleId`) |
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
 | `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` (else 404); 404 unknown host |
 | `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; same rules as GET; 422; audited |
@@ -189,6 +195,7 @@ Body (create; every field optional on PATCH):
   "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves
   "description": "",                  // ≤ 5000
   "bufferBeforeMin": 0, "bufferAfterMin": 0,     // 0–240
+  "scheduleId": 4,                    // a schedule of the host (its hours and zone apply); null/absent = the hours below
   "timezone": "Europe/London",        // the zone of the hours below (default UTC)
   "bookingWindowDays": 60,            // 1–365, default 60
   "minNoticeMin": 240,                // 0–43200, default 240
@@ -208,7 +215,29 @@ Body (create; every field optional on PATCH):
 }
 ```
 `AppointmentAdmin` returns the same fields (hours as `HH:MM`, overrides with `closed`, questions
-with their new `id`s, `host: {id, name}`, `createdAt`, `updatedAt`).
+with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`). A linked
+appointment keeps its own hours (unused until `scheduleId` is set back to null).
+
+## Staff: availability schedules and time off (`site:schedule:manage`, or `_own` for their own)
+
+A schedule is a host's named weekly hours + date overrides in one zone. Appointments LINK to it
+(`scheduleId`), so editing it changes every appointment that uses it (each one's cached view is
+cleared on save). One default per host: their first schedule; new appointments start on it in the
+dashboard. Time off is time a host can't be booked on ANY appointment they host: slots inside it
+are left out, and booking or rescheduling into it is `409 slot_unavailable`. Bookings already made
+then stay. Another host's schedule or time off (without `site:schedule:manage`) is 404.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt`), the default first; at most 20 a host; default me; another host needs `manage` (else 404) |
+| `GET /site-api/schedules/:id` | `{schedule: ScheduleDetail}` (+ `weeklyHours`, `dateOverrides` as on an appointment); 404 |
+| `POST /site-api/schedules` | body `{ownerId?, name (1–60), timezone, isDefault?, weeklyHours, dateOverrides}` (hours as on an appointment); 201 `{schedule}`; 409 `too_many_schedules` (20); 422; 404 another host without `manage`; audited |
+| `PATCH /site-api/schedules/:id` | any of `name, timezone, isDefault: true, weeklyHours, dateOverrides`; a list REPLACES the whole list; clears every linked appointment's cached view; `{schedule}`; 422 `isDefault: false` on the default (make another the default instead); 404 |
+| `DELETE /site-api/schedules/:id` | `{ok: true}`; 409 `schedule_in_use` while an appointment links it; deleting the default makes the host's oldest other schedule the default; 404; audited |
+| `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` (else 404) |
+| `POST /site-api/time-off` | body `{hostId?, startsAt, endsAt, note?}` (ISO 8601 instants with their zone; end after start, still to come, at most 366 days; note ≤ 80, private to the host and staff); 201 `{timeOff}`; 409 `too_much_time_off` (200 upcoming blocks); 422 |
+| `PATCH /site-api/time-off/:id` | any of `startsAt, endsAt, note`; `{timeOff}`; 422; 404 |
+| `DELETE /site-api/time-off/:id` | `{ok: true}`; 404 |
 
 ## Staff: bookings (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`)
 
