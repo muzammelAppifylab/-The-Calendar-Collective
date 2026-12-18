@@ -48,6 +48,23 @@ export const CATALOGUE = definePermissions({
     ability: 'manageMagicSlots',
     roles: ['admin'],
   },
+  /** Every host's availability schedules and time off (`/dashboard/availability`). */
+  SCHEDULE_MANAGE: {
+    codename: 'site:schedule:manage',
+    title: 'Manage availability',
+    description: "Create, edit and delete every host's schedules and time off.",
+    group: 'Appointments',
+    ability: 'manageSchedules',
+    roles: ['admin'],
+  },
+  /** The same, only for the user's own schedules and time off (give it to hosts who are not admins). */
+  SCHEDULE_MANAGE_OWN: {
+    codename: 'site:schedule:manage_own',
+    title: 'Manage own availability',
+    description: 'Create, edit and delete their own schedules and time off.',
+    group: 'Appointments',
+    ability: 'manageOwnSchedules',
+  },
   /** See every booking (the leads list). */
   BOOKING_READ: {
     codename: 'site:booking:read',

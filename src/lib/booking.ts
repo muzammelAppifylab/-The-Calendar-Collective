@@ -75,6 +75,13 @@ export const BOOKING_LIMITS = {
   paymentHoldMin: 30,
   /** Meeting limits (a day, a week, a month): an empty field = no limit. */
   meetingLimit: {min: 1, max: 9999},
+  /** Availability schedules: a name's length, and most schedules one host keeps. */
+  scheduleName: 60,
+  schedulesPerHost: 20,
+  /** Time off: a note's length, the longest single block (days), most upcoming blocks per host. */
+  timeOffNote: 80,
+  timeOffMaxDays: 366,
+  timeOffPerHost: 200,
 } as const;
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
@@ -227,6 +234,11 @@ export interface AppointmentAdmin extends AppointmentSummary {
   maxPerDay: number | null;
   maxPerWeek: number | null;
   maxPerMonth: number | null;
+  /**
+   * The availability schedule its hours come from; null = its own `weeklyHours` / `dateOverrides` in
+   * `timezone`. Linked, the schedule's hours and time zone apply (and its own are kept, unused).
+   */
+  scheduleId: number | null;
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
@@ -324,6 +336,41 @@ export interface HostLimits {
   maxPerDay: number | null;
   maxPerWeek: number | null;
   maxPerMonth: number | null;
+}
+
+/** A host's reusable availability (`/site-api/schedules`): appointments link to it. */
+export interface ScheduleSummary {
+  id: number;
+  ownerId: number;
+  name: string;
+  /** IANA zone its hours are written in. */
+  timezone: string;
+  /** The host's default: new appointments start on it. */
+  isDefault: boolean;
+  /** How many appointments use it (editing it changes every one of them). */
+  appointmentCount: number;
+  updatedAt: string;
+}
+
+export interface ScheduleDetail extends ScheduleSummary {
+  weeklyHours: WeeklyHoursInput[];
+  dateOverrides: DateOverrideInput[];
+}
+
+/** Time a host can't be booked (`/site-api/time-off`): every appointment of that host skips it. */
+export interface TimeOff {
+  id: number;
+  hostId: number;
+  startsAt: string;
+  endsAt: string;
+  /** Private to the host and staff. */
+  note: string | null;
+}
+
+export interface TimeOffPage {
+  items: TimeOff[];
+  /** Pass back as `?cursor=`; null on the last page. */
+  nextCursor: string | null;
 }
 
 export interface BookingSettings {

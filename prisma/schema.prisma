@@ -37,20 +37,20 @@ datasource db {
 /// A person with an account on this site. `email` is stored trimmed and
 /// lower-cased. Only the user and holders of `site:user:read` ever see it.
 model User {
-  id              Int       @id @default(autoincrement())
-  email           String    @unique @db.VarChar(254)
+  id                Int       @id @default(autoincrement())
+  email             String    @unique @db.VarChar(254)
   /// The platform's opaque id, on the site owner's account only (src/platform/auth/owner.ts).
-  platformOwnerId String?   @unique @map("platform_owner_id") @db.VarChar(64)
+  platformOwnerId   String?   @unique @map("platform_owner_id") @db.VarChar(64)
   /// A versioned hash string (src/platform/auth/password.ts).
-  passwordHash    String    @map("password_hash") @db.VarChar(255)
-  name            String    @db.VarChar(80)
+  passwordHash      String    @map("password_hash") @db.VarChar(255)
+  name              String    @db.VarChar(80)
   /// `active` or `suspended`.
-  status          String    @default("active") @db.VarChar(16)
-  emailVerifiedAt DateTime? @map("email_verified_at")
+  status            String    @default("active") @db.VarChar(16)
+  emailVerifiedAt   DateTime? @map("email_verified_at")
   /// Bumped on password change, logout-all and suspension: every access token
   /// carrying an older value stops working at once.
-  sessionVersion  Int       @default(1) @map("session_version")
-  lastLoginAt     DateTime? @map("last_login_at")
+  sessionVersion    Int       @default(1) @map("session_version")
+  lastLoginAt       DateTime? @map("last_login_at")
   /// Two-step sign-in (src/platform/auth/two-factor.ts): the authenticator secret, SEALED
   /// (never in clear), set once the user confirmed a first code (`totpEnabledAt`).
   totpSecretSealed  String?   @map("totp_secret_sealed") @db.VarChar(255)
@@ -59,8 +59,8 @@ model User {
   totpEnabledAt     DateTime? @map("totp_enabled_at")
   /// The 30-second step of the last accepted code: that code (and older) never works again.
   totpLastStep      Int?      @map("totp_last_step")
-  createdAt       DateTime  @default(now()) @map("created_at")
-  updatedAt       DateTime  @updatedAt @map("updated_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   roles              UserRole[]
   refreshTokens      RefreshToken[]
@@ -488,11 +488,15 @@ model Appointment {
   maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String   @default("DRAFT") @db.VarChar(8)
+  /// The schedule its hours come from (Restrict: a schedule in use can't be deleted); null = its own
+  /// `weeklyHours` / `dateOverrides` in `timezone`. Linked, the schedule's hours and zone apply.
+  scheduleId              Int?     @map("schedule_id")
   /// Who created it (`users.id`, no foreign key).
   createdBy               Int      @map("created_by")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
+  schedule      AvailabilitySchedule? @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
   weeklyHours   WeeklyHours[]
   dateOverrides DateOverride[]
   questions     InviteeQuestion[]
@@ -502,38 +506,70 @@ model Appointment {
   @@index([status, id])
   @@index([type, id])
   @@index([hostId, id])
+  @@index([scheduleId])
   @@map("appointments")
 }
 
-/// One open range on a weekday (0 = Sunday … 6 = Saturday), in minutes after local midnight.
+/// A host's reusable availability: weekly hours and date overrides in one time zone. Appointments link
+/// to it (`appointments.schedule_id`), so editing it changes every appointment that uses it. One default
+/// per host (partial unique index `availability_schedules_owner_default_key` in the migration).
+model AvailabilitySchedule {
+  id        Int      @id @default(autoincrement())
+  /// The host it belongs to (`users.id`, no foreign key, as `appointments.host_id`).
+  ownerId   Int      @map("owner_id")
+  name      String   @db.VarChar(60)
+  /// IANA zone the hours are written in.
+  timezone  String   @default("UTC") @db.VarChar(64)
+  /// The host's default: new appointments start on it.
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  weeklyHours   WeeklyHours[]
+  dateOverrides DateOverride[]
+  appointments  Appointment[]
+
+  @@index([ownerId, id])
+  @@map("availability_schedules")
+}
+
+/// One open range on a weekday (0 = Sunday … 6 = Saturday), in minutes after local midnight. It belongs
+/// to an appointment (its own hours) OR a schedule: exactly one of the two (CHECK in the migration).
 model WeeklyHours {
   id            Int      @id @default(autoincrement())
-  appointmentId Int      @map("appointment_id")
+  appointmentId Int?     @map("appointment_id")
+  scheduleId    Int?     @map("schedule_id")
   weekday       Int      @db.SmallInt
   startMin      Int      @map("start_min")
   endMin        Int      @map("end_min")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointment Appointment?          @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  schedule    AvailabilitySchedule? @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
 
   @@index([appointmentId, weekday])
+  @@index([scheduleId, weekday])
   @@map("weekly_hours")
 }
 
 /// Hours for one date instead of the weekly ones: a range, or closed (`start_min`/`end_min` null).
+/// An appointment's OR a schedule's, as `WeeklyHours`.
 model DateOverride {
   id            Int      @id @default(autoincrement())
-  appointmentId Int      @map("appointment_id")
+  appointmentId Int?     @map("appointment_id")
+  scheduleId    Int?     @map("schedule_id")
   date          DateTime @db.Date
   startMin      Int?     @map("start_min")
   endMin        Int?     @map("end_min")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointment Appointment?          @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  schedule    AvailabilitySchedule? @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
 
   @@index([appointmentId, date])
+  @@index([scheduleId, date])
   @@map("date_overrides")
 }
 
@@ -614,7 +650,7 @@ model Booking {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  appointment Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   hosts       BookingHost[]
 
   @@index([appointmentId, startsAt])
@@ -657,6 +693,25 @@ model HostProfile {
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("host_profiles")
+}
+
+/// Time a host can't be booked: for now their time off (`kind` 1; 2 and 3 are kept for outside calendars).
+/// `host_id` is the key `booking_hosts` uses (the host's `users.id`, or minus the appointment's id when it
+/// has no host). The slot read and the booking check subtract these, read on the GiST index
+/// `busy_blocks_host_range_idx` (host, tstzrange(starts_at, ends_at)) in the migration; Prisma's schema
+/// can't show it.
+model BusyBlock {
+  id        BigInt   @id @default(autoincrement())
+  hostId    Int      @map("host_id")
+  kind      Int      @default(1) @db.SmallInt
+  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt    DateTime @map("ends_at") @db.Timestamptz(3)
+  /// A short private note ("Holiday"), shown only to the host and staff.
+  note      String?  @db.VarChar(80)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("busy_blocks")
 }
 
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.

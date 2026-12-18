@@ -1,0 +1,277 @@
+import type {Context} from 'hono';
+import {Hono} from 'hono';
+import {validator} from 'hono/validator';
+
+import {BOOKING_LIMITS as L, type ScheduleDetail, type ScheduleSummary} from '../../lib/booking';
+import type {Prisma} from '../../generated/prisma/client';
+import {audit} from '../../platform/auth';
+import type {PrismaClient} from '../../platform/db';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import type {Viewer} from '../../platform/types';
+import {PERMISSIONS} from '../permissions';
+import {isTimeZone} from '../slots';
+import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, parseWeeklyHours, type OverrideRow, type WeeklyRow} from './appointments';
+
+/**
+ * Availability schedules: a host's named weekly hours + date overrides in one time zone. Appointments
+ * LINK to one (`appointments.schedule_id`), so editing it changes every appointment that uses it: a
+ * save clears the cached view of each of them (`clearAppointmentCaches`). docs/API.md has every
+ * request and answer.
+ *
+ * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own):
+ *   GET    /site-api/schedules?ownerId=     a host's schedules (default: mine), the default first
+ *   GET    /site-api/schedules/:id
+ *   POST   /site-api/schedules              {ownerId?, name, timezone, isDefault?, weeklyHours, dateOverrides}
+ *   PATCH  /site-api/schedules/:id          any of those but ownerId; hours given = replaced
+ *   DELETE /site-api/schedules/:id          409 `schedule_in_use` while an appointment links it
+ * Another host's schedule (without `manage`) is a 404, never a 403: no oracle.
+ */
+
+type Fields = Record<string, string>;
+const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields});
+
+const idOf = (value: unknown) => {
+  const n = Number(value);
+  return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+};
+
+/**
+ * Whose schedules or time off a request is about: mine by default; another user only for holders of
+ * `site:schedule:manage` (all), and only an active user. Anything else is null: the route answers 404.
+ */
+export async function ownerFor(c: Context, db: PrismaClient, asked: number | undefined): Promise<number | null> {
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  if (asked === undefined || asked === me) return me;
+  if ((await permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE)) !== 'all') return null;
+  const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
+  return user?.id ?? null;
+}
+
+/** Which rows the viewer may manage: every host's (`all`, `site:schedule:manage`) or only their own (`me`). */
+export async function ownScope(c: Context): Promise<{all: boolean; me: number}> {
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  return {all: (await permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE)) === 'all', me};
+}
+
+/** `?ownerId=` / `?hostId=`: absent = mine; anything but an id is a 404. */
+export const ownerQuery = (key: 'ownerId' | 'hostId') =>
+  validator('query', (value, c) => {
+    const raw = value[key];
+    const cursor = typeof value.cursor === 'string' ? value.cursor : '';
+    if (raw === undefined || raw === '') return {owner: undefined, cursor};
+    const owner = idOf(raw);
+    return owner ? {owner, cursor} : c.json(problem('not_found', 'No such host.'), 404);
+  });
+
+interface ScheduleInput {
+  ownerId?: number;
+  name?: string;
+  timezone?: string;
+  isDefault?: boolean;
+  weeklyHours?: WeeklyRow[];
+  dateOverrides?: OverrideRow[];
+}
+
+/** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
+export function parseSchedule(raw: unknown, partial: boolean): {input: ScheduleInput; fields: Fields} {
+  const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const input: ScheduleInput = {};
+  const fields: Fields = {};
+  const has = (key: string) => v[key] !== undefined;
+  const need = (key: string) => has(key) || !partial;
+
+  if (!partial && v.ownerId !== undefined && v.ownerId !== null) {
+    if (typeof v.ownerId !== 'number' || !Number.isSafeInteger(v.ownerId) || v.ownerId < 1) fields.ownerId = 'Choose a host.';
+    else input.ownerId = v.ownerId;
+  }
+  if (need('name')) {
+    const name = typeof v.name === 'string' ? v.name.trim() : '';
+    if (!name || name.length > L.scheduleName) fields.name = `A name needs 1 to ${L.scheduleName} characters.`;
+    else input.name = name;
+  }
+  if (need('timezone')) {
+    const tz = v.timezone ?? 'UTC';
+    if (!isTimeZone(tz)) fields.timezone = 'Choose a time zone, like Europe/London.';
+    else input.timezone = tz;
+  }
+  if (has('isDefault')) {
+    if (typeof v.isDefault !== 'boolean') fields.isDefault = 'Choose yes or no.';
+    else input.isDefault = v.isDefault;
+  }
+  if (need('weeklyHours')) {
+    const out = parseWeeklyHours(v.weeklyHours, fields);
+    if (out) input.weeklyHours = out;
+  }
+  if (need('dateOverrides')) {
+    const out = parseDateOverrides(v.dateOverrides, fields);
+    if (out) input.dateOverrides = out;
+  }
+  return {input, fields};
+}
+
+const scheduleBody = (partial: boolean) =>
+  validator('json', (value, c) => {
+    const {input, fields} = parseSchedule(value, partial);
+    if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+    return input;
+  });
+
+const summarySelect = {
+  id: true,
+  ownerId: true,
+  name: true,
+  timezone: true,
+  isDefault: true,
+  updatedAt: true,
+  // How many appointments link it, in the same query (a subquery on `appointments_schedule_id_idx`).
+  _count: {select: {appointments: true}},
+} satisfies Prisma.AvailabilityScheduleSelect;
+
+const detailSelect = {
+  ...summarySelect,
+  weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
+  dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
+} satisfies Prisma.AvailabilityScheduleSelect;
+
+type SummaryRow = Prisma.AvailabilityScheduleGetPayload<{select: typeof summarySelect}>;
+type DetailRow = Prisma.AvailabilityScheduleGetPayload<{select: typeof detailSelect}>;
+
+const toSummary = (row: SummaryRow): ScheduleSummary => ({
+  id: row.id,
+  ownerId: row.ownerId,
+  name: row.name,
+  timezone: row.timezone,
+  isDefault: row.isDefault,
+  appointmentCount: row._count.appointments,
+  updatedAt: row.updatedAt.toISOString(),
+});
+
+const toDetail = (row: DetailRow): ScheduleDetail => ({...toSummary(row), ...hoursOut(row)});
+
+const notFound = (c: Context) => c.json(problem('not_found', 'No such schedule.'), 404);
+
+const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
+
+export const scheduleRoutes = new Hono()
+  .get('/', ownerQuery('ownerId'), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const owner = await ownerFor(c, c.var.db, c.req.valid('query').owner);
+    if (!owner) return c.json(problem('not_found', 'No such host.'), 404);
+    // Bounded by the per-host cap (`schedulesPerHost`), so one page. Index: (owner_id, id).
+    const rows = await c.var.db.availabilitySchedule.findMany({
+      where: {ownerId: owner},
+      select: summarySelect,
+      orderBy: [{isDefault: 'desc'}, {id: 'asc'}],
+      take: L.schedulesPerHost,
+    });
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: rows.map(toSummary)});
+  })
+
+  .get('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    const {all, me} = await ownScope(c);
+    const row = id ? await c.var.db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: detailSelect}) : null;
+    if (!row) return notFound(c);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({schedule: toDetail(row)});
+  })
+
+  .post('/', scheduleBody(false), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const owner = await ownerFor(c, db, input.ownerId);
+    if (!owner) return c.json(problem('not_found', 'No such host.'), 404);
+    const existing = await db.availabilitySchedule.findMany({where: {ownerId: owner}, select: {id: true, isDefault: true}, take: L.schedulesPerHost});
+    if (existing.length >= L.schedulesPerHost) {
+      return c.json(problem('too_many_schedules', `A host keeps at most ${L.schedulesPerHost} schedules. Delete one first.`), 409);
+    }
+    // A host's first schedule is their default; making another the default unsets the old one.
+    const isDefault = input.isDefault === true || !existing.some(s => s.isDefault);
+    const create = db.availabilitySchedule.create({
+      data: {
+        ownerId: owner,
+        name: input.name!,
+        timezone: input.timezone!,
+        isDefault,
+        weeklyHours: {create: input.weeklyHours ?? []},
+        dateOverrides: {create: overrideData(input.dateOverrides ?? [])},
+      },
+      select: detailSelect,
+    });
+    let row;
+    try {
+      row = isDefault
+        ? (await db.$transaction([db.availabilitySchedule.updateMany({where: {ownerId: owner, isDefault: true}, data: {isDefault: false}}), create]))[1]
+        : await create;
+    } catch (error) {
+      // Two defaults at once (`availability_schedules_owner_default_key`): the other save won.
+      if (isUnique(error)) return c.json(problem('conflict', 'Another change to these schedules just happened. Try again.'), 409);
+      throw error;
+    }
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'schedule_created', target: ['schedule', row.id], meta: {ownerId: owner}});
+    return c.json({schedule: toDetail(row)}, 201);
+  })
+
+  .patch('/:id', scheduleBody(true), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const {all, me} = await ownScope(c);
+    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: {id: true, ownerId: true, isDefault: true}}) : null;
+    if (!found) return notFound(c);
+    if (input.isDefault === false && found.isDefault) {
+      return c.json(invalid({isDefault: 'Make another schedule the default instead.'}), 422);
+    }
+    // Hours given = replaced as a whole (one update: Prisma runs it in one transaction).
+    const update = db.availabilitySchedule.update({
+      where: {id: found.id},
+      data: {
+        ...(input.name !== undefined ? {name: input.name} : {}),
+        ...(input.timezone !== undefined ? {timezone: input.timezone} : {}),
+        ...(input.isDefault ? {isDefault: true} : {}),
+        ...(input.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
+        ...(input.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}} : {}),
+      },
+      select: detailSelect,
+    });
+    let row;
+    try {
+      row =
+        input.isDefault && !found.isDefault
+          ? (await db.$transaction([db.availabilitySchedule.updateMany({where: {ownerId: found.ownerId, isDefault: true}, data: {isDefault: false}}), update]))[1]
+          : await update;
+    } catch (error) {
+      if (isUnique(error)) return c.json(problem('conflict', 'Another change to these schedules just happened. Try again.'), 409);
+      throw error;
+    }
+    // Every appointment using it now has other hours: clear each cached view (bounded, see the helper).
+    await clearAppointmentCaches(db, {scheduleId: found.id});
+    return c.json({schedule: toDetail(row)});
+  })
+
+  .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const {all, me} = await ownScope(c);
+    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: summarySelect}) : null;
+    if (!found) return notFound(c);
+    const inUse = () =>
+      c.json(problem('schedule_in_use', 'Appointments use this schedule. Give them other hours first, then delete it.'), 409);
+    if (found._count.appointments > 0) return inUse();
+    // Deleting the default hands it to the host's oldest other schedule, in the same transaction.
+    const next = found.isDefault
+      ? await db.availabilitySchedule.findFirst({where: {ownerId: found.ownerId, id: {not: found.id}}, select: {id: true}, orderBy: {id: 'asc'}})
+      : null;
+    try {
+      await db.$transaction([
+        db.availabilitySchedule.delete({where: {id: found.id}, select: {id: true}}),
+        ...(next ? [db.availabilitySchedule.update({where: {id: next.id}, data: {isDefault: true}, select: {id: true}})] : []),
+      ]);
+    } catch (error) {
+      // P2003: an appointment linked it since the check (Restrict).
+      if ((error as {code?: unknown} | null)?.code === 'P2003') return inUse();
+      throw error;
+    }
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'schedule_deleted', target: ['schedule', found.id], meta: {ownerId: found.ownerId}});
+    return c.json({ok: true});
+  });

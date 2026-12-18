@@ -62,7 +62,7 @@ import {loadBookingSettings} from './booking-settings';
  *
  * Seats are taken with ONE conditional statement under a per-host advisory lock (a short
  * transaction: lock, free the host's lapsed holds, then one CTE that checks the seat, the host's
- * other time and the meeting limits and inserts the booking and its `booking_hosts` interval), so
+ * other time (bookings and time off) and the meeting limits and inserts the booking and its `booking_hosts` interval), so
  * two people can never take the last seat at once. The GiST exclusion constraint on
  * `booking_hosts` is the backstop no code path can get around (`23P01` → 409).
  */
@@ -174,8 +174,9 @@ const MINUTE_MASK = 4294967295;
 
 /**
  * SQL: what stands in the way of a seat of `a` at [start, end), ignoring booking `except`. Common table
- * expressions `ap` and `chk`; `chk` has `has_seat`, `clash`, `over_limit` and `dup`. Read under the
- * host's lock, on the GiST index (the host's rows only), with the limits read fresh from the tables.
+ * expressions `ap` and `chk`; `chk` has `has_seat`, `clash` (the host's other bookings or busy time,
+ * buffers included), `over_limit` and `dup`. Read under the host's lock, on the GiST indexes (the
+ * host's rows only), with the limits read fresh from the tables.
  * `guestEmail`: the "one per email" rule for an address that belongs to an account.
  */
 function seatChecks(a: LiveAppointment, start: Date, end: Date, except: number, guestEmail: string | null) {
@@ -224,7 +225,11 @@ function seatChecks(a: LiveAppointment, start: Date, end: Date, except: number, 
     s AS (
       SELECT
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
-        EXISTS (SELECT 1 FROM "booking_hosts" h WHERE ${live} AND h."seat_key" <> ${seat} AND ${near}) AS clash
+        EXISTS (SELECT 1 FROM "booking_hosts" h WHERE ${live} AND h."seat_key" <> ${seat} AND ${near})
+          OR EXISTS (
+            SELECT 1 FROM "busy_blocks" bb
+            WHERE bb."host_id" = ${key} AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+          ) AS clash
     ),
     chk AS (
       SELECT s.taken < ap."capacity" AS has_seat, s.clash, (s.taken = 0 AND ${overLimitSql}) AS over_limit, ${dup} AS dup

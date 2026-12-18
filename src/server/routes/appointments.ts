@@ -98,12 +98,15 @@ export interface LiveAppointment {
   hostName: string | null;
   bufferBeforeMin: number;
   bufferAfterMin: number;
+  /** The zone its hours are in: its schedule's when it links one, else its own. */
   timezone: string;
   bookingWindowDays: number;
   minNoticeMin: number;
   capacity: number;
   confirmationRedirectUrl: string | null;
   reminderMin: number | null;
+  /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
+  scheduleId?: number | null;
   weekly: {weekday: number; startMin: number; endMin: number}[];
   overrides: {date: string; startMin: number | null; endMin: number | null}[];
   questions: InviteeQuestion[];
@@ -115,11 +118,24 @@ export interface LiveAppointment {
 }
 
 const cacheKey = (slug: string) => `appointment:slug:${slug}`;
+
+/**
+ * Clears the cached public view of every appointment `where` matches (the availability schedule they
+ * share changed). Bounded: a schedule has a handful, 500 at most.
+ */
+export async function clearAppointmentCaches(db: PrismaClient, where: Prisma.AppointmentWhereInput): Promise<void> {
+  const rows = await db.appointment.findMany({where, select: {slug: true}, orderBy: {id: 'desc'}, take: 500});
+  await Promise.all(rows.map(a => cache.del(cacheKey(a.slug))));
+}
 /** The sitemap list (LIVE standard appointments); cleared by every save. */
 const SITEMAP_KEY = 'appointment:sitemap';
 const SITEMAP_LIMIT = 1000;
 
-/** A LIVE appointment by slug, or null. One query on a miss (+ the host's name and limits, together). */
+/**
+ * A LIVE appointment by slug, or null, with the hours that apply: its schedule's (and that schedule's
+ * zone) when it links one, else its own. One query on a miss (the schedule joined in), + the host's
+ * name and limits, together. Cleared by an appointment save and by a save of its schedule.
+ */
 export async function loadLiveAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
   return cache.getOrSet(cacheKey(slug), DAY_SECONDS, async () => {
@@ -150,13 +166,22 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         maxPerDay: true,
         maxPerWeek: true,
         maxPerMonth: true,
+        scheduleId: true,
         weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
         dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
+        schedule: {
+          select: {
+            timezone: true,
+            weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
+            dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
+          },
+        },
         questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
         prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
       },
     });
     if (!row) return null;
+    const hours = row.schedule ?? row;
     const [host, profile] = row.hostId
       ? await Promise.all([
           db.user.findUnique({where: {id: row.hostId}, select: {name: true}}),
@@ -179,14 +204,15 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       hostName: host?.name ?? null,
       bufferBeforeMin: row.bufferBeforeMin,
       bufferAfterMin: row.bufferAfterMin,
-      timezone: row.timezone,
+      timezone: row.schedule?.timezone ?? row.timezone,
       bookingWindowDays: row.bookingWindowDays,
       minNoticeMin: row.minNoticeMin,
       capacity: row.capacity,
       confirmationRedirectUrl: row.confirmationRedirectUrl,
       reminderMin: row.reminderMin,
-      weekly: row.weeklyHours,
-      overrides: row.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
+      scheduleId: row.scheduleId,
+      weekly: hours.weeklyHours,
+      overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
       questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
       priceKeys: row.prices.map(p => p.priceKey),
       limits: limitsOf(row),
@@ -224,27 +250,33 @@ export const slotRulesOf = (a: LiveAppointment): SlotRules => ({
  */
 export const hostKeyOf = (a: {id: number; hostId: number | null}): number => a.hostId ?? -a.id;
 
-type IntervalRow = {appointment_id: number; start_min: number; blocked_from: Date; blocked_to: Date};
+type IntervalRow = {appointment_id: number; start_min: number; blocked_from: Date; blocked_to: Date; busy: boolean};
 
 /**
  * The host's active booked time over `intervalWindow` (every appointment of that host; holds that
- * ran out are left out): ONE query on the `booking_hosts_no_overlap` GiST index, so it reads that
- * host's rows only, however many bookings the site has. `except`: a booking being moved.
+ * ran out are left out) and their busy time (time off, `busy_blocks`): ONE query, each half on its
+ * GiST index (`booking_hosts_no_overlap`, `busy_blocks_host_range_idx`), so it reads that host's rows
+ * only, however many bookings the site has. `except`: a booking being moved.
  */
 export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0): Promise<Interval[]> {
   const window = intervalWindow(slotRulesOf(a), range);
   const rows = await db.$queryRaw<IntervalRow[]>`
-    SELECT ("seat_key" >> 32)::int AS appointment_id, ("seat_key" & 4294967295)::int AS start_min, "blocked_from", "blocked_to"
+    SELECT ("seat_key" >> 32)::int AS appointment_id, ("seat_key" & 4294967295)::int AS start_min, "blocked_from", "blocked_to", false AS busy
     FROM "booking_hosts"
     WHERE "host_id" = ${hostKeyOf(a)} AND "active" AND ("hold_until" IS NULL OR "hold_until" > now())
       AND tstzrange("blocked_from", "blocked_to") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
       AND "booking_id" <> ${except}
+    UNION ALL
+    SELECT 0, 0, "starts_at", "ends_at", true
+    FROM "busy_blocks"
+    WHERE "host_id" = ${hostKeyOf(a)} AND tstzrange("starts_at", "ends_at") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
     LIMIT 5000`;
   return rows.map(r => ({
     appointmentId: r.appointment_id,
     startMs: r.start_min * 60_000,
     from: new Date(r.blocked_from).getTime(),
     to: new Date(r.blocked_to).getTime(),
+    ...(r.busy ? {busy: true} : {}),
   }));
 }
 
@@ -325,6 +357,8 @@ export interface AppointmentInput {
   maxPerDay?: number | null;
   maxPerWeek?: number | null;
   maxPerMonth?: number | null;
+  /** A schedule of the appointment's host; null = its own hours. */
+  scheduleId?: number | null;
   status?: AppointmentStatus;
   weeklyHours?: {weekday: number; startMin: number; endMin: number}[];
   dateOverrides?: {date: string; startMin: number | null; endMin: number | null}[];
@@ -336,6 +370,87 @@ const overlaps = (ranges: Array<[number, number]>) => {
   const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
   return sorted.some((r, i) => i > 0 && r[0] < sorted[i - 1]![1]);
 };
+
+export type WeeklyRow = {weekday: number; startMin: number; endMin: number};
+export type OverrideRow = {date: string; startMin: number | null; endMin: number | null};
+
+/**
+ * Weekly hours as sent (`[{weekday, start, end}]`, undefined = none), checked: the rows to store, or
+ * undefined with `fields.weeklyHours` set. The one check for an appointment's own hours and a schedule's.
+ */
+export function parseWeeklyHours(raw: unknown, fields: Fields): WeeklyRow[] | undefined {
+  const list = raw === undefined ? [] : raw;
+  const out: WeeklyRow[] = [];
+  if (!Array.isArray(list) || list.length > L.weeklyHours) {
+    fields.weeklyHours = `Add at most ${L.weeklyHours} ranges.`;
+    return undefined;
+  }
+  for (const item of list as Array<Partial<WeeklyHoursInput>>) {
+    const startMin = timeToMinutes(String(item?.start ?? ''));
+    const endMin = timeToMinutes(String(item?.end ?? ''));
+    const weekday = item?.weekday;
+    if (typeof weekday !== 'number' || !Number.isInteger(weekday) || weekday < 0 || weekday > 6 || startMin === null || endMin === null || startMin >= endMin || startMin >= 1440) {
+      fields.weeklyHours = 'Each range needs a weekday and a start before its end, like 09:00 to 17:00.';
+      return undefined;
+    }
+    out.push({weekday, startMin, endMin});
+  }
+  for (let d = 0; d < 7; d++) {
+    if (overlaps(out.filter(r => r.weekday === d).map(r => [r.startMin, r.endMin]))) {
+      fields.weeklyHours = 'Ranges on the same day must not overlap.';
+      return undefined;
+    }
+  }
+  return out;
+}
+
+/** Date overrides as sent (`[{date, closed, start, end}]`, undefined = none), checked as `parseWeeklyHours`. */
+export function parseDateOverrides(raw: unknown, fields: Fields): OverrideRow[] | undefined {
+  const list = raw === undefined ? [] : raw;
+  const out: OverrideRow[] = [];
+  if (!Array.isArray(list) || list.length > L.dateOverrides) {
+    fields.dateOverrides = `Add at most ${L.dateOverrides} date changes.`;
+    return undefined;
+  }
+  for (const item of list as Array<Partial<DateOverrideInput>>) {
+    if (!isCalendarDate(item?.date)) {
+      fields.dateOverrides = 'Each date change needs a date like 2026-12-24.';
+      return undefined;
+    }
+    if (item.closed === true) {
+      out.push({date: item.date, startMin: null, endMin: null});
+      continue;
+    }
+    const startMin = timeToMinutes(String(item.start ?? ''));
+    const endMin = timeToMinutes(String(item.end ?? ''));
+    if (startMin === null || endMin === null || startMin >= endMin || startMin >= 1440) {
+      fields.dateOverrides = 'Each date change is closed, or has a start before its end.';
+      return undefined;
+    }
+    out.push({date: item.date, startMin, endMin});
+  }
+  for (const date of new Set(out.map(o => o.date))) {
+    const day = out.filter(o => o.date === date);
+    if (day.some(o => o.startMin === null) && day.length > 1) fields.dateOverrides = 'A closed date cannot also have hours.';
+    else if (overlaps(day.filter(o => o.startMin !== null).map(o => [o.startMin!, o.endMin!]))) fields.dateOverrides = 'Hours on the same date must not overlap.';
+    if (fields.dateOverrides) return undefined;
+  }
+  return out;
+}
+
+/** Stored hours back to the API's shape (`09:00`, `closed`). */
+export const hoursOut = (row: {weeklyHours: WeeklyRow[]; dateOverrides: Array<{date: Date; startMin: number | null; endMin: number | null}>}) => ({
+  weeklyHours: row.weeklyHours.map(w => ({weekday: w.weekday, start: minutesToTime(w.startMin), end: minutesToTime(w.endMin)})),
+  dateOverrides: row.dateOverrides.map(o => ({
+    date: o.date.toISOString().slice(0, 10),
+    closed: o.startMin === null,
+    start: o.startMin === null ? null : minutesToTime(o.startMin),
+    end: o.endMin === null ? null : minutesToTime(o.endMin),
+  })),
+});
+
+/** Override rows as Prisma writes them (a `date` column). */
+export const overrideData = (rows: OverrideRow[]) => rows.map(o => ({...o, date: new Date(`${o.date}T00:00:00Z`)}));
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
 export function parseAppointment(raw: unknown, partial: boolean): {input: AppointmentInput; fields: Fields} {
@@ -449,6 +564,11 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
     if (has(key)) input[key] = optionalInt(key, L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`);
   }
+  if (has('scheduleId')) {
+    if (v.scheduleId === null || v.scheduleId === '') input.scheduleId = null;
+    else if (typeof v.scheduleId !== 'number' || !Number.isSafeInteger(v.scheduleId) || v.scheduleId < 1) fields.scheduleId = 'Choose a schedule.';
+    else input.scheduleId = v.scheduleId;
+  }
   if (need('status')) {
     const status = v.status ?? 'DRAFT';
     if (!(APPOINTMENT_STATUSES as readonly unknown[]).includes(status)) fields.status = 'Choose Draft or Live.';
@@ -456,60 +576,12 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   }
 
   if (need('weeklyHours')) {
-    const list = v.weeklyHours === undefined ? [] : v.weeklyHours;
-    const out: NonNullable<AppointmentInput['weeklyHours']> = [];
-    if (!Array.isArray(list) || list.length > L.weeklyHours) fields.weeklyHours = `Add at most ${L.weeklyHours} ranges.`;
-    else {
-      for (const item of list as Array<Partial<WeeklyHoursInput>>) {
-        const startMin = timeToMinutes(String(item?.start ?? ''));
-        const endMin = timeToMinutes(String(item?.end ?? ''));
-        const weekday = item?.weekday;
-        if (typeof weekday !== 'number' || !Number.isInteger(weekday) || weekday < 0 || weekday > 6 || startMin === null || endMin === null || startMin >= endMin || startMin >= 1440) {
-          fields.weeklyHours = 'Each range needs a weekday and a start before its end, like 09:00 to 17:00.';
-          break;
-        }
-        out.push({weekday, startMin, endMin});
-      }
-      for (let d = 0; d < 7 && !fields.weeklyHours; d++) {
-        if (overlaps(out.filter(r => r.weekday === d).map(r => [r.startMin, r.endMin]))) fields.weeklyHours = 'Ranges on the same day must not overlap.';
-      }
-      if (!fields.weeklyHours) input.weeklyHours = out;
-    }
+    const out = parseWeeklyHours(v.weeklyHours, fields);
+    if (out) input.weeklyHours = out;
   }
-
   if (need('dateOverrides')) {
-    const list = v.dateOverrides === undefined ? [] : v.dateOverrides;
-    const out: NonNullable<AppointmentInput['dateOverrides']> = [];
-    if (!Array.isArray(list) || list.length > L.dateOverrides) fields.dateOverrides = `Add at most ${L.dateOverrides} date changes.`;
-    else {
-      for (const item of list as Array<Partial<DateOverrideInput>>) {
-        if (!isCalendarDate(item?.date)) {
-          fields.dateOverrides = 'Each date change needs a date like 2026-12-24.';
-          break;
-        }
-        if (item.closed === true) {
-          out.push({date: item.date, startMin: null, endMin: null});
-          continue;
-        }
-        const startMin = timeToMinutes(String(item.start ?? ''));
-        const endMin = timeToMinutes(String(item.end ?? ''));
-        if (startMin === null || endMin === null || startMin >= endMin || startMin >= 1440) {
-          fields.dateOverrides = 'Each date change is closed, or has a start before its end.';
-          break;
-        }
-        out.push({date: item.date, startMin, endMin});
-      }
-      if (!fields.dateOverrides) {
-        const dates = new Set(out.map(o => o.date));
-        for (const date of dates) {
-          const day = out.filter(o => o.date === date);
-          if (day.some(o => o.startMin === null) && day.length > 1) fields.dateOverrides = 'A closed date cannot also have hours.';
-          else if (overlaps(day.filter(o => o.startMin !== null).map(o => [o.startMin!, o.endMin!]))) fields.dateOverrides = 'Hours on the same date must not overlap.';
-          if (fields.dateOverrides) break;
-        }
-      }
-      if (!fields.dateOverrides) input.dateOverrides = out;
-    }
+    const out = parseDateOverrides(v.dateOverrides, fields);
+    if (out) input.dateOverrides = out;
   }
 
   if (need('questions')) {
@@ -627,6 +699,7 @@ const adminSelect = {
   maxPerDay: true,
   maxPerWeek: true,
   maxPerMonth: true,
+  scheduleId: true,
   createdAt: true,
   updatedAt: true,
   weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
@@ -710,13 +783,8 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     maxPerDay: row.maxPerDay,
     maxPerWeek: row.maxPerWeek,
     maxPerMonth: row.maxPerMonth,
-    weeklyHours: row.weeklyHours.map(w => ({weekday: w.weekday, start: minutesToTime(w.startMin), end: minutesToTime(w.endMin)})),
-    dateOverrides: row.dateOverrides.map(o => ({
-      date: o.date.toISOString().slice(0, 10),
-      closed: o.startMin === null,
-      start: o.startMin === null ? null : minutesToTime(o.startMin),
-      end: o.endMin === null ? null : minutesToTime(o.endMin),
-    })),
+    scheduleId: row.scheduleId,
+    ...hoursOut(row),
     questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
     priceKeys: row.prices.map(p => p.priceKey),
     createdAt: row.createdAt.toISOString(),
@@ -741,7 +809,7 @@ const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? j
 
 const childData = (input: AppointmentInput) => ({
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
-  ...(input.dateOverrides ? {dateOverrides: {create: input.dateOverrides.map(o => ({...o, date: new Date(`${o.date}T00:00:00Z`)}))}} : {}),
+  ...(input.dateOverrides ? {dateOverrides: {create: overrideData(input.dateOverrides)}} : {}),
   ...(input.questions ? {questions: {create: input.questions.map(questionRow)}} : {}),
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
 });
@@ -762,6 +830,15 @@ export function isOverlapError(error: unknown): boolean {
     e?.meta?.driverAdapterError?.cause?.originalCode === '23P01' ||
     (typeof e?.message === 'string' && /23P01|booking_hosts_no_overlap|exclusion constraint/i.test(e.message))
   );
+}
+
+const NOT_HOSTS_SCHEDULE = "Choose one of the host's schedules, or this appointment's own hours.";
+
+/** True when `scheduleId` is null (its own hours) or a schedule `hostId` owns. One indexed read. */
+async function scheduleOf(db: PrismaClient, hostId: number | null, scheduleId: number | null | undefined): Promise<boolean> {
+  if (!scheduleId) return true;
+  if (!hostId) return false;
+  return Boolean(await db.availabilitySchedule.findFirst({where: {id: scheduleId, ownerId: hostId}, select: {id: true}}));
 }
 
 /* ------------------------------ host limits ------------------------------ */
@@ -899,11 +976,13 @@ export const appointmentRoutes = new Hono()
     if (input.locationKind === 'IN_PERSON' && !input.locationText) {
       return c.json(invalid({locationText: 'Add the address for an in-person appointment.'}), 422);
     }
-    const [host, prices] = await Promise.all([
+    const [host, prices, scheduleOk] = await Promise.all([
       hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
       checkPrices(c.req.url, input.priceKeys),
+      scheduleOf(db, hostId, input.scheduleId),
     ]);
     if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
 
@@ -934,7 +1013,7 @@ export const appointmentRoutes = new Hono()
     const found = id
       ? await db.appointment.findFirst({
           where: {id, ...(scope === 'all' ? {} : {hostId: me})},
-          select: {id: true, slug: true, type: true, hostId: true, locationKind: true, locationText: true},
+          select: {id: true, slug: true, type: true, hostId: true, locationKind: true, locationText: true, scheduleId: true},
         })
       : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
@@ -946,22 +1025,26 @@ export const appointmentRoutes = new Hono()
     const address = input.locationText !== undefined ? input.locationText : found.locationText;
     if (kind === 'IN_PERSON' && !address) return c.json(invalid({locationText: 'Add the address for an in-person appointment.'}), 422);
 
-    const [host, prices] = await Promise.all([
+    // A linked schedule must be the (new) host's: checked when either changes.
+    const hostChanged = input.hostId !== undefined && input.hostId !== found.hostId;
+    const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
+    const checkSchedule = hostChanged || (input.scheduleId !== undefined && input.scheduleId !== found.scheduleId);
+    const [host, prices, scheduleOk] = await Promise.all([
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
       checkPrices(c.req.url, input.priceKeys),
+      checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
     ]);
     if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
+    if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
 
     // Children given = replaced as a whole (one update: Prisma runs it in one transaction).
     const children = {
       ...(input.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
-      ...(input.dateOverrides
-        ? {dateOverrides: {deleteMany: {}, create: input.dateOverrides.map(o => ({...o, date: new Date(`${o.date}T00:00:00Z`)}))}}
-        : {}),
+      ...(input.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}} : {}),
       ...(input.questions ? {questions: {deleteMany: {}, create: input.questions.map(questionRow)}} : {}),
       ...(input.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
     };

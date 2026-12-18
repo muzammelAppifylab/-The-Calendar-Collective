@@ -4,24 +4,25 @@
  * (`loadIntervals`, `routes/appointments.ts`), then asks this module which starts are free.
  *
  * Rules, in order, for every candidate start:
- *   1. Candidates come from the day's hours in the APPOINTMENT's timezone: the date overrides
+ *   1. Candidates come from the day's hours in the appointment's timezone (its schedule's, when it
+ *      links one; the caller resolves which hours apply): the date overrides
  *      for that date when there are any (closed = none), else the weekly hours of that weekday.
  *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range.
  *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`.
  *   3. Inside the requested range [rangeStart, rangeEnd).
  *   4. Capacity: intervals with the SAME seat (this appointment, this start) take seats;
  *      `remaining` = capacity − taken, and a full slot is left out.
- *   5. Clashes: any other interval of the host (buffers included) must not overlap this slot
- *      widened by the appointment's buffers.
+ *   5. Clashes: any other interval of the host (buffers included) and any of their busy time (time
+ *      off, `busy_blocks`) must not overlap this slot widened by the appointment's buffers.
  *   6. Meeting limits: a slot that would START a new meeting is left out when its day, week
  *      (from Monday) or month, in the appointment's zone, already holds the most meetings the
  *      appointment or the host allows. A seat in a group slot that already has people is not a
  *      new meeting.
  *
  * The sweep: candidates and intervals are sorted once, then walked together, so the cost is
- * O(c + b) after the sorts instead of O(c × b). The database keeps a host's active intervals
+ * O(c + b) after the sorts instead of O(c × b). The database keeps a host's booked intervals
  * from overlapping unless they share a seat (`booking_hosts_no_overlap`), so merged blocks each
- * belong to one seat.
+ * belong to one seat; busy time may overlap anything, and is never a seat.
  */
 
 const MINUTE = 60_000;
@@ -53,12 +54,15 @@ export const NO_LIMITS: MeetingLimits = {day: null, week: null, month: null};
 /**
  * Time a host has booked (a `booking_hosts` row). `appointmentId` + `startMs` is the seat: the seats
  * of one group slot share it, and may share the time. `from` / `to` include the booking's buffers.
+ * `busy`: time the host can't be booked that is not a meeting (time off, a `busy_blocks` row): it
+ * blocks every slot it touches, takes no seat and never counts toward a meeting limit.
  */
 export interface Interval {
   appointmentId: number;
   startMs: number;
   from: number;
   to: number;
+  busy?: boolean;
 }
 
 export interface SlotRules {
@@ -259,6 +263,8 @@ export function intervalWindow(rules: Pick<SlotRules, 'timezone' | 'limits' | 'h
 }
 
 const seatOf = (appointmentId: number, startMs: number) => `${appointmentId}:${startMs}`;
+/** The seat of busy time: no candidate's seat is ever this, so busy time always clashes. */
+const BUSY = 'busy';
 
 /** Meetings (distinct seats) per period: `a|d|2026-11-02`, `h|w|2026-11-02`, `h|m|2026-11-01`… */
 function countMeetings(rules: SlotRules, intervals: readonly Interval[]): Map<string, number> {
@@ -266,6 +272,7 @@ function countMeetings(rules: SlotRules, intervals: readonly Interval[]): Map<st
   const seen = new Set<string>();
   const bump = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
   for (const iv of intervals) {
+    if (iv.busy) continue;
     const seat = seatOf(iv.appointmentId, iv.startMs);
     if (seen.has(seat)) continue;
     seen.add(seat);
@@ -303,7 +310,7 @@ function blocksOf(intervals: readonly Interval[]): Block[] {
   const sorted = [...intervals].sort((x, y) => x.from - y.from || x.to - y.to);
   const blocks: Block[] = [];
   for (const iv of sorted) {
-    const seat = seatOf(iv.appointmentId, iv.startMs);
+    const seat = iv.busy ? BUSY : seatOf(iv.appointmentId, iv.startMs);
     const last = blocks.at(-1);
     if (last && last.seat === seat && iv.from < last.to) last.to = Math.max(last.to, iv.to);
     else blocks.push({from: iv.from, to: iv.to, seat});
@@ -336,8 +343,8 @@ function candidatesOf(rules: SlotRules, earliest: number, latest: number): Array
 
 /**
  * Every bookable slot of `rules` that starts in [rangeStart, rangeEnd), with the seats left.
- * `intervals` = the host's active booked time (this appointment's and every other one's), read
- * over `intervalWindow(rules, range)`. Sorted by start; at most `limit` slots.
+ * `intervals` = the host's active booked time (this appointment's and every other one's) and busy
+ * time, read over `intervalWindow(rules, range)`. Sorted by start; at most `limit` slots.
  */
 export function computeSlots(
   rules: SlotRules,
@@ -355,7 +362,7 @@ export function computeSlots(
   const after = rules.bufferAfterMin * MINUTE;
   const taken = new Map<string, number>();
   for (const iv of intervals) {
-    if (iv.appointmentId !== rules.appointmentId) continue;
+    if (iv.busy || iv.appointmentId !== rules.appointmentId) continue;
     const seat = seatOf(iv.appointmentId, iv.startMs);
     taken.set(seat, (taken.get(seat) ?? 0) + 1);
   }
