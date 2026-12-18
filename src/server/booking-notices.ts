@@ -6,6 +6,7 @@ import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
+import {BOOKING_LIMITS, changeWindowText} from '../lib/booking';
 import {enqueueEffects} from './effects';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {releaseHosts} from './pool';
@@ -35,6 +36,17 @@ export {whereLine};
  * The manage link's token is made IN the confirmation (only its hash is stored) and leaves the server
  * only in that email; the calendar file (`/site-api/bookings/by-token/<token>/invite.ics`) and the join
  * page (`/b/<token>/join`) use the same token. Later emails can't carry it: they point back to it.
+ *
+ * Guests (step 2.5, `booking_guests`): each gets the invitee's confirmation, rescheduled and cancelled
+ * emails in their own words, keyed per guest (`booking-77-guest-2-…`), after the invitee's and as best
+ * effort (a guest's failed send never holds the booking up). Their confirmation carries a token of their
+ * OWN (only its hash kept, `booking_guests.token_hash`) for the calendar file and the join page: never the
+ * manage link, so a guest can't cancel or move the booking. Guests get no automations (`automations.ts`:
+ * a rule's `guest` recipient is the invitee), no no-show email and never the cancel reason: as Calendly,
+ * only the booking's own notices go to them.
+ * The cancel reason (`cancel_note`) goes to the hosts in their cancelled email, and to the invitee when a
+ * host cancelled; those emails are templates whose every value (`{{reason}}`, names, title, time) the
+ * platform fills in and escapes.
  */
 
 export const NOTICE_KINDS = ['confirmed', 'rescheduled', 'cancelled', 'no-show'] as const;
@@ -68,6 +80,11 @@ interface Notice {
   path?: string;
   /** The email's own id (`email.md`): the booking, the notice, the start, who. Never an address. */
   key: string;
+  /**
+   * A template email: `subject` and `text` hold `{{name}}` tags and NOTHING else typed by a person; these
+   * are the values, filled in and escaped by the platform (`email.md` "Each person's own values").
+   */
+  template?: {ref: string; variables: Record<string, string>};
 }
 
 const escapeHtml = (value: string) =>
@@ -111,6 +128,9 @@ export async function sendNotice(notice: Notice): Promise<void> {
       subject: notice.subject.slice(0, 150),
       text,
       html: noticeHtml(notice.text, links, link),
+      ...(notice.template
+        ? {template: {ref: notice.template.ref, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
+        : {}),
       tags: ['booking'],
       idempotencyKey: notice.key,
     });
@@ -179,6 +199,7 @@ const bookingForEmail = {
   version: true,
   effectsVersion: true,
   cancelReason: true,
+  cancelNote: true,
   confirmationSentAt: true,
   lastNotice: true,
   locationKind: true,
@@ -192,10 +213,13 @@ const bookingForEmail = {
       timezone: true,
       notifyCancelled: true,
       notifyNoShow: true,
+      cancelCutoffMin: true,
     },
   },
   // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
+  // The guests the invitee added (step 2.5), in order.
+  guests: {select: {position: true, email: true}, orderBy: {position: 'asc'}, take: 10},
   // Its platform meeting, if one was made (one row per booking, host and target).
   syncs: {
     where: {target: PLATFORM_MEETING},
@@ -256,7 +280,7 @@ export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(
  * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
  * link. No token goes to Google: the details point back to the confirmation email.
  */
-function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
+function calendarLinks(loaded: Loaded, token: string | null, guest = false): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
   const a = b.appointment;
   const where = locationOf(b);
@@ -270,10 +294,57 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
       endAt: b.endsAt,
       timezone: b.timezone,
       location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null),
-      details: 'Join, change or cancel this booking from your confirmation email.',
+      details: guest ? 'Join from your invitation email.' : 'Join, change or cancel this booking from your confirmation email.',
     }),
   });
   return links;
+}
+
+/** Where it meets, as a guest reads it: the invitee's own number is never theirs to see. */
+function guestWhereLine(where: StoredLocation, inviteeName: string, meeting: {platform: boolean; join?: string}): string {
+  if (where.kind === 'PHONE_INVITEE') return `Phone: the host calls ${inviteeName}.`;
+  return whereLine(where, meeting);
+}
+
+/** A guest's email key: `booking-77-guest-2-<what>`. Never the address. */
+const guestKey = (bookingId: number, position: number, what: string) => `booking-${bookingId}-guest-${position}-${what}`;
+
+/**
+ * Each guest's invitation (after the invitee's confirmation went): a token of their own per guest (only
+ * the hashes kept, ONE statement), then one email each, best effort.
+ */
+async function inviteGuests(db: PrismaClient, loaded: Loaded): Promise<void> {
+  const {booking, inviteeName} = loaded;
+  if (!booking.guests.length) return;
+  const a = booking.appointment;
+  const where = locationOf(booking);
+  const platform = meetsOnPlatform(loaded);
+  const tokens = await Promise.all(booking.guests.map(() => newManageToken()));
+  await db.$executeRaw`
+    UPDATE "booking_guests" g SET "token_hash" = u."hash"
+    FROM unnest(${booking.guests.map(g => g.position)}::int[], ${tokens.map(t => t.hash)}::text[]) AS u("position", "hash")
+    WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
+  for (const [i, guest] of booking.guests.entries()) {
+    const {token, hash} = tokens[i]!;
+    await bestEffort(
+      {
+        to: guest.email,
+        subject: `Invitation: ${a.title}`,
+        key: guestKey(booking.id, guest.position, `confirmed-${hash.slice(0, 16)}`),
+        text: [
+          'Hello,',
+          '',
+          `${inviteeName} added you as a guest to ${a.title} (${minutesOf(booking)} minutes).`,
+          `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
+          guestWhereLine(where, inviteeName, {platform, join: siteLink(joinPath(token))}),
+          '',
+          `Only ${inviteeName} can cancel or reschedule it; you will hear from us if it changes.`,
+        ].join('\n'),
+        links: calendarLinks(loaded, token, true),
+      },
+      `guest invitation ${booking.id}`
+    );
+  }
 }
 
 /* ------------------------------ the drain's emails ------------------------------ */
@@ -319,7 +390,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             `When: ${when}`,
             whereLine(where, {platform, join: siteLink(joinPath(token))}),
             '',
-            'Need to cancel or reschedule? Use the link in this email (up to 4 hours before the start).',
+            `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
           ].join('\n'),
           links: calendarLinks(loaded, token),
           path: managePath(token),
@@ -329,10 +400,12 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       // Not sent (email not set up yet): the cleanup queues the booking again, with a new link.
       if (!sent) return;
     }
-    await db.booking.updateMany({
+    const {count: first} = await db.booking.updateMany({
       where: {id: booking.id, confirmationSentAt: null},
       data: {confirmationSentAt: new Date(), lastNotice: `confirmed:${startMs}`},
     });
+    // Its guests, once (the run that marked the confirmation).
+    if (first) await inviteGuests(db, loaded);
     // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
     for (const [i, host] of hosts.entries()) {
       await bestEffort(
@@ -371,24 +444,65 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   if (booking.lastNotice === mark) return;
   const keyBase = `booking-${booking.id}-${kind}-${startMs}`;
   if (kind === 'cancelled') {
+    // The reason typed when cancelling: the hosts read it, and the invitee when a host cancelled. Those
+    // emails are templates: the text holds only tags, and the platform fills in and escapes every value.
+    const reason = booking.cancelNote?.trim() || null;
+    const byHost = booking.cancelReason === 'host';
     if (inviteeEmail) {
+      notices.push(
+        reason && byHost
+          ? {
+              to: inviteeEmail,
+              subject: 'Cancelled: {{event}}',
+              key: `${keyBase}-invitee`,
+              text: [
+                'Hi {{invitee_name}},',
+                '',
+                'Your booking for {{event}} on {{when}} is cancelled by the host.',
+                'Their reason: {{reason}}',
+                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                '',
+                'You can book another time any day.',
+              ].join('\n'),
+              path: `/book/${a.slug}/`,
+              template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: a.title, when, reason}},
+            }
+          : {
+              to: inviteeEmail,
+              subject: `Cancelled: ${a.title}`,
+              key: `${keyBase}-invitee`,
+              text: [
+                `Hi ${inviteeName},`,
+                '',
+                `Your booking for ${a.title} on ${when} is cancelled.`,
+                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                '',
+                'You can book another time any day.',
+              ].join('\n'),
+              path: `/book/${a.slug}/`,
+            }
+      );
+    }
+    for (const guest of booking.guests) {
       notices.push({
-        to: inviteeEmail,
+        to: guest.email,
         subject: `Cancelled: ${a.title}`,
-        key: `${keyBase}-invitee`,
-        text: [
-          `Hi ${inviteeName},`,
-          '',
-          `Your booking for ${a.title} on ${when} is cancelled.`,
-          'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
-          '',
-          'You can book another time any day.',
-        ].join('\n'),
-        path: `/book/${a.slug}/`,
+        key: guestKey(booking.id, guest.position, `cancelled-${startMs}`),
+        text: ['Hello,', '', `${a.title} with ${inviteeName} on ${when} is cancelled.`, 'If you added it to your calendar, the calendar file in your invitation now cancels it.'].join('\n'),
       });
     }
     for (const [i, host] of hosts.entries()) {
-      notices.push({to: host.email, key: hostKey(`${keyBase}-host`, i, host.id), subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
+      notices.push({
+        to: host.email,
+        key: hostKey(`${keyBase}-host`, i, host.id),
+        subject: 'Cancelled: {{event}}',
+        text: [
+          byHost ? "{{invitee_name}}'s booking for {{event}} on {{when}} is cancelled." : '{{invitee_name}} cancelled their booking for {{event}} on {{when}}.',
+          ...(reason ? ['', 'Reason: {{reason}}'] : []),
+        ].join('\n'),
+        path: '/dashboard/bookings',
+        template: {ref: 'booking-cancelled-host', variables: {invitee_name: inviteeName, event: a.title, when: hostWhen, ...(reason ? {reason} : {})}},
+      });
     }
   } else if (kind === 'rescheduled') {
     if (inviteeEmail) {
@@ -405,6 +519,22 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
         ].join('\n'),
         links: calendarLinks(loaded, null),
+      });
+    }
+    for (const guest of booking.guests) {
+      notices.push({
+        to: guest.email,
+        subject: `Rescheduled: ${a.title}`,
+        key: guestKey(booking.id, guest.position, `rescheduled-${startMs}`),
+        text: [
+          'Hello,',
+          '',
+          `${a.title} with ${inviteeName} is now on ${when}.`,
+          guestWhereLine(where, inviteeName, {platform}),
+          '',
+          'The calendar file in your invitation now has the new time.',
+        ].join('\n'),
+        links: calendarLinks(loaded, null, true),
       });
     }
     for (const [i, host] of hosts.entries()) {

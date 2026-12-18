@@ -14,6 +14,8 @@ import {
   BOOKING_FILTERS,
   BOOKING_LIMITS as L,
   BOOKING_STATUSES,
+  changeWindowText,
+  cutoffText,
   type BookingAdminDetail,
   type BookingAdminRow,
   type BookingFilter,
@@ -49,6 +51,8 @@ import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate,
 import {releaseHosts} from '../pool';
 import {
   calendarKeysOf,
+  cutoffMinOf,
+  guestsAllowed,
   isOverlapError,
   isPooled,
   type LiveAppointment,
@@ -67,16 +71,18 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  * Public (rate limited per IP):
  *   POST /site-api/bookings                                  book a slot (guest or signed in; paid → checkout)
  *   GET  /site-api/bookings/by-token/:token                  the invitee's booking (the emailed manage link)
- *   POST /site-api/bookings/by-token/:token/cancel           cancel (until 4 h before the start)
+ *   POST /site-api/bookings/by-token/:token/cancel           cancel {reason?} (until the appointment's cutoff, default 4 h before the start)
  *   POST /site-api/bookings/by-token/:token/reschedule       move to another free slot (same cutoff)
+ *   GET  /site-api/bookings/by-token/:token/invite.ics       the calendar file (the invitee's token, or a guest's)
+ *   GET  /site-api/bookings/by-token/:token/join             the platform meeting (the invitee's token, or a guest's)
  * Signed in:
  *   GET  /site-api/bookings/mine?before=                     my bookings
- *   POST /site-api/bookings/mine/:id/cancel                  cancel one of mine (same cutoff)
+ *   POST /site-api/bookings/mine/:id/cancel                  cancel one of mine {reason?} (same cutoff)
  * Staff (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`; own = appointments they host):
  *   GET  /site-api/bookings/admin?when=&from=&to=&tz=&type=&status=&appointmentId=&search=&cursor=
  *   GET  /site-api/bookings/admin/:id
  *   POST /site-api/bookings/admin/:id/no-show
- *   POST /site-api/bookings/admin/:id/cancel
+ *   POST /site-api/bookings/admin/:id/cancel                  {reason?}: at any time (no cutoff for staff)
  *
  * Seats are taken with ONE conditional statement under a per-host advisory lock (a short
  * transaction: lock, free the host's lapsed holds, then one CTE that checks the seat, the host's
@@ -92,6 +98,17 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  * own number (`phone`, E.164) when they chose "the host calls you". The booking keeps the kind and its
  * value (`bookings.location_kind` / `location_value`) and its interval is that long. A reschedule keeps
  * both: the same location and the same length, at the new time.
+ *
+ * Guests, cancel reason, cutoff (step 2.5): a booking may name up to 10 guests (`guests`: addresses,
+ * lower-cased, each once, never the booker's own), only on a one-to-one appointment that allows them;
+ * they are inserted by the booking's own statement (`booking_guests`). Guests get the booking's emails
+ * from the outbox drain, never its manage link. A public form must not become a way to mail strangers:
+ * each guest address counts toward its own limit (`guestInvite`, 3 an hour, whoever adds it) and the
+ * guests of one request toward the IP's budget (`guests`, 20 an hour, one row with `weight`), in the SAME
+ * rate-limit statement as the booking's own. The invitee's own cancel and reschedule close
+ * `appointments.cancel_cutoff_min` minutes before the start (null = 240), read in the statement that
+ * makes the change; staff cancel at any time. A cancel may carry a reason (`reason`, 500 characters,
+ * kept in `bookings.cancel_note`; `cancel_reason` keeps who cancelled).
  */
 
 const PAGE_SIZE = 25;
@@ -99,7 +116,6 @@ const PAGE_SIZE = 25;
 /** `can` for a route context (its variables are wider than the guard expects). */
 const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 const MINUTE = 60_000;
-const CUTOFF_MS = L.changeCutoffMin * MINUTE;
 const HOLD_MS = L.paymentHoldMin * MINUTE;
 const ACTIVE_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT'];
 const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
@@ -114,8 +130,17 @@ const idOf = (value: unknown) => {
 
 /* ------------------------------ rate limit ------------------------------ */
 
-const LIMITS = {book: {max: 10, windowMin: 10}, manage: {max: 20, windowMin: 10}, guestEmail: {max: 3, windowMin: 60}} as const;
-type Attempt = {kind: keyof typeof LIMITS; key?: string};
+const LIMITS = {
+  book: {max: 10, windowMin: 10},
+  manage: {max: 20, windowMin: 10},
+  guestEmail: {max: 3, windowMin: 60},
+  /** One added guest's address (whoever adds it): the emails it may get an hour. */
+  guestInvite: {max: 3, windowMin: 60},
+  /** Guests added from one IP an hour (one row per booking, `weight` = its guests). */
+  guests: {max: 20, windowMin: 60},
+} as const;
+/** `weight`: how many sends it stands for (1 by default). */
+type Attempt = {kind: keyof typeof LIMITS; key?: string; weight?: number};
 
 async function ipHashOf(c: Context): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
@@ -142,13 +167,17 @@ async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): 
       max: LIMITS[kind].max,
     }))
   );
-  // The CTE's insert is not visible to the counts: each is the attempts BEFORE this one.
+  const weights = attempts.map(a => Math.max(1, Math.min(100, Math.trunc(a.weight ?? 1))));
+  // The CTE's insert is not visible to the sums: each is the attempts BEFORE this one, plus this one's weight.
   const over = Prisma.join(
-    rows.map(r => Prisma.sql`(SELECT count(*) FROM "booking_attempts" WHERE "kind" = ${r.kind} AND "ip_hash" = ${r.hash} AND "created_at" > ${r.since}) >= ${r.max}`),
+    rows.map(
+      (r, i) =>
+        Prisma.sql`(SELECT coalesce(sum("weight"), 0) FROM "booking_attempts" WHERE "kind" = ${r.kind} AND "ip_hash" = ${r.hash} AND "created_at" > ${r.since}) + ${weights[i]!} > ${r.max}`
+    ),
     ' OR '
   );
   const result = await db.$queryRaw<{over: boolean}[]>`
-    WITH ins AS (INSERT INTO "booking_attempts" ("kind", "ip_hash") VALUES ${Prisma.join(rows.map(r => Prisma.sql`(${r.kind}, ${r.hash})`))} RETURNING "id")
+    WITH ins AS (INSERT INTO "booking_attempts" ("kind", "ip_hash", "weight") VALUES ${Prisma.join(rows.map((r, i) => Prisma.sql`(${r.kind}, ${r.hash}, ${weights[i]!}::smallint)`))} RETURNING "id")
     SELECT (${over}) AS over`;
   return result[0]?.over === true;
 }
@@ -207,6 +236,8 @@ interface NewBooking {
   linkHash: string | null;
   /** The location chosen, with its value as it is now (the invitee's number for PHONE_INVITEE). */
   location: StoredLocation;
+  /** The guests' addresses (lower-cased, each once, at most 10), in order. */
+  guests: string[];
 }
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
@@ -284,7 +315,7 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
           AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now())))`
     : Prisma.sql`false`;
   const ctes = Prisma.sql`
-    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month" FROM "appointments" WHERE "id" = ${a.id}),
+    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
       SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
@@ -483,7 +514,18 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
         SELECT b."id", k."host", ${a.id}, ${lo}, ${hi}, ${seat}, true, ${b.holdExpiresAt}::timestamptz, ${counted}::timestamptz
         FROM b CROSS JOIN unnest(${[...keys]}::int[]) AS k("host")
         RETURNING "booking_id"
-      ),
+      ),${
+        b.guests.length
+          ? Prisma.sql`
+      -- Its guests, in the order given (step 2.5).
+      gs AS (
+        INSERT INTO "booking_guests" ("booking_id", "position", "email")
+        SELECT b."id", g."position" - 1, g."email"
+        FROM b CROSS JOIN unnest(${b.guests}::text[]) WITH ORDINALITY AS g("email", "position")
+        RETURNING "booking_id"
+      ),`
+          : Prisma.empty
+      }
       ${
         roundRobin
           ? Prisma.sql`rr AS (
@@ -520,7 +562,6 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
  * count moves with it: −1 for the old host when it was counted since the reset, +1 for the new one).
  */
 async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: number; hostId: number | null}, start: Date, end: Date, timezone: string | null): Promise<void> {
-  const cutoff = new Date(Date.now() + CUTOFF_MS);
   const move = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
     const {ctes, lo, hi, seat} = seatChecks(a, keys, start, end, booking.id, null);
     const key = keys[0]!;
@@ -530,7 +571,9 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: nu
       m AS (
         UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
           "host_id" = ${bookingHost}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "updated_at" = now()
-        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
+        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED'
+          -- The invitee's cutoff, read fresh from the appointment (null = 240 minutes).
+          AND "starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))
           AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
         RETURNING "id", "version"
       ),
@@ -679,6 +722,33 @@ export function chooseLocation(
   return {location: {kind: chosen.kind, value: chosen.value}};
 }
 
+/**
+ * The guests a booking names: at most `L.guests` entries (more is refused, before anything else), each an
+ * email address (lower-cased), blank entries skipped, each address once (a repeat is dropped). Pure.
+ */
+export function parseGuests(raw: unknown): {guests: string[]} | {fields: Fields} {
+  if (raw === undefined || raw === null) return {guests: []};
+  if (!Array.isArray(raw) || raw.length > L.guests) return {fields: {guests: `Add at most ${L.guests} guests.`}};
+  const guests: string[] = [];
+  for (const [i, value] of raw.entries()) {
+    if (typeof value === 'string' && !value.trim()) continue;
+    const email = typeof value === 'string' ? normalizeEmail(value.trim()) : null;
+    if (!email) return {fields: {[`guests.${i}`]: 'Enter each guest’s email address, like name@example.com.'}};
+    if (!guests.includes(email)) guests.push(email);
+  }
+  return {guests};
+}
+
+/** A cancel's reason: trimmed, at most `L.cancelNote` characters; empty = none. */
+const cancelBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  if (v.reason === undefined || v.reason === null) return {reason: null as string | null};
+  if (typeof v.reason !== 'string') return c.json(invalid({reason: 'Write the reason as text.'}), 422);
+  const reason = v.reason.trim();
+  if (reason.length > L.cancelNote) return c.json(invalid({reason: `Use at most ${L.cancelNote} characters.`}), 422);
+  return {reason: reason || null};
+});
+
 const name = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '').slice(0, max + 1);
 
 const bookBody = validator('json', (value, c) => {
@@ -722,6 +792,8 @@ const bookBody = validator('json', (value, c) => {
     if (typeof v.duration === 'number' && Number.isSafeInteger(v.duration) && v.duration >= L.durationMin.min && v.duration <= L.durationMin.max) duration = v.duration;
     else fields.duration = 'Choose one of the durations offered.';
   }
+  const guestList = parseGuests(v.guests);
+  if ('fields' in guestList) Object.assign(fields, guestList.fields);
   // A single-use link's token (from the page's address fragment); anything else is a link that doesn't work.
   const link = v.link === undefined || v.link === null || v.link === '' ? null : v.link;
   if (link !== null && (typeof link !== 'string' || !LINK_TOKEN_RE.test(link))) return linkProblem(c, 'link_not_found');
@@ -731,6 +803,7 @@ const bookBody = validator('json', (value, c) => {
     location,
     phone,
     duration,
+    guests: 'guests' in guestList ? guestList.guests : [],
     appointment,
     start,
     timezone: timezone as string,
@@ -772,14 +845,26 @@ const viewSelect = {
   hostId: true,
   locationKind: true,
   locationValue: true,
-  appointment: {select: {slug: true, title: true, ...appointmentLocationSelect}},
+  appointment: {select: {slug: true, title: true, cancelCutoffMin: true, ...appointmentLocationSelect}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
+  guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
 } as const;
 
 type ViewRow = Prisma.BookingGetPayload<{select: typeof viewSelect}>;
 
-const changeable = (row: {status: string; startsAt: Date}) => ACTIVE_STATUSES.includes(row.status) && row.startsAt.getTime() - Date.now() > CUTOFF_MS;
+/** When the invitee's own cancel and reschedule close: the start minus the appointment's cutoff (null = 240 minutes). */
+const changesCloseAt = (row: {startsAt: Date}, cutoffMin: number | null) => new Date(row.startsAt.getTime() - (cutoffMin ?? L.changeCutoffMin) * MINUTE);
+
+const changeable = (row: {status: string; startsAt: Date}, cutoffMin: number | null) =>
+  ACTIVE_STATUSES.includes(row.status) && changesCloseAt(row, cutoffMin).getTime() > Date.now();
+
+/** The refusal when the invitee's change comes too late. */
+const tooLate = (what: 'cancelled' | 'changed', cutoffMin: number | null) => {
+  const min = cutoffMin ?? L.changeCutoffMin;
+  const why = min > 0 ? `less than ${cutoffText(min)} to go` : 'it has started';
+  return problem('too_late', `This booking can no longer be ${what} online (${what === 'changed' ? `${why}, or not active` : why}). Contact the host.`);
+};
 
 /** A booking's own length in minutes (the duration it was booked for). */
 const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
@@ -794,7 +879,9 @@ function toView(row: ViewRow): BookingView {
     firstName: row.firstName,
     appointment: {slug: a.slug, title: a.title, durationMin: minutesOf(row)},
     location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED'),
-    canChange: changeable(row),
+    canChange: changeable(row, a.cancelCutoffMin),
+    changesCloseAt: changesCloseAt(row, a.cancelCutoffMin).toISOString(),
+    guests: row.guests.map(g => g.email),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
   };
 }
@@ -802,7 +889,8 @@ function toView(row: ViewRow): BookingView {
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
 const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
   b."location_kind" AS "booking_location_kind", b."location_value",
-  a."slug", a."title", a."location_kind", a."location_text", a."meeting_url",
+  a."slug", a."title", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min",
+  ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
   (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
   (SELECT l."value" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_value"`;
 
@@ -822,6 +910,8 @@ type ViewSqlRow = {
   location_kind: string;
   location_text: string | null;
   meeting_url: string | null;
+  cancel_cutoff_min: number | null;
+  guests: string[] | null;
   first_kind: string | null;
   first_value: string | null;
   /** The cancel in the same statement changed this row (the read still sees it as it was). */
@@ -842,6 +932,7 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   appointment: {
     slug: r.slug,
     title: r.title,
+    cancelCutoffMin: r.cancel_cutoff_min === null ? null : Number(r.cancel_cutoff_min),
     locationKind: r.location_kind,
     locationText: r.location_text,
     meetingUrl: r.meeting_url,
@@ -849,6 +940,7 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   },
   // Read after a cancel: a cancelled booking has no meeting to join.
   syncs: [],
+  guests: (r.guests ?? []).map(email => ({email})),
 });
 
 /** This site's own address (calendar files and their links): the platform's name for it, else the request's. */
@@ -858,6 +950,23 @@ const siteOrigin = (c: Context) => new URL(config.siteUrl ?? c.req.url).origin;
 export function maskEmail(email: string): string {
   const at = email.indexOf('@');
   return at > 0 ? `${email[0]}•••${email.slice(at)}` : '•••';
+}
+
+/**
+ * The booking a link's token is for: the invitee's manage token (one indexed read), else a guest's own
+ * token (`booking_guests.token_hash`, one more indexed read only then). `guest`: whose it is when it is a
+ * guest's (they may read the calendar file and join, never manage).
+ */
+async function byToken<S extends Prisma.BookingSelect>(
+  db: PrismaClient,
+  hash: string,
+  select: S
+): Promise<{booking: Prisma.BookingGetPayload<{select: S}>; guest: {position: number; email: string} | null} | null> {
+  const booking = await db.booking.findUnique({where: {manageTokenHash: hash}, select});
+  if (booking) return {booking: booking as Prisma.BookingGetPayload<{select: S}>, guest: null};
+  const guest = await db.bookingGuest.findUnique({where: {tokenHash: hash}, select: {position: true, email: true, booking: {select}}});
+  if (!guest) return null;
+  return {booking: guest.booking as unknown as Prisma.BookingGetPayload<{select: S}>, guest: {position: guest.position, email: guest.email}};
 }
 
 /* ---------------------------- admin filters ---------------------------- */
@@ -944,9 +1053,11 @@ const adminSelect = {
   lastName: true,
   priceKey: true,
   cancelReason: true,
+  cancelNote: true,
   needsRefund: true,
   createdAt: true,
   answers: true,
+  guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
   appointment: {select: {id: true, slug: true, title: true, type: true, ...appointmentLocationSelect}},
@@ -1022,6 +1133,8 @@ function toAdminRow(
     invitee: {kind: row.userId ? 'user' : 'guest', userId: row.userId, name, email: email ? (fullEmails ? email : maskEmail(email)) : null},
     priceKey: row.priceKey,
     cancelReason: row.cancelReason,
+    cancelNote: row.cancelNote,
+    guestCount: row.guests.length,
     needsRefund: row.needsRefund,
     createdAt: row.createdAt.toISOString(),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
@@ -1060,9 +1173,13 @@ export const bookingRoutes = new Hono()
     const viewer = c.var.viewer;
     if (viewer.state === 'returning') return c.json(problem('token_expired', 'Your session needs refreshing.'), 401);
     const signedIn = viewer.state === 'user' && viewer.id !== null;
-    // ONE statement for both limits: this IP, and a guest's address.
+    // ONE statement for every limit: this IP, a guest booker's address, and each added guest's address
+    // with the IP's guest budget (step 2.5: guests are emailed, so they are counted like any address).
     const attempts: Attempt[] = [{kind: 'book'}];
     if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase()});
+    if (input.guests.length) {
+      attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
+    }
     if (await overLimit(c, db, ...attempts)) return tooMany(c);
 
     const [a, settings] = await Promise.all([loadLiveAppointment(db, input.appointment), loadBookingSettings(db)]);
@@ -1086,6 +1203,11 @@ export const bookingRoutes = new Hono()
     if ('fields' in where) Object.assign(fields, where.fields);
     const durationMin = input.duration ?? a.durationMin;
     if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
+    if (input.guests.length) {
+      const booker = (signedIn ? viewer.email : input.email)?.trim().toLowerCase() ?? null;
+      if (!guestsAllowed(a)) fields.guests = 'This appointment doesn’t take guests.';
+      else if (booker && input.guests.includes(booker)) fields.guests = 'You are on the booking already: add other people as guests.';
+    }
     let priceKey: string | null = null;
     if (paid) {
       priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
@@ -1131,6 +1253,7 @@ export const bookingRoutes = new Hono()
       holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
       linkHash: input.link ? await sha256Hex(input.link) : null,
       location,
+      guests: input.guests,
     };
     const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
     try {
@@ -1141,7 +1264,19 @@ export const bookingRoutes = new Hono()
           {
             scope,
             key,
-            request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers, viaLink: draft.linkHash !== null, location, durationMin},
+            request: {
+              appointment: a.id,
+              start: input.start.toISOString(),
+              email,
+              firstName,
+              lastName,
+              priceKey,
+              answers: parsed.answers,
+              viaLink: draft.linkHash !== null,
+              location,
+              durationMin,
+              ...(input.guests.length ? {guests: input.guests} : {}),
+            },
           },
           async tx => ({id: await insertIfFree(tx, a, draft)})
         );
@@ -1170,7 +1305,9 @@ export const bookingRoutes = new Hono()
       appointment: {slug: a.slug, title: a.title, durationMin},
       // The host's link only for a confirmed (free) booking; a paid one gets it once it is paid.
       location: forInvitee(location, !paid),
-      canChange: input.start.getTime() - now.getTime() > CUTOFF_MS,
+      canChange: changeable({status: 'CONFIRMED', startsAt: input.start}, a.cancelCutoffMin),
+      changesCloseAt: changesCloseAt({startsAt: input.start}, a.cancelCutoffMin).toISOString(),
+      guests: input.guests,
       // Made by the outbox drain, after this answer.
       platformMeeting: false,
     };
@@ -1238,18 +1375,21 @@ export const bookingRoutes = new Hono()
     return c.json({booking: toView(row)});
   })
 
-  .post('/by-token/:token/cancel', tokenParam, withDb, async c => {
+  .post('/by-token/:token/cancel', tokenParam, cancelBody, withDb, async c => {
     const db = c.var.db;
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const hash = await sha256Hex(c.req.valid('param').token);
-    const cutoff = new Date(Date.now() + CUTOFF_MS);
-    // ONE statement: cancel (version + 1; a paid one is flagged for a refund), free its time, read the view.
+    const {reason} = c.req.valid('json');
+    // ONE statement: cancel (version + 1; a paid one is flagged for a refund; the reason kept) until the
+    // appointment's cutoff, free its time, read the view.
     const [found] = await db.$queryRaw<ViewSqlRow[]>`
       WITH c AS (
-        UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancelled_at" = now(), "hold_expires_at" = NULL,
-          "needs_refund" = "needs_refund" OR "checkout_id" IS NOT NULL, "version" = "version" + 1, "updated_at" = now()
-        WHERE "manage_token_hash" = ${hash} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
-        RETURNING "id", "version"
+        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancel_note" = ${reason}, "cancelled_at" = now(),
+          "hold_expires_at" = NULL, "needs_refund" = b."needs_refund" OR b."checkout_id" IS NOT NULL, "version" = b."version" + 1, "updated_at" = now()
+        FROM "appointments" ap
+        WHERE b."manage_token_hash" = ${hash} AND b."status" = 'CONFIRMED' AND ap."id" = b."appointment_id"
+          AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))
+        RETURNING b."id", b."version"
       ),
       ${releaseHosts(Prisma.sql`c`)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
@@ -1261,7 +1401,7 @@ export const bookingRoutes = new Hono()
     const row = viewRowOf(found);
     if (!found.changed) {
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)}); // already done: same answer
-      return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
+      return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
     await kickEffects(c.req.url);
     return c.json({booking: toView(row)});
@@ -1275,9 +1415,7 @@ export const bookingRoutes = new Hono()
     const row = await db.booking.findUnique({where: {manageTokenHash: hash}, select: viewSelect});
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
-    if (row.status !== 'CONFIRMED' || !changeable(row)) {
-      return c.json(problem('too_late', 'This booking can no longer be changed online (less than 4 hours to go, or not active). Contact the host.'), 409);
-    }
+    if (row.status !== 'CONFIRMED' || !changeable(row, row.appointment.cancelCutoffMin)) return c.json(tooLate('changed', row.appointment.cancelCutoffMin), 409);
     const a = await loadLiveAppointment(db, row.appointment.slug);
     if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
     if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
@@ -1297,26 +1435,26 @@ export const bookingRoutes = new Hono()
     return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
   })
 
-  // ---- the invitee's calendar file: always the booking's newest version (SEQUENCE = version) ----
+  // ---- the calendar file: always the booking's newest version (SEQUENCE = version) ----
+  // The invitee's token, or a guest's (their own file: no manage link, only themselves as attendee).
   .get('/by-token/:token/invite.ics', tokenParam, withDb, async c => {
     const token = c.req.valid('param').token;
-    const row = await c.var.db.booking.findUnique({
-      where: {manageTokenHash: await sha256Hex(token)},
-      select: {
-        id: true,
-        status: true,
-        startsAt: true,
-        endsAt: true,
-        timezone: true,
-        version: true,
-        locationKind: true,
-        locationValue: true,
-        appointment: {select: {title: true, ...appointmentLocationSelect}},
-        syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
-      },
+    const found = await byToken(c.var.db, await sha256Hex(token), {
+      id: true,
+      status: true,
+      startsAt: true,
+      endsAt: true,
+      timezone: true,
+      version: true,
+      locationKind: true,
+      locationValue: true,
+      appointment: {select: {title: true, ...appointmentLocationSelect}},
+      syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
+      guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
     });
     c.header('Cache-Control', 'private, no-store');
-    if (!row || row.status === 'PENDING_PAYMENT') return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    const row = found?.booking;
+    if (!found || !row || row.status === 'PENDING_PAYMENT') return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
     const site = siteOrigin(c);
     const a = row.appointment;
     const where = bookingLocationOf(row, a);
@@ -1336,7 +1474,8 @@ export const bookingRoutes = new Hono()
         title: a.title,
         location: calendarLocation(where, joinUrl),
         joinUrl,
-        manageUrl: `${site}${managePath(token)}`,
+        manageUrl: found.guest ? null : `${site}${managePath(token)}`,
+        attendees: (found.guest ? [found.guest] : row.guests).map(g => ({email: g.email})),
         siteHost: new URL(site).host,
         now: new Date(),
       })
@@ -1349,33 +1488,33 @@ export const bookingRoutes = new Hono()
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
-    const row = await db.booking.findUnique({
-      where: {manageTokenHash: await sha256Hex(c.req.valid('param').token)},
-      select: {
-        id: true,
-        status: true,
-        startsAt: true,
-        timezone: true,
-        userId: true,
-        firstName: true,
-        lastName: true,
-        locationKind: true,
-        locationValue: true,
-        appointment: {select: appointmentLocationSelect},
-        syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
-      },
+    const found = await byToken(db, await sha256Hex(c.req.valid('param').token), {
+      id: true,
+      status: true,
+      startsAt: true,
+      timezone: true,
+      userId: true,
+      firstName: true,
+      lastName: true,
+      locationKind: true,
+      locationValue: true,
+      appointment: {select: appointmentLocationSelect},
+      syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
     });
-    if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    const row = found?.booking;
+    if (!found || !row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
     if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'This booking is not active, so there is no meeting to join.'), 409);
     // The host's own link (as the manage page shows it).
     const where = bookingLocationOf(row, row.appointment);
     if (where.kind === 'LINK' && where.value) return c.json({url: where.value, expiresAt: null});
     const meeting = row.syncs[0]?.externalId;
     if (!meeting) return c.json(problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), 409);
-    const name = [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
+    // A guest joins as themselves (their own participant id), never as the invitee.
+    const name = found.guest ? 'Guest' : [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
+    const participant = found.guest ? `guest-${row.id}-${found.guest.position}` : row.userId ? `user-${row.userId}` : `booking-${row.id}`;
     let link: Awaited<ReturnType<typeof meetingLink>>;
     try {
-      link = await meetingLink(c.req.url, meeting, {id: row.userId ? `user-${row.userId}` : `booking-${row.id}`, name: name.slice(0, 80)}, 'attendee');
+      link = await meetingLink(c.req.url, meeting, {id: participant, name: name.slice(0, 80)}, 'attendee');
     } catch {
       return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
     }
@@ -1402,23 +1541,26 @@ export const bookingRoutes = new Hono()
     return c.json({items, nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null});
   })
 
-  .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, withDb, async c => {
+  .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, cancelBody, withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const me = c.var.viewer.id!;
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
-    const cutoff = new Date(Date.now() + CUTOFF_MS);
+    const {reason} = c.req.valid('json');
     // ONE statement. Walking away from an unpaid hold is the same as the hold running out: the checkout may still be
     // open, and a payment that arrives later confirms the booking again (confirmPaidBooking) instead of taking money
     // for nothing. A paid, confirmed one is flagged for a refund.
     const [found] = await db.$queryRaw<ViewSqlRow[]>`
       WITH c AS (
-        UPDATE "bookings" SET "status" = 'CANCELLED',
-          "cancel_reason" = CASE WHEN "status" = 'CONFIRMED' THEN 'invitee' ELSE 'payment_timeout' END,
-          "needs_refund" = "needs_refund" OR ("status" = 'CONFIRMED' AND "checkout_id" IS NOT NULL),
-          "cancelled_at" = now(), "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
-        WHERE "id" = ${id} AND "user_id" = ${me} AND "starts_at" > ${cutoff} AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT')
-        RETURNING "id", "version"
+        UPDATE "bookings" b SET "status" = 'CANCELLED',
+          "cancel_reason" = CASE WHEN b."status" = 'CONFIRMED' THEN 'invitee' ELSE 'payment_timeout' END,
+          "cancel_note" = CASE WHEN b."status" = 'CONFIRMED' THEN ${reason} END,
+          "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL),
+          "cancelled_at" = now(), "hold_expires_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
+        FROM "appointments" ap
+        WHERE b."id" = ${id} AND b."user_id" = ${me} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND ap."id" = b."appointment_id"
+          AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))
+        RETURNING b."id", b."version"
       ),
       ${releaseHosts(Prisma.sql`c`)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
@@ -1429,7 +1571,7 @@ export const bookingRoutes = new Hono()
     const row = viewRowOf(found);
     if (!found.changed) {
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
-      return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
+      return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
     await kickEffects(c.req.url);
     return c.json({booking: toView(row)});
@@ -1558,6 +1700,8 @@ export const bookingRoutes = new Hono()
     );
     const booking: BookingAdminDetail = {
       ...toAdminRow(row, users, fullEmails, names),
+      // As private as the invitee's own address.
+      guests: row.guests.map(g => (fullEmails ? g.email : maskEmail(g.email))),
       answers,
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
@@ -1591,16 +1735,17 @@ export const bookingRoutes = new Hono()
     return c.json({ok: true, status: 'NO_SHOW' as const});
   })
 
-  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), cancelBody, withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
+    const {reason} = c.req.valid('json');
     const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
-    // ONE statement. Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it here could
+    // ONE statement, at any time (staff have no cutoff). Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it here could
     // leave a later payment taking money for a cancelled booking. Its hold ends by itself and frees the seat.
     const [row] = await db.$queryRaw<{id: number; status: string; starts_at: Date; changed: boolean}[]>`
       WITH c AS (
-        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancelled_at" = now(), "hold_expires_at" = NULL,
+        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
           "needs_refund" = b."needs_refund" OR b."checkout_id" IS NOT NULL, "version" = b."version" + 1, "updated_at" = now()
         WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND ${scope}
         RETURNING b."id", b."version"

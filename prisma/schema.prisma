@@ -491,6 +491,11 @@ model Appointment {
   maxPerDay               Int?     @map("max_per_day") @db.SmallInt
   maxPerWeek              Int?     @map("max_per_week") @db.SmallInt
   maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
+  /// The invitee may add up to 10 guests to a booking (one-to-one appointments only; step 2.5).
+  allowGuests             Boolean  @default(true) @map("allow_guests")
+  /// Minutes before the start the invitee's own cancel and reschedule close (0–43200, CHECK in the
+  /// migration); null = 240. Staff cancel at any time.
+  cancelCutoffMin         Int?     @map("cancel_cutoff_min")
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String   @default("DRAFT") @db.VarChar(8)
   /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
@@ -694,6 +699,8 @@ model Booking {
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
   /// `invitee`, `host`, `payment_failed` or `payment_timeout`.
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
+  /// The reason typed when cancelling (the invitee's or the host's), shown to hosts and staff.
+  cancelNote         String?   @map("cancel_note") @db.VarChar(500)
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
   needsRefund        Boolean   @default(false) @map("needs_refund")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
@@ -720,12 +727,30 @@ model Booking {
   effects     BookingFxQueue?
   syncs       BookingSync[]
   notices     BookingNotice[]
+  guests      BookingGuest[]
 
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
   @@index([userId, id])
   @@index([status, holdExpiresAt])
   @@map("bookings")
+}
+
+/// A guest the invitee added to their booking (step 2.5): at most 10 (`position` 0..9), each address
+/// lower-cased and once per booking. Guests get the booking's emails and calendar file, never its manage
+/// link. `tokenHash`: SHA-256 of the guest's own link token (calendar file, join page), set when their
+/// confirmation is sent; the token is only emailed. CHECKs in the migration.
+model BookingGuest {
+  bookingId Int     @map("booking_id")
+  position  Int     @db.SmallInt
+  email     String  @db.VarChar(254)
+  tokenHash String? @unique @map("token_hash") @db.Char(64)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@id([bookingId, position])
+  @@unique([bookingId, email])
+  @@map("booking_guests")
 }
 
 /// The interval a host has booked (buffers included): what the slot read and the booking check look at.
@@ -845,9 +870,12 @@ model BusyBlock {
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.
 model BookingAttempt {
   id        BigInt   @id @default(autoincrement())
-  /// `book`, `manage` or `guestEmail` (a guest's address, hashed, in `ipHash`).
+  /// `book`, `manage`, `guestEmail` (a guest booker's address, hashed, in `ipHash`), `guestInvite` (an
+  /// added guest's address, hashed) or `guests` (the IP's guest budget: `weight` guests in one row).
   kind      String   @db.VarChar(16)
   ipHash    String   @map("ip_hash") @db.Char(64)
+  /// How many sends this attempt stands for (1–100; CHECK in the migration).
+  weight    Int      @default(1) @db.SmallInt
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@index([kind, ipHash, createdAt])

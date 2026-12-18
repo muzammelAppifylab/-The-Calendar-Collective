@@ -90,6 +90,10 @@ export interface AppointmentPayload {
   confirmationRedirectUrl: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
+  /** The person booking may add guests (one-to-one only). */
+  allowGuests?: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close; null = 240. */
+  cancelCutoffMin?: number | null;
   /** Create only: the reminder it starts with (its first automations); an edit refuses them (422). */
   reminderMin?: number | null;
   hostReminders?: boolean;
@@ -183,7 +187,7 @@ export const bookingApi = {
   calendar: (range: {from: string; to: string; tz: string; type: BookingFilter['type']}) =>
     read<CalendarBookings>(siteFetch(`${BASE}/bookings/admin/calendar${qs(range)}`)),
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
-  cancelBooking: (id: number) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', {}))),
+  cancelBooking: (id: number, reason = '') => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', reason ? {reason} : {}))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
   startMeeting: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/meeting/start`, json('POST', {}))),

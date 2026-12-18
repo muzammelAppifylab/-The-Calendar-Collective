@@ -177,8 +177,13 @@ export const BOOKING_LIMITS = {
   /** Days the staff calendar asks for at once (a month grid is 42), and most bookings it gets back. */
   calendarRangeDays: 42,
   calendarMax: 500,
-  /** Cancel / reschedule closes this many minutes before the start. */
+  /** The invitee's cancel / reschedule closes this many minutes before the start, unless the appointment says otherwise. */
   changeCutoffMin: 240,
+  /** An appointment's own cutoff (`cancelCutoffMin`): 0 to 30 days; empty = `changeCutoffMin`. */
+  cancelCutoffMin: {min: 0, max: 43200},
+  /** Guests an invitee may add to one booking, and the reason typed when cancelling. */
+  guests: 10,
+  cancelNote: 500,
   /** A PENDING_PAYMENT booking holds its seat this long. */
   paymentHoldMin: 30,
   /** Meeting limits (a day, a week, a month): an empty field = no limit. */
@@ -207,6 +212,21 @@ export const BOOKING_LIMITS = {
   linkDays: {min: 1, max: 90, default: 30},
   linksPerAppointment: 50,
 } as const;
+
+/**
+ * A cutoff in words: `0` → "the start", `90` → "90 minutes", `240` → "4 hours", `1440` → "1 day",
+ * `2160` → "36 hours". Whole days and hours when they divide it, else minutes. Pure.
+ */
+export function cutoffText(min: number): string {
+  if (min <= 0) return 'the start';
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (min % 1440 === 0) return plural(min / 1440, 'day');
+  if (min % 60 === 0) return plural(min / 60, 'hour');
+  return plural(min, 'minute');
+}
+
+/** "up to 4 hours before the start", or "until the start" (a cutoff of 0). Pure. */
+export const changeWindowText = (min: number) => (min > 0 ? `up to ${cutoffText(min)} before the start` : 'until the start');
 
 /** A single-use link's token in a booking page's address (`/book/<slug>/?link#<token>`): 43 base64url characters. */
 export const LINK_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -301,6 +321,10 @@ export interface PublicAppointment {
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
+  /** The invitee may add up to `BOOKING_LIMITS.guests` guests (one-to-one appointments that allow it). */
+  allowGuests: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close. */
+  cancelCutoffMin: number;
 }
 
 export interface Slot {
@@ -346,8 +370,12 @@ export interface BookingView {
    * host's link (only once CONFIRMED), the invitee's own number masked; a platform meeting has no value.
    */
   location: BookingLocation;
-  /** Cancel / reschedule still allowed (more than 4 hours before the start). */
+  /** Cancel / reschedule still allowed (before `changesCloseAt`). */
   canChange: boolean;
+  /** When the invitee's own cancel and reschedule close (the start minus the appointment's cutoff). */
+  changesCloseAt: string;
+  /** The guests the invitee added (their addresses: the invitee typed them). */
+  guests: string[];
   /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
   platformMeeting: boolean;
 }
@@ -410,6 +438,10 @@ export interface AppointmentAdmin extends AppointmentSummary {
   confirmationRedirectUrl: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
+  /** The invitee may add guests (one-to-one appointments only). */
+  allowGuests: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close; null = `BOOKING_LIMITS.changeCutoffMin`. */
+  cancelCutoffMin: number | null;
   /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
   maxPerDay: number | null;
   maxPerWeek: number | null;
@@ -494,7 +526,12 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
+  /** Who cancelled: `invitee`, `host`, `payment_failed` or `payment_timeout`. */
   cancelReason: string | null;
+  /** The reason typed when cancelling (plain text: shown as text, never as markup). */
+  cancelNote: string | null;
+  /** How many guests the invitee added. */
+  guestCount: number;
   /** A paid booking that was cancelled: refund it in the payment provider. */
   needsRefund: boolean;
   createdAt: string;
@@ -505,6 +542,8 @@ export interface BookingAdminRow {
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {
+  /** The guests' addresses: in full only for holders of `site:booking:emails`, masked otherwise. */
+  guests: string[];
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
   answers: BookingAnswer[];
   checkoutId: string | null;

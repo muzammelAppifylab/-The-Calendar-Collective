@@ -92,3 +92,20 @@ describe('booking calendar file', () => {
     );
   });
 });
+
+describe('guests in the calendar file (step 2.5)', () => {
+  it('the invitee’s file lists each guest as an ATTENDEE; a guest’s file has no manage link', () => {
+    const ics = bookingIcs({...base, attendees: [{email: 'ana@example.com'}, {email: 'ben@example.com', name: 'Ben "B"; Smith, Jr'}]});
+    const unfolded = ics.replace(/\r\n /g, '');
+    expect(unfolded).toContain('\r\nATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN="ana@example.com":mailto:ana@example.com\r\n');
+    // A name can't break out of its quoted parameter value (no `"` inside).
+    expect(unfolded).toContain('CN="Ben  B ; Smith, Jr":mailto:ben@example.com\r\n');
+    expect(unfolded).toContain('Change or cancel');
+    const guest = bookingIcs({...base, manageUrl: null, attendees: [{email: 'ana@example.com'}]});
+    expect(guest).not.toContain('manage');
+    expect(guest).not.toContain('URL:');
+    expect(guest).toContain('DESCRIPTION:Join: https://bookings.example.com/b/TOKEN/join');
+    // No attendees: the file is as before (the golden files above).
+    expect(bookingIcs(base)).not.toContain('ATTENDEE');
+  });
+});

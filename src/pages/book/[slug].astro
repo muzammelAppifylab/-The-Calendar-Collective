@@ -33,7 +33,7 @@ import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
-import {ANSWER_LINE_MAX, BOOKING_LIMITS, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeWindowText, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -319,7 +319,22 @@ const initials = (name: string) =>
                   <div class="bk-choices" data-gateway-list></div>
                 </fieldset>
 
-                <p class="guest-form-policy">You can cancel or reschedule up to 4 hours before the start.</p>
+                {
+                  appointment.allowGuests && (
+                    <div class="bk-guests" data-guests>
+                      <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
+                        Add guests
+                      </button>
+                      <div class="field" id="bk-guests-field" data-guests-field hidden>
+                        <label for="bk-guests">Guest emails</label>
+                        <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
+                        <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. Each gets the booking’s emails and calendar file; only you can change it.</p>
+                      </div>
+                    </div>
+                  )
+                }
+
+                <p class="guest-form-policy">You can cancel or reschedule {changeWindowText(appointment.cancelCutoffMin)}.</p>
                 <p class="notice" data-form-status hidden></p>
                 <button class="button button-lg" type="submit">{submitLabel}</button>
               </form>
@@ -562,6 +577,19 @@ const initials = (name: string) =>
       });
     }
 
+    // "Add guests" opens the guests field (an appointment that allows them): addresses split on commas,
+    // semicolons, spaces or new lines, each once (the server checks again and lower-cases them).
+    const guestsField = root.querySelector<HTMLElement>('[data-guests-field]');
+    const guestList = (text: string) => [...new Set(text.split(/[\s,;]+/).map(g => g.trim().toLowerCase()).filter(Boolean))];
+    root.querySelector<HTMLButtonElement>('[data-add-guests]')?.addEventListener('click', event => {
+      const button = event.currentTarget as HTMLButtonElement;
+      if (!guestsField) return;
+      guestsField.hidden = false;
+      button.setAttribute('aria-expanded', 'true');
+      button.hidden = true;
+      guestsField.querySelector('textarea')?.focus();
+    });
+
     const returnPath = () => {
       const back = new URLSearchParams();
       if (viaLink) back.set('link', '');
@@ -650,6 +678,16 @@ const initials = (name: string) =>
         fieldRules.email = [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)];
       }
       if (placeCount > 1) fieldRules.location = [rules.required('Choose where to meet.')];
+      if (guestsField) {
+        fieldRules.guests = [
+          value => {
+            const list = guestList(value);
+            if (list.length > L.guests) return `Add at most ${L.guests} guests.`;
+            const bad = list.find(g => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(g) || g.length > L.email);
+            return bad ? `“${bad.slice(0, 60)}” is not an email address.` : null;
+          },
+        ];
+      }
       if (phoneField) {
         fieldRules.phone = [
           value =>
@@ -721,6 +759,7 @@ const initials = (name: string) =>
         answers[id] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value.trim();
       }
       const duration = durationInputs.length ? chosenDuration() : null;
+      const guests = guestsField && !guestsField.hidden ? guestList(value('guests')) : [];
       const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
       const phone = phoneNeeded() ? value('phone') : '';
       const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
@@ -738,6 +777,7 @@ const initials = (name: string) =>
         ...(priceKey ? {priceKey} : {}),
         ...(gateway ? {gateway} : {}),
         ...(linkToken ? {link: linkToken} : {}),
+        ...(guests.length ? {guests} : {}),
         successPath: '/thanks/',
         cancelPath: `/book/${encodeURIComponent(slug)}/`,
       };
@@ -753,6 +793,7 @@ const initials = (name: string) =>
         String(duration ?? ''),
         String(place),
         phone,
+        guests.join(','),
       ];
       const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body, {'idempotency-key': attemptKey(attempt)});
       // A final answer (anything but "no answer" or a server error) ends this attempt.
@@ -769,6 +810,14 @@ const initials = (name: string) =>
         return {ok: true};
       }
       const code = typeof data?.error === 'string' ? data.error : '';
+      // A guest's own error (`guests.2`) lands on the one guests field.
+      if (!result.ok && result.fields) {
+        for (const key of Object.keys(result.fields)) {
+          if (!key.startsWith('guests.')) continue;
+          result.fields.guests ??= result.fields[key]!;
+          delete result.fields[key];
+        }
+      }
       if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
         showGateways(data.gateways as {slug: string; name: string}[]);
         return {ok: false, message: 'Choose how you would like to pay, then continue.'};
