@@ -1,5 +1,6 @@
 import type {
   AppointmentAdmin,
+  AppointmentLocationInput,
   AppointmentsPage,
   BookingAdminDetail,
   BookingSettings,
@@ -65,12 +66,14 @@ export interface AppointmentPayload {
   /** Colour tag 1–6 (`.tag-N`); null = the default. */
   tag?: number | null;
   slug?: string;
+  /** The default duration (first on the booking page). */
   durationMin: number;
+  /** Every duration offered, the default first (2 to 4; one-to-one only); [] = only `durationMin`. */
+  durationOptions: number[];
   /** Minutes between start times; null = the duration. */
   slotStepMin?: number | null;
-  locationKind: 'IN_PERSON' | 'ONLINE';
-  locationText: string | null;
-  meetingUrl: string | null;
+  /** Where it can meet, in order (1 to 5): guests choose one. */
+  locations: AppointmentLocationInput[];
   hostId?: number;
   /** SINGLE (default), ROUND_ROBIN or COLLECTIVE. Only for people who manage others' appointments. */
   assignment?: 'SINGLE' | 'ROUND_ROBIN' | 'COLLECTIVE';

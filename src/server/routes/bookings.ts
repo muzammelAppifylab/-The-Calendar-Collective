@@ -20,9 +20,10 @@ import {
   type BookingsPage,
   type BookingStatus,
   type BookingView,
+  isLocationKind,
   LINK_TOKEN_RE,
-  type LocationKind,
   type MyBooking,
+  normalizePhone,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
@@ -39,7 +40,8 @@ import {meetingLink, startMeeting} from '../../platform/meetings';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {bookingIcs} from '../../domain/ics';
-import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, wantsPlatformMeeting} from '../booking-notices';
+import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING} from '../booking-notices';
+import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee, isPlatformMeeting, type StoredLocation} from '../locations';
 import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
@@ -84,6 +86,12 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  * A booking through a single-use link (`link`, routes/one-off-links.ts) spends one of the link's uses
  * in that SAME statement (`uses < max_uses AND expires_at > now()`, only when the seat is free), so
  * twenty people racing on one link make one booking; used up or expired → 410, unknown → 404.
+ *
+ * Locations and durations (step 2.4): a booking names one of the appointment's locations (`location`:
+ * its position, or its kind) and one of its durations (`duration`, default: the first); the invitee's
+ * own number (`phone`, E.164) when they chose "the host calls you". The booking keeps the kind and its
+ * value (`bookings.location_kind` / `location_value`) and its interval is that long. A reschedule keeps
+ * both: the same location and the same length, at the new time.
  */
 
 const PAGE_SIZE = 25;
@@ -197,6 +205,8 @@ interface NewBooking {
   holdExpiresAt: Date | null;
   /** SHA-256 of the single-use link it is booked through; null = the appointment's own page. */
   linkHash: string | null;
+  /** The location chosen, with its value as it is now (the invitee's number for PHONE_INVITEE). */
+  location: StoredLocation;
 }
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
@@ -416,10 +426,9 @@ const refusal = (row: CheckRow | undefined, viaLink = false): Refused =>
  * the free hosts that may be given it (`EQUAL`: not 3+ ahead), by priority, then least recently given
  * one, then at random. `keep`: a booking being moved stays with its host when that host is free then.
  */
-async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, now: Date, except = 0, keep: number | null = null): Promise<number[]> {
-  const end = new Date(start.getTime() + a.durationMin * MINUTE);
+async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, end: Date, now: Date, except = 0, keep: number | null = null): Promise<number[]> {
   const loaded = await loadIntervals(db as PrismaClient, a, {start, end}, except);
-  const rules = slotRulesOf(a);
+  const rules = slotRulesOf(a, Math.round((end.getTime() - start.getTime()) / MINUTE));
   const free = new Set(freeHostsAt(rules, poolMembers(a, loaded.standings), loaded.intervals, start, now));
   const ranked = rankHosts(loaded.standings.filter(s => free.has(s.userId))).map(s => s.userId);
   if (keep && isPooled(a) && a.pool.some(p => p.userId === keep)) {
@@ -462,9 +471,10 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
       ${link.cte}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "created_at", "updated_at")
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
-          ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int, ${now}, ${now}
+          ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
+          ${b.location.kind}, ${b.location.value}, ${now}, ${now}
         FROM chk WHERE ${free} ${link.gate}
         RETURNING "id", "version", "status"
       ),
@@ -491,7 +501,7 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
 
   if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
     // Inside the caller's transaction when there is one: a replayed key never reaches here.
-    const order = await roundRobinOrder(db, a, b.start, new Date());
+    const order = await roundRobinOrder(db, a, b.start, b.end, new Date());
     return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([key], key, true).sql, b.linkHash !== null);
   }
   const keys = calendarKeysOf(a);
@@ -566,7 +576,7 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: nu
   };
 
   if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
-    const order = await roundRobinOrder(db, a, start, new Date(), booking.id, booking.hostId);
+    const order = await roundRobinOrder(db, a, start, end, new Date(), booking.id, booking.hostId);
     await firstFree(db, a, order, spanOf(a, start, end), null, key => move([key], key, true).sql);
     return;
   }
@@ -577,9 +587,9 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: nu
   if (!row?.id) throw refusal(row);
 }
 
-/** True when `start` is on the appointment's grid right now (hours, notice, window). Rules only: no database. */
-function onGrid(a: LiveAppointment, start: Date, now: Date): boolean {
-  const slots = computeSlots({...slotRulesOf(a), limits: NO_LIMITS, hostLimits: null}, [], {start, end: new Date(start.getTime() + 1)}, now, 1);
+/** True when `start` is on the appointment's grid right now for a meeting of `durationMin` (hours, notice, window). Rules only: no database. */
+function onGrid(a: LiveAppointment, start: Date, now: Date, durationMin: number): boolean {
+  const slots = computeSlots({...slotRulesOf(a, durationMin), limits: NO_LIMITS, hostLimits: null}, [], {start, end: new Date(start.getTime() + 1)}, now, 1);
   return slots.length === 1 && slots[0]!.start.getTime() === start.getTime();
 }
 
@@ -645,6 +655,30 @@ export function parseAnswers(questions: LiveAppointment['questions'], raw: unkno
   return {answers, fields};
 }
 
+/**
+ * The location a booking asks for, from the appointment's list: `asked` = its position, or its kind (the
+ * first of that kind); none = the only one (with several, the invitee must choose). "The host calls you"
+ * needs the invitee's number, in E.164 (`+44 20 7946 0000` is kept as `+442079460000`). Pure.
+ */
+export function chooseLocation(
+  locations: readonly StoredLocation[],
+  asked: number | string | null,
+  phone: string | null
+): {location: StoredLocation} | {fields: Fields} {
+  let index = 0;
+  if (asked === null) {
+    if (locations.length !== 1) return {fields: {location: 'Choose where to meet.'}};
+  } else index = typeof asked === 'number' ? asked : locations.findIndex(l => l.kind === asked);
+  const chosen = locations[index];
+  if (!chosen) return {fields: {location: 'Choose one of the places offered.'}};
+  if (chosen.kind === 'PHONE_INVITEE') {
+    const number = normalizePhone(phone ?? '');
+    if (!number) return {fields: {phone: 'Enter your phone number with its country code, like +44 20 7946 0000.'}};
+    return {location: {kind: 'PHONE_INVITEE', value: number}};
+  }
+  return {location: {kind: chosen.kind, value: chosen.value}};
+}
+
 const name = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '').slice(0, max + 1);
 
 const bookBody = validator('json', (value, c) => {
@@ -673,12 +707,30 @@ const bookBody = validator('json', (value, c) => {
   if (v.answers !== undefined && (typeof v.answers !== 'object' || v.answers === null || Object.keys(v.answers).length > 50)) {
     fields.answers = 'The answers could not be read.';
   }
+  // Where (a position in the appointment's list, or a kind) and how long (one of its durations): checked
+  // against the appointment in the route.
+  let location: number | string | null = null;
+  if (v.location !== undefined && v.location !== null && v.location !== '') {
+    if (typeof v.location === 'number' && Number.isSafeInteger(v.location) && v.location >= 0 && v.location < L.locations) location = v.location;
+    else if (isLocationKind(v.location)) location = v.location;
+    else fields.location = 'Choose one of the places offered.';
+  }
+  const phone = typeof v.phone === 'string' && v.phone.trim() ? v.phone.slice(0, 40) : null;
+  if (v.phone !== undefined && v.phone !== null && typeof v.phone !== 'string') fields.phone = 'Enter your phone number with its country code, like +44 20 7946 0000.';
+  let duration: number | null = null;
+  if (v.duration !== undefined && v.duration !== null && v.duration !== '') {
+    if (typeof v.duration === 'number' && Number.isSafeInteger(v.duration) && v.duration >= L.durationMin.min && v.duration <= L.durationMin.max) duration = v.duration;
+    else fields.duration = 'Choose one of the durations offered.';
+  }
   // A single-use link's token (from the page's address fragment); anything else is a link that doesn't work.
   const link = v.link === undefined || v.link === null || v.link === '' ? null : v.link;
   if (link !== null && (typeof link !== 'string' || !LINK_TOKEN_RE.test(link))) return linkProblem(c, 'link_not_found');
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
     link: link as string | null,
+    location,
+    phone,
+    duration,
     appointment,
     start,
     timezone: timezone as string,
@@ -718,7 +770,9 @@ const viewSelect = {
   firstName: true,
   appointmentId: true,
   hostId: true,
-  appointment: {select: {slug: true, title: true, durationMin: true, locationKind: true, locationText: true, meetingUrl: true}},
+  locationKind: true,
+  locationValue: true,
+  appointment: {select: {slug: true, title: true, ...appointmentLocationSelect}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
 } as const;
@@ -726,6 +780,9 @@ const viewSelect = {
 type ViewRow = Prisma.BookingGetPayload<{select: typeof viewSelect}>;
 
 const changeable = (row: {status: string; startsAt: Date}) => ACTIVE_STATUSES.includes(row.status) && row.startsAt.getTime() - Date.now() > CUTOFF_MS;
+
+/** A booking's own length in minutes (the duration it was booked for). */
+const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
 
 function toView(row: ViewRow): BookingView {
   const a = row.appointment;
@@ -735,14 +792,8 @@ function toView(row: ViewRow): BookingView {
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
     firstName: row.firstName,
-    appointment: {
-      slug: a.slug,
-      title: a.title,
-      durationMin: a.durationMin,
-      locationKind: a.locationKind as LocationKind,
-      locationText: a.locationKind === 'IN_PERSON' ? a.locationText : null,
-      meetingUrl: row.status === 'CONFIRMED' && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
-    },
+    appointment: {slug: a.slug, title: a.title, durationMin: minutesOf(row)},
+    location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED'),
     canChange: changeable(row),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
   };
@@ -750,7 +801,10 @@ function toView(row: ViewRow): BookingView {
 
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
 const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
-  a."slug", a."title", a."duration_min", a."location_kind", a."location_text", a."meeting_url"`;
+  b."location_kind" AS "booking_location_kind", b."location_value",
+  a."slug", a."title", a."location_kind", a."location_text", a."meeting_url",
+  (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
+  (SELECT l."value" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_value"`;
 
 type ViewSqlRow = {
   id: number;
@@ -761,12 +815,15 @@ type ViewSqlRow = {
   first_name: string;
   appointment_id: number;
   host_id: number | null;
+  booking_location_kind: string | null;
+  location_value: string | null;
   slug: string;
   title: string;
-  duration_min: number;
   location_kind: string;
   location_text: string | null;
   meeting_url: string | null;
+  first_kind: string | null;
+  first_value: string | null;
   /** The cancel in the same statement changed this row (the read still sees it as it was). */
   changed: boolean;
 };
@@ -780,13 +837,15 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   firstName: r.first_name,
   appointmentId: r.appointment_id,
   hostId: r.host_id,
+  locationKind: r.booking_location_kind,
+  locationValue: r.location_value,
   appointment: {
     slug: r.slug,
     title: r.title,
-    durationMin: r.duration_min,
     locationKind: r.location_kind,
     locationText: r.location_text,
     meetingUrl: r.meeting_url,
+    locations: r.first_kind ? [{kind: r.first_kind, value: r.first_value}] : [],
   },
   // Read after a cancel: a cancelled booking has no meeting to join.
   syncs: [],
@@ -888,7 +947,9 @@ const adminSelect = {
   needsRefund: true,
   createdAt: true,
   answers: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
+  locationKind: true,
+  locationValue: true,
+  appointment: {select: {id: true, slug: true, title: true, type: true, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
@@ -954,10 +1015,9 @@ function toAdminRow(
       slug: row.appointment.slug,
       title: row.appointment.title,
       type: row.appointment.type as AppointmentType,
-      locationKind: row.appointment.locationKind as LocationKind,
-      locationText: row.appointment.locationText,
-      meetingUrl: row.appointment.meetingUrl,
     },
+    // In full: staff and hosts call the invitee's number and use the host's link.
+    location: bookingLocationOf(row, row.appointment),
     answersExcerpt: answersExcerpt(row.answers, fullEmails),
     invitee: {kind: row.userId ? 'user' : 'guest', userId: row.userId, name, email: email ? (fullEmails ? email : maskEmail(email)) : null},
     priceKey: row.priceKey,
@@ -1022,6 +1082,10 @@ export const bookingRoutes = new Hono()
     }
     const parsed = parseAnswers(a.questions, input.answers);
     Object.assign(fields, parsed.fields);
+    const where = chooseLocation(a.locations, input.location, input.phone);
+    if ('fields' in where) Object.assign(fields, where.fields);
+    const durationMin = input.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
     let priceKey: string | null = null;
     if (paid) {
       priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
@@ -1034,7 +1098,7 @@ export const bookingRoutes = new Hono()
     const now = new Date();
     // In memory, from the cached rules: is this start on the grid (hours, notice, window)? Whether it is
     // still free, and under the meeting limits, is decided in the transaction.
-    if (!onGrid(a, input.start, now)) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
+    if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
 
     // A paid booking pays as the person: with several ways to pay, they choose first.
     let gateway = input.gateway;
@@ -1050,7 +1114,8 @@ export const bookingRoutes = new Hono()
     // booking (`idempotent` answers a repeat from the stored answer, without checking the slot again).
     const key = idempotencyKeyOf(c.req.raw);
     const scope = `booking:${userId ?? `guest:${email}`}`;
-    const end = new Date(input.start.getTime() + a.durationMin * MINUTE);
+    const end = new Date(input.start.getTime() + durationMin * MINUTE);
+    const location = (where as {location: StoredLocation}).location;
     let id: number;
     const draft: NewBooking = {
       start: input.start,
@@ -1065,6 +1130,7 @@ export const bookingRoutes = new Hono()
       priceKey,
       holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
       linkHash: input.link ? await sha256Hex(input.link) : null,
+      location,
     };
     const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
     try {
@@ -1072,7 +1138,11 @@ export const bookingRoutes = new Hono()
         // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
         const done = await idempotent(
           db,
-          {scope, key, request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers, viaLink: draft.linkHash !== null}},
+          {
+            scope,
+            key,
+            request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers, viaLink: draft.linkHash !== null, location, durationMin},
+          },
           async tx => ({id: await insertIfFree(tx, a, draft)})
         );
         id = done.value.id;
@@ -1097,14 +1167,9 @@ export const bookingRoutes = new Hono()
       endsAt: end.toISOString(),
       timezone: input.timezone,
       firstName,
-      appointment: {
-        slug: a.slug,
-        title: a.title,
-        durationMin: a.durationMin,
-        locationKind: a.locationKind,
-        locationText: a.locationKind === 'IN_PERSON' ? a.locationText : null,
-        meetingUrl: !paid && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
-      },
+      appointment: {slug: a.slug, title: a.title, durationMin},
+      // The host's link only for a confirmed (free) booking; a paid one gets it once it is paid.
+      location: forInvitee(location, !paid),
       canChange: input.start.getTime() - now.getTime() > CUTOFF_MS,
       // Made by the outbox drain, after this answer.
       platformMeeting: false,
@@ -1216,8 +1281,10 @@ export const bookingRoutes = new Hono()
     const a = await loadLiveAppointment(db, row.appointment.slug);
     if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
     if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
-    if (!onGrid(a, start, new Date())) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
-    const end = new Date(start.getTime() + a.durationMin * MINUTE);
+    // The same length as booked (and the same location: the move leaves both alone).
+    const durationMin = minutesOf(row);
+    if (!onGrid(a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    const end = new Date(start.getTime() + durationMin * MINUTE);
     try {
       // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
       await moveIfFree(db, a, {id: row.id, hostId: row.hostId}, start, end, timezone);
@@ -1242,7 +1309,9 @@ export const bookingRoutes = new Hono()
         endsAt: true,
         timezone: true,
         version: true,
-        appointment: {select: {title: true, locationKind: true, locationText: true, meetingUrl: true}},
+        locationKind: true,
+        locationValue: true,
+        appointment: {select: {title: true, ...appointmentLocationSelect}},
         syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
       },
     });
@@ -1250,9 +1319,10 @@ export const bookingRoutes = new Hono()
     if (!row || row.status === 'PENDING_PAYMENT') return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
     const site = siteOrigin(c);
     const a = row.appointment;
+    const where = bookingLocationOf(row, a);
     // Our join page when it meets on the platform (unless meetings aren't set up), else the host's own link.
-    const platform = wantsPlatformMeeting(a) && row.syncs[0]?.status !== 'skipped';
-    const joinUrl = platform ? `${site}${joinPath(token)}` : a.locationKind === 'ONLINE' ? a.meetingUrl : null;
+    const platform = isPlatformMeeting(where) && row.syncs[0]?.status !== 'skipped';
+    const joinUrl = platform ? `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
     c.header('Content-Type', 'text/calendar; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="booking.ics"');
     return c.body(
@@ -1264,7 +1334,7 @@ export const bookingRoutes = new Hono()
         timezone: row.timezone,
         version: row.version,
         title: a.title,
-        location: a.locationKind === 'IN_PERSON' ? a.locationText : (joinUrl ?? 'Online'),
+        location: calendarLocation(where, joinUrl),
         joinUrl,
         manageUrl: `${site}${managePath(token)}`,
         siteHost: new URL(site).host,
@@ -1289,14 +1359,17 @@ export const bookingRoutes = new Hono()
         userId: true,
         firstName: true,
         lastName: true,
-        appointment: {select: {locationKind: true, meetingUrl: true}},
+        locationKind: true,
+        locationValue: true,
+        appointment: {select: appointmentLocationSelect},
         syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
       },
     });
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
     if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'This booking is not active, so there is no meeting to join.'), 409);
     // The host's own link (as the manage page shows it).
-    if (row.appointment.locationKind === 'ONLINE' && row.appointment.meetingUrl) return c.json({url: row.appointment.meetingUrl, expiresAt: null});
+    const where = bookingLocationOf(row, row.appointment);
+    if (where.kind === 'LINK' && where.value) return c.json({url: where.value, expiresAt: null});
     const meeting = row.syncs[0]?.externalId;
     if (!meeting) return c.json(problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), 409);
     const name = [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
@@ -1324,7 +1397,7 @@ export const bookingRoutes = new Hono()
     const page = rows.slice(0, PAGE_SIZE);
     const items: MyBooking[] = page.map(row => {
       const view = toView(row);
-      return {id: row.id, status: view.status, startsAt: view.startsAt, endsAt: view.endsAt, timezone: view.timezone, appointment: view.appointment};
+      return {id: row.id, status: view.status, startsAt: view.startsAt, endsAt: view.endsAt, timezone: view.timezone, appointment: view.appointment, location: view.location};
     });
     return c.json({items, nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null});
   })

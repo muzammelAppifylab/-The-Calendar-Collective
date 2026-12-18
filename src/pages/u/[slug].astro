@@ -13,7 +13,7 @@ import '../../styles/host-page.css';
 import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
-import type {PublicHost} from '../../lib/booking';
+import {durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
@@ -35,8 +35,6 @@ if (!host) {
   if (!missing) Astro.response.headers.set('Retry-After', '60');
 }
 
-const duration = (min: number) =>
-  min >= 60 && min % 60 === 0 ? `${min / 60} h` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
 const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
 const kindOf = (capacity: number) => (capacity > 1 ? 'Group session' : 'One-to-one');
 const bio = host?.bio
@@ -84,8 +82,8 @@ const description = host
                           <span class="type-chip">{kindOf(a.capacity)}</span>
                         </span>
                         <span class="host-item-facts">
-                          <span><Icon name="clock" size={14} /> {duration(a.durationMin)}</span>
-                          <span><Icon name={a.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={14} /> {a.locationKind === 'ONLINE' ? 'Online' : 'In person'}</span>
+                          <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions)}</span>
+                          <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds)}</span>
                           <span>{a.free ? 'Free' : 'Paid'}</span>
                         </span>
                         {a.description && <span class="host-item-desc">{a.description}</span>}

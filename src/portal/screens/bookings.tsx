@@ -287,12 +287,12 @@ export function Bookings() {
     );
   };
 
-  /** Under the time: the Join link (online, confirmed, link set) or the address / place. */
+  /** Under the time: the Join link (the host's own link, confirmed) or the address / number / place the guest chose. */
   const placeOf = (b: Row) => {
-    const kind = b.appointment.locationKind;
-    if (kind === 'ONLINE' && b.appointment.meetingUrl && b.status === 'CONFIRMED') {
+    const {kind, value} = b.location;
+    if (kind === 'LINK' && value && b.status === 'CONFIRMED') {
       return (
-        <a className="bk-join" href={b.appointment.meetingUrl} target="_blank" rel="noopener noreferrer">
+        <a className="bk-join" href={value} target="_blank" rel="noopener noreferrer">
           <Icon name="video" size={14} />
           Join
           <span className="visually-hidden"> {b.invitee.name}'s meeting (opens in a new tab)</span>
@@ -302,7 +302,9 @@ export function Bookings() {
     return (
       <span className="bk-place">
         <Icon name={LOCATION_ICONS[kind]} size={14} />
-        <span className="bk-place-text">{kind === 'IN_PERSON' && b.appointment.locationText ? b.appointment.locationText : LOCATION_LABELS[kind]}</span>
+        <span className="bk-place-text">
+          {kind === 'IN_PERSON' && value ? value : (kind === 'PHONE_INVITEE' || kind === 'PHONE_HOST') && value ? `${LOCATION_LABELS[kind]} · ${value}` : LOCATION_LABELS[kind]}
+        </span>
       </span>
     );
   };

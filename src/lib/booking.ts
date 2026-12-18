@@ -29,8 +29,98 @@ export type Assignment = (typeof ASSIGNMENTS)[number];
 export const RR_MODES = ['AVAILABILITY', 'EQUAL'] as const;
 export type RrMode = (typeof RR_MODES)[number];
 
-export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
+/**
+ * Where, or how, an appointment meets (step 2.4): the host lists 1 to `BOOKING_LIMITS.locations` of them
+ * and the invitee picks one. `IN_PERSON` (an address), `PHONE_INVITEE` (the invitee gives a number and the
+ * host calls), `PHONE_HOST` (the invitee calls the host's number), `LINK` (the host's own https link) and
+ * `PLATFORM_MEETING` (this site's own meeting room, docs/agent/meetings.md).
+ */
+export const LOCATION_KINDS = ['IN_PERSON', 'PHONE_INVITEE', 'PHONE_HOST', 'LINK', 'PLATFORM_MEETING'] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
+/** Kinds whose value the host gives (`IN_PERSON`'s address may be left empty: "the host tells you where"). */
+export const LOCATION_NEEDS_VALUE: ReadonlySet<LocationKind> = new Set(['PHONE_HOST', 'LINK']);
+export const LOCATION_HAS_VALUE: ReadonlySet<LocationKind> = new Set(['IN_PERSON', 'PHONE_HOST', 'LINK']);
+export const isLocationKind = (value: unknown): value is LocationKind => (LOCATION_KINDS as readonly unknown[]).includes(value);
+
+/** What each kind is called on the booking page and in the dashboard. */
+export const LOCATION_LABELS: Record<LocationKind, string> = {
+  IN_PERSON: 'In person',
+  PHONE_INVITEE: 'Phone call: the host calls you',
+  PHONE_HOST: 'Phone call: you call the host',
+  LINK: 'Online meeting (the host’s link)',
+  PLATFORM_MEETING: 'Online meeting',
+};
+
+/**
+ * The single location of an appointment saved before step 2.4 (`locationKind`, `locationText`, `meetingUrl`,
+ * still accepted on a create or an edit): in person at the address; online with the host's link; online on
+ * the platform.
+ */
+export const LEGACY_LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
+export type LegacyLocationKind = (typeof LEGACY_LOCATION_KINDS)[number];
+
+/** A location as the host sets it (`value`: the address, the host's number or link; null for the others). */
+export interface AppointmentLocationInput {
+  kind: LocationKind;
+  value: string | null;
+}
+
+/**
+ * A location as the public booking page sees it: its place in the list (what a booking sends as
+ * `location`), its kind and only the address of an in-person one (never a link or a number).
+ */
+export interface PublicLocation {
+  position: number;
+  kind: LocationKind;
+  /** IN_PERSON only: the address (null = the host tells you where). */
+  value: string | null;
+}
+
+/**
+ * The location a booking meets at, as its reader may see it. The invitee: the address, the host's number,
+ * the host's link once confirmed, their own number masked (`•••• 0000`); the host and staff: everything.
+ */
+export interface BookingLocation {
+  kind: LocationKind;
+  value: string | null;
+}
+
+/** An E.164 phone number: `+`, the country code, then 6 to 14 more digits (`+442079460000`). */
+export const E164_RE = /^\+[1-9]\d{6,14}$/;
+
+/** A phone number as typed (`+44 20 7946 0000`, `(+1) 415-555-0100`) in E.164 (`+442079460000`), or null. */
+export function normalizePhone(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 32) return null;
+  const compact = raw.trim().replace(/[\s().-]/g, '').replace(/^00/, '+');
+  return E164_RE.test(compact) ? compact : null;
+}
+
+/** `+442079460000` → `•••• 0000`: enough for the person to recognise their own number. */
+export const maskPhone = (phone: string): string => `•••• ${phone.slice(-4)}`;
+
+/** The icon a kind is shown with (the same names in the site's and the dashboard's icon sets). */
+export const locationIcon = (kind: LocationKind): 'map-pin' | 'phone' | 'video' =>
+  kind === 'IN_PERSON' ? 'map-pin' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'phone' : 'video';
+
+/** A short word for a kind: `In person`, `Phone`, `Online`. */
+const shortLocation = (kind: LocationKind) => (kind === 'IN_PERSON' ? 'In person' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'Phone' : 'Online');
+
+/** `["IN_PERSON", "LINK", "PLATFORM_MEETING"]` → `In person or online` (each word once). */
+export function locationsText(kinds: readonly LocationKind[]): string {
+  const words = [...new Set(kinds.map(shortLocation))];
+  if (words.length <= 1) return words[0] ?? 'Online';
+  return `${words.slice(0, -1).join(', ')} or ${words.at(-1)!.toLowerCase()}`.replace(/, (\w)/g, (_, c: string) => `, ${c.toLowerCase()}`);
+}
+
+/** `45` → `45 min`, `60` → `1 h`, `90` → `1 h 30 min`. */
+export const durationText = (min: number): string =>
+  min >= 60 && min % 60 === 0 ? `${min / 60} h` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+
+/** `[30, 60]` → `30 min or 1 h`; one duration → its text. */
+export function durationsText(list: readonly number[]): string {
+  const texts = list.map(durationText);
+  return texts.length <= 1 ? (texts[0] ?? '') : `${texts.slice(0, -1).join(', ')} or ${texts.at(-1)}`;
+}
 
 export const QUESTION_KINDS = ['text', 'long_text', 'email', 'phone', 'number', 'date', 'url', 'select', 'radio', 'checkboxes', 'checkbox'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
@@ -109,6 +199,9 @@ export const BOOKING_LIMITS = {
   /** A pooled appointment's hosts (round robin, collective), and their priority (1 lowest … 5 highest). */
   poolHosts: 20,
   priority: {min: 1, max: 5, default: 3},
+  /** Locations an appointment offers (the invitee picks one), and durations (the default first). */
+  locations: 5,
+  durationOptions: 4,
   /** Single-use links: bookings one link allows, the days until it expires, and most active links per appointment. */
   linkUses: {min: 1, max: 100, default: 1},
   linkDays: {min: 1, max: 90, default: 30},
@@ -185,10 +278,12 @@ export interface PublicAppointment {
   type: AppointmentType;
   title: string;
   description: string;
+  /** The default duration (the first of `durationOptions`). */
   durationMin: number;
-  locationKind: LocationKind;
-  /** The address for in-person appointments; null online. */
-  locationText: string | null;
+  /** Every duration the invitee may choose (minutes), the default first; one entry when there is no choice. */
+  durationOptions: number[];
+  /** Where it can meet, in the host's order: the invitee picks one (`location` = its `position`). */
+  locations: PublicLocation[];
   timezone: string;
   capacity: number;
   bookingWindowDays: number;
@@ -243,12 +338,14 @@ export interface BookingView {
   appointment: {
     slug: string;
     title: string;
+    /** This booking's own duration (the one chosen; a reschedule keeps it). */
     durationMin: number;
-    locationKind: LocationKind;
-    locationText: string | null;
-    /** The joining link: only once the booking is CONFIRMED. */
-    meetingUrl: string | null;
   };
+  /**
+   * Where it meets (the one the invitee chose; a reschedule keeps it): an address, the host's number, the
+   * host's link (only once CONFIRMED), the invitee's own number masked; a platform meeting has no value.
+   */
+  location: BookingLocation;
   /** Cancel / reschedule still allowed (more than 4 hours before the start). */
   canChange: boolean;
   /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
@@ -267,7 +364,10 @@ export interface AppointmentSummary {
   /** Its place on the host page, lowest first. */
   position: number;
   durationMin: number;
-  locationKind: LocationKind;
+  /** Every duration offered, the default first (one entry: no choice). */
+  durationOptions: number[];
+  /** The kinds of its locations, in order. */
+  locationKinds: LocationKind[];
   capacity: number;
   /** The appointment's own host; a pooled one's owner (it manages it), not necessarily in its pool. */
   host: {id: number; name: string} | null;
@@ -299,8 +399,8 @@ export interface PoolHostInput {
 
 export interface AppointmentAdmin extends AppointmentSummary {
   slotStepMin: number | null;
-  locationText: string | null;
-  meetingUrl: string | null;
+  /** Its locations in order (1 to `locations`): addresses, the host's numbers and links in full. */
+  locations: AppointmentLocationInput[];
   description: string;
   bufferBeforeMin: number;
   bufferAfterMin: number;
@@ -338,7 +438,8 @@ export interface HostPageAppointment {
   /** The first 200 characters. */
   description: string;
   durationMin: number;
-  locationKind: LocationKind;
+  durationOptions: number[];
+  locationKinds: LocationKind[];
   capacity: number;
   free: boolean;
 }
@@ -380,10 +481,9 @@ export interface BookingAdminRow {
     slug: string;
     title: string;
     type: AppointmentType;
-    locationKind: LocationKind;
-    locationText: string | null;
-    meetingUrl: string | null;
   };
+  /** Where it meets (the invitee's choice), in full: staff see the invitee's number and the host's link. */
+  location: BookingLocation;
   /** The first answer, at most 80 characters (`…` when cut); null when none. */
   answersExcerpt: string | null;
   invitee: {
@@ -440,7 +540,8 @@ export interface MyBooking {
   startsAt: string;
   endsAt: string;
   timezone: string;
-  appointment: {slug: string; title: string; durationMin: number; locationKind: LocationKind; locationText: string | null; meetingUrl: string | null};
+  appointment: {slug: string; title: string; durationMin: number};
+  location: BookingLocation;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */

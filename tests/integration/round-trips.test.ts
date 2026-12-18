@@ -94,6 +94,48 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     void emails;
   }, 90_000);
 
+  it('several locations and durations (step 2.4): slots for a duration, book a phone call, reschedule', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {
+      title: 'Intro call',
+      durationMin: 60,
+      durationOptions: [60, 30],
+      locations: [{kind: 'PLATFORM_MEETING'}, {kind: 'PHONE_INVITEE'}],
+      timezone: 'UTC',
+      minNoticeMin: 0,
+      status: 'LIVE',
+      weeklyHours: allWeek,
+    });
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    await visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC&duration=30`); // warm the cache
+    const slots = await trips(() => visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC&duration=30`));
+    const book = await trips(() =>
+      visitor.post('/site-api/bookings', {
+        appointment: 'intro-call',
+        start: slot(),
+        timezone: 'UTC',
+        firstName: 'A',
+        lastName: 'B',
+        email: 'a@example.test',
+        answers: {},
+        location: 1,
+        phone: '+44 20 7946 0000',
+        duration: 30,
+      })
+    );
+    expect(book.value.status).toBe(201);
+    const id = (await db.booking.findFirstOrThrow({select: {id: true}})).id;
+    const token = 'T'.repeat(43);
+    const {createHash} = await import('node:crypto');
+    await db.booking.update({where: {id}, data: {manageTokenHash: createHash('sha256').update(token).digest('hex')}});
+    const move = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(14)}));
+    expect(move.value.status).toBe(200);
+    for (const [what, m] of [['slots', slots], ['book', book], ['reschedule', move]] as const) {
+      report(`choice ${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
+    }
+  }, 90_000);
+
   it('round robin over 5 hosts and collective over 3: slots, book, cancel', async () => {
     await db.user.createMany({data: [1, 2, 3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
     const hosts = (await db.user.findMany({where: {email: {startsWith: 'p'}}, select: {id: true}, orderBy: {id: 'asc'}})).map(u => ({userId: u.id}));

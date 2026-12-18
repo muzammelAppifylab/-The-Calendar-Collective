@@ -7,13 +7,17 @@ import {
   BOOKING_LIMITS as L,
   DURATION_PRESETS,
   isChoiceKind,
+  LOCATION_HAS_VALUE,
+  LOCATION_KINDS,
+  type LocationKind,
+  normalizePhone,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
 } from '../../lib/booking';
 import {ApiError} from '../api';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
-import {formatMoney, LOCATION_ICONS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
+import {formatMoney, LOCATION_ICONS, LOCATION_LABELS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {
   checkOverrides,
   checkWeek,
@@ -84,6 +88,42 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
 };
 
 type Question = {key: number; label: string; kind: QuestionKind; required: boolean; options: string};
+/** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
+type Place = {key: number; kind: LocationKind; value: string};
+
+/** Under each kind in the locations editor. */
+const LOCATION_HINTS: Record<LocationKind, string> = {
+  PLATFORM_MEETING: 'A meeting room on this site, made for each booking; guests join from their confirmation email.',
+  LINK: 'Your own https link (Zoom, Google Meet, Teams…). Only guests who booked see it.',
+  PHONE_INVITEE: 'Guests give their number when they book, and you call them. Only you and your team see it.',
+  PHONE_HOST: 'Guests get this number once they have booked, and call you.',
+  IN_PERSON: 'Shown on the booking page.',
+};
+const VALUE_LABELS: Partial<Record<LocationKind, string>> = {IN_PERSON: 'Address', PHONE_HOST: 'Your phone number', LINK: 'Meeting link'};
+const VALUE_PLACEHOLDERS: Partial<Record<LocationKind, string>> = {
+  IN_PERSON: '12 Market Street, Bristol BS1 1AA',
+  PHONE_HOST: '+44 20 7946 0000',
+  LINK: 'https://meet.example.com/your-room',
+};
+
+/** Durations offered next to the default ("Also offer"); any other one saved before shows too. */
+const EXTRA_DURATIONS = [15, 30, 45, 60, 90, 120] as const;
+
+/** The same checks as `parseLocations` on the server. */
+function checkPlaces(list: Place[]): string | null {
+  if (list.length < 1 || list.length > L.locations) return `Add 1 to ${L.locations} locations.`;
+  for (const p of list) {
+    const value = p.value.trim();
+    if (p.kind === 'IN_PERSON' && (!value || value.length > L.locationText)) {
+      return `Add the address for an in-person location (at most ${L.locationText} characters).`;
+    }
+    if (p.kind === 'PHONE_HOST' && !normalizePhone(value)) return 'Add the number to call with its country code, like +44 20 7946 0000.';
+    if (p.kind === 'LINK' && (value.length > L.url || httpsUrl('x')(value) !== null || !value)) return 'The meeting link must be an https:// link.';
+  }
+  const keys = list.map(p => `${p.kind}|${LOCATION_HAS_VALUE.has(p.kind) ? (p.kind === 'PHONE_HOST' ? normalizePhone(p.value) : p.value.trim()) : ''}`);
+  if (new Set(keys).size !== keys.length) return 'Add each location once.';
+  return null;
+}
 
 
 const NOTICE_UNITS = {min: 1, h: 60, d: 1440} as const;
@@ -110,9 +150,6 @@ const EMPTY = {
   slug: '',
   duration: '30',
   durationCustom: '',
-  locationKind: 'ONLINE',
-  locationText: '',
-  meetingUrl: '',
   timezone: 'UTC',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
@@ -159,8 +196,6 @@ const RULES = {
     rules.pattern(SLUG_RE, 'Use lower-case letters, digits and dashes, like intro-call.'),
   ],
   durationCustom: [intIn(L.durationMin.min, L.durationMin.max, `Choose a duration from ${L.durationMin.min} to ${L.durationMin.max} minutes.`)],
-  locationText: [rules.maxLength(L.locationText, `An address needs at most ${L.locationText} characters.`)],
-  meetingUrl: [rules.maxLength(L.url), httpsUrl('The meeting link must be an https:// link.')],
   bookingWindowDays: [
     rules.required('Say how many days ahead people can book.'),
     intIn(L.bookingWindowDays.min, L.bookingWindowDays.max, `People can book ${L.bookingWindowDays.min} to ${L.bookingWindowDays.max} days ahead.`),
@@ -183,9 +218,8 @@ const STEP2_FIELDS = new Set([
   'title',
   'tag',
   'durationCustom',
-  'locationKind',
-  'locationText',
-  'meetingUrl',
+  'durationOptions',
+  'locations',
   'timezone',
   'bookingWindowDays',
   'slotStepMin',
@@ -251,9 +285,6 @@ function fromAppointment(a: AppointmentAdmin) {
       slug: a.slug,
       duration: preset ? String(a.durationMin) : 'custom',
       durationCustom: preset ? '' : String(a.durationMin),
-      locationKind: a.locationKind,
-      locationText: a.locationText ?? '',
-      meetingUrl: a.meetingUrl ?? '',
       timezone: a.timezone,
       bookingWindowDays: String(a.bookingWindowDays),
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
@@ -285,6 +316,8 @@ function fromAppointment(a: AppointmentAdmin) {
     scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
     questions: a.questions.map(q => ({key: nextKey(), label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
     priceKeys: a.priceKeys,
+    places: a.locations.map((l): Place => ({key: nextKey(), kind: l.kind, value: l.value ?? ''})),
+    extraDurations: a.durationOptions.slice(1),
   };
 }
 
@@ -329,6 +362,9 @@ export function AppointmentDrawer({
     setScheduleIdState(value);
   };
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [places, setPlaces] = useState<Place[]>([]);
+  // The durations offered besides the default (one-to-one only).
+  const [extraDurations, setExtraDurations] = useState<number[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
   const [pool, setPool] = useState<PoolRow[]>([]);
   // The colour tag: null = not picked (the default colour; an old type keeps its id's colour).
@@ -369,6 +405,8 @@ export function AppointmentDrawer({
       setScheduleIdState(state.scheduleId);
       schedulePicked.current = true;
       setQuestions(state.questions);
+      setPlaces(state.places);
+      setExtraDurations(state.extraDurations);
       setPriceKeys(state.priceKeys);
       setPool(state.pool);
       setTag(tagOf(editing));
@@ -381,6 +419,8 @@ export function AppointmentDrawer({
       setScheduleIdState('');
       schedulePicked.current = false;
       setQuestions([]);
+      setPlaces([{key: nextKey(), kind: 'PLATFORM_MEETING', value: ''}]);
+      setExtraDurations([]);
       setPriceKeys([]);
       setPool([]);
       setTag(null);
@@ -412,12 +452,16 @@ export function AppointmentDrawer({
   // Round robin / collective: one seat per time, a pool of hosts (set by people who manage others).
   const pooled = v.assignment !== 'SINGLE';
   const durationMin = v.duration === 'custom' ? Number(v.durationCustom) : Number(v.duration);
+  // Several durations are for one-to-one appointments (pooled ones always are).
+  const oneToOne = !v.group || pooled;
+  const durationChoices = [...new Set([...EXTRA_DURATIONS, ...extraDurations])].filter(m => m !== durationMin).sort((x, y) => x - y);
 
   // Checks the rules alone cannot express (they depend on other fields), live once tried.
   const extra = useMemo(() => {
     const errors: Record<string, string> = {};
     if (v.duration === 'custom' && !String(v.durationCustom).trim()) errors.durationCustom = 'Enter the length in minutes.';
-    if (v.locationKind === 'IN_PERSON' && !String(v.locationText).trim()) errors.locationText = 'Add the address for an in-person appointment.';
+    const placeError = checkPlaces(places);
+    if (placeError) errors.locations = placeError;
     const notice = Number(v.minNotice) * NOTICE_UNITS[v.minNoticeUnit as NoticeUnit];
     if (/^\d+$/.test(String(v.minNotice)) && notice > L.minNoticeMin.max) errors.minNotice = `Minimum notice is 0 to ${L.minNoticeMin.max / 1440} days.`;
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
@@ -433,7 +477,7 @@ export function AppointmentDrawer({
     if (questionError) errors.questions = questionError;
     if (priceKeys.length > L.priceKeys) errors.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     return errors;
-  }, [v, week, overrides, questions, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
+  }, [v, week, overrides, questions, places, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
 
   /** `form.field` plus the cross-field errors: aria-invalid / -describedby follow what is shown. */
   const fld = (name: keyof Values & string) => {
@@ -465,9 +509,9 @@ export function AppointmentDrawer({
       tag,
       ...(String(v.slug).trim() ? {slug: String(v.slug).trim().toLowerCase()} : {}),
       durationMin,
-      locationKind: v.locationKind as AppointmentPayload['locationKind'],
-      locationText: v.locationKind === 'IN_PERSON' ? String(v.locationText).trim() : null,
-      meetingUrl: v.locationKind === 'ONLINE' && String(v.meetingUrl).trim() ? String(v.meetingUrl).trim() : null,
+      // A group slot has one length; one-to-one: the default first, then the others offered.
+      durationOptions: oneToOne ? [...new Set([durationMin, ...extraDurations])] : [],
+      locations: places.map(p => ({kind: p.kind, value: LOCATION_HAS_VALUE.has(p.kind) ? p.value.trim() : null})),
       ...(v.hostId ? {hostId: Number(v.hostId)} : {}),
       // Only people who manage others edit the pool: anyone else's save leaves it as it is.
       ...(canPickHost
@@ -524,7 +568,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -567,6 +611,15 @@ export function AppointmentDrawer({
   // ---- editors ----
   const setQuestion = (key: number, patch: Partial<Question>) =>
     setQuestions(current => current.map(q => (q.key === key ? {...q, ...patch} : q)));
+  const setPlace = (key: number, patch: Partial<Place>) => setPlaces(current => current.map(p => (p.key === key ? {...p, ...patch} : p)));
+  const movePlace = (index: number, by: -1 | 1) =>
+    setPlaces(current => {
+      const to = index + by;
+      if (to < 0 || to >= current.length) return current;
+      const copy = [...current];
+      [copy[index], copy[to]] = [copy[to]!, copy[index]!];
+      return copy;
+    });
   const moveQuestion = (index: number, by: -1 | 1) =>
     setQuestions(current => {
       const to = index + by;
@@ -697,31 +750,119 @@ export function AppointmentDrawer({
               </p>
             )
           )}
+          {oneToOne && (
+            <fieldset className="duration-extras" data-invalid={err('durationOptions') ? true : undefined}>
+              <legend>
+                <span className="field-label-row">
+                  Also offer<span className="muted"> (optional)</span>
+                  <InfoTip id="durations-hint" label="About several durations">
+                    Guests choose how long when they book; the duration above comes first. Up to {L.durationOptions - 1} more, for one-to-one appointments.
+                  </InfoTip>
+                </span>
+              </legend>
+              <div className="duration-extras-list">
+                {durationChoices.map(m => {
+                  const checked = extraDurations.includes(m);
+                  return (
+                    <Checkbox
+                      key={m}
+                      label={`${m} min`}
+                      checked={checked}
+                      disabled={!checked && extraDurations.filter(d => d !== durationMin).length >= L.durationOptions - 1}
+                      onChange={on => setExtraDurations(current => (on ? [...current, m].sort((x, y) => x - y) : current.filter(d => d !== m)))}
+                    />
+                  );
+                })}
+              </div>
+              {err('durationOptions') && (
+                <p className="field-error editor-error" role="alert" tabIndex={-1}>
+                  {err('durationOptions')}
+                </p>
+              )}
+            </fieldset>
+          )}
         </div>
       </fieldset>
 
       <fieldset className="form-section">
-        <legend>Location</legend>
-        <div className="form-stack">
-          <RadioCards
-            legend="Where does it happen?"
-            name="location-kind"
-            value={v.locationKind as 'IN_PERSON' | 'ONLINE'}
-            onChange={kind => form.set('locationKind', kind)}
-            options={[
-              {value: 'ONLINE', title: <span className="appt-type-option"><Icon name={LOCATION_ICONS.ONLINE} size={16} /> Online</span>, description: 'A meeting link, sent once the booking is confirmed.'},
-              {value: 'IN_PERSON', title: <span className="appt-type-option"><Icon name={LOCATION_ICONS.IN_PERSON} size={16} /> In person</span>, description: 'An address, shown on the booking page.'},
-            ]}
-          />
-          {v.locationKind === 'IN_PERSON' ? (
-            <Field id="f-locationText" label="Address" error={err('locationText')}>
-              <textarea {...fld('locationText')} rows={2} placeholder="12 Market Street, Bristol BS1 1AA" />
-            </Field>
-          ) : (
-            <Field id="f-meetingUrl" label="Meeting link" optional error={err('meetingUrl')} info="An https:// link (Zoom, Google Meet, Teams…). Only booked guests see it.">
-              <input {...fld('meetingUrl')} inputMode="url" placeholder="https://meet.example.com/your-room" />
-            </Field>
-          )}
+        <legend>
+          <span className="field-label-row">
+            Locations
+            <InfoTip id="locations-hint" label="About locations">
+              Where or how it happens. With more than one, guests choose when they book, in this order. Up to {L.locations}.
+            </InfoTip>
+          </span>
+        </legend>
+        <ol className="questions-list" data-invalid={err('locations') ? true : undefined}>
+          {places.map((p, i) => (
+            <li key={p.key} className="question-row">
+              <div className="question-head">
+                <span className="question-number num">{i + 1}</span>
+                <div className="question-actions">
+                  <IconButton icon="arrow-up" size="sm" label={`Move location ${i + 1} up`} disabled={i === 0} onClick={() => movePlace(i, -1)} />
+                  <IconButton icon="arrow-down" size="sm" label={`Move location ${i + 1} down`} disabled={i === places.length - 1} onClick={() => movePlace(i, 1)} />
+                  <IconButton
+                    icon="trash"
+                    size="sm"
+                    label={`Remove location ${i + 1}`}
+                    disabled={places.length === 1}
+                    onClick={() => setPlaces(current => current.filter(x => x.key !== p.key))}
+                  />
+                </div>
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor={`loc-${p.key}-kind`}>
+                    <span className="appt-type-option">
+                      <Icon name={LOCATION_ICONS[p.kind]} size={16} /> Kind
+                    </span>
+                  </label>
+                  <Select
+                    id={`loc-${p.key}-kind`}
+                    value={p.kind}
+                    onChange={e => setPlace(p.key, {kind: e.target.value as LocationKind})}
+                    options={LOCATION_KINDS.map(kind => ({value: kind, label: LOCATION_LABELS[kind]}))}
+                    aria-describedby={`loc-${p.key}-hint`}
+                  />
+                </div>
+                {LOCATION_HAS_VALUE.has(p.kind) && (
+                  <div className="field">
+                    <label htmlFor={`loc-${p.key}-value`}>{VALUE_LABELS[p.kind]}</label>
+                    {p.kind === 'IN_PERSON' ? (
+                      <textarea id={`loc-${p.key}-value`} rows={2} value={p.value} maxLength={L.locationText + 20} placeholder={VALUE_PLACEHOLDERS[p.kind]} onChange={e => setPlace(p.key, {value: e.target.value})} />
+                    ) : (
+                      <input
+                        id={`loc-${p.key}-value`}
+                        value={p.value}
+                        maxLength={p.kind === 'LINK' ? L.url + 20 : 40}
+                        inputMode={p.kind === 'LINK' ? 'url' : 'tel'}
+                        placeholder={VALUE_PLACEHOLDERS[p.kind]}
+                        onChange={e => setPlace(p.key, {value: e.target.value})}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="field-hint" id={`loc-${p.key}-hint`}>
+                {LOCATION_HINTS[p.kind]}
+              </p>
+            </li>
+          ))}
+        </ol>
+        {err('locations') && (
+          <p className="field-error editor-error" role="alert" tabIndex={-1}>
+            {err('locations')}
+          </p>
+        )}
+        <div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="plus"
+            disabled={places.length >= L.locations}
+            onClick={() => setPlaces(current => [...current, {key: nextKey(), kind: current.some(x => x.kind === 'IN_PERSON') ? 'PHONE_INVITEE' : 'IN_PERSON', value: ''}])}>
+            Add a location
+          </Button>
         </div>
       </fieldset>
 

@@ -57,7 +57,13 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
 // 200
 {"appointment": {
   "slug": "intro-call", "tag": 3, "type": "STANDARD", "title": "Intro call", "description": "…",
-  "durationMin": 30, "locationKind": "ONLINE", "locationText": null,   // address when IN_PERSON
+  "durationMin": 30,                             // the default duration
+  "durationOptions": [30, 60],                   // the durations offered, default first (just [durationMin] when there is no choice)
+  "locations": [                                 // the places offered, in order (1 to 5); `value` only for an address
+    {"position": 0, "kind": "PLATFORM_MEETING", "value": null},
+    {"position": 1, "kind": "PHONE_INVITEE", "value": null},
+    {"position": 2, "kind": "IN_PERSON", "value": "12 High St, London"}
+  ],
   "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
   "host": {"name": "Ana"},                       // or null; round robin: null (not known until booked); collective: the organizer
   "assignment": "SINGLE",                        // or "ROUND_ROBIN" / "COLLECTIVE"
@@ -73,8 +79,10 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
 Show prices with the payments catalogue (`PriceList` / `listPrices()`, `docs/agent/payments.md`)
 using `priceKeys`; never type an amount.
 
-### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>`
-Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days).
+### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>&duration=<minutes>`
+Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days),
+each `duration` long (one of `durationOptions`; default `durationMin`; one not offered → 422
+`fields.duration`). With no slot step set, slots start every `duration` minutes.
 Respects weekly hours and date overrides (its schedule's when it links one, else its own), the
 booking window, minimum notice, buffers, the host's other bookings, the host's time off, capacity
 (group slots), unpaid holds and meeting limits (per appointment and per host, a day / week from
@@ -116,7 +124,7 @@ list: LIVE, `PUBLIC`, `STANDARD` only (never a draft, an UNLISTED one or a Magic
 // 200
 {"host": {"slug": "maria-lopez", "name": "Maria López", "bio": "…", "timezone": "Europe/London",
   "appointments": [{"slug": "intro-call", "title": "Intro call", "tag": 3, "description": "first 200 characters",
-    "durationMin": 30, "locationKind": "ONLINE", "capacity": 1, "free": true}]}}
+    "durationMin": 30, "durationOptions": [30, 60], "locationKinds": ["PLATFORM_MEETING", "IN_PERSON"], "capacity": 1, "free": true}]}}
 // 404 not_found: unknown or malformed address, no page yet, or a suspended host
 ```
 
@@ -136,6 +144,9 @@ Auth: none for a FREE appointment while guest booking is on; otherwise signed in
   "priceKey": "consult-50",                  // paid only, when the appointment has several prices
   "gateway": "stripe",                       // paid only, after a 409 choose_gateway
   "link": "<43 base64url characters>",       // optional: a single-use link's token (see "Single-use links")
+  "location": 1,                             // where: a position in `locations`, or a kind ("PHONE_INVITEE"); required when several are offered
+  "phone": "+44 20 7946 0000",               // the invitee's number, required for PHONE_INVITEE (E.164: + and 7–15 digits; spaces, ( ) - . and a leading 00 are fine)
+  "duration": 60,                            // one of `durationOptions`; default `durationMin`
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
   "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
 }
@@ -149,9 +160,15 @@ Answers:
  "checkout": {"id": "pcs_…", "mode": "test", "embedded": {…}, "redirectUrl": "/checkout/?id=pcs_…"}}
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
-durationMin, locationKind, locationText, meetingUrl /* only when CONFIRMED and online */},
-canChange, platformMeeting}`. `platformMeeting`: the booking has a platform meeting (an ONLINE
-appointment with no `meetingUrl` of its own): join through `/b/<token>/join`, never a stored link.
+durationMin /* this booking's own */}, location: {kind, value}, canChange, platformMeeting}`.
+`location` is the place chosen when booking (kept by the booking: a later edit of the appointment
+does not move it): `IN_PERSON` the address, `PHONE_HOST` the host's number, `LINK` the host's link
+(only when CONFIRMED, else `null`), `PHONE_INVITEE` the invitee's own number MASKED (`•••• 0000`;
+whole only to hosts and staff), `PLATFORM_MEETING` `null`. `platformMeeting`: the booking has a
+platform meeting (it chose `PLATFORM_MEETING`): join through `/b/<token>/join`, never a stored link.
+422 `fields.location` (several offered and none chosen, or one not offered), `fields.phone` (missing
+or not E.164 for `PHONE_INVITEE`), `fields.duration` (not offered). A reschedule keeps the booking's
+duration and place (the new time is checked for that duration).
 Right after booking it is `false`: the meeting is made by the outbox drain (see "Emails and
 background jobs").
 
@@ -182,7 +199,7 @@ stored, and it only ever travels in that email. The page reads it from its own U
 | `POST /site-api/bookings/by-token/:token/cancel` | the token | `{}` | `{booking}` (status CANCELLED; repeating it answers the same) | 404, 409 `too_late` |
 | `POST /site-api/bookings/by-token/:token/reschedule` | the token | `{start, timezone?}` | `{booking}` at the new time | 404, 409 `too_late` / `slot_unavailable` / `not_bookable`, 422 |
 | `GET /site-api/bookings/by-token/:token/invite.ics` | the token | — | `text/calendar` (attachment `booking.ics`), see below | 404 (bad or unknown token, or still unpaid) |
-| `GET /site-api/bookings/by-token/:token/join` | the token | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `meetingUrl`, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
+| `GET /site-api/bookings/by-token/:token/join` | the token | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `LINK` the booking chose, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
 
 The calendar file is always the booking's newest version: times in UTC with the booker's zone in
 `X-WR-TIMEZONE`, `METHOD:PUBLISH` (`CANCEL` once cancelled, `STATUS:CANCELLED`), UID
@@ -230,8 +247,8 @@ a checkout that fails to start gives it back, a payment that fails or runs out l
 | `GET /site-api/bookings/mine?before=` | signed in | `{items: MyBooking[], nextBefore}` newest first, 25 a page |
 | `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | `{booking: BookingView}`; 404 not mine, 409 `too_late` |
 
-`MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin,
-locationKind, locationText, meetingUrl}}`.
+`MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
+location: {kind, value}}` (as in `BookingView`).
 
 ## Settings
 
@@ -247,7 +264,7 @@ locationKind, locationText, meetingUrl}}`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/appointments/prices` | `{prices: PriceOption[], ready, mode}`: the catalogue's ONE-TIME prices (`{key, name, amountCents, currency, interval}`); 503 when payments are unreachable |
-| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, durationOptions, locationKinds, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
 | `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list (`hosts` too); a new `hostId` moves upcoming bookings to that host when the appointment is and stays one-host (409 `fields.hostId` when they clash with that host's); a linked schedule must be the (new) host's (422 `fields.scheduleId`); a pool change is audited (`appointment_pool_changed`) |
@@ -264,9 +281,18 @@ Body (create; every field optional on PATCH):
   "slug": "intro-call",               // optional: made from the title; a-z 0-9 and dashes, ≤ 100
   "durationMin": 30,                  // required on create; presets 15/30/45/60 or any 5–720
   "slotStepMin": null,                // start every N minutes (5–720); null = the duration
-  "locationKind": "ONLINE",           // or "IN_PERSON" (then locationText is required)
-  "locationText": "12 High St, London",   // ≤ 300
-  "meetingUrl": "https://meet.example.com/abc", // https only, ≤ 500; the host may add it later
+  "durationOptions": [30, 60],        // the durations the invitee chooses from, default first (≤ 4, each 5–720); one-to-one only
+                                      // (capacity 1, else 422 fields.durationOptions); [] or absent = durationMin only
+  "locations": [                      // 1–5 places, in the order shown; the invitee chooses one; default [{"kind": "PLATFORM_MEETING"}]
+    {"kind": "PLATFORM_MEETING"},     // a meeting on the platform, made per booking
+    {"kind": "PHONE_INVITEE"},        // the host calls the invitee (who gives their number when booking)
+    {"kind": "PHONE_HOST", "value": "+44 20 7946 0000"},   // the invitee calls the host (E.164, kept as +442079460000)
+    {"kind": "LINK", "value": "https://meet.example.com/abc"}, // the host's own meeting link (https only, ≤ 500)
+    {"kind": "IN_PERSON", "value": "12 High St, London"}   // an address (≤ 300)
+  ],                                  // each once (422 fields.locations)
+  // Before step 2.4: "locationKind" ("ONLINE" / "IN_PERSON"), "locationText", "meetingUrl" are still
+  // accepted when `locations` is not sent, and become one location (IN_PERSON → IN_PERSON; ONLINE with
+  // a link → LINK; ONLINE → PLATFORM_MEETING). Answers carry `locations` only.
   "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves. Pooled: the owner (manages it; meets guests only if in the pool)
   "assignment": "SINGLE",             // or "ROUND_ROBIN" (one free host gets each meeting) / "COLLECTIVE" (every host meets together); pooled ⇒ capacity 1 (422 fields.capacity)
   "rrMode": "AVAILABILITY",           // round robin: "AVAILABILITY" (any free host) or "EQUAL" (3-ahead rule)
@@ -300,7 +326,8 @@ Body (create; every field optional on PATCH):
 with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`, and `hosts:
 [{userId, name, priority, active, rrCount, lastAssignedAt}]`, highest priority first). A linked
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
-`AppointmentSummary` carries `assignment`.
+`AppointmentSummary` carries `assignment`. `AppointmentAdmin.locations` = `[{kind, value}]` with every
+value (staff); `durationOptions` as stored (`[]` = no choice).
 
 **Who gets a round-robin meeting.** The free hosts (after the `EQUAL` rule) by priority, then the
 one given a meeting least recently (never first), then at random. The booking tries them in that
@@ -417,8 +444,8 @@ with `site:booking:emails`); `cursor`.
 // 200 (upcoming/today/week/month/range: soonest first; past/all: latest first; 25 a page)
 {"items": [{
   "id": 41, "status": "CONFIRMED", "startsAt": "…", "endsAt": "…", "timezone": "Europe/London",
-  "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call", "type": "STANDARD",
-                  "locationKind": "ONLINE", "locationText": null, "meetingUrl": "https://meet.example.com/abc"},
+  "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call", "type": "STANDARD"},
+  "location": {"kind": "PHONE_INVITEE", "value": "+442079460000"}, // the booking's place, every value whole (staff)
   "answersExcerpt": "Topic: Pricing",     // the first answer, ≤ 80 characters (… when cut); null when none
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
   "priceKey": null, "cancelReason": null, "createdAt": "…",
@@ -475,8 +502,8 @@ Per booking, from its current state:
 
 | Step | What |
 | --- | --- |
-| platform meeting | ONLINE appointment with no `meetingUrl`: one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
-| confirmation | CONFIRMED, not sent yet: invitee (when, where or the join page, the calendar file, Google Calendar, the manage link); host: "New booking" |
+| platform meeting | a booking that chose `PLATFORM_MEETING` (a booking from before step 2.4 with no place of its own: the appointment's first; `LINK`, `IN_PERSON` and the phone kinds never get one): one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
+| confirmation | CONFIRMED, not sent yet: invitee (when, the chosen place (their own number masked) or the join page, the calendar file with that place as `LOCATION`, Google Calendar, the manage link); host: "New booking" with the place in full |
 | automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
 | rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ host for cancel and reschedule) |
 

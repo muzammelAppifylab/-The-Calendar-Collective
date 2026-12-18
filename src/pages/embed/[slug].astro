@@ -22,7 +22,7 @@ import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
 import {SITE} from '../../content/site';
-import type {PublicAppointment} from '../../lib/booking';
+import {durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {initials} from '../../lib/format';
 import {absoluteUrl} from '../../lib/seo';
 import {backend, read} from '../../server/backend';
@@ -59,7 +59,9 @@ const bookUrl = absoluteUrl(bookPath) ?? new URL(bookPath, Astro.url.origin).hre
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 // Pill: the calendar sits in a dialog the pill opens. Inline: in the page.
 const Wrap = pill ? 'dialog' : 'div';
-const meta = appointment ? `${appointment.durationMin} min · ${appointment.locationKind === 'ONLINE' ? 'Online' : 'In person'} · ${appointment.free ? 'Free' : 'Paid'}` : '';
+const meta = appointment
+  ? `${durationsText(appointment.durationOptions)} · ${locationsText(appointment.locations.map(l => l.kind))} · ${appointment.free ? 'Free' : 'Paid'}`
+  : '';
 ---
 
 <!doctype html>

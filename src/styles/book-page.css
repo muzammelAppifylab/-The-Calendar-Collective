@@ -1092,3 +1092,27 @@ body:has(.book-page) {
 .bk-link-note {
   margin: 0 0 var(--space-4);
 }
+
+/* Several durations (step 2.4): radio cards in a row above the calendar; the times follow the one chosen. */
+.bk-durations {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 var(--space-4);
+}
+
+.bk-durations legend {
+  width: 100%;
+}
+
+.bk-durations .bk-choice {
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A location's address under its name (several locations to choose from). */
+.bk-choice-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}

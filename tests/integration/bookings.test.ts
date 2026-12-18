@@ -229,7 +229,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const staffRow = (await admin.get('/site-api/bookings/admin?when=all')).json.items as {answersExcerpt: string}[];
     expect(staffRow[0]!.answersExcerpt).toBe('Topic: Pricing');
     expect(booked.json.booking).toMatchObject({status: 'CONFIRMED', startsAt: slot()});
-    expect((booked.json.booking as {appointment: {meetingUrl: string}}).appointment.meetingUrl).toBe('https://meet.example.test/room');
+    // The host's own link (the old `meetingUrl` became a LINK location): shown once it is confirmed.
+    expect((booked.json.booking as {location: unknown}).location).toEqual({kind: 'LINK', value: 'https://meet.example.test/room'});
     // The confirmation job ran (locally): a manage link to the guest, a lead notice to the host.
     expect(manageToken('maria@example.test')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(emails.some(e => e.to === 'admin@example.test' && e.path === '/dashboard/bookings')).toBe(true);
@@ -324,9 +325,9 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await member.get('/site-api/bookings/admin')).status).toBe(403);
     const all = await admin.get('/site-api/bookings/admin?when=upcoming&tz=UTC');
     expect(all.status).toBe(200);
-    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string; locationKind: string; meetingUrl: string}; answersExcerpt: string | null}[];
+    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string}; location: unknown; answersExcerpt: string | null}[];
     expect(rows).toHaveLength(2);
-    expect(rows[0]!.appointment).toMatchObject({locationKind: 'ONLINE', meetingUrl: 'https://meet.example.test/room', locationText: null});
+    expect(rows[0]!.location).toEqual({kind: 'LINK', value: 'https://meet.example.test/room'});
     expect(rows[0]!.answersExcerpt).toBeNull();
     // Owner's rule: only the owner sees full addresses.
     expect(rows.map(r => r.invitee.email).sort()).toEqual(['l•••@example.test', 'm•••@example.test']);

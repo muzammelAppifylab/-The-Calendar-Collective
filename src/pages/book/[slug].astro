@@ -14,6 +14,10 @@
  * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md).
  * An UNLISTED appointment books the same; its page is `noindex` and `private, no-store`.
  *
+ * Several durations (step 2.4): a choice above the calendar; the times are read for the one chosen
+ * (`?duration=`) and the booking sends it. Several locations: a choice in the details form (sent as
+ * `location`, its position); "the host calls you" asks for the invitee's number (`phone`, E.164).
+ *
  * A single-use link opens `/book/<slug>/?link#<token>` (routes/one-off-links.ts). `?link` tells this
  * page it is one (`noindex`, `private, no-store`, no `Referer`); the token is in the FRAGMENT, which
  * browsers never send to a server (no log, analytics or `Referer` sees it). The script keeps it for
@@ -29,7 +33,7 @@ import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
-import {ANSWER_LINE_MAX, BOOKING_LIMITS, type PublicAppointment, type QuestionKind} from '../../lib/booking';
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -95,10 +99,24 @@ const signedIn = viewer.state === 'user';
 const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
-const durationText = appointment ? `${appointment.durationMin} min` : '';
+const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
+const places = appointment?.locations ?? [];
+const firstDuration = appointment ? durationText(appointment.durationMin) : '';
 const description = appointment
-  ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durationText}, ${appointment.locationKind === 'ONLINE' ? 'online' : 'in person'}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
+  ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durations.map(durationText).join(' or ')}, ${locationsText(places.map(p => p.kind)).toLowerCase()}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
   : '';
+/** What the confirmation ticket says about where, before the answer fills in the chosen one. */
+const whereHint = (kind: (typeof places)[number]['kind'] | undefined, value: string | null | undefined) =>
+  kind === 'IN_PERSON'
+    ? value || 'In person'
+    : kind === 'PHONE_INVITEE'
+      ? 'Phone call: the host calls you'
+      : kind === 'PHONE_HOST'
+        ? 'Phone call: the number is in your confirmation email'
+        : 'Online: the joining link is in your confirmation email';
+const onlyPlace = places.length === 1 ? places[0]! : null;
+// "The host calls you" is the only place: its number field shows from the start.
+const askPhone = onlyPlace?.kind === 'PHONE_INVITEE';
 const L = BOOKING_LIMITS;
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
@@ -126,7 +144,8 @@ const initials = (name: string) =>
           data-link={viaLink ? '1' : '0'}
           data-host={appointment.host?.name ?? ''}
           data-title={appointment.title}
-          data-location={appointment.locationKind === 'ONLINE' ? 'Online' : appointment.locationText ?? 'In person'}>
+          data-durations={durations.length}
+          data-places={places.length}>
           <BookingSummary appointment={appointment} priceText={priceText} />
 
           <div class="book-pane">
@@ -137,9 +156,22 @@ const initials = (name: string) =>
                 </p>
               )
             }
-            <!-- Step 1: a day and a time -->
+            <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
+              {
+                durations.length > 1 && (
+                  <fieldset class="bk-choices bk-durations" data-durations>
+                    <legend>How long?</legend>
+                    {durations.map((d, i) => (
+                      <label class="bk-choice">
+                        <input type="radio" name="duration" value={d} checked={i === 0} />
+                        <span>{durationText(d)}</span>
+                      </label>
+                    ))}
+                  </fieldset>
+                )
+              }
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
                   <noscript>
@@ -181,6 +213,35 @@ const initials = (name: string) =>
                   <Icon name="user" size={18} />
                   <span>Booking as <strong data-user-name>your account</strong></span>
                 </p>
+
+                {
+                  places.length > 1 && (
+                    <fieldset class="field bk-choices bk-options" id="bk-location" data-group data-places-field>
+                      <legend>
+                        Where would you like to meet? <span class="bk-required">(required)</span>
+                      </legend>
+                      {places.map(place => (
+                        <label class="bk-choice" for={`bk-location-${place.position}`}>
+                          <input id={`bk-location-${place.position}`} name="location" type="radio" value={place.position} data-kind={place.kind} />
+                          <Icon name={locationIcon(place.kind)} size={16} />
+                          <span>
+                            {LOCATION_LABELS[place.kind]}
+                            {place.kind === 'IN_PERSON' && place.value && <small class="bk-choice-hint">{place.value}</small>}
+                          </span>
+                        </label>
+                      ))}
+                    </fieldset>
+                  )
+                }
+                {
+                  places.some(p => p.kind === 'PHONE_INVITEE') && (
+                    <div class="field" data-phone-field hidden={!askPhone}>
+                      <label for="bk-phone">Your phone number <span class="bk-required">(required)</span></label>
+                      <input id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 20 7946 0000" aria-describedby="bk-phone-hint" />
+                      <p class="field-hint" id="bk-phone-hint">With your country code. Only the host sees it, to call you.</p>
+                    </div>
+                  )
+                }
 
                 {
                   appointment.questions.map(q =>
@@ -301,7 +362,7 @@ const initials = (name: string) =>
                   <dt>Appointment</dt>
                   <dd>
                     <span class="bk-pass-strong"><span class="type-dot"></span>{appointment.title}</span>
-                    <span class="bk-pass-hint">{kind} · {durationText}</span>
+                    <span class="bk-pass-hint">{kind} · <span data-confirm-duration>{firstDuration}</span></span>
                   </dd>
                 </div>
                 <div class="bk-pass-end">
@@ -319,11 +380,11 @@ const initials = (name: string) =>
 
               <div class="bk-pass-who">
                 <span class="bk-pass-avatar" aria-hidden="true">
-                  {appointment.host ? initials(appointment.host.name) : <Icon name={appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={18} />}
+                  {appointment.host ? initials(appointment.host.name) : <Icon name={locationIcon(places[0]?.kind ?? 'PLATFORM_MEETING')} size={18} />}
                 </span>
                 <div>
                   {appointment.host && <p class="bk-pass-strong"><span class="visually-hidden">With </span>{appointment.host.name}</p>}
-                  <p class="bk-pass-hint" data-confirm-where>{appointment.locationKind === 'ONLINE' ? 'Online: the joining link is in your confirmation email' : appointment.locationText || 'In person'}</p>
+                  <p class="bk-pass-hint" data-confirm-where>{whereHint(places[0]?.kind, places[0]?.value)}</p>
                 </div>
               </div>
             </div>
@@ -365,7 +426,19 @@ const initials = (name: string) =>
 }
 
 <script>
-  import {ANSWER_EMAIL_RE, ANSWER_LINE_MAX, ANSWER_NUMBER_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, DATE_RE, LINK_TOKEN_RE, type Slot} from '../../lib/booking';
+  import {
+    ANSWER_EMAIL_RE,
+    ANSWER_LINE_MAX,
+    ANSWER_NUMBER_RE,
+    ANSWER_URL_RE,
+    BOOKING_LIMITS as L,
+    type BookingLocation,
+    DATE_RE,
+    durationText,
+    LINK_TOKEN_RE,
+    normalizePhone,
+    type Slot,
+  } from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
   import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
@@ -459,19 +532,42 @@ const initials = (name: string) =>
       });
     }
 
-    // `?start=` after signing in: bring the chosen time back, then drop it from the address.
+    // `?start=` (and `?duration=`) after signing in: bring the chosen time back, then drop them from the address.
     const params = new URLSearchParams(window.location.search);
     const initialStart = params.get('start');
-    if (initialStart) {
+    const initialDuration = params.get('duration');
+    if (initialStart || initialDuration) {
       params.delete('start');
-      const rest = params.toString();
+      params.delete('duration');
+      const rest = params.toString().replace(/^link=(&|$)/, 'link$1');
       history.replaceState(history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
+    }
+
+    // Several durations: the one chosen (the times are read for it); none = the appointment's only one.
+    const durationInputs = [...root.querySelectorAll<HTMLInputElement>('[data-durations] input[name="duration"]')];
+    const initialChoice = durationInputs.find(input => input.value === initialDuration);
+    if (initialChoice) initialChoice.checked = true;
+    const chosenDuration = (): number | null => {
+      const value = Number(durationInputs.find(input => input.checked)?.value);
+      return Number.isInteger(value) && value > 0 ? value : null;
+    };
+    // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
+    const placeCount = Number(root.dataset.places) || 1;
+    const phoneField = root.querySelector<HTMLElement>('[data-phone-field]');
+    const chosenPlace = (): HTMLInputElement | null => form.querySelector<HTMLInputElement>('input[name="location"]:checked');
+    const phoneNeeded = () => Boolean(phoneField && (placeCount === 1 || chosenPlace()?.dataset.kind === 'PHONE_INVITEE'));
+    for (const input of form.querySelectorAll<HTMLInputElement>('input[name="location"]')) {
+      input.addEventListener('change', () => {
+        if (phoneField) phoneField.hidden = !phoneNeeded();
+      });
     }
 
     const returnPath = () => {
       const back = new URLSearchParams();
       if (viaLink) back.set('link', '');
       if (chosen) back.set('start', chosen.start);
+      const duration = durationInputs.length ? chosenDuration() : null;
+      if (duration) back.set('duration', String(duration));
       const query = back.toString().replace(/^link=(&|$)/, 'link$1');
       return `/book/${encodeURIComponent(slug)}/${query ? `?${query}` : ''}`;
     };
@@ -490,6 +586,7 @@ const initials = (name: string) =>
       capacity: Number(root.dataset.capacity) || 1,
       windowDays: Number(root.dataset.window) || 60,
       initialStart,
+      duration: () => (durationInputs.length ? chosenDuration() : null),
       tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
       onSelect(slot, tz) {
         chosen = slot;
@@ -509,6 +606,14 @@ const initials = (name: string) =>
       },
     });
     if (picker) zone = picker.timezone();
+    // Another duration: other times (a chosen time is let go: it may not fit).
+    for (const input of durationInputs) {
+      input.addEventListener('change', () => {
+        $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0);
+        picker?.reload();
+        setLinks();
+      });
+    }
 
     async function openDetails() {
       if (!mode) {
@@ -543,6 +648,19 @@ const initials = (name: string) =>
         fieldRules.firstName = [rules.required('Enter your first name.'), rules.maxLength(80)];
         fieldRules.lastName = [rules.required('Enter your last name.'), rules.maxLength(80)];
         fieldRules.email = [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)];
+      }
+      if (placeCount > 1) fieldRules.location = [rules.required('Choose where to meet.')];
+      if (phoneField) {
+        fieldRules.phone = [
+          value =>
+            !phoneNeeded()
+              ? null
+              : !value.trim()
+                ? 'Enter your phone number.'
+                : normalizePhone(value)
+                  ? null
+                  : 'Enter your phone number with its country code, like +44 20 7946 0000.',
+        ];
       }
       for (const field of root.querySelectorAll<HTMLElement>('[data-question]')) {
         const id = field.dataset.question!;
@@ -602,6 +720,9 @@ const initials = (name: string) =>
         if (!input) continue;
         answers[id] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value.trim();
       }
+      const duration = durationInputs.length ? chosenDuration() : null;
+      const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
+      const phone = phoneNeeded() ? value('phone') : '';
       const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
       const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
       if (gatewaysShown && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
@@ -611,6 +732,9 @@ const initials = (name: string) =>
         timezone: zone,
         ...(as === 'guest' ? {firstName: value('firstName'), lastName: value('lastName'), email: value('email')} : {}),
         answers,
+        ...(Number.isInteger(place) ? {location: place} : {}),
+        ...(phone ? {phone} : {}),
+        ...(duration ? {duration} : {}),
         ...(priceKey ? {priceKey} : {}),
         ...(gateway ? {gateway} : {}),
         ...(linkToken ? {link: linkToken} : {}),
@@ -618,7 +742,18 @@ const initials = (name: string) =>
         cancelPath: `/book/${encodeURIComponent(slug)}/`,
       };
       // One key per booking attempt: a double click, a retry or a reload gets the same booking, never a second.
-      const attempt = ['booking', slug, chosen.start, priceKey ?? '', gateway ?? '', as === 'guest' ? value('email') : '', linkToken ? 'link' : ''];
+      const attempt = [
+        'booking',
+        slug,
+        chosen.start,
+        priceKey ?? '',
+        gateway ?? '',
+        as === 'guest' ? value('email') : '',
+        linkToken ? 'link' : '',
+        String(duration ?? ''),
+        String(place),
+        phone,
+      ];
       const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body, {'idempotency-key': attemptKey(attempt)});
       // A final answer (anything but "no answer" or a server error) ends this attempt.
       if (res && res.status < 500) forgetAttempt(attempt);
@@ -629,7 +764,7 @@ const initials = (name: string) =>
         if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {
           return {ok: true, redirect: checkout.redirectUrl};
         }
-        const booking = data.booking as {startsAt: string; endsAt: string; appointment: {meetingUrl: string | null}};
+        const booking = data.booking as ConfirmedBooking;
         confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
         return {ok: true};
       }
@@ -677,7 +812,9 @@ const initials = (name: string) =>
       gatewaysShown = true;
     }
 
-    function confirmed(booking: {startsAt: string; endsAt: string; appointment: {meetingUrl: string | null}}, email: string, redirect: string | null) {
+    type ConfirmedBooking = {startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation};
+
+    function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
       root.hidden = true;
       done.hidden = false;
       const lede = $('[data-confirm-lede]', done);
@@ -688,21 +825,41 @@ const initials = (name: string) =>
       $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
       drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
       celebrate($('[data-confetti]', done));
-      const meeting = booking.appointment.meetingUrl;
-      if (meeting && /^https:\/\//.test(meeting)) {
-        const where = $('[data-confirm-where]', done);
+      $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin);
+      // Where: the one chosen (the host's link once confirmed; the invitee's own number masked).
+      const place = booking.location;
+      const where = $('[data-confirm-where]', done);
+      const meeting = place.kind === 'LINK' && place.value && /^https:\/\//.test(place.value) ? place.value : null;
+      if (meeting) {
         const link = document.createElement('a');
         link.href = meeting;
         link.rel = 'noopener noreferrer';
         link.target = '_blank';
         link.textContent = 'Join online';
         where.replaceChildren(link);
+      } else {
+        where.textContent =
+          place.kind === 'IN_PERSON'
+            ? place.value || 'In person'
+            : place.kind === 'PHONE_HOST'
+              ? `Phone call: call the host on ${place.value ?? 'the number in your confirmation email'}`
+              : place.kind === 'PHONE_INVITEE'
+                ? `Phone call: the host calls you${place.value ? ` on ${place.value}` : ''}`
+                : 'Online: the joining link is in your confirmation email';
       }
       const links = calendarLinks({
         title: root.dataset.title ?? 'Booking',
         start: booking.startsAt,
         end: booking.endsAt,
-        location: meeting ?? root.dataset.location ?? '',
+        location:
+          meeting ??
+          (place.kind === 'IN_PERSON'
+            ? (place.value ?? 'In person')
+            : place.kind === 'PHONE_HOST'
+              ? `Phone: ${place.value ?? ''}`
+              : place.kind === 'PHONE_INVITEE'
+                ? 'Phone call'
+                : 'Online'),
         details: root.dataset.host ? `With ${root.dataset.host}` : '',
       });
       $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;

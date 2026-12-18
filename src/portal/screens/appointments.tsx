@@ -177,8 +177,12 @@ export function Appointments() {
               )}
             </div>
             <ul className="appt-chips" aria-label="Details">
-              <Chip icon="clock">{formatDuration(a.durationMin)}</Chip>
-              <Chip icon={LOCATION_ICONS[a.locationKind]}>{LOCATION_LABELS[a.locationKind]}</Chip>
+              <Chip icon="clock">{a.durationOptions.length > 1 ? a.durationOptions.map(formatDuration).join(' · ') : formatDuration(a.durationMin)}</Chip>
+              {a.locationKinds.length === 1 ? (
+                <Chip icon={LOCATION_ICONS[a.locationKinds[0]!]}>{LOCATION_LABELS[a.locationKinds[0]!]}</Chip>
+              ) : (
+                <Chip icon="map-pin">{`${a.locationKinds.length} locations`}</Chip>
+              )}
               <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
               {priceChip(a)}
               {a.assignment !== 'SINGLE' && <Chip icon="users">{a.assignment === 'ROUND_ROBIN' ? 'Round robin' : 'Collective'}</Chip>}
