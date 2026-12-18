@@ -9,6 +9,7 @@ import type {
   DateOverrideInput,
   HostLimits,
   HostProfileAdmin,
+  OneOffLink,
   QuestionKind,
   ScheduleDetail,
   ScheduleSummary,
@@ -221,6 +222,14 @@ export const bookingApi = {
     read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations/order`, json('PUT', {appointmentId, ids}))),
   previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient'>) =>
     read<{preview: {subject: string; text: string | null}}>(siteFetch(`${BASE}/automations/preview`, json('POST', body))),
+
+  // ---- single-use links (site:appointment:manage for all | manage_own for appointments they host) ----
+  /** An appointment's active links, newest first. */
+  oneOffLinks: (appointmentId: number) => read<{items: OneOffLink[]}>(siteFetch(`${BASE}/one-off-links${qs({appointmentId: String(appointmentId)})}`)),
+  /** `path` carries the link's token: shown once, never again. */
+  createOneOffLink: (body: {appointmentId: number; maxUses: number; expiresInDays: number}) =>
+    read<{link: OneOffLink; path: string}>(siteFetch(`${BASE}/one-off-links`, json('POST', body))),
+  revokeOneOffLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/one-off-links/${id}`, json('DELETE'))),
 
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),

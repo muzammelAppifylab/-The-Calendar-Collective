@@ -150,6 +150,10 @@ function describe(event: AuditRow): Line {
       return {who, what: `turned off automation #${id}`, icon: 'zap'};
     case 'automation_deleted':
       return {who, what: `deleted automation #${id}`, icon: 'trash', tone: 'danger'};
+    case 'one_off_link_created':
+      return {who, what: `made a single-use link for appointment #${typeof meta.appointmentId === 'number' ? meta.appointmentId : '?'}`, icon: 'link', tone: 'brand'};
+    case 'one_off_link_revoked':
+      return {who, what: `revoked single-use link #${id}`, icon: 'link', tone: 'warning'};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
     case 'booking_cancelled':

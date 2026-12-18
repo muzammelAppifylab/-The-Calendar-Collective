@@ -268,6 +268,13 @@ export const automationsQuery = (appointmentId: number | null) =>
     queryFn: () => bookingApi.automations(appointmentId),
   });
 
+/** An appointment's active single-use links (bounded by the cap: one page). Never cached past the drawer. */
+export const oneOffLinksQuery = (appointmentId: number) =>
+  queryOptions({
+    queryKey: ['one-off-links', appointmentId],
+    queryFn: () => bookingApi.oneOffLinks(appointmentId),
+  });
+
 /** One schedule with its hours (the edit drawer). */
 export const scheduleQuery = (id: number) =>
   queryOptions({

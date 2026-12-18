@@ -13,6 +13,13 @@
  * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
  * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md).
  * An UNLISTED appointment books the same; its page is `noindex` and `private, no-store`.
+ *
+ * A single-use link opens `/book/<slug>/?link#<token>` (routes/one-off-links.ts). `?link` tells this
+ * page it is one (`noindex`, `private, no-store`, no `Referer`); the token is in the FRAGMENT, which
+ * browsers never send to a server (no log, analytics or `Referer` sees it). The script keeps it for
+ * this tab (sessionStorage, so a reload or a sign-in round trip keeps it), strips it from the address,
+ * asks whether the link still books (`POST /site-api/one-off-links/status`) and sends it in the
+ * booking's JSON body.
  */
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
@@ -48,10 +55,13 @@ if (!appointment) {
 // UNLISTED: only people with the link (it still books). Kept out of search (`<Base noindex>` + the
 // header) and out of every browser and shared cache, as its API answer.
 const unlisted = appointment?.visibility === 'UNLISTED';
-if (unlisted) {
+// A single-use link: the same, and no `Referer` leaves this page (Base `secretInUrl`).
+const viaLink = Astro.url.searchParams.has('link');
+if (unlisted || viaLink) {
   Astro.response.headers.set('Cache-Control', 'private, no-store');
   Astro.response.headers.set('X-Robots-Tag', 'noindex');
 }
+if (viaLink) Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 
 // Prices come from the payments catalogue by KEY (never an amount in code).
 let prices: Price[] = [];
@@ -100,7 +110,7 @@ const initials = (name: string) =>
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted} bare>
+    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge />}
@@ -113,12 +123,20 @@ const initials = (name: string) =>
           data-guest={appointment.guestBookingAllowed ? '1' : '0'}
           data-paid={paid ? '1' : '0'}
           data-signed-in={signedIn ? '1' : '0'}
+          data-link={viaLink ? '1' : '0'}
           data-host={appointment.host?.name ?? ''}
           data-title={appointment.title}
           data-location={appointment.locationKind === 'ONLINE' ? 'Online' : appointment.locationText ?? 'In person'}>
           <BookingSummary appointment={appointment} priceText={priceText} />
 
           <div class="book-pane">
+            {
+              viaLink && (
+                <p class="notice bk-link-note" data-link-note role="status" tabindex="-1">
+                  You are booking through a single-use link.
+                </p>
+              )
+            }
             <!-- Step 1: a day and a time -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
@@ -347,7 +365,7 @@ const initials = (name: string) =>
 }
 
 <script>
-  import {ANSWER_EMAIL_RE, ANSWER_LINE_MAX, ANSWER_NUMBER_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, DATE_RE, type Slot} from '../../lib/booking';
+  import {ANSWER_EMAIL_RE, ANSWER_LINE_MAX, ANSWER_NUMBER_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, DATE_RE, LINK_TOKEN_RE, type Slot} from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
   import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
@@ -365,6 +383,37 @@ const initials = (name: string) =>
       return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null} : null;
     } catch {
       return null;
+    }
+  }
+
+  const LINK_CODES = new Set(['link_not_found', 'link_used', 'link_expired']);
+  const linkKey = (slug: string) => `one-off-link:${slug}`;
+
+  /**
+   * A single-use link's token: from the address fragment (then kept for this tab and stripped from the
+   * address, so it is never copied, bookmarked or shared from here), else the one this tab kept.
+   */
+  function takeLinkToken(slug: string): string | null {
+    const fromHash = window.location.hash.slice(1);
+    try {
+      if (LINK_TOKEN_RE.test(fromHash)) {
+        sessionStorage.setItem(linkKey(slug), fromHash);
+        // Keep `history.state`: the client router keeps its own entry data there.
+        history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}`);
+        return fromHash;
+      }
+      const kept = sessionStorage.getItem(linkKey(slug));
+      return kept && LINK_TOKEN_RE.test(kept) ? kept : null;
+    } catch {
+      return LINK_TOKEN_RE.test(fromHash) ? fromHash : null;
+    }
+  }
+
+  function forgetLinkToken(slug: string) {
+    try {
+      sessionStorage.removeItem(linkKey(slug));
+    } catch {
+      // Nothing kept.
     }
   }
 
@@ -387,6 +436,29 @@ const initials = (name: string) =>
     let bound = false;
     let gatewaysShown = false;
 
+    // A single-use link: its token BEFORE anything rewrites the address (below drops the fragment).
+    const viaLink = root.dataset.link === '1';
+    let linkToken = viaLink ? takeLinkToken(slug) : null;
+    const linkNote = root.querySelector<HTMLElement>('[data-link-note]');
+    /** The link can't book: say why, in place of the picker and the form. */
+    const linkFailed = (message: string) => {
+      linkToken = null;
+      forgetLinkToken(slug);
+      if (linkNote) {
+        linkNote.textContent = message;
+        linkNote.classList.add('notice-error');
+      }
+      for (const step of root.querySelectorAll<HTMLElement>('.booking-step')) step.hidden = true;
+      linkNote?.focus();
+    };
+    if (viaLink && !linkToken) linkFailed('Open the single-use link you were sent again: this page no longer has it.');
+    else if (linkToken) {
+      void postJson(siteFetch, '/site-api/one-off-links/status', {appointment: slug, token: linkToken}).then(({data}) => {
+        const code = typeof data?.error === 'string' ? data.error : '';
+        if (LINK_CODES.has(code)) linkFailed(typeof data?.message === 'string' ? data.message : 'This single-use link does not work.');
+      });
+    }
+
     // `?start=` after signing in: bring the chosen time back, then drop it from the address.
     const params = new URLSearchParams(window.location.search);
     const initialStart = params.get('start');
@@ -396,7 +468,13 @@ const initials = (name: string) =>
       history.replaceState(history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
     }
 
-    const returnPath = () => `/book/${encodeURIComponent(slug)}/${chosen ? `?start=${encodeURIComponent(chosen.start)}` : ''}`;
+    const returnPath = () => {
+      const back = new URLSearchParams();
+      if (viaLink) back.set('link', '');
+      if (chosen) back.set('start', chosen.start);
+      const query = back.toString().replace(/^link=(&|$)/, 'link$1');
+      return `/book/${encodeURIComponent(slug)}/${query ? `?${query}` : ''}`;
+    };
     const setLinks = () => {
       for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-signin-link]')) a.href = `/account/login/?next=${encodeURIComponent(returnPath())}`;
       for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-register-link]')) a.href = `/account/register/?next=${encodeURIComponent(returnPath())}`;
@@ -535,15 +613,18 @@ const initials = (name: string) =>
         answers,
         ...(priceKey ? {priceKey} : {}),
         ...(gateway ? {gateway} : {}),
+        ...(linkToken ? {link: linkToken} : {}),
         successPath: '/thanks/',
         cancelPath: `/book/${encodeURIComponent(slug)}/`,
       };
       // One key per booking attempt: a double click, a retry or a reload gets the same booking, never a second.
-      const attempt = ['booking', slug, chosen.start, priceKey ?? '', gateway ?? '', as === 'guest' ? value('email') : ''];
+      const attempt = ['booking', slug, chosen.start, priceKey ?? '', gateway ?? '', as === 'guest' ? value('email') : '', linkToken ? 'link' : ''];
       const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body, {'idempotency-key': attemptKey(attempt)});
       // A final answer (anything but "no answer" or a server error) ends this attempt.
       if (res && res.status < 500) forgetAttempt(attempt);
       if (res?.status === 201 && data) {
+        // The link's use is spent: this tab forgets it.
+        if (linkToken) forgetLinkToken(slug);
         const checkout = data.checkout as {redirectUrl?: unknown} | null;
         if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {
           return {ok: true, redirect: checkout.redirectUrl};
@@ -556,6 +637,10 @@ const initials = (name: string) =>
       if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
         showGateways(data.gateways as {slug: string; name: string}[]);
         return {ok: false, message: 'Choose how you would like to pay, then continue.'};
+      }
+      if (LINK_CODES.has(code)) {
+        linkFailed(result.message ?? 'This single-use link does not work.');
+        return result;
       }
       if (code === 'slot_unavailable') {
         showStep(pick);

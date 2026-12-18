@@ -1087,3 +1087,8 @@ body:has(.book-page) {
     margin-inline: var(--space-4);
   }
 }
+
+/* A single-use link: one line above the picker (an error in its place when the link can't book). */
+.bk-link-note {
+  margin: 0 0 var(--space-4);
+}

@@ -7,6 +7,6 @@
   },
   "schedules": {
     "booking-effects": {"every": "minute", "label": "Booking meetings, emails and automations (the outbox)"},
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid booking holds, queue missed confirmations again, purge old notices"}
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, purge old notices and links"}
   }
 }

@@ -30,6 +30,7 @@ import {
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 import {HostLimitsDrawer} from './host-limits';
+import {OneOffLinksDrawer} from './one-off-links';
 
 type Row = AppointmentSummary;
 
@@ -70,6 +71,8 @@ export function Appointments() {
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
   const [limitsOpen, setLimitsOpen] = useState(false);
+  // The appointment whose single-use links are open (its ⋯ menu).
+  const [linksFor, setLinksFor] = useState<Row | null>(null);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
 
@@ -146,6 +149,7 @@ export function Appointments() {
     const live = a.status === 'LIVE';
     const items: MenuItem[] = [
       {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
+      {label: 'Single-use links', icon: 'link', onSelect: () => setLinksFor(a), disabled: locked},
       ...(a.type === 'MAGIC_SLOT' && canMagic
         ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
         : []),
@@ -392,6 +396,7 @@ export function Appointments() {
         onSaved={() => setDrawer(null)}
       />
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} />
+      <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} />
     </div>
   );
 }
