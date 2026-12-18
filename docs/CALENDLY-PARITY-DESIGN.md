@@ -299,7 +299,7 @@ phase, move `booking-notices.ts` off the removed `notification` kind onto `sendE
 | 2.4 | Several locations + several durations | `appointment_locations` (+ `bookings.location_*`, `appointments.duration_options`) | form, booking body, effects (`PLATFORM_MEETING` → `createMeeting`) | invitee phone validated; the chosen kind drives the meeting step | Done (13182a9) |
 | 2.5 | Guests, cancel reason, cutoff per appointment | `booking_guests_and_cutoff` | `bookings.ts` (replace `CUTOFF_MS` with `appointments.cancel_cutoff_min ?? 240`) | guests ≤ 10; the cutoff is honoured | Done (de41962) |
 | 2.6 | Webhooks | `webhook_subscriptions` (+ `webhook_deliveries`) | `routes/webhooks.ts` (owner only; as Event `admin-webhooks.ts`: secret shown once, test send), `src/server/webhooks/{sign,deliver,url}.ts` (as IntelForm `webhooks/`), drain step | Standard Webhooks vectors; URL refusals (IPs, private suffixes, IP-echo names); 410 disables; failing for 24 h disables and emails the owner; a retry keeps `webhook-id` and body | Done (9cdeb06) |
-| 2.7 | Analytics | `booking_daily_stats` | `stats-rollup` schedule, `routes/analytics.ts`, screen | today counted live (bounded), the past from the rollup | M |
+| 2.7 | Analytics | `booking_daily_stats` | `stats-rollup` schedule, `routes/analytics.ts`, screen | today counted live (bounded), the past from the rollup | Done (cc194e7) |
 | 2.8 | Contacts + host notes | `bookings_contacts` (`(email, id)` index, `host_note`) | `routes/contacts.ts` (keyset by `coalesce(user_id, email)`), screen | emails masked without `site:booking:emails` | S |
 | 2.9 | CSV export | none | job: batches of 1,000 → a platform file (`files.md`), audited | 10k rows inside 60 s per batch; access checked | S |
 
