@@ -61,6 +61,11 @@ export interface AppointmentPayload {
   locationText: string | null;
   meetingUrl: string | null;
   hostId?: number;
+  /** SINGLE (default), ROUND_ROBIN or COLLECTIVE. Only for people who manage others' appointments. */
+  assignment?: 'SINGLE' | 'ROUND_ROBIN' | 'COLLECTIVE';
+  rrMode?: 'AVAILABILITY' | 'EQUAL';
+  /** The whole pool (replaces it); [] for SINGLE. */
+  hosts?: {userId: number; priority: number; active: boolean}[];
   description: string;
   bufferBeforeMin: number;
   bufferAfterMin: number;

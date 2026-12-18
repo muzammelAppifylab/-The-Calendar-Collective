@@ -1,0 +1,132 @@
+import {appendFileSync} from 'node:fs';
+
+import pg from 'pg';
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+
+import '../../src/server/background';
+import {app} from '../../src/server/app';
+import {kickDeps} from '../../src/server/effects';
+import {sendJob} from '../../src/platform/background';
+import {addDays} from '../../src/server/slots';
+import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
+
+/**
+ * Database round trips per request (performance.md: at most ~5 in a row). Every statement the app's
+ * driver sends is counted (`pg.Client#query`, BEGIN and COMMIT included), on a warm cache, with the
+ * effects drain switched off (it runs after the answer, in a job).
+ */
+
+const today = () => new Date().toISOString().slice(0, 10);
+const slot = (hour = 10, days = 2) => `${addDays(today(), days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
+const allWeek = Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'}));
+
+let sent = 0;
+const report = (line: string) => process.env.ROUND_TRIPS_OUT && appendFileSync(process.env.ROUND_TRIPS_OUT, `${line}\n`);
+const original = pg.Client.prototype.query;
+
+type Stat = {relname: string; n: bigint};
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+/** Rows inserted + updated + deleted per table so far (the app's connections flush their counts when they close). */
+async function written(): Promise<Map<string, number>> {
+  await sleep(2500);
+  await db.$executeRaw`SELECT pg_stat_clear_snapshot()`;
+  const rows = await db.$queryRaw<Stat[]>`SELECT relname, (n_tup_ins + n_tup_upd + n_tup_del)::bigint AS n FROM pg_stat_user_tables`;
+  return new Map(rows.map(r => [r.relname, Number(r.n)]));
+}
+
+/** The request's round trips, and the rows it wrote per table. */
+async function trips<T>(run: () => Promise<T>): Promise<{trips: number; rows: string; value: T}> {
+  const before = await written();
+  sent = 0;
+  const value = await run();
+  const count = sent;
+  const after = await written();
+  const rows = [...after].filter(([t, n]) => n !== (before.get(t) ?? 0)).map(([t, n]) => `${t} ${n - (before.get(t) ?? 0)}`).sort().join(', ');
+  return {trips: count, rows, value};
+}
+
+describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postgres)', () => {
+  let admin: Browser;
+
+  beforeAll(async () => {
+    configureEnv();
+    pg.Client.prototype.query = function (this: pg.Client, ...args: unknown[]) {
+      sent++;
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof original;
+  });
+  afterAll(async () => {
+    pg.Client.prototype.query = original;
+    kickDeps.send = sendJob;
+    await db.$disconnect();
+  });
+  beforeEach(async () => {
+    await resetDatabase();
+    const owner = await ownerSignedIn(app, undefined, '203.0.113.1');
+    admin = await signedIn(app, 'admin@example.test', undefined, '203.0.113.2');
+    await owner.get('/site-api/me');
+    expect((await owner.request('PUT', `/site-api/admin/users/${(await db.user.findFirstOrThrow({where: {email: 'admin@example.test'}})).id}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
+    kickDeps.send = (async () => ({id: 'job_test', deduplicated: false})) as unknown as typeof kickDeps.send;
+  });
+
+  it('single host: slots, book, reschedule, cancel', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    await visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC`); // warm the cache
+    const slots = await trips(() => visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC`));
+    const book = await trips(() =>
+      visitor.post('/site-api/bookings', {appointment: 'intro-call', start: slot(), timezone: 'UTC', firstName: 'A', lastName: 'B', email: 'a@example.test', answers: {}})
+    );
+    expect(book.value.status).toBe(201);
+    const id = (await db.booking.findFirstOrThrow({select: {id: true}})).id;
+    // The manage token is only emailed: make one we know.
+    const token = 'T'.repeat(43);
+    const {createHash} = await import('node:crypto');
+    await db.booking.update({where: {id}, data: {manageTokenHash: createHash('sha256').update(token).digest('hex')}});
+    const move = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(14)}));
+    const cancel = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/cancel`));
+    for (const [what, m] of [['slots', slots], ['book', book], ['reschedule', move], ['cancel', cancel]] as const) {
+      report(`single ${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
+    }
+    void emails;
+  });
+
+  it('round robin over 5 hosts and collective over 3: slots, book, cancel', async () => {
+    await db.user.createMany({data: [1, 2, 3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
+    const hosts = (await db.user.findMany({where: {email: {startsWith: 'p'}}, select: {id: true}, orderBy: {id: 'asc'}})).map(u => ({userId: u.id}));
+    const base = {durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek};
+    expect((await admin.post('/site-api/appointments/manage', {...base, title: 'Team call', assignment: 'ROUND_ROBIN', rrMode: 'EQUAL', hosts})).status).toBe(201);
+    expect((await admin.post('/site-api/appointments/manage', {...base, title: 'Panel', assignment: 'COLLECTIVE', hosts: hosts.slice(0, 3)})).status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    const person = {timezone: 'UTC', firstName: 'A', lastName: 'B', answers: {}};
+    for (const slug of ['team-call', 'panel']) await visitor.get(`/site-api/appointments/${slug}/slots?from=${day}&to=${day}&tz=UTC`); // warm
+    const rrSlots = await trips(() => visitor.get(`/site-api/appointments/team-call/slots?from=${day}&to=${day}&tz=UTC`));
+    const colSlots = await trips(() => visitor.get(`/site-api/appointments/panel/slots?from=${day}&to=${day}&tz=UTC`));
+    const rrBook = await trips(() => visitor.post('/site-api/bookings', {...person, appointment: 'team-call', start: slot(), email: 'r@example.test'}));
+    expect(rrBook.value.status).toBe(201);
+    const colBook = await trips(() => visitor.post('/site-api/bookings', {...person, appointment: 'panel', start: slot(14), email: 'c@example.test'}));
+    expect(colBook.value.status).toBe(201);
+    const id = (await db.booking.findFirstOrThrow({where: {email: 'r@example.test'}, select: {id: true}})).id;
+    const token = 'U'.repeat(43);
+    const {createHash} = await import('node:crypto');
+    await db.booking.update({where: {id}, data: {manageTokenHash: createHash('sha256').update(token).digest('hex')}});
+    const rrMove = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(16)}));
+    expect(rrMove.value.status).toBe(200);
+    const rrCancel = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/cancel`));
+    expect(rrCancel.value.status).toBe(200);
+    for (const [what, m] of [
+      ['rr slots', rrSlots],
+      ['collective slots', colSlots],
+      ['rr book', rrBook],
+      ['collective book', colBook],
+      ['rr reschedule', rrMove],
+      ['rr cancel', rrCancel],
+    ] as const) {
+      report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
+    }
+  });
+});

@@ -496,6 +496,11 @@ model Appointment {
   /// The schedule its hours come from (Restrict: a schedule in use can't be deleted); null = its own
   /// `weeklyHours` / `dateOverrides` in `timezone`. Linked, the schedule's hours and zone apply.
   scheduleId              Int?     @map("schedule_id")
+  /// `SINGLE` (its host), `ROUND_ROBIN` (one host of `pool` per booking) or `COLLECTIVE` (every active
+  /// host of `pool` at once). Pooled: capacity 1, and `hostId` is its owner. CHECKs in the migration.
+  assignment              String   @default("SINGLE") @db.VarChar(12)
+  /// Round robin: `AVAILABILITY` or `EQUAL` (hides hosts 3+ meetings ahead). CHECK in the migration.
+  rrMode                  String   @default("AVAILABILITY") @map("rr_mode") @db.VarChar(12)
   /// Who created it (`users.id`, no foreign key).
   createdBy               Int      @map("created_by")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -507,6 +512,7 @@ model Appointment {
   questions     InviteeQuestion[]
   prices        AppointmentPrice[]
   bookings      Booking[]
+  pool          AppointmentHost[]
 
   @@index([status, id])
   @@index([type, id])
@@ -614,6 +620,28 @@ model AppointmentPrice {
 /// One booking (also the admin's lead). A signed-in booker is `user_id` (their email stays in
 /// `users`); a guest's lead fields are kept here. One active booking per email per appointment
 /// (partial unique indexes in the migration).
+/// The host pool of a round-robin or collective appointment (docs/CALENDLY-PARITY-DESIGN.md §3.2).
+/// Round robin's standing (`rr_count`, `last_assigned_at`) counts from `counts_since`: it starts over when
+/// a host joins, leaves or is switched on or off, or the mode changes. Never read from the cache.
+model AppointmentHost {
+  appointmentId  Int       @map("appointment_id")
+  /// `users.id`, no foreign key (as `appointments.host_id`).
+  userId         Int       @map("user_id")
+  /// 1 (lowest) to 5 (highest); CHECK in the migration.
+  priority       Int       @default(3) @db.SmallInt
+  rrCount        Int       @default(0) @map("rr_count")
+  lastAssignedAt DateTime? @map("last_assigned_at") @db.Timestamptz(3)
+  /// False: kept in the pool, never booked (nor needed for a collective time).
+  active         Boolean   @default(true)
+  countsSince    DateTime  @default(now()) @map("counts_since") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, userId])
+  @@index([userId])
+  @@map("appointment_hosts")
+}
+
 model Booking {
   id                 Int       @id @default(autoincrement())
   /// Restrict: an appointment with bookings is set to Draft, not deleted.
@@ -684,6 +712,8 @@ model BookingHost {
   /// The booking holds this time (confirmed, or an unpaid hold until `hold_until`).
   active        Boolean   @default(true)
   holdUntil     DateTime? @map("hold_until") @db.Timestamptz(3)
+  /// Round robin: when this booking was counted in the host's `appointment_hosts.rr_count`; null = not counted.
+  countedAt     DateTime? @map("counted_at") @db.Timestamptz(3)
 
   booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 

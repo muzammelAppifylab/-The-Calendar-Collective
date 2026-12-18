@@ -15,6 +15,20 @@ export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 export const APPOINTMENT_VISIBILITIES = ['PUBLIC', 'UNLISTED'] as const;
 export type AppointmentVisibility = (typeof APPOINTMENT_VISIBILITIES)[number];
 
+/**
+ * Who hosts a booking: `SINGLE` (the appointment's host), `ROUND_ROBIN` (one host of its pool, picked
+ * per booking) or `COLLECTIVE` (every active host of its pool at once).
+ */
+export const ASSIGNMENTS = ['SINGLE', 'ROUND_ROBIN', 'COLLECTIVE'] as const;
+export type Assignment = (typeof ASSIGNMENTS)[number];
+
+/**
+ * Round robin: `AVAILABILITY` shows every time any host is free and gives the booking to the highest
+ * priority, then the host booked least recently; `EQUAL` also hides hosts 3 or more meetings ahead.
+ */
+export const RR_MODES = ['AVAILABILITY', 'EQUAL'] as const;
+export type RrMode = (typeof RR_MODES)[number];
+
 export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 
@@ -92,6 +106,9 @@ export const BOOKING_LIMITS = {
   hostSlug: {min: 3, max: 60},
   bio: 500,
   hostPageAppointments: 100,
+  /** A pooled appointment's hosts (round robin, collective), and their priority (1 lowest … 5 highest). */
+  poolHosts: 20,
+  priority: {min: 1, max: 5, default: 3},
 } as const;
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
@@ -168,7 +185,11 @@ export interface PublicAppointment {
   capacity: number;
   bookingWindowDays: number;
   minNoticeMin: number;
+  /** Round robin: null (the host is picked when the time is booked); collective: the first of its hosts. */
   host: {name: string} | null;
+  assignment: Assignment;
+  /** Collective: the name of every host who will be there; otherwise empty. */
+  hosts: {name: string}[];
   /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
   visibility: AppointmentVisibility;
   questions: InviteeQuestion[];
@@ -240,10 +261,32 @@ export interface AppointmentSummary {
   durationMin: number;
   locationKind: LocationKind;
   capacity: number;
+  /** The appointment's own host; a pooled one's owner (it manages it), not necessarily in its pool. */
   host: {id: number; name: string} | null;
+  assignment: Assignment;
   updatedAt: string;
   /** Payment plans (catalogue price keys); [] = free. */
   priceKeys: string[];
+}
+
+/** One host of a pooled appointment (`AppointmentAdmin.hosts`). */
+export interface PoolHost {
+  userId: number;
+  name: string;
+  /** 1 (lowest) to 5 (highest): round robin offers a booking to the highest first. */
+  priority: number;
+  /** False: kept in the pool but not booked (and not needed for a collective time). */
+  active: boolean;
+  /** Round robin: meetings given to this host since the pool last changed (a cancellation takes one back). */
+  rrCount: number;
+  lastAssignedAt: string | null;
+}
+
+/** A pool as sent (`POST` / `PATCH /site-api/appointments/manage`, `hosts`). */
+export interface PoolHostInput {
+  userId: number;
+  priority?: number;
+  active?: boolean;
 }
 
 export interface AppointmentAdmin extends AppointmentSummary {
@@ -270,6 +313,10 @@ export interface AppointmentAdmin extends AppointmentSummary {
    * `timezone`. Linked, the schedule's hours and time zone apply (and its own are kept, unused).
    */
   scheduleId: number | null;
+  /** Round robin only (kept, unused, otherwise). */
+  rrMode: RrMode;
+  /** The pool (round robin, collective), by priority then id; [] for `SINGLE`. */
+  hosts: PoolHost[];
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
@@ -347,6 +394,8 @@ export interface BookingAdminRow {
   createdAt: string;
   /** A confirmed booking with a platform meeting: its host starts it from the dashboard. */
   platformMeeting: boolean;
+  /** Who it is booked with: the host, the round-robin host it was given to, or every collective host. */
+  hosts: {id: number; name: string}[];
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {

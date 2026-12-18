@@ -361,6 +361,19 @@
   background: var(--card);
 }
 
+/* A host of a round-robin / collective pool: name, priority, takes bookings, remove. */
+.appt-form .pool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.appt-form .pool-row > span:first-child {
+  flex: 1 1 10rem;
+  font-weight: 500;
+}
+
 @media (max-width: 560px) {
   .appt-form .wizard-steps {
     gap: var(--space-3);

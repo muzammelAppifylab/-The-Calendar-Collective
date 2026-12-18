@@ -396,8 +396,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
       kind: 'meeting',
       startsAt: b.startsAt.toISOString(),
       durationMinutes: Math.max(1, Math.min(a.durationMin, MAX_MEETING_MINUTES)),
-      // The host and the invitee, with room for a second device.
-      maxParticipants: 4,
+      // The hosts (every host of a collective booking) and the invitee, with room for a second device.
+      maxParticipants: Math.min(4 + Math.max(0, loaded.hosts.length - 1), 25),
       externalRef: `booking-${b.id}-v${b.version}`,
     })
   );

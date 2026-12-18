@@ -164,8 +164,9 @@ export const hostRoutes = new Hono()
 
   // ---- public ----
   // ONE query: the profile, its active user's name and the listed appointments (LIVE, PUBLIC, STANDARD;
-  // never a draft or an UNLISTED one) in the host's order, as JSON. Indexes: host_profiles_slug_key,
-  // users_pkey, appointments(host_id, id) (a host has a handful; at most `hostPageAppointments`).
+  // never a draft or an UNLISTED one) in the host's order, as JSON: theirs and the pooled ones they are an
+  // active host of. Indexes: host_profiles_slug_key, users_pkey, appointments(host_id, id),
+  // appointment_hosts(user_id) (a host has a handful; at most `hostPageAppointments`).
   .get('/:slug', withDb, async c => {
     const slug = c.req.param('slug');
     if (!SLUG_RE.test(slug) || slug.length > L.hostSlug.max) return c.json(problem('not_found', 'No such host.'), 404);
@@ -178,7 +179,13 @@ export const hostRoutes = new Hono()
               a."duration_min" AS "durationMin", a."location_kind" AS "locationKind", a."capacity",
               EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "paid"
             FROM "appointments" a
-            WHERE a."host_id" = hp."user_id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+            -- Theirs, and the round-robin and collective ones they are an active host of.
+            WHERE a."id" IN (
+                SELECT x."id" FROM "appointments" x WHERE x."host_id" = hp."user_id"
+                UNION
+                SELECT ah."appointment_id" FROM "appointment_hosts" ah WHERE ah."user_id" = hp."user_id" AND ah."active"
+              )
+              AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
             ORDER BY a."position", a."id"
             LIMIT ${L.hostPageAppointments}
           ) x
