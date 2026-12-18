@@ -174,6 +174,8 @@ function describe(event: AuditRow): Line {
       return {who, what: `cancelled booking #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_no_show':
       return {who, what: `marked booking #${id} as a no-show`, icon: 'user-x', tone: 'warning'};
+    case 'booking_note_saved':
+      return {who, what: meta.length === 0 ? `cleared the note on booking #${id}` : `wrote a note on booking #${id}`, icon: 'pencil'};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':

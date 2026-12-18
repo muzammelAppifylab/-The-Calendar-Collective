@@ -31,6 +31,7 @@ import {
   SLUG_RE,
   type AppointmentType,
 } from '../../lib/booking';
+import {cleanHostNote, CONTACT_LIMITS} from '../../lib/contacts';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {subjectHash} from '../../platform/auth/keys';
@@ -83,6 +84,7 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  *   GET  /site-api/bookings/admin/:id
  *   POST /site-api/bookings/admin/:id/no-show
  *   POST /site-api/bookings/admin/:id/cancel                  {reason?}: at any time (no cutoff for staff)
+ *   PUT  /site-api/bookings/admin/:id/note                    {note}: the hosts' own note (a host of it, or `site:booking:manage`)
  *
  * Seats are taken with ONE conditional statement under a per-host advisory lock (a short
  * transaction: lock, free the host's lapsed holds, then one CTE that checks the seat, the host's
@@ -749,6 +751,15 @@ const cancelBody = validator('json', (value, c) => {
   return {reason: reason || null};
 });
 
+/** `{note}`: the host note, at most 2,000 characters; empty or blank clears it. */
+const noteBody = validator('json', (value, c) => {
+  const raw = (value as {note?: unknown} | null)?.note;
+  if (raw !== null && raw !== undefined && typeof raw !== 'string') return c.json(invalid({note: 'Write the note as text.'}), 422);
+  const note = cleanHostNote(typeof raw === 'string' ? raw : '');
+  if (note && note.length > CONTACT_LIMITS.hostNote) return c.json(invalid({note: `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`}), 422);
+  return {note};
+});
+
 const name = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '').slice(0, max + 1);
 
 const bookBody = validator('json', (value, c) => {
@@ -1148,13 +1159,15 @@ function toAdminRow(
  */
 const ownBookings = (me: number): Prisma.BookingWhereInput => ({OR: [{appointment: {hostId: me}}, {hosts: {some: {hostId: me}}}]});
 
-/** SQL for the same rule, on the booking aliased `b`. Fixed fragments; each EXISTS on a primary key. */
-async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
+/** The SQL for the same rule: `me` hosts the booking aliased `b`. Fixed fragments; each EXISTS on a primary key. */
+const hostOfSql = (me: number) => Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
+    OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
+
+/** The bookings `codename` reaches, on the booking aliased `b`: all, or (`_own`) the ones the viewer hosts. */
+export async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
   const scope = await permissionScope(c, codename);
   if (scope === 'all') return Prisma.sql`true`;
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
-    OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
+  return hostOfSql((c.var as {viewer: Viewer}).viewer.id!);
 }
 
 /** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
@@ -1686,12 +1699,25 @@ export const bookingRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const [where, fullEmails] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_READ, id), can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const [where, fullEmails, manageAll] = await Promise.all([
+      staffWhere(c, PERMISSIONS.BOOKING_READ, id),
+      can(c, PERMISSIONS.BOOKING_EMAILS),
+      can(c, PERMISSIONS.BOOKING_MANAGE),
+    ]);
     const row = await db.booking.findFirst({
       where,
-      select: {...adminSelect, answers: true, checkoutId: true, cancelledAt: true, noShowAt: true},
+      select: {
+        ...adminSelect,
+        appointment: {select: {...adminSelect.appointment.select, hostId: true}},
+        answers: true,
+        checkoutId: true,
+        cancelledAt: true,
+        noShowAt: true,
+        hostNote: true,
+      },
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const me = c.var.viewer.id!;
     const users = await userEmails(db, [row.userId, ...row.hosts.map(h => h.hostId)], fullEmails);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
     // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
@@ -1706,8 +1732,35 @@ export const bookingRoutes = new Hono()
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
       noShowAt: row.noShowAt?.toISOString() ?? null,
+      hostNote: row.hostNote,
+      // The same rule as the note's save (`noteWriteSql`): staff who manage every booking, or a host of this one.
+      canEditNote: manageAll || row.appointment.hostId === me || row.hosts.some(h => h.hostId === me),
     };
     return c.json({booking});
+  })
+
+  // The hosts' own note on a booking (step 2.8): a host of the booking, or `site:booking:manage`. ONE statement
+  // (a write only when the text changed), then the audit row (its length, never the text).
+  .put('/admin/:id/note', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), noteBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {note} = c.req.valid('json');
+    const [readScope, manageAll] = await Promise.all([staffScopeSql(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const write = manageAll ? Prisma.sql`true` : hostOfSql(c.var.viewer.id!);
+    const [row] = await db.$queryRaw<{writable: boolean; changed: boolean}[]>`
+      WITH n AS (
+        UPDATE "bookings" b SET "host_note" = ${note}, "updated_at" = now()
+        WHERE b."id" = ${id} AND ${readScope} AND ${write} AND b."host_note" IS DISTINCT FROM ${note}
+        RETURNING b."id"
+      )
+      SELECT ${write} AS writable, EXISTS (SELECT 1 FROM n) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${readScope}`;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.writable) return c.json(problem('not_host', 'Only the booking’s hosts, or staff who manage bookings, can write its note.'), 403);
+    if (row.changed) {
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_note_saved', target: ['booking', id], meta: {length: note?.length ?? 0}});
+    }
+    return c.json({ok: true, hostNote: note});
   })
 
   .post('/admin/:id/no-show', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {

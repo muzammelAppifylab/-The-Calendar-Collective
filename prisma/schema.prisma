@@ -701,6 +701,8 @@ model Booking {
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
   /// The reason typed when cancelling (the invitee's or the host's), shown to hosts and staff.
   cancelNote         String?   @map("cancel_note") @db.VarChar(500)
+  /// The hosts' and staff's own note (step 2.8): never shown to the invitee, their guests, an email or a webhook.
+  hostNote           String?   @map("host_note") @db.VarChar(2000)
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
   needsRefund        Boolean   @default(false) @map("needs_refund")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
@@ -734,7 +736,9 @@ model Booking {
 
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
+  /// Contacts (step 2.8): people with an account by `(user_id, id)`, guests by `(email, id)`.
   @@index([userId, id])
+  @@index([email, id])
   @@index([status, holdExpiresAt])
   /// Analytics: the rollup and the live read of today (partial indexes on `cancelled_at`, `rescheduled_at` and
   /// `no_show_at` in the migration).

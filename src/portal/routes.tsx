@@ -26,6 +26,7 @@ import {
   bookingCalendarQuery,
   bookingSettingsQuery,
   bookingsQuery,
+  contactsQuery,
   bookingFilterOf,
   type BookingTab,
   BOOKING_TABS,
@@ -157,6 +158,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments']},
   {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
+  {to: '/contacts', label: 'Contacts', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
@@ -543,6 +545,13 @@ const bookingsRoute = createRoute({
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
 });
+const contactsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/contacts',
+  staticData: {title: 'Contacts'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(contactsQuery(''))),
+  component: lazyRouteComponent(() => import('./screens/contacts'), 'Contacts'),
+});
 const analyticsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/analytics',
@@ -610,6 +619,7 @@ export const routeTree = rootRoute.addChildren([
   webhooksRoute,
   profileRoute,
   bookingsRoute,
+  contactsRoute,
   analyticsRoute,
   embedsRoute,
   bookingSettingsRoute,
