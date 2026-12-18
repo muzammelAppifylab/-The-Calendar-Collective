@@ -133,6 +133,8 @@ const EMPTY = {
   maxPerDay: '',
   maxPerWeek: '',
   maxPerMonth: '',
+  visibility: 'PUBLIC',
+  position: '0',
 };
 type Values = typeof EMPTY;
 
@@ -159,6 +161,7 @@ const RULES = {
   maxPerDay: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a day, or leave it empty.`)],
   maxPerWeek: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a week, or leave it empty.`)],
   maxPerMonth: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a month, or leave it empty.`)],
+  position: [rules.required('Enter 0 to put it first.'), intIn(L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`)],
 };
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -254,6 +257,8 @@ function fromAppointment(a: AppointmentAdmin) {
       maxPerDay: a.maxPerDay === null ? '' : String(a.maxPerDay),
       maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
       maxPerMonth: a.maxPerMonth === null ? '' : String(a.maxPerMonth),
+      visibility: a.visibility,
+      position: String(a.position),
     } satisfies Values,
     week: weekOf(a.weeklyHours),
     overrides: overridesOf(a.dateOverrides),
@@ -428,6 +433,8 @@ export function AppointmentDrawer({
     return {
       type: v.type as AppointmentPayload['type'],
       status: saveAsRef.current,
+      visibility: v.visibility === 'UNLISTED' ? 'UNLISTED' : 'PUBLIC',
+      position: Number(v.position),
       title: String(v.title).trim(),
       tag,
       ...(String(v.slug).trim() ? {slug: String(v.slug).trim().toLowerCase()} : {}),
@@ -780,6 +787,19 @@ export function AppointmentDrawer({
           </Field>
           <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title.`}>
             <input {...fld('slug')} autoComplete="off" placeholder="intro-call" />
+          </Field>
+          <RadioCards
+            legend="Who can find it"
+            name="visibility"
+            value={v.visibility as 'PUBLIC' | 'UNLISTED'}
+            onChange={value => form.set('visibility', value)}
+            options={[
+              {value: 'PUBLIC', title: <span className="appt-type-option"><Icon name="globe" size={16} /> Public</span>, description: 'Listed on the host’s page and in search.'},
+              {value: 'UNLISTED', title: <span className="appt-type-option"><Icon name="link" size={16} /> Unlisted</span>, description: 'Only people with its link can see and book it.'},
+            ]}
+          />
+          <Field id="f-position" label="Place on the host’s page" error={err('position')} info={`${L.position.min} to ${L.position.max}: lower comes first; equal places keep the oldest first.`}>
+            <input {...fld('position')} inputMode="numeric" />
           </Field>
         </div>
       </fieldset>

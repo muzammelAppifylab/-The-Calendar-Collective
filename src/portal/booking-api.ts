@@ -8,6 +8,7 @@ import type {
   CalendarBookings,
   DateOverrideInput,
   HostLimits,
+  HostProfileAdmin,
   QuestionKind,
   ScheduleDetail,
   ScheduleSummary,
@@ -45,6 +46,10 @@ const json = (method: string, body?: unknown): RequestInit => ({
 export interface AppointmentPayload {
   type: 'STANDARD' | 'MAGIC_SLOT';
   status: 'DRAFT' | 'LIVE';
+  /** PUBLIC: on the host page and in search. UNLISTED: only people with the link. */
+  visibility: 'PUBLIC' | 'UNLISTED';
+  /** Its place on the host page, lowest first (0–9999). */
+  position: number;
   title: string;
   /** Colour tag 1–6 (`.tag-N`); null = the default. */
   tag?: number | null;
@@ -167,6 +172,12 @@ export const bookingApi = {
   hostLimits: (hostId?: number) => read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits${qs({hostId: hostId ? String(hostId) : undefined})}`)),
   saveHostLimits: (body: Omit<HostLimits, 'hostId'> & {hostId?: number}) =>
     read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits`, json('PUT', body))),
+
+  // ---- a host's public page (site:host_profile:manage for anyone's | manage_own for their own) ----
+  hostProfile: (hostId?: number) =>
+    read<{profile: HostProfileAdmin}>(siteFetch(`${BASE}/hosts/manage${qs({hostId: hostId ? String(hostId) : undefined})}`)),
+  saveHostProfile: (body: {hostId?: number; slug: string; bio: string; timezone: string}) =>
+    read<{profile: HostProfileAdmin}>(siteFetch(`${BASE}/hosts/manage`, json('PUT', body))),
 
   // ---- availability schedules and time off (site:schedule:manage for anyone's | manage_own for their own) ----
   schedules: (ownerId?: number) => read<{items: ScheduleSummary[]}>(siteFetch(`${BASE}/schedules${qs({ownerId: ownerId ? String(ownerId) : undefined})}`)),

@@ -36,8 +36,10 @@ const answer = await backend(Astro.request)
 const appointment = answer?.ok ? ((await read<{appointment: PublicAppointment}>(Promise.resolve(answer)))?.appointment ?? null) : null;
 const missing = !appointment && answer?.status === 404;
 if (!appointment) Astro.response.status = missing ? 404 : 503;
-// The same for everyone (no visitor is read): a short cache keeps it cheap.
-Astro.response.headers.set('Cache-Control', appointment ? 'public, max-age=60' : 'no-store');
+// The same for everyone (no visitor is read): a short cache keeps it cheap. An UNLISTED one is reached by
+// its link only: no shared cache may keep or replay it.
+const unlisted = appointment?.visibility === 'UNLISTED';
+Astro.response.headers.set('Cache-Control', appointment && !unlisted ? 'public, max-age=60' : unlisted ? 'private, no-store' : 'no-store');
 // Any website may show this page in a frame (see FRAMING above). This path only.
 Astro.response.headers.set('Content-Security-Policy', 'frame-ancestors *');
 

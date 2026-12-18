@@ -240,6 +240,13 @@ export const hostLimitsQuery = (hostId: number | null) =>
     queryFn: () => bookingApi.hostLimits(hostId ?? undefined),
   });
 
+/** A host's public page profile (`null` = the viewer's own). */
+export const hostProfileQuery = (hostId: number | null) =>
+  queryOptions({
+    queryKey: ['host-profile', hostId ?? 'me'],
+    queryFn: () => bookingApi.hostProfile(hostId ?? undefined),
+  });
+
 /** Active users, for the host picker (first page: the site's staff are few). */
 export const hostsQuery = queryOptions({
   queryKey: ['users', 'hosts'],

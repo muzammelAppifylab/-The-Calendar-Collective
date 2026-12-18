@@ -3,7 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts` (browser-safe: import them in pages and the
 portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`, `booking-settings.ts`,
-`schedules.ts`, `time-off.ts`,
+`schedules.ts`, `time-off.ts`, `hosts.ts`,
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`.
 
 ## Conventions
@@ -38,6 +38,8 @@ slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-noti
 | `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
 | `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
 | `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
+| `site:host_profile:manage` | `manageHostProfiles` | admin | every host's public page (address, bio, time zone) |
+| `site:host_profile:manage_own` | `manageOwnHostProfile` | nobody | their own public page |
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
 caller may not reach answers **404** (never 403), so ids are not confirmed.
@@ -47,7 +49,9 @@ caller may not reach answers **404** (never 403), so ids are not confirmed.
 ## Public: appointments
 
 ### `GET /site-api/appointments/:slug`
-Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link.
+Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link. An `UNLISTED` one
+answers too (its link is how people reach it, and it books), with `X-Robots-Tag: noindex` and
+`Cache-Control: private, no-store`; `/book/<slug>/` then renders `<Base noindex>` with the same headers.
 ```jsonc
 // 200
 {"appointment": {
@@ -55,6 +59,7 @@ Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link.
   "durationMin": 30, "locationKind": "ONLINE", "locationText": null,   // address when IN_PERSON
   "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
   "host": {"name": "Ana"},                       // or null
+  "visibility": "PUBLIC",                        // or "UNLISTED"
   "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
   "priceKeys": ["consult-50"],                   // [] = free
   "free": false,
@@ -84,9 +89,25 @@ its GiST index (that host's rows only).
 `remaining` = seats left (group slots); 1:1 slots show 1. Not cached: ask again after a 409.
 
 ### `GET /site-api/appointments/sitemap`
-Auth: none. `{appointments: [{slug, updatedAt}]}`: LIVE `STANDARD` appointments (Magic Slots are
-embeds, left out), newest first, at most 1000; cached and cleared on every appointment save. For
-`/sitemap.xml`: `/book/<slug>/` with `lastmod` = `updatedAt`.
+Auth: none. `{appointments: [{slug, updatedAt}], hosts: [{slug, updatedAt}]}`: LIVE, `PUBLIC`,
+`STANDARD` appointments (UNLISTED ones are reached by their link only; Magic Slots are embeds),
+newest first, at most 1000; and the host pages that list at least one of them (an active host with
+an address), at most 1000. Both read together on a miss; cached and cleared on every appointment or
+host page save. For `/sitemap.xml`: `/book/<slug>/` and `/u/<slug>/` with `lastmod` = `updatedAt`.
+
+## Public: host pages
+
+### `GET /site-api/hosts/:slug`
+Auth: none. The page `/u/<slug>/` renders (SSR): an active host's profile and the appointments they
+list: LIVE, `PUBLIC`, `STANDARD` only (never a draft, an UNLISTED one or a Magic Slot), by
+`position` then oldest first, at most 100. ONE query. Never the meeting link or the host's id.
+```jsonc
+// 200
+{"host": {"slug": "maria-lopez", "name": "Maria López", "bio": "…", "timezone": "Europe/London",
+  "appointments": [{"slug": "intro-call", "title": "Intro call", "tag": 3, "description": "first 200 characters",
+    "durationMin": 30, "locationKind": "ONLINE", "capacity": 1, "free": true}]}}
+// 404 not_found: unknown or malformed address, no page yet, or a suspended host
+```
 
 ## Public: booking
 
@@ -188,7 +209,7 @@ locationKind, locationText, meetingUrl}}`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/appointments/prices` | `{prices: PriceOption[], ready, mode}`: the catalogue's ONE-TIME prices (`{key, name, amountCents, currency, interval}`); 503 when payments are unreachable |
-| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
 | `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list; a new `hostId` moves upcoming bookings to that host (409 `fields.hostId` when they clash with that host's); a linked schedule must be the (new) host's (422 `fields.scheduleId`) |
@@ -222,6 +243,8 @@ Body (create; every field optional on PATCH):
   "reminderMin": 60,                  // reminder X minutes before (5–10080); null = none
   "hostReminders": false,             // the host gets the reminder too
   "status": "DRAFT",                  // or "LIVE"
+  "visibility": "PUBLIC",             // or "UNLISTED": only people with its link (left out of the host page and the sitemap, noindex); default PUBLIC
+  "position": 0,                      // its place on the host page, 0–9999, lower first (ties: oldest first); default 0
   "weeklyHours": [{"weekday": 1, "start": "09:00", "end": "17:00"}], // 0 = Sunday; ranges of a day must not overlap
   "dateOverrides": [{"date": "2026-12-24", "closed": true},
                     {"date": "2026-12-27", "closed": false, "start": "10:00", "end": "14:00"}],
@@ -233,6 +256,16 @@ Body (create; every field optional on PATCH):
 `AppointmentAdmin` returns the same fields (hours as `HH:MM`, overrides with `closed`, questions
 with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`). A linked
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
+
+## Host pages (`site:host_profile:manage`, or `_own` for their own)
+
+A host's public page lives at `/u/<slug>/` (`host_profiles`, one row per host, the same row as
+their meeting limits). No address = no page yet. Another host's profile (without `manage`) is 404.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/hosts/manage?hostId=` | `{profile: {hostId, name, slug, suggestedSlug, bio, timezone}}`; `slug` null = no page yet (`suggestedSlug` comes from the name); default me; another host needs `manage` and must be active (else 404) |
+| `PUT /site-api/hosts/manage` | body `{hostId?, slug, bio?, timezone}`: `slug` 3–60 lower-case letters, digits and single dashes, not a reserved word (`RESERVED_HOST_SLUGS`: `manage`, `admin`, `sitemap`…); `bio` ≤ 500; `{profile}`; 409 `fields.slug` when another host has it; 422; 404 as GET; clears the sitemap; audited (`host_profile_changed`). Changing the address breaks links to the old one. |
 
 ## Staff: availability schedules and time off (`site:schedule:manage`, or `_own` for their own)
 

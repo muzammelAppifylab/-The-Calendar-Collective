@@ -11,6 +11,10 @@ export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
 export const APPOINTMENT_STATUSES = ['DRAFT', 'LIVE'] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
+/** PUBLIC: listed on the host page and in /sitemap.xml. UNLISTED: only people with its link (never listed, `noindex`). */
+export const APPOINTMENT_VISIBILITIES = ['PUBLIC', 'UNLISTED'] as const;
+export type AppointmentVisibility = (typeof APPOINTMENT_VISIBILITIES)[number];
+
 export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
 
@@ -82,12 +86,32 @@ export const BOOKING_LIMITS = {
   timeOffNote: 80,
   timeOffMaxDays: 366,
   timeOffPerHost: 200,
+  /** An appointment's place on its host's page (lowest first). */
+  position: {min: 0, max: 9999},
+  /** The host page (`/u/<slug>/`): its address, bio, and most appointments it lists. */
+  hostSlug: {min: 3, max: 60},
+  bio: 500,
+  hostPageAppointments: 100,
 } as const;
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
 export const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 export const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Host page addresses that are refused (`/site-api/hosts/<word>` routes and words people could mistake
+ * for the site's own pages). The migration `host_profiles_and_visibility` skips the same words.
+ */
+export const RESERVED_HOST_SLUGS: ReadonlySet<string> = new Set([
+  'admin', 'api', 'site-api', 'sitemap', 'manage', 'account', 'dashboard', 'portal', 'book', 'embed', 'checkout',
+  'thanks', 'blog', 'new', 'edit', 'settings', 'login', 'register', 'logout', 'help', 'support', 'about', 'privacy',
+  'terms', 'host', 'hosts', 'owner', 'staff', 'www', 'null', 'undefined',
+]);
+
+/** A host page address: 3 to 60 lower-case letters, digits and single dashes, not reserved. Pure. */
+export const isHostSlug = (slug: string) =>
+  SLUG_RE.test(slug) && slug.length >= BOOKING_LIMITS.hostSlug.min && slug.length <= BOOKING_LIMITS.hostSlug.max && !RESERVED_HOST_SLUGS.has(slug);
 export const PRICE_KEY_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export interface WeeklyHoursInput {
@@ -145,6 +169,8 @@ export interface PublicAppointment {
   bookingWindowDays: number;
   minNoticeMin: number;
   host: {name: string} | null;
+  /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
+  visibility: AppointmentVisibility;
   questions: InviteeQuestion[];
   /** Price keys of the payments catalogue; empty = free. */
   priceKeys: string[];
@@ -208,6 +234,9 @@ export interface AppointmentSummary {
   title: string;
   type: AppointmentType;
   status: AppointmentStatus;
+  visibility: AppointmentVisibility;
+  /** Its place on the host page, lowest first. */
+  position: number;
   durationMin: number;
   locationKind: LocationKind;
   capacity: number;
@@ -246,6 +275,40 @@ export interface AppointmentAdmin extends AppointmentSummary {
   questions: InviteeQuestion[];
   priceKeys: string[];
   createdAt: string;
+}
+
+/** One appointment on a host's public page: LIVE, PUBLIC, standard. Never the meeting link. */
+export interface HostPageAppointment {
+  slug: string;
+  title: string;
+  tag: number | null;
+  /** The first 200 characters. */
+  description: string;
+  durationMin: number;
+  locationKind: LocationKind;
+  capacity: number;
+  free: boolean;
+}
+
+/** A host's public page (`GET /site-api/hosts/:slug`, `/u/<slug>/`). */
+export interface PublicHost {
+  slug: string;
+  name: string;
+  bio: string;
+  timezone: string;
+  /** In the host's order (`position`, then oldest first); at most `hostPageAppointments`. */
+  appointments: HostPageAppointment[];
+}
+
+/** A host's own profile as they edit it (`GET/PUT /site-api/hosts/manage`). */
+export interface HostProfileAdmin {
+  hostId: number;
+  name: string;
+  /** The page's address; null = no page yet (`suggestedSlug` is made from the name). */
+  slug: string | null;
+  suggestedSlug: string;
+  bio: string;
+  timezone: string;
 }
 
 export interface AppointmentsPage {

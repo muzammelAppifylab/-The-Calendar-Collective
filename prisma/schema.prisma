@@ -488,6 +488,11 @@ model Appointment {
   maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String   @default("DRAFT") @db.VarChar(8)
+  /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
+  /// with its link: never listed, `noindex`; the link still books). CHECK in the migration.
+  visibility              String   @default("PUBLIC") @db.VarChar(8)
+  /// Its place on the host page, lowest first (0–9999; ties by id).
+  position                Int      @default(0) @db.SmallInt
   /// The schedule its hours come from (Restrict: a schedule in use can't be deleted); null = its own
   /// `weeklyHours` / `dateOverrides` in `timezone`. Linked, the schedule's hours and zone apply.
   scheduleId              Int?     @map("schedule_id")
@@ -737,14 +742,22 @@ model BookingSync {
 }
 
 /// A host's own settings (`users.id`, no foreign key): their meeting limits across every appointment
-/// they host, in each appointment's time zone; null = none.
+/// they host, in each appointment's time zone (null = none), and their public page (`/u/<slug>/`).
+/// Their default hours are their `is_default` availability schedule.
 model HostProfile {
-  userId      Int      @id @map("user_id")
-  maxPerDay   Int?     @map("max_per_day") @db.SmallInt
-  maxPerWeek  Int?     @map("max_per_week") @db.SmallInt
-  maxPerMonth Int?     @map("max_per_month") @db.SmallInt
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  userId       Int      @id @map("user_id")
+  /// The page's address (3–60 lower-case letters, digits and dashes; CHECK in the migration); null = no page yet.
+  slug         String?  @unique @db.VarChar(60)
+  bio          String   @default("") @db.VarChar(500)
+  /// A platform file id (docs/agent/files.md); null = initials.
+  avatarFileId String?  @map("avatar_file_id") @db.VarChar(64)
+  /// IANA zone the page shows times in.
+  timezone     String   @default("UTC") @db.VarChar(64)
+  maxPerDay    Int?     @map("max_per_day") @db.SmallInt
+  maxPerWeek   Int?     @map("max_per_week") @db.SmallInt
+  maxPerMonth  Int?     @map("max_per_month") @db.SmallInt
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("host_profiles")
 }
