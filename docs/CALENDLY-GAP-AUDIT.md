@@ -117,6 +117,35 @@ That covers roughly Calendly's **Free + part of Standard** tier.
 
 ---
 
+## 2b. Integrations: the full list
+
+Today the app has **no outside integrations** except the built-in checkout and the add-to-calendar
+buttons (Google / Outlook / `.ics` links, which are not a sync). Everything below is missing.
+
+| Group | Calendly integrates with | Us | Priority |
+| --- | --- | --- | --- |
+| Calendars (conflict check + write events) | Google Calendar, Outlook / Microsoft 365, Exchange, iCloud | ❌ | **P0** (Google, Outlook) · P1 (iCloud, Exchange) |
+| Video conferencing (unique link per booking) | Google Meet, Zoom, Microsoft Teams, Webex, GoTo Meeting | ❌ (one fixed link pasted by the host) | **P0** (Meet, Zoom) · P1 (Teams) · P2 (Webex, GoTo) |
+| Payments | Stripe, PayPal | 🟡 built-in checkout; owner can't connect their own account | **P0** for the store listing (owner's Stripe / PayPal / Ezypay) |
+| Automation | Zapier, Make, Power Automate, webhooks | ❌ | **P1** (webhooks first; Zapier app on top) |
+| CRM | Salesforce, HubSpot, Pipedrive, Dynamics 365 | ❌ | P1 (HubSpot), P2 (others); webhooks cover the rest |
+| Email marketing | Mailchimp, ActiveCampaign, Marketo, Pardot | ❌ | P2 (EzyCourse email marketing is the natural first one) |
+| Messaging / team | Slack, Microsoft Teams chat notifications | ❌ | P2 |
+| Analytics & ads | Google Analytics 4, Google Tag Manager, Meta Pixel, LinkedIn Insight | ❌ | P1 (GA4 + Meta Pixel events on booking) |
+| Embed on websites | WordPress, Wix, Squarespace, Webflow plugins | 🟡 inline + pill embed code works on any site; no plugins | P2 |
+| Productivity add-ons | Chrome extension, Gmail add-on, Outlook add-in, LinkedIn messaging | ❌ | P2 |
+| Sales calls | Gong, Intercom, Drift, Typeform, Qualified | ❌ | P2 (routing forms first) |
+| Identity | SAML SSO (Okta, Azure AD), SCIM | ❌ | P2 |
+| SMS | Built-in SMS reminders (Twilio-like) | ❌ | P2 |
+| Own ecosystem | — | ❌ No link to EzyCourse (sell a course + booking, students book coaching) or EzyStage (webinars) | **P1**: this is our advantage over Calendly |
+
+**Build order:** Google Calendar + Meet (one OAuth covers both) → Outlook + Teams (one Microsoft OAuth) →
+Zoom → owner's own payment accounts → webhooks → GA4 / Pixel → Zapier → HubSpot → the rest.
+All of these call public APIs with keys from `config.ownerSecret`; per-host OAuth tokens are stored
+encrypted in our own table and refreshed by background jobs.
+
+---
+
 ## 3. What to build, in priority order
 
 ### P0 — without these, hosts will double-book or churn
