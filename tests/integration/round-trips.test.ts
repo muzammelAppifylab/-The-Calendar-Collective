@@ -92,7 +92,7 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
       report(`single ${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
     }
     void emails;
-  });
+  }, 90_000);
 
   it('round robin over 5 hosts and collective over 3: slots, book, cancel', async () => {
     await db.user.createMany({data: [1, 2, 3, 4, 5].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
@@ -128,5 +128,5 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     ] as const) {
       report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
     }
-  });
+  }, 90_000);
 });
