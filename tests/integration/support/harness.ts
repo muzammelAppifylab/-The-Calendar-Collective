@@ -15,7 +15,8 @@ import {env} from './cloudflare-workers';
  * its background work (`waitUntil`: relayed emails) finishes before it returns.
  *
  * Emails to the platform (`POST {SITE_URL}/api/site/v1/emails`) are
- * captured here. With `TEST_PLATFORM_URL` + `TEST_SITE_KEY` set, they are ALSO
+ * captured here, and so are platform meetings (`{SITE_URL}/api/site/v1/meetings…`, `meetingCalls`),
+ * answered by a small fake that keeps them in `meetings` (`meetingMode` switches its answers). With `TEST_PLATFORM_URL` + `TEST_SITE_KEY` set, they are ALSO
  * sent to that real platform API, and its status is recorded.
  */
 
@@ -44,6 +45,8 @@ export interface SentEmail {
   /** The app's own email (`sendEmail`, kind `app`): its subject and idempotency key. */
   subject?: string;
   key?: string;
+  /** The app's own email: its text. */
+  text?: string;
 }
 
 /** `sendEmail()` keys seen (key → body): the same key again sends nothing, with another body it is a conflict. */
@@ -55,6 +58,68 @@ export const NEXT_OWNER_ID = Buffer.alloc(32, 2).toString('base64url');
 
 export const emails: SentEmail[] = [];
 const realFetch = globalThis.fetch;
+
+/** A platform meeting the fake keeps (`src/platform/meetings.ts`). Tests set `status: 'live'` to let people join. */
+export interface FakeMeeting {
+  id: number;
+  title: string;
+  externalRef: string | null;
+  status: 'scheduled' | 'live' | 'ended' | 'cancelled';
+  startsAt: string | null;
+  durationMinutes: number;
+}
+/** Every meetings call: method, path after `/meetings`, body. */
+export const meetingCalls: {method: string; path: string; body: Record<string, unknown> | null}[] = [];
+export const meetings = new Map<number, FakeMeeting>();
+/** `ok`, `needs_package` (every call: E_MEETING_NEEDS_PACKAGE, 402) or `down` (the platform doesn't answer). */
+export const meetingMode: {current: 'ok' | 'needs_package' | 'down'} = {current: 'ok'};
+
+function fakeMeetings(method: string, path: string, body: Record<string, unknown> | null): Response {
+  const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
+  const error = (status: number, code: string) => json(status, {errors: [{code, message: code}]});
+  if (meetingMode.current === 'needs_package') return error(402, 'E_MEETING_NEEDS_PACKAGE');
+  const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: false, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
+  if (method === 'POST' && path === '') {
+    // A retried create with the same externalRef answers the same meeting.
+    const ref = typeof body?.externalRef === 'string' ? body.externalRef : null;
+    const same = ref ? [...meetings.values()].find(m => m.externalRef === ref) : undefined;
+    if (same) return json(200, {data: {meeting: full(same)}});
+    const meeting: FakeMeeting = {
+      id: 1000 + meetings.size + 1,
+      title: String(body?.title ?? ''),
+      externalRef: ref,
+      status: 'scheduled',
+      startsAt: typeof body?.startsAt === 'string' ? body.startsAt : null,
+      durationMinutes: Number(body?.durationMinutes ?? 0),
+    };
+    meetings.set(meeting.id, meeting);
+    return json(201, {data: {meeting: full(meeting)}});
+  }
+  const match = /^\/(\d+)(\/[a-z]+)?$/.exec(path);
+  const meeting = match ? meetings.get(Number(match[1])) : undefined;
+  if (!meeting) return error(404, 'E_MEETING_NOT_FOUND');
+  const action = match![2] ?? '';
+  if (method === 'POST' && action === '/cancel') {
+    if (meeting.status === 'live') return error(409, 'E_MEETING_LIVE');
+    meeting.status = 'cancelled';
+    return json(200, {data: {meeting: full(meeting)}});
+  }
+  if (method === 'POST' && action === '/links') {
+    if (meeting.status !== 'live') return error(409, meeting.status === 'scheduled' ? 'E_MEETING_NOT_LIVE' : 'E_MEETING_OVER');
+    const user = body?.user as {id?: string} | undefined;
+    return json(200, {data: {url: `${PLATFORM}/room/${meeting.id}?as=${encodeURIComponent(String(user?.id ?? ''))}`, expiresAt: new Date(Date.now() + 60_000).toISOString()}});
+  }
+  if (method === 'POST' && action === '/start') {
+    if (meeting.status === 'cancelled' || meeting.status === 'ended') return error(409, 'E_MEETING_OVER');
+    meeting.status = 'live';
+    const host = body?.host as {id?: string} | undefined;
+    return json(200, {
+      data: {meeting: full(meeting), endsAt: new Date(Date.now() + 3600_000).toISOString(), link: {url: `${PLATFORM}/room/${meeting.id}?host=${encodeURIComponent(String(host?.id ?? ''))}`, expiresAt: new Date(Date.now() + 60_000).toISOString()}},
+    });
+  }
+  if (method === 'GET' && action === '') return json(200, {data: {meeting: full(meeting)}});
+  return error(404, 'E_NOT_FOUND');
+}
 
 /**
  * The platform's contract for `POST /api/site/v1/emails`, copied from
@@ -155,10 +220,21 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (seen === undefined) {
       appEmailKeys.set(key, raw);
       const link = body.text?.match(/https?:\/\/\S+$/)?.[0];
-      for (const to of body.to) emails.push({kind: 'app', to, subject: body.subject, key, ...(link ? {path: new URL(link).pathname} : {})});
+      for (const to of body.to) emails.push({kind: 'app', to, subject: body.subject, key, text: body.text, ...(link ? {path: new URL(link).pathname} : {})});
     }
     const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
     return new Response(JSON.stringify({data: {messages, test: false}}), {status: 202});
+  }
+  // Platform meetings (`src/platform/meetings.ts`).
+  if (url.startsWith(`${PLATFORM}/api/site/v1/meetings`)) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('meetings without the Site Key');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const path = url.slice(`${PLATFORM}/api/site/v1/meetings`.length);
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    meetingCalls.push({method, path, body});
+    if (meetingMode.current === 'down') throw new TypeError('fetch failed');
+    return fakeMeetings(method, path, body);
   }
   if (url.startsWith(PLATFORM)) return new Response('{}', {status: 404});
   return realFetch(input, init);
@@ -184,7 +260,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "role_invites" RESTART IDENTITY CASCADE'
+    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "role_invites" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
@@ -193,6 +269,9 @@ export async function resetDatabase() {
   setCacheModeForTests('memory');
   emails.length = 0;
   appEmailKeys.clear();
+  meetingCalls.length = 0;
+  meetings.clear();
+  meetingMode.current = 'ok';
   ownerTickets.clear();
   platformOwner.current = null;
   resetOwnerSeatForTests();

@@ -34,9 +34,12 @@ import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
 import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
+import {meetingLink, startMeeting} from '../../platform/meetings';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
-import {afterCancelled, afterConfirmed, afterNoShow, afterRescheduled, MANAGE_TOKEN_RE} from '../booking-notices';
+import {bookingIcs} from '../../domain/ics';
+import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, wantsPlatformMeeting} from '../booking-notices';
+import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {addDays, computeSlots, daysBetween, dateIn, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, weekdayOf, zonedToUtc} from '../slots';
@@ -300,13 +303,15 @@ async function insertIfFree(db: PrismaClient | Prisma.TransactionClient, a: Live
       SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
         ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${a.hostId}::int, ${now}, ${now}
       FROM chk WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup
-      RETURNING "id"
+      RETURNING "id", "version", "status"
     ),
     hb AS (
       INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "hold_until")
       SELECT b."id", ${key}, ${a.id}, ${lo}, ${hi}, ${seat}, true, ${b.holdExpiresAt}::timestamptz FROM b
       RETURNING "booking_id"
-    )
+    ),
+    -- Its effects (meeting, emails, reminder) are queued with it; a paid one's once it is paid.
+    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM b WHERE "status" = 'CONFIRMED')`)})
     SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup FROM chk`;
   const row = await underLock(db, a, freeHolds(a, lo, hi, {userId: b.userId, email: b.email}), insert);
   if (!row?.id) throw refusal(row);
@@ -327,8 +332,9 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, bookingId: numbe
         "host_id" = ${a.hostId}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "updated_at" = now()
       WHERE "id" = ${bookingId} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
         AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
-      RETURNING "id"
+      RETURNING "id", "version"
     ),
+    fx AS (${enqueueFrom(Prisma.sql`m`)}),
     moved AS (
       UPDATE "booking_hosts" SET "host_id" = ${key}, "appointment_id" = ${a.id}, "blocked_from" = ${lo}, "blocked_to" = ${hi},
         "seat_key" = ${seat}, "active" = true, "hold_until" = NULL
@@ -484,6 +490,8 @@ const viewSelect = {
   firstName: true,
   appointmentId: true,
   appointment: {select: {slug: true, title: true, durationMin: true, locationKind: true, locationText: true, meetingUrl: true}},
+  // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
 } as const;
 
 type ViewRow = Prisma.BookingGetPayload<{select: typeof viewSelect}>;
@@ -507,6 +515,7 @@ function toView(row: ViewRow): BookingView {
       meetingUrl: row.status === 'CONFIRMED' && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
     },
     canChange: changeable(row),
+    platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
   };
 }
 
@@ -548,7 +557,12 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
     locationText: r.location_text,
     meetingUrl: r.meeting_url,
   },
+  // Read after a cancel: a cancelled booking has no meeting to join.
+  syncs: [],
 });
+
+/** This site's own address (calendar files and their links): the platform's name for it, else the request's. */
+const siteOrigin = (c: Context) => new URL(config.siteUrl ?? c.req.url).origin;
 
 /** `maria@example.com` → `m•••@example.com` */
 export function maskEmail(email: string): string {
@@ -644,6 +658,7 @@ const adminSelect = {
   createdAt: true,
   answers: true,
   appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
 } as const;
 
 type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
@@ -711,6 +726,7 @@ function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name
     cancelReason: row.cancelReason,
     needsRefund: row.needsRefund,
     createdAt: row.createdAt.toISOString(),
+    platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
   };
 }
 
@@ -842,10 +858,13 @@ export const bookingRoutes = new Hono()
         meetingUrl: !paid && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
       },
       canChange: input.start.getTime() - now.getTime() > CUTOFF_MS,
+      // Made by the outbox drain, after this answer.
+      platformMeeting: false,
     };
 
     if (!paid) {
-      await afterConfirmed(c.req.url, {id, startsAt: input.start}, a.reminderMin);
+      // The booking's effects are queued with it: ask for a run now (a refused ask loses nothing).
+      await kickEffects(c.req.url);
       return c.json({booking: view, redirectUrl: a.confirmationRedirectUrl, checkout: null}, 201);
     }
 
@@ -910,9 +929,10 @@ export const bookingRoutes = new Hono()
         UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancelled_at" = now(), "hold_expires_at" = NULL,
           "needs_refund" = "needs_refund" OR "checkout_id" IS NOT NULL, "version" = "version" + 1, "updated_at" = now()
         WHERE "manage_token_hash" = ${hash} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
-        RETURNING "id"
+        RETURNING "id", "version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id")
+      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
       WHERE b."manage_token_hash" = ${hash}`;
@@ -923,7 +943,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)}); // already done: same answer
       return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
     }
-    await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
+    await kickEffects(c.req.url);
     return c.json({booking: toView(row)});
   })
 
@@ -951,8 +971,90 @@ export const bookingRoutes = new Hono()
       const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
       return c.json(problem('slot_unavailable', message), 409);
     }
-    await afterRescheduled(c.req.url, {id: row.id, startsAt: start}, row.startsAt, a.reminderMin);
+    await kickEffects(c.req.url);
     return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
+  })
+
+  // ---- the invitee's calendar file: always the booking's newest version (SEQUENCE = version) ----
+  .get('/by-token/:token/invite.ics', tokenParam, withDb, async c => {
+    const token = c.req.valid('param').token;
+    const row = await c.var.db.booking.findUnique({
+      where: {manageTokenHash: await sha256Hex(token)},
+      select: {
+        id: true,
+        status: true,
+        startsAt: true,
+        endsAt: true,
+        timezone: true,
+        version: true,
+        appointment: {select: {title: true, locationKind: true, locationText: true, meetingUrl: true}},
+        syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
+      },
+    });
+    c.header('Cache-Control', 'private, no-store');
+    if (!row || row.status === 'PENDING_PAYMENT') return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    const site = siteOrigin(c);
+    const a = row.appointment;
+    // Our join page when it meets on the platform (unless meetings aren't set up), else the host's own link.
+    const platform = wantsPlatformMeeting(a) && row.syncs[0]?.status !== 'skipped';
+    const joinUrl = platform ? `${site}${joinPath(token)}` : a.locationKind === 'ONLINE' ? a.meetingUrl : null;
+    c.header('Content-Type', 'text/calendar; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="booking.ics"');
+    return c.body(
+      bookingIcs({
+        id: row.id,
+        status: row.status,
+        startsAt: row.startsAt,
+        endsAt: row.endsAt,
+        timezone: row.timezone,
+        version: row.version,
+        title: a.title,
+        location: a.locationKind === 'IN_PERSON' ? a.locationText : (joinUrl ?? 'Online'),
+        joinUrl,
+        manageUrl: `${site}${managePath(token)}`,
+        siteHost: new URL(site).host,
+        now: new Date(),
+      })
+    );
+  })
+
+  // ---- the invitee joins the booking's platform meeting (the page /b/<token>/join calls this) ----
+  // A fresh link per click, only for the booking the token is for, only while it is CONFIRMED.
+  .get('/by-token/:token/join', tokenParam, withDb, async c => {
+    const db = c.var.db;
+    c.header('Cache-Control', 'private, no-store');
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
+    const row = await db.booking.findUnique({
+      where: {manageTokenHash: await sha256Hex(c.req.valid('param').token)},
+      select: {
+        id: true,
+        status: true,
+        startsAt: true,
+        timezone: true,
+        userId: true,
+        firstName: true,
+        lastName: true,
+        appointment: {select: {locationKind: true, meetingUrl: true}},
+        syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
+      },
+    });
+    if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'This booking is not active, so there is no meeting to join.'), 409);
+    // The host's own link (as the manage page shows it).
+    if (row.appointment.locationKind === 'ONLINE' && row.appointment.meetingUrl) return c.json({url: row.appointment.meetingUrl, expiresAt: null});
+    const meeting = row.syncs[0]?.externalId;
+    if (!meeting) return c.json(problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), 409);
+    const name = [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
+    let link: Awaited<ReturnType<typeof meetingLink>>;
+    try {
+      link = await meetingLink(c.req.url, meeting, {id: row.userId ? `user-${row.userId}` : `booking-${row.id}`, name: name.slice(0, 80)}, 'attendee');
+    } catch {
+      return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+    }
+    if (link.ok) return c.json({url: link.data.url, expiresAt: link.data.expiresAt});
+    if (link.code === 'E_MEETING_NOT_LIVE') return c.json({...problem('not_live', 'The session hasn’t started yet.'), startsAt: row.startsAt.toISOString(), timezone: row.timezone}, 409);
+    if (link.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
+    return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
   })
 
   // ---- signed in: my own bookings ----
@@ -988,9 +1090,10 @@ export const bookingRoutes = new Hono()
           "needs_refund" = "needs_refund" OR ("status" = 'CONFIRMED' AND "checkout_id" IS NOT NULL),
           "cancelled_at" = now(), "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
         WHERE "id" = ${id} AND "user_id" = ${me} AND "starts_at" > ${cutoff} AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT')
-        RETURNING "id"
+        RETURNING "id", "version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id")
+      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
       WHERE b."id" = ${id} AND b."user_id" = ${me}`;
@@ -1000,7 +1103,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
       return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
     }
-    await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
+    await kickEffects(c.req.url);
     return c.json({booking: toView(row)});
   })
 
@@ -1138,17 +1241,23 @@ export const bookingRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
-    const now = new Date();
-    const {count} = await db.booking.updateMany({where: {...where, status: 'CONFIRMED', startsAt: {lt: now}}, data: {status: 'NO_SHOW', noShowAt: now}});
-    const row = await db.booking.findFirst({where, select: {id: true, status: true}});
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    // ONE statement: mark it, queue its email, read it back.
+    const [row] = await db.$queryRaw<{id: number; status: string; changed: boolean}[]>`
+      WITH n AS (
+        UPDATE "bookings" b SET "status" = 'NO_SHOW', "no_show_at" = now(), "updated_at" = now()
+        WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND b."starts_at" < now() AND ${scope}
+        RETURNING b."id", b."version"
+      ),
+      fx AS (${enqueueFrom(Prisma.sql`n`)})
+      SELECT b."id", b."status", EXISTS (SELECT 1 FROM n) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (!count && row.status !== 'NO_SHOW') {
+    if (!row.changed && row.status !== 'NO_SHOW') {
       return c.json(problem('not_allowed', 'Only a confirmed booking that has started can be marked as a no-show.'), 409);
     }
-    if (count) {
+    if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_no_show', target: ['booking', id]});
-      await afterNoShow(c.req.url, {id});
+      await kickEffects(c.req.url);
     }
     return c.json({ok: true, status: 'NO_SHOW' as const});
   })
@@ -1165,9 +1274,10 @@ export const bookingRoutes = new Hono()
         UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancelled_at" = now(), "hold_expires_at" = NULL,
           "needs_refund" = b."needs_refund" OR b."checkout_id" IS NOT NULL, "version" = b."version" + 1, "updated_at" = now()
         WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND ${scope}
-        RETURNING b."id"
+        RETURNING b."id", b."version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id")
+      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT b."id", b."status", b."starts_at", EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
@@ -1180,7 +1290,38 @@ export const bookingRoutes = new Hono()
     }
     if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_cancelled', target: ['booking', id]});
-      await afterCancelled(c.req.url, {id: row.id, startsAt: new Date(row.starts_at)});
+      await kickEffects(c.req.url);
     }
     return c.json({ok: true, status: 'CANCELLED' as const});
+  })
+
+  // The host goes live in the booking's platform meeting: the answer is the HOST's link, for them only.
+  .post('/admin/:id/meeting/start', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
+    const row = await db.booking.findFirst({
+      where,
+      select: {id: true, status: true, hostId: true, syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1}},
+    });
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const me = c.var.viewer.id!;
+    // Only the person this app made the host (an appointment with no host: its staff).
+    if (row.hostId !== null && row.hostId !== me) return c.json(problem('not_host', 'Only the booking’s host can start its meeting.'), 403);
+    if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'Only a confirmed booking’s meeting can be started.'), 409);
+    const meeting = row.syncs[0]?.externalId;
+    if (!meeting) return c.json(problem('no_meeting', 'This booking has no platform meeting.'), 409);
+    let started: Awaited<ReturnType<typeof startMeeting>>;
+    try {
+      started = await startMeeting(c.req.url, meeting, {id: `user-${me}`, name: (c.var.viewer.name || 'Host').slice(0, 80)});
+    } catch {
+      return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+    }
+    c.header('Cache-Control', 'private, no-store');
+    if (started.ok) return c.json({url: started.data.link.url, expiresAt: started.data.link.expiresAt});
+    if (started.code === 'E_MEETING_MINUTES_OUT') return c.json(problem('minutes_out', 'This month’s meeting minutes are used up. Add minutes on the dashboard’s Plugins → Meetings page.'), 409);
+    if (started.code === 'E_MEETING_NEEDS_PACKAGE') return c.json(problem('needs_package', 'Add a meetings package on the dashboard’s Plugins → Meetings page.'), 409);
+    if (started.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
+    return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
   });

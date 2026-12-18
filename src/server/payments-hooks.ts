@@ -1,6 +1,6 @@
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
-import {afterConfirmed} from './booking-notices';
+import {enqueueEffects, kickEffects} from './effects';
 import {isOverlapError} from './routes/appointments';
 
 /**
@@ -97,7 +97,7 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
   const db = database();
   const booking = await db.booking.findUnique({
     where: {checkoutId: checkout.id},
-    select: {id: true, startsAt: true, priceKey: true, appointment: {select: {reminderMin: true}}},
+    select: {id: true, priceKey: true},
   });
   if (!booking || booking.priceKey !== checkout.price) return false;
   let count: number;
@@ -126,7 +126,10 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
     if (!isOverlapError(error)) throw error;
     console.warn(`[bookings] paid booking ${booking.id}: its time was taken while the payment was open`);
   }
-  await afterConfirmed(null, {id: booking.id, startsAt: booking.startsAt}, booking.appointment.reminderMin);
+  // Its effects (meeting, confirmation, reminder) go through the outbox. Queued after the confirm: if
+  // this write is lost, the cleanup queues the unsent confirmation again.
+  await enqueueEffects(db, [booking.id]);
+  await kickEffects(null);
   return true;
 }
 

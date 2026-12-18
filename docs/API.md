@@ -117,7 +117,10 @@ Answers:
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
 durationMin, locationKind, locationText, meetingUrl /* only when CONFIRMED and online */},
-canChange}`.
+canChange, platformMeeting}`. `platformMeeting`: the booking has a platform meeting (an ONLINE
+appointment with no `meetingUrl` of its own): join through `/b/<token>/join`, never a stored link.
+Right after booking it is `false`: the meeting is made by the outbox drain (see "Emails and
+background jobs").
 
 Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `checkout.embedded`).
 After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment;
@@ -143,9 +146,22 @@ stored, and it only ever travels in that email. The page reads it from its own U
 | `GET /site-api/bookings/by-token/:token` | the token | — | `{booking: BookingView}` | 404 |
 | `POST /site-api/bookings/by-token/:token/cancel` | the token | `{}` | `{booking}` (status CANCELLED; repeating it answers the same) | 404, 409 `too_late` |
 | `POST /site-api/bookings/by-token/:token/reschedule` | the token | `{start, timezone?}` | `{booking}` at the new time | 404, 409 `too_late` / `slot_unavailable` / `not_bookable`, 422 |
+| `GET /site-api/bookings/by-token/:token/invite.ics` | the token | — | `text/calendar` (attachment `booking.ics`), see below | 404 (bad or unknown token, or still unpaid) |
+| `GET /site-api/bookings/by-token/:token/join` | the token | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `meetingUrl`, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
+
+The calendar file is always the booking's newest version: times in UTC with the booker's zone in
+`X-WR-TIMEZONE`, `METHOD:PUBLISH` (`CANCEL` once cancelled, `STATUS:CANCELLED`), UID
+`booking-<id>@<site host>` (it never changes, so calendar apps replace their entry), `SEQUENCE` =
+the booking's `version` (+1 on every reschedule and cancel). Its description holds the join page
+and the manage link. The confirmation email links to it, and to Google Calendar's "add" link (which
+carries no token); the manage page shows both.
+
+`/b/<token>/join` (an SSR page, `noindex`, never cached) calls the `join` route and redirects to
+the link it answers; otherwise it says why in words ("starts at …", "cancelled", "ended"). The
+link is asked for per click and never stored, cached or emailed (`docs/agent/meetings.md`).
 
 Cancel / reschedule close 4 hours before the start (`canChange` says so). Pick the new time from
-the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs share a limit of 20 per 10 minutes per IP. Keep the token out of
+the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs and `join` share a limit of 20 per 10 minutes per IP. Keep the token out of
 analytics and logs; don't put it in a query string.
 
 ## Signed in: my bookings
@@ -265,6 +281,10 @@ with `site:booking:emails`); `cursor`.
 | `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
+| `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
+
+Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
+dashboard's "Start meeting" action, from 15 minutes before the start until its end).
 
 ---
 
@@ -292,15 +312,31 @@ pages/headers side, not this API):
   the user's click, or open in a new tab.
 
 ## Emails and background jobs
-Relayed by the platform (`kind: notification`), sent from background jobs
-(`src/server/background.ts`, `background.json`):
+Every email goes through the platform's `sendEmail()` (`src/platform/email.ts`, transactional, keys
+from the booking's ids). Nothing outside the database runs in a booking request: the booking's own
+statement (book, reschedule, cancel, no-show; a paid booking once paid) upserts its row in the
+outbox `booking_fx_queue`, and the request then asks for one run (`booking-effects`, keyed
+`fx-<minute>`: at most one job added a minute however many bookings arrive). A refused ask loses
+nothing: the row waits for the every-minute schedule. A run (`src/server/effects.ts`) claims due rows
+with `FOR UPDATE SKIP LOCKED` (two runs never take the same booking), works up to 4 at once for at
+most 40 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
+Per booking, from its current state:
 
-| List | When | Sends |
+| Step | What |
+| --- | --- |
+| platform meeting | ONLINE appointment with no `meetingUrl`: one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
+| confirmation | CONFIRMED, not sent yet: invitee (when, where or the join page, the calendar file, Google Calendar, the manage link); host: "New booking" |
+| rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ host for cancel and reschedule) |
+| reminder job | CONFIRMED: `booking-reminders` at `reminderMin` before the start (keyed by booking and start) |
+
+| List / schedule | When | Does |
 | --- | --- | --- |
-| `booking-emails` `confirmed` | a booking becomes CONFIRMED (free at once; paid after payment) | invitee: confirmation, where/joining link, the manage link; host: "New booking" (the lead) |
-| `booking-emails` `rescheduled` / `cancelled` / `no-show` | after those actions | invitee (+ host for cancel/reschedule), per the appointment's notification switches |
+| `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
 | `booking-reminders` | `reminderMin` before the start | invitee; host too when `hostReminders` |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, re-sends missed confirmations |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again |
+| `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |
 
-The Jobs tab shows every run. The site's job send limit (10 a minute by default) covers about 5
-bookings a minute (a confirmation and a reminder each); the owner can raise it in the Jobs tab.
+The Jobs tab shows every run. Job adds per booking: one `booking-effects` kick (shared by every
+booking in that minute) and one reminder; the site's limit (10 a minute by default) can be raised by
+the owner in the Jobs tab. The owner needs a meetings package (dashboard **Plugins → Meetings**) and
+email set up (**Plugins → Email**); without them bookings still work and those steps are skipped.

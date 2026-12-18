@@ -1,0 +1,20 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//The Calendar Collective//Booking//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-TIMEZONE:Europe/London
+BEGIN:VEVENT
+UID:booking-42@bookings.example.com
+SEQUENCE:3
+DTSTAMP:20260701T120000Z
+DTSTART:20260708T130000Z
+DTEND:20260708T133000Z
+SUMMARY:Intro call
+DESCRIPTION:Join: https://bookings.example.com/b/TOKEN/join\nChange or canc
+ el: https://bookings.example.com/book/manage/TOKEN/
+LOCATION:https://bookings.example.com/b/TOKEN/join
+URL:https://bookings.example.com/book/manage/TOKEN/
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR
