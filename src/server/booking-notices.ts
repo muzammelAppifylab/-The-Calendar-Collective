@@ -1,23 +1,31 @@
 import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
-import {cancelJob, DontRetry, sendJob} from '../platform/background';
+import {DontRetry, JobRejected, sendJob} from '../platform/background';
 import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
+import {googleCalendarUrl} from '../domain/ics';
+import {enqueueEffects} from './effects';
 
 /**
- * Booking emails and the background jobs that send them (docs/agent/background-jobs.md).
+ * Booking emails (docs/agent/email.md) and the reminder job (docs/agent/background-jobs.md).
  *
- * Lists (handlers in `src/server/background.ts`):
- *   booking-emails     {bookingId, kind}   confirmed | rescheduled | cancelled | no-show
- *   booking-reminders  {bookingId, startsAt}  X minutes before the start (invitee, + host)
- *   booking-cleanup    (schedule)          expire unpaid holds, sweep the rate-limit ledger,
- *                                          re-send confirmations whose job never got out
+ * Every email after a booking change is sent by the outbox drain (`src/server/effects.ts`), from the
+ * booking's state, never from the request: `sendBookingNotices()` looks at the booking and sends what
+ * it is owed (confirmation, rescheduled, cancelled, no-show), each guarded by a column
+ * (`confirmation_sent_at`, `last_notice` = `<kind>:<startMs>`), so a drain that runs twice sends nothing
+ * new. Lists (handlers in `src/server/background.ts`):
+ *   booking-reminders  {bookingId, startsAt}  X minutes before the start (invitee, + host); sent by the drain
+ *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
+ *                                             confirmations that never went out again
+ *   booking-emails     {bookingId, kind}      OLD jobs still waiting from before the outbox: they queue the
+ *                                             booking for the drain (nothing sends this list now)
  *
- * Emails go through the platform's `sendEmail()` (docs/agent/email.md), transactional, each with a
- * key built from the booking id, the notice and the start (`booking-77-reminder-<ms>-invitee`), so a
- * retried job sends nothing new. Job data carries ids only: the manage link's token is made IN the
- * confirmation job (only its hash is stored) and leaves the server only in that email.
+ * Emails go through the platform's `sendEmail()`, transactional, each with a key built from the booking
+ * id, the notice and the start (`booking-77-rescheduled-<ms>-invitee`), so a retry sends nothing new.
+ * The manage link's token is made IN the confirmation (only its hash is stored) and leaves the server
+ * only in that email; the calendar file (`/site-api/bookings/by-token/<token>/invite.ics`) and the join
+ * page (`/b/<token>/join`) use the same token. Later emails can't carry it: they point back to it.
  */
 
 export const NOTICE_KINDS = ['confirmed', 'rescheduled', 'cancelled', 'no-show'] as const;
@@ -26,6 +34,9 @@ export type NoticeKind = (typeof NOTICE_KINDS)[number];
 /** The invitee's manage page: `/book/manage/<token>/` (token = 43 base64url characters). */
 export const managePath = (token: string) => `/book/manage/${token}/`;
 export const MANAGE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+/** The booking's calendar file (always its newest version) and the page that opens its platform meeting. */
+export const icsPath = (token: string) => `/site-api/bookings/by-token/${token}/invite.ics`;
+export const joinPath = (token: string) => `/b/${token}/join`;
 
 /** A new manage token and the hash that is stored. */
 export async function newManageToken(): Promise<{token: string; hash: string}> {
@@ -34,7 +45,7 @@ export async function newManageToken(): Promise<{token: string; hash: string}> {
 }
 
 /** Where platform calls go when there is no request (jobs, hooks): `config.siteUrl` wins anyway. */
-const baseUrl = () => config.siteUrl ?? 'http://localhost/';
+export const baseUrl = () => config.siteUrl ?? 'http://localhost/';
 
 /* ------------------------------- sending ------------------------------- */
 
@@ -42,7 +53,9 @@ interface Notice {
   to: string;
   subject: string;
   text: string;
-  /** A site path the email links to. */
+  /** More links, listed before the main one: `Label: url` in the text, a link in the html. */
+  links?: Array<{label: string; url: string}>;
+  /** A site path the email links to (the last line of the text). */
   path?: string;
   /** The email's own id (`email.md`): the booking, the notice, the start, who. Never an address. */
   key: string;
@@ -51,35 +64,44 @@ interface Notice {
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
-/** The text, as paragraphs, and the link as a button: every value escaped, inline styles only. */
-function noticeHtml(text: string, link: string | null): string {
+/** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
+function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
   const paragraphs = text
     .split(/\n{2,}/)
     .map(block => `<p style="margin:0 0 16px;line-height:1.5">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
     .join('');
+  const extra = links.length
+    ? `<p style="margin:0 0 16px;line-height:1.7">${links
+        .map(l => `<a href="${escapeHtml(l.url)}" style="color:#111827">${escapeHtml(l.label)}</a>`)
+        .join('<br>')}</p>`
+    : '';
   const button = link
     ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">Open</a></p>`
     : '';
-  return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${button}</div>`;
+  return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
 }
 
 /** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
 const RETRY = new Set(['try_later', 'daily_limit']);
+
+/** An absolute link on this site. */
+const siteLink = (path: string) => new URL(path, baseUrl()).href;
 
 /**
  * Sends one email. Throws to retry (busy, today's limit), `DontRetry` when a retry can't help (not set
  * up, paused, refused). Without a Site Key (a bare local checkout) it logs and counts as sent.
  */
 export async function sendNotice(notice: Notice): Promise<void> {
-  const link = notice.path ? new URL(notice.path, baseUrl()).href : null;
-  const text = link ? `${notice.text}\n\n${link}` : notice.text;
+  const link = notice.path ? siteLink(notice.path) : null;
+  const links = notice.links ?? [];
+  const text = [notice.text, links.map(l => `${l.label}: ${l.url}`).join('\n'), link].filter(Boolean).join('\n\n');
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
       text,
-      html: noticeHtml(notice.text, link),
+      html: noticeHtml(notice.text, links, link),
       tags: ['booking'],
       idempotencyKey: notice.key,
     });
@@ -96,6 +118,27 @@ export async function sendNotice(notice: Notice): Promise<void> {
   throw new DontRetry(`A booking email was not sent (${sent.problem}).`);
 }
 
+/**
+ * One email, from the drain: true when it went; false (logged) when it can't go and trying again won't
+ * help (email not set up, paused, refused), so the booking's other effects still run. Busy or today's
+ * limit: throws, and the outbox row is tried again after its back-off.
+ */
+async function trySend(notice: Notice, what: string): Promise<boolean> {
+  try {
+    await sendNotice(notice);
+    return true;
+  } catch (error) {
+    if (!(error instanceof DontRetry)) throw error;
+    console.warn(`[bookings] ${what}: ${error.message}`);
+    return false;
+  }
+}
+
+/** A second email (the host's, after the invitee's): never holds the booking up. */
+async function bestEffort(notice: Notice, what: string): Promise<void> {
+  await sendNotice(notice).catch(error => console.warn(`[bookings] ${what}: ${(error as Error).message}`));
+}
+
 /** `Monday, November 2, 2026 at 9:30 AM (Europe/London)` */
 export function formatWhen(instant: Date, timeZone: string): string {
   let text: string;
@@ -110,8 +153,11 @@ export function formatWhen(instant: Date, timeZone: string): string {
 
 /* --------------------------- loading for emails --------------------------- */
 
+export const PLATFORM_MEETING = 'platform_meeting';
+
 const bookingForEmail = {
   id: true,
+  appointmentId: true,
   status: true,
   startsAt: true,
   endsAt: true,
@@ -120,6 +166,10 @@ const bookingForEmail = {
   lastName: true,
   email: true,
   userId: true,
+  hostId: true,
+  version: true,
+  effectsVersion: true,
+  cancelReason: true,
   confirmationSentAt: true,
   reminderSentAt: true,
   lastNotice: true,
@@ -133,14 +183,23 @@ const bookingForEmail = {
       meetingUrl: true,
       hostId: true,
       timezone: true,
+      reminderMin: true,
       notifyCancelled: true,
       notifyNoShow: true,
       hostReminders: true,
     },
   },
+  // Its platform meeting, if one was made (one row per booking, host and target).
+  syncs: {
+    where: {target: PLATFORM_MEETING},
+    select: {id: true, hostId: true, externalId: true, appliedVersion: true, status: true, attempts: true},
+    orderBy: {id: 'asc'},
+    take: 1,
+  },
 } as const;
 
-async function loadForEmail(db: PrismaClient, bookingId: number) {
+/** The booking (with its appointment and platform meeting, one query) and the invitee and host (one query). */
+export async function loadForEmail(db: PrismaClient, bookingId: number) {
   const booking = await db.booking.findUnique({where: {id: bookingId}, select: bookingForEmail});
   if (!booking) return null;
   const ids = [booking.userId, booking.appointment.hostId].filter((id): id is number => typeof id === 'number');
@@ -158,30 +217,71 @@ async function loadForEmail(db: PrismaClient, bookingId: number) {
   };
 }
 
-type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
+export type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
 
-function whereLine(a: Loaded['booking']['appointment']): string {
+/** An ONLINE appointment with no link of the host's own meets on the platform (`meetings.md`). */
+export const wantsPlatformMeeting = (a: {locationKind: string; meetingUrl: string | null}) => a.locationKind === 'ONLINE' && !a.meetingUrl;
+
+/**
+ * The booking meets on the platform: wanted, and not known to be unavailable (no meetings package). The
+ * join page finds the meeting when it is clicked, so an email may link to it before the drain made it.
+ */
+export const meetsOnPlatform = (loaded: Loaded) => wantsPlatformMeeting(loaded.booking.appointment) && loaded.booking.syncs[0]?.status !== 'skipped';
+
+/**
+ * Where, or how to join. `platform`: the booking has a platform meeting; `join`: the absolute link to
+ * our join page (only the confirmation has the token for it; later emails point back to it).
+ */
+function whereLine(a: Loaded['booking']['appointment'], meeting: {platform: boolean; join?: string}): string {
   if (a.locationKind === 'IN_PERSON') return a.locationText ? `Where: ${a.locationText}` : 'Where: in person (the host will tell you where).';
-  return a.meetingUrl ? `Join: ${a.meetingUrl}` : 'Join: online. The host will send the joining link before the start.';
+  if (a.meetingUrl) return `Join: ${a.meetingUrl}`;
+  if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
+  return 'Join: online. The host will send the joining link before the start.';
 }
 
-/* -------------------------------- handlers -------------------------------- */
+/**
+ * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
+ * link. No token goes to Google: the details point back to the confirmation email.
+ */
+function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
+  const {booking: b} = loaded;
+  const a = b.appointment;
+  const links: NonNullable<Notice['links']> = [];
+  if (token) links.push({label: 'Add to your calendar (Apple, Outlook)', url: siteLink(icsPath(token))});
+  links.push({
+    label: 'Add to Google Calendar',
+    url: googleCalendarUrl({
+      title: a.title,
+      startAt: b.startsAt,
+      endAt: b.endsAt,
+      timezone: b.timezone,
+      location: a.locationKind === 'IN_PERSON' ? a.locationText : a.meetingUrl,
+      details: 'Join, change or cancel this booking from your confirmation email.',
+    }),
+  });
+  return links;
+}
 
-const ACTIVE = new Set(['CONFIRMED']);
+/* ------------------------------ the drain's emails ------------------------------ */
 
-/** `booking-emails`: one notice, sent once (columns guard each kind). */
-export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<void> {
-  const {bookingId, kind} = (data ?? {}) as {bookingId?: unknown; kind?: unknown};
-  if (!Number.isSafeInteger(bookingId) || !NOTICE_KINDS.includes(kind as NoticeKind)) throw new DontRetry('Bad job data.');
-  const loaded = await loadForEmail(db, bookingId as number);
-  if (!loaded) return; // gone: nothing to do
+/**
+ * The emails this booking is owed now, from its state (called by the outbox drain, `effects.ts`):
+ *   CONFIRMED, no confirmation yet          the confirmation (+ the host's "New booking")
+ *   CONFIRMED, moved since the last notice  "Rescheduled" (+ host)
+ *   CANCELLED                               "Cancelled" (+ host), when the appointment says so
+ *   NO_SHOW                                 "We missed you", when the appointment says so
+ * Each at most once per start (`last_notice`). The invitee's email first: when it must be retried, it
+ * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
+ */
+export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Promise<void> {
   const {booking, inviteeEmail, inviteeName, host} = loaded;
   const a = booking.appointment;
+  const platform = meetsOnPlatform(loaded);
+  const startMs = booking.startsAt.getTime();
   const when = formatWhen(booking.startsAt, booking.timezone);
   const hostWhen = formatWhen(booking.startsAt, a.timezone);
 
-  if (kind === 'confirmed') {
-    if (!ACTIVE.has(booking.status) || booking.confirmationSentAt) return;
+  if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
     if (inviteeEmail) {
       // A fresh manage link: only its hash is kept. A retry makes another (the newest one works).
       const {token, hash} = await newManageToken();
@@ -190,51 +290,85 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
         data: {manageTokenHash: hash},
       });
       if (!count) return;
-      await sendNotice({
-        to: inviteeEmail,
-        subject: `Confirmed: ${a.title}`,
-        // A retry makes a new manage link, so a new email: the key carries a piece of its hash.
-        key: `booking-${booking.id}-confirmed-${hash.slice(0, 16)}`,
-        text: [
-          `Hi ${inviteeName},`,
-          '',
-          `Your booking is confirmed.`,
-          `${a.title} (${a.durationMin} minutes)`,
-          `When: ${when}`,
-          whereLine(a),
-          '',
-          'Need to cancel or reschedule? Use the link in this email (up to 4 hours before the start).',
-        ].join('\n'),
-        path: managePath(token),
-      });
+      const sent = await trySend(
+        {
+          to: inviteeEmail,
+          subject: `Confirmed: ${a.title}`,
+          // A retry makes a new manage link, so a new email: the key carries a piece of its hash.
+          key: `booking-${booking.id}-confirmed-${hash.slice(0, 16)}`,
+          text: [
+            `Hi ${inviteeName},`,
+            '',
+            `Your booking is confirmed.`,
+            `${a.title} (${a.durationMin} minutes)`,
+            `When: ${when}`,
+            whereLine(a, {platform, join: siteLink(joinPath(token))}),
+            '',
+            'Need to cancel or reschedule? Use the link in this email (up to 4 hours before the start).',
+          ].join('\n'),
+          links: calendarLinks(loaded, token),
+          path: managePath(token),
+        },
+        `confirmation ${booking.id}`
+      );
+      // Not sent (email not set up yet): the cleanup queues the booking again, with a new link.
+      if (!sent) return;
     }
-    await db.booking.updateMany({where: {id: booking.id, confirmationSentAt: null}, data: {confirmationSentAt: new Date()}});
+    await db.booking.updateMany({
+      where: {id: booking.id, confirmationSentAt: null},
+      data: {confirmationSentAt: new Date(), lastNotice: `confirmed:${startMs}`},
+    });
     if (host) {
       // The host's lead notice: best effort (the invitee's email is what must go out).
-      await sendNotice({
-        to: host.email,
-        subject: `New booking: ${a.title}`,
-        key: `booking-${booking.id}-new-host`,
-        text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
-        path: '/dashboard/bookings',
-      }).catch(error => console.warn(`[bookings] host notice ${booking.id}: ${(error as Error).message}`));
+      await bestEffort(
+        {
+          to: host.email,
+          subject: `New booking: ${a.title}`,
+          key: `booking-${booking.id}-new-host`,
+          text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
+          path: '/dashboard/bookings',
+        },
+        `host notice ${booking.id}`
+      );
     }
     return;
   }
 
-  // cancelled / rescheduled / no-show: once per kind and start.
-  const mark = `${kind}:${booking.startsAt.getTime()}`;
-  if (booking.lastNotice === mark) return;
-  const keyBase = `booking-${booking.id}-${kind}-${booking.startsAt.getTime()}`;
+  let kind: Exclude<NoticeKind, 'confirmed'>;
   const notices: Notice[] = [];
+  if (booking.status === 'CONFIRMED') {
+    // Moved since the invitee was last told (a change the drain hasn't finished, to another start).
+    if (booking.effectsVersion >= booking.version) return;
+    if (booking.lastNotice === `confirmed:${startMs}` || booking.lastNotice === `rescheduled:${startMs}`) return;
+    kind = 'rescheduled';
+  } else if (booking.status === 'CANCELLED') {
+    // An unpaid hold that ran out, or was walked away from, was never confirmed to anyone: no email.
+    if (!a.notifyCancelled) return;
+    if (!booking.confirmationSentAt && booking.cancelReason !== 'invitee' && booking.cancelReason !== 'host') return;
+    kind = 'cancelled';
+  } else if (booking.status === 'NO_SHOW') {
+    if (!a.notifyNoShow || !inviteeEmail) return;
+    kind = 'no-show';
+  } else {
+    return;
+  }
+  const mark = `${kind}:${startMs}`;
+  if (booking.lastNotice === mark) return;
+  const keyBase = `booking-${booking.id}-${kind}-${startMs}`;
   if (kind === 'cancelled') {
-    if (booking.status !== 'CANCELLED' || !a.notifyCancelled) return;
     if (inviteeEmail) {
       notices.push({
         to: inviteeEmail,
         subject: `Cancelled: ${a.title}`,
         key: `${keyBase}-invitee`,
-        text: [`Hi ${inviteeName},`, '', `Your booking for ${a.title} on ${when} is cancelled.`, '', 'You can book another time any day.'].join('\n'),
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your booking for ${a.title} on ${when} is cancelled.`,
+          'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+          '',
+          'You can book another time any day.',
+        ].join('\n'),
         path: `/book/${a.slug}/`,
       });
     }
@@ -242,7 +376,6 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
       notices.push({to: host.email, key: `${keyBase}-host`, subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
     }
   } else if (kind === 'rescheduled') {
-    if (booking.status !== 'CONFIRMED') return;
     if (inviteeEmail) {
       notices.push({
         to: inviteeEmail,
@@ -252,19 +385,19 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} is now on ${when}.`,
-          whereLine(a),
+          whereLine(a, {platform}),
           '',
-          'To change it again, use the link in your confirmation email.',
+          'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
         ].join('\n'),
+        links: calendarLinks(loaded, null),
       });
     }
     if (host) {
       notices.push({to: host.email, key: `${keyBase}-host`, subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
     }
-  } else if (kind === 'no-show') {
-    if (booking.status !== 'NO_SHOW' || !a.notifyNoShow || !inviteeEmail) return;
+  } else {
     notices.push({
-      to: inviteeEmail,
+      to: inviteeEmail!,
       subject: `We missed you: ${a.title}`,
       key: `${keyBase}-invitee`,
       text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, '', 'You can book another time any day.'].join('\n'),
@@ -272,12 +405,23 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
     });
   }
   if (!notices.length) return;
-  // The invitee's first: when it fails, nothing is marked and the job tries again.
-  await sendNotice(notices[0]!);
-  await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
-  for (const notice of notices.slice(1)) {
-    await sendNotice(notice).catch(error => console.warn(`[bookings] ${kind} notice ${booking.id}: ${(error as Error).message}`));
+  // The invitee's first: marked only once it went.
+  if (await trySend(notices[0]!, `${kind} notice ${booking.id}`)) {
+    await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
   }
+  for (const notice of notices.slice(1)) await bestEffort(notice, `${kind} notice ${booking.id}`);
+}
+
+/* -------------------------------- handlers -------------------------------- */
+
+/**
+ * `booking-emails`: jobs sent before the outbox (`{bookingId, kind}`) may still be waiting on the live
+ * site. Each queues its booking for the drain, which sends whatever the booking is owed.
+ */
+export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<void> {
+  const {bookingId} = (data ?? {}) as {bookingId?: unknown};
+  if (!Number.isSafeInteger(bookingId)) throw new DontRetry('Bad job data.');
+  await enqueueEffects(db, [bookingId as number]);
 }
 
 /** `booking-reminders`: the reminder before the start, once per start time. */
@@ -291,23 +435,27 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
   if (booking.status !== 'CONFIRMED' || booking.startsAt.getTime() !== startsAt || booking.reminderSentAt) return;
   if (booking.startsAt.getTime() < Date.now()) return;
   const a = booking.appointment;
+  const where = whereLine(a, {platform: meetsOnPlatform(loaded)});
   if (inviteeEmail) {
     await sendNotice({
       to: inviteeEmail,
       subject: `Reminder: ${a.title}`,
       key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-invitee`,
-      text: [`Hi ${inviteeName},`, '', `A reminder of your booking: ${a.title}.`, `When: ${formatWhen(booking.startsAt, booking.timezone)}`, whereLine(a)].join('\n'),
+      text: [`Hi ${inviteeName},`, '', `A reminder of your booking: ${a.title}.`, `When: ${formatWhen(booking.startsAt, booking.timezone)}`, where].join('\n'),
     });
   }
   await db.booking.update({where: {id: booking.id}, data: {reminderSentAt: new Date()}, select: {id: true}});
   if (host && a.hostReminders) {
-    await sendNotice({
-      to: host.email,
-      subject: `Reminder: ${a.title} with ${inviteeName}`,
-      key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`,
-      text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, whereLine(a)].join('\n'),
-      path: '/dashboard/bookings',
-    }).catch(error => console.warn(`[bookings] host reminder ${booking.id}: ${(error as Error).message}`));
+    await bestEffort(
+      {
+        to: host.email,
+        subject: `Reminder: ${a.title} with ${inviteeName}`,
+        key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`,
+        text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, where].join('\n'),
+        path: '/dashboard/bookings',
+      },
+      `host reminder ${booking.id}`
+    );
   }
 }
 
@@ -333,7 +481,7 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       SELECT "id" FROM "booking_attempts" WHERE "created_at" < ${new Date(now.getTime() - 86_400_000)}
       ORDER BY "created_at" LIMIT 5000
     )`;
-  // 3. Confirmations whose job never got out (the platform was down, a send was refused).
+  // 3. Confirmations that never went out (email wasn't set up, the drain gave up): queue them again.
   const missed = await db.booking.findMany({
     where: {
       status: 'CONFIRMED',
@@ -343,74 +491,37 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     },
     select: {id: true},
     orderBy: {id: 'asc'},
-    take: 5,
+    take: 20,
   });
-  for (const row of missed) {
-    await sendJob(baseUrl(), 'booking-emails', {bookingId: row.id, kind: 'confirmed'}, {key: `confirmed-${row.id}-retry`, label: `Booking #${row.id} confirmation (again)`}).catch(
-      error => console.warn(`[bookings] re-send ${row.id}: ${(error as Error).message}`)
-    );
-  }
+  if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
 }
 
-/* -------------------------------- senders -------------------------------- */
-// Called by routes and payment hooks AFTER the database write. Never throw: the booking stands
-// either way, and the cleanup job re-sends a confirmation that did not get out.
+/* -------------------------------- reminder -------------------------------- */
 
 const reminderKey = (id: number, startsAt: Date) => `remind-${id}-${startsAt.getTime()}`;
 
-async function quietly(what: string, send: () => Promise<unknown>) {
-  try {
-    await send();
-  } catch (error) {
-    console.warn(`[bookings] ${what}: ${(error as Error).message}`.slice(0, 300));
-  }
-}
+/** A refused add that a later try can get past: the drain throws, and the outbox row tries again. */
+const JOB_RETRY = new Set(['E_JOBS_RATE_LIMITED', 'E_JOBS_UNREACHABLE', 'E_TOO_MANY_REQUESTS', 'E_JOBS_BACKLOG', 'E_JOBS_SITE_BACKLOG']);
 
-async function scheduleReminder(requestUrl: string, booking: {id: number; startsAt: Date}, reminderMin: number | null) {
+/**
+ * The reminder job for this start (called by the drain for a CONFIRMED booking). Keyed by booking and
+ * start, so a drain that runs again adds nothing; a reminder for an old start finds the booking moved
+ * and does nothing.
+ */
+export async function scheduleReminder(requestUrl: string | URL, booking: {id: number; startsAt: Date}, reminderMin: number | null): Promise<void> {
   if (!reminderMin) return;
   const at = new Date(booking.startsAt.getTime() - reminderMin * 60_000);
   if (at.getTime() < Date.now() + 60_000) return; // too close: the confirmation says it all
-  await quietly('reminder', () =>
-    sendJob(requestUrl, 'booking-reminders', {bookingId: booking.id, startsAt: booking.startsAt.getTime()}, {
+  try {
+    await sendJob(requestUrl, 'booking-reminders', {bookingId: booking.id, startsAt: booking.startsAt.getTime()}, {
       at,
       key: reminderKey(booking.id, booking.startsAt),
       label: `Reminder · booking #${booking.id}`,
-    })
-  );
-}
-
-/** A booking became CONFIRMED (free booking, or paid). */
-export async function afterConfirmed(requestUrl: string | null, booking: {id: number; startsAt: Date}, reminderMin: number | null) {
-  const url = requestUrl ?? baseUrl();
-  await quietly('confirmation', () =>
-    sendJob(url, 'booking-emails', {bookingId: booking.id, kind: 'confirmed'}, {key: `confirmed-${booking.id}`, label: `Booking #${booking.id} confirmation`})
-  );
-  await scheduleReminder(url, booking, reminderMin);
-}
-
-/** A booking was cancelled (by the invitee or the host). */
-export async function afterCancelled(requestUrl: string, booking: {id: number; startsAt: Date}) {
-  await quietly('cancel reminder', () => cancelJob(requestUrl, {list: 'booking-reminders', key: reminderKey(booking.id, booking.startsAt)}));
-  await quietly('cancel notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'cancelled'}, {key: `cancelled-${booking.id}`, label: `Booking #${booking.id} cancelled`})
-  );
-}
-
-/** A booking moved from `oldStart` to `booking.startsAt`. */
-export async function afterRescheduled(requestUrl: string, booking: {id: number; startsAt: Date}, oldStart: Date, reminderMin: number | null) {
-  await quietly('cancel reminder', () => cancelJob(requestUrl, {list: 'booking-reminders', key: reminderKey(booking.id, oldStart)}));
-  await scheduleReminder(requestUrl, booking, reminderMin);
-  await quietly('reschedule notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'rescheduled'}, {
-      key: `rescheduled-${booking.id}-${booking.startsAt.getTime()}`,
-      label: `Booking #${booking.id} rescheduled`,
-    })
-  );
-}
-
-/** The host marked a booking as a no-show. */
-export async function afterNoShow(requestUrl: string, booking: {id: number}) {
-  await quietly('no-show notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'no-show'}, {key: `no-show-${booking.id}`, label: `Booking #${booking.id} no-show`})
-  );
+    });
+  } catch (error) {
+    if (error instanceof JobRejected && JOB_RETRY.has(error.code)) {
+      throw new Error(`The reminder for booking ${booking.id} was not scheduled yet (${error.code}).`);
+    }
+    console.warn(`[bookings] reminder ${booking.id}: ${(error as Error).message}`.slice(0, 300));
+  }
 }

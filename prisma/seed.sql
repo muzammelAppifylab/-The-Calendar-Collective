@@ -60,11 +60,12 @@ CROSS JOIN (VALUES
 WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session')
   AND NOT EXISTS (SELECT 1 FROM "invitee_questions" iq WHERE iq."appointment_id" = a."id");
 
--- Sample bookings: guests with @example.com addresses, in the coming days.
+-- Sample bookings: guests with @example.com addresses, in the coming days. Their effects count as done
+-- (confirmation sent, effects_version = version): sample data never emails anyone or makes a meeting.
 INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "timezone",
-  "answers", "created_at", "updated_at")
+  "answers", "confirmation_sent_at", "effects_version", "created_at", "updated_at")
 SELECT a."id", b.starts_at, b.starts_at + make_interval(mins => a."duration_min"), b.email, b.first_name, b.last_name,
-  b.status, 'Europe/London', b.answers::jsonb, now(), now()
+  b.status, 'Europe/London', b.answers::jsonb, now(), 1, now(), now()
 FROM (VALUES
   ('sample-intro-call', date_trunc('day', now()) + interval '3 days 10 hours', 'alex.sample@example.com', 'Alex', 'Sample', 'CONFIRMED',
    '[{"label":"What would you like to talk about?","kind":"long_text","value":"A quick hello and a few questions."}]'),

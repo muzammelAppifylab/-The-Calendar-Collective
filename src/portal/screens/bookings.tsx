@@ -199,7 +199,12 @@ export function Bookings() {
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
   const cancel = useMutation({mutationFn: (id: number) => bookingApi.cancelBooking(id), onSuccess: refresh});
   const noShow = useMutation({mutationFn: (id: number) => bookingApi.markNoShow(id), onSuccess: refresh});
-  const busyKey = (cancel.isPending && cancel.variables) || (noShow.isPending && noShow.variables) || null;
+  // The host's link into the platform meeting: opened at once, never kept.
+  const startMeeting = useMutation({
+    mutationFn: (id: number) => bookingApi.startMeeting(id),
+    onSuccess: answer => window.location.assign(answer.url),
+  });
+  const busyKey = (cancel.isPending && cancel.variables) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || null;
 
   const askCancel = (b: Row) =>
     void confirm({
@@ -253,7 +258,7 @@ export function Bookings() {
   }
 
   const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.date !== 'any');
-  const rowError = cancel.error ?? noShow.error;
+  const rowError = cancel.error ?? noShow.error ?? startMeeting.error;
 
   const actionsFor = (b: Row) => {
     if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
@@ -261,8 +266,11 @@ export function Bookings() {
     const started = new Date(b.startsAt).getTime() <= now;
     // An unpaid booking frees its seat by itself when the payment hold ends (the server refuses to cancel it).
     const cancellable = b.status === 'CONFIRMED' && new Date(b.endsAt).getTime() > now;
+    // The platform meeting opens from 15 minutes before the start until the end.
+    const live = b.platformMeeting && new Date(b.startsAt).getTime() - 15 * 60_000 <= now && new Date(b.endsAt).getTime() > now;
     const items: MenuItem[] = [
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
+      ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
       {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
       'separator',
       {label: 'Cancel booking', icon: 'x', danger: true, onSelect: () => askCancel(b), disabled: !cancellable},

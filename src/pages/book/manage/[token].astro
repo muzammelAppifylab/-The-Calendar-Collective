@@ -7,6 +7,8 @@
  *   GET  /site-api/bookings/by-token/:token              the booking (BookingView)
  *   POST /site-api/bookings/by-token/:token/cancel       cancel (until 4 h before)
  *   POST /site-api/bookings/by-token/:token/reschedule   {start, timezone} move to a free time
+ *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
+ *   /b/<token>/join                                       the platform meeting (a fresh link per click)
  *
  * Reschedule reuses the booking page's calendar (`src/lib/booking-picker.ts`).
  */
@@ -16,6 +18,7 @@ import '../../../styles/book-page.css';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
 import type {BookingStatus, BookingView, PublicAppointment} from '../../../lib/booking';
+import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
 
@@ -61,7 +64,26 @@ const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' |
 };
 const status = booking ? STATUS[booking.status] : null;
 const canChange = Boolean(booking && booking.status === 'CONFIRMED' && booking.canChange);
-const meeting = booking?.appointment.meetingUrl && /^https:\/\//.test(booking.appointment.meetingUrl) ? booking.appointment.meetingUrl : null;
+const meeting = booking?.platformMeeting
+  ? `/b/${token}/join`
+  : booking?.appointment.meetingUrl && /^https:\/\//.test(booking.appointment.meetingUrl)
+    ? booking.appointment.meetingUrl
+    : null;
+// "Add to calendar": our file (always the newest version of this booking) and Google's add link (no token in it).
+const calendar =
+  booking && booking.status === 'CONFIRMED'
+    ? {
+        ics: `/site-api/bookings/by-token/${token}/invite.ics`,
+        google: googleCalendarUrl({
+          title: booking.appointment.title,
+          startAt: new Date(booking.startsAt),
+          endAt: new Date(booking.endsAt),
+          timezone: booking.timezone,
+          location: booking.appointment.locationKind === 'IN_PERSON' ? booking.appointment.locationText : booking.platformMeeting ? null : booking.appointment.meetingUrl,
+          details: 'Join, change or cancel this booking from your confirmation email.',
+        }),
+      }
+    : null;
 /** The date ticket (month / day / weekday / time range) in the booking's own zone. */
 const ticket = (b: BookingView) => {
   const part = (options: Intl.DateTimeFormatOptions, at = b.startsAt) => {
@@ -152,6 +174,20 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                   </div>
                 </dl>
               </div>
+
+              {calendar && (
+                <div class="bk-details-add" data-manage-calendar>
+                  <span class="bk-details-label">Add to calendar</span>
+                  <div class="bk-add-buttons">
+                    <a class="button ghost small-button" href={calendar.google} rel="noopener noreferrer" target="_blank">
+                      Google
+                    </a>
+                    <a class="button ghost small-button" href={calendar.ics} download="booking.ics">
+                      Apple / Outlook (.ics)
+                    </a>
+                  </div>
+                </div>
+              )}
 
               <p class="notice" data-manage-status role="status" hidden></p>
 

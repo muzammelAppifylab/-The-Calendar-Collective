@@ -1,0 +1,20 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//The Calendar Collective//Booking//EN
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+X-WR-TIMEZONE:Asia/Kolkata
+BEGIN:VEVENT
+UID:booking-7@bookings.example.com
+SEQUENCE:1
+DTSTAMP:20260701T120000Z
+DTSTART:20260309T013000Z
+DTEND:20260309T023000Z
+SUMMARY:Office visit\; floor 2\, room "B"
+DESCRIPTION:Change or cancel: https://bookings.example.com/book/manage/TOKE
+ N/
+LOCATION:1 Example Street\, Mumbai\nGate 3
+URL:https://bookings.example.com/book/manage/TOKEN/
+STATUS:CONFIRMED
+END:VEVENT
+END:VCALENDAR

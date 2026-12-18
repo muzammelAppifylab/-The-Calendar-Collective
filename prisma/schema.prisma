@@ -647,11 +647,15 @@ model Booking {
   hostId             Int?      @map("host_id")
   /// +1 on every reschedule and cancel.
   version            Int       @default(1)
+  /// The newest `version` whose effects (meeting, emails, reminder) the outbox drain finished; 0 = none yet.
+  effectsVersion     Int       @default(0) @map("effects_version")
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment   @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  appointment Appointment     @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
   hosts       BookingHost[]
+  effects     BookingFxQueue?
+  syncs       BookingSync[]
 
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
@@ -680,6 +684,56 @@ model BookingHost {
 
   @@id([bookingId, hostId])
   @@map("booking_hosts")
+}
+
+/// The outbox (src/server/effects.ts): one row per booking whose effects (platform meeting, emails,
+/// reminder) are still to run. Upserted in the SAME statement as the booking write, so a change can't be
+/// lost to a refused job; a keyed kick and an every-minute schedule drain it. A drain CLAIMS due rows
+/// (`next_at <= now()`, `FOR UPDATE SKIP LOCKED`) and pushes `next_at` out by the back-off in the same
+/// statement; a finished row is deleted. `version` is the booking version it was queued for.
+model BookingFxQueue {
+  bookingId Int       @id @map("booking_id")
+  version   Int
+  attempts  Int       @default(0) @db.SmallInt
+  nextAt    DateTime  @default(now()) @map("next_at") @db.Timestamptz(3)
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([nextAt])
+  @@map("booking_fx_queue")
+}
+
+/// One row per external write a booking made: for now its platform meeting (`target` =
+/// `platform_meeting`, `external_id` = the meeting's id). `google_event` / `ms_event`, `calendar_id`,
+/// `ext_key`, `join_url` and `conference_id` are for calendar sync (design steps 1.5 / 1.6, not built).
+/// Never a platform join link in `join_url` (`meetings.md`). `host_id` is the key `booking_hosts` uses.
+model BookingSync {
+  id             BigInt   @id @default(autoincrement())
+  bookingId      Int      @map("booking_id")
+  hostId         Int      @map("host_id")
+  /// `platform_meeting` (later `google_event`, `ms_event`).
+  target         String   @db.VarChar(16)
+  calendarId     Int?     @map("calendar_id")
+  externalId     String?  @map("external_id") @db.VarChar(1024)
+  extKey         String?  @map("ext_key") @db.Char(32)
+  joinUrl        String?  @map("join_url") @db.VarChar(500)
+  conferenceId   String?  @map("conference_id") @db.VarChar(128)
+  /// The booking version this write matches.
+  appliedVersion Int      @map("applied_version")
+  /// `active`, `cancelled`, `skipped` (not set up on the platform) or `failed` (tried again by the drain).
+  status         String   @db.VarChar(10)
+  attempts       Int      @default(0) @db.SmallInt
+  /// A platform code (`E_MEETING_NEEDS_PACKAGE`), never a message, link or address.
+  lastError      String?  @map("last_error") @db.VarChar(200)
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, hostId, target])
+  @@map("booking_syncs")
 }
 
 /// A host's own settings (`users.id`, no foreign key): their meeting limits across every appointment

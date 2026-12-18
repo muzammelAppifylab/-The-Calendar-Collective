@@ -196,6 +196,8 @@ export interface BookingView {
   };
   /** Cancel / reschedule still allowed (more than 4 hours before the start). */
   canChange: boolean;
+  /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
+  platformMeeting: boolean;
 }
 
 export interface AppointmentSummary {
@@ -280,6 +282,8 @@ export interface BookingAdminRow {
   /** A paid booking that was cancelled: refund it in the payment provider. */
   needsRefund: boolean;
   createdAt: string;
+  /** A confirmed booking with a platform meeting: its host starts it from the dashboard. */
+  platformMeeting: boolean;
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {
