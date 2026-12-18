@@ -12,6 +12,7 @@ import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
 import {appointmentRoutes} from './routes/appointments';
+import {automationRoutes} from './routes/automations';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
 import {hostRoutes} from './routes/hosts';
@@ -42,6 +43,7 @@ import {timeOffRoutes} from './routes/time-off';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
+ *   *    /automations/... emails a booking sends by rule          routes/automations.ts
  *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
@@ -98,6 +100,7 @@ export const app = new Hono()
   .route('/schedules', scheduleRoutes)
   .route('/time-off', timeOffRoutes)
   .route('/hosts', hostRoutes)
+  .route('/automations', automationRoutes)
   .route('/activity', activityRoutes)
   // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
   .route('/mobile', mobileRoutes)

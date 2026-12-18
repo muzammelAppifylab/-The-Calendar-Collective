@@ -1,10 +1,11 @@
 # Booking platform: Site API reference
 
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
-Shapes are TypeScript types in `src/lib/booking.ts` (browser-safe: import them in pages and the
-portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`, `booking-settings.ts`,
-`schedules.ts`, `time-off.ts`, `hosts.ts`,
-slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`.
+Shapes are TypeScript types in `src/lib/booking.ts` and `src/lib/automations.ts` (browser-safe: import
+them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
+`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`,
+slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
+in `src/server/automations.ts`.
 
 ## Conventions
 
@@ -27,8 +28,8 @@ slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-noti
 
 | Codename | `/me` ability | Default | Lets you |
 | --- | --- | --- | --- |
-| `site:appointment:manage` | `manageAppointments` | admin | create/edit/delete every appointment |
-| `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host |
+| `site:appointment:manage` | `manageAppointments` | admin | create/edit/delete every appointment; every automation (the global ones too) |
+| `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host (and their automations) |
 | `site:appointment:magic_slot` | `manageMagicSlots` | admin | create, switch to, edit or delete a `MAGIC_SLOT` |
 | `site:booking:read` | `seeBookings` | admin | see every booking |
 | `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective) |
@@ -254,8 +255,8 @@ Body (create; every field optional on PATCH):
   "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, // meeting limits, 1–9999; null = none
   "confirmationRedirectUrl": null,    // https only
   "notifyCancelled": true, "notifyNoShow": true,
-  "reminderMin": 60,                  // reminder X minutes before (5–10080); null = none
-  "hostReminders": false,             // the host gets the reminder too
+  "reminderMin": 60,                  // CREATE ONLY: its first automation, a reminder X minutes before (5–10080); null/absent = none
+  "hostReminders": false,             // CREATE ONLY: and the same reminder to the host. PATCH with either: 422 (edit them in /automations)
   "status": "DRAFT",                  // or "LIVE"
   "visibility": "PUBLIC",             // or "UNLISTED": only people with its link (left out of the host page and the sitemap, noindex); default PUBLIC
   "position": 0,                      // its place on the host page, 0–9999, lower first (ties: oldest first); default 0
@@ -267,7 +268,8 @@ Body (create; every field optional on PATCH):
   "priceKeys": ["consult-50"]         // ≤ 5 one-time catalogue prices; [] = free
 }
 ```
-`AppointmentAdmin` returns the same fields (hours as `HH:MM`, overrides with `closed`, questions
+`AppointmentAdmin` returns the same fields but `reminderMin` / `hostReminders` (automations now: `GET
+/site-api/automations?appointmentId=`) (hours as `HH:MM`, overrides with `closed`, questions
 with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`, and `hosts:
 [{userId, name, priority, active, rrCount, lastAssignedAt}]`, highest priority first). A linked
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
@@ -292,6 +294,45 @@ it. Collective needs every current pool host free; the booking's hosts follow th
 **The rest per host:** meeting limits (the appointment's, counted per host, and each host's own),
 time off, other bookings. The host page lists a pooled appointment on every active pool host's
 page (and the sitemap with them).
+
+## Staff: automations (`site:appointment:manage`, or `_own` for appointments they host)
+
+Emails a booking sends by rule (step 2.2), as Calendly's automations: **when** (`trigger` + `offsetMin`),
+**to whom** (`recipient`: `guest`, or `host` = every host of the booking) and **what** (`subject` ≤ 150,
+`body` ≤ 4000, plain text: a blank line starts a paragraph). A rule belongs to one appointment
+(`appointmentId`) or to every appointment (`null`, the global list: `manage` only). At most 10 per
+appointment and 20 global. The built-in emails (confirmation with the manage link, rescheduled,
+cancelled, no-show) stay as they are; automations are added to them.
+
+| `trigger` | Sent | `offsetMin` (0–10080) |
+| --- | --- | --- |
+| `booked` | when the booking is confirmed (once) | minutes after |
+| `before_start` | before the start; moves with a reschedule (one email per start) | minutes before, 5 or more |
+| `at_start` | at the start | always 0 |
+| `rescheduled` | each time it moves | minutes after |
+| `ended` | after the end; moves with a reschedule | minutes after |
+| `cancelled` | when a confirmed booking is cancelled (once) | minutes after |
+| `no_show` | when marked as a no-show (once) | minutes after |
+
+Variables, in the subject or the body as `{{name}}` (an unknown one or a lone `{{` is 422):
+`invitee_name`, `invitee_first_name`, `event` (the title), `when` (in the reader's zone: the guest's,
+or the appointment's for hosts), `duration`, `location` (where, or how to join), `host_name`,
+`booking_url` (the booking page). The platform fills each reader's values in and escapes them
+(`sendEmail` `template`); the server never builds html per person.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/automations?appointmentId=` | `{items: AutomationRule[]}` (`id, appointmentId, trigger, offsetMin, recipient, subject, body, active, position, updatedAt`) in order; absent = the global ones (`manage` only, else 404); an appointment that isn't theirs: 404 |
+| `POST /site-api/automations` | body `{appointmentId: id \| null, trigger, offsetMin, recipient, subject, body, active?}`; 201 `{rule}` (last in its list); 409 `too_many_automations`; 422; 404 as GET; audited (`automation_created`) |
+| `PATCH /site-api/automations/:id` | any of `offsetMin, recipient, subject, body, active`; `{rule}`; `trigger` or `appointmentId`: 422 (make another); a new offset moves its planned emails; `active: false` cancels them (switching it on again arms the bookings made or changed after); 404; audited on/off |
+| `DELETE /site-api/automations/:id` | `{ok: true}`; its planned emails go with it; 404; audited |
+| `PUT /site-api/automations/order` | body `{appointmentId, ids}`: every rule of that list once, in the new order; `{items}`; 409 when the list changed meanwhile |
+| `POST /site-api/automations/preview` | body `{subject, body, recipient}`: `{preview: {subject, text}}` with sample values (the platform's `previewEmail`; sends nothing); 422; 503 `try_later` |
+
+**When a rule applies.** To bookings made or changed after it is saved (a reschedule, a cancel, a
+no-show): the drain arms them then. The appointment's reminder from before step 2.2 became its own
+rules (the migration, same minutes and words); its waiting `booking-reminders` jobs arm that
+booking's reminder when they run.
 
 ## Host pages (`site:host_profile:manage`, or `_own` for their own)
 
@@ -389,24 +430,33 @@ outbox `booking_fx_queue`, and the request then asks for one run (`booking-effec
 `fx-<minute>`: at most one job added a minute however many bookings arrive). A refused ask loses
 nothing: the row waits for the every-minute schedule. A run (`src/server/effects.ts`) claims due rows
 with `FOR UPDATE SKIP LOCKED` (two runs never take the same booking), works up to 4 at once for at
-most 40 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
+most 30 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
 Per booking, from its current state:
 
 | Step | What |
 | --- | --- |
 | platform meeting | ONLINE appointment with no `meetingUrl`: one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
 | confirmation | CONFIRMED, not sent yet: invitee (when, where or the join page, the calendar file, Google Calendar, the manage link); host: "New booking" |
+| automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
 | rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ host for cancel and reschedule) |
-| reminder job | CONFIRMED: `booking-reminders` at `reminderMin` before the start (keyed by booking and start) |
+
+Then the same run sends the automation emails that are due (`drainNotices`, at most 15 s): it claims
+up to 25 pending rows whose `due_at` has come (`FOR UPDATE SKIP LOCKED`, so two runs never take the
+same row, and pushes `due_at` out by the back-off 2, 5, 15, 60 minutes in the same statement), reads
+their bookings, rules and people in two queries, sends each (4 at once; `sendEmail` with a `template`,
+key `booking-<id>-notice-<rule>-v<version>-<guest|hosts>`) and marks the batch in one statement:
+`sent`, `cancelled` (switched off, or the booking is no longer in that state), `skipped` (a reminder
+after the start; nobody to send to) or `failed` (email not set up, refused, or 5 tries). A row a
+reschedule re-armed meanwhile keeps its new state.
 
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-reminders` | `reminderMin` before the start | invitee; host too when `hostReminders` |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due (5,000 a run) |
+| `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |
 
 The Jobs tab shows every run. Job adds per booking: one `booking-effects` kick (shared by every
-booking in that minute) and one reminder; the site's limit (10 a minute by default) can be raised by
+booking in that minute); reminders and other automations add none; the site's limit (10 a minute by default) can be raised by
 the owner in the Jobs tab. The owner needs a meetings package (dashboard **Plugins → Meetings**) and
 email set up (**Plugins → Email**); without them bookings still work and those steps are skipped.

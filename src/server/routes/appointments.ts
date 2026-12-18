@@ -35,6 +35,7 @@ import {
   timeToMinutes,
   type WeeklyHoursInput,
 } from '../../lib/booking';
+import {DEFAULT_TEXTS} from '../../lib/automations';
 import {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import {cache} from '../../platform/cache';
@@ -120,7 +121,6 @@ export interface LiveAppointment {
   minNoticeMin: number;
   capacity: number;
   confirmationRedirectUrl: string | null;
-  reminderMin: number | null;
   /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
   scheduleId?: number | null;
   weekly: {weekday: number; startMin: number; endMin: number}[];
@@ -197,7 +197,6 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         minNoticeMin: true,
         capacity: true,
         confirmationRedirectUrl: true,
-        reminderMin: true,
         maxPerDay: true,
         maxPerWeek: true,
         maxPerMonth: true,
@@ -258,7 +257,6 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       minNoticeMin: row.minNoticeMin,
       capacity: row.capacity,
       confirmationRedirectUrl: row.confirmationRedirectUrl,
-      reminderMin: row.reminderMin,
       scheduleId: row.scheduleId,
       weekly: hours.weeklyHours,
       overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
@@ -759,10 +757,16 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   if (has('confirmationRedirectUrl')) input.confirmationRedirectUrl = url('confirmationRedirectUrl', 'The redirect must be an https:// link.');
   if (need('notifyCancelled')) input.notifyCancelled = bool('notifyCancelled', true);
   if (need('notifyNoShow')) input.notifyNoShow = bool('notifyNoShow', true);
-  if (has('reminderMin')) {
-    input.reminderMin = optionalInt('reminderMin', L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`);
+  // The reminder an appointment STARTS with (its first automations, step 2.2). After that its reminders
+  // are automations (`/site-api/automations`): an edit can't set them here.
+  if (partial && (has('reminderMin') || has('hostReminders'))) {
+    fields[has('reminderMin') ? 'reminderMin' : 'hostReminders'] = 'Reminders are automations now: change them on the Automations screen.';
+  } else {
+    if (has('reminderMin')) {
+      input.reminderMin = optionalInt('reminderMin', L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`);
+    }
+    if (need('hostReminders')) input.hostReminders = bool('hostReminders', false);
   }
-  if (need('hostReminders')) input.hostReminders = bool('hostReminders', false);
   for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
     if (has(key)) input[key] = optionalInt(key, L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`);
   }
@@ -920,8 +924,6 @@ const adminSelect = {
   confirmationRedirectUrl: true,
   notifyCancelled: true,
   notifyNoShow: true,
-  reminderMin: true,
-  hostReminders: true,
   maxPerDay: true,
   maxPerWeek: true,
   maxPerMonth: true,
@@ -1020,8 +1022,6 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     confirmationRedirectUrl: row.confirmationRedirectUrl,
     notifyCancelled: row.notifyCancelled,
     notifyNoShow: row.notifyNoShow,
-    reminderMin: row.reminderMin,
-    hostReminders: row.hostReminders,
     maxPerDay: row.maxPerDay,
     maxPerWeek: row.maxPerWeek,
     maxPerMonth: row.maxPerMonth,
@@ -1068,9 +1068,26 @@ const childData = (input: AppointmentInput) => ({
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
 });
 
-/** The scalar columns of an input (children go through `childData`). */
+/**
+ * A new appointment's first automations: its reminder (`reminderMin` before the start) to the guest,
+ * and to the host too with `hostReminders`, in the old reminder's words (`DEFAULT_TEXTS`).
+ */
+export function startingReminders(input: Pick<AppointmentInput, 'reminderMin' | 'hostReminders'>) {
+  if (!input.reminderMin) return [];
+  const rule = (recipient: 'guest' | 'host', position: number) => ({
+    trigger: 'before_start',
+    offsetMin: input.reminderMin!,
+    recipient,
+    subject: DEFAULT_TEXTS[recipient].subject,
+    body: DEFAULT_TEXTS[recipient].body,
+    position,
+  });
+  return input.hostReminders ? [rule('guest', 0), rule('host', 1)] : [rule('guest', 0)];
+}
+
+/** The scalar columns of an input (children go through `childData`; the reminder is automations). */
 function scalarData(input: AppointmentInput) {
-  const {weeklyHours: _w, dateOverrides: _d, questions: _q, priceKeys: _p, hosts: _h, ...scalars} = input;
+  const {weeklyHours: _w, dateOverrides: _d, questions: _q, priceKeys: _p, hosts: _h, reminderMin: _r, hostReminders: _hr, ...scalars} = input;
   return scalars;
 }
 
@@ -1261,7 +1278,16 @@ export const appointmentRoutes = new Hono()
 
     const base = input.slug ?? slugify(input.title!);
     const startSlug = RESERVED_SLUGS.has(base) ? `${base}-1` : base;
-    const data = {...scalarData(input), title: input.title!, durationMin: input.durationMin!, hostId, createdBy: me, ...childData(input)} satisfies Omit<Prisma.AppointmentUncheckedCreateInput, 'slug'>;
+    const reminders = startingReminders(input);
+    const data = {
+      ...scalarData(input),
+      title: input.title!,
+      durationMin: input.durationMin!,
+      hostId,
+      createdBy: me,
+      ...childData(input),
+      ...(reminders.length ? {automations: {create: reminders}} : {}),
+    } satisfies Omit<Prisma.AppointmentUncheckedCreateInput, 'slug'>;
     let row;
     try {
       row = await db.appointment.create({data: {...data, slug: startSlug}, select: adminSelect});

@@ -302,8 +302,6 @@ export interface AppointmentAdmin extends AppointmentSummary {
   confirmationRedirectUrl: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
-  reminderMin: number | null;
-  hostReminders: boolean;
   /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
   maxPerDay: number | null;
   maxPerWeek: number | null;

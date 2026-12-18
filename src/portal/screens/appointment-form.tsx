@@ -266,9 +266,10 @@ function fromAppointment(a: AppointmentAdmin) {
       capacity: a.capacity > 1 ? String(a.capacity) : '8',
       notifyCancelled: a.notifyCancelled,
       notifyNoShow: a.notifyNoShow,
-      reminder: a.reminderMin !== null,
-      reminderMin: a.reminderMin !== null ? String(a.reminderMin) : '60',
-      hostReminders: a.hostReminders,
+      // Its reminders are automations once it exists (the Automations screen); the form keeps defaults.
+      reminder: true,
+      reminderMin: '60',
+      hostReminders: false,
       confirmationRedirectUrl: a.confirmationRedirectUrl ?? '',
       maxPerDay: a.maxPerDay === null ? '' : String(a.maxPerDay),
       maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
@@ -420,7 +421,7 @@ export function AppointmentDrawer({
     const notice = Number(v.minNotice) * NOTICE_UNITS[v.minNoticeUnit as NoticeUnit];
     if (/^\d+$/.test(String(v.minNotice)) && notice > L.minNoticeMin.max) errors.minNotice = `Minimum notice is 0 to ${L.minNoticeMin.max / 1440} days.`;
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
-    if (v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
+    if (isNew && v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
     if (pooled && !pool.some(h => h.active)) errors.hosts = 'Add at least one host who takes bookings.';
     // Its own hours count only while no schedule is linked (they are hidden and not sent then).
@@ -432,7 +433,7 @@ export function AppointmentDrawer({
     if (questionError) errors.questions = questionError;
     if (priceKeys.length > L.priceKeys) errors.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     return errors;
-  }, [v, week, overrides, questions, priceKeys, canPickHost, scheduleId, pool, pooled]);
+  }, [v, week, overrides, questions, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
 
   /** `form.field` plus the cross-field errors: aria-invalid / -describedby follow what is shown. */
   const fld = (name: keyof Values & string) => {
@@ -487,8 +488,8 @@ export function AppointmentDrawer({
       confirmationRedirectUrl: String(v.confirmationRedirectUrl).trim() || null,
       notifyCancelled: Boolean(v.notifyCancelled),
       notifyNoShow: Boolean(v.notifyNoShow),
-      reminderMin: v.reminder ? Number(v.reminderMin) : null,
-      hostReminders: Boolean(v.hostReminders),
+      // Only a new appointment: its first reminder becomes its first automations.
+      ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
       maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
       maxPerWeek: String(v.maxPerWeek).trim() ? Number(v.maxPerWeek) : null,
       maxPerMonth: String(v.maxPerMonth).trim() ? Number(v.maxPerMonth) : null,
@@ -1077,13 +1078,30 @@ export function AppointmentDrawer({
         <div className="form-stack">
           <Checkbox label="Email the guest when a booking is cancelled" checked={Boolean(v.notifyCancelled)} onChange={on => form.set('notifyCancelled', on)} />
           <Checkbox label="Email the guest when marked as a no-show" checked={Boolean(v.notifyNoShow)} onChange={on => form.set('notifyNoShow', on)} />
-          <Checkbox label="Send the guest a reminder" checked={Boolean(v.reminder)} onChange={on => form.set('reminder', on)} />
-          {v.reminder && (
-            <Field id="f-reminderMin" label="Minutes before the start" error={err('reminderMin')}>
-              <input {...fld('reminderMin')} inputMode="numeric" />
-            </Field>
+          {isNew ? (
+            <>
+              <Checkbox
+                label="Send the guest a reminder"
+                description="Change its words, or add more reminders and follow-ups, on the Automations screen."
+                checked={Boolean(v.reminder)}
+                onChange={on => form.set('reminder', on)}
+              />
+              {v.reminder && (
+                <Field id="f-reminderMin" label="Minutes before the start" error={err('reminderMin')}>
+                  <input {...fld('reminderMin')} inputMode="numeric" />
+                </Field>
+              )}
+              <Checkbox label="Remind the host too" description="At the same time as the guest's reminder." checked={Boolean(v.hostReminders)} onChange={on => form.set('hostReminders', on)} />
+            </>
+          ) : (
+            <p className="muted">
+              Reminders, follow-ups and their words are automations:{' '}
+              <Link to="/automations" search={{appointment: editing?.id}}>
+                set them up for this appointment
+              </Link>
+              .
+            </p>
           )}
-          <Checkbox label="Remind the host too" description="At the same time as the guest's reminder." checked={Boolean(v.hostReminders)} onChange={on => form.set('hostReminders', on)} />
         </div>
       </fieldset>
 

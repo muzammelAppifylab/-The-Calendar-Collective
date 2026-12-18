@@ -61,6 +61,22 @@ CROSS JOIN (VALUES
 WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session')
   AND NOT EXISTS (SELECT 1 FROM "invitee_questions" iq WHERE iq."appointment_id" = a."id");
 
+-- Automations (step 2.2): each sample appointment's reminder as its own rule (the guest's, at its
+-- `reminder_min`, in the default words), and one follow-up for every appointment, switched off.
+-- Only when there are none yet: safe to run twice.
+INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "position", "updated_at")
+SELECT a."id", 'before_start', a."reminder_min", 'guest', 'Reminder: {{event}}',
+  E'Hi {{invitee_name}},\n\nA reminder of your booking: {{event}}.\nWhen: {{when}}\n{{location}}', 0, now()
+FROM "appointments" a
+WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session', 'sample-office-visit')
+  AND a."reminder_min" IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM "notification_rules" r WHERE r."appointment_id" = a."id");
+
+INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "active", "position", "updated_at")
+SELECT NULL, 'ended', 60, 'guest', 'Thanks for your time, {{invitee_first_name}}',
+  E'Hi {{invitee_first_name}},\n\nThank you for your time at {{event}}.\nBook another time whenever you like: {{booking_url}}', false, 0, now()
+WHERE NOT EXISTS (SELECT 1 FROM "notification_rules" r WHERE r."appointment_id" IS NULL);
+
 -- Sample bookings: guests with @example.com addresses, in the coming days. Their effects count as done
 -- (confirmation sent, effects_version = version): sample data never emails anyone or makes a meeting.
 INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "timezone",

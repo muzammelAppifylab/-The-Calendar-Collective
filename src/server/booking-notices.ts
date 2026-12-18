@@ -1,7 +1,7 @@
 import {Prisma} from '../generated/prisma/client';
 import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
-import {DontRetry, JobRejected, sendJob} from '../platform/background';
+import {DontRetry} from '../platform/background';
 import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
@@ -10,16 +10,19 @@ import {enqueueEffects} from './effects';
 import {releaseHosts} from './pool';
 
 /**
- * Booking emails (docs/agent/email.md) and the reminder job (docs/agent/background-jobs.md).
+ * Booking emails (docs/agent/email.md); reminders and other emails by rule are automations
+ * (`src/server/automations.ts`, step 2.2).
  *
  * Every email after a booking change is sent by the outbox drain (`src/server/effects.ts`), from the
  * booking's state, never from the request: `sendBookingNotices()` looks at the booking and sends what
  * it is owed (confirmation, rescheduled, cancelled, no-show), each guarded by a column
  * (`confirmation_sent_at`, `last_notice` = `<kind>:<startMs>`), so a drain that runs twice sends nothing
  * new. Lists (handlers in `src/server/background.ts`):
- *   booking-reminders  {bookingId, startsAt}  X minutes before the start (invitee, + host); sent by the drain
  *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
- *                                             confirmations that never went out again
+ *                                             confirmations that never went out again, purge done
+ *                                             automation notices after 30 days
+ *   booking-reminders  {bookingId, startsAt}  RETIRED (step 2.2): old jobs still waiting arm their
+ *                                             booking's notices (`runRetiredReminder`); nothing sends it
  *   booking-emails     {bookingId, kind}      OLD jobs still waiting from before the outbox: they queue the
  *                                             booking for the drain (nothing sends this list now)
  *
@@ -67,7 +70,7 @@ const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
 /** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
-function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
   const paragraphs = text
     .split(/\n{2,}/)
     .map(block => `<p style="margin:0 0 16px;line-height:1.5">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
@@ -84,10 +87,10 @@ function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: str
 }
 
 /** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
-const RETRY = new Set(['try_later', 'daily_limit']);
+export const RETRY = new Set(['try_later', 'daily_limit']);
 
 /** An absolute link on this site. */
-const siteLink = (path: string) => new URL(path, baseUrl()).href;
+export const siteLink = (path: string) => new URL(path, baseUrl()).href;
 
 /**
  * Sends one email. Throws to retry (busy, today's limit), `DontRetry` when a retry can't help (not set
@@ -173,7 +176,6 @@ const bookingForEmail = {
   effectsVersion: true,
   cancelReason: true,
   confirmationSentAt: true,
-  reminderSentAt: true,
   lastNotice: true,
   appointment: {
     select: {
@@ -185,10 +187,8 @@ const bookingForEmail = {
       meetingUrl: true,
       hostId: true,
       timezone: true,
-      reminderMin: true,
       notifyCancelled: true,
       notifyNoShow: true,
-      hostReminders: true,
     },
   },
   // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
@@ -249,7 +249,7 @@ export const meetsOnPlatform = (loaded: Loaded) => wantsPlatformMeeting(loaded.b
  * Where, or how to join. `platform`: the booking has a platform meeting; `join`: the absolute link to
  * our join page (only the confirmation has the token for it; later emails point back to it).
  */
-function whereLine(a: Loaded['booking']['appointment'], meeting: {platform: boolean; join?: string}): string {
+export function whereLine(a: Pick<Loaded['booking']['appointment'], 'locationKind' | 'locationText' | 'meetingUrl'>, meeting: {platform: boolean; join?: string}): string {
   if (a.locationKind === 'IN_PERSON') return a.locationText ? `Where: ${a.locationText}` : 'Where: in person (the host will tell you where).';
   if (a.meetingUrl) return `Join: ${a.meetingUrl}`;
   if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
@@ -441,41 +441,6 @@ export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<
   await enqueueEffects(db, [bookingId as number]);
 }
 
-/** `booking-reminders`: the reminder before the start, once per start time. */
-export async function runBookingReminder(db: PrismaClient, data: unknown): Promise<void> {
-  const {bookingId, startsAt} = (data ?? {}) as {bookingId?: unknown; startsAt?: unknown};
-  if (!Number.isSafeInteger(bookingId) || typeof startsAt !== 'number') throw new DontRetry('Bad job data.');
-  const loaded = await loadForEmail(db, bookingId as number);
-  if (!loaded) return;
-  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
-  // Cancelled, rescheduled since (another reminder is on its way), or already sent.
-  if (booking.status !== 'CONFIRMED' || booking.startsAt.getTime() !== startsAt || booking.reminderSentAt) return;
-  if (booking.startsAt.getTime() < Date.now()) return;
-  const a = booking.appointment;
-  const where = whereLine(a, {platform: meetsOnPlatform(loaded)});
-  if (inviteeEmail) {
-    await sendNotice({
-      to: inviteeEmail,
-      subject: `Reminder: ${a.title}`,
-      key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-invitee`,
-      text: [`Hi ${inviteeName},`, '', `A reminder of your booking: ${a.title}.`, `When: ${formatWhen(booking.startsAt, booking.timezone)}`, where].join('\n'),
-    });
-  }
-  await db.booking.update({where: {id: booking.id}, data: {reminderSentAt: new Date()}, select: {id: true}});
-  for (const [i, host] of (a.hostReminders ? hosts : []).entries()) {
-    await bestEffort(
-      {
-        to: host.email,
-        subject: `Reminder: ${a.title} with ${inviteeName}`,
-        key: hostKey(`booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`, i, host.id),
-        text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, where].join('\n'),
-        path: '/dashboard/bookings',
-      },
-      `host reminder ${booking.id}`
-    );
-  }
-}
-
 /** `booking-cleanup` (every 15 minutes): bounded batches, safe to repeat. */
 export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   const now = new Date();
@@ -512,34 +477,11 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     take: 20,
   });
   if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
-}
-
-/* -------------------------------- reminder -------------------------------- */
-
-const reminderKey = (id: number, startsAt: Date) => `remind-${id}-${startsAt.getTime()}`;
-
-/** A refused add that a later try can get past: the drain throws, and the outbox row tries again. */
-const JOB_RETRY = new Set(['E_JOBS_RATE_LIMITED', 'E_JOBS_UNREACHABLE', 'E_TOO_MANY_REQUESTS', 'E_JOBS_BACKLOG', 'E_JOBS_SITE_BACKLOG']);
-
-/**
- * The reminder job for this start (called by the drain for a CONFIRMED booking). Keyed by booking and
- * start, so a drain that runs again adds nothing; a reminder for an old start finds the booking moved
- * and does nothing.
- */
-export async function scheduleReminder(requestUrl: string | URL, booking: {id: number; startsAt: Date}, reminderMin: number | null): Promise<void> {
-  if (!reminderMin) return;
-  const at = new Date(booking.startsAt.getTime() - reminderMin * 60_000);
-  if (at.getTime() < Date.now() + 60_000) return; // too close: the confirmation says it all
-  try {
-    await sendJob(requestUrl, 'booking-reminders', {bookingId: booking.id, startsAt: booking.startsAt.getTime()}, {
-      at,
-      key: reminderKey(booking.id, booking.startsAt),
-      label: `Reminder · booking #${booking.id}`,
-    });
-  } catch (error) {
-    if (error instanceof JobRejected && JOB_RETRY.has(error.code)) {
-      throw new Error(`The reminder for booking ${booking.id} was not scheduled yet (${error.code}).`);
-    }
-    console.warn(`[bookings] reminder ${booking.id}: ${(error as Error).message}`.slice(0, 300));
-  }
+  // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
+  //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`).
+  await db.$executeRaw`
+    DELETE FROM "booking_notices" WHERE "id" IN (
+      SELECT "id" FROM "booking_notices" WHERE "status" <> 'pending' AND "due_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
+      ORDER BY "due_at" LIMIT 5000
+    )`;
 }

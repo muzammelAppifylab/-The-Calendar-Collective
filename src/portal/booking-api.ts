@@ -16,6 +16,7 @@ import type {
   TimeOffPage,
   WeeklyHoursInput,
 } from '../lib/booking';
+import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import {siteFetch} from '../platform/browser';
 import {read} from './api';
 
@@ -41,6 +42,15 @@ const json = (method: string, body?: unknown): RequestInit => ({
   headers: body === undefined ? undefined : {'content-type': 'application/json'},
   body: body === undefined ? undefined : JSON.stringify(body),
 });
+
+/** What the dashboard sends to create or edit an automation (`parseRule` on the server). */
+export interface AutomationPayload {
+  offsetMin: number;
+  recipient: Recipient;
+  subject: string;
+  body: string;
+  active: boolean;
+}
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
 export interface AppointmentPayload {
@@ -76,8 +86,9 @@ export interface AppointmentPayload {
   confirmationRedirectUrl: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
-  reminderMin: number | null;
-  hostReminders: boolean;
+  /** Create only: the reminder it starts with (its first automations); an edit refuses them (422). */
+  reminderMin?: number | null;
+  hostReminders?: boolean;
   /** Meeting limits; null = none. */
   maxPerDay: number | null;
   maxPerWeek: number | null;
@@ -197,6 +208,19 @@ export const bookingApi = {
   updateTimeOff: (id: number, body: Partial<Omit<TimeOffPayload, 'hostId'>>) =>
     read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off/${id}`, json('PATCH', body))),
   deleteTimeOff: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/time-off/${id}`, json('DELETE'))),
+
+  // ---- automations (site:appointment:manage for all | manage_own for appointments they host) ----
+  /** One scope's rules in order: an appointment's, or (no id) the ones for every appointment. */
+  automations: (appointmentId: number | null) =>
+    read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations${qs({appointmentId: appointmentId ? String(appointmentId) : undefined})}`)),
+  createAutomation: (body: AutomationPayload & {appointmentId: number | null; trigger: Trigger}) =>
+    read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations`, json('POST', body))),
+  updateAutomation: (id: number, body: Partial<AutomationPayload>) => read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations/${id}`, json('PATCH', body))),
+  deleteAutomation: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/automations/${id}`, json('DELETE'))),
+  orderAutomations: (appointmentId: number | null, ids: number[]) =>
+    read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations/order`, json('PUT', {appointmentId, ids}))),
+  previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient'>) =>
+    read<{preview: {subject: string; text: string | null}}>(siteFetch(`${BASE}/automations/preview`, json('POST', body))),
 
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
