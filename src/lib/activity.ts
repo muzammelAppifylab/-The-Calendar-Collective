@@ -50,6 +50,7 @@ export const ACTIVITY_KINDS = {
     'one_off_link_revoked',
   ],
   bookings: ['booking_cancelled', 'booking_no_show'],
+  webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ActivityKind = keyof typeof ACTIVITY_KINDS;
@@ -61,6 +62,7 @@ export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] 
   {value: 'roles', label: 'Roles and access'},
   {value: 'appointments', label: 'Appointments'},
   {value: 'bookings', label: 'Bookings'},
+  {value: 'webhooks', label: 'Webhooks'},
 ];
 
 /** "When": a window back from now. */

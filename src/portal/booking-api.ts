@@ -19,6 +19,7 @@ import type {
   WeeklyHoursInput,
 } from '../lib/booking';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
+import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import {siteFetch} from '../platform/browser';
 import {read} from './api';
 
@@ -237,6 +238,20 @@ export const bookingApi = {
   createOneOffLink: (body: {appointmentId: number; maxUses: number; expiresInDays: number}) =>
     read<{link: OneOffLink; path: string}>(siteFetch(`${BASE}/one-off-links`, json('POST', body))),
   revokeOneOffLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/one-off-links/${id}`, json('DELETE'))),
+
+  // ---- outgoing webhooks (site:webhook:manage) ----
+  webhooks: () => read<{items: WebhookSubscription[]; max: number}>(siteFetch(`${BASE}/webhooks`)),
+  /** `secret` is shown once, never again. */
+  createWebhook: (body: {url: string; events: WebhookEvent[]; notifyEmail: string | null}) =>
+    read<{subscription: WebhookSubscription; secret: string}>(siteFetch(`${BASE}/webhooks`, json('POST', body))),
+  updateWebhook: (id: number, body: Partial<{url: string; events: WebhookEvent[]; enabled: boolean; notifyEmail: string | null}>) =>
+    read<{subscription: WebhookSubscription}>(siteFetch(`${BASE}/webhooks/${id}`, json('PATCH', body))),
+  /** The new secret is shown once; the old one stops working at once. */
+  rotateWebhookSecret: (id: number) => read<{subscription: WebhookSubscription; secret: string}>(siteFetch(`${BASE}/webhooks/${id}/rotate`, json('POST'))),
+  deleteWebhook: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/webhooks/${id}`, json('DELETE'))),
+  testWebhook: (id: number) => read<{ok: boolean; status: number | null; error: string | null}>(siteFetch(`${BASE}/webhooks/${id}/test`, json('POST'))),
+  webhookDeliveries: (id: number, before?: string) =>
+    read<{items: WebhookDeliveryItem[]; next: string | null}>(siteFetch(`${BASE}/webhooks/${id}/deliveries${qs({before})}`)),
 
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),

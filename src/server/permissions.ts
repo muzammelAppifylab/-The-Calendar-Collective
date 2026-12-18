@@ -137,6 +137,18 @@ export const CATALOGUE = definePermissions({
     ability: 'manageBookingSettings',
     roles: ['admin'],
   },
+  /**
+   * Outgoing webhooks (`/dashboard/webhooks`, step 2.6): where booking events are sent, their signing
+   * secrets, test sends, the delivery log. A webhook sends booking data out of the site, so no role gets
+   * it by default (owners hold `*`); an owner may grant it.
+   */
+  WEBHOOK_MANAGE: {
+    codename: 'site:webhook:manage',
+    title: 'Manage webhooks',
+    description: 'Send booking events to other services: add, change, test and remove webhooks and see their deliveries.',
+    group: 'Integrations',
+    ability: 'manageWebhooks',
+  },
 });
 
 /** Codenames by key: `PERMISSIONS.APPOINTMENT_MANAGE` is `'site:appointment:manage'`. */

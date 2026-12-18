@@ -42,6 +42,7 @@ describe('the permission catalogue', () => {
         'manageOwnBookings',
         'manageBookingSettings',
         'seeBookingEmails',
+        'manageWebhooks',
       ].sort()
     );
     expect(Object.values(NO_ABILITIES).every(v => v === false)).toBe(true);
@@ -70,6 +71,7 @@ describe('the permission catalogue', () => {
       manageOwnBookings: false,
       manageBookingSettings: false,
       seeBookingEmails: false,
+      manageWebhooks: false,
     } satisfies Abilities);
     // The type is exact: a key nobody declared does not exist.
     // @ts-expect-error not in the catalogue

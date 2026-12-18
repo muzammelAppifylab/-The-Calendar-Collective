@@ -3,9 +3,10 @@ import {SiteKeyMissing} from '../platform/api';
 import {DontRetry, JobRejected, runsJobsLocally, sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {cancelMeeting, createMeeting, MAX_MEETING_MINUTES, type MeetingResult} from '../platform/meetings';
-import {drainNotices, type NoticeDrainResult, syncNotices} from './automations';
+import {drainNotices, NOTICE_BUDGET_MS, type NoticeDrainResult, syncNotices} from './automations';
 import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEETING, sendBookingNotices} from './booking-notices';
 import {isPlatformMeeting} from './locations';
+import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
 
 /**
  * The booking outbox (docs/CALENDLY-PARITY-DESIGN.md §4 "External writes", step 1.3). What a booking
@@ -34,8 +35,11 @@ import {isPlatformMeeting} from './locations';
  *     never a failure loop. The platform not answering: the row is tried again.
  *   - automations (`automations.ts`, step 2.2): its `booking_notices` armed, moved or cancelled to
  *     match its state, in ONE statement (`syncNotices`), before the emails.
+ *   - webhooks (`webhooks/deliver.ts`, step 2.6): the event this change is, queued once per subscription
+ *     that wants it (`webhook_deliveries`), in ONE statement; nothing when no webhook is set up.
  *   - emails (`booking-notices.ts`): what the booking is owed, each once.
- * After the outbox, the same run sends the automation emails that are due (`drainNotices`).
+ * After the outbox, the same run sends the automation emails that are due (`drainNotices`), then posts
+ * the webhook deliveries that are due (`drainWebhooks`), each stage within what is left of the run.
  * A row queued for an older version than the booking's is worked at the booking's version: never lost.
  */
 
@@ -51,9 +55,14 @@ export const FX_MAX_ATTEMPTS = 8;
 export const FX_MAX_PER_RUN = 100;
 /**
  * Stop starting bookings after this long. A run has 60 s: the outbox, then the due automation emails
- * (`NOTICE_BUDGET_MS`, 15 s), and one call in flight may take a platform timeout (10 s).
+ * (`NOTICE_BUDGET_MS`, 15 s), then the webhooks (`WEBHOOK_BUDGET_MS`, 10 s); one call in flight may take a
+ * platform timeout (10 s). Each later stage gets at most what is left before `FX_RUN_DEADLINE_MS`.
  */
-export const FX_BUDGET_MS = 30_000;
+export const FX_BUDGET_MS = 25_000;
+/** Every stage of a run is started before this (a run has 60 s; the last call in flight finishes after it). */
+export const FX_RUN_DEADLINE_MS = 50_000;
+/** The longest one call in flight can take: a platform call's timeout. */
+const PLATFORM_CALL_MS = 10_000;
 /** Extra runs a minute while rows are still due (keyed, so never more than this many, however many run at once). */
 export const FX_MAX_CONTINUATIONS = 3;
 
@@ -314,25 +323,40 @@ export async function drainEffects(db: PrismaClient, requestUrl: string | URL, o
 export interface EffectsJobResult extends DrainResult {
   /** The automation emails this run sent (`drainNotices`). */
   notices: NoticeDrainResult;
+  /** The webhook deliveries this run posted (`drainWebhooks`). */
+  webhooks: WebhookDrainResult;
 }
+
+/** What is left for a stage that may end with one call of `tailMs` in flight: at most `own`, never below 0. */
+export const stageBudget = (deadline: number, now: number, own: number, tailMs: number) => Math.max(0, Math.min(own, deadline - now - tailMs));
 
 /**
  * The `booking-effects` job (the schedule, a kick or a continuation): drain the outbox, then send the
- * automation emails that are due (even when the outbox part failed), then, while rows of either are
- * still due, one keyed continuation (`k` + 1 ≤ FX_MAX_CONTINUATIONS a minute).
+ * automation emails that are due, then post the webhook deliveries that are due (each even when an earlier
+ * part failed, each within what is left of the run), then, while rows of any are still due, one keyed
+ * continuation (`k` + 1 ≤ FX_MAX_CONTINUATIONS a minute).
  */
-export async function runEffectsJob(db: PrismaClient, data: unknown): Promise<EffectsJobResult> {
+export async function runEffectsJob(db: PrismaClient, data: unknown, opts: {now?: () => number} = {}): Promise<EffectsJobResult> {
   const raw = Number((data as {k?: unknown} | null)?.k ?? 0);
   const k = Number.isSafeInteger(raw) && raw > 0 ? Math.min(raw, FX_MAX_CONTINUATIONS) : 0;
   const url = baseUrl();
+  const now = opts.now ?? Date.now;
+  const deadline = now() + FX_RUN_DEADLINE_MS;
   let failed: unknown = null;
-  const effects = await drainEffects(db, url).catch((error: unknown) => {
+  const effects = await drainEffects(db, url, {now}).catch((error: unknown) => {
     failed = error;
     return {done: 0, failed: 0, more: true} satisfies DrainResult;
   });
-  const notices = await drainNotices(db);
+  const notices = await drainNotices(db, {now, budgetMs: stageBudget(deadline, now(), NOTICE_BUDGET_MS, PLATFORM_CALL_MS)}).catch((error: unknown) => {
+    failed ??= error;
+    return {sent: 0, settled: 0, retrying: 0, more: true} satisfies NoticeDrainResult;
+  });
+  const webhooks = await drainWebhooks(db, {now, budgetMs: stageBudget(deadline, now(), WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS)}).catch((error: unknown) => {
+    failed ??= error;
+    return {delivered: 0, settled: 0, retrying: 0, disabled: 0, more: true} satisfies WebhookDrainResult;
+  });
   if (failed) throw failed;
-  const result: EffectsJobResult = {...effects, more: effects.more || notices.more, notices};
+  const result: EffectsJobResult = {...effects, more: effects.more || notices.more || webhooks.more, notices, webhooks};
   if (result.more && k < FX_MAX_CONTINUATIONS && !runsJobsLocally()) {
     const next = k + 1;
     await kickDeps
@@ -453,6 +477,8 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   }
   // Its automations, from the state BEFORE this run's emails (`last_notice` says whether it moved).
   await syncNotices(db, b);
+  // Its webhook event, queued (database only; the run posts it after the outbox, `drainWebhooks`).
+  await webhookStep(db, loaded);
   await sendBookingNotices(db, loaded);
   if (later) throw later;
   return b.version;

@@ -804,7 +804,8 @@ model BookingSync {
   id             BigInt   @id @default(autoincrement())
   bookingId      Int      @map("booking_id")
   hostId         Int      @map("host_id")
-  /// `platform_meeting` (later `google_event`, `ms_event`).
+  /// `platform_meeting` (later `google_event`, `ms_event`), or `webhooks` (step 2.6: host 0, `external_id` =
+  /// what the webhooks last announced, `<event>:<startMs>:<endMs>`, src/server/webhooks/deliver.ts).
   target         String   @db.VarChar(16)
   calendarId     Int?     @map("calendar_id")
   externalId     String?  @map("external_id") @db.VarChar(1024)
@@ -988,4 +989,62 @@ model OneOffLink {
   @@index([appointmentId, id])
   @@index([expiresAt])
   @@map("one_off_links")
+}
+
+/// An outgoing webhook (docs/CALENDLY-PARITY-DESIGN.md "Outgoing webhooks", step 2.6,
+/// src/server/routes/webhooks.ts): booking events POSTed to `url`, signed with the Standard Webhooks scheme
+/// (src/server/webhooks/sign.ts). `events`: a bitmask (1 created, 2 cancelled, 4 rescheduled, 8 no-show).
+/// `status`: `active`, `off` (turned off by staff), `gone` (the receiver answered 410) or `failing` (every
+/// delivery failed for 24 hours). `secret`: `whsec_` + base64 of 32 random bytes, server only, shown once.
+/// `notify_email`: where to say it was turned off (an address the owner saved here; else the creator's).
+/// At most 20 per site. CHECKs in the migration.
+model WebhookSubscription {
+  id           Int       @id @default(autoincrement())
+  url          String    @db.VarChar(500)
+  events       Int
+  status       String    @default("active") @db.VarChar(10)
+  failingSince DateTime? @map("failing_since") @db.Timestamptz(3)
+  secret       String    @db.VarChar(60)
+  notifyEmail  String?   @map("notify_email") @db.VarChar(254)
+  /// Who made it (`users.id`, no foreign key).
+  createdBy    Int       @map("created_by")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  deliveries WebhookDelivery[]
+
+  @@index([status, id])
+  @@map("webhook_subscriptions")
+}
+
+/// One event for one subscription: the claim row the minute drain posts from (src/server/webhooks/deliver.ts).
+/// `event_id` (a ULID) is the `webhook-id` header and `body` the exact signed bytes: both the same on every
+/// retry. Unique per (subscription, booking, booking version, event): the outbox drain inserts each once.
+/// `booking_id` null = a test send. `status`: `pending`, `delivered`, `failed` (given up: 8 tries or 24 hours,
+/// or the receiver is gone) or `cancelled` (its subscription was turned off). `response_code` = the HTTP
+/// status, `last_error` a short code (`timeout`, `network`, `redirect`, `http`, `refused_url`), never the
+/// receiver's body. Partial index on `next_at` (pending) in the migration. Purged 30 days after it was made.
+model WebhookDelivery {
+  id             BigInt    @id @default(autoincrement())
+  subscriptionId Int       @map("subscription_id")
+  eventId        String    @map("event_id") @db.Char(26)
+  event          String    @db.VarChar(24)
+  bookingId      Int?      @map("booking_id")
+  bookingVersion Int?      @map("booking_version")
+  body           String
+  status         String    @default("pending") @db.VarChar(10)
+  attempts       Int       @default(0) @db.SmallInt
+  nextAt         DateTime  @default(now()) @map("next_at") @db.Timestamptz(3)
+  claimedAt      DateTime? @map("claimed_at") @db.Timestamptz(3)
+  responseCode   Int?      @map("response_code") @db.SmallInt
+  lastError      String?   @map("last_error") @db.VarChar(16)
+  deliveredAt    DateTime? @map("delivered_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  subscription WebhookSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([subscriptionId, bookingId, bookingVersion, event])
+  @@index([subscriptionId, id])
+  @@index([createdAt])
+  @@map("webhook_deliveries")
 }
