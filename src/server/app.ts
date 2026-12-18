@@ -14,6 +14,7 @@ import {activityRoutes} from './routes/activity';
 import {appointmentRoutes} from './routes/appointments';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
+import {hostRoutes} from './routes/hosts';
 import {roleAccessRoutes} from './routes/role-access';
 import {scheduleRoutes} from './routes/schedules';
 import {siteRoutes} from './routes/site';
@@ -40,6 +41,7 @@ import {timeOffRoutes} from './routes/time-off';
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
+ *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
  *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
@@ -95,6 +97,7 @@ export const app = new Hono()
   .route('/booking-settings', bookingSettingsRoutes)
   .route('/schedules', scheduleRoutes)
   .route('/time-off', timeOffRoutes)
+  .route('/hosts', hostRoutes)
   .route('/activity', activityRoutes)
   // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
   .route('/mobile', mobileRoutes)

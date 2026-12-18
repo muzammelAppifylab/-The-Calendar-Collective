@@ -5,6 +5,8 @@ import {validator} from 'hono/validator';
 import {
   APPOINTMENT_STATUSES,
   APPOINTMENT_TYPES,
+  APPOINTMENT_VISIBILITIES,
+  type AppointmentVisibility,
   type AppointmentAdmin,
   type AppointmentsPage,
   type AppointmentStatus,
@@ -56,8 +58,10 @@ import {loadBookingSettings} from './booking-settings';
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
  *
  * Public (the `/book/<slug>/` page):
- *   GET  /site-api/appointments/sitemap                    LIVE standard appointments {slug, updatedAt} (/sitemap.xml)
- *   GET  /site-api/appointments/:slug                      a LIVE appointment (no meeting link)
+ *   GET  /site-api/appointments/sitemap                    LIVE, PUBLIC standard appointments and the host pages
+ *                                                          listing them, {slug, updatedAt} (/sitemap.xml)
+ *   GET  /site-api/appointments/:slug                      a LIVE appointment (no meeting link); UNLISTED:
+ *                                                          `X-Robots-Tag: noindex`, `Cache-Control: private, no-store`
  *   GET  /site-api/appointments/:slug/slots?from=&to=&tz=  free slots in the visitor's zone
  *
  * Holders of `site:appointment:manage` (all) or `site:appointment:manage_own` (those they host):
@@ -96,6 +100,8 @@ export interface LiveAppointment {
   meetingUrl: string | null;
   hostId: number | null;
   hostName: string | null;
+  /** UNLISTED: reachable by its link only (missing on entries cached before step 1.4: PUBLIC). */
+  visibility?: AppointmentVisibility;
   bufferBeforeMin: number;
   bufferAfterMin: number;
   /** The zone its hours are in: its schedule's when it links one, else its own. */
@@ -127,9 +133,12 @@ export async function clearAppointmentCaches(db: PrismaClient, where: Prisma.App
   const rows = await db.appointment.findMany({where, select: {slug: true}, orderBy: {id: 'desc'}, take: 500});
   await Promise.all(rows.map(a => cache.del(cacheKey(a.slug))));
 }
-/** The sitemap list (LIVE standard appointments); cleared by every save. */
-const SITEMAP_KEY = 'appointment:sitemap';
+/** The sitemap lists (LIVE, PUBLIC standard appointments, and the host pages listing them); cleared by every save. */
+const SITEMAP_KEY = 'appointment:sitemap:v2';
 const SITEMAP_LIMIT = 1000;
+
+/** A host's profile changed (address, or a host page appeared): the sitemap lists it again. */
+export const clearSitemap = () => cache.del(SITEMAP_KEY);
 
 /**
  * A LIVE appointment by slug, or null, with the hours that apply: its schedule's (and that schedule's
@@ -155,6 +164,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         locationText: true,
         meetingUrl: true,
         hostId: true,
+        visibility: true,
         bufferBeforeMin: true,
         bufferAfterMin: true,
         timezone: true,
@@ -202,6 +212,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       meetingUrl: row.meetingUrl,
       hostId: row.hostId,
       hostName: host?.name ?? null,
+      visibility: row.visibility as AppointmentVisibility,
       bufferBeforeMin: row.bufferBeforeMin,
       bufferAfterMin: row.bufferAfterMin,
       timezone: row.schedule?.timezone ?? row.timezone,
@@ -296,6 +307,7 @@ export function publicAppointment(a: LiveAppointment, guestBookingEnabled: boole
     bookingWindowDays: a.bookingWindowDays,
     minNoticeMin: a.minNoticeMin,
     host: a.hostName ? {name: a.hostName} : null,
+    visibility: a.visibility ?? 'PUBLIC',
     questions: a.questions,
     priceKeys: a.priceKeys,
     free: a.priceKeys.length === 0,
@@ -360,6 +372,8 @@ export interface AppointmentInput {
   /** A schedule of the appointment's host; null = its own hours. */
   scheduleId?: number | null;
   status?: AppointmentStatus;
+  visibility?: AppointmentVisibility;
+  position?: number;
   weeklyHours?: {weekday: number; startMin: number; endMin: number}[];
   dateOverrides?: {date: string; startMin: number | null; endMin: number | null}[];
   questions?: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
@@ -574,6 +588,14 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     if (!(APPOINTMENT_STATUSES as readonly unknown[]).includes(status)) fields.status = 'Choose Draft or Live.';
     else input.status = status as AppointmentStatus;
   }
+  if (need('visibility')) {
+    const visibility = v.visibility ?? 'PUBLIC';
+    if (!(APPOINTMENT_VISIBILITIES as readonly unknown[]).includes(visibility)) fields.visibility = 'Choose Public or Unlisted.';
+    else input.visibility = visibility as AppointmentVisibility;
+  }
+  if (has('position')) {
+    input.position = int('position', L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`);
+  }
 
   if (need('weeklyHours')) {
     const out = parseWeeklyHours(v.weeklyHours, fields);
@@ -678,6 +700,8 @@ const adminSelect = {
   title: true,
   type: true,
   status: true,
+  visibility: true,
+  position: true,
   durationMin: true,
   slotStepMin: true,
   locationKind: true,
@@ -715,6 +739,8 @@ const summarySelect = {
   title: true,
   type: true,
   status: true,
+  visibility: true,
+  position: true,
   durationMin: true,
   locationKind: true,
   capacity: true,
@@ -731,6 +757,8 @@ type SummaryRow = {
   title: string;
   type: string;
   status: string;
+  visibility: string;
+  position: number;
   durationMin: number;
   locationKind: string;
   capacity: number;
@@ -746,6 +774,8 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   title: row.title,
   type: row.type as AppointmentType,
   status: row.status as AppointmentStatus,
+  visibility: row.visibility as AppointmentVisibility,
+  position: row.position,
   durationMin: row.durationMin,
   locationKind: row.locationKind as LocationKind,
   capacity: row.capacity,
@@ -1110,23 +1140,46 @@ export const appointmentRoutes = new Hono()
   })
 
   // ---- public ----
-  // Registered before `/:slug`. Magic Slots are embeds, not pages to index. Index: appointments(status, id).
+  // Registered before `/:slug`. Only what is listed: LIVE, PUBLIC (an UNLISTED one is reached by its link
+  // only) and STANDARD (Magic Slots are embeds, not pages to index); the host pages listing at least one.
+  // Both reads together on a miss (one round trip). Indexes: appointments(status, id); appointments(host_id, id).
   .get('/sitemap', withDb, async c => {
+    const db = c.var.db;
     const items = await cache.getOrSet(SITEMAP_KEY, DAY_SECONDS, async () => {
-      const rows = await c.var.db.appointment.findMany({
-        where: {status: 'LIVE', type: 'STANDARD'},
-        select: {slug: true, updatedAt: true},
-        orderBy: {id: 'desc'},
-        take: SITEMAP_LIMIT,
-      });
-      return rows.map(r => ({slug: r.slug, updatedAt: r.updatedAt.toISOString()}));
+      const [rows, hosts] = await Promise.all([
+        db.appointment.findMany({
+          where: {status: 'LIVE', type: 'STANDARD', visibility: 'PUBLIC'},
+          select: {slug: true, updatedAt: true},
+          orderBy: {id: 'desc'},
+          take: SITEMAP_LIMIT,
+        }),
+        db.$queryRaw<{slug: string; updated_at: Date}[]>`
+          SELECT hp."slug", GREATEST(hp."updated_at", max(a."updated_at")) AS "updated_at"
+          FROM "host_profiles" hp
+          JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active'
+          JOIN "appointments" a ON a."host_id" = hp."user_id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+          WHERE hp."slug" IS NOT NULL
+          GROUP BY hp."user_id"
+          ORDER BY hp."user_id"
+          LIMIT ${SITEMAP_LIMIT}`,
+      ]);
+      return {
+        appointments: rows.map(r => ({slug: r.slug, updatedAt: r.updatedAt.toISOString()})),
+        hosts: hosts.map(h => ({slug: h.slug, updatedAt: new Date(h.updated_at).toISOString()})),
+      };
     });
-    return c.json({appointments: items});
+    return c.json(items);
   })
 
   .get('/:slug', withDb, async c => {
     const [appointment, settings] = await Promise.all([loadLiveAppointment(c.var.db, c.req.param('slug')), loadBookingSettings(c.var.db)]);
     if (!appointment) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (appointment.visibility === 'UNLISTED') {
+      // Reachable by its link only: kept out of search, and no shared cache may keep or replay it
+      // (Event `routes/events.ts`). Its link still books.
+      c.header('X-Robots-Tag', 'noindex');
+      c.header('Cache-Control', 'private, no-store');
+    }
     return c.json({appointment: publicAppointment(appointment, settings.guestBookingEnabled)});
   })
 

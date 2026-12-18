@@ -65,6 +65,23 @@ export const CATALOGUE = definePermissions({
     group: 'Appointments',
     ability: 'manageOwnSchedules',
   },
+  /** Every host's public page and profile (`/dashboard/profile`, `/u/<slug>/`). */
+  HOST_PROFILE_MANAGE: {
+    codename: 'site:host_profile:manage',
+    title: 'Manage host pages',
+    description: "Edit every host's public page: its address, bio and time zone.",
+    group: 'Appointments',
+    ability: 'manageHostProfiles',
+    roles: ['admin'],
+  },
+  /** The same, only for the user's own page (give it to hosts who are not admins). */
+  HOST_PROFILE_MANAGE_OWN: {
+    codename: 'site:host_profile:manage_own',
+    title: 'Manage own host page',
+    description: 'Edit their own public page: its address, bio and time zone.',
+    group: 'Appointments',
+    ability: 'manageOwnHostProfile',
+  },
   /** See every booking (the leads list). */
   BOOKING_READ: {
     codename: 'site:booking:read',

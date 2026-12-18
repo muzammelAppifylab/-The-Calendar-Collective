@@ -18,19 +18,20 @@ BEGIN
   END IF;
 END $$;
 
--- Appointment types. Unique slugs and ON CONFLICT DO NOTHING: safe to run twice.
+-- Appointment types. Unique slugs and ON CONFLICT DO NOTHING: safe to run twice. All PUBLIC (the
+-- default), in this order on a host page (`position`).
 INSERT INTO "appointments" ("type", "title", "tag", "slug", "duration_min", "slot_step_min", "location_kind", "location_text",
   "description", "buffer_before_min", "buffer_after_min", "timezone", "booking_window_days", "min_notice_min", "capacity",
-  "reminder_min", "max_per_day", "status", "created_by", "updated_at") VALUES
+  "reminder_min", "max_per_day", "status", "position", "created_by", "updated_at") VALUES
   ('STANDARD', 'Intro call (sample)', 1, 'sample-intro-call', 30, 30, 'ONLINE', NULL,
    'A relaxed 30-minute call to say hello and see how we can help.', 0, 5, 'Europe/London', 60, 240,
-   1, 60, NULL, 'LIVE', 0, now()),
+   1, 60, NULL, 'LIVE', 0, 0, now()),
   ('STANDARD', 'Strategy session (sample)', 3, 'sample-strategy-session', 60, 30, 'ONLINE', NULL,
    'A focused hour to plan your next steps together.', 5, 10, 'Europe/London', 90, 720,
-   1, 1440, 3, 'LIVE', 0, now()),
+   1, 1440, 3, 'LIVE', 1, 0, now()),
   ('STANDARD', 'Office visit (sample)', 5, 'sample-office-visit', 45, 45, 'IN_PERSON', '1 Example Street, London',
    'Come and meet the team in person.', 0, 15, 'Europe/London', 30, 1440,
-   3, NULL, NULL, 'DRAFT', 0, now())
+   3, NULL, NULL, 'DRAFT', 2, 0, now())
 ON CONFLICT ("slug") DO NOTHING;
 
 -- Weekly hours: Monday to Friday (1-5), written in each appointment's own time zone.

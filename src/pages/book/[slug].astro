@@ -12,6 +12,7 @@
  *     brings the chosen time back (`?start=`)
  * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
  * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md).
+ * An UNLISTED appointment books the same; its page is `noindex` and `private, no-store`.
  */
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
@@ -43,6 +44,13 @@ const missing = !appointment && answer?.status === 404;
 if (!appointment) {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+// UNLISTED: only people with the link (it still books). Kept out of search (`<Base noindex>` + the
+// header) and out of every browser and shared cache, as its API answer.
+const unlisted = appointment?.visibility === 'UNLISTED';
+if (unlisted) {
+  Astro.response.headers.set('Cache-Control', 'private, no-store');
+  Astro.response.headers.set('X-Robots-Tag', 'noindex');
 }
 
 // Prices come from the payments catalogue by KEY (never an amount in code).
@@ -92,7 +100,7 @@ const initials = (name: string) =>
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} bare>
+    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted} bare>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge />}

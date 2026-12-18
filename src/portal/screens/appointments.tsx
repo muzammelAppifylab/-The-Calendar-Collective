@@ -166,6 +166,11 @@ export function Appointments() {
                   Magic Slot
                 </Badge>
               )}
+              {a.visibility === 'UNLISTED' && (
+                <Badge tone="neutral" icon="link">
+                  Unlisted
+                </Badge>
+              )}
             </div>
             <ul className="appt-chips" aria-label="Details">
               <Chip icon="clock">{formatDuration(a.durationMin)}</Chip>
@@ -173,6 +178,7 @@ export function Appointments() {
               <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
               {priceChip(a)}
               {a.host && <Chip icon="user">{a.host.name}</Chip>}
+              {a.type === 'STANDARD' && a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
             </ul>
           </div>
         </div>
