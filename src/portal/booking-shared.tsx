@@ -26,8 +26,21 @@ export const tagOf = (appointment: {id: number; tag?: number | null}): TagN => {
 export const tagClass = (appointment: {id: number; tag?: number | null}) => `tag-${tagOf(appointment)}`;
 
 export const TYPE_LABELS: Record<AppointmentType, string> = {STANDARD: 'Standard', MAGIC_SLOT: 'Magic Slot'};
-export const LOCATION_LABELS: Record<LocationKind, string> = {IN_PERSON: 'In person', ONLINE: 'Online'};
-export const LOCATION_ICONS: Record<LocationKind, IconName> = {IN_PERSON: 'map-pin', ONLINE: 'video'};
+/** What each kind of location is called in the dashboard (the host's view). */
+export const LOCATION_LABELS: Record<LocationKind, string> = {
+  IN_PERSON: 'In person',
+  PHONE_INVITEE: 'Phone: you call the guest',
+  PHONE_HOST: 'Phone: the guest calls you',
+  LINK: 'Your meeting link',
+  PLATFORM_MEETING: 'Online meeting (here)',
+};
+export const LOCATION_ICONS: Record<LocationKind, IconName> = {
+  IN_PERSON: 'map-pin',
+  PHONE_INVITEE: 'phone',
+  PHONE_HOST: 'phone',
+  LINK: 'link',
+  PLATFORM_MEETING: 'video',
+};
 
 /** A type's icon tile: `.type-tile.tag-N` (sparkles for a Magic Slot). */
 export function TypeTile({appointment, small}: {appointment: {id: number; type: AppointmentType}; small?: boolean}) {

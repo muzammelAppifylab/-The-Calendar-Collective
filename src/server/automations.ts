@@ -4,7 +4,8 @@ import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
-import {baseUrl, formatWhen, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whereLine} from './booking-notices';
+import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink} from './booking-notices';
+import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {kickEffects} from './effects';
 
 /**
@@ -213,8 +214,10 @@ const noticeSelect = {
       email: true,
       userId: true,
       hostId: true,
+      locationKind: true,
+      locationValue: true,
       appointment: {
-        select: {slug: true, title: true, durationMin: true, locationKind: true, locationText: true, meetingUrl: true, hostId: true, timezone: true},
+        select: {slug: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true},
       },
       hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, orderBy: {id: 'asc'}, take: 1},
@@ -274,14 +277,16 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
   const full = [b.firstName, b.lastName].filter(Boolean).join(' ') || account?.name || '';
   const first = b.firstName || full.split(' ')[0] || '';
   const hosts = hostIdsOf(b).flatMap(id => people.get(id)?.name || []);
-  const platform = a.locationKind === 'ONLINE' && !a.meetingUrl && b.syncs[0]?.status !== 'skipped';
+  // The location the booking chose; the guest never reads their own number in full (`whereLine`).
+  const where = bookingLocationOf(b, a);
+  const platform = isPlatformMeeting(where) && b.syncs[0]?.status !== 'skipped';
   return {
     invitee_name: full || 'there',
     invitee_first_name: first || 'there',
     event: a.title,
     when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone),
-    duration: `${a.durationMin} minutes`,
-    location: whereLine(a, {platform}),
+    duration: `${minutesOf(b)} minutes`,
+    location: whereLine(where, {platform}, forHost),
     host_name: names(hosts),
     booking_url: siteLink(`/book/${a.slug}/`),
   };

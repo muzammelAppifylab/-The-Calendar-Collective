@@ -7,7 +7,7 @@
  * filled by the picker). Once a time is picked, `.summary-when` shows it (filled by the
  * page script, `[data-when]`). Needs `booking.css` + `book-page.css` on the page.
  */
-import type {PublicAppointment} from '../../lib/booking';
+import {durationsText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment} from '../../lib/booking';
 import {initials} from '../../lib/format';
 import Icon from '../home/Icon.astro';
 
@@ -24,7 +24,11 @@ const {appointment: a, priceText, headingLevel = 'h1', sticky = false} = Astro.p
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
 const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
-const duration = a.durationMin >= 60 && a.durationMin % 60 === 0 ? `${a.durationMin / 60} h` : a.durationMin > 60 ? `${Math.floor(a.durationMin / 60)} h ${a.durationMin % 60} min` : `${a.durationMin} min`;
+// Several durations or locations: the invitee chooses on the page (the picker, the form).
+const duration = durationsText(a.durationOptions?.length ? a.durationOptions : [a.durationMin]);
+const places = a.locations ?? [];
+const only = places.length === 1 ? places[0]! : null;
+const placeIcon = only ? locationIcon(only.kind) : places.every(p => p.kind === places[0]?.kind) && places[0] ? locationIcon(places[0].kind) : 'map-pin';
 const tag = typeof a.tag === 'number' && a.tag >= 1 && a.tag <= 6 ? `tag-${a.tag}` : null;
 const paragraphs = a.description
   .split(/\n\s*\n/)
@@ -54,16 +58,29 @@ const paragraphs = a.description
     </div>
     <div class="fact">
       <dt>
-        <Icon name={a.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} /><span class="visually-hidden">Where</span>
+        <Icon name={placeIcon} size={16} /><span class="visually-hidden">Where</span>
       </dt>
       <dd>
         {
-          a.locationKind === 'ONLINE' ? (
+          !only ? (
             <>
-              Online<span class="fact-hint">The joining link comes with your confirmation</span>
+              {locationsText(places.map(p => p.kind))}<span class="fact-hint">You choose where when you book</span>
+            </>
+          ) : only.kind === 'IN_PERSON' ? (
+            <>{only.value || 'In person'}</>
+          ) : only.kind === 'PHONE_INVITEE' ? (
+            <>
+              Phone call<span class="fact-hint">The host calls you on the number you give</span>
+            </>
+          ) : only.kind === 'PHONE_HOST' ? (
+            <>
+              Phone call<span class="fact-hint">The number to call comes with your confirmation</span>
             </>
           ) : (
-            <>{a.locationText || 'In person'}</>
+            <>
+              {LOCATION_LABELS[only.kind].replace(/ \(.*\)$/, '')}
+              <span class="fact-hint">The joining link comes with your confirmation</span>
+            </>
           )
         }
       </dd>

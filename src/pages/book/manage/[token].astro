@@ -10,14 +10,15 @@
  *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
  *   /b/<token>/join                                       the platform meeting (a fresh link per click)
  *
- * Reschedule reuses the booking page's calendar (`src/lib/booking-picker.ts`).
+ * Reschedule reuses the booking page's calendar (`src/lib/booking-picker.ts`), for the booking's own
+ * duration: a move keeps the length and the location chosen (step 2.4).
  */
 import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
-import type {BookingStatus, BookingView, PublicAppointment} from '../../../lib/booking';
+import {type BookingStatus, type BookingView, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -64,11 +65,24 @@ const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' |
 };
 const status = booking ? STATUS[booking.status] : null;
 const canChange = Boolean(booking && booking.status === 'CONFIRMED' && booking.canChange);
+const place = booking?.location ?? null;
 const meeting = booking?.platformMeeting
   ? `/b/${token}/join`
-  : booking?.appointment.meetingUrl && /^https:\/\//.test(booking.appointment.meetingUrl)
-    ? booking.appointment.meetingUrl
+  : place?.kind === 'LINK' && place.value && /^https:\/\//.test(place.value)
+    ? place.value
     : null;
+/** Where, in words (the invitee's own number is masked by the API: `•••• 0000`). */
+const placeText = !place
+  ? ''
+  : place.kind === 'IN_PERSON'
+    ? place.value || 'In person'
+    : place.kind === 'PHONE_HOST'
+      ? place.value ? `Phone call: call the host on ${place.value}` : 'Phone call'
+      : place.kind === 'PHONE_INVITEE'
+        ? `Phone call: the host calls you${place.value ? ` on ${place.value}` : ''}`
+        : 'Online';
+// The picker reads times for this booking's own length, when the appointment still offers it.
+const keepDuration = booking && appointment?.durationOptions?.includes(booking.appointment.durationMin) ? booking.appointment.durationMin : null;
 // "Add to calendar": our file (always the newest version of this booking) and Google's add link (no token in it).
 const calendar =
   booking && booking.status === 'CONFIRMED'
@@ -79,7 +93,7 @@ const calendar =
           startAt: new Date(booking.startsAt),
           endAt: new Date(booking.endsAt),
           timezone: booking.timezone,
-          location: booking.appointment.locationKind === 'IN_PERSON' ? booking.appointment.locationText : booking.platformMeeting ? null : booking.appointment.meetingUrl,
+          location: place?.kind === 'IN_PERSON' ? (place.value ?? 'In person') : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? `Phone: ${place.value}` : null,
           details: 'Join, change or cancel this booking from your confirmation email.',
         }),
       }
@@ -111,7 +125,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-manage
           data-slug={booking.appointment.slug}
           data-capacity={appointment?.capacity ?? 1}
-          data-window={appointment?.bookingWindowDays ?? 60}>
+          data-window={appointment?.bookingWindowDays ?? 60}
+          data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
               <p class="t-label">Your booking</p>
@@ -152,12 +167,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                       <span class="visually-hidden">Duration</span>
                     </dt>
                     <dd>
-                      <span class="num">{booking.appointment.durationMin}</span> min
+                      <span class="num">{durationText(booking.appointment.durationMin)}</span>
                     </dd>
                   </div>
                   <div class="fact">
                     <dt>
-                      <Icon name={booking.appointment.locationKind === 'ONLINE' ? 'video' : 'map-pin'} size={16} />
+                      <Icon name={locationIcon(booking.location.kind)} size={16} />
                       <span class="visually-hidden">Where</span>
                     </dt>
                     <dd>
@@ -165,10 +180,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                         <a href={meeting} rel="noopener noreferrer" target="_blank">
                           Join online
                         </a>
-                      ) : booking.appointment.locationKind === 'ONLINE' ? (
-                        'Online'
                       ) : (
-                        booking.appointment.locationText || 'In person'
+                        placeText
                       )}
                     </dd>
                   </div>
@@ -397,6 +410,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           slug: root.dataset.slug ?? '',
           capacity: Number(root.dataset.capacity) || 1,
           windowDays: Number(root.dataset.window) || 60,
+          duration: () => Number(root.dataset.duration) || null,
           nextLabel: 'Choose',
           onSelect(slot, tz) {
             zone = tz;

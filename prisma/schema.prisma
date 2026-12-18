@@ -459,11 +459,15 @@ model Appointment {
   durationMin             Int      @map("duration_min")
   /// Minutes between possible starts; null = the duration.
   slotStepMin             Int?     @map("slot_step_min")
-  /// `IN_PERSON` (address in `location_text`) or `ONLINE` (`meeting_url`, added by the host).
+  /// Retired in step 2.4 with `locationText` and `meetingUrl`: the locations are `locations` now. Read only
+  /// for an appointment with no `appointment_locations` row (saved by the code running between Migrate
+  /// and Deploy); kept until a later migration drops them. Was `IN_PERSON` or `ONLINE`.
   locationKind            String   @default("ONLINE") @map("location_kind") @db.VarChar(10)
   locationText            String?  @map("location_text") @db.VarChar(300)
-  /// The joining link, shown only to people who booked (never on public reads).
   meetingUrl              String?  @map("meeting_url") @db.VarChar(500)
+  /// Every duration offered (whole minutes), `durationMin` first, 2 to 4 of them; `[]` = only
+  /// `durationMin`. One-to-one appointments only. CHECK in the migration.
+  durationOptions         Json     @default("[]") @map("duration_options")
   /// The host (`users.id`, no foreign key).
   hostId                  Int?     @map("host_id")
   description             String   @default("") @db.VarChar(5000)
@@ -516,6 +520,7 @@ model Appointment {
   pool          AppointmentHost[]
   automations   NotificationRule[]
   oneOffLinks   OneOffLink[]
+  locations     AppointmentLocation[]
 
   @@index([status, id])
   @@index([type, id])
@@ -620,6 +625,23 @@ model AppointmentPrice {
   @@map("appointment_prices")
 }
 
+/// A place or way an appointment can meet (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.4), in the host's
+/// order (`position` 0..4, at most 5): the invitee picks one when booking. `kind`: `IN_PERSON` (`value` =
+/// the address), `PHONE_INVITEE` (the invitee gives a number; no value), `PHONE_HOST` (`value` = the
+/// host's number), `LINK` (`value` = the host's own https link) or `PLATFORM_MEETING` (the platform's
+/// meeting, meetings.md; no value). CHECKs in the migration.
+model AppointmentLocation {
+  appointmentId Int     @map("appointment_id")
+  position      Int     @db.SmallInt
+  kind          String  @db.VarChar(16)
+  value         String? @db.VarChar(500)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, position])
+  @@map("appointment_locations")
+}
+
 /// One booking (also the admin's lead). A signed-in booker is `user_id` (their email stays in
 /// `users`); a guest's lead fields are kept here. One active booking per email per appointment
 /// (partial unique indexes in the migration).
@@ -681,6 +703,11 @@ model Booking {
   lastNotice         String?   @map("last_notice") @db.VarChar(40)
   /// The host it was booked with (`users.id`, no foreign key); null when the appointment has none.
   hostId             Int?      @map("host_id")
+  /// The location the invitee chose (an `appointment_locations` kind), kept as it was then; `locationValue`
+  /// = its address, link or number (the invitee's own for `PHONE_INVITEE`). Null = booked before step 2.4:
+  /// it meets at its appointment's first location. CHECK in the migration.
+  locationKind       String?   @map("location_kind") @db.VarChar(16)
+  locationValue      String?   @map("location_value") @db.VarChar(500)
   /// +1 on every reschedule and cancel.
   version            Int       @default(1)
   /// The newest `version` whose effects (meeting, emails, reminder) the outbox drain finished; 0 = none yet.

@@ -7,7 +7,10 @@ import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {enqueueEffects} from './effects';
+import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {releaseHosts} from './pool';
+
+export {whereLine};
 
 /**
  * Booking emails (docs/agent/email.md); reminders and other emails by rule are automations
@@ -178,14 +181,13 @@ const bookingForEmail = {
   cancelReason: true,
   confirmationSentAt: true,
   lastNotice: true,
+  locationKind: true,
+  locationValue: true,
   appointment: {
     select: {
       slug: true,
       title: true,
-      durationMin: true,
-      locationKind: true,
-      locationText: true,
-      meetingUrl: true,
+      ...appointmentLocationSelect,
       hostId: true,
       timezone: true,
       notifyCancelled: true,
@@ -237,25 +239,18 @@ const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? k
 
 export type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
 
-/** An ONLINE appointment with no link of the host's own meets on the platform (`meetings.md`). */
-export const wantsPlatformMeeting = (a: {locationKind: string; meetingUrl: string | null}) => a.locationKind === 'ONLINE' && !a.meetingUrl;
+/** Where the loaded booking meets: the location it chose (or, booked before step 2.4, its appointment's first). */
+export const locationOf = (b: Loaded['booking']): StoredLocation => bookingLocationOf(b, b.appointment);
+
+/** The booking's own length in minutes. */
+export const minutesOf = (b: {startsAt: Date; endsAt: Date}) => Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000);
 
 /**
- * The booking meets on the platform: wanted, and not known to be unavailable (no meetings package). The
- * join page finds the meeting when it is clicked, so an email may link to it before the drain made it.
+ * The booking meets on the platform: it chose a platform meeting, and meetings are not known to be
+ * unavailable (no meetings package). The join page finds the meeting when it is clicked, so an email may
+ * link to it before the drain made it.
  */
-export const meetsOnPlatform = (loaded: Loaded) => wantsPlatformMeeting(loaded.booking.appointment) && loaded.booking.syncs[0]?.status !== 'skipped';
-
-/**
- * Where, or how to join. `platform`: the booking has a platform meeting; `join`: the absolute link to
- * our join page (only the confirmation has the token for it; later emails point back to it).
- */
-export function whereLine(a: Pick<Loaded['booking']['appointment'], 'locationKind' | 'locationText' | 'meetingUrl'>, meeting: {platform: boolean; join?: string}): string {
-  if (a.locationKind === 'IN_PERSON') return a.locationText ? `Where: ${a.locationText}` : 'Where: in person (the host will tell you where).';
-  if (a.meetingUrl) return `Join: ${a.meetingUrl}`;
-  if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
-  return 'Join: online. The host will send the joining link before the start.';
-}
+export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(loaded.booking)) && loaded.booking.syncs[0]?.status !== 'skipped';
 
 /**
  * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
@@ -264,6 +259,7 @@ export function whereLine(a: Pick<Loaded['booking']['appointment'], 'locationKin
 function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
   const a = b.appointment;
+  const where = locationOf(b);
   const links: NonNullable<Notice['links']> = [];
   if (token) links.push({label: 'Add to your calendar (Apple, Outlook)', url: siteLink(icsPath(token))});
   links.push({
@@ -273,7 +269,7 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
       startAt: b.startsAt,
       endAt: b.endsAt,
       timezone: b.timezone,
-      location: a.locationKind === 'IN_PERSON' ? a.locationText : a.meetingUrl,
+      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null),
       details: 'Join, change or cancel this booking from your confirmation email.',
     }),
   });
@@ -294,6 +290,7 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
 export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Promise<void> {
   const {booking, inviteeEmail, inviteeName, hosts} = loaded;
   const a = booking.appointment;
+  const where = locationOf(booking);
   const platform = meetsOnPlatform(loaded);
   const startMs = booking.startsAt.getTime();
   const when = formatWhen(booking.startsAt, booking.timezone);
@@ -318,9 +315,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             `Hi ${inviteeName},`,
             '',
             `Your booking is confirmed.`,
-            `${a.title} (${a.durationMin} minutes)`,
+            `${a.title} (${minutesOf(booking)} minutes)`,
             `When: ${when}`,
-            whereLine(a, {platform, join: siteLink(joinPath(token))}),
+            whereLine(where, {platform, join: siteLink(joinPath(token))}),
             '',
             'Need to cancel or reschedule? Use the link in this email (up to 4 hours before the start).',
           ].join('\n'),
@@ -343,7 +340,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           to: host.email,
           subject: `New booking: ${a.title}`,
           key: hostKey(`booking-${booking.id}-new-host`, i, host.id),
-          text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
+          text: [`${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`, `When: ${hostWhen}`, whereLine(where, {platform}, true), '', 'See it in your dashboard.'].join('\n'),
           path: '/dashboard/bookings',
         },
         `host notice ${booking.id}`
@@ -403,7 +400,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} is now on ${when}.`,
-          whereLine(a, {platform}),
+          whereLine(where, {platform}),
           '',
           'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
         ].join('\n'),
@@ -411,7 +408,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       });
     }
     for (const [i, host] of hosts.entries()) {
-      notices.push({to: host.email, key: hostKey(`${keyBase}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
+      notices.push({to: host.email, key: hostKey(`${keyBase}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.\n${whereLine(where, {platform}, true)}`, path: '/dashboard/bookings'});
     }
   } else {
     notices.push({

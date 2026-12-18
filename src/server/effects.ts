@@ -4,7 +4,8 @@ import {DontRetry, JobRejected, runsJobsLocally, sendJob} from '../platform/back
 import type {PrismaClient} from '../platform/db';
 import {cancelMeeting, createMeeting, MAX_MEETING_MINUTES, type MeetingResult} from '../platform/meetings';
 import {drainNotices, type NoticeDrainResult, syncNotices} from './automations';
-import {baseUrl, loadForEmail, type Loaded, PLATFORM_MEETING, sendBookingNotices, wantsPlatformMeeting} from './booking-notices';
+import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEETING, sendBookingNotices} from './booking-notices';
+import {isPlatformMeeting} from './locations';
 
 /**
  * The booking outbox (docs/CALENDLY-PARITY-DESIGN.md §4 "External writes", step 1.3). What a booking
@@ -26,8 +27,8 @@ import {baseUrl, loadForEmail, type Loaded, PLATFORM_MEETING, sendBookingNotices
  *      continuation (`fx-<minute>-c<k>`, at most FX_MAX_CONTINUATIONS a minute).
  *
  * Per booking (`runBookingEffects`), from its CURRENT state, each step safe to repeat:
- *   - platform meeting (`meetings.md`): an ONLINE appointment with no link of the host's own gets one
- *     meeting per booking version (`externalRef` = `booking-<id>-v<version>`: a retried create answers the
+ *   - platform meeting (`meetings.md`): a booking whose chosen location is `PLATFORM_MEETING` (step 2.4;
+ *     booked before it: its appointment's first location) gets one meeting per booking version (`externalRef` = `booking-<id>-v<version>`: a retried create answers the
  *     same meeting), kept in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels
  *     it. No meetings package / minutes used up / no Site Key: skipped and logged (`status = skipped`),
  *     never a failure loop. The platform not answering: the row is tried again.
@@ -357,7 +358,8 @@ async function meetingCall<T>(call: () => Promise<MeetingResult<T>>): Promise<Me
   }
 }
 
-const wantsMeeting = (b: Loaded['booking']) => b.status === 'CONFIRMED' && wantsPlatformMeeting(b.appointment);
+/** Only a confirmed booking that chose the platform's meeting (an address, a phone call or the host's own link: none). */
+const wantsMeeting = (b: Loaded['booking']) => b.status === 'CONFIRMED' && isPlatformMeeting(locationOf(b));
 
 /**
  * The booking's platform meeting, made, moved or cancelled to match the booking. Changes `loaded` in
@@ -414,7 +416,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
       title: `${a.title}${b.firstName ? ` · ${b.firstName}` : ''}`.slice(0, 120),
       kind: 'meeting',
       startsAt: b.startsAt.toISOString(),
-      durationMinutes: Math.max(1, Math.min(a.durationMin, MAX_MEETING_MINUTES)),
+      // The booking's own length (the duration it chose).
+      durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
       // The hosts (every host of a collective booking) and the invitee, with room for a second device.
       maxParticipants: Math.min(4 + Math.max(0, loaded.hosts.length - 1), 25),
       externalRef: `booking-${b.id}-v${b.version}`,

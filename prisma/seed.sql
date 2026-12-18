@@ -22,17 +22,31 @@ END $$;
 -- default), in this order on a host page (`position`).
 INSERT INTO "appointments" ("type", "title", "tag", "slug", "duration_min", "slot_step_min", "location_kind", "location_text",
   "description", "buffer_before_min", "buffer_after_min", "timezone", "booking_window_days", "min_notice_min", "capacity",
-  "reminder_min", "max_per_day", "status", "position", "created_by", "updated_at") VALUES
+  "reminder_min", "max_per_day", "status", "position", "created_by", "updated_at", "duration_options") VALUES
   ('STANDARD', 'Intro call (sample)', 1, 'sample-intro-call', 30, 30, 'ONLINE', NULL,
    'A relaxed 30-minute call to say hello and see how we can help.', 0, 5, 'Europe/London', 60, 240,
-   1, 60, NULL, 'LIVE', 0, 0, now()),
+   1, 60, NULL, 'LIVE', 0, 0, now(), '[]'),
   ('STANDARD', 'Strategy session (sample)', 3, 'sample-strategy-session', 60, 30, 'ONLINE', NULL,
    'A focused hour to plan your next steps together.', 5, 10, 'Europe/London', 90, 720,
-   1, 1440, 3, 'LIVE', 1, 0, now()),
+   1, 1440, 3, 'LIVE', 1, 0, now(), '[60, 90]'),
   ('STANDARD', 'Office visit (sample)', 5, 'sample-office-visit', 45, 45, 'IN_PERSON', '1 Example Street, London',
    'Come and meet the team in person.', 0, 15, 'Europe/London', 30, 1440,
-   3, NULL, NULL, 'DRAFT', 2, 0, now())
+   3, NULL, NULL, 'DRAFT', 2, 0, now(), '[]')
 ON CONFLICT ("slug") DO NOTHING;
+
+-- Where each sample meets (step 2.4), in order: the intro call online here or by phone (the guest gives a
+-- number), the strategy session online, the office visit in person. Primary key (appointment, position):
+-- safe to run twice.
+INSERT INTO "appointment_locations" ("appointment_id", "position", "kind", "value")
+SELECT a."id", l.position, l.kind, l.value
+FROM "appointments" a
+JOIN (VALUES
+  ('sample-intro-call', 0, 'PLATFORM_MEETING', NULL),
+  ('sample-intro-call', 1, 'PHONE_INVITEE', NULL),
+  ('sample-strategy-session', 0, 'PLATFORM_MEETING', NULL),
+  ('sample-office-visit', 0, 'IN_PERSON', '1 Example Street, London')
+) AS l(slug, position, kind, value) ON l.slug = a."slug"
+ON CONFLICT DO NOTHING;
 
 -- Weekly hours: Monday to Friday (1-5), written in each appointment's own time zone.
 INSERT INTO "weekly_hours" ("appointment_id", "weekday", "start_min", "end_min", "updated_at")
@@ -80,9 +94,9 @@ WHERE NOT EXISTS (SELECT 1 FROM "notification_rules" r WHERE r."appointment_id" 
 -- Sample bookings: guests with @example.com addresses, in the coming days. Their effects count as done
 -- (confirmation sent, effects_version = version): sample data never emails anyone or makes a meeting.
 INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "timezone",
-  "answers", "confirmation_sent_at", "effects_version", "created_at", "updated_at")
+  "answers", "confirmation_sent_at", "effects_version", "location_kind", "created_at", "updated_at")
 SELECT a."id", b.starts_at, b.starts_at + make_interval(mins => a."duration_min"), b.email, b.first_name, b.last_name,
-  b.status, 'Europe/London', b.answers::jsonb, now(), 1, now(), now()
+  b.status, 'Europe/London', b.answers::jsonb, now(), 1, 'PLATFORM_MEETING', now(), now()
 FROM (VALUES
   ('sample-intro-call', date_trunc('day', now()) + interval '3 days 10 hours', 'alex.sample@example.com', 'Alex', 'Sample', 'CONFIRMED',
    '[{"label":"What would you like to talk about?","kind":"long_text","value":"A quick hello and a few questions."}]'),

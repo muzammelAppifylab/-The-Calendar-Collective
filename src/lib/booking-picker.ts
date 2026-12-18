@@ -33,6 +33,11 @@ export interface PickerOptions {
   /** A time to select once its month has loaded (`?start=` after signing in). */
   initialStart?: string | null;
   /**
+   * The duration the times are for (one of the appointment's, minutes; `?duration=` on the slots read);
+   * null or missing = its default. Read on every load: call `refresh()` after it changes.
+   */
+  duration?: () => number | null;
+  /**
    * Where the time zone select lives (the booking page's details column: a globe row with
    * an always-visible select). Without it, a "Times in … · change" line sits under the grid.
    */
@@ -45,6 +50,8 @@ export interface Picker {
   timezone: () => string;
   /** Forget loaded times (after "that time was just taken") and load the month again. */
   refresh: () => void;
+  /** The duration changed: deselect the time and load the month for it (times already read for it are kept). */
+  reload: () => void;
   /** Move keyboard focus back to the selected time (after "Change time"). */
   focusSelected: () => void;
 }
@@ -246,7 +253,8 @@ export function createPicker(options: PickerOptions): Picker | null {
   let dir: 'next' | 'prev' | '' = '';
   let loadToken = 0;
   const cache = new Map<string, Map<string, Slot[]> | 'error'>();
-  const key = (m: string) => `${tz}|${m}`;
+  const durationNow = () => options.duration?.() ?? null;
+  const key = (m: string) => `${tz}|${m}|${durationNow() ?? ''}`;
   const names = weekdayNames();
   const uid = `cal-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -359,6 +367,8 @@ export function createPicker(options: PickerOptions): Picker | null {
     }
     try {
       const qs = new URLSearchParams({from, to, tz});
+      const duration = durationNow();
+      if (duration) qs.set('duration', String(duration));
       const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(options.slug)}/slots?${qs}`, {headers: {accept: 'application/json'}});
       if (!res.ok) return 'error';
       const answer = (await res.json()) as SlotsAnswer;
@@ -745,6 +755,11 @@ export function createPicker(options: PickerOptions): Picker | null {
     timezone: () => tz,
     refresh() {
       cache.clear();
+      selectedSlot = null;
+      options.onSelect?.(null, tz);
+      void load();
+    },
+    reload() {
       selectedSlot = null;
       options.onSelect?.(null, tz);
       void load();

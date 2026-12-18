@@ -7,7 +7,7 @@ import {
   type HostPageAppointment,
   type HostProfileAdmin,
   isHostSlug,
-  type LocationKind,
+  isLocationKind,
   type PublicHost,
   RESERVED_HOST_SLUGS,
   SLUG_RE,
@@ -18,7 +18,9 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
 import {isTimeZone} from '../slots';
-import {clearSitemap} from './appointments';
+import {clearSitemap, durationsOf} from './appointments';
+import {legacyLocation} from '../locations';
+import type {Prisma} from '../../generated/prisma/client';
 
 /**
  * Host pages: a host's public page (`/u/<slug>/`) listing their LIVE, PUBLIC standard appointments in
@@ -126,7 +128,15 @@ const profileOf = (host: {id: number; name: string}, row: {slug: string | null; 
 });
 
 type HostRow = {slug: string; name: string; bio: string; timezone: string; appointments: unknown};
-type ListedRow = Omit<HostPageAppointment, 'free' | 'tag'> & {tag: number | null; paid: boolean};
+type ListedRow = Omit<HostPageAppointment, 'free' | 'tag' | 'durationOptions' | 'locationKinds'> & {
+  tag: number | null;
+  paid: boolean;
+  durationOptions: unknown;
+  /** Its locations' kinds in order; null when it has none (saved between Migrate and Deploy): `legacy`. */
+  locationKinds: string[] | null;
+  legacyKind: string;
+  legacyUrl: string | null;
+};
 
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 
@@ -176,7 +186,9 @@ export const hostRoutes = new Hono()
           SELECT json_agg(x ORDER BY x."position", x."id")
           FROM (
             SELECT a."id", a."position", a."slug", a."title", a."tag", left(a."description", 200) AS "description",
-              a."duration_min" AS "durationMin", a."location_kind" AS "locationKind", a."capacity",
+              a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity",
+              (SELECT array_agg(l."kind" ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
+              a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
               EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "paid"
             FROM "appointments" a
             -- Theirs, and the round-robin and collective ones they are an active host of.
@@ -207,7 +219,10 @@ export const hostRoutes = new Hono()
         tag: a.tag ?? null,
         description: a.description,
         durationMin: a.durationMin,
-        locationKind: a.locationKind as LocationKind,
+        durationOptions: durationsOf({durationMin: a.durationMin, durationOptions: a.durationOptions as Prisma.JsonValue}),
+        locationKinds: a.locationKinds?.length
+          ? a.locationKinds.filter(isLocationKind)
+          : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
         capacity: a.capacity,
         free: !a.paid,
       })),
