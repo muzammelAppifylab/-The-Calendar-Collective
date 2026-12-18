@@ -310,6 +310,24 @@ export const analyticsQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.analytics(f).then(r => r.report),
   });
 
+/** `/dashboard/contacts`: the people who booked, keyset paged, the search in the key. */
+export const contactsQuery = (search: string) =>
+  infiniteQueryOptions({
+    queryKey: ['contacts', 'list', search],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.contacts(search, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** One contact and their bookings, newest first, a page at a time. */
+export const contactQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: ['contacts', 'one', id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.contact(id, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
 /** Every outgoing webhook (at most 20: one page). */
 export const webhooksQuery = queryOptions({
   queryKey: ['webhooks'],

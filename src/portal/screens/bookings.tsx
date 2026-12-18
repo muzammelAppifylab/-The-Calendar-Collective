@@ -3,6 +3,7 @@ import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, DATE_RE} from '../../lib/booking';
+import {CONTACT_LIMITS} from '../../lib/contacts';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
@@ -38,6 +39,7 @@ import {
   Drawer,
   EmptyState,
   ErrorNote,
+  Field,
   Icon,
   IconButton,
   LoadingBlock,
@@ -140,6 +142,70 @@ function AnswerValue({answer}: {answer: BookingAnswer}) {
     );
   if (kind === 'number') return <span className="num">{value}</span>;
   return <span className="answer-text">{value}</span>;
+}
+
+/**
+ * The hosts' own note on a booking (step 2.8): written by a host of the booking or staff who manage bookings,
+ * read by everyone who may see the booking here, never by the guest. Plain text; saved as typed (trimmed).
+ */
+function HostNote({id, note, canEdit}: {id: number; note: string | null; canEdit: boolean}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [text, setText] = useState(note ?? '');
+  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: () => bookingApi.saveHostNote(id, text),
+    onSuccess: answer => {
+      setText(answer.hostNote ?? '');
+      toast.success(answer.hostNote ? 'Note saved.' : 'Note cleared.');
+      void queryClient.invalidateQueries({queryKey: ['bookings', 'one', id]});
+      void queryClient.invalidateQueries({queryKey: ['contacts']});
+    },
+    onError: failure => setError(failure.message),
+  });
+  if (!canEdit) {
+    return note ? (
+      <Card title="Host note">
+        <p className="host-note-text">{note}</p>
+      </Card>
+    ) : null;
+  }
+  const max = CONTACT_LIMITS.hostNote;
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (text.trim().length > max) {
+      setError(`Keep the note to ${max.toLocaleString()} characters.`);
+      document.getElementById('host-note')?.focus();
+      return;
+    }
+    setError(null);
+    save.mutate();
+  };
+  return (
+    <Card title="Host note" description="For you and other staff: the guest never sees it, nor do their emails or webhooks.">
+      <form className="form-stack" onSubmit={onSubmit} noValidate>
+        <Field id="host-note" label="Note" optional hint={`${text.length.toLocaleString()} of ${max.toLocaleString()} characters`} error={error ?? undefined}>
+          <textarea
+            id="host-note"
+            rows={4}
+            maxLength={max}
+            value={text}
+            onChange={event => {
+              setText(event.target.value);
+              if (error) setError(null);
+            }}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? 'host-note-error' : 'host-note-hint'}
+          />
+        </Field>
+        <div>
+          <Button type="submit" variant="secondary" pending={save.isPending} pendingLabel="Saving…" disabled={text.trim() === (note ?? '')}>
+            Save note
+          </Button>
+        </div>
+      </form>
+    </Card>
+  );
 }
 
 /** The time now, updated once a minute: the "Now / In 25 min" chips. */
@@ -591,6 +657,7 @@ export function Bookings() {
                 {label: 'Booked on', value: when(d.createdAt)},
               ]}
             />
+            <HostNote key={d.id} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />
             <Card title="Answers">
               {d.answers.length ? (
                 <DefinitionList items={d.answers.map(a => ({label: a.label, value: <AnswerValue answer={a} />}))} />

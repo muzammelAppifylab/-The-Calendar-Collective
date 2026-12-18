@@ -1,9 +1,9 @@
 # Booking platform: Site API reference
 
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
-Shapes are TypeScript types in `src/lib/booking.ts` and `src/lib/automations.ts` (browser-safe: import
+Shapes are TypeScript types in `src/lib/booking.ts`, `src/lib/automations.ts` and `src/lib/contacts.ts` (browser-safe: import
 them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
-`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`,
+`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `contacts.ts`,
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
 in `src/server/automations.ts`.
 
@@ -35,7 +35,7 @@ in `src/server/automations.ts`.
 | `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective); analytics for those |
 | `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
 | `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for those bookings |
-| `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) |
+| `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) and, on Contacts, their phone numbers (otherwise `•••• 0000`); search contacts by address |
 | `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
 | `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
 | `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
@@ -551,13 +551,45 @@ with `site:booking:emails`); `cursor`.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`); 404 |
+| `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | body `{reason?}` (≤ 500: kept, and in the invitee's cancelled email); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
 | `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (any of a collective booking's hosts; an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
 
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
 dashboard's "Start meeting" action, from 15 minutes before the start until its end).
+
+## Staff: contacts (`site:booking:read` / `_own`)
+
+The people who booked, one row each: a signed-in booker by their account, a guest by the address they
+booked with (a guest who later books signed in is a second contact). Scope as the bookings list: `_own`
+reaches a person only through bookings of appointments they host or were booked with, and counts only those.
+
+### `GET /site-api/contacts?search=&cursor=`
+`search` (≤ 80): the start of a first name, last name, full name or account name; the start of an address
+only with `site:booking:emails` (`\`, `%`, `_` match themselves). 25 a page: accounts first (by id), then guests
+(by address); `cursor` is the last row's `id`.
+```jsonc
+// 200 (private, no-store)
+{"items": [{
+  "id": "g41",                  // u<userId> (an account) or g<bookingId> (a guest: their newest booking you may see; an address never goes in a URL)
+  "kind": "guest", "name": "Maria Lopez",          // the newest booking's name, else the account's
+  "email": "m•••@example.com",  // whole with site:booking:emails
+  "phone": "•••• 0000",         // the last number they gave for "the host calls you"; whole with site:booking:emails
+  "bookings": 3,                // every status, the ones you may see
+  "lastAt": "…", "nextAt": "…"  // the latest start that has come; the next confirmed or unpaid one (null: none)
+}], "nextCursor": "g41"}
+// 401 signed out; 403 neither permission; 422 a search over 80 or a bad cursor
+```
+ONE statement: it walks accounts on `bookings (user_id, id)` and guests on `bookings (email, id)`, grouping as
+it goes and stopping after a page (both index scans stop after 26 people; a search reads on until 26 match).
+
+### `GET /site-api/contacts/:id?cursor=`
+`{contact, bookings: [{id, status, startsAt, endsAt, appointment: {id, title}, hasNote}], nextCursor}`:
+the person (as a list row) and their bookings you may see, newest first, 25 a page (`cursor` from
+`nextCursor`). 404 for a person you may not see (another host's guest, a `g` id of a booking outside your
+scope). TWO statements, side by side.
 
 ## Staff: analytics (`site:booking:read` / `_own`)
 

@@ -307,4 +307,31 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     expect(live.trips - me.trips).toBeLessThanOrEqual(1);
     expect(rolled.trips - me.trips).toBeLessThanOrEqual(1);
   }, 90_000);
+
+  it('contacts (step 2.8): the list page, one contact, a host note save', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    for (const [i, hour] of [8, 10, 12].entries()) {
+      expect((await visitor.post('/site-api/bookings', {appointment: 'intro-call', start: slot(hour), timezone: 'UTC', firstName: 'A', lastName: 'B', email: `s${i}@example.test`, answers: {}})).status).toBe(201);
+    }
+    const id = (await db.booking.findFirstOrThrow({where: {email: 's0@example.test'}, select: {id: true}})).id;
+    await admin.get('/site-api/contacts'); // warm the permission cache
+    const me = await trips(() => admin.get('/site-api/me'));
+    const list = await trips(() => admin.get('/site-api/contacts'));
+    expect((list.value.json.items as unknown[]).length).toBe(3);
+    const one = await trips(() => admin.get(`/site-api/contacts/g${id}`));
+    expect(one.value.status).toBe(200);
+    const note = await trips(() => admin.request('PUT', `/site-api/bookings/admin/${id}/note`, {note: 'Prefers mornings'}));
+    expect(note.value.status).toBe(200);
+    const same = await trips(() => admin.request('PUT', `/site-api/bookings/admin/${id}/note`, {note: 'Prefers mornings'}));
+    report(`contacts list page: ${list.trips} trips (${list.trips - me.trips} beyond the sign-in check); rows: ${list.rows || 'none'}`);
+    report(`contact detail: ${one.trips} trips (${one.trips - me.trips} beyond); rows: ${one.rows || 'none'}`);
+    report(`host note save: ${note.trips} trips (${note.trips - me.trips} beyond); rows: ${note.rows || 'none'}`);
+    report(`host note save, same text: ${same.trips} trips (${same.trips - me.trips} beyond); rows: ${same.rows || 'none'}`);
+    expect(list.trips - me.trips).toBeLessThanOrEqual(1);
+    expect(one.trips - me.trips).toBeLessThanOrEqual(2);
+    expect(note.trips - me.trips).toBeLessThanOrEqual(2);
+    expect(same.trips - me.trips).toBeLessThanOrEqual(1);
+  }, 90_000);
 });

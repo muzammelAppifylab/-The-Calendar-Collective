@@ -480,3 +480,28 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* Contacts (step 2.8): the search box, as the bookings one. */
+.screen-contacts .contacts-search {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  max-width: 26rem;
+}
+
+.screen-contacts .contacts-search .search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.screen-contacts .toolbar {
+  margin-block-end: var(--space-3);
+}
+
+/* The host note on a booking (step 2.8): the words as typed, line breaks kept. */
+.host-note-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -19,6 +19,7 @@ import type {
   WeeklyHoursInput,
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
+import type {ContactDetail, ContactsPage} from '../lib/contacts';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import {siteFetch} from '../platform/browser';
@@ -201,6 +202,13 @@ export const bookingApi = {
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
   startMeeting: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/meeting/start`, json('POST', {}))),
+  /** The hosts' own note (empty clears it): a host of the booking, or `site:booking:manage`. */
+  saveHostNote: (id: number, note: string) =>
+    read<{ok: true; hostNote: string | null}>(siteFetch(`${BASE}/bookings/admin/${id}/note`, json('PUT', {note}))),
+
+  // ---- contacts (site:booking:read | read_own) ----
+  contacts: (search: string, cursor?: string) => read<ContactsPage>(siteFetch(`${BASE}/contacts${qs({search, cursor})}`)),
+  contact: (id: string, cursor?: string) => read<ContactDetail>(siteFetch(`${BASE}/contacts/${encodeURIComponent(id)}${qs({cursor})}`)),
 
   // ---- a host's meeting limits (site:appointment:manage for anyone's | manage_own for their own) ----
   hostLimits: (hostId?: number) => read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits${qs({hostId: hostId ? String(hostId) : undefined})}`)),

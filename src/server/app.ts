@@ -16,6 +16,7 @@ import {appointmentRoutes} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
+import {contactRoutes} from './routes/contacts';
 import {hostRoutes} from './routes/hosts';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {roleAccessRoutes} from './routes/role-access';
@@ -50,6 +51,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
  *   GET  /analytics     booking numbers per day, appointment, host routes/analytics.ts
+ *   GET  /contacts/...  the people who booked, and their bookings  routes/contacts.ts
  *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
@@ -110,6 +112,7 @@ export const app = new Hono()
   .route('/one-off-links', oneOffLinkRoutes)
   .route('/webhooks', webhookRoutes)
   .route('/analytics', analyticsRoutes)
+  .route('/contacts', contactRoutes)
   .route('/activity', activityRoutes)
   // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
   .route('/mobile', mobileRoutes)

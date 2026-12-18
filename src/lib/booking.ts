@@ -549,6 +549,10 @@ export interface BookingAdminDetail extends BookingAdminRow {
   checkoutId: string | null;
   cancelledAt: string | null;
   noShowAt: string | null;
+  /** The hosts' and staff's own note (step 2.8; ≤ 2,000, plain text): never shown to the invitee or their guests. */
+  hostNote: string | null;
+  /** The viewer may write the note: a host of the booking, or `site:booking:manage`. */
+  canEditNote: boolean;
 }
 
 export interface BookingsPage {
