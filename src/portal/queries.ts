@@ -1,6 +1,7 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
+import type {ExportKind} from '../lib/exports';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
@@ -326,6 +327,14 @@ export const contactQuery = (id: string) =>
     initialPageParam: undefined as string | undefined,
     queryFn: ({pageParam}) => bookingApi.contact(id, pageParam),
     getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** The viewer's newest CSV export of a list; asked again every 2 s while it is being made. */
+export const latestExportQuery = (kind: ExportKind) =>
+  queryOptions({
+    queryKey: ['exports', kind],
+    queryFn: () => bookingApi.latestExport(kind).then(r => r.export),
+    refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false),
   });
 
 /** Every outgoing webhook (at most 20: one page). */

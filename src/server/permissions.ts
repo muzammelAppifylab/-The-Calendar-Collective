@@ -128,6 +128,26 @@ export const CATALOGUE = definePermissions({
     group: 'Bookings',
     ability: 'seeBookingEmails',
   },
+  /**
+   * CSV exports of bookings and contacts (step 2.9): personal data leaving the site, so a codename of its own
+   * (docs/agent/security.md "PII"). An export holds only what the viewer may read (`site:booking:read` / `_own`).
+   */
+  BOOKING_EXPORT: {
+    codename: 'site:booking:export',
+    title: 'Export bookings',
+    description: 'Download every booking and contact they can see as a CSV file.',
+    group: 'Bookings',
+    ability: 'exportBookings',
+    roles: ['admin'],
+  },
+  /** The same, for the bookings of appointments they host (and those bookings' people). */
+  BOOKING_EXPORT_OWN: {
+    codename: 'site:booking:export_own',
+    title: 'Export own bookings',
+    description: 'Download the bookings and contacts of appointments they host as a CSV file.',
+    group: 'Bookings',
+    ability: 'exportOwnBookings',
+  },
   /** Site-wide booking settings (guest booking on/off). */
   BOOKING_SETTINGS: {
     codename: 'site:booking:settings',

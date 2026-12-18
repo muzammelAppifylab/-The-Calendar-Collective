@@ -4,11 +4,12 @@
     "booking-emails": {"retries": 5, "concurrency": 5},
     "booking-reminders": {"retries": 4, "concurrency": 5},
     "booking-cleanup": {"retries": 1, "concurrency": 1},
-    "stats-rollup": {"retries": 3, "concurrency": 1}
+    "stats-rollup": {"retries": 3, "concurrency": 1},
+    "booking-exports": {"retries": 2, "concurrency": 2}
   },
   "schedules": {
     "booking-effects": {"every": "minute", "label": "Booking meetings, emails, automations and webhooks (the outbox)"},
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, purge old notices, links and webhook deliveries"},
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, purge old notices, links, webhook deliveries and day-old CSV exports"},
     "stats-rollup": {"every": "day", "at": "04:00", "tz": "UTC", "label": "Analytics: count yesterday's bookings, cancellations, moves and no-shows"}
   }
 }

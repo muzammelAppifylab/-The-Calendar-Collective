@@ -1082,3 +1082,34 @@ model BookingDailyStat {
   @@index([hostId, day])
   @@map("booking_daily_stats")
 }
+
+/// A CSV export someone asked for (step 2.9): bookings or contacts, with the list's filter as it was (the search
+/// typed included: kept here, never in a job's data or the audit log), the scope and email permission it was
+/// made with, its status and, once stored, the platform file's id (`files.md`; private, read through
+/// `/site-api/exports/:id/download` after the same access check). The `booking-exports` job builds it; the
+/// cleanup deletes the file a day after it was made. At most one `running` per person (partial unique index
+/// `booking_exports_one_running_key` in the migration). CHECKs in the migration.
+model BookingExport {
+  id         Int       @id @default(autoincrement())
+  userId     Int       @map("user_id")
+  /// `bookings` or `contacts`.
+  kind       String    @db.VarChar(10)
+  filter     Json      @default("{}") @db.JsonB
+  /// `all` or `own`, as the requester held it then.
+  scope      String    @db.VarChar(4)
+  fullEmails Boolean   @default(false) @map("full_emails")
+  /// `running`, `ready`, `failed` or `expired`.
+  status     String    @default("running") @db.VarChar(8)
+  rows       Int       @default(0)
+  truncated  Boolean   @default(false)
+  fileName   String    @map("file_name") @db.VarChar(120)
+  fileId     String?   @map("file_id") @db.VarChar(32)
+  bytes      Int?
+  error      String?   @db.VarChar(200)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  @@index([userId, id])
+  @@index([finishedAt])
+  @@map("booking_exports")
+}

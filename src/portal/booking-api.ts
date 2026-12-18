@@ -20,6 +20,7 @@ import type {
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
 import type {ContactDetail, ContactsPage} from '../lib/contacts';
+import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import {siteFetch} from '../platform/browser';
@@ -209,6 +210,12 @@ export const bookingApi = {
   // ---- contacts (site:booking:read | read_own) ----
   contacts: (search: string, cursor?: string) => read<ContactsPage>(siteFetch(`${BASE}/contacts${qs({search, cursor})}`)),
   contact: (id: string, cursor?: string) => read<ContactDetail>(siteFetch(`${BASE}/contacts/${encodeURIComponent(id)}${qs({cursor})}`)),
+
+  // ---- CSV exports (site:booking:export | export_own) ----
+  startExport: (kind: ExportKind, filter: BookingsExportFilter | ContactsExportFilter) =>
+    read<{export: ExportStatus}>(siteFetch(`${BASE}/exports`, json('POST', {kind, filter}))),
+  latestExport: (kind: ExportKind) => read<{export: ExportStatus | null}>(siteFetch(`${BASE}/exports/latest${qs({kind})}`)),
+  exportLink: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/exports/${id}/download`)),
 
   // ---- a host's meeting limits (site:appointment:manage for anyone's | manage_own for their own) ----
   hostLimits: (hostId?: number) => read<{limits: HostLimits}>(siteFetch(`${BASE}/appointments/host-limits${qs({hostId: hostId ? String(hostId) : undefined})}`)),

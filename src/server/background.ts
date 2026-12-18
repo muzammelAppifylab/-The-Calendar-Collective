@@ -4,6 +4,7 @@ import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
 import {runEffectsJob} from './effects';
+import {purgeExports, runExportJob} from './exports';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
@@ -22,12 +23,15 @@ import {runEffectsJob} from './effects';
  *                      automation emails that are due (src/server/automations.ts) and the webhook
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
  *   booking-cleanup    (schedule) holds, the rate-limit ledger, confirmations to queue again, old notices,
- *                      single-use links 30 days after they expire, webhook deliveries after 30 days
+ *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
+ *                      of CSV exports a day after they were made
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
  *                      booking_daily_stats (src/server/analytics.ts); the first run builds the last 90 days,
  *                      in batches, with keyed continuations; a rerun writes nothing new
+ *   booking-exports    one CSV export a person asked for (src/server/exports.ts): reads their list in batches
+ *                      of 1,000 and stores the file; sent by POST /site-api/exports, keyed `export-<id>`
  */
 
 function database() {
@@ -43,8 +47,16 @@ export const background = defineBackground({
   },
   'booking-emails': data => runBookingEmail(database(), data),
   'booking-reminders': data => runRetiredReminder(database(), data),
-  'booking-cleanup': () => runBookingCleanup(database()),
+  'booking-cleanup': async () => {
+    const db = database();
+    await runBookingCleanup(db);
+    // CSV exports a day old: their files deleted (step 2.9).
+    await purgeExports(db);
+  },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);
+  },
+  'booking-exports': async (data, job) => {
+    await runExportJob(database(), data, job);
   },
 });

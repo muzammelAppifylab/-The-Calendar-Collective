@@ -260,9 +260,75 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (meetingMode.current === 'down') throw new TypeError('fetch failed');
     return fakeMeetings(method, path, body);
   }
+  // File storage (`src/platform/files.ts`): uploads, the storage's own PUT, complete, links, delete.
+  if (url.startsWith(`${PLATFORM}/api/site/v1/files`)) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('files without the Site Key');
+    return fakeFiles((init?.method ?? 'GET').toUpperCase(), url.slice(`${PLATFORM}/api/site/v1/files`.length), init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
+  }
+  if (url.startsWith(`${PLATFORM}/__storage/`)) {
+    const id = new URL(url).pathname.split('/')[2]!;
+    const file = storedFiles.get(id);
+    if (!file) return new Response('', {status: 404});
+    if ((init?.method ?? 'GET').toUpperCase() === 'PUT') {
+      const bytes = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer());
+      // The storage takes exactly the size and type the upload was signed for.
+      if (bytes.byteLength !== file.size || new Headers(init?.headers).get('content-type') !== file.contentType) return new Response('<Error/>', {status: 403});
+      file.bytes = bytes;
+      return new Response('', {status: 200});
+    }
+    if (file.status !== 'ready' || !file.bytes) return new Response('', {status: 404});
+    return new Response(new Blob([file.bytes as Uint8Array<ArrayBuffer>]), {status: 200, headers: {'content-type': file.contentType}});
+  }
   if (url.startsWith(PLATFORM)) return new Response('{}', {status: 404});
   return realFetch(input, init);
 };
+
+/** A file the fake storage keeps: what the upload asked for, then its bytes. */
+export interface FakeFile {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  visibility: string;
+  status: 'pending' | 'ready';
+  bytes?: Uint8Array;
+}
+export const storedFiles = new Map<string, FakeFile>();
+/** `ok`, or `needs_pack` (every upload: E_STORAGE_NEEDS_PACK, 402). */
+export const storageMode: {current: 'ok' | 'needs_pack'} = {current: 'ok'};
+
+function fakeFiles(method: string, path: string, body: Record<string, unknown> | null): Response {
+  const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
+  const error = (status: number, code: string) => json(status, {errors: [{code, message: code}]});
+  const shape = (f: FakeFile) => ({id: f.id, name: f.name, contentType: f.contentType, size: f.size, visibility: f.visibility, status: f.status, environment: 'staging', createdAt: new Date().toISOString(), completedAt: null});
+  if (method === 'POST' && path === '/uploads') {
+    if (storageMode.current === 'needs_pack') return error(402, 'E_STORAGE_NEEDS_PACK');
+    const id = `file_${String(storedFiles.size + 1).padStart(26, '0')}`;
+    const file: FakeFile = {id, name: String(body?.name), contentType: String(body?.contentType), size: Number(body?.size), visibility: String(body?.visibility ?? 'private'), status: 'pending'};
+    storedFiles.set(id, file);
+    const upload = {method: 'PUT', url: `${PLATFORM}/__storage/${id}`, headers: {'content-type': file.contentType}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: true, file: shape(file)};
+    return json(201, {data: {file: shape(file), upload}});
+  }
+  const match = /^\/(file_[0-9a-z]{26})(\/[a-z]+)?$/.exec(path);
+  const file = match ? storedFiles.get(match[1]!) : undefined;
+  if (!file) return error(404, 'E_FILE_NOT_FOUND');
+  const action = match![2] ?? '';
+  if (method === 'POST' && action === '/complete') {
+    if (!file.bytes) return error(409, 'E_FILE_NOT_UPLOADED');
+    file.status = 'ready';
+    return json(200, {data: {file: shape(file)}});
+  }
+  if (method === 'POST' && action === '/url') {
+    if (file.status !== 'ready') return error(409, 'E_FILE_NOT_READY');
+    return json(200, {data: {url: `${PLATFORM}/__storage/${file.id}?sig=test`, expiresAt: new Date(Date.now() + Number(body?.expiresIn ?? 3600) * 1000).toISOString()}});
+  }
+  if (method === 'POST' && action === '/delete') {
+    storedFiles.delete(file.id);
+    return json(200, {data: {deleted: true}});
+  }
+  return error(404, 'E_NOT_FOUND');
+}
 
 /** The 6-digit code in the last sign-in code email to `to`. */
 export function codeFrom(to: string): string {
@@ -284,7 +350,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats" RESTART IDENTITY CASCADE'
+    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
@@ -296,6 +362,8 @@ export async function resetDatabase() {
   meetingCalls.length = 0;
   meetings.clear();
   meetingMode.current = 'ok';
+  storedFiles.clear();
+  storageMode.current = 'ok';
   ownerTickets.clear();
   platformOwner.current = null;
   resetOwnerSeatForTests();

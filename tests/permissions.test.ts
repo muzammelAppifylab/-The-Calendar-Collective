@@ -42,6 +42,8 @@ describe('the permission catalogue', () => {
         'manageOwnBookings',
         'manageBookingSettings',
         'seeBookingEmails',
+        'exportBookings',
+        'exportOwnBookings',
         'manageWebhooks',
       ].sort()
     );
@@ -71,6 +73,8 @@ describe('the permission catalogue', () => {
       manageOwnBookings: false,
       manageBookingSettings: false,
       seeBookingEmails: false,
+      exportBookings: false,
+      exportOwnBookings: false,
       manageWebhooks: false,
     } satisfies Abilities);
     // The type is exact: a key nobody declared does not exist.

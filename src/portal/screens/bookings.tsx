@@ -31,6 +31,7 @@ import {
 } from '../queries';
 import {useMe, when} from '../shared';
 import {BookingCalendar} from './booking-calendar';
+import {ExportCsv} from './export-csv';
 import {
   Badge,
   Button,
@@ -503,6 +504,7 @@ export function Bookings() {
       <PageHeader
         title="Bookings"
         description={`${calendar ? 'Every active booking on a calendar' : 'Every booking, by day'}, in your time (${filter.tz.replaceAll('_', ' ')}).`}
+        actions={!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, type: filter.type, search: filter.search}} />}
       />
 
       {/* Zapier's Zap history: one row of outlined filter fields (icon + label + value), then "Clear all". */}

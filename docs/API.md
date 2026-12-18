@@ -36,6 +36,8 @@ in `src/server/automations.ts`.
 | `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
 | `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for those bookings |
 | `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) and, on Contacts, their phone numbers (otherwise `•••• 0000`); search contacts by address |
+| `site:booking:export` | `exportBookings` | admin | export the Bookings and Contacts lists as CSV (every booking; needs `site:booking:read` too, else as `_own`) |
+| `site:booking:export_own` | `exportOwnBookings` | nobody | the same for the bookings they may see with `_own` |
 | `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
 | `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
 | `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
@@ -591,6 +593,36 @@ the person (as a list row) and their bookings you may see, newest first, 25 a pa
 `nextCursor`). 404 for a person you may not see (another host's guest, a `g` id of a booking outside your
 scope). TWO statements, side by side.
 
+## Staff: CSV exports (`site:booking:export` / `_own`, and the matching read)
+
+An export holds exactly what its list shows that person: the same filter, order, scope (`_own` when either the
+export or the read permission is `_own`) and masking (addresses, phone numbers and email answers whole only with
+`site:booking:emails`). It is made by a job (`booking-exports`) and stored as a private platform file; only its
+requester reaches it (anyone else, the owner included, gets a 404).
+
+| Route | Answer |
+| --- | --- |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
+| `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
+| `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope, or `site:booking:emails`, shrank since; 409 `not_ready`; 410 `expired`; 404 not theirs |
+
+`ExportStatus`: `{id, kind, status: running|ready|failed|expired, rows, truncated, fileName, error, createdAt, finishedAt, expiresAt}`.
+
+The file: UTF-8 with a BOM, CRLF, RFC 4180 quoting; a text cell starting with `=`, `+`, `-`, `@`, a tab or a
+carriage return gets a leading `'` (so a spreadsheet never runs it as a formula; a phone number `+44…` too).
+Times are UTC. Bookings columns: Booking ID, Status, Starts, Ends, Guest time zone, Appointment, Hosts, Name,
+Email, Booked as, Where, Where (details), Guests, Price, Cancelled by, Cancel reason, Host note, Answers, Booked
+at. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next booking.
+
+The job reads 1,000 rows a statement on the list's own keyset (bookings: the page and its hosts, 2 statements;
+contacts: 1), builds the file in memory and stores it in one upload (a platform file needs its size up front).
+It stops at 100,000 rows or after 40 s of reading with more left: the file holds what was read, `truncated: true`
+(narrow the filter). Done, it writes the row and audits `booking_export_made` (who, kind, rows, scope, whether
+addresses were whole, the filter's fields; a search only as "searched", never its words). No file storage on the
+site: failed at once with words for people. A file is kept 24 hours (`expired` after), then `booking-cleanup`
+deletes it; the row goes after 30 days.
+
 ## Staff: analytics (`site:booking:read` / `_own`)
 
 ### `GET /site-api/analytics?from=&to=&appointmentId=&hostId=`
@@ -688,7 +720,8 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run) |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run); deletes CSV export files a day after they were finished (10 a run) and their rows after 30 days |
+| `booking-exports` (retries 2, 2 at once) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
 | `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |

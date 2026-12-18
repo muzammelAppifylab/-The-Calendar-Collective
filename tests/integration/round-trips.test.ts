@@ -7,6 +7,8 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {runStatsRollup} from '../../src/server/analytics';
 import {drainEffects, kickDeps} from '../../src/server/effects';
+import {runExportJob} from '../../src/server/exports';
+import {exportJobDeps} from '../../src/server/routes/exports';
 import {drainWebhooks, webhookDeps} from '../../src/server/webhooks/deliver';
 import {newWebhookSecret} from '../../src/server/webhooks/sign';
 import {sendJob} from '../../src/platform/background';
@@ -62,6 +64,7 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
   afterAll(async () => {
     pg.Client.prototype.query = original;
     kickDeps.send = sendJob;
+    exportJobDeps.send = sendJob;
     await db.$disconnect();
   });
   beforeEach(async () => {
@@ -71,7 +74,7 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     await owner.get('/site-api/me');
     expect((await owner.request('PUT', `/site-api/admin/users/${(await db.user.findFirstOrThrow({where: {email: 'admin@example.test'}})).id}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
     kickDeps.send = (async () => ({id: 'job_test', deduplicated: false})) as unknown as typeof kickDeps.send;
-  });
+  }, 60_000);
 
   it('single host: slots, book, reschedule, cancel', async () => {
     const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
@@ -334,4 +337,41 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     expect(note.trips - me.trips).toBeLessThanOrEqual(2);
     expect(same.trips - me.trips).toBeLessThanOrEqual(1);
   }, 90_000);
+
+  it('CSV export (step 2.9): the request, the download link, and the job per batch of 1,000', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const appointmentId = (await db.appointment.findFirstOrThrow({select: {id: true}})).id;
+    const bookings = (from: number, count: number) => db.$executeRaw`
+      INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "email", "first_name", "last_name", "status", "updated_at")
+      SELECT ${appointmentId}, now() - make_interval(hours => g), now() - make_interval(hours => g) + interval '30 minutes', 'e' || g || '@example.test', 'Guest', 'No ' || g, 'CONFIRMED', now()
+      FROM generate_series(${from}::int, ${from + count - 1}::int) g`;
+    await bookings(1, 2500);
+    // The job is run here, by hand, to count it apart from the request.
+    // `local: false`, as live: the request does not wait for the file.
+    exportJobDeps.send = (async () => ({id: 'job_test', list: 'booking-exports', runAt: '', deduplicated: false, local: false})) as typeof sendJob;
+    await admin.get('/site-api/exports/latest?kind=bookings'); // warm the permission cache
+    const me = await trips(() => admin.get('/site-api/me'));
+    const start = async (kind: 'bookings' | 'contacts') => {
+      const req = await trips(() => admin.post('/site-api/exports', {kind, filter: kind === 'bookings' ? {when: 'all', tz: 'UTC'} : {}}));
+      expect(req.value.status).toBe(202);
+      const id = (req.value.json.export as {id: number}).id;
+      const job = await trips(() => runExportJob(db, {id}, {attempt: 1, maxAttempts: 3}));
+      return {req, job, id};
+    };
+    const three = await start('bookings'); // 2,500 rows: 3 batches
+    await bookings(2501, 1000);
+    const four = await start('bookings'); // 3,500 rows: 4 batches
+    const people = await start('contacts'); // 3,500 people: 4 batches
+    const link = await trips(() => admin.get(`/site-api/exports/${four.id}/download`));
+    expect(link.value.status).toBe(200);
+    const perBatch = four.job.trips - three.job.trips;
+    report(`export request: ${three.req.trips} trips (${three.req.trips - me.trips} beyond the sign-in check); rows: ${three.req.rows || 'none'}`);
+    report(`export job, bookings: ${perBatch} trips a batch of 1,000 + ${three.job.trips - 3 * perBatch} for the run; rows: ${four.job.rows || 'none'}`);
+    report(`export job, contacts: ${people.job.trips} trips for 4 batches; rows: ${people.job.rows || 'none'}`);
+    report(`export download link: ${link.trips} trips (${link.trips - me.trips} beyond); rows: ${link.rows || 'none'}`);
+    expect(three.req.trips - me.trips).toBeLessThanOrEqual(1);
+    expect(perBatch).toBeLessThanOrEqual(2);
+    expect(link.trips - me.trips).toBeLessThanOrEqual(3);
+  }, 120_000);
 });

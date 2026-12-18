@@ -982,7 +982,20 @@ async function byToken<S extends Prisma.BookingSelect>(
 
 /* ---------------------------- admin filters ---------------------------- */
 
-const adminQuery = validator('query', (value, c) => {
+/** The staff list's filter, as `GET /bookings/admin` and its CSV export (step 2.9) take it. */
+export type AdminFilter = {
+  when: BookingFilter;
+  tz: string;
+  from: string;
+  to: string;
+  status: string;
+  type: string;
+  appointmentId: number | undefined;
+  search: string;
+};
+
+/** Checks the staff list's filter (query strings). Pure. */
+export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | {fields: Fields} {
   const when = (typeof value.when === 'string' && value.when ? value.when : 'upcoming') as BookingFilter;
   const fields: Fields = {};
   if (!(BOOKING_FILTERS as readonly string[]).includes(when)) fields.when = 'Choose a period.';
@@ -1001,9 +1014,15 @@ const adminQuery = validator('query', (value, c) => {
   if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
   const appointmentId = typeof value.appointmentId === 'string' && value.appointmentId ? idOf(value.appointmentId) : undefined;
   const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
+  if (Object.keys(fields).length) return {fields};
+  return {when, tz, from, to, status, type, appointmentId, search};
+}
+
+const adminQuery = validator('query', (value, c) => {
+  const parsed = parseAdminFilter(value);
+  if ('fields' in parsed) return c.json(invalid(parsed.fields), 422);
   const cursor = typeof value.cursor === 'string' && /^\d{1,15}\.\d{1,10}$/.test(value.cursor) ? value.cursor : '';
-  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {when, tz, from, to, status, type, appointmentId, search, cursor};
+  return {...parsed, cursor};
 });
 
 const calendarQuery = validator('query', (value, c) => {
@@ -1052,7 +1071,7 @@ export function filterWindow(when: BookingFilter, tz: string, now: Date, from = 
   }
 }
 
-const adminSelect = {
+export const adminSelect = {
   id: true,
   status: true,
   startsAt: true,
@@ -1079,7 +1098,7 @@ const adminSelect = {
 
 type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
 
-async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
+export async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
   const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
   if (!unique.length) return new Map();
   const users = await db.user.findMany({
@@ -1163,12 +1182,57 @@ const ownBookings = (me: number): Prisma.BookingWhereInput => ({OR: [{appointmen
 const hostOfSql = (me: number) => Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
     OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
 
+/** The bookings a scope reaches, on the booking aliased `b`: all, or (`own`) the ones `me` hosts. */
+export const scopeSql = (all: boolean, me: number): Prisma.Sql => (all ? Prisma.sql`true` : hostOfSql(me));
+
 /** The bookings `codename` reaches, on the booking aliased `b`: all, or (`_own`) the ones the viewer hosts. */
 export async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
   const scope = await permissionScope(c, codename);
-  if (scope === 'all') return Prisma.sql`true`;
-  return hostOfSql((c.var as {viewer: Viewer}).viewer.id!);
+  return scopeSql(scope === 'all', (c.var as {viewer: Viewer}).viewer.id!);
 }
+
+/**
+ * The staff list's `where` for a filter (without the page's cursor) and its order: the window in the admin's
+ * zone, status, type, appointment, the search (names; an address only with `fullEmails`, which costs one
+ * bounded lookup of matching accounts) and the scope (`all`, else the bookings `me` hosts). The list and its
+ * CSV export (step 2.9) both use it, so an export holds exactly what the list shows.
+ */
+export async function adminBookingsWhere(
+  db: PrismaClient,
+  q: AdminFilter,
+  o: {all: boolean; me: number; fullEmails: boolean; now: Date}
+): Promise<{where: Prisma.BookingWhereInput; order: 'asc' | 'desc'}> {
+  const window = filterWindow(q.when, q.tz, o.now, q.from, q.to);
+  let searchWhere: Prisma.BookingWhereInput | undefined;
+  if (q.search) {
+    const or: Prisma.BookingWhereInput[] = [
+      {firstName: {contains: q.search, mode: 'insensitive'}},
+      {lastName: {contains: q.search, mode: 'insensitive'}},
+    ];
+    if (o.fullEmails && q.search.includes('@')) {
+      const needle = q.search.toLowerCase();
+      const users = await db.user.findMany({where: {email: {contains: needle}}, select: {id: true}, take: 50});
+      or.push({email: {contains: needle}});
+      if (users.length) or.push({userId: {in: users.map(u => u.id)}});
+    }
+    searchWhere = {OR: or};
+  }
+  const where: Prisma.BookingWhereInput = {
+    AND: [
+      window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
+      q.status ? {status: q.status} : {},
+      q.appointmentId ? {appointmentId: q.appointmentId} : {},
+      q.type ? {appointment: {type: q.type}} : {},
+      o.all ? {} : ownBookings(o.me),
+      searchWhere ?? {},
+    ],
+  };
+  return {where, order: window.order};
+}
+
+/** Keyset: the bookings after `(at, id)` in the list's order. */
+export const afterBooking = (order: 'asc' | 'desc', at: Date, id: number): Prisma.BookingWhereInput =>
+  order === 'asc' ? {OR: [{startsAt: {gt: at}}, {startsAt: at, id: {gt: id}}]} : {OR: [{startsAt: {lt: at}}, {startsAt: at, id: {lt: id}}]};
 
 /** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
 async function staffWhere(c: Context, codename: string, id: number): Promise<Prisma.BookingWhereInput> {
@@ -1639,48 +1703,18 @@ export const bookingRoutes = new Hono()
     const q = c.req.valid('query');
     const db = c.var.db;
     const [scope, fullEmails] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    const window = filterWindow(q.when, q.tz, new Date(), q.from, q.to);
-
-    // Search: names (both kinds of booker); an address only for holders of `site:booking:emails`.
-    let searchWhere: Prisma.BookingWhereInput | undefined;
-    if (q.search) {
-      const or: Prisma.BookingWhereInput[] = [
-        {firstName: {contains: q.search, mode: 'insensitive'}},
-        {lastName: {contains: q.search, mode: 'insensitive'}},
-      ];
-      if (fullEmails && q.search.includes('@')) {
-        const needle = q.search.toLowerCase();
-        const users = await db.user.findMany({where: {email: {contains: needle}}, select: {id: true}, take: 50});
-        or.push({email: {contains: needle}});
-        if (users.length) or.push({userId: {in: users.map(u => u.id)}});
-      }
-      searchWhere = {OR: or};
-    }
+    const {where, order} = await adminBookingsWhere(db, q, {all: scope === 'all', me: c.var.viewer.id!, fullEmails, now: new Date()});
 
     let cursorWhere: Prisma.BookingWhereInput | undefined;
     if (q.cursor) {
       const [ms, cid] = q.cursor.split('.').map(Number);
-      const at = new Date(ms!);
-      cursorWhere =
-        window.order === 'asc'
-          ? {OR: [{startsAt: {gt: at}}, {startsAt: at, id: {gt: cid!}}]}
-          : {OR: [{startsAt: {lt: at}}, {startsAt: at, id: {lt: cid!}}]};
+      cursorWhere = afterBooking(order, new Date(ms!), cid!);
     }
 
     const rows = await db.booking.findMany({
-      where: {
-        AND: [
-          window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
-          q.status ? {status: q.status} : {},
-          q.appointmentId ? {appointmentId: q.appointmentId} : {},
-          q.type ? {appointment: {type: q.type}} : {},
-          scope !== 'all' ? ownBookings(c.var.viewer.id!) : {},
-          searchWhere ?? {},
-          cursorWhere ?? {},
-        ],
-      },
+      where: {AND: [where, cursorWhere ?? {}]},
       select: adminSelect,
-      orderBy: [{startsAt: window.order}, {id: window.order}],
+      orderBy: [{startsAt: order}, {id: order}],
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);

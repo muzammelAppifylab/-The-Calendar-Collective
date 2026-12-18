@@ -105,7 +105,7 @@ describe.skipIf(!DATABASE_URL)('contacts and host notes (integration, real Postg
     await giveRole('reader@example.test', 'reader', ['site:booking:read']);
     hostId = await userId('host@example.test');
     otherId = await userId('other@example.test');
-  });
+  }, 60_000);
 
 
   it('one row per person; keyset pages never skip or repeat, with ties on names and times; accounts, then guests by address', async () => {

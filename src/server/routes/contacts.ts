@@ -34,15 +34,18 @@ type Fields = Record<string, string>;
 const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 
 /** `u12` / `g345` → its kind and number (validated by `CONTACT_ID_RE`). */
-const handleOf = (value: string): {kind: 'u' | 'g'; id: number} | null =>
+export const handleOf = (value: string): {kind: 'u' | 'g'; id: number} | null =>
   CONTACT_ID_RE.test(value) ? {kind: value[0] as 'u' | 'g', id: Number(value.slice(1))} : null;
 
 /** A LIKE prefix: `\`, `%` and `_` typed by the viewer match themselves. */
 const prefix = (text: string) => `${text.replace(/[\\%_]/g, '\\$&')}%`;
 
+/** The contacts search as the list takes it: spaces folded. Pure. */
+export const contactSearchOf = (value: unknown) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '');
+
 const listQuery = validator('query', (value, c) => {
   const fields: Fields = {};
-  const search = typeof value.search === 'string' ? value.search.trim().replace(/\s+/g, ' ') : '';
+  const search = contactSearchOf(value.search);
   if (search.length > L.search) fields.search = `Search with at most ${L.search} characters.`;
   const raw = typeof value.cursor === 'string' ? value.cursor : '';
   const cursor = raw ? handleOf(raw) : null;
@@ -102,13 +105,17 @@ function whoSql(handle: {kind: 'u' | 'g'; id: number}, scope: Prisma.Sql): Prism
   return Prisma.sql`b."user_id" IS NULL AND b."email" = (SELECT b."email" FROM "bookings" b WHERE b."id" = ${handle.id} AND b."user_id" IS NULL AND ${scope})`;
 }
 
-/** One page of contacts: ONE statement (accounts, then guest addresses, each walked on its index). */
+/**
+ * One page of contacts: ONE statement (accounts, then guest addresses, each walked on its index). `limit`: the
+ * page's size (25 for the list; the CSV export reads 1,000 at a time).
+ */
 export async function listContacts(
   db: PrismaClient,
-  o: {scope: Prisma.Sql; full: boolean; search: string; cursor: {kind: 'u' | 'g'; id: number} | null}
+  o: {scope: Prisma.Sql; full: boolean; search: string; cursor: {kind: 'u' | 'g'; id: number} | null; limit?: number}
 ): Promise<ContactsPage> {
   const {scope, full, search, cursor} = o;
-  const take = L.page + 1;
+  const size = o.limit ?? L.page;
+  const take = size + 1;
   // Accounts first (by id), then guests (by address): a guest cursor skips the accounts.
   const accounts = cursor?.kind !== 'g';
   const afterUser = cursor?.kind === 'u' ? cursor.id : 0;
@@ -159,8 +166,8 @@ export async function listContacts(
     JOIN "bookings" nb ON nb."id" = p.newest_id
     LEFT JOIN "users" u ON u."id" = p."user_id"
     ORDER BY p.k, p."user_id", p."email"`;
-  const items = rows.slice(0, L.page).map(r => toContact(r, full));
-  return {items, nextCursor: rows.length > L.page ? (items.at(-1)?.id ?? null) : null};
+  const items = rows.slice(0, size).map(r => toContact(r, full));
+  return {items, nextCursor: rows.length > size ? (items.at(-1)?.id ?? null) : null};
 }
 
 type BookingSqlRow = {id: number; status: string; starts_at: Date; ends_at: Date; appointment_id: number; title: string; has_note: boolean};

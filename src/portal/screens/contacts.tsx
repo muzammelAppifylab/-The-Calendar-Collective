@@ -5,6 +5,7 @@ import {CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {contactQuery, contactsQuery} from '../queries';
 import {useMe} from '../shared';
+import {ExportCsv} from './export-csv';
 import {
   Button,
   Card,
@@ -130,6 +131,7 @@ export function Contacts() {
       <PageHeader
         title="Contacts"
         description={`Everyone who booked, with their bookings.${emails ? '' : ' Email addresses and phone numbers are partly hidden for your role.'}`}
+        actions={<ExportCsv kind="contacts" filter={{search}} />}
       />
       <div className="toolbar">
         <form className="contacts-search" role="search" onSubmit={onSearch} noValidate>
