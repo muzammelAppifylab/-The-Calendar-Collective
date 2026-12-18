@@ -5,7 +5,9 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
-import {kickDeps} from '../../src/server/effects';
+import {drainEffects, kickDeps} from '../../src/server/effects';
+import {drainWebhooks, webhookDeps} from '../../src/server/webhooks/deliver';
+import {newWebhookSecret} from '../../src/server/webhooks/sign';
 import {sendJob} from '../../src/platform/background';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
@@ -223,4 +225,55 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
       report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
     }
   }, 90_000);
+
+  it('webhooks (step 2.6): book, reschedule and cancel make the same trips and rows with a webhook on; the drain adds the rest', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    await visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC`); // warm the cache
+    const {createHash} = await import('node:crypto');
+    const life = async (email: string, hour: number, token: string) => {
+      const book = await trips(() => visitor.post('/site-api/bookings', {appointment: 'intro-call', start: slot(hour), timezone: 'UTC', firstName: 'A', lastName: 'B', email, answers: {}}));
+      expect(book.value.status).toBe(201);
+      const id = (await db.booking.findFirstOrThrow({where: {email}, select: {id: true}})).id;
+      await db.booking.update({where: {id}, data: {manageTokenHash: createHash('sha256').update(token).digest('hex')}});
+      const move = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(hour + 1)}));
+      expect(move.value.status).toBe(200);
+      const cancel = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/cancel`));
+      expect(cancel.value.status).toBe(200);
+      return {book, move, cancel};
+    };
+    await life('w@example.test', 4, 'W'.repeat(43)); // warm every first-time read
+    const before = await life('a@example.test', 8, 'A'.repeat(43));
+    await db.webhookSubscription.create({data: {url: 'https://hooks.example.com/in', events: 15, secret: newWebhookSecret(), createdBy: 0}});
+    const after = await life('b@example.test', 12, 'B'.repeat(43));
+    for (const what of ['book', 'move', 'cancel'] as const) {
+      expect(after[what].trips, what).toBe(before[what].trips);
+      expect(after[what].rows.replace(/\d+/g, 'n'), what).toBe(before[what].rows.replace(/\d+/g, 'n'));
+      report(`webhooks ${what}: ${before[what].trips} trips without, ${after[what].trips} with a webhook on; rows: ${after[what].rows || 'none'}`);
+    }
+
+    // The drain, one booking at a time: without a webhook, then with one (a new booking each).
+    const drainOne = async (email: string, hour: number) => {
+      await db.$executeRaw`DELETE FROM "booking_fx_queue"`;
+      expect((await visitor.post('/site-api/bookings', {appointment: 'intro-call', start: slot(hour), timezone: 'UTC', firstName: 'A', lastName: 'B', email, answers: {}})).status).toBe(201);
+      return trips(() => drainEffects(db, 'https://platform.example.test'));
+    };
+    await db.webhookSubscription.updateMany({data: {status: 'off'}});
+    const fxOff = await drainOne('c@example.test', 16);
+    await db.webhookSubscription.updateMany({data: {status: 'active'}});
+    const fxOn = await drainOne('d@example.test', 18);
+    report(`webhooks outbox drain per booking: ${fxOff.trips} trips with no webhook on, ${fxOn.trips} with one; rows: ${fxOn.rows || 'none'}`);
+    // The delivery the drain queued, posted.
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "status" = 'cancelled' WHERE "booking_id" <> (SELECT max("booking_id") FROM "webhook_deliveries")`;
+    webhookDeps.fetch = async () => new Response(null, {status: 200});
+    try {
+      const post = await trips(() => drainWebhooks(db));
+      expect(post.value.delivered).toBe(1);
+      report(`webhooks delivery drain (one delivery): ${post.trips} trips; rows: ${post.rows || 'none'}`);
+    } finally {
+      webhookDeps.fetch = (url, init) => fetch(url, init);
+    }
+  }, 120_000);
 });

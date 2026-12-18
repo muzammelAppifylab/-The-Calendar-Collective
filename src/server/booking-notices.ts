@@ -10,6 +10,7 @@ import {BOOKING_LIMITS, changeWindowText} from '../lib/booking';
 import {enqueueEffects} from './effects';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {releaseHosts} from './pool';
+import {purgeWebhookDeliveries} from './webhooks/deliver';
 
 export {whereLine};
 
@@ -25,7 +26,7 @@ export {whereLine};
  *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
  *                                             confirmations that never went out again, purge single-use
  *                                             links 30 days after they expire, purge done
- *                                             automation notices after 30 days
+ *                                             automation notices and webhook deliveries after 30 days
  *   booking-reminders  {bookingId, startsAt}  RETIRED (step 2.2): old jobs still waiting arm their
  *                                             booking's notices (`runRetiredReminder`); nothing sends it
  *   booking-emails     {bookingId, kind}      OLD jobs still waiting from before the outbox: they queue the
@@ -200,6 +201,8 @@ const bookingForEmail = {
   effectsVersion: true,
   cancelReason: true,
   cancelNote: true,
+  cancelledAt: true,
+  noShowAt: true,
   confirmationSentAt: true,
   lastNotice: true,
   locationKind: true,
@@ -618,4 +621,6 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       SELECT "id" FROM "one_off_links" WHERE "expires_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
       ORDER BY "expires_at" LIMIT 5000
     )`;
+  // 6. Webhook deliveries go 30 days after they were made (delivered or not), 5,000 at a time (step 2.6).
+  await purgeWebhookDeliveries(db, now);
 }

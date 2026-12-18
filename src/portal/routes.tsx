@@ -45,6 +45,7 @@ import {
   timeOffQuery,
   twoFactorQuery,
   usersQuery,
+  webhooksQuery,
 } from './queries';
 import {visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
@@ -155,6 +156,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
+  {to: '/webhooks', label: 'Webhooks', icon: 'code', ability: 'manageWebhooks'},
   {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
   {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
   {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
@@ -504,6 +506,13 @@ const automationsRoute = createRoute({
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER))),
   component: lazyRouteComponent(() => import('./screens/automations'), 'Automations'),
 });
+const webhooksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/webhooks',
+  staticData: {title: 'Webhooks'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(webhooksQuery)),
+  component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
+});
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/profile',
@@ -573,6 +582,7 @@ export const routeTree = rootRoute.addChildren([
   appointmentsRoute,
   availabilityRoute,
   automationsRoute,
+  webhooksRoute,
   profileRoute,
   bookingsRoute,
   embedsRoute,

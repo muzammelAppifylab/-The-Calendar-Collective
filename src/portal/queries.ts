@@ -275,6 +275,21 @@ export const oneOffLinksQuery = (appointmentId: number) =>
     queryFn: () => bookingApi.oneOffLinks(appointmentId),
   });
 
+/** Every outgoing webhook (at most 20: one page). */
+export const webhooksQuery = queryOptions({
+  queryKey: ['webhooks'],
+  queryFn: () => bookingApi.webhooks(),
+});
+
+/** A webhook's recent deliveries, newest first, a page at a time. */
+export const webhookDeliveriesQuery = (id: number) =>
+  infiniteQueryOptions({
+    queryKey: ['webhooks', id, 'deliveries'],
+    queryFn: ({pageParam}) => bookingApi.webhookDeliveries(id, pageParam ?? undefined),
+    initialPageParam: null as string | null,
+    getNextPageParam: last => last.next,
+  });
+
 /** One schedule with its hours (the edit drawer). */
 export const scheduleQuery = (id: number) =>
   queryOptions({

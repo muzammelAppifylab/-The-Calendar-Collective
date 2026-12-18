@@ -154,6 +154,20 @@ function describe(event: AuditRow): Line {
       return {who, what: `made a single-use link for appointment #${typeof meta.appointmentId === 'number' ? meta.appointmentId : '?'}`, icon: 'link', tone: 'brand'};
     case 'one_off_link_revoked':
       return {who, what: `revoked single-use link #${id}`, icon: 'link', tone: 'warning'};
+    case 'webhook_created':
+      return {who, what: `added webhook #${id}`, icon: 'link', tone: 'brand'};
+    case 'webhook_updated':
+      return {who, what: `changed webhook #${id}`, icon: 'link'};
+    case 'webhook_on':
+      return {who, what: `turned on webhook #${id}`, icon: 'link'};
+    case 'webhook_off':
+      return {who, what: `turned off webhook #${id}`, icon: 'link', tone: 'warning'};
+    case 'webhook_secret_rotated':
+      return {who, what: `made a new secret for webhook #${id}`, icon: 'key'};
+    case 'webhook_deleted':
+      return {who, what: `deleted webhook #${id}`, icon: 'trash', tone: 'danger'};
+    case 'webhook_tested':
+      return {who, what: `sent a test to webhook #${id}`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
     case 'booking_cancelled':
@@ -205,6 +219,7 @@ const KIND_BADGE: Record<ActivityKind, {label: string; tone: 'neutral' | 'info' 
   roles: {label: 'Access', tone: 'info'},
   appointments: {label: 'Appointment', tone: 'neutral'},
   bookings: {label: 'Booking', tone: 'neutral'},
+  webhooks: {label: 'Webhook', tone: 'info'},
 };
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;

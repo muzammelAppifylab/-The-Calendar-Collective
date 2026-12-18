@@ -41,6 +41,7 @@ in `src/server/automations.ts`.
 | `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
 | `site:host_profile:manage` | `manageHostProfiles` | admin | every host's public page (address, bio, time zone) |
 | `site:host_profile:manage_own` | `manageOwnHostProfile` | nobody | their own public page |
+| `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
 caller may not reach answers **404** (never 403), so ids are not confirmed.
@@ -421,6 +422,78 @@ expiresAt, createdAt}`: never the token or its hash.
 | `POST /site-api/one-off-links` | body `{appointmentId, maxUses? (1–100, default 1), expiresInDays? (1–90, default 30)}`; 201 `{link, path}`, `path` = `/book/<slug>/?link#<token>`: the ONLY time the token is shown (prefix the site's origin); 409 `too_many_links`; 422 (`fields.maxUses` / `expiresInDays`); audited (`one_off_link_created`) |
 | `DELETE /site-api/one-off-links/:id` | revoke: the row is deleted and the link stops at once (`404 link_not_found` for the invitee); `{ok: true}`; bookings made through it stay; audited (`one_off_link_revoked`) |
 
+## Owner: outgoing webhooks (`site:webhook:manage`)
+
+Booking events POSTed to the owner's other tools (`src/server/routes/webhooks.ts`,
+`src/server/webhooks/`). No role has the permission by default: a webhook sends booking data out of the
+site, so only the owner (`*`), or someone they grant it to, manages them. At most 20 per site.
+`WebhookSubscription` = `{id, url, events, status, failingSince, secretHint, notifyEmail, createdAt}`;
+`status` is `active`, `off` (turned off here), `gone` (the receiver answered 410) or `failing` (every
+delivery failed for 24 hours). Never the secret: `secretHint` is its last 4 characters.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/webhooks` | `{items: WebhookSubscription[], events, max}`; `private, no-store` |
+| `POST /site-api/webhooks` | body `{url, events: ('booking.created' \| 'booking.rescheduled' \| 'booking.cancelled' \| 'booking.no_show')[], notifyEmail?}`; 201 `{subscription, secret}`: the ONLY time the secret is shown; 409 `too_many_webhooks`; 422 (`fields.url` / `events` / `notifyEmail`); audited (`webhook_created`) |
+| `PATCH /site-api/webhooks/:id` | any of `{url, events, enabled, notifyEmail}`; `enabled: true` turns it on and restarts its failing clock, `false` turns it off (its waiting deliveries are cancelled, not sent); `{subscription}`; audited |
+| `POST /site-api/webhooks/:id/rotate` | `{subscription, secret}`: a new secret, shown once; the old one stops at once (waiting retries are signed with the new one) |
+| `DELETE /site-api/webhooks/:id` | with its deliveries; `{ok: true}` |
+| `POST /site-api/webhooks/:id/test` | one signed `webhook.test` now, no retry, kept in its deliveries, never moves its failing clock: `{ok, status, error, eventId}`; 429 `too_many_tests` within 10 s of the last |
+| `GET /site-api/webhooks/:id/deliveries?before=<id>` | `{items, next}`: 25 a page, newest first; each `{id, eventId, event, bookingId, status, attempts, responseCode, error, createdAt, deliveredAt, nextAt}`, never the body or the receiver's answer |
+
+**The address.** `https://` on the standard port, a public domain name: never an IP address (any
+notation, v4 or v6), `localhost`, a single-label name, a private or reserved suffix (`.local`,
+`.internal`, `.lan`, `.home.arpa`, `.corp`, `.test`…) or an "IP echo" name (`nip.io`, `sslip.io`,
+`lvh.me`…). Checked on save and again before every send; a redirect is never followed.
+
+**What is sent.** A JSON body, Standard Webhooks' shape:
+
+```json
+{"type": "booking.rescheduled", "timestamp": "2027-01-05T09:12:03.120Z", "data": {
+  "booking": {"id": 77, "version": 2, "status": "CONFIRMED", "startsAt": "2027-01-06T10:00:00.000Z",
+    "endsAt": "2027-01-06T11:00:00.000Z", "durationMin": 60, "timezone": "Europe/London",
+    "appointment": {"id": 3, "slug": "intro-call", "title": "Intro call"}, "hostIds": [5],
+    "userId": null, "guestCount": 1, "location": {"kind": "PLATFORM_MEETING"}},
+  "previous": {"startsAt": "2027-01-05T10:00:00.000Z", "endsAt": "2027-01-05T11:00:00.000Z"}}}
+```
+
+`booking.cancelled` adds `cancellation: {by, at}` (`by`: `invitee`, `host`…); `booking.no_show` adds
+`noShowAt`. Ids, times and the appointment only: never a token or link, an email address, a phone
+number, a name, the answers or the cancel note (look the booking up in the dashboard). Each change is
+sent once: `booking.created` when a booking is confirmed (a paid one once paid), `booking.rescheduled`
+when it moves (`previous`: where from; `null` if it was announced before webhooks existed),
+`booking.cancelled` when a confirmed booking is cancelled, `booking.no_show` when a host marks it.
+**A reschedule is ONE `booking.rescheduled`**, not Calendly's `invitee.canceled` + `invitee.created`
+pair: the booking keeps its id through a move here, so one event with both times is what a receiver
+needs, and it can't see a cancel that isn't one.
+
+**Headers** ([Standard Webhooks](https://www.standardwebhooks.com)): `webhook-id` (a ULID, the same on
+every retry of that event: dedupe on it), `webhook-timestamp` (unix seconds of this try),
+`webhook-signature` (`v1,<base64 HMAC-SHA256(secret, "<id>.<timestamp>.<body>")>`, the key being the
+base64 after `whsec_`). Check it with the `standardwebhooks` library, over the RAW body:
+
+```ts
+import {Webhook} from 'standardwebhooks'; // npm i standardwebhooks (pip install standardwebhooks, …)
+
+const wh = new Webhook(process.env.BOOKING_WEBHOOK_SECRET); // the whsec_… shown once
+app.post('/bookings', express.raw({type: 'application/json'}), (req, res) => {
+  try {
+    const event = wh.verify(req.body.toString('utf8'), req.headers); // throws when forged or older than 5 minutes
+    // seen req.headers['webhook-id'] before? answer 200 and stop
+    res.sendStatus(200);
+  } catch {
+    res.sendStatus(400);
+  }
+});
+```
+
+**Delivery.** Queued by the outbox drain (below) and posted in the same `booking-effects` run, within
+about a minute of the change: 5 s timeout, any 2xx is delivered. Anything else is tried again after 2, 5,
+15, then 60 minutes, at most 8 tries or 24 hours, then given up. **410 Gone** turns the webhook off at
+once (`gone`). A webhook whose deliveries have all failed for 24 hours is turned off (`failing`) and
+`notifyEmail` (or the address of whoever made it; the platform owner's account has none: logged) gets
+one email. Turn it back on here once the receiver works; deliveries are kept 30 days.
+
 ## Host pages (`site:host_profile:manage`, or `_own` for their own)
 
 A host's public page lives at `/u/<slug>/` (`host_profiles`, one row per host, the same row as
@@ -519,7 +592,7 @@ outbox `booking_fx_queue`, and the request then asks for one run (`booking-effec
 `fx-<minute>`: at most one job added a minute however many bookings arrive). A refused ask loses
 nothing: the row waits for the every-minute schedule. A run (`src/server/effects.ts`) claims due rows
 with `FOR UPDATE SKIP LOCKED` (two runs never take the same booking), works up to 4 at once for at
-most 30 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
+most 25 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
 Per booking, from its current state:
 
 | Step | What |
@@ -527,6 +600,7 @@ Per booking, from its current state:
 | platform meeting | a booking that chose `PLATFORM_MEETING` (a booking from before step 2.4 with no place of its own: the appointment's first; `LINK`, `IN_PERSON` and the phone kinds never get one): one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
 | confirmation | CONFIRMED, not sent yet: invitee (when, the chosen place (their own number masked) or the join page, the calendar file with that place as `LOCATION`, Google Calendar, the manage link); host: "New booking" with the place in full |
 | automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
+| webhooks | the event this change is (`booking.created`, `.rescheduled`, `.cancelled`, `.no_show`) against what was last announced for the booking (`booking_syncs`, target `webhooks`): ONE statement queues a `webhook_deliveries` row per active webhook that wants it (each once per booking version) and records it. No webhook on: one read, nothing written |
 | guests | right after the invitee's confirmation, once: each guest's invitation with their own token (hashes saved in ONE statement); best effort |
 | rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ each guest and the hosts for cancel and reschedule). The cancel reason goes to the hosts, and to the invitee when a host cancelled, as a template value (`{{reason}}`: the platform fills it in and escapes it) |
 
@@ -539,10 +613,15 @@ key `booking-<id>-notice-<rule>-v<version>-<guest|hosts>`) and marks the batch i
 after the start; nobody to send to) or `failed` (email not set up, refused, or 5 tries). A row a
 reschedule re-armed meanwhile keeps its new state.
 
+Last, the run posts the webhook deliveries that are due (`drainWebhooks`, at most 10 s): the same claim
+(25 a statement, `FOR UPDATE SKIP LOCKED`, back-off in the claim), 4 posts at once, the batch and its
+webhooks marked in one statement. Each stage only starts within what is left of the run (50 s, less the
+longest call it may wait on), and a run that leaves rows due asks for a continuation.
+
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due and single-use links 30 days after they expired (5,000 of each a run) |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run) |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |
 

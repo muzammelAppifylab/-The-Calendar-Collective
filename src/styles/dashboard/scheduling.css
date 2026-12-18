@@ -626,3 +626,35 @@
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-5);
 }
+
+/* Outgoing webhooks (step 2.6): the secret shown once, the events, the deliveries list. */
+.webhook-secret {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.webhook-secret .field {
+  width: 100%;
+}
+
+.webhook-secret code,
+.webhook-url {
+  overflow-wrap: anywhere;
+}
+
+.webhook-events {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.webhook-events legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
