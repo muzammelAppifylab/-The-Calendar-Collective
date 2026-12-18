@@ -72,7 +72,9 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
   "priceKeys": ["consult-50"],                   // [] = free
   "free": false,
-  "guestBookingAllowed": false                   // free AND guest booking on
+  "guestBookingAllowed": false,                  // free AND guest booking on
+  "allowGuests": true,                           // the invitee may add up to 10 guests (one-to-one appointments that allow it)
+  "cancelCutoffMin": 240                         // the invitee's own cancel / reschedule close this many minutes before the start
 }}
 // 404 not_found
 ```
@@ -147,6 +149,7 @@ Auth: none for a FREE appointment while guest booking is on; otherwise signed in
   "location": 1,                             // where: a position in `locations`, or a kind ("PHONE_INVITEE"); required when several are offered
   "phone": "+44 20 7946 0000",               // the invitee's number, required for PHONE_INVITEE (E.164: + and 7–15 digits; spaces, ( ) - . and a leading 00 are fine)
   "duration": 60,                            // one of `durationOptions`; default `durationMin`
+  "guests": ["ana@example.com"],             // optional, ≤ 10 addresses (11 → 422 fields.guests); lower-cased, a repeat dropped, blanks skipped; never the booker's own (422); only when `allowGuests` (422)
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
   "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
 }
@@ -160,7 +163,20 @@ Answers:
  "checkout": {"id": "pcs_…", "mode": "test", "embedded": {…}, "redirectUrl": "/checkout/?id=pcs_…"}}
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
-durationMin /* this booking's own */}, location: {kind, value}, canChange, platformMeeting}`.
+durationMin /* this booking's own */}, location: {kind, value}, canChange, changesCloseAt, guests,
+platformMeeting}`. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
+the appointment's `cancelCutoffMin`); `guests`: the addresses the invitee added, in order.
+
+**Guests** (step 2.5) are inserted by the booking's own statement (`booking_guests`). Each gets the
+booking's confirmation ("Invitation"), rescheduled and cancelled emails from the outbox drain, under
+their own key (`booking-<id>-guest-<n>-…`), never its manage link, never the cancel reason, never an
+automation (a rule's `guest` recipient is the invitee only) and no no-show email. Their invitation
+carries a token of their OWN (only its hash kept) that opens the calendar file (them as the only
+`ATTENDEE`, no manage link) and `/b/<token>/join` (as `guest-<booking>-<n>`); every other `by-token`
+route answers it 404. The platform meeting has room for them. **Not a way to mail strangers**: guests
+only where the appointment allows them (one-to-one), 10 at most, each address at most 3 an hour
+(`guestInvite`, whoever adds it) and 20 guests an hour per IP (`guests`), counted in the same
+rate-limit statement as the booking (`429 rate_limited`).
 `location` is the place chosen when booking (kept by the booking: a later edit of the appointment
 does not move it): `IN_PERSON` the address, `PHONE_HOST` the host's number, `LINK` the host's link
 (only when CONFIRMED, else `null`), `PHONE_INVITEE` the invitee's own number MASKED (`•••• 0000`;
@@ -196,23 +212,25 @@ stored, and it only ever travels in that email. The page reads it from its own U
 | Method + path | Auth | Body | 200 | Errors |
 | --- | --- | --- | --- | --- |
 | `GET /site-api/bookings/by-token/:token` | the token | — | `{booking: BookingView}` | 404 |
-| `POST /site-api/bookings/by-token/:token/cancel` | the token | `{}` | `{booking}` (status CANCELLED; repeating it answers the same) | 404, 409 `too_late` |
+| `POST /site-api/bookings/by-token/:token/cancel` | the token | `{reason?}` (≤ 500, the host sees it) | `{booking}` (status CANCELLED; repeating it answers the same) | 404, 409 `too_late`, 422 `fields.reason` |
 | `POST /site-api/bookings/by-token/:token/reschedule` | the token | `{start, timezone?}` | `{booking}` at the new time | 404, 409 `too_late` / `slot_unavailable` / `not_bookable`, 422 |
-| `GET /site-api/bookings/by-token/:token/invite.ics` | the token | — | `text/calendar` (attachment `booking.ics`), see below | 404 (bad or unknown token, or still unpaid) |
-| `GET /site-api/bookings/by-token/:token/join` | the token | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `LINK` the booking chose, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
+| `GET /site-api/bookings/by-token/:token/invite.ics` | the token, or a guest's | — | `text/calendar` (attachment `booking.ics`), see below | 404 (bad or unknown token, or still unpaid) |
+| `GET /site-api/bookings/by-token/:token/join` | the token, or a guest's | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `LINK` the booking chose, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
 
 The calendar file is always the booking's newest version: times in UTC with the booker's zone in
 `X-WR-TIMEZONE`, `METHOD:PUBLISH` (`CANCEL` once cancelled, `STATUS:CANCELLED`), UID
 `booking-<id>@<site host>` (it never changes, so calendar apps replace their entry), `SEQUENCE` =
 the booking's `version` (+1 on every reschedule and cancel). Its description holds the join page
-and the manage link. The confirmation email links to it, and to Google Calendar's "add" link (which
+and the manage link; each guest is an `ATTENDEE` (a guest's own file: only them, no manage link). The confirmation email links to it, and to Google Calendar's "add" link (which
 carries no token); the manage page shows both.
 
 `/b/<token>/join` (an SSR page, `noindex`, never cached) calls the `join` route and redirects to
 the link it answers; otherwise it says why in words ("starts at …", "cancelled", "ended"). The
 link is asked for per click and never stored, cached or emailed (`docs/agent/meetings.md`).
 
-Cancel / reschedule close 4 hours before the start (`canChange` says so). Pick the new time from
+Cancel / reschedule close the appointment's `cancelCutoffMin` before the start (240 minutes when it
+has none; `canChange` and `changesCloseAt` say so), read fresh in the statement that makes the change;
+staff cancel at any time. A `too_late` message says how long before (`less than 1 day to go`). Pick the new time from
 the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs and `join` share a limit of 20 per 10 minutes per IP. Keep the token out of
 analytics and logs; don't put it in a query string.
 
@@ -245,7 +263,7 @@ a checkout that fails to start gives it back, a payment that fails or runs out l
 | Method + path | Auth | Answer |
 | --- | --- | --- |
 | `GET /site-api/bookings/mine?before=` | signed in | `{items: MyBooking[], nextBefore}` newest first, 25 a page |
-| `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | `{booking: BookingView}`; 404 not mine, 409 `too_late` |
+| `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | body `{reason?}` (≤ 500); `{booking: BookingView}`; 404 not mine, 409 `too_late` (the appointment's cutoff), 422 |
 
 `MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
 location: {kind, value}}` (as in `BookingView`).
@@ -308,6 +326,8 @@ Body (create; every field optional on PATCH):
   "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, // meeting limits, 1–9999; null = none
   "confirmationRedirectUrl": null,    // https only
   "notifyCancelled": true, "notifyNoShow": true,
+  "allowGuests": true,                // the invitee may add up to 10 guests; default true (as Calendly); never on a group appointment (capacity > 1)
+  "cancelCutoffMin": null,            // the invitee's own cancel / reschedule close this many minutes before the start, 0–43200; null = 240
   "reminderMin": 60,                  // CREATE ONLY: its first automation, a reminder X minutes before (5–10080); null/absent = none
   "hostReminders": false,             // CREATE ONLY: and the same reminder to the host. PATCH with either: 422 (edit them in /automations)
   "status": "DRAFT",                  // or "LIVE"
@@ -448,7 +468,9 @@ with `site:booking:emails`); `cursor`.
   "location": {"kind": "PHONE_INVITEE", "value": "+442079460000"}, // the booking's place, every value whole (staff)
   "answersExcerpt": "Topic: Pricing",     // the first answer, ≤ 80 characters (… when cut); null when none
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
-  "priceKey": null, "cancelReason": null, "createdAt": "…",
+  "priceKey": null, "cancelReason": null, // who cancelled: invitee, host, payment_failed, payment_timeout
+  "cancelNote": null,                     // the reason typed when cancelling (≤ 500, plain text: show it as text)
+  "guestCount": 0, "createdAt": "…",
   "hosts": [{"id": 12, "name": "Ana"}]    // who it is booked with: the host, the round-robin host, or every collective host
 }], "nextCursor": "1793786400000.41"}
 // 422 invalid filter
@@ -456,9 +478,9 @@ with `site:booking:emails`); `cursor`.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`); 404 |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
-| `POST /site-api/bookings/admin/:id/cancel` | `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
+| `POST /site-api/bookings/admin/:id/cancel` | body `{reason?}` (≤ 500: kept, and in the invitee's cancelled email); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
 | `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (any of a collective booking's hosts; an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
 
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
@@ -505,7 +527,8 @@ Per booking, from its current state:
 | platform meeting | a booking that chose `PLATFORM_MEETING` (a booking from before step 2.4 with no place of its own: the appointment's first; `LINK`, `IN_PERSON` and the phone kinds never get one): one meeting per booking version (`externalRef` `booking-<id>-v<version>`), its id in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels it. No meetings package / minutes used up: skipped and logged (the emails then say the host will send a link); the platform not answering: tried again later (the emails still go) |
 | confirmation | CONFIRMED, not sent yet: invitee (when, the chosen place (their own number masked) or the join page, the calendar file with that place as `LOCATION`, Google Calendar, the manage link); host: "New booking" with the place in full |
 | automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
-| rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ host for cancel and reschedule) |
+| guests | right after the invitee's confirmation, once: each guest's invitation with their own token (hashes saved in ONE statement); best effort |
+| rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ each guest and the hosts for cancel and reschedule). The cancel reason goes to the hosts, and to the invitee when a host cancelled, as a template value (`{{reason}}`: the platform fills it in and escapes it) |
 
 Then the same run sends the automation emails that are due (`drainNotices`, at most 15 s): it claims
 up to 25 pending rows whose `due_at` has come (`FOR UPDATE SKIP LOCKED`, so two runs never take the

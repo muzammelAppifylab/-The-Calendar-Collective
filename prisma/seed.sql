@@ -122,6 +122,22 @@ WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session', 'sample-offic
   AND b."status" = 'CONFIRMED'
 ON CONFLICT DO NOTHING;
 
+-- Guests, cancel reason, cutoff (step 2.5): Alex's intro call has a guest (an @example.com address that
+-- is never emailed: the sample booking's effects count as done); the strategy session's changes close a
+-- day before; Pat's cancelled session says why. Primary key / IS NULL guards: safe to run twice.
+INSERT INTO "booking_guests" ("booking_id", "position", "email")
+SELECT b."id", 0, 'casey.guest@example.com'
+FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
+WHERE a."slug" = 'sample-intro-call' AND b."email" = 'alex.sample@example.com'
+ON CONFLICT DO NOTHING;
+
+UPDATE "appointments" SET "cancel_cutoff_min" = 1440
+WHERE "slug" = 'sample-strategy-session' AND "cancel_cutoff_min" IS NULL;
+
+UPDATE "bookings" b SET "cancel_reason" = 'invitee', "cancel_note" = 'Something came up at work, sorry.', "cancelled_at" = b."starts_at" - interval '1 day'
+FROM "appointments" a
+WHERE a."id" = b."appointment_id" AND a."slug" = 'sample-strategy-session' AND b."email" = 'pat.test@example.com' AND b."cancel_note" IS NULL;
+
 -- One single-use link on the strategy session (step 2.3), so its list isn't empty. Only a hash is ever
 -- stored, and this one is the hash of a made-up word, not of a real token: nobody can book through it.
 -- Unique `token_hash`: safe to run twice.

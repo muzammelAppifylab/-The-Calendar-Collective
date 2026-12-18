@@ -10,6 +10,9 @@
  * can't shift anything, as the instant is already resolved. The booker's zone goes in X-WR-TIMEZONE as
  * a display hint for Apple and Google.
  *
+ * People who are invited (a booking's guests, step 2.5) are ATTENDEE lines: `mailto:` the address, CN
+ * their name (or the address), quoted, with no `"` inside (RFC 5545 §3.2: a parameter value can't hold one).
+ *
  * RFC 5545: CRLF line ends, TEXT escaping of `\ ; ,` and new lines, folding at 75 octets in UTF-8
  * without splitting a character.
  */
@@ -33,6 +36,21 @@ export interface IcsInput {
   sequence: number;
   /** DTSTAMP: when this file was made. */
   now: Date;
+  /** People invited: one ATTENDEE line each. */
+  attendees?: IcsAttendee[];
+}
+
+export interface IcsAttendee {
+  email: string;
+  name?: string | null;
+}
+
+/** A parameter value (CN): quoted, with no `"` or line break inside. */
+const paramValue = (value: string) => `"${value.replace(/["\r\n]+/g, ' ').trim()}"`;
+
+/** `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN="Ana":mailto:ana@example.com` */
+export function attendeeLine(a: IcsAttendee): string {
+  return `ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;CN=${paramValue(a.name || a.email)}:mailto:${oneLine(a.email).replace(/\s+/g, '')}`;
 }
 
 /** `booking-42@bookings.example.com` */
@@ -97,6 +115,7 @@ export function buildIcs(input: IcsInput): string {
   if (input.description) lines.push(`DESCRIPTION:${escapeIcsText(input.description)}`);
   if (input.location) lines.push(`LOCATION:${escapeIcsText(input.location)}`);
   if (input.url) lines.push(`URL:${oneLine(input.url)}`);
+  for (const a of input.attendees ?? []) lines.push(attendeeLine(a));
   lines.push(`STATUS:${method === 'CANCEL' ? 'CANCELLED' : 'CONFIRMED'}`, 'END:VEVENT', 'END:VCALENDAR');
   return `${lines.map(foldLine).join('\r\n')}\r\n`;
 }
@@ -138,17 +157,19 @@ export interface BookingIcsInput {
   location: string | null;
   /** Where to join (our join page, or the host's own link); null in person. */
   joinUrl: string | null;
-  /** The invitee's manage page. */
-  manageUrl: string;
+  /** The invitee's manage page; null in a guest's file (a guest can't change the booking). */
+  manageUrl: string | null;
+  /** Its guests (the invitee's file: every guest; a guest's file: that guest). */
+  attendees?: IcsAttendee[];
   /** This site's host, for the UID. */
   siteHost: string;
   now: Date;
 }
 
-/** The calendar file of one booking, as its invitee's link serves it. */
+/** The calendar file of one booking, as its invitee's link (or a guest's) serves it. */
 export function bookingIcs(b: BookingIcsInput): string {
   const cancelled = b.status === 'CANCELLED';
-  const description = [!cancelled && b.joinUrl ? `Join: ${b.joinUrl}` : null, `Change or cancel: ${b.manageUrl}`].filter(Boolean).join('\n');
+  const description = [!cancelled && b.joinUrl ? `Join: ${b.joinUrl}` : null, b.manageUrl ? `Change or cancel: ${b.manageUrl}` : null].filter(Boolean).join('\n');
   return buildIcs({
     uid: bookingUid(b.id, b.siteHost),
     title: b.title,
@@ -161,5 +182,6 @@ export function bookingIcs(b: BookingIcsInput): string {
     method: cancelled ? 'CANCEL' : 'PUBLISH',
     sequence: b.version,
     now: b.now,
+    attendees: b.attendees,
   });
 }

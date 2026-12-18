@@ -172,6 +172,36 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     }
   }, 90_000);
 
+  it('guests and cancel reason (step 2.5): book with 3 guests, cancel with a reason', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek, cancelCutoffMin: 60});
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    await visitor.get(`/site-api/appointments/intro-call/slots?from=${day}&to=${day}&tz=UTC`); // warm the cache
+    const book = await trips(() =>
+      visitor.post('/site-api/bookings', {
+        appointment: 'intro-call',
+        start: slot(),
+        timezone: 'UTC',
+        firstName: 'A',
+        lastName: 'B',
+        email: 'a@example.test',
+        answers: {},
+        guests: ['g1@example.test', 'g2@example.test', 'g3@example.test'],
+      })
+    );
+    expect(book.value.status).toBe(201);
+    const id = (await db.booking.findFirstOrThrow({select: {id: true}})).id;
+    const token = 'T'.repeat(43);
+    const {createHash} = await import('node:crypto');
+    await db.booking.update({where: {id}, data: {manageTokenHash: createHash('sha256').update(token).digest('hex')}});
+    const cancel = await trips(() => visitor.post(`/site-api/bookings/by-token/${token}/cancel`, {reason: 'Something came up'}));
+    expect(cancel.value.status).toBe(200);
+    for (const [what, m] of [['guests book', book], ['guests cancel', cancel]] as const) {
+      report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
+    }
+  }, 90_000);
+
   it('single-use link: make one, check it, book through it', async () => {
     const made = await admin.post('/site-api/appointments/manage', {title: 'Private call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', visibility: 'UNLISTED', weeklyHours: allWeek});
     expect(made.status).toBe(201);

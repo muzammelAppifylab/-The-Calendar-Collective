@@ -2,7 +2,7 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {ANSWER_EMAIL_RE, ANSWER_URL_RE, type BookingAdminRow, type BookingAnswer, DATE_RE} from '../../lib/booking';
+import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, DATE_RE} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
@@ -197,23 +197,34 @@ export function Bookings() {
   const details = useQuery({...bookingQuery(viewing ?? 0), enabled: viewing !== null});
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
-  const cancel = useMutation({mutationFn: (id: number) => bookingApi.cancelBooking(id), onSuccess: refresh});
+  const cancel = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelBooking(id, reason), onSuccess: refresh});
   const noShow = useMutation({mutationFn: (id: number) => bookingApi.markNoShow(id), onSuccess: refresh});
   // The host's link into the platform meeting: opened at once, never kept.
   const startMeeting = useMutation({
     mutationFn: (id: number) => bookingApi.startMeeting(id),
     onSuccess: answer => window.location.assign(answer.url),
   });
-  const busyKey = (cancel.isPending && cancel.variables) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || null;
+  const busyKey = (cancel.isPending && cancel.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || null;
 
-  const askCancel = (b: Row) =>
+  const askCancel = (b: Row) => {
+    // The optional reason (step 2.5): kept on the booking and sent to the guest in their cancelled email.
+    let reason = '';
     void confirm({
       title: `Cancel ${b.invitee.name}'s booking?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the guest is told if cancellation emails are on.`,
+      body: (
+        <>
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the guest is told if cancellation emails are on.`}
+          <span className="field">
+            <label htmlFor="staff-cancel-reason">Reason (optional, the guest sees it)</label>
+            <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
+          </span>
+        </>
+      ),
       confirmLabel: 'Cancel booking',
       pendingLabel: 'Cancelling…',
-      action: () => cancel.mutateAsync(b.id),
+      action: () => cancel.mutateAsync({id: b.id, reason: reason.trim()}),
     }).then(ok => ok && toast.success(`Cancelled ${b.invitee.name}'s booking.`));
+  };
 
   const askNoShow = (b: Row) =>
     void confirm({
@@ -400,6 +411,7 @@ export function Bookings() {
                     </p>
                     <p className="bk-guest">
                       with <strong>{b.invitee.name}</strong>
+                      {b.guestCount > 0 && ` + ${b.guestCount} guest${b.guestCount === 1 ? '' : 's'}`}
                     </p>
                     {b.answersExcerpt && <p className="bk-excerpt">{b.answersExcerpt}</p>}
                   </div>
@@ -570,7 +582,10 @@ export function Bookings() {
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
                 {label: 'Payment', value: d.priceKey ? priceName(d.priceKey) : 'Free'},
                 ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: this paid booking was cancelled. Refund it in your payment provider.'}] : []),
+                ...(d.guests.length ? [{label: d.guests.length > 1 ? `Guests (${d.guests.length})` : 'Guest added', value: d.guests.join(', ')}] : []),
                 ...(d.cancelReason ? [{label: 'Why cancelled', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
+                // Plain text, as typed (React escapes it).
+                ...(d.cancelNote ? [{label: 'Reason given', value: <span className="answer-text">{d.cancelNote}</span>}] : []),
                 ...(d.cancelledAt ? [{label: 'Cancelled', value: when(d.cancelledAt)}] : []),
                 ...(d.noShowAt ? [{label: 'Marked no-show', value: when(d.noShowAt)}] : []),
                 {label: 'Booked on', value: when(d.createdAt)},

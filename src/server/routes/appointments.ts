@@ -130,6 +130,10 @@ export interface LiveAppointment {
   minNoticeMin: number;
   capacity: number;
   confirmationRedirectUrl: string | null;
+  /** The invitee may add guests (step 2.5): stored on, and one-to-one (`guestsAllowed`). */
+  allowGuests: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close; null = 240. */
+  cancelCutoffMin: number | null;
   /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
   scheduleId?: number | null;
   weekly: {weekday: number; startMin: number; endMin: number}[];
@@ -157,8 +161,8 @@ export interface LivePoolHost {
   hostLimits: MeetingLimits | null;
 }
 
-/** `v24`: entries from before step 2.4 had no locations or durations; they are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v24:${slug}`;
+/** `v25`: entries from before step 2.5 had no guests or cutoff; they are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v25:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -207,6 +211,8 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
         minNoticeMin: true,
         capacity: true,
         confirmationRedirectUrl: true,
+        allowGuests: true,
+        cancelCutoffMin: true,
         maxPerDay: true,
         maxPerWeek: true,
         maxPerMonth: true,
@@ -266,6 +272,8 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       minNoticeMin: row.minNoticeMin,
       capacity: row.capacity,
       confirmationRedirectUrl: row.confirmationRedirectUrl,
+      allowGuests: row.allowGuests,
+      cancelCutoffMin: row.cancelCutoffMin,
       scheduleId: row.scheduleId,
       weekly: hours.weeklyHours,
       overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
@@ -464,8 +472,16 @@ export function publicAppointment(a: LiveAppointment, guestBookingEnabled: boole
     priceKeys: a.priceKeys,
     free: a.priceKeys.length === 0,
     guestBookingAllowed: guestBookingEnabled && a.priceKeys.length === 0,
+    allowGuests: guestsAllowed(a),
+    cancelCutoffMin: cutoffMinOf(a),
   };
 }
+
+/** Guests may be added: the appointment allows them and is one-to-one (a group slot's seats are its guests). */
+export const guestsAllowed = (a: Pick<LiveAppointment, 'allowGuests' | 'capacity'>) => a.allowGuests && a.capacity === 1;
+
+/** Minutes before the start the invitee's own cancel and reschedule close: the appointment's, else 240. */
+export const cutoffMinOf = (a: {cancelCutoffMin: number | null}) => a.cancelCutoffMin ?? L.changeCutoffMin;
 
 /* ------------------------------- validation ------------------------------- */
 
@@ -522,6 +538,8 @@ export interface AppointmentInput {
   confirmationRedirectUrl?: string | null;
   notifyCancelled?: boolean;
   notifyNoShow?: boolean;
+  allowGuests?: boolean;
+  cancelCutoffMin?: number | null;
   reminderMin?: number | null;
   hostReminders?: boolean;
   maxPerDay?: number | null;
@@ -878,6 +896,12 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   if (has('confirmationRedirectUrl')) input.confirmationRedirectUrl = url('confirmationRedirectUrl', 'The redirect must be an https:// link.');
   if (need('notifyCancelled')) input.notifyCancelled = bool('notifyCancelled', true);
   if (need('notifyNoShow')) input.notifyNoShow = bool('notifyNoShow', true);
+  // Guests and the invitee's cutoff (step 2.5): guests on by default (as Calendly); an empty cutoff = 240.
+  if (need('allowGuests')) input.allowGuests = bool('allowGuests', true);
+  if (has('cancelCutoffMin')) {
+    const n = L.cancelCutoffMin;
+    input.cancelCutoffMin = optionalInt('cancelCutoffMin', n.min, n.max, `Changes close 0 to ${n.max} minutes (30 days) before the start, or leave it empty for ${L.changeCutoffMin}.`);
+  }
   // The reminder an appointment STARTS with (its first automations, step 2.2). After that its reminders
   // are automations (`/site-api/automations`): an edit can't set them here.
   if (partial && (has('reminderMin') || has('hostReminders'))) {
@@ -1050,6 +1074,8 @@ const adminSelect = {
   confirmationRedirectUrl: true,
   notifyCancelled: true,
   notifyNoShow: true,
+  allowGuests: true,
+  cancelCutoffMin: true,
   maxPerDay: true,
   maxPerWeek: true,
   maxPerMonth: true,
@@ -1154,6 +1180,8 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     confirmationRedirectUrl: row.confirmationRedirectUrl,
     notifyCancelled: row.notifyCancelled,
     notifyNoShow: row.notifyNoShow,
+    allowGuests: row.allowGuests,
+    cancelCutoffMin: row.cancelCutoffMin,
     maxPerDay: row.maxPerDay,
     maxPerWeek: row.maxPerWeek,
     maxPerMonth: row.maxPerMonth,

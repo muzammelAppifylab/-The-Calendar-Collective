@@ -163,6 +163,10 @@ const EMPTY = {
   capacity: '8',
   notifyCancelled: true,
   notifyNoShow: true,
+  /** Step 2.5: guests on by default (as Calendly); the invitee's cutoff, '' = the default 4 hours. */
+  allowGuests: true,
+  cutoff: '',
+  cutoffUnit: 'h',
   reminder: true,
   reminderMin: '60',
   hostReminders: false,
@@ -201,6 +205,7 @@ const RULES = {
     intIn(L.bookingWindowDays.min, L.bookingWindowDays.max, `People can book ${L.bookingWindowDays.min} to ${L.bookingWindowDays.max} days ahead.`),
   ],
   minNotice: [rules.required('Enter the minimum notice (0 for none).'), rules.wholeNumber('Use a whole number, like 4.')],
+  cutoff: [rules.wholeNumber('Use a whole number, like 4, or leave it empty.')],
   description: [rules.maxLength(L.description, `A description needs at most ${L.description} characters.`)],
   bufferBeforeMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
   bufferAfterMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
@@ -224,6 +229,7 @@ const STEP2_FIELDS = new Set([
   'bookingWindowDays',
   'slotStepMin',
   'minNotice',
+  'cutoff',
   'hostId',
   'assignment',
   'hosts',
@@ -232,7 +238,7 @@ const STEP2_FIELDS = new Set([
   'dateOverrides',
 ]);
 /** Server field → form field. */
-const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice'};
+const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
 
 
 
@@ -297,6 +303,8 @@ function fromAppointment(a: AppointmentAdmin) {
       capacity: a.capacity > 1 ? String(a.capacity) : '8',
       notifyCancelled: a.notifyCancelled,
       notifyNoShow: a.notifyNoShow,
+      allowGuests: a.allowGuests,
+      ...(a.cancelCutoffMin === null ? {cutoff: '', cutoffUnit: 'h'} : (({minNotice, minNoticeUnit}) => ({cutoff: minNotice, cutoffUnit: minNoticeUnit}))(noticeOf(a.cancelCutoffMin))),
       // Its reminders are automations once it exists (the Automations screen); the form keeps defaults.
       reminder: true,
       reminderMin: '60',
@@ -464,6 +472,8 @@ export function AppointmentDrawer({
     if (placeError) errors.locations = placeError;
     const notice = Number(v.minNotice) * NOTICE_UNITS[v.minNoticeUnit as NoticeUnit];
     if (/^\d+$/.test(String(v.minNotice)) && notice > L.minNoticeMin.max) errors.minNotice = `Minimum notice is 0 to ${L.minNoticeMin.max / 1440} days.`;
+    const cutoff = Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit];
+    if (/^\d+$/.test(String(v.cutoff)) && cutoff > L.cancelCutoffMin.max) errors.cutoff = `Changes close 0 to ${L.cancelCutoffMin.max / 1440} days before the start.`;
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
     if (isNew && v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
@@ -532,6 +542,8 @@ export function AppointmentDrawer({
       confirmationRedirectUrl: String(v.confirmationRedirectUrl).trim() || null,
       notifyCancelled: Boolean(v.notifyCancelled),
       notifyNoShow: Boolean(v.notifyNoShow),
+      allowGuests: Boolean(v.allowGuests),
+      cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
       ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
       maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
@@ -948,6 +960,38 @@ export function AppointmentDrawer({
                 </p>
               )}
             </div>
+            <div className="field" data-invalid={err('cutoff') ? '' : undefined}>
+              <div className="field-label-row">
+                <label htmlFor="f-cutoff">Changes close</label>
+                <InfoTip id="f-cutoff-hint" label="About when changes close">
+                  How long before the start the guest can no longer cancel or reschedule online. Empty: {L.changeCutoffMin / 60} hours. You can cancel at any time.
+                </InfoTip>
+              </div>
+              <div className="input-with-unit">
+                <input
+                  {...fld('cutoff')}
+                  inputMode="numeric"
+                  placeholder={String(L.changeCutoffMin / 60)}
+                  aria-invalid={err('cutoff') ? true : undefined}
+                  aria-describedby={err('cutoff') ? 'f-cutoff-error' : 'f-cutoff-hint'}
+                />
+                <Select
+                  aria-label="Changes close unit"
+                  value={String(v.cutoffUnit)}
+                  onChange={e => form.set('cutoffUnit', e.target.value)}
+                  options={[
+                    {value: 'min', label: 'minutes before'},
+                    {value: 'h', label: 'hours before'},
+                    {value: 'd', label: 'days before'},
+                  ]}
+                />
+              </div>
+              {err('cutoff') && (
+                <p className="field-error" id="f-cutoff-error" role="alert">
+                  {err('cutoff')}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </fieldset>
@@ -1154,6 +1198,21 @@ export function AppointmentDrawer({
             Add a question
           </Button>
         </div>
+      </fieldset>
+
+      <fieldset className="form-section">
+        <legend>Guests</legend>
+        <Checkbox
+          label={`Let the person booking add up to ${L.guests} guests`}
+          description={
+            v.group && !pooled
+              ? 'Not with group slots: each person books their own seat.'
+              : 'Each guest gets the booking’s emails and calendar file; only the person who booked can change it.'
+          }
+          checked={Boolean(v.allowGuests) && !(v.group && !pooled)}
+          disabled={Boolean(v.group) && !pooled}
+          onChange={on => form.set('allowGuests', on)}
+        />
       </fieldset>
 
       <fieldset className="form-section">

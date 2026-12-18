@@ -35,6 +35,9 @@ import {kickEffects} from './effects';
  * and one statement marks the batch. Each email is `sendEmail()` with a `template`: the rule's subject
  * and body with `{{tags}}`, the html built ONCE from the rule (never per person), the values per send;
  * the platform escapes them. Its key is `booking-<id>-notice-<rule>-v<version>-<guest|hosts>`.
+ * A rule's `guest` recipient is the invitee only: the guests an invitee adds (`booking_guests`, step 2.5)
+ * get the booking's own confirmation, rescheduled and cancelled emails, never automations (as Calendly's
+ * workflows), so a booking with 10 guests never multiplies every reminder by 11.
  */
 
 /** Claimed per statement. */

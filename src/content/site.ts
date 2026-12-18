@@ -216,7 +216,7 @@ export const HOME = {
     items: [
       {icon: 'bell', title: 'Reminders', body: 'An email before every session, for the guest and, if you like, for you.'},
       {icon: 'globe', title: 'Time zones, detected', body: 'Guests see your hours in their own time zone, worked out by their browser.'},
-      {icon: 'calendar', title: 'Cancel and reschedule links', body: 'Every confirmation carries a private link to change the booking, up to 4 hours before.'},
+      {icon: 'calendar', title: 'Cancel and reschedule links', body: 'Every confirmation carries a private link to change the booking, up to 4 hours before (or the cutoff you set).'},
       {icon: 'mail', title: 'One booking per email', body: 'The same person can’t take two places on one appointment by accident.'},
       {icon: 'user', title: 'Guest booking, your call', body: 'Let people book free sessions without an account, or ask everyone to sign in.'},
       {icon: 'sparkles', title: 'Your own thank-you page', body: 'Send people to a page of your choosing once they have booked.'},
@@ -236,7 +236,7 @@ export const HOME = {
       },
       {
         q: 'Can people cancel or move a booking?',
-        a: 'Yes. Their confirmation email has a private link to cancel or pick a new time, up to 4 hours before the start.',
+        a: 'Yes. Their confirmation email has a private link to cancel or pick a new time, up to 4 hours before the start, or the cutoff you set for that appointment.',
       },
       {
         q: 'Can I run group sessions?',

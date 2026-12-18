@@ -5,7 +5,7 @@
  * cached; the token is only ever sent back to this site's own Site API and never logged here.
  *
  *   GET  /site-api/bookings/by-token/:token              the booking (BookingView)
- *   POST /site-api/bookings/by-token/:token/cancel       cancel (until 4 h before)
+ *   POST /site-api/bookings/by-token/:token/cancel       cancel {reason?} (until the appointment's cutoff: `changesCloseAt`)
  *   POST /site-api/bookings/by-token/:token/reschedule   {start, timezone} move to a free time
  *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
  *   /b/<token>/join                                       the platform meeting (a fresh link per click)
@@ -18,7 +18,7 @@ import '../../../styles/book-page.css';
 
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
-import {type BookingStatus, type BookingView, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {BOOKING_LIMITS, type BookingStatus, type BookingView, cutoffText, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -111,6 +111,18 @@ const ticket = (b: BookingView) => {
   return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: `${part(time)}–${part(time, b.endsAt)}`};
 };
 const t = booking ? ticket(booking) : null;
+// When the invitee's own changes close (the appointment's cutoff before the start), in the booking's zone.
+const closes = (() => {
+  if (!booking) return null;
+  const at = new Date(booking.changesCloseAt);
+  const before = Math.round((new Date(booking.startsAt).getTime() - at.getTime()) / 60_000);
+  try {
+    const text = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(at);
+    return {text, before: before > 0 ? `${cutoffText(before)} before the start` : 'the start'};
+  } catch {
+    return {text: booking.changesCloseAt, before: cutoffText(before)};
+  }
+})();
 // The type's colour (`.tag-N`) when the public view was read; the picker adds it otherwise.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
@@ -185,6 +197,18 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                       )}
                     </dd>
                   </div>
+                  {booking.guests.length > 0 && (
+                    <div class="fact">
+                      <dt>
+                        <Icon name="users" size={16} />
+                        <span class="visually-hidden">Guests</span>
+                      </dt>
+                      <dd>
+                        <span>{booking.guests.join(', ')}</span>
+                        <span class="fact-hint">{booking.guests.length === 1 ? 'Your guest gets' : 'Your guests get'} the booking’s emails</span>
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               </div>
 
@@ -221,6 +245,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     <p id="cancel-q">
                       <strong>Cancel this booking?</strong> The host is told and the time goes back on the calendar. This can’t be undone.
                     </p>
+                    <div class="field">
+                      <label for="bk-cancel-reason">Reason for cancelling (optional)</label>
+                      <textarea id="bk-cancel-reason" rows="2" maxlength={BOOKING_LIMITS.cancelNote} data-cancel-reason aria-describedby="bk-cancel-reason-hint"></textarea>
+                      <p class="field-hint" id="bk-cancel-reason-hint">The host sees it.</p>
+                    </div>
                     <p class="field-error" data-cancel-error role="alert" hidden></p>
                     <div class="bk-actions">
                       <button class="button danger" type="button" data-cancel-yes>
@@ -231,10 +260,14 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                       </button>
                     </div>
                   </div>
-                  <p class="bk-details-foot" data-manage-policy>You can cancel or reschedule up to 4 hours before the start.</p>
+                  <p class="bk-details-foot" data-manage-policy>
+                    You can cancel or reschedule until {closes?.text} ({closes?.before}).
+                  </p>
                 </>
               ) : booking.status === 'CONFIRMED' ? (
-                <p class="bk-details-foot">Less than 4 hours to go, so this booking can no longer be changed online. Contact the host if your plans change.</p>
+                <p class="bk-details-foot">
+                  Changes online closed {closes?.text} ({closes?.before}). Contact the host if your plans change.
+                </p>
               ) : booking.status === 'PENDING_PAYMENT' ? (
                 <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
               ) : booking.status === 'CANCELLED' ? (
@@ -369,7 +402,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       const error = q<HTMLElement>('[data-cancel-error]');
       if (error) error.hidden = true;
       const reset = busy(cancelYes, 'Cancelling…', cancelNo ? [cancelNo] : []);
-      const {ok, data} = await post(`${base}/cancel`, {});
+      const reason = q<HTMLTextAreaElement>('[data-cancel-reason]')?.value.trim() ?? '';
+      const {ok, data} = await post(`${base}/cancel`, reason ? {reason} : {});
       if (!ok) {
         reset();
         fail(error, data);

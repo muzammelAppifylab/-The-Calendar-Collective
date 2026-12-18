@@ -239,3 +239,32 @@ describe('locations and durations (step 2.4)', () => {
     expect(chooseLocation([places[0]], null, null)).toEqual({location: {kind: 'PLATFORM_MEETING', value: null}});
   });
 });
+
+describe('guests and cutoff (step 2.5)', () => {
+  it('parseGuests: at most 10, each an address, lower-cased, each once, blanks skipped', async () => {
+    const {parseGuests} = await import('../src/server/routes/bookings');
+    expect(parseGuests(undefined)).toEqual({guests: []});
+    expect(parseGuests(['Ana@Example.com', ' ana@example.com ', '', 'ben@example.com'])).toEqual({guests: ['ana@example.com', 'ben@example.com']});
+    expect(parseGuests(Array.from({length: 10}, (_, i) => `g${i}@example.com`))).toEqual({guests: Array.from({length: 10}, (_, i) => `g${i}@example.com`)});
+    expect(parseGuests(Array.from({length: 11}, (_, i) => `g${i}@example.com`))).toEqual({fields: {guests: 'Add at most 10 guests.'}});
+    expect(parseGuests(['ok@example.com', 'not an email'])).toMatchObject({fields: {'guests.1': expect.any(String)}});
+    expect(parseGuests([42])).toMatchObject({fields: {'guests.0': expect.any(String)}});
+    expect(parseGuests('ana@example.com')).toMatchObject({fields: {guests: expect.any(String)}});
+  });
+
+  it('cutoffText and changeWindowText', async () => {
+    const {cutoffText, changeWindowText} = await import('../src/lib/booking');
+    expect([0, 1, 90, 60, 240, 1440, 2160, 2880].map(cutoffText)).toEqual(['the start', '1 minute', '90 minutes', '1 hour', '4 hours', '1 day', '36 hours', '2 days']);
+    expect(changeWindowText(240)).toBe('up to 4 hours before the start');
+    expect(changeWindowText(0)).toBe('until the start');
+  });
+
+  it('parseAppointment: allowGuests on by default, a cutoff of 0 to 43200 minutes or empty', () => {
+    const base = {title: 'Call', durationMin: 30, timezone: 'UTC', weeklyHours: [{weekday: 1, start: '09:00', end: '17:00'}]};
+    expect(parseAppointment(base, false).input).toMatchObject({allowGuests: true});
+    expect(parseAppointment({...base, allowGuests: false, cancelCutoffMin: 1440}, false).input).toMatchObject({allowGuests: false, cancelCutoffMin: 1440});
+    expect(parseAppointment({...base, cancelCutoffMin: null}, false).input).toMatchObject({cancelCutoffMin: null});
+    expect(parseAppointment({...base, cancelCutoffMin: 43201}, false).fields).toHaveProperty('cancelCutoffMin');
+    expect(parseAppointment({...base, cancelCutoffMin: -1}, false).fields).toHaveProperty('cancelCutoffMin');
+  });
+});
