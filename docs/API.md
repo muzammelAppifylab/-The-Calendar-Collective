@@ -31,8 +31,8 @@ in `src/server/automations.ts`.
 | `site:appointment:manage` | `manageAppointments` | admin | create/edit/delete every appointment; every automation (the global ones too) |
 | `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host (and their automations) |
 | `site:appointment:magic_slot` | `manageMagicSlots` | admin | create, switch to, edit or delete a `MAGIC_SLOT` |
-| `site:booking:read` | `seeBookings` | admin | see every booking |
-| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective) |
+| `site:booking:read` | `seeBookings` | admin | see every booking, and analytics for all of them |
+| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective); analytics for those |
 | `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
 | `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for those bookings |
 | `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) |
@@ -559,6 +559,41 @@ with `site:booking:emails`); `cursor`.
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
 dashboard's "Start meeting" action, from 15 minutes before the start until its end).
 
+## Staff: analytics (`site:booking:read` / `_own`)
+
+### `GET /site-api/analytics?from=&to=&appointmentId=&hostId=`
+What happened to bookings over a range of days, for the Analytics screen. `from`, `to`: `YYYY-MM-DD`
+days in the analytics zone (`STATS_TIMEZONE` in `src/lib/analytics.ts`: UTC), both included, at most 366
+days, `to` never after today (default: the last 30 days to today); `appointmentId`, `hostId` narrow it.
+Each event counts on the day it happened: `created` (bookings made; an unpaid hold that ran out or whose
+checkout failed is not counted), `cancelled` (by the invitee or a host), `rescheduled` (moved; a booking
+moved twice in one day counts once), `noShow` (marked a no-show).
+```jsonc
+// 200 (private, no-store)
+{"report": {
+  "from": "2026-11-19", "to": "2026-12-18", "timezone": "UTC",
+  "scope": "all",                     // all: every booking; own: bookings of appointments they own or were booked with
+  "summary": {"created": 41, "cancelled": 6, "rescheduled": 9, "noShow": 2},  // each booking once
+  "series": [{"day": "2026-11-19", "created": 2, "cancelled": 0, "rescheduled": 1, "noShow": 0}, …], // every day, zeros too
+  "appointments": {"items": [{"id": 3, "title": "Intro call", "tag": 2, "created": 30, …}], "more": false}, // ≤ 100, most booked first
+  "hosts": {"items": [{"id": 12, "name": "Ana", "created": 25, …}], "more": false}, // bookings each host was booked with
+  "gap": null,                        // {from, to}: days not counted yet (the nightly job is more than 7 days behind)
+  "countsFrom": "2026-09-20"          // the first day analytics has numbers for (earlier days read 0); null before its first run
+}}
+// 401 signed out; 403 neither permission; 404 `_own` with another host's `hostId`; 422 a bad range or id (`fields`)
+```
+- `site:booking:read`: every booking; `hosts` lists every host (a collective booking counts once in the
+  totals and once for each of its hosts). `_own` (as the bookings list): the bookings of appointments
+  they own plus the ones they were booked with elsewhere (round robin, collective), each once; `hosts`
+  holds only themselves; `hostId` may only be their own id.
+- Past days come from `booking_daily_stats` (built by `stats-rollup`, below); the days after its last
+  run (today, and yesterday until 04:00) are counted live from `bookings`, at most 7 days, on the event
+  time indexes. The boundary is read in the same statement, so no day is counted twice. ONE database
+  statement per read (beyond the sign-in check); not in the Site Cache (per viewer, read rarely, today
+  changes by the minute): the dashboard keeps it 30 s.
+- History starts 90 days before the first rollup run; moves count from step 2.7 on
+  (`bookings.rescheduled_at`). Rows are kept for good (about 90 bytes each).
+
 ---
 
 ## Magic Slot embed (`/embed/<slug>/`)
@@ -622,6 +657,7 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
 | `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run) |
+| `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |
 

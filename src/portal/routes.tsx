@@ -19,6 +19,9 @@ import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
   activityQuery,
+  analyticsFilterOf,
+  analyticsQuery,
+  type AnalyticsSearch,
   appointmentsQuery,
   bookingCalendarQuery,
   bookingSettingsQuery,
@@ -154,6 +157,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments']},
   {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
+  {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
   {to: '/webhooks', label: 'Webhooks', icon: 'code', ability: 'manageWebhooks'},
@@ -539,6 +543,27 @@ const bookingsRoute = createRoute({
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
 });
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/analytics',
+  staticData: {title: 'Analytics'},
+  // `?from=&to=` (days, both kept or neither), `?appointment=12`, `?host=3`: a filtered view can be shared or reloaded.
+  validateSearch: (search: Record<string, unknown>): AnalyticsSearch => {
+    const id = (value: unknown) => {
+      const n = Number(value);
+      return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+    };
+    const day = (value: unknown) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
+    const from = day(search.from);
+    const to = day(search.to);
+    const appointment = id(search.appointment);
+    const host = id(search.host);
+    return {...(from && to ? {from, to} : {}), ...(appointment ? {appointment} : {}), ...(host ? {host} : {})};
+  },
+  loaderDeps: ({search}) => search,
+  loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureQueryData(analyticsQuery(analyticsFilterOf(deps)))),
+  component: lazyRouteComponent(() => import('./screens/analytics'), 'Analytics'),
+});
 const embedsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/embeds',
@@ -585,6 +610,7 @@ export const routeTree = rootRoute.addChildren([
   webhooksRoute,
   profileRoute,
   bookingsRoute,
+  analyticsRoute,
   embedsRoute,
   bookingSettingsRoute,
   usersRoute,

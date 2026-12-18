@@ -704,6 +704,9 @@ model Booking {
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
   needsRefund        Boolean   @default(false) @map("needs_refund")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
+  /// When it was last moved (the reschedule statement sets it); null = never moved, or moved before step 2.7.
+  /// Analytics counts moves by it (src/server/analytics.ts).
+  rescheduledAt      DateTime? @map("rescheduled_at") @db.Timestamptz(3)
   confirmationSentAt DateTime? @map("confirmation_sent_at") @db.Timestamptz(3)
   reminderSentAt     DateTime? @map("reminder_sent_at") @db.Timestamptz(3)
   /// The last cancelled / rescheduled / no-show notice sent (`cancelled:<startMs>`): each goes once.
@@ -733,6 +736,9 @@ model Booking {
   @@index([startsAt, id])
   @@index([userId, id])
   @@index([status, holdExpiresAt])
+  /// Analytics: the rollup and the live read of today (partial indexes on `cancelled_at`, `rescheduled_at` and
+  /// `no_show_at` in the migration).
+  @@index([createdAt])
   @@map("bookings")
 }
 
@@ -888,6 +894,10 @@ model BookingAttempt {
 model PlatformSetting {
   id                  Int      @id @default(1)
   guestBookingEnabled Boolean  @default(true) @map("guest_booking_enabled")
+  /// Analytics (src/server/analytics.ts): the first and the last day `booking_daily_stats` is built for (days
+  /// in `STATS_TIMEZONE`); null = the rollup never ran. Written only by the `stats-rollup` schedule.
+  statsFrom           DateTime? @map("stats_from") @db.Date
+  statsThrough        DateTime? @map("stats_through") @db.Date
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1047,4 +1057,24 @@ model WebhookDelivery {
   @@index([subscriptionId, id])
   @@index([createdAt])
   @@map("webhook_deliveries")
+}
+
+/// What happened to bookings on one day (docs/CALENDLY-PARITY-DESIGN.md step 2.7, src/server/analytics.ts), per
+/// appointment and host: made, cancelled (by the invitee or a host), moved, marked no-show. Days are in
+/// `STATS_TIMEZONE` (src/lib/analytics.ts). `hostId` 0 = the appointment's row for every host (each booking
+/// once); a host's row counts the bookings they were booked with (a collective one counts for each host).
+/// Written only by the `stats-rollup` schedule (upserts: a rerun writes the same rows); kept for good.
+model BookingDailyStat {
+  day           DateTime @db.Date
+  appointmentId Int      @map("appointment_id")
+  /// `users.id` (no foreign key), or 0 for every host. CHECK (>= 0) in the migration.
+  hostId        Int      @map("host_id")
+  created       Int      @default(0)
+  cancelled     Int      @default(0)
+  rescheduled   Int      @default(0)
+  noShow        Int      @default(0) @map("no_show")
+
+  @@id([day, appointmentId, hostId])
+  @@index([hostId, day])
+  @@map("booking_daily_stats")
 }

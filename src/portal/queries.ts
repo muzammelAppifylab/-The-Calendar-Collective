@@ -1,10 +1,11 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
+import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
 import {api, read} from './api';
-import {type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
+import {type AnalyticsFilter, type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
 import type {Me} from './shared';
 
 /**
@@ -273,6 +274,40 @@ export const oneOffLinksQuery = (appointmentId: number) =>
   queryOptions({
     queryKey: ['one-off-links', appointmentId],
     queryFn: () => bookingApi.oneOffLinks(appointmentId),
+  });
+
+/** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
+export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};
+
+/** Today in the analytics zone (`YYYY-MM-DD`): the server's days, not the browser's. */
+export const statsToday = () => new Intl.DateTimeFormat('en-CA', {timeZone: STATS_TIMEZONE}).format(new Date());
+
+/** A real `YYYY-MM-DD` date. */
+export function isStatsDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const at = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value;
+}
+
+/** The range a search asks for: its own dates when both are real, else the last 30 days to today. */
+export function rangeOf(search: AnalyticsSearch): {from: string; to: string} {
+  if (isStatsDate(search.from) && isStatsDate(search.to)) return {from: search.from, to: search.to};
+  const to = statsToday();
+  return {from: new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10), to};
+}
+
+/** The filter the route's loader and the screen read (one query key). */
+export const analyticsFilterOf = (search: AnalyticsSearch): AnalyticsFilter => ({
+  ...rangeOf(search),
+  appointmentId: search.appointment ?? null,
+  hostId: search.host ?? null,
+});
+
+/** Analytics for a range (and an appointment or a host): ONE read, the totals, the days and both breakdowns. */
+export const analyticsQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.analytics(f).then(r => r.report),
   });
 
 /** Every outgoing webhook (at most 20: one page). */

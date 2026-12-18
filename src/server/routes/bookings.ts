@@ -556,7 +556,7 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
 
 /**
  * Moves a CONFIRMED booking if the new seat is free, no limit is reached and the old start is past the
- * cutoff, in ONE statement: the booking (version + 1, its host) and its interval(s). One host: its lock.
+ * cutoff, in ONE statement: the booking (version + 1, its host, `rescheduled_at` for analytics) and its interval(s). One host: its lock.
  * Collective: every pool host's lock; the booking's rows follow the pool as it is now. Round robin: its
  * host keeps it when free at the new time, else the next free host by the usual order takes it (the
  * count moves with it: −1 for the old host when it was counted since the reset, +1 for the new one).
@@ -570,7 +570,7 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: nu
       WITH ${ctes},
       m AS (
         UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
-          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "updated_at" = now()
+          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "rescheduled_at" = now(), "updated_at" = now()
         WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED'
           -- The invitee's cutoff, read fresh from the appointment (null = 240 minutes).
           AND "starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))

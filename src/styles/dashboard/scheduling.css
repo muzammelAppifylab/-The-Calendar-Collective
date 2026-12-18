@@ -658,3 +658,88 @@
   margin-bottom: var(--space-2);
   font-weight: 600;
 }
+
+/* Analytics (step 2.7): the days and filters, the custom range, the chart, the two tables. */
+.screen-analytics {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.analytics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analytics-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.analytics-filter label {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.analytics-filter .select {
+  min-width: 12rem;
+}
+
+.analytics-range {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.analytics-range-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analytics-range-fields input {
+  width: 10.5rem;
+}
+
+.analytics-chart-loading {
+  height: 160px;
+  border-radius: var(--radius-sm);
+  background: var(--line);
+  opacity: 0.4;
+}
+
+.analytics-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.analytics-appointment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.analytics-more,
+.analytics-foot {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: 0.875rem;
+}
+
+.analytics-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+}
