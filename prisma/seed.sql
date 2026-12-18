@@ -108,4 +108,13 @@ WHERE a."slug" IN ('sample-intro-call', 'sample-strategy-session', 'sample-offic
   AND b."status" = 'CONFIRMED'
 ON CONFLICT DO NOTHING;
 
+-- One single-use link on the strategy session (step 2.3), so its list isn't empty. Only a hash is ever
+-- stored, and this one is the hash of a made-up word, not of a real token: nobody can book through it.
+-- Unique `token_hash`: safe to run twice.
+INSERT INTO "one_off_links" ("appointment_id", "token_hash", "max_uses", "expires_at", "created_by")
+SELECT a."id", encode(sha256(convert_to('sample-one-off-link', 'UTF8')), 'hex'), 1, now() + interval '30 days', 0
+FROM "appointments" a
+WHERE a."slug" = 'sample-strategy-session'
+ON CONFLICT ("token_hash") DO NOTHING;
+
 COMMIT;

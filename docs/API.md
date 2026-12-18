@@ -3,7 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts` and `src/lib/automations.ts` (browser-safe: import
 them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
-`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`,
+`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`,
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
 in `src/server/automations.ts`.
 
@@ -135,6 +135,7 @@ Auth: none for a FREE appointment while guest booking is on; otherwise signed in
   "answers": {"7": "B", "9": true, "11": ["Yoga", "Running"]}, // by question id; checkbox = true/false; checkboxes = the ticked options; date = YYYY-MM-DD
   "priceKey": "consult-50",                  // paid only, when the appointment has several prices
   "gateway": "stripe",                       // paid only, after a 409 choose_gateway
+  "link": "<43 base64url characters>",       // optional: a single-use link's token (see "Single-use links")
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
   "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
 }
@@ -164,7 +165,9 @@ not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting 
 reached / inside the host's time off; reload slots) · `409
 already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
-`429 rate_limited` · `502/503` payments problem (message in words).
+`429 rate_limited` · `502/503` payments problem (message in words). With `link`: `404
+link_not_found` (unknown, revoked, malformed, or another appointment's link) · `410 link_used` (no
+uses left, a race lost included) · `410 link_expired`; a link problem is answered before the time's.
 
 After a 201: when `redirectUrl` is set, send the visitor there (it is an `https:` URL the admin
 chose); otherwise show the confirmation in place.
@@ -195,6 +198,30 @@ link is asked for per click and never stored, cached or emailed (`docs/agent/mee
 Cancel / reschedule close 4 hours before the start (`canChange` says so). Pick the new time from
 the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs and `join` share a limit of 20 per 10 minutes per IP. Keep the token out of
 analytics and logs; don't put it in a query string.
+
+### Single-use links: `/book/<slug>/?link#<token>`
+A link the host makes in the dashboard (below) books ONE appointment, an UNLISTED one too (a DRAFT
+never), up to `maxUses` times (1 by default, as Calendly) before it expires. Calendly's single-use link
+is `max_event_count: 1`; ours allows 1–100. `<token>` is 32 random bytes in base64url (43 characters),
+the manage link's kind: only its SHA-256 is stored, and it is shown once, when the link is made.
+
+It sits in the address's **fragment**: browsers never send it to a server, so it reaches no request
+log, analytics or `Referer`. `?link` tells the page it is a link: `X-Robots-Tag: noindex`,
+`Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, no canonical. The page keeps the
+token for its tab (`sessionStorage`, so a reload or a sign-in round trip keeps it), strips it from the
+address, asks `POST /site-api/one-off-links/status`, then sends it as `link` in `POST /site-api/bookings`.
+
+The booking spends a use in its own statement: `UPDATE one_off_links SET uses = uses + 1 WHERE
+token_hash = … AND appointment_id = … AND uses < max_uses AND expires_at > now()`, run only when the
+seat is free and required for the insert (a race on one link: one booking, the rest `410 link_used`;
+the CHECK `uses <= max_uses` is the backstop). A taken time, a meeting limit or "already booked"
+leaves the use untouched. **A cancel or a no-show never gives the use back** (as Calendly): the host
+makes a new link. A reschedule doesn't spend one. A paid appointment spends it when the seat is held;
+a checkout that fails to start gives it back, a payment that fails or runs out later doesn't.
+
+| Method + path | Auth | Body | 200 | Errors |
+| --- | --- | --- | --- | --- |
+| `POST /site-api/one-off-links/status` | none | `{appointment: slug, token}` | `{link: {usesLeft, expiresAt}}` (`private, no-store`) | `404 link_not_found` (also a DRAFT appointment), `410 link_used` / `link_expired` |
 
 ## Signed in: my bookings
 
@@ -334,6 +361,19 @@ no-show): the drain arms them then. The appointment's reminder from before step 
 rules (the migration, same minutes and words); its waiting `booking-reminders` jobs arm that
 booking's reminder when they run.
 
+## Staff: single-use links (`site:appointment:manage`, or `_own` for appointments they host)
+
+A `MAGIC_SLOT`'s links also need `site:appointment:magic_slot`. Another host's appointment or link is
+404. A link is made for a DRAFT too (it books once the appointment is live). At most 50 ACTIVE links
+(uses left, not expired) per appointment. `OneOffLink` = `{id, appointmentId, maxUses, uses,
+expiresAt, createdAt}`: never the token or its hash.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/one-off-links?appointmentId=` | `{items: OneOffLink[]}`: the active ones, newest first (one page: the cap); `private, no-store` |
+| `POST /site-api/one-off-links` | body `{appointmentId, maxUses? (1–100, default 1), expiresInDays? (1–90, default 30)}`; 201 `{link, path}`, `path` = `/book/<slug>/?link#<token>`: the ONLY time the token is shown (prefix the site's origin); 409 `too_many_links`; 422 (`fields.maxUses` / `expiresInDays`); audited (`one_off_link_created`) |
+| `DELETE /site-api/one-off-links/:id` | revoke: the row is deleted and the link stops at once (`404 link_not_found` for the invitee); `{ok: true}`; bookings made through it stay; audited (`one_off_link_revoked`) |
+
 ## Host pages (`site:host_profile:manage`, or `_own` for their own)
 
 A host's public page lives at `/u/<slug>/` (`host_profiles`, one row per host, the same row as
@@ -452,7 +492,7 @@ reschedule re-armed meanwhile keeps its new state.
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due (5,000 a run) |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due and single-use links 30 days after they expired (5,000 of each a run) |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |
 

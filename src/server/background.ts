@@ -19,7 +19,8 @@ import {runEffectsJob} from './effects';
  *   booking-effects    the outbox drain (src/server/effects.ts): every minute (schedule), a keyed kick
  *                      after each booking change, and keyed continuations; meetings, emails, and the
  *                      automation emails that are due (src/server/automations.ts)
- *   booking-cleanup    (schedule) holds, the rate-limit ledger, confirmations to queue again, old notices
+ *   booking-cleanup    (schedule) holds, the rate-limit ledger, confirmations to queue again, old notices,
+ *                      single-use links 30 days after they expire
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  */

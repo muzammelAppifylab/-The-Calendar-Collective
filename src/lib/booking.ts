@@ -109,7 +109,15 @@ export const BOOKING_LIMITS = {
   /** A pooled appointment's hosts (round robin, collective), and their priority (1 lowest … 5 highest). */
   poolHosts: 20,
   priority: {min: 1, max: 5, default: 3},
+  /** Single-use links: bookings one link allows, the days until it expires, and most active links per appointment. */
+  linkUses: {min: 1, max: 100, default: 1},
+  linkDays: {min: 1, max: 90, default: 30},
+  linksPerAppointment: 50,
 } as const;
+
+/** A single-use link's token in a booking page's address (`/book/<slug>/?link#<token>`): 43 base64url characters. */
+export const LINK_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
 export const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
@@ -500,4 +508,14 @@ export function timeToMinutes(value: string): number | null {
   if (!TIME_RE.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h! * 60 + m!;
+}
+
+/** A single-use link as the dashboard sees it (never its token: that is shown once, in `url`, when it is made). */
+export interface OneOffLink {
+  id: number;
+  appointmentId: number;
+  maxUses: number;
+  uses: number;
+  expiresAt: string;
+  createdAt: string;
 }

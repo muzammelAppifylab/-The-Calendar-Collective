@@ -20,6 +20,7 @@ import {
   type BookingsPage,
   type BookingStatus,
   type BookingView,
+  LINK_TOKEN_RE,
   type LocationKind,
   type MyBooking,
   QUESTION_KINDS,
@@ -56,6 +57,7 @@ import {
   slotRulesOf,
 } from './appointments';
 import {loadBookingSettings} from './booking-settings';
+import {type LinkProblem, linkProblem} from './one-off-links';
 
 /**
  * Bookings (docs/API.md has every request and answer).
@@ -79,6 +81,9 @@ import {loadBookingSettings} from './booking-settings';
  * other time (bookings and time off) and the meeting limits and inserts the booking and its `booking_hosts` interval), so
  * two people can never take the last seat at once. The GiST exclusion constraint on
  * `booking_hosts` is the backstop no code path can get around (`23P01` → 409).
+ * A booking through a single-use link (`link`, routes/one-off-links.ts) spends one of the link's uses
+ * in that SAME statement (`uses < max_uses AND expires_at > now()`, only when the seat is free), so
+ * twenty people racing on one link make one booking; used up or expired → 410, unknown → 404.
  */
 
 const PAGE_SIZE = 25;
@@ -190,16 +195,19 @@ interface NewBooking {
   answers: BookingAnswer[];
   priceKey: string | null;
   holdExpiresAt: Date | null;
+  /** SHA-256 of the single-use link it is booked through; null = the appointment's own page. */
+  linkHash: string | null;
 }
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
 class Refused extends Error {
-  constructor(readonly reason: 'slot' | 'limit' | 'already') {
+  constructor(readonly reason: 'slot' | 'limit' | 'already' | LinkProblem) {
     super(reason);
   }
 }
 
-type CheckRow = {id: number | null; has_seat: boolean | null; clash: boolean | null; over_limit: boolean | null; dup: boolean | null};
+/** `link`: the single-use link as the statement found it (before its own use): `ok`, `used`, `expired`; null = none. */
+type CheckRow = {id: number | null; has_seat: boolean | null; clash: boolean | null; over_limit: boolean | null; dup: boolean | null; link?: string | null};
 
 const MINUTE_MASK = 4294967295;
 
@@ -362,7 +370,8 @@ async function firstFree(
   order: readonly number[],
   span: {lo: Date; hi: Date},
   who: {userId: number | null; email: string | null} | null,
-  cte: (key: number) => Prisma.Sql
+  cte: (key: number) => Prisma.Sql,
+  viaLink = false
 ): Promise<number> {
   if (!order.length) throw new Refused('slot');
   return backstop(() =>
@@ -377,6 +386,8 @@ async function firstFree(
         if (!lock?.got) continue;
         const row = (await tx.$queryRaw<CheckRow[]>(cte(key)))[0];
         if (row?.id) return row.id;
+        const bad = viaLink ? linkRefusal(row) : null;
+        if (bad) throw bad;
         if (row?.dup) throw new Refused('already');
         if (row?.over_limit) last = 'limit';
       }
@@ -385,7 +396,20 @@ async function firstFree(
   );
 }
 
-const refusal = (row: CheckRow | undefined): Refused => new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : 'slot');
+/**
+ * A booking through a link that made nothing: the link's own problem first (unknown, used up, expired),
+ * then, when the seat was free, the link must have been used meanwhile; null = the seat's problem.
+ */
+function linkRefusal(row: CheckRow | undefined): Refused | null {
+  if (!row || row.link === null || row.link === undefined) return new Refused('link_not_found');
+  if (row.link === 'used') return new Refused('link_used');
+  if (row.link === 'expired') return new Refused('link_expired');
+  const free = row.has_seat && !row.clash && !row.over_limit && !row.dup;
+  return free ? new Refused('link_used') : null;
+}
+
+const refusal = (row: CheckRow | undefined, viaLink = false): Refused =>
+  (viaLink ? linkRefusal(row) : null) ?? new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : 'slot');
 
 /**
  * Round robin's order for a meeting at `start` (read fresh, ONE query: the pool's intervals and counts):
@@ -417,14 +441,31 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
     const {ctes, lo, hi, seat} = seatChecks(a, keys, b.start, b.end, 0, b.userId ? null : b.email);
     const now = new Date();
     const counted = roundRobin ? now : null;
+    const free = Prisma.sql`chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup`;
+    // Through a single-use link: one of its uses, taken only when the seat is free (the row lock queues
+    // racers on the same link; the loser re-reads `uses` and gets nothing). The booking needs it.
+    const link = b.linkHash
+      ? {
+          cte: Prisma.sql`lk AS (
+        UPDATE "one_off_links" SET "uses" = "uses" + 1
+        WHERE "token_hash" = ${b.linkHash} AND "appointment_id" = ${a.id} AND "uses" < "max_uses" AND "expires_at" > now()
+          AND (SELECT ${free} FROM chk)
+        RETURNING "id"
+      ),`,
+          gate: Prisma.sql`AND EXISTS (SELECT 1 FROM lk)`,
+          state: Prisma.sql`(SELECT CASE WHEN l."uses" >= l."max_uses" THEN 'used' WHEN l."expires_at" <= now() THEN 'expired' ELSE 'ok' END
+        FROM "one_off_links" l WHERE l."token_hash" = ${b.linkHash} AND l."appointment_id" = ${a.id})`,
+        }
+      : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`};
     const sql = Prisma.sql`
       WITH ${ctes},
+      ${link.cte}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
           "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int, ${now}, ${now}
-        FROM chk WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup
+        FROM chk WHERE ${free} ${link.gate}
         RETURNING "id", "version", "status"
       ),
       hb AS (
@@ -444,20 +485,20 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
       }
       -- Its effects (meeting, emails, reminder) are queued with it; a paid one's once it is paid.
       fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM b WHERE "status" = 'CONFIRMED')`)})
-      SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup FROM chk`;
+      SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup, ${link.state} AS link FROM chk`;
     return {sql, lo, hi};
   };
 
   if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
     // Inside the caller's transaction when there is one: a replayed key never reaches here.
     const order = await roundRobinOrder(db, a, b.start, new Date());
-    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([key], key, true).sql);
+    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([key], key, true).sql, b.linkHash !== null);
   }
   const keys = calendarKeysOf(a);
   if (!keys.length) throw new Refused('slot');
   const {sql, lo, hi} = insert(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
   const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who), sql);
-  if (!row?.id) throw refusal(row);
+  if (!row?.id) throw refusal(row, b.linkHash !== null);
   return row.id;
 }
 
@@ -632,8 +673,12 @@ const bookBody = validator('json', (value, c) => {
   if (v.answers !== undefined && (typeof v.answers !== 'object' || v.answers === null || Object.keys(v.answers).length > 50)) {
     fields.answers = 'The answers could not be read.';
   }
+  // A single-use link's token (from the page's address fragment); anything else is a link that doesn't work.
+  const link = v.link === undefined || v.link === null || v.link === '' ? null : v.link;
+  if (link !== null && (typeof link !== 'string' || !LINK_TOKEN_RE.test(link))) return linkProblem(c, 'link_not_found');
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
+    link: link as string | null,
     appointment,
     start,
     timezone: timezone as string,
@@ -1019,6 +1064,7 @@ export const bookingRoutes = new Hono()
       answers: parsed.answers,
       priceKey,
       holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
+      linkHash: input.link ? await sha256Hex(input.link) : null,
     };
     const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
     try {
@@ -1026,7 +1072,7 @@ export const bookingRoutes = new Hono()
         // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
         const done = await idempotent(
           db,
-          {scope, key, request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers}},
+          {scope, key, request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers, viaLink: draft.linkHash !== null}},
           async tx => ({id: await insertIfFree(tx, a, draft)})
         );
         id = done.value.id;
@@ -1036,6 +1082,7 @@ export const bookingRoutes = new Hono()
     } catch (error) {
       if (error instanceof Refused) {
         if (error.reason === 'already') return already();
+        if (error.reason === 'link_not_found' || error.reason === 'link_used' || error.reason === 'link_expired') return linkProblem(c, error.reason);
         const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
         return c.json(problem('slot_unavailable', message), 409);
       }
@@ -1090,7 +1137,13 @@ export const bookingRoutes = new Hono()
           WHERE "id" = ${id} AND "status" = 'PENDING_PAYMENT'
           RETURNING "id"
         ),
-        ${releaseHosts(Prisma.sql`c`)}
+        ${releaseHosts(Prisma.sql`c`)},
+        -- The checkout never started: the single-use link gets its use back (nothing was booked).
+        lk AS (
+          UPDATE "one_off_links" SET "uses" = "uses" - 1
+          WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        )
         SELECT count(*) FROM h`;
       const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
       return c.json(problem(started.code.toLowerCase(), started.message), status);

@@ -19,7 +19,8 @@ import {releaseHosts} from './pool';
  * (`confirmation_sent_at`, `last_notice` = `<kind>:<startMs>`), so a drain that runs twice sends nothing
  * new. Lists (handlers in `src/server/background.ts`):
  *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
- *                                             confirmations that never went out again, purge done
+ *                                             confirmations that never went out again, purge single-use
+ *                                             links 30 days after they expire, purge done
  *                                             automation notices after 30 days
  *   booking-reminders  {bookingId, startsAt}  RETIRED (step 2.2): old jobs still waiting arm their
  *                                             booking's notices (`runRetiredReminder`); nothing sends it
@@ -483,5 +484,11 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     DELETE FROM "booking_notices" WHERE "id" IN (
       SELECT "id" FROM "booking_notices" WHERE "status" <> 'pending' AND "due_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
       ORDER BY "due_at" LIMIT 5000
+    )`;
+  // 5. Single-use links go 30 days after they expired (used up or not), 5,000 at a time (index `one_off_links_expires_at_idx`).
+  await db.$executeRaw`
+    DELETE FROM "one_off_links" WHERE "id" IN (
+      SELECT "id" FROM "one_off_links" WHERE "expires_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
+      ORDER BY "expires_at" LIMIT 5000
     )`;
 }

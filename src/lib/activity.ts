@@ -46,6 +46,8 @@ export const ACTIVITY_KINDS = {
     'automation_on',
     'automation_off',
     'automation_deleted',
+    'one_off_link_created',
+    'one_off_link_revoked',
   ],
   bookings: ['booking_cancelled', 'booking_no_show'],
 } as const satisfies Record<string, readonly string[]>;

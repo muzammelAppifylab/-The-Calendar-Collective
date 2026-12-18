@@ -129,4 +129,26 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
       report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
     }
   }, 90_000);
+
+  it('single-use link: make one, check it, book through it', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Private call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', visibility: 'UNLISTED', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const appointmentId = (made.json.appointment as {id: number}).id;
+    const visitor = new Browser(app, '198.51.100.9');
+    const day = addDays(today(), 2);
+    await visitor.get(`/site-api/appointments/private-call/slots?from=${day}&to=${day}&tz=UTC`); // warm the cache
+    await admin.get(`/site-api/one-off-links?appointmentId=${appointmentId}`); // warm the permission cache
+    const create = await trips(() => admin.post('/site-api/one-off-links', {appointmentId}));
+    expect(create.value.status).toBe(201);
+    const token = /#(.+)$/.exec(create.value.json.path as string)![1]!;
+    const status = await trips(() => visitor.post('/site-api/one-off-links/status', {appointment: 'private-call', token}));
+    expect(status.value.status).toBe(200);
+    const book = await trips(() =>
+      visitor.post('/site-api/bookings', {appointment: 'private-call', start: slot(), timezone: 'UTC', firstName: 'A', lastName: 'B', email: 'l@example.test', answers: {}, link: token})
+    );
+    expect(book.value.status).toBe(201);
+    for (const [what, m] of [['link create', create], ['link status', status], ['link book', book]] as const) {
+      report(`${what}: ${m.trips} trips; rows: ${m.rows || 'none'}`);
+    }
+  }, 90_000);
 });
