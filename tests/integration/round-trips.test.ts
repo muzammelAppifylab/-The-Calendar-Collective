@@ -5,6 +5,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
+import {runStatsRollup} from '../../src/server/analytics';
 import {drainEffects, kickDeps} from '../../src/server/effects';
 import {drainWebhooks, webhookDeps} from '../../src/server/webhooks/deliver';
 import {newWebhookSecret} from '../../src/server/webhooks/sign';
@@ -276,4 +277,34 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
       webhookDeps.fetch = (url, init) => fetch(url, init);
     }
   }, 120_000);
+  it('analytics (step 2.7): the read, and the rollup of one day', async () => {
+    const made = await admin.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek});
+    expect(made.status).toBe(201);
+    const visitor = new Browser(app, '198.51.100.9');
+    for (const [i, hour] of [8, 10, 12].entries()) {
+      expect((await visitor.post('/site-api/bookings', {appointment: 'intro-call', start: slot(hour), timezone: 'UTC', firstName: 'A', lastName: 'B', email: `s${i}@example.test`, answers: {}})).status).toBe(201);
+    }
+    // Made yesterday, as far as analytics is concerned; one of them cancelled yesterday.
+    await db.$executeRaw`UPDATE "bookings" SET "created_at" = "created_at" - interval '1 day'`;
+    await db.$executeRaw`UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancelled_at" = now() - interval '1 day' WHERE "email" = 's0@example.test'`;
+    const range = `?from=${addDays(today(), -29)}&to=${today()}`;
+    await admin.get(`/site-api/analytics${range}`); // warm the permission cache
+    const live = await trips(() => admin.get(`/site-api/analytics${range}`));
+    expect(live.value.status).toBe(200);
+    const first = await trips(() => runStatsRollup(db));
+    const again = await trips(() => runStatsRollup(db));
+    expect(again.value.written).toBe(0);
+    const rolled = await trips(() => admin.get(`/site-api/analytics${range}`));
+    expect((rolled.value.json.report as {summary: {created: number}}).summary.created).toBe(3);
+    // The sign-in check every staff route pays (the viewer: user + sign-in in parallel; their access), for comparison.
+    const me = await trips(() => admin.get('/site-api/me'));
+    report(`signed-in baseline (GET /me: viewer + access): ${me.trips} trips`);
+    report(`analytics read (30 days, nothing rolled up yet): ${live.trips} trips; rows: ${live.rows || 'none'}`);
+    report(`analytics read (30 days, rolled up through yesterday): ${rolled.trips} trips; rows: ${rolled.rows || 'none'}`);
+    report(`analytics rollup, first run (90 days, ${first.value.written} rows): ${first.trips} trips; rows: ${first.rows || 'none'}`);
+    report(`analytics rollup, rerun of yesterday: ${again.trips} trips; rows: ${again.rows || 'none'}`);
+    // Beyond the sign-in check: ONE statement (the rollup's days and the live ones together).
+    expect(live.trips - me.trips).toBeLessThanOrEqual(1);
+    expect(rolled.trips - me.trips).toBeLessThanOrEqual(1);
+  }, 90_000);
 });

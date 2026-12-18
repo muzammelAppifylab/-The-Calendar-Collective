@@ -18,6 +18,7 @@ import type {
   TimeOffPage,
   WeeklyHoursInput,
 } from '../lib/booking';
+import type {AnalyticsReport} from '../lib/analytics';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import {siteFetch} from '../platform/browser';
@@ -45,6 +46,14 @@ const json = (method: string, body?: unknown): RequestInit => ({
   headers: body === undefined ? undefined : {'content-type': 'application/json'},
   body: body === undefined ? undefined : JSON.stringify(body),
 });
+
+/** The Analytics screen's range and filters (`GET /site-api/analytics`). */
+export interface AnalyticsFilter {
+  from: string;
+  to: string;
+  appointmentId: number | null;
+  hostId: number | null;
+}
 
 /** What the dashboard sends to create or edit an automation (`parseRule` on the server). */
 export interface AutomationPayload {
@@ -238,6 +247,12 @@ export const bookingApi = {
   createOneOffLink: (body: {appointmentId: number; maxUses: number; expiresInDays: number}) =>
     read<{link: OneOffLink; path: string}>(siteFetch(`${BASE}/one-off-links`, json('POST', body))),
   revokeOneOffLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/one-off-links/${id}`, json('DELETE'))),
+
+  // ---- analytics (site:booking:read / _own) ----
+  analytics: (f: AnalyticsFilter) =>
+    read<{report: AnalyticsReport}>(
+      siteFetch(`${BASE}/analytics${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
+    ),
 
   // ---- outgoing webhooks (site:webhook:manage) ----
   webhooks: () => read<{items: WebhookSubscription[]; max: number}>(siteFetch(`${BASE}/webhooks`)),

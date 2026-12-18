@@ -1,5 +1,6 @@
 import {defineBackground} from '../platform/background';
 import {getDb} from '../platform/db';
+import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
 import {runEffectsJob} from './effects';
@@ -24,6 +25,9 @@ import {runEffectsJob} from './effects';
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
+ *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
+ *                      booking_daily_stats (src/server/analytics.ts); the first run builds the last 90 days,
+ *                      in batches, with keyed continuations; a rerun writes nothing new
  */
 
 function database() {
@@ -40,4 +44,7 @@ export const background = defineBackground({
   'booking-emails': data => runBookingEmail(database(), data),
   'booking-reminders': data => runRetiredReminder(database(), data),
   'booking-cleanup': () => runBookingCleanup(database()),
+  'stats-rollup': async data => {
+    await runStatsRollupJob(database(), data);
+  },
 });
