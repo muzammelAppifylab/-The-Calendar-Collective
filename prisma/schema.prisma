@@ -478,9 +478,10 @@ model Appointment {
   confirmationRedirectUrl String?  @map("confirmation_redirect_url") @db.VarChar(500)
   notifyCancelled         Boolean  @default(true) @map("notify_cancelled")
   notifyNoShow            Boolean  @default(true) @map("notify_no_show")
-  /// Reminder this many minutes before the start; null = none.
+  /// Retired in step 2.2 (read by nothing): the reminder became the appointment's own automations
+  /// (`notification_rules`). Kept until a later migration drops it.
   reminderMin             Int?     @map("reminder_min")
-  /// The host gets the reminder too.
+  /// Retired in step 2.2 with `reminderMin` (the host's reminder is a rule with recipient `host`).
   hostReminders           Boolean  @default(false) @map("host_reminders")
   /// Meeting limits (1–9999 meetings a day / week from Monday / month, in `timezone`); null = none. A group slot is one meeting.
   maxPerDay               Int?     @map("max_per_day") @db.SmallInt
@@ -513,6 +514,7 @@ model Appointment {
   prices        AppointmentPrice[]
   bookings      Booking[]
   pool          AppointmentHost[]
+  automations   NotificationRule[]
 
   @@index([status, id])
   @@index([type, id])
@@ -689,6 +691,7 @@ model Booking {
   hosts       BookingHost[]
   effects     BookingFxQueue?
   syncs       BookingSync[]
+  notices     BookingNotice[]
 
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
@@ -853,4 +856,56 @@ model RoleInvite {
   @@index([roleId, id])
   @@index([expiresAt])
   @@map("role_invites")
+}
+
+/// An automation (docs/CALENDLY-PARITY-DESIGN.md step 2.2, src/lib/automations.ts): an email a booking
+/// sends when `trigger` happens, `offset_min` minutes before (`before_start`) or after it, to the guest
+/// or every host. `subject` and `body` hold `{{variable}}` tags the platform fills in per recipient.
+/// `appointment_id` null = every appointment. CHECKs (trigger, recipient, offset, position) in the migration.
+model NotificationRule {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int?     @map("appointment_id")
+  /// `booked`, `before_start`, `at_start`, `rescheduled`, `ended`, `cancelled` or `no_show`.
+  trigger       String   @db.VarChar(16)
+  offsetMin     Int      @default(0) @map("offset_min")
+  /// `guest` or `host`.
+  recipient     String   @default("guest") @db.VarChar(8)
+  subject       String   @db.VarChar(150)
+  body          String   @db.VarChar(4000)
+  active        Boolean  @default(true)
+  /// Its place in the list, lowest first (0–9999).
+  position      Int      @default(0) @db.SmallInt
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  notices     BookingNotice[]
+
+  @@index([appointmentId, position])
+  @@map("notification_rules")
+}
+
+/// One booking's email from one rule: the claim row the minute drain sends from (src/server/automations.ts).
+/// Unique per (booking, rule): at most one send per rule per booking start. `armed_for` = the start it was
+/// set for (a reschedule re-arms it), `version` = the booking's version then (in the email's key).
+/// Partial indexes on `due_at` (pending; done) in the migration. Purged 30 days after it is done.
+model BookingNotice {
+  id        BigInt    @id @default(autoincrement())
+  bookingId Int       @map("booking_id")
+  ruleId    Int       @map("rule_id")
+  dueAt     DateTime  @map("due_at") @db.Timestamptz(3)
+  armedFor  DateTime? @map("armed_for") @db.Timestamptz(3)
+  version   Int
+  /// `pending`, `sent`, `cancelled`, `skipped` (too late, nobody to send to) or `failed`.
+  status    String    @default("pending") @db.VarChar(10)
+  attempts  Int       @default(0) @db.SmallInt
+  claimedAt DateTime? @map("claimed_at") @db.Timestamptz(3)
+  sentAt    DateTime? @map("sent_at") @db.Timestamptz(3)
+
+  booking Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  rule    NotificationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, ruleId])
+  @@index([ruleId])
+  @@map("booking_notices")
 }

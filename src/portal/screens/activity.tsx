@@ -142,6 +142,14 @@ function describe(event: AuditRow): Line {
       return {who, what: `changed the type of appointment #${id}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
     case 'appointment_deleted':
       return {who, what: `deleted appointment #${id}`, icon: 'trash', tone: 'danger'};
+    case 'automation_created':
+      return {who, what: `added automation #${id}`, icon: 'zap', tone: 'brand'};
+    case 'automation_on':
+      return {who, what: `turned on automation #${id}`, icon: 'zap'};
+    case 'automation_off':
+      return {who, what: `turned off automation #${id}`, icon: 'zap'};
+    case 'automation_deleted':
+      return {who, what: `deleted automation #${id}`, icon: 'trash', tone: 'danger'};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
     case 'booking_cancelled':

@@ -3,11 +3,12 @@ import {SiteKeyMissing} from '../platform/api';
 import {DontRetry, JobRejected, runsJobsLocally, sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {cancelMeeting, createMeeting, MAX_MEETING_MINUTES, type MeetingResult} from '../platform/meetings';
-import {baseUrl, loadForEmail, type Loaded, PLATFORM_MEETING, scheduleReminder, sendBookingNotices, wantsPlatformMeeting} from './booking-notices';
+import {drainNotices, type NoticeDrainResult, syncNotices} from './automations';
+import {baseUrl, loadForEmail, type Loaded, PLATFORM_MEETING, sendBookingNotices, wantsPlatformMeeting} from './booking-notices';
 
 /**
  * The booking outbox (docs/CALENDLY-PARITY-DESIGN.md §4 "External writes", step 1.3). What a booking
- * change does outside the database (its platform meeting, the emails, the reminder job) never runs in
+ * change does outside the database (its platform meeting, the emails, its automations) never runs in
  * the visitor's request and never depends on a job being accepted:
  *
  *   1. The booking's OWN statement upserts its `booking_fx_queue` row (`enqueueFrom`, a CTE in the book,
@@ -30,8 +31,10 @@ import {baseUrl, loadForEmail, type Loaded, PLATFORM_MEETING, scheduleReminder, 
  *     same meeting), kept in `booking_syncs`; a reschedule cancels it and makes the next, a cancel cancels
  *     it. No meetings package / minutes used up / no Site Key: skipped and logged (`status = skipped`),
  *     never a failure loop. The platform not answering: the row is tried again.
+ *   - automations (`automations.ts`, step 2.2): its `booking_notices` armed, moved or cancelled to
+ *     match its state, in ONE statement (`syncNotices`), before the emails.
  *   - emails (`booking-notices.ts`): what the booking is owed, each once.
- *   - the reminder job, keyed by booking and start.
+ * After the outbox, the same run sends the automation emails that are due (`drainNotices`).
  * A row queued for an older version than the booking's is worked at the booking's version: never lost.
  */
 
@@ -45,8 +48,11 @@ export const FX_CONCURRENCY = 4;
 export const FX_MAX_ATTEMPTS = 8;
 /** Bookings started per run: ≤ 4 outside calls each keeps a run well inside the Worker's subrequest limit. */
 export const FX_MAX_PER_RUN = 100;
-/** Stop starting bookings after this long (a run has 60 s; one in flight may take a platform timeout, 10 s). */
-export const FX_BUDGET_MS = 40_000;
+/**
+ * Stop starting bookings after this long. A run has 60 s: the outbox, then the due automation emails
+ * (`NOTICE_BUDGET_MS`, 15 s), and one call in flight may take a platform timeout (10 s).
+ */
+export const FX_BUDGET_MS = 30_000;
 /** Extra runs a minute while rows are still due (keyed, so never more than this many, however many run at once). */
 export const FX_MAX_CONTINUATIONS = 3;
 
@@ -304,15 +310,28 @@ export async function drainEffects(db: PrismaClient, requestUrl: string | URL, o
   return out;
 }
 
+export interface EffectsJobResult extends DrainResult {
+  /** The automation emails this run sent (`drainNotices`). */
+  notices: NoticeDrainResult;
+}
+
 /**
- * The `booking-effects` job (the schedule, a kick or a continuation): drain, then, while rows are still
- * due, one keyed continuation (`k` + 1 ≤ FX_MAX_CONTINUATIONS a minute).
+ * The `booking-effects` job (the schedule, a kick or a continuation): drain the outbox, then send the
+ * automation emails that are due (even when the outbox part failed), then, while rows of either are
+ * still due, one keyed continuation (`k` + 1 ≤ FX_MAX_CONTINUATIONS a minute).
  */
-export async function runEffectsJob(db: PrismaClient, data: unknown): Promise<DrainResult> {
+export async function runEffectsJob(db: PrismaClient, data: unknown): Promise<EffectsJobResult> {
   const raw = Number((data as {k?: unknown} | null)?.k ?? 0);
   const k = Number.isSafeInteger(raw) && raw > 0 ? Math.min(raw, FX_MAX_CONTINUATIONS) : 0;
   const url = baseUrl();
-  const result = await drainEffects(db, url);
+  let failed: unknown = null;
+  const effects = await drainEffects(db, url).catch((error: unknown) => {
+    failed = error;
+    return {done: 0, failed: 0, more: true} satisfies DrainResult;
+  });
+  const notices = await drainNotices(db);
+  if (failed) throw failed;
+  const result: EffectsJobResult = {...effects, more: effects.more || notices.more, notices};
   if (result.more && k < FX_MAX_CONTINUATIONS && !runsJobsLocally()) {
     const next = k + 1;
     await kickDeps
@@ -428,8 +447,9 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   } catch (error) {
     later = error;
   }
+  // Its automations, from the state BEFORE this run's emails (`last_notice` says whether it moved).
+  await syncNotices(db, b);
   await sendBookingNotices(db, loaded);
-  if (b.status === 'CONFIRMED') await scheduleReminder(requestUrl, b, b.appointment.reminderMin);
   if (later) throw later;
   return b.version;
 }

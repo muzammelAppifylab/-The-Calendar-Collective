@@ -6,7 +6,7 @@
     "booking-cleanup": {"retries": 1, "concurrency": 1}
   },
   "schedules": {
-    "booking-effects": {"every": "minute", "label": "Booking meetings, emails and reminders (the outbox)"},
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid booking holds, queue missed confirmations again"}
+    "booking-effects": {"every": "minute", "label": "Booking meetings, emails and automations (the outbox)"},
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid booking holds, queue missed confirmations again, purge old notices"}
   }
 }

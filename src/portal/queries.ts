@@ -261,6 +261,13 @@ export const schedulesQuery = (ownerId: number | null) =>
     queryFn: () => bookingApi.schedules(ownerId ?? undefined),
   });
 
+/** One scope's automations (an appointment's, or null: every appointment's), in order. */
+export const automationsQuery = (appointmentId: number | null) =>
+  queryOptions({
+    queryKey: ['automations', appointmentId ?? 'all'],
+    queryFn: () => bookingApi.automations(appointmentId),
+  });
+
 /** One schedule with its hours (the edit drawer). */
 export const scheduleQuery = (id: number) =>
   queryOptions({

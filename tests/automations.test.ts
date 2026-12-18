@@ -1,0 +1,88 @@
+import {describe, expect, it} from 'vitest';
+
+import {describeWhen, templateProblem} from '../src/lib/automations';
+import {noticePlan, noticeVerdict} from '../src/server/automations';
+import {parseRule} from '../src/server/routes/automations';
+
+/** Automations' pure parts (step 2.2): tags, which triggers a booking's state arms, when a claimed notice goes. */
+
+const start = new Date('2026-12-20T10:00:00Z');
+const booking = (over: Record<string, unknown> = {}) => ({
+  id: 1,
+  status: 'CONFIRMED',
+  startsAt: start,
+  confirmationSentAt: new Date('2026-12-18T10:00:00Z'),
+  cancelReason: null,
+  lastNotice: `confirmed:${start.getTime()}`,
+  ...over,
+});
+
+describe('templateProblem', () => {
+  it('takes known tags, with or without spaces, and refuses unknown tags and lone braces', () => {
+    expect(templateProblem('Hi {{invitee_name}}, {{ when }}')).toBeNull();
+    expect(templateProblem('No tags at all')).toBeNull();
+    expect(templateProblem('Hi {{password}}')).toContain('{{password}}');
+    expect(templateProblem('Hi {{')).not.toBeNull();
+    expect(templateProblem('Hi }}')).not.toBeNull();
+    expect(templateProblem('{{event}} {{nope}}')).toContain('{{nope}}');
+  });
+});
+
+describe('noticePlan', () => {
+  it('a fresh booking arms booked and the timed ones; a moved one rescheduled; a settled one only the timed ones', () => {
+    expect(noticePlan(booking({confirmationSentAt: null, lastNotice: null})).arms.sort()).toEqual(['at_start', 'before_start', 'booked', 'ended']);
+    expect(noticePlan(booking({lastNotice: 'confirmed:1'})).arms.sort()).toEqual(['at_start', 'before_start', 'ended', 'rescheduled']);
+    expect(noticePlan(booking()).arms.sort()).toEqual(['at_start', 'before_start', 'ended']);
+    expect(noticePlan(booking({lastNotice: `rescheduled:${start.getTime()}`})).arms).not.toContain('rescheduled');
+  });
+
+  it('a cancel arms cancelled only when someone was told of the booking; a no-show arms no_show', () => {
+    expect(noticePlan(booking({status: 'CANCELLED'}))).toEqual({applies: ['cancelled'], arms: ['cancelled']});
+    expect(noticePlan(booking({status: 'CANCELLED', confirmationSentAt: null, cancelReason: 'payment_timeout'}))).toEqual({applies: [], arms: []});
+    expect(noticePlan(booking({status: 'CANCELLED', confirmationSentAt: null, cancelReason: 'invitee'})).arms).toEqual(['cancelled']);
+    expect(noticePlan(booking({status: 'NO_SHOW'}))).toEqual({applies: ['no_show'], arms: ['no_show']});
+    expect(noticePlan(booking({status: 'PENDING_PAYMENT'}))).toEqual({applies: [], arms: []});
+  });
+});
+
+describe('noticeVerdict', () => {
+  const at = start.getTime();
+  it('sends a due notice for the start it was armed for; waits when the booking moved; settles the rest', () => {
+    const n = {trigger: 'before_start' as const, active: true, armedFor: start};
+    expect(noticeVerdict(n, {status: 'CONFIRMED', startsAt: start}, at - 3600_000)).toBeNull();
+    expect(noticeVerdict(n, {status: 'CONFIRMED', startsAt: new Date(at + 3600_000)}, at - 3600_000)).toBe('wait');
+    expect(noticeVerdict(n, {status: 'CANCELLED', startsAt: start}, at - 3600_000)).toBe('cancelled');
+    expect(noticeVerdict({...n, active: false}, {status: 'CONFIRMED', startsAt: start}, at - 3600_000)).toBe('cancelled');
+    expect(noticeVerdict(n, {status: 'CONFIRMED', startsAt: start}, at + 1)).toBe('skipped');
+    expect(noticeVerdict({...n, trigger: 'at_start'}, {status: 'CONFIRMED', startsAt: start}, at + 60_000)).toBeNull();
+    expect(noticeVerdict({trigger: 'cancelled', active: true, armedFor: null}, {status: 'CANCELLED', startsAt: start}, at + 1)).toBeNull();
+    expect(noticeVerdict({trigger: 'no_show', active: true, armedFor: null}, {status: 'CONFIRMED', startsAt: start}, at + 1)).toBe('cancelled');
+  });
+});
+
+describe('parseRule', () => {
+  it('checks a create field by field and keeps trigger and appointment fixed on an edit', () => {
+    expect(parseRule({trigger: 'booked', subject: ' Hi ', body: 'Thanks\r\nagain'}, false)).toEqual({
+      input: {appointmentId: null, trigger: 'booked', offsetMin: 0, recipient: 'guest', subject: 'Hi', body: 'Thanks\nagain', active: true},
+      fields: {},
+    });
+    expect(Object.keys(parseRule({trigger: 'nope', recipient: 'boss', subject: '', body: 'x'.repeat(4001), offsetMin: -1}, false).fields).sort()).toEqual([
+      'body',
+      'offsetMin',
+      'recipient',
+      'subject',
+      'trigger',
+    ]);
+    expect(Object.keys(parseRule({trigger: 'ended', appointmentId: 3}, true).fields).sort()).toEqual(['appointmentId', 'trigger']);
+    expect(parseRule({active: false}, true)).toEqual({input: {active: false}, fields: {}});
+  });
+});
+
+describe('describeWhen', () => {
+  it('says when in words', () => {
+    expect(describeWhen({trigger: 'before_start', offsetMin: 60})).toBe('1 hour before it starts');
+    expect(describeWhen({trigger: 'before_start', offsetMin: 2880})).toBe('2 days before it starts');
+    expect(describeWhen({trigger: 'ended', offsetMin: 0})).toBe('When it ends');
+    expect(describeWhen({trigger: 'booked', offsetMin: 0})).toBe('When it is booked');
+  });
+});

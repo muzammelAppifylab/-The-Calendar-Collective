@@ -37,7 +37,16 @@ export const ACTIVITY_KINDS = {
     'owner_transferred',
     'owner_removed',
   ],
-  appointments: ['appointment_created', 'appointment_type_changed', 'appointment_deleted', 'booking_settings_changed'],
+  appointments: [
+    'appointment_created',
+    'appointment_type_changed',
+    'appointment_deleted',
+    'booking_settings_changed',
+    'automation_created',
+    'automation_on',
+    'automation_off',
+    'automation_deleted',
+  ],
   bookings: ['booking_cancelled', 'booking_no_show'],
 } as const satisfies Record<string, readonly string[]>;
 

@@ -150,6 +150,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
   {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
   {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules']},
+  {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments']},
   {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
@@ -491,6 +492,18 @@ const availabilityRoute = createRoute({
     warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
 });
+const automationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/automations',
+  staticData: {title: 'Automations'},
+  // `?appointment=12`: open on one appointment's automations (the appointment form links here).
+  validateSearch: (search: Record<string, unknown>): {appointment?: number} => {
+    const id = Number(search.appointment);
+    return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER))),
+  component: lazyRouteComponent(() => import('./screens/automations'), 'Automations'),
+});
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/profile',
@@ -559,6 +572,7 @@ export const routeTree = rootRoute.addChildren([
   accountRoute,
   appointmentsRoute,
   availabilityRoute,
+  automationsRoute,
   profileRoute,
   bookingsRoute,
   embedsRoute,

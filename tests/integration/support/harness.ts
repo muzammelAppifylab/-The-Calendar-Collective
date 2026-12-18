@@ -47,6 +47,17 @@ export interface SentEmail {
   key?: string;
   /** The app's own email: its text. */
   text?: string;
+  /** The app's own email: its html (a template email: filled in and escaped, as the platform does). */
+  html?: string;
+  /** A template email (`template` + `variables`): what was SENT, before the platform filled it in. */
+  sent?: {subject: string; html?: string; text?: string; template?: {ref?: string; variables: {name: string}[]}; variables?: Record<string, string>};
+}
+
+/** The platform's filling-in of a template email: each `{{name}}` its value (escaped in the html). */
+function fillTemplate(source: string | undefined, values: Record<string, string>, escape: boolean): string | undefined {
+  if (source === undefined) return undefined;
+  const esc = (v: string) => v.replace(/[&<>"'`]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&#34;', "'": '&#39;', '`': '&#96;'})[c]!);
+  return source.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => (escape ? esc(values[name] ?? '') : (values[name] ?? '')));
 }
 
 /** `sendEmail()` keys seen (key → body): the same key again sends nothing, with another body it is a conflict. */
@@ -212,18 +223,31 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const key = new Headers(init?.headers).get('idempotency-key');
     if (!key) throw new Error('email without an idempotency key');
     const raw = String(init?.body ?? '{}');
-    const body = JSON.parse(raw) as {to: string[]; subject: string; text?: string};
+    const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]};
     const seen = appEmailKeys.get(key);
     if (seen !== undefined && seen !== raw) {
       return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
     }
     if (seen === undefined) {
       appEmailKeys.set(key, raw);
-      const link = body.text?.match(/https?:\/\/\S+$/)?.[0];
-      for (const to of body.to) emails.push({kind: 'app', to, subject: body.subject, key, text: body.text, ...(link ? {path: new URL(link).pathname} : {})});
+      const values = body.template ? (body.variables ?? {}) : null;
+      const subject = values ? fillTemplate(body.subject, values, false)! : body.subject;
+      const text = values ? fillTemplate(body.text, values, false) : body.text;
+      const html = values ? fillTemplate(body.html, values, true) : body.html;
+      const link = text?.match(/https?:\/\/\S+$/)?.[0];
+      for (const to of body.to) {
+        emails.push({kind: 'app', to, subject, key, text, html, ...(values ? {sent: body} : {}), ...(link ? {path: new URL(link).pathname} : {})});
+      }
     }
     const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
     return new Response(JSON.stringify({data: {messages, test: false}}), {status: 202});
+  }
+  // A template email's preview (`previewEmail`): filled in as the platform would.
+  if (url === `${PLATFORM}/api/site/v1/email/previews`) {
+    const body = JSON.parse(String(init?.body ?? '{}')) as NonNullable<SentEmail['sent']>;
+    const values = body.variables ?? {};
+    const preview = {subject: fillTemplate(body.subject, values, false), html: fillTemplate(body.html, values, true) ?? null, text: fillTemplate(body.text, values, false) ?? null};
+    return new Response(JSON.stringify({data: {preview, test: false}}), {status: 200});
   }
   // Platform meetings (`src/platform/meetings.ts`).
   if (url.startsWith(`${PLATFORM}/api/site/v1/meetings`)) {
@@ -260,7 +284,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "role_invites" RESTART IDENTITY CASCADE'
+    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "role_invites" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');

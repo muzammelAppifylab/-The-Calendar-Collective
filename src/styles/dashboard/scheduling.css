@@ -532,3 +532,22 @@
     padding: var(--space-4);
   }
 }
+
+/* ================================================== Automations ==
+ * The variables list in the rule drawer, and the preview's plain text (the drawer is drawn outside the
+ * screen, so these are named, not scoped to `.screen-automations`).
+ */
+
+.automation-variables {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.automation-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
