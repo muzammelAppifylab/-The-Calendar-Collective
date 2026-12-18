@@ -1,3 +1,4 @@
+import {Prisma} from '../generated/prisma/client';
 import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
 import {DontRetry, JobRejected, sendJob} from '../platform/background';
@@ -6,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {enqueueEffects} from './effects';
+import {releaseHosts} from './pool';
 
 /**
  * Booking emails (docs/agent/email.md) and the reminder job (docs/agent/background-jobs.md).
@@ -189,6 +191,8 @@ const bookingForEmail = {
       hostReminders: true,
     },
   },
+  // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
+  hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
   // Its platform meeting, if one was made (one row per booking, host and target).
   syncs: {
     where: {target: PLATFORM_MEETING},
@@ -198,24 +202,37 @@ const bookingForEmail = {
   },
 } as const;
 
-/** The booking (with its appointment and platform meeting, one query) and the invitee and host (one query). */
+/**
+ * The booking (with its appointment, hosts and platform meeting, one query) and the invitee and hosts
+ * (one query). `hosts`: everyone it is booked with (`booking_hosts`; the booking's own host first);
+ * `host`: that first one.
+ */
 export async function loadForEmail(db: PrismaClient, bookingId: number) {
   const booking = await db.booking.findUnique({where: {id: bookingId}, select: bookingForEmail});
   if (!booking) return null;
-  const ids = [booking.userId, booking.appointment.hostId].filter((id): id is number => typeof id === 'number');
+  const primary = booking.hostId ?? booking.appointment.hostId;
+  const hostIds = [...new Set([primary, ...booking.hosts.map(h => h.hostId)].filter((id): id is number => typeof id === 'number' && id > 0))];
+  const ids = [...new Set([booking.userId, ...hostIds].filter((id): id is number => typeof id === 'number'))];
   const users = ids.length
-    ? await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: 2})
+    ? await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length})
     : [];
   const byId = new Map(users.map(u => [u.id, u]));
   const invitee = booking.userId ? byId.get(booking.userId) : null;
-  const host = booking.appointment.hostId ? byId.get(booking.appointment.hostId) : null;
+  const hosts = hostIds.flatMap(id => {
+    const u = byId.get(id);
+    return u ? [{id, email: u.email, name: u.name}] : [];
+  });
   return {
     booking,
     inviteeEmail: booking.email ?? invitee?.email ?? null,
     inviteeName: [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || 'there',
-    host: host ? {email: host.email, name: host.name} : null,
+    host: hosts[0] ? {email: hosts[0].email, name: hosts[0].name} : null,
+    hosts,
   };
 }
+
+/** A host notice's key: the booking's own host keeps the one-host key; another host's ends in its id. */
+const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
 
 export type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
 
@@ -274,7 +291,7 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
  * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
  */
 export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, host} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
   const a = booking.appointment;
   const platform = meetsOnPlatform(loaded);
   const startMs = booking.startsAt.getTime();
@@ -318,13 +335,13 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       where: {id: booking.id, confirmationSentAt: null},
       data: {confirmationSentAt: new Date(), lastNotice: `confirmed:${startMs}`},
     });
-    if (host) {
-      // The host's lead notice: best effort (the invitee's email is what must go out).
+    // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
+    for (const [i, host] of hosts.entries()) {
       await bestEffort(
         {
           to: host.email,
           subject: `New booking: ${a.title}`,
-          key: `booking-${booking.id}-new-host`,
+          key: hostKey(`booking-${booking.id}-new-host`, i, host.id),
           text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
           path: '/dashboard/bookings',
         },
@@ -372,8 +389,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         path: `/book/${a.slug}/`,
       });
     }
-    if (host) {
-      notices.push({to: host.email, key: `${keyBase}-host`, subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
+    for (const [i, host] of hosts.entries()) {
+      notices.push({to: host.email, key: hostKey(`${keyBase}-host`, i, host.id), subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
     }
   } else if (kind === 'rescheduled') {
     if (inviteeEmail) {
@@ -392,8 +409,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         links: calendarLinks(loaded, null),
       });
     }
-    if (host) {
-      notices.push({to: host.email, key: `${keyBase}-host`, subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
+    for (const [i, host] of hosts.entries()) {
+      notices.push({to: host.email, key: hostKey(`${keyBase}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
     }
   } else {
     notices.push({
@@ -430,7 +447,7 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
   if (!Number.isSafeInteger(bookingId) || typeof startsAt !== 'number') throw new DontRetry('Bad job data.');
   const loaded = await loadForEmail(db, bookingId as number);
   if (!loaded) return;
-  const {booking, inviteeEmail, inviteeName, host} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
   // Cancelled, rescheduled since (another reminder is on its way), or already sent.
   if (booking.status !== 'CONFIRMED' || booking.startsAt.getTime() !== startsAt || booking.reminderSentAt) return;
   if (booking.startsAt.getTime() < Date.now()) return;
@@ -445,12 +462,12 @@ export async function runBookingReminder(db: PrismaClient, data: unknown): Promi
     });
   }
   await db.booking.update({where: {id: booking.id}, data: {reminderSentAt: new Date()}, select: {id: true}});
-  if (host && a.hostReminders) {
+  for (const [i, host] of (a.hostReminders ? hosts : []).entries()) {
     await bestEffort(
       {
         to: host.email,
         subject: `Reminder: ${a.title} with ${inviteeName}`,
-        key: `booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`,
+        key: hostKey(`booking-${booking.id}-reminder-${booking.startsAt.getTime()}-host`, i, host.id),
         text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, where].join('\n'),
         path: '/dashboard/bookings',
       },
@@ -473,8 +490,9 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
         ORDER BY "hold_expires_at" LIMIT 200
       )
       RETURNING "id"
-    )
-    UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c)`;
+    ),
+    ${releaseHosts(Prisma.sql`c`)}
+    SELECT count(*) FROM h`;
   // 2. The rate-limit ledger keeps a day.
   await db.$executeRaw`
     DELETE FROM "booking_attempts" WHERE "id" IN (

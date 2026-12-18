@@ -177,7 +177,8 @@ export function Appointments() {
               <Chip icon={LOCATION_ICONS[a.locationKind]}>{LOCATION_LABELS[a.locationKind]}</Chip>
               <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
               {priceChip(a)}
-              {a.host && <Chip icon="user">{a.host.name}</Chip>}
+              {a.assignment !== 'SINGLE' && <Chip icon="users">{a.assignment === 'ROUND_ROBIN' ? 'Round robin' : 'Collective'}</Chip>}
+              {a.host && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
               {a.type === 'STANDARD' && a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
             </ul>
           </div>

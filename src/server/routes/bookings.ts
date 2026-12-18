@@ -42,8 +42,19 @@ import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, wantsPlatformMe
 import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
-import {addDays, computeSlots, daysBetween, dateIn, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, weekdayOf, zonedToUtc} from '../slots';
-import {hostKeyOf, isOverlapError, type LiveAppointment, loadLiveAppointment, slotRulesOf} from './appointments';
+import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, weekdayOf, zonedToUtc} from '../slots';
+import {releaseHosts} from '../pool';
+import {
+  calendarKeysOf,
+  isOverlapError,
+  isPooled,
+  type LiveAppointment,
+  loadIntervals,
+  loadLiveAppointment,
+  organizerOf,
+  poolMembers,
+  slotRulesOf,
+} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 
 /**
@@ -136,8 +147,25 @@ const tooMany = (c: Context) => {
 
 /* ---------------------------- seats, atomically ---------------------------- */
 
-/** The advisory lock of a host's calendar (an appointment with no host: its own). */
-const lockOf = (a: {id: number; hostId: number | null}) => (a.hostId ? [1, a.hostId] : [2, a.id]);
+/** The advisory lock of a calendar: a host's (`users.id`), or an appointment's own when it has no host (key = −id). */
+const lockArgs = (key: number): [number, number] => (key > 0 ? [1, key] : [2, -key]);
+
+/**
+ * SQL: blocking locks on these calendars, in ascending order, in ONE statement (`unnest` yields the
+ * array in order). Collective bookings lock every host this way and a one-host booking holds one lock,
+ * so no two of them can each wait for the other: no deadlock.
+ */
+function lockAll(keys: readonly number[]): Prisma.Sql {
+  if (keys.length === 1) {
+    const [k1, k2] = lockArgs(keys[0]!);
+    return Prisma.sql`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`;
+  }
+  const sorted = [...keys].sort((x, y) => x - y);
+  return Prisma.sql`SELECT count(pg_advisory_xact_lock(1, k."host")) FROM unnest(${sorted}::int[]) AS k("host")`;
+}
+
+/** Round robin tries at most this many free hosts (each a try-lock that never waits). */
+const ROUND_ROBIN_TRIES = 5;
 
 const isUniqueViolation = (error: unknown) => {
   const e = error as {code?: unknown; meta?: {code?: unknown; driverAdapterError?: {cause?: {originalCode?: unknown; kind?: unknown}}}; message?: unknown} | null;
@@ -171,26 +199,40 @@ class Refused extends Error {
   }
 }
 
-type CheckRow = {id: number | null; has_seat: boolean; clash: boolean; over_limit: boolean; dup: boolean};
+type CheckRow = {id: number | null; has_seat: boolean | null; clash: boolean | null; over_limit: boolean | null; dup: boolean | null};
 
 const MINUTE_MASK = 4294967295;
 
+type Db = PrismaClient | Prisma.TransactionClient;
+const isClient = (db: Db): db is PrismaClient => '$transaction' in db;
+
+/** Runs `work` in a transaction: the caller's when it is already in one (an idempotent attempt), else a new one. */
+async function inTransaction<T>(db: Db, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return isClient(db) ? db.$transaction(work) : work(db);
+}
+
 /**
- * SQL: what stands in the way of a seat of `a` at [start, end), ignoring booking `except`. Common table
- * expressions `ap` and `chk`; `chk` has `has_seat`, `clash` (the host's other bookings or busy time,
- * buffers included), `over_limit` and `dup`. Read under the host's lock, on the GiST indexes (the
- * host's rows only), with the limits read fresh from the tables.
- * `guestEmail`: the "one per email" rule for an address that belongs to an account.
+ * SQL: what stands in the way of a seat of `a` at [start, end) on each of the calendars `keys`, ignoring
+ * booking `except`. Common table expressions `ap`, `s` (one row per calendar) and `chk`: `has_seat` (on
+ * every calendar), `clash` (any calendar's other bookings or busy time, buffers included), `over_limit`
+ * (any host's meeting limits, or this appointment's on that host) and `dup`. Read under the calendars'
+ * locks, each on its GiST indexes (`host_id = k.host`: that host's rows only), with the limits read fresh
+ * from the tables. `guestEmail`: the "one per email" rule for an address that belongs to an account.
  */
-function seatChecks(a: LiveAppointment, start: Date, end: Date, except: number, guestEmail: string | null) {
-  const key = hostKeyOf(a);
-  const lo = new Date(start.getTime() - a.bufferBeforeMin * MINUTE);
-  const hi = new Date(end.getTime() + a.bufferAfterMin * MINUTE);
+/** The time a meeting at [start, end) blocks: its buffers included. */
+const spanOf = (a: LiveAppointment, start: Date, end: Date) => ({
+  lo: new Date(start.getTime() - a.bufferBeforeMin * MINUTE),
+  hi: new Date(end.getTime() + a.bufferAfterMin * MINUTE),
+});
+
+function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, end: Date, except: number, guestEmail: string | null) {
+  const {lo, hi} = spanOf(a, start, end);
   const seat = Prisma.sql`((${a.id}::bigint << 32) | ${Math.floor(start.getTime() / MINUTE)}::bigint)`;
-  const live = Prisma.sql`h."host_id" = ${key} AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${except}`;
+  const live = Prisma.sql`h."host_id" = k."host" AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${except}`;
   const near = Prisma.sql`tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)`;
   const rules = slotRulesOf(a);
-  const limited = [rules.limits ?? NO_LIMITS, rules.hostLimits ?? NO_LIMITS].some(l => l.day || l.week || l.month);
+  const hostLimits = isPooled(a) ? a.pool.map(p => p.hostLimits) : [rules.hostLimits];
+  const limited = [rules.limits ?? NO_LIMITS, ...hostLimits.map(l => l ?? NO_LIMITS)].some(l => l.day || l.week || l.month);
   let overLimitSql = Prisma.sql`false`;
   if (limited) {
     // Meetings (distinct seats) that START in the day, week and month of `start`, in the appointment's zone.
@@ -212,7 +254,7 @@ function seatChecks(a: LiveAppointment, start: Date, end: Date, except: number, 
           WHERE ${live} AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${from}::timestamptz, ${to}::timestamptz)
         ) x
       ) n
-      LEFT JOIN "host_profiles" hp ON hp."user_id" = ${a.hostId}::int
+      LEFT JOIN "host_profiles" hp ON hp."user_id" = k."host"
       WHERE n.a_day >= ap."max_per_day" OR n.a_week >= ap."max_per_week" OR n.a_month >= ap."max_per_month"
         OR n.h_day >= hp."max_per_day" OR n.h_week >= hp."max_per_week" OR n.h_month >= hp."max_per_month"
     )`;
@@ -226,130 +268,271 @@ function seatChecks(a: LiveAppointment, start: Date, end: Date, except: number, 
   const ctes = Prisma.sql`
     ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
-      SELECT
+      SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
         EXISTS (SELECT 1 FROM "booking_hosts" h WHERE ${live} AND h."seat_key" <> ${seat} AND ${near})
           OR EXISTS (
             SELECT 1 FROM "busy_blocks" bb
-            WHERE bb."host_id" = ${key} AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
-          ) AS clash
+            WHERE bb."host_id" = k."host" AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+          ) AS clash,
+        ${overLimitSql} AS over
+      FROM unnest(${[...keys]}::int[]) AS k("host") CROSS JOIN ap
     ),
     chk AS (
-      SELECT s.taken < ap."capacity" AS has_seat, s.clash, (s.taken = 0 AND ${overLimitSql}) AS over_limit, ${dup} AS dup
-      FROM ap, s
+      SELECT bool_and(s.taken < s."capacity") AS has_seat, bool_or(s.clash) AS clash, bool_or(s.taken = 0 AND s.over) AS over_limit, ${dup} AS dup
+      FROM s
     )`;
-  return {ctes, key, lo, hi, seat};
+  return {ctes, lo, hi, seat};
 }
 
 /**
- * SQL: frees the host's holds that ran out where they would be in the way of [lo, hi) (the exclusion
- * constraint can't look at the clock), and the booker's own lapsed holds on this appointment (so the
- * "one per email" index lets them book again).
+ * SQL (common table expressions): frees the holds that ran out on these calendars where they would be in
+ * the way of [lo, hi) (the exclusion constraint can't look at the clock), and the booker's own lapsed
+ * holds on this appointment (so the "one per email" index lets them book again; a round-robin one gives
+ * its count back). Only while `gate` is true (round robin: the try-lock was won).
  */
-function freeHolds(a: LiveAppointment, lo: Date, hi: Date, who: {userId: number | null; email: string | null} | null) {
-  const nearby = Prisma.sql`
-    SELECT "booking_id", "host_id" FROM "booking_hosts"
-    WHERE "host_id" = ${hostKeyOf(a)} AND "active" AND "hold_until" <= now()
-      AND tstzrange("blocked_from", "blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)`;
-  if (!who) {
-    return Prisma.sql`
-      UPDATE "booking_hosts" h SET "active" = false FROM (${nearby}) f
-      WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id"`;
-  }
-  return Prisma.sql`
-    WITH mine AS (
-      UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout', "cancelled_at" = now(),
-        "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
-      WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < now() AND "appointment_id" = ${a.id}
-        AND ("user_id" = ${who.userId}::int OR "email" = ${who.email})
-      RETURNING "id"
-    )
-    UPDATE "booking_hosts" h SET "active" = false
-    FROM (${nearby} UNION SELECT "booking_id", "host_id" FROM "booking_hosts" WHERE "booking_id" IN (SELECT "id" FROM mine)) f
-    WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id"`;
+function freeHolds(a: LiveAppointment, keys: readonly number[], lo: Date, hi: Date, who: {userId: number | null; email: string | null} | null, gate = Prisma.sql`true`) {
+  const mine = who
+    ? Prisma.sql`
+      mine AS (
+        UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout', "cancelled_at" = now(),
+          "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+        WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < now() AND "appointment_id" = ${a.id}
+          AND ("user_id" = ${who.userId}::int OR "email" = ${who.email}) AND ${gate}
+        RETURNING "id"
+      ),
+      ${releaseHosts(Prisma.sql`mine`)},`
+    : Prisma.empty;
+  const notMine = who ? Prisma.sql`AND h."booking_id" NOT IN (SELECT "id" FROM mine)` : Prisma.empty;
+  return Prisma.sql`${mine}
+    nearby AS (
+      UPDATE "booking_hosts" h SET "active" = false
+      FROM (
+        SELECT f."booking_id", f."host_id"
+        FROM unnest(${[...keys]}::int[]) AS k("host")
+        CROSS JOIN LATERAL (
+          SELECT "booking_id", "host_id" FROM "booking_hosts"
+          WHERE "host_id" = k."host" AND "active" AND "hold_until" <= now()
+            AND tstzrange("blocked_from", "blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+          LIMIT 1000
+        ) f
+      ) f
+      WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id" AND ${gate} ${notMine}
+      RETURNING h."booking_id"
+    )`;
 }
 
-/** Runs the lock, the hold sweep and the CTE in one transaction (or in the caller's), and reads the CTE's row. */
-async function underLock(db: PrismaClient | Prisma.TransactionClient, a: LiveAppointment, free: Prisma.Sql, cte: Prisma.Sql): Promise<CheckRow | undefined> {
-  const [k1, k2] = lockOf(a);
-  const lock = Prisma.sql`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`;
+/** The backstop: another path made the time overlap after all (`23P01`) → refused as taken. */
+async function backstop<T>(work: () => Promise<T>): Promise<T> {
   try {
-    if ('$transaction' in db) {
-      const [, , rows] = await db.$transaction([db.$executeRaw(lock), db.$executeRaw(free), db.$queryRaw<CheckRow[]>(cte)]);
-      return rows[0];
-    }
-    // Already inside a transaction (an idempotent attempt): the lock lasts until it commits.
-    await db.$executeRaw(lock);
-    await db.$executeRaw(free);
-    return (await db.$queryRaw<CheckRow[]>(cte))[0];
+    return await work();
   } catch (error) {
-    // The backstop: another path made the time overlap after all.
     if (isOverlapError(error)) throw new Refused('slot');
     throw error;
   }
 }
 
+/**
+ * Blocking locks on `keys`, the hold sweep, then the CTE: one transaction (or the caller's), its row.
+ * A new transaction is sent as one batch: lock, sweep, CTE.
+ */
+async function underLocks(db: Db, a: LiveAppointment, keys: readonly number[], free: Prisma.Sql, cte: Prisma.Sql): Promise<CheckRow | undefined> {
+  const sweep = Prisma.sql`WITH ${free} SELECT 1`;
+  return backstop(async () => {
+    if (isClient(db)) {
+      const [, , rows] = await db.$transaction([db.$executeRaw(lockAll(keys)), db.$executeRaw(sweep), db.$queryRaw<CheckRow[]>(cte)]);
+      return rows[0];
+    }
+    // Already inside a transaction (an idempotent attempt): the locks last until it commits.
+    await db.$executeRaw(lockAll(keys));
+    await db.$executeRaw(sweep);
+    return (await db.$queryRaw<CheckRow[]>(cte))[0];
+  });
+}
+
+/**
+ * Round robin, race-safe (design §4): the free hosts in `order`, each behind `pg_try_advisory_xact_lock`
+ * (one statement with its hold sweep): a host someone else is booking right now is skipped, never
+ * waited for, so round robin can't deadlock. The first whose CTE takes the seat wins; all taken or
+ * locked → `Refused` (409 "just taken"). One transaction (or the caller's).
+ */
+async function firstFree(
+  db: Db,
+  a: LiveAppointment,
+  order: readonly number[],
+  span: {lo: Date; hi: Date},
+  who: {userId: number | null; email: string | null} | null,
+  cte: (key: number) => Prisma.Sql
+): Promise<number> {
+  if (!order.length) throw new Refused('slot');
+  return backstop(() =>
+    inTransaction(db, async tx => {
+      let last: Refused['reason'] = 'slot';
+      for (const key of order.slice(0, ROUND_ROBIN_TRIES)) {
+        const [k1, k2] = lockArgs(key);
+        const [lock] = await tx.$queryRaw<{got: boolean}[]>`
+          WITH l AS (SELECT pg_try_advisory_xact_lock(${k1}::int, ${k2}::int) AS got),
+          ${freeHolds(a, [key], span.lo, span.hi, who, Prisma.sql`(SELECT got FROM l)`)}
+          SELECT got FROM l`;
+        if (!lock?.got) continue;
+        const row = (await tx.$queryRaw<CheckRow[]>(cte(key)))[0];
+        if (row?.id) return row.id;
+        if (row?.dup) throw new Refused('already');
+        if (row?.over_limit) last = 'limit';
+      }
+      throw new Refused(last);
+    })
+  );
+}
+
 const refusal = (row: CheckRow | undefined): Refused => new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : 'slot');
 
-/** Inserts the booking and its interval if the seat is still free and no limit is reached; its id, else `Refused`. */
-async function insertIfFree(db: PrismaClient | Prisma.TransactionClient, a: LiveAppointment, b: NewBooking): Promise<number> {
-  const {ctes, key, lo, hi, seat} = seatChecks(a, b.start, b.end, 0, b.userId ? null : b.email);
-  const now = new Date();
-  const insert = Prisma.sql`
-    WITH ${ctes},
-    b AS (
-      INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-        "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "created_at", "updated_at")
-      SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
-        ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${a.hostId}::int, ${now}, ${now}
-      FROM chk WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup
-      RETURNING "id", "version", "status"
-    ),
-    hb AS (
-      INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "hold_until")
-      SELECT b."id", ${key}, ${a.id}, ${lo}, ${hi}, ${seat}, true, ${b.holdExpiresAt}::timestamptz FROM b
-      RETURNING "booking_id"
-    ),
-    -- Its effects (meeting, emails, reminder) are queued with it; a paid one's once it is paid.
-    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM b WHERE "status" = 'CONFIRMED')`)})
-    SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup FROM chk`;
-  const row = await underLock(db, a, freeHolds(a, lo, hi, {userId: b.userId, email: b.email}), insert);
+/**
+ * Round robin's order for a meeting at `start` (read fresh, ONE query: the pool's intervals and counts):
+ * the free hosts that may be given it (`EQUAL`: not 3+ ahead), by priority, then least recently given
+ * one, then at random. `keep`: a booking being moved stays with its host when that host is free then.
+ */
+async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, now: Date, except = 0, keep: number | null = null): Promise<number[]> {
+  const end = new Date(start.getTime() + a.durationMin * MINUTE);
+  const loaded = await loadIntervals(db as PrismaClient, a, {start, end}, except);
+  const rules = slotRulesOf(a);
+  const free = new Set(freeHostsAt(rules, poolMembers(a, loaded.standings), loaded.intervals, start, now));
+  const ranked = rankHosts(loaded.standings.filter(s => free.has(s.userId))).map(s => s.userId);
+  if (keep && isPooled(a) && a.pool.some(p => p.userId === keep)) {
+    const member = a.pool.find(p => p.userId === keep)!;
+    if (freeHostsAt(rules, [{key: keep, hostLimits: member.hostLimits}], loaded.intervals, start, now).length) return [keep, ...ranked.filter(k => k !== keep)];
+  }
+  return ranked;
+}
+
+/**
+ * Inserts the booking and its interval(s) if the seat is still free and no limit is reached; its id,
+ * else `Refused`. One host: its lock. Collective: every pool host's lock (ascending) and ONE statement
+ * that checks them all and writes a `booking_hosts` row per host. Round robin: `firstFree`, and the
+ * winner's count (+1, `last_assigned_at`) in the same statement.
+ */
+async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<number> {
+  const who = {userId: b.userId, email: b.email};
+  const insert = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
+    const {ctes, lo, hi, seat} = seatChecks(a, keys, b.start, b.end, 0, b.userId ? null : b.email);
+    const now = new Date();
+    const counted = roundRobin ? now : null;
+    const sql = Prisma.sql`
+      WITH ${ctes},
+      b AS (
+        INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "created_at", "updated_at")
+        SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
+          ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int, ${now}, ${now}
+        FROM chk WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup
+        RETURNING "id", "version", "status"
+      ),
+      hb AS (
+        INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "hold_until", "counted_at")
+        SELECT b."id", k."host", ${a.id}, ${lo}, ${hi}, ${seat}, true, ${b.holdExpiresAt}::timestamptz, ${counted}::timestamptz
+        FROM b CROSS JOIN unnest(${[...keys]}::int[]) AS k("host")
+        RETURNING "booking_id"
+      ),
+      ${
+        roundRobin
+          ? Prisma.sql`rr AS (
+        UPDATE "appointment_hosts" SET "rr_count" = "rr_count" + 1, "last_assigned_at" = ${now}
+        WHERE "appointment_id" = ${a.id} AND "user_id" = ${keys[0]!} AND EXISTS (SELECT 1 FROM b)
+        RETURNING "user_id"
+      ),`
+          : Prisma.empty
+      }
+      -- Its effects (meeting, emails, reminder) are queued with it; a paid one's once it is paid.
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM b WHERE "status" = 'CONFIRMED')`)})
+      SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup FROM chk`;
+    return {sql, lo, hi};
+  };
+
+  if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
+    // Inside the caller's transaction when there is one: a replayed key never reaches here.
+    const order = await roundRobinOrder(db, a, b.start, new Date());
+    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([key], key, true).sql);
+  }
+  const keys = calendarKeysOf(a);
+  if (!keys.length) throw new Refused('slot');
+  const {sql, lo, hi} = insert(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who), sql);
   if (!row?.id) throw refusal(row);
   return row.id;
 }
 
 /**
- * Moves a CONFIRMED booking if the new seat is free, no limit is reached and the old start is past
- * the cutoff: lock, hold sweep, then ONE statement that moves the booking (version + 1) and its interval.
+ * Moves a CONFIRMED booking if the new seat is free, no limit is reached and the old start is past the
+ * cutoff, in ONE statement: the booking (version + 1, its host) and its interval(s). One host: its lock.
+ * Collective: every pool host's lock; the booking's rows follow the pool as it is now. Round robin: its
+ * host keeps it when free at the new time, else the next free host by the usual order takes it (the
+ * count moves with it: −1 for the old host when it was counted since the reset, +1 for the new one).
  */
-async function moveIfFree(db: PrismaClient, a: LiveAppointment, bookingId: number, start: Date, end: Date, timezone: string | null): Promise<void> {
-  const {ctes, key, lo, hi, seat} = seatChecks(a, start, end, bookingId, null);
+async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: number; hostId: number | null}, start: Date, end: Date, timezone: string | null): Promise<void> {
   const cutoff = new Date(Date.now() + CUTOFF_MS);
-  const move = Prisma.sql`
-    WITH ${ctes},
-    m AS (
-      UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
-        "host_id" = ${a.hostId}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "updated_at" = now()
-      WHERE "id" = ${bookingId} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
-        AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
-      RETURNING "id", "version"
-    ),
-    fx AS (${enqueueFrom(Prisma.sql`m`)}),
-    moved AS (
-      UPDATE "booking_hosts" SET "host_id" = ${key}, "appointment_id" = ${a.id}, "blocked_from" = ${lo}, "blocked_to" = ${hi},
-        "seat_key" = ${seat}, "active" = true, "hold_until" = NULL
-      WHERE "booking_id" IN (SELECT "id" FROM m)
-      RETURNING "booking_id"
-    ),
-    added AS (
-      -- A booking with no interval yet (made before intervals existed) gets one.
-      INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active")
-      SELECT m."id", ${key}, ${a.id}, ${lo}, ${hi}, ${seat}, true FROM m
-      WHERE NOT EXISTS (SELECT 1 FROM "booking_hosts" x WHERE x."booking_id" = m."id")
-      RETURNING "booking_id"
-    )
-    SELECT (SELECT "id" FROM m) AS id, chk.has_seat, chk.clash, chk.over_limit, false AS dup FROM chk`;
-  const row = await underLock(db, a, freeHolds(a, lo, hi, null), move);
+  const move = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
+    const {ctes, lo, hi, seat} = seatChecks(a, keys, start, end, booking.id, null);
+    const key = keys[0]!;
+    const counted = roundRobin ? Prisma.sql`now()` : Prisma.sql`NULL::timestamptz`;
+    const sql = Prisma.sql`
+      WITH ${ctes},
+      m AS (
+        UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
+          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "updated_at" = now()
+        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
+          AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
+        RETURNING "id", "version"
+      ),
+      ${
+        roundRobin
+          ? Prisma.sql`rel AS (
+        UPDATE "appointment_hosts" ah SET "rr_count" = GREATEST(ah."rr_count" - 1, 0)
+        FROM "booking_hosts" bh
+        WHERE bh."booking_id" IN (SELECT "id" FROM m) AND bh."host_id" <> ${key}
+          AND ah."appointment_id" = bh."appointment_id" AND ah."user_id" = bh."host_id" AND bh."counted_at" >= ah."counts_since"
+        RETURNING ah."user_id"
+      ),
+      cnt AS (
+        UPDATE "appointment_hosts" SET "rr_count" = "rr_count" + 1, "last_assigned_at" = now()
+        WHERE "appointment_id" = ${a.id} AND "user_id" = ${key} AND EXISTS (SELECT 1 FROM m)
+          AND NOT EXISTS (SELECT 1 FROM "booking_hosts" x WHERE x."booking_id" = ${booking.id} AND x."host_id" = ${key})
+        RETURNING "user_id"
+      ),`
+          : Prisma.empty
+      }
+      fx AS (${enqueueFrom(Prisma.sql`m`)}),
+      moved AS (
+        UPDATE "booking_hosts" SET "appointment_id" = ${a.id}, "blocked_from" = ${lo}, "blocked_to" = ${hi},
+          "seat_key" = ${seat}, "active" = true, "hold_until" = NULL
+        WHERE "booking_id" IN (SELECT "id" FROM m) AND "host_id" = ANY(${[...keys]}::int[])
+        RETURNING "booking_id"
+      ),
+      gone AS (
+        DELETE FROM "booking_hosts" WHERE "booking_id" IN (SELECT "id" FROM m) AND NOT ("host_id" = ANY(${[...keys]}::int[]))
+        RETURNING "booking_id"
+      ),
+      added AS (
+        -- A host it didn't have yet (another round-robin host, a host who joined the pool, or a booking made
+        -- before intervals existed) gets its interval.
+        INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "counted_at")
+        SELECT m."id", k."host", ${a.id}, ${lo}, ${hi}, ${seat}, true, ${counted}
+        FROM m CROSS JOIN unnest(${[...keys]}::int[]) AS k("host")
+        WHERE NOT EXISTS (SELECT 1 FROM "booking_hosts" x WHERE x."booking_id" = m."id" AND x."host_id" = k."host")
+        RETURNING "booking_id"
+      )
+      SELECT (SELECT "id" FROM m) AS id, chk.has_seat, chk.clash, chk.over_limit, false AS dup FROM chk`;
+    return {sql, lo, hi};
+  };
+
+  if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
+    const order = await roundRobinOrder(db, a, start, new Date(), booking.id, booking.hostId);
+    await firstFree(db, a, order, spanOf(a, start, end), null, key => move([key], key, true).sql);
+    return;
+  }
+  const keys = calendarKeysOf(a);
+  if (!keys.length) throw new Refused('slot');
+  const {sql, lo, hi} = move(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, null), sql);
   if (!row?.id) throw refusal(row);
 }
 
@@ -489,6 +672,7 @@ const viewSelect = {
   timezone: true,
   firstName: true,
   appointmentId: true,
+  hostId: true,
   appointment: {select: {slug: true, title: true, durationMin: true, locationKind: true, locationText: true, meetingUrl: true}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
@@ -520,7 +704,7 @@ function toView(row: ViewRow): BookingView {
 }
 
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
-const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id",
+const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
   a."slug", a."title", a."duration_min", a."location_kind", a."location_text", a."meeting_url"`;
 
 type ViewSqlRow = {
@@ -531,6 +715,7 @@ type ViewSqlRow = {
   timezone: string;
   first_name: string;
   appointment_id: number;
+  host_id: number | null;
   slug: string;
   title: string;
   duration_min: number;
@@ -549,6 +734,7 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   timezone: r.timezone,
   firstName: r.first_name,
   appointmentId: r.appointment_id,
+  hostId: r.host_id,
   appointment: {
     slug: r.slug,
     title: r.title,
@@ -659,6 +845,8 @@ const adminSelect = {
   answers: true,
   appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
+  // Who it is booked with (a collective booking: every host).
+  hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
 } as const;
 
 type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
@@ -701,7 +889,12 @@ export function answersExcerpt(answers: unknown, fullEmails = false): string | n
   return text.length > 80 ? `${text.slice(0, 79)}…` : text;
 }
 
-function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name: string}>, fullEmails: boolean): BookingAdminRow {
+function toAdminRow(
+  row: AdminSelectRow,
+  users: Map<number, {email: string; name: string}>,
+  fullEmails: boolean,
+  hostNamesOf: Map<number, string> = new Map()
+): BookingAdminRow {
   const user = row.userId ? users.get(row.userId) : undefined;
   const email = row.email ?? user?.email ?? null;
   const name = [row.firstName, row.lastName].filter(Boolean).join(' ') || user?.name || 'Unknown';
@@ -727,21 +920,29 @@ function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name
     needsRefund: row.needsRefund,
     createdAt: row.createdAt.toISOString(),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
+    hosts: row.hosts.map(h => ({id: h.hostId, name: hostNamesOf.get(h.hostId) ?? `User ${h.hostId}`})),
   };
 }
 
-/** SQL for the same rule, on the booking aliased `b`. Fixed fragments. */
+/**
+ * `_own` (bookings of appointments they host): the appointment is mine, or the booking is booked with
+ * me (a round-robin booking given to me, a collective one I'm in: `booking_hosts`, any state).
+ */
+const ownBookings = (me: number): Prisma.BookingWhereInput => ({OR: [{appointment: {hostId: me}}, {hosts: {some: {hostId: me}}}]});
+
+/** SQL for the same rule, on the booking aliased `b`. Fixed fragments; each EXISTS on a primary key. */
 async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
   const scope = await permissionScope(c, codename);
   if (scope === 'all') return Prisma.sql`true`;
   const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return Prisma.sql`EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})`;
+  return Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
+    OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
 }
 
-/** `where` for a staff action on one booking: the appointment's host is me when only `_own` is held. */
-async function staffWhere(c: Context, codename: string, id: number) {
+/** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
+async function staffWhere(c: Context, codename: string, id: number): Promise<Prisma.BookingWhereInput> {
   const scope = await permissionScope(c, codename);
-  return {id, ...(scope === 'all' ? {} : {appointment: {hostId: (c.var as {viewer: Viewer}).viewer.id!}})};
+  return {id, ...(scope === 'all' ? {} : ownBookings((c.var as {viewer: Viewer}).viewer.id!))};
 }
 
 /* -------------------------------- routes -------------------------------- */
@@ -888,8 +1089,9 @@ export const bookingRoutes = new Hono()
             "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
           WHERE "id" = ${id} AND "status" = 'PENDING_PAYMENT'
           RETURNING "id"
-        )
-        UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c)`;
+        ),
+        ${releaseHosts(Prisma.sql`c`)}
+        SELECT count(*) FROM h`;
       const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
       return c.json(problem(started.code.toLowerCase(), started.message), status);
     }
@@ -931,7 +1133,7 @@ export const bookingRoutes = new Hono()
         WHERE "manage_token_hash" = ${hash} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
         RETURNING "id", "version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      ${releaseHosts(Prisma.sql`c`)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
@@ -965,7 +1167,7 @@ export const bookingRoutes = new Hono()
     const end = new Date(start.getTime() + a.durationMin * MINUTE);
     try {
       // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
-      await moveIfFree(db, a, row.id, start, end, timezone);
+      await moveIfFree(db, a, {id: row.id, hostId: row.hostId}, start, end, timezone);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
@@ -1092,7 +1294,7 @@ export const bookingRoutes = new Hono()
         WHERE "id" = ${id} AND "user_id" = ${me} AND "starts_at" > ${cutoff} AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT')
         RETURNING "id", "version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      ${releaseHosts(Prisma.sql`c`)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
@@ -1118,9 +1320,8 @@ export const bookingRoutes = new Hono()
       where: {
         startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
         status: {not: 'CANCELLED'},
-        ...(q.type || scope !== 'all'
-          ? {appointment: {...(q.type ? {type: q.type} : {}), ...(scope !== 'all' ? {hostId: c.var.viewer.id!} : {})}}
-          : {}),
+        ...(q.type ? {appointment: {type: q.type}} : {}),
+        ...(scope !== 'all' ? ownBookings(c.var.viewer.id!) : {}),
       },
       select: {
         id: true,
@@ -1191,9 +1392,8 @@ export const bookingRoutes = new Hono()
           window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
           q.status ? {status: q.status} : {},
           q.appointmentId ? {appointmentId: q.appointmentId} : {},
-          q.type || scope !== 'all'
-            ? {appointment: {...(q.type ? {type: q.type} : {}), ...(scope !== 'all' ? {hostId: c.var.viewer.id!} : {})}}
-            : {},
+          q.type ? {appointment: {type: q.type}} : {},
+          scope !== 'all' ? ownBookings(c.var.viewer.id!) : {},
           searchWhere ?? {},
           cursorWhere ?? {},
         ],
@@ -1203,10 +1403,12 @@ export const bookingRoutes = new Hono()
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);
-    const users = await userEmails(db, page.map(r => r.userId), fullEmails);
+    // Bookers and hosts in ONE read (a host's email is never sent: only their name).
+    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], fullEmails);
+    const names = new Map([...users].map(([id, u]) => [id, u.name]));
     const last = page.at(-1);
     const answer: BookingsPage = {
-      items: page.map(r => toAdminRow(r, users, fullEmails)),
+      items: page.map(r => toAdminRow(r, users, fullEmails, names)),
       nextCursor: rows.length > PAGE_SIZE && last ? `${last.startsAt.getTime()}.${last.id}` : null,
     };
     return c.json(answer);
@@ -1222,13 +1424,14 @@ export const bookingRoutes = new Hono()
       select: {...adminSelect, answers: true, checkoutId: true, cancelledAt: true, noShowAt: true},
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    const users = await userEmails(db, [row.userId], fullEmails);
+    const users = await userEmails(db, [row.userId, ...row.hosts.map(h => h.hostId)], fullEmails);
+    const names = new Map([...users].map(([id, u]) => [id, u.name]));
     // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
     const answers = storedAnswers(row.answers).map(a =>
       !fullEmails && a.kind === 'email' ? {...a, value: maskEmail(a.value), values: undefined} : a,
     );
     const booking: BookingAdminDetail = {
-      ...toAdminRow(row, users, fullEmails),
+      ...toAdminRow(row, users, fullEmails, names),
       answers,
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
@@ -1276,7 +1479,7 @@ export const bookingRoutes = new Hono()
         WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND ${scope}
         RETURNING b."id", b."version"
       ),
-      h AS (UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c) RETURNING "booking_id"),
+      ${releaseHosts(Prisma.sql`c`)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT b."id", b."status", b."starts_at", EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
@@ -1303,12 +1506,19 @@ export const bookingRoutes = new Hono()
     const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
     const row = await db.booking.findFirst({
       where,
-      select: {id: true, status: true, hostId: true, syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1}},
+      select: {
+        id: true,
+        status: true,
+        hostId: true,
+        hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, take: L.poolHosts},
+        syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
+      },
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const me = c.var.viewer.id!;
-    // Only the person this app made the host (an appointment with no host: its staff).
-    if (row.hostId !== null && row.hostId !== me) return c.json(problem('not_host', 'Only the booking’s host can start its meeting.'), 403);
+    // Only a person this app made its host (a collective booking: any of its hosts; no host: its staff).
+    const isHost = row.hostId === null || row.hostId === me || row.hosts.some(h => h.hostId === me);
+    if (!isHost) return c.json(problem('not_host', 'Only the booking’s host can start its meeting.'), 403);
     if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'Only a confirmed booking’s meeting can be started.'), 409);
     const meeting = row.syncs[0]?.externalId;
     if (!meeting) return c.json(problem('no_meeting', 'This booking has no platform meeting.'), 409);

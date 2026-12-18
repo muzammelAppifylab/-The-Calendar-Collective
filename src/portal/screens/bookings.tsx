@@ -564,6 +564,7 @@ export function Bookings() {
                     </span>
                   ),
                 },
+                ...(d.hosts.length ? [{label: d.hosts.length > 1 ? 'Hosts' : 'Host', value: d.hosts.map(h => h.name).join(', ')}] : []),
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
                 {label: 'Payment', value: d.priceKey ? priceName(d.priceKey) : 'Free'},
                 ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: this paid booking was cancelled. Refund it in your payment provider.'}] : []),

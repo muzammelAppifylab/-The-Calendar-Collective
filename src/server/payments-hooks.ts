@@ -1,6 +1,8 @@
+import {Prisma} from '../generated/prisma/client';
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
 import {enqueueEffects, kickEffects} from './effects';
+import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
 
 /**
@@ -126,6 +128,8 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
     if (!isOverlapError(error)) throw error;
     console.warn(`[bookings] paid booking ${booking.id}: its time was taken while the payment was open`);
   }
+  // A round-robin booking cancelled when its hold ran out gave its count back: it counts again.
+  await recountRevived(db, booking.id);
   // Its effects (meeting, confirmation, reminder) go through the outbox. Queued after the confirm: if
   // this write is lost, the cleanup queues the unsent confirmation again.
   await enqueueEffects(db, [booking.id]);
@@ -152,8 +156,9 @@ export const paymentHooks = definePaymentHooks({
           "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
         WHERE "checkout_id" = ${checkout.id} AND "status" = 'PENDING_PAYMENT'
         RETURNING "id"
-      )
-      UPDATE "booking_hosts" SET "active" = false WHERE "booking_id" IN (SELECT "id" FROM c)`;
+      ),
+      ${releaseHosts(Prisma.sql`c`)}
+      SELECT count(*) FROM h`;
   },
 
   async onMembershipChanged(membership, event) {

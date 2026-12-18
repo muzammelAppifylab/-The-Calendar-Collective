@@ -31,9 +31,9 @@ slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-noti
 | `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host |
 | `site:appointment:magic_slot` | `manageMagicSlots` | admin | create, switch to, edit or delete a `MAGIC_SLOT` |
 | `site:booking:read` | `seeBookings` | admin | see every booking |
-| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host |
+| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective) |
 | `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
-| `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for appointments they host |
+| `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for those bookings |
 | `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) |
 | `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
 | `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
@@ -58,7 +58,9 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "slug": "intro-call", "tag": 3, "type": "STANDARD", "title": "Intro call", "description": "…",
   "durationMin": 30, "locationKind": "ONLINE", "locationText": null,   // address when IN_PERSON
   "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
-  "host": {"name": "Ana"},                       // or null
+  "host": {"name": "Ana"},                       // or null; round robin: null (not known until booked); collective: the organizer
+  "assignment": "SINGLE",                        // or "ROUND_ROBIN" / "COLLECTIVE"
+  "hosts": [],                                   // collective: every host's {name}; otherwise []
   "visibility": "PUBLIC",                        // or "UNLISTED"
   "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
   "priceKeys": ["consult-50"],                   // [] = free
@@ -87,6 +89,14 @@ its GiST index (that host's rows only).
 // Days without a slot are left out. 404 no such LIVE appointment. 422 fields.from / to / tz.
 ```
 `remaining` = seats left (group slots); 1:1 slots show 1. Not cached: ask again after a 409.
+
+**Round robin / collective.** Each active pool host is swept on their own bookings, time off and
+host limits, under the appointment's hours (its own or its linked schedule: the same hours for
+every host) and its meeting limits (counted per host). Round robin offers a time when ANY counted
+host is free (the union); collective only when EVERY active host is (the intersection); both show
+`remaining: 1`. In `EQUAL` mode a host 3 or more meetings ahead of the active host with the fewest
+is left out until the others catch up. Still one query: each host's rows by a `LATERAL` read on
+the GiST index, plus the pool's counts.
 
 ### `GET /site-api/appointments/sitemap`
 Auth: none. `{appointments: [{slug, updatedAt}], hosts: [{slug, updatedAt}]}`: LIVE, `PUBLIC`,
@@ -212,7 +222,7 @@ locationKind, locationText, meetingUrl}}`.
 | `GET /site-api/appointments/manage?before=&status=&type=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, locationKind, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `type` STANDARD/MAGIC_SLOT, `search` in the title; `_own` holders see only theirs |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
-| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list; a new `hostId` moves upcoming bookings to that host (409 `fields.hostId` when they clash with that host's); a linked schedule must be the (new) host's (422 `fields.scheduleId`) |
+| `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list (`hosts` too); a new `hostId` moves upcoming bookings to that host when the appointment is and stays one-host (409 `fields.hostId` when they clash with that host's); a linked schedule must be the (new) host's (422 `fields.scheduleId`); a pool change is audited (`appointment_pool_changed`) |
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
 | `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` (else 404); 404 unknown host |
 | `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; same rules as GET; 422; audited |
@@ -229,7 +239,11 @@ Body (create; every field optional on PATCH):
   "locationKind": "ONLINE",           // or "IN_PERSON" (then locationText is required)
   "locationText": "12 High St, London",   // ≤ 300
   "meetingUrl": "https://meet.example.com/abc", // https only, ≤ 500; the host may add it later
-  "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves
+  "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves. Pooled: the owner (manages it; meets guests only if in the pool)
+  "assignment": "SINGLE",             // or "ROUND_ROBIN" (one free host gets each meeting) / "COLLECTIVE" (every host meets together); pooled ⇒ capacity 1 (422 fields.capacity)
+  "rrMode": "AVAILABILITY",           // round robin: "AVAILABILITY" (any free host) or "EQUAL" (3-ahead rule)
+  "hosts": [{"userId": 12, "priority": 3, "active": true}], // the pool, ≤ 20, each person once; priority 1 (lowest)–5 (highest, default 3);
+                                      // pooled needs one active host (422 fields.hosts); SINGLE takes none; anyone but me needs site:appointment:manage (403); active users only (422)
   "description": "",                  // ≤ 5000
   "bufferBeforeMin": 0, "bufferAfterMin": 0,     // 0–240
   "scheduleId": 4,                    // a schedule of the host (its hours and zone apply); null/absent = the hours below
@@ -254,8 +268,30 @@ Body (create; every field optional on PATCH):
 }
 ```
 `AppointmentAdmin` returns the same fields (hours as `HH:MM`, overrides with `closed`, questions
-with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`). A linked
+with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`, and `hosts:
+[{userId, name, priority, active, rrCount, lastAssignedAt}]`, highest priority first). A linked
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
+`AppointmentSummary` carries `assignment`.
+
+**Who gets a round-robin meeting.** The free hosts (after the `EQUAL` rule) by priority, then the
+one given a meeting least recently (never first), then at random. The booking tries them in that
+order, each with `pg_try_advisory_xact_lock` on that host (up to 5; a host someone else is booking
+right now is skipped, never waited on); the insert also adds 1 to `rr_count` and sets
+`last_assigned_at`. All taken: 409 `slot_unavailable`. `bookings.host_id` = that host.
+**Collective** takes every host's lock (ascending id, so two bookings never deadlock), checks every
+host in one statement, and writes a `booking_hosts` row per host; `bookings.host_id` = the
+organizer (the owner when in the pool, else the highest priority, then lowest id). Every host gets
+the emails, sees the booking (`read_own`) and may start its meeting.
+**Counts.** A cancel (or an expired hold) takes the meeting back from its host's `rr_count`. The
+counts start over (0, never assigned) when a host joins, leaves or is switched on/off, or the mode
+or assignment changes; a priority change keeps them. A meeting counted before the reset is never
+taken off the new count (`booking_hosts.counted_at` vs `appointment_hosts.counts_since`).
+**Reschedule.** Round robin keeps the same host when they are free at the new time (even if the
+`EQUAL` rule would skip them), else it is re-assigned like a new booking and the count moves with
+it. Collective needs every current pool host free; the booking's hosts follow the current pool.
+**The rest per host:** meeting limits (the appointment's, counted per host, and each host's own),
+time off, other bookings. The host page lists a pooled appointment on every active pool host's
+page (and the sitemap with them).
 
 ## Host pages (`site:host_profile:manage`, or `_own` for their own)
 
@@ -304,7 +340,8 @@ with `site:booking:emails`); `cursor`.
                   "locationKind": "ONLINE", "locationText": null, "meetingUrl": "https://meet.example.com/abc"},
   "answersExcerpt": "Topic: Pricing",     // the first answer, ≤ 80 characters (… when cut); null when none
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
-  "priceKey": null, "cancelReason": null, "createdAt": "…"
+  "priceKey": null, "cancelReason": null, "createdAt": "…",
+  "hosts": [{"id": 12, "name": "Ana"}]    // who it is booked with: the host, the round-robin host, or every collective host
 }], "nextCursor": "1793786400000.41"}
 // 422 invalid filter
 ```
@@ -314,7 +351,7 @@ with `site:booking:emails`); `cursor`.
 | `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`); 404 |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
-| `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
+| `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (any of a collective booking's hosts; an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
 
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
 dashboard's "Start meeting" action, from 15 minutes before the start until its end).
