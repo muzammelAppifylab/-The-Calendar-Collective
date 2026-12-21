@@ -164,7 +164,7 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
-        SELECT "id", "appointment_id", "email", "user_id" FROM "bookings"
+        SELECT "id", "appointment_id", "email", "user_id", "status", "one_off_link_id" FROM "bookings"
         WHERE "id" = ${id} AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})
           AND ("status" = 'PENDING_PAYMENT' OR ("status" = 'CANCELLED' AND "cancel_reason" = 'payment_timeout'))
         FOR UPDATE
@@ -206,6 +206,13 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
         UPDATE "booking_hosts" SET "active" = NOT g.taken, "hold_until" = NULL
         FROM g WHERE "booking_id" IN (SELECT "id" FROM b)
         RETURNING "booking_id"
+      ),
+      -- A hold that had run out gave its single-use link the use back: confirmed now, it takes it again.
+      lr AS (
+        UPDATE "one_off_links" l SET "uses" = l."uses" + 1
+        FROM me, g WHERE NOT g.taken AND me."status" = 'CANCELLED' AND l."id" = me."one_off_link_id"
+          AND EXISTS (SELECT 1 FROM b)
+        RETURNING l."id"
       ),
       -- Its effects (meeting, confirmation, reminder; or the refund notices) go through the outbox, with it.
       fx AS (${enqueueFrom(Prisma.sql`b`)})

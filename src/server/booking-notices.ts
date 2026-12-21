@@ -9,6 +9,7 @@ import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, changeWindowText} from '../lib/booking';
 import {enqueueEffects} from './effects';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
+import {linkUsesBack} from './link-uses';
 import {releaseHosts} from './pool';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
 
@@ -674,7 +675,9 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
         AND "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
       RETURNING "id"
     ),
-    ${releaseHosts(Prisma.sql`c`)}
+    ${releaseHosts(Prisma.sql`c`)},
+    -- A hold made through a single-use link gives the link its use back.
+    ${linkUsesBack(Prisma.sql`c`)}
     SELECT count(*) FROM h`;
   // 2. The rate-limit ledger keeps a day. Up to 50,000 rows a run (200,000 an hour at one run per 15 minutes),
   //    so it keeps up with the booking routes at their busiest, in ONE statement on `booking_attempts_created_at_idx`.
@@ -684,18 +687,17 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       SELECT "id" FROM "booking_attempts" WHERE "created_at" < ${new Date(now.getTime() - 86_400_000)}
       ORDER BY "created_at" LIMIT 50000
     )`;
-  // 3. Confirmations that never went out (email wasn't set up, the drain gave up): queue them again.
-  const missed = await db.booking.findMany({
-    where: {
-      status: 'CONFIRMED',
-      confirmationSentAt: null,
-      createdAt: {lt: new Date(now.getTime() - 10 * 60_000), gt: new Date(now.getTime() - 3 * 86_400_000)},
-      startsAt: {gt: now},
-    },
-    select: {id: true},
-    orderBy: {id: 'asc'},
-    take: 20,
-  });
+  // 3. Confirmations that never went out (email wasn't set up, the drain gave up): queue them again. A run
+  //    that FINISHED without sending (`effects_version` reached: email not set up) never sent it: any time in
+  //    3 days. One that did NOT finish may have sent it and lost the write after: only within 23 hours, while
+  //    the platform still answers the same email key with "already sent" (24 hours), never a second email.
+  const missed = await db.$queryRaw<{id: number}[]>`
+    SELECT "id" FROM "bookings"
+    WHERE "status" = 'CONFIRMED' AND "confirmation_sent_at" IS NULL AND "starts_at" > ${now}
+      AND "created_at" < ${new Date(now.getTime() - 10 * 60_000)}
+      AND "created_at" > CASE WHEN "effects_version" >= "version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
+                              ELSE ${new Date(now.getTime() - 23 * 3_600_000)}::timestamptz END
+    ORDER BY "id" LIMIT 20`;
   if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
   // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
   //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`).

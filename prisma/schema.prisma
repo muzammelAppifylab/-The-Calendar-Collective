@@ -705,6 +705,8 @@ model Booking {
   hostNote           String?   @map("host_note") @db.VarChar(2000)
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
   needsRefund        Boolean   @default(false) @map("needs_refund")
+  /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
+  oneOffLinkId       Int?      @map("one_off_link_id")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
   /// When it was last moved (the reschedule statement sets it); null = never moved, or moved before step 2.7.
   /// Analytics counts moves by it (src/server/analytics.ts).

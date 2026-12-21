@@ -172,4 +172,39 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
       await holder.$disconnect();
     }
   });
+
+  it('a paid hold through a single-use link that runs out gives the use back; a late payment takes it again', async () => {
+    const {id, memberId} = await lapsedHold('pcs_link1');
+    const {appointmentId} = await db.booking.findUniqueOrThrow({where: {id}, select: {appointmentId: true}});
+    const link = await db.oneOffLink.create({
+      data: {appointmentId, tokenHash: 'a'.repeat(64), maxUses: 1, uses: 1, expiresAt: new Date(Date.now() + 86_400_000), createdBy: 1},
+      select: {id: true},
+    });
+    await db.booking.update({where: {id}, data: {oneOffLinkId: link.id}});
+    await runBookingCleanup(db);
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {status: true, cancelReason: true}})).toEqual({status: 'CANCELLED', cancelReason: 'payment_timeout'});
+    expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(0);
+    // The payment arrives late and the time is still free: confirmed, and the link's use is taken again.
+    expect(await confirmPaidBooking(checkout('pcs_link1', id, memberId))).toBe(true);
+    expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(1);
+  });
+
+  it('a missed confirmation is queued again only while it cannot become a second email', async () => {
+    const made = await admin.post('/site-api/appointments/manage', appointment());
+    const appointmentId = (made.json.appointment as {id: number}).id;
+    const old = new Date(Date.now() - 30 * 3_600_000);
+    const mk = (n: number, effectsVersion: number) =>
+      db.booking.create({
+        data: {appointmentId, startsAt: new Date(slot(n)), endsAt: new Date(new Date(slot(n)).getTime() + 3600_000), email: `m${n}@example.test`, status: 'CONFIRMED', createdAt: old, version: 1, effectsVersion},
+        select: {id: true},
+      });
+    // The drain finished without sending (email not set up): never sent, queued again.
+    const finished = await mk(1, 1);
+    // The drain gave up: it may have sent it and lost the write, 30 hours ago: past the 24-hour key, not again.
+    const gaveUp = await mk(2, 0);
+    await db.bookingFxQueue.deleteMany();
+    await runBookingCleanup(db);
+    expect((await db.bookingFxQueue.findMany({select: {bookingId: true}})).map(r => r.bookingId)).toEqual([finished.id]);
+    void gaveUp;
+  });
 });

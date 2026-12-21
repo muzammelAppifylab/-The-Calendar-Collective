@@ -50,6 +50,7 @@ import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
+import {linkUsesBack} from '../link-uses';
 import {releaseHosts} from '../pool';
 import {lockAll, lockArgs} from '../host-locks';
 import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, ownBookings, staffScopeSql, adminBookingsWhere, afterBooking, hostOfSql} from '../booking-queries';
@@ -346,7 +347,8 @@ function freeHolds(a: LiveAppointment, keys: readonly number[], lo: Date, hi: Da
           AND ("user_id" = ${who.userId}::int OR "email" = ${who.email}) AND ${gate}
         RETURNING "id"
       ),
-      ${releaseHosts(Prisma.sql`mine`)},`
+      ${releaseHosts(Prisma.sql`mine`)},
+      ${linkUsesBack(Prisma.sql`mine`)},`
     : Prisma.empty;
   const notMine = who ? Prisma.sql`AND h."booking_id" NOT IN (SELECT "id" FROM mine)` : Prisma.empty;
   return Prisma.sql`${mine}
@@ -545,19 +547,20 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
         RETURNING "id"
       ),`,
           gate: Prisma.sql`AND EXISTS (SELECT 1 FROM lk)`,
+          id: Prisma.sql`(SELECT "id" FROM lk)`,
           state: Prisma.sql`(SELECT CASE WHEN l."uses" >= l."max_uses" THEN 'used' WHEN l."expires_at" <= now() THEN 'expired' ELSE 'ok' END
         FROM "one_off_links" l WHERE l."token_hash" = ${b.linkHash} AND l."appointment_id" = ${a.id})`,
         }
-      : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`};
+      : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`, id: Prisma.sql`NULL::int`};
     const sql = Prisma.sql`
       WITH ${ctes},
       ${link.cte}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "created_at", "updated_at")
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
-          ${b.location.kind}, ${b.location.value}, ${now}, ${now}
+          ${b.location.kind}, ${b.location.value}, ${link.id}, ${now}, ${now}
         FROM chk WHERE ${free} ${link.gate}
         RETURNING "id", "version", "status"
       ),
@@ -1324,10 +1327,12 @@ export const bookingRoutes = new Hono()
         FROM "appointments" ap
         WHERE b."manage_token_hash" = ${hash} AND b."status" = 'CONFIRMED' AND ap."id" = b."appointment_id"
           AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))
-        RETURNING b."id", b."version"
+        RETURNING b."id", b."version", b."cancel_reason"
       ),
       ${releaseHosts(Prisma.sql`c`)},
-      fx AS (${enqueueFrom(Prisma.sql`c`)})
+      -- An unpaid hold walked away from gives its single-use link the use back (nothing was booked).
+      ${linkUsesBack(Prisma.sql`(SELECT "id" FROM c WHERE "cancel_reason" = 'payment_timeout')`)},
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM c)`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
       WHERE b."manage_token_hash" = ${hash}`;
