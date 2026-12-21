@@ -42,6 +42,7 @@ import {
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
+import {background} from '../../platform/auth/kit';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
 import {can as canFor, forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
@@ -69,6 +70,8 @@ import {
 } from '../slots';
 import {loadBookingSettings} from './booking-settings';
 import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredLocation} from '../locations';
+import {enqueueFrom, kickEffects} from '../effects';
+import {lockCalendars} from '../host-locks';
 
 /**
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
@@ -556,7 +559,8 @@ export interface AppointmentInput {
   position?: number;
   weeklyHours?: {weekday: number; startMin: number; endMin: number}[];
   dateOverrides?: {date: string; startMin: number | null; endMin: number | null}[];
-  questions?: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
+  /** `id`: the stored question this one is (an edit keeps it); none = matched by label, then by place. */
+  questions?: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]}[];
   priceKeys?: string[];
 }
 
@@ -984,7 +988,18 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
           fields.questions = `A choice question needs 2 to ${L.questionOptions} different choices of at most ${L.optionLength} characters.`;
           break;
         }
-        out.push({label, kind: kind as QuestionKind, required: item.required === true, options: isChoiceKind(String(kind)) ? (options as string[]).map(o => o.trim()) : []});
+        if (item.id !== undefined && item.id !== null && !idOf(item.id)) {
+          fields.questions = "Send each question's id as it came, or leave it out.";
+          break;
+        }
+        const id = idOf(item.id ?? undefined);
+        out.push({
+          ...(id ? {id} : {}),
+          label,
+          kind: kind as QuestionKind,
+          required: item.required === true,
+          options: isChoiceKind(String(kind)) ? (options as string[]).map(o => o.trim()) : [],
+        });
       }
       if (!fields.questions) input.questions = out;
     }
@@ -1230,7 +1245,52 @@ export function sameRows<A, B>(stored: readonly A[], sent: readonly B[], key: (r
   return a.every((k, i) => k === b[i]);
 }
 
-const questionRow = ({options, ...q}: NonNullable<AppointmentInput['questions']>[number], position: number) => ({...q, choices: options, position});
+type SentQuestion = NonNullable<AppointmentInput['questions']>[number];
+const questionRow = ({id: _id, options, ...q}: SentQuestion, position: number) => ({...q, choices: options, position});
+
+/** A question as stored, read under the appointment's row lock. */
+interface StoredQuestion {
+  id: number;
+  label: string;
+  kind: string;
+  required: boolean;
+  choices: Prisma.JsonValue;
+  position: number;
+}
+
+/**
+ * Which stored question each sent one is, so it keeps its id (answers, and a booking page already open,
+ * refer to questions by id): by `id` when the client sends ids; else the same label first (a question
+ * moved), then the same place (a question edited). null = a new question. Each stored question is used
+ * once; those left over are removed. Pure.
+ */
+export function matchQuestions(stored: readonly StoredQuestion[], sent: readonly SentQuestion[]): Array<number | null> {
+  const free = new Map(stored.map(q => [q.id, q]));
+  const take = (q: StoredQuestion | undefined) => (q && free.delete(q.id) ? q.id : null);
+  if (sent.some(q => q.id !== undefined)) return sent.map(q => (q.id !== undefined ? take(free.get(q.id)) : null));
+  const byLabel = sent.map(q => take([...free.values()].find(s => s.label === q.label)));
+  return byLabel.map((id, i) => id ?? take(free.get(stored[i]?.id ?? 0)));
+}
+
+/**
+ * The questions' nested write: only the questions that changed. A matched question is updated in place
+ * (its id kept) when anything about it changed, a new one inserted, a dropped one deleted. undefined =
+ * nothing to write.
+ */
+function questionWrites(stored: readonly StoredQuestion[], sent: readonly SentQuestion[]): Prisma.InviteeQuestionUpdateManyWithoutAppointmentNestedInput | undefined {
+  const ids = matchQuestions(stored, sent);
+  const byId = new Map(stored.map(q => [q.id, q]));
+  const same = (q: SentQuestion, position: number, old: StoredQuestion) =>
+    JSON.stringify([old.label, old.kind, old.required, choicesOf(old.choices), old.position]) === JSON.stringify([q.label, q.kind, q.required, q.options, position]);
+  const update = sent.flatMap((q, i) => {
+    const old = byId.get(ids[i] ?? 0);
+    return old && !same(q, i, old) ? [{where: {id: old.id}, data: questionRow(q, i)}] : [];
+  });
+  const create = sent.flatMap((q, i) => (ids[i] ? [] : [questionRow(q, i)]));
+  const removed = stored.filter(q => !ids.includes(q.id)).map(q => q.id);
+  if (!update.length && !create.length && !removed.length) return undefined;
+  return {...(removed.length ? {deleteMany: {id: {in: removed}}} : {}), ...(update.length ? {update} : {}), ...(create.length ? {create} : {})};
+}
 
 /** A question's stored choices, as strings (anything else in the JSON is dropped). */
 const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? json.filter((c): c is string => typeof c === 'string') : []);
@@ -1283,7 +1343,19 @@ function scalarData(input: AppointmentInput) {
 /** Locations as stored (`position` = their order). */
 const locationRows = (list: readonly StoredLocation[]) => list.map((l, position) => ({position, kind: l.kind, value: LOCATION_HAS_VALUE.has(l.kind) ? l.value : null}));
 
-const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
+/**
+ * Another appointment has this address: a duplicate on `appointments_slug_key` itself, told apart by the
+ * index's name, never any other unique clash (a child row's key is a bug, not a taken address).
+ */
+export function isSlugTaken(error: unknown): boolean {
+  const e = error as {code?: unknown; meta?: {target?: unknown; driverAdapterError?: {cause?: {constraint?: {index?: unknown; fields?: unknown}}}}; message?: unknown} | null;
+  if (e?.code !== 'P2002') return false;
+  const constraint = e.meta?.driverAdapterError?.cause?.constraint;
+  if (constraint?.index !== undefined) return constraint.index === 'appointments_slug_key';
+  if (Array.isArray(constraint?.fields)) return constraint.fields.length === 1 && constraint.fields[0] === 'slug';
+  if (e.meta?.target !== undefined) return /^(appointments_slug_key|slug)$/.test(String(e.meta.target));
+  return typeof e.message === 'string' && /appointments_slug_key/.test(e.message);
+}
 
 /** Postgres refused an overlap (`23P01`, the `booking_hosts_no_overlap` exclusion constraint), however the driver reports it. */
 export function isOverlapError(error: unknown): boolean {
@@ -1317,6 +1389,81 @@ async function poolPeople(db: PrismaClient, hosts: readonly {userId: number}[], 
 }
 
 const poolIds = (row: {hostId: number | null; pool: {userId: number}[]}) => [row.hostId, ...row.pool.map(p => p.userId)];
+
+/** What an edit compares with: read again under the appointment's row lock (and, before it, for the checks). */
+const editSelect = {
+  id: true,
+  slug: true,
+  type: true,
+  hostId: true,
+  assignment: true,
+  rrMode: true,
+  pool: {select: {userId: true, priority: true, active: true}, take: L.poolHosts},
+  weeklyHours: adminSelect.weeklyHours,
+  dateOverrides: adminSelect.dateOverrides,
+  questions: {
+    select: {id: true, label: true, kind: true, required: true, choices: true, position: true},
+    orderBy: [{position: 'asc' as const}, {id: 'asc' as const}],
+    take: L.questions,
+  },
+  prices: adminSelect.prices,
+  locations: locationsSelect,
+} satisfies Prisma.AppointmentSelect;
+
+/** The assignment, mode and pool an edit leaves: a one-host appointment keeps no pool; a sent pool replaces it. */
+function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: string; pool: {userId: number; priority: number; active: boolean}[]}) {
+  const assignment = input.assignment ?? (stored.assignment as Assignment);
+  return {assignment, rrMode: input.rrMode ?? (stored.rrMode as RrMode), pool: assignment === 'SINGLE' ? [] : (input.hosts ?? stored.pool)};
+}
+
+/** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
+class EditRefused extends Error {
+  constructor(readonly reason: 'gone' | 'host_busy') {
+    super(reason);
+  }
+}
+
+/**
+ * A one-host appointment's new host takes over its bookings still to come, inside the edit's transaction.
+ * The old and new calendars' advisory locks first, ascending, as every booking takes them, so nothing is
+ * booked on either meanwhile. Then ONE statement moves them only when none falls on time the new host has
+ * taken (their bookings and holds, time off, outside calendars; buffers included), gives each a new
+ * version and queues its effects (its platform meeting is made again for the new host; the start is the
+ * same, so nobody is told it moved). False, and nothing moved, on a clash.
+ */
+async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: number, from: number, to: number): Promise<boolean> {
+  await tx.$executeRaw(lockCalendars([from, to]));
+  const [row] = await tx.$queryRaw<{clashes: number}[]>`
+    WITH up AS (
+      SELECT b."id", tstzrange(COALESCE(h."blocked_from", b."starts_at"), COALESCE(h."blocked_to", b."ends_at")) AS "span"
+      FROM "bookings" b
+      LEFT JOIN "booking_hosts" h ON h."booking_id" = b."id" AND h."host_id" = ${from}
+      WHERE b."appointment_id" = ${appointmentId} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+        AND b."starts_at" > now() - interval '1 day' AND b."ends_at" > now()
+    ),
+    clash AS (
+      SELECT count(*)::int AS "n" FROM up
+      WHERE EXISTS (
+          SELECT 1 FROM "booking_hosts" x
+          WHERE x."host_id" = ${to} AND x."active" AND tstzrange(x."blocked_from", x."blocked_to") && up."span")
+        OR EXISTS (
+          SELECT 1 FROM "busy_blocks" y
+          WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span")
+    ),
+    moved AS (
+      UPDATE "bookings" b SET "host_id" = ${to}, "version" = b."version" + 1, "updated_at" = now()
+      FROM up WHERE b."id" = up."id" AND (SELECT "n" FROM clash) = 0
+      RETURNING b."id", b."version", b."status"
+    ),
+    h AS (
+      UPDATE "booking_hosts" SET "host_id" = ${to}
+      WHERE "booking_id" IN (SELECT "id" FROM moved) AND "host_id" = ${from}
+      RETURNING "booking_id"
+    ),
+    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM moved WHERE "status" = 'CONFIRMED')`)})
+    SELECT (SELECT "n" FROM clash) AS "clashes", (SELECT count(*) FROM h)::int AS "intervals"`;
+  return row?.clashes === 0;
+}
 
 /* ------------------------------ host limits ------------------------------ */
 
@@ -1484,7 +1631,7 @@ export const appointmentRoutes = new Hono()
     try {
       row = await db.appointment.create({data: {...data, slug: startSlug}, select: adminSelect});
     } catch (error) {
-      if (!isUnique(error)) throw error;
+      if (!isSlugTaken(error)) throw error;
       // A chosen slug that is taken is the person's to change; a generated one gets a suffix.
       if (input.slug) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
       row = await db.appointment.create({data: {...data, slug: `${base.slice(0, 80)}-${crypto.randomUUID().slice(0, 6)}`}, select: adminSelect});
@@ -1501,9 +1648,10 @@ export const appointmentRoutes = new Hono()
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
     const [scope, magic] = await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const owned = {id: id ?? 0, ...(scope === 'all' ? {} : {hostId: me})};
     const found = id
       ? await db.appointment.findFirst({
-          where: {id, ...(scope === 'all' ? {} : {hostId: me})},
+          where: owned,
           select: {
             id: true,
             slug: true,
@@ -1517,11 +1665,7 @@ export const appointmentRoutes = new Hono()
             assignment: true,
             rrMode: true,
             capacity: true,
-            pool: {select: {userId: true, priority: true, active: true}, take: L.poolHosts},
-            // The children as stored, so an unchanged list is not deleted and written again (questions keep their ids).
-            weeklyHours: adminSelect.weeklyHours,
-            dateOverrides: adminSelect.dateOverrides,
-            questions: {select: {label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
+            pool: editSelect.pool,
             prices: adminSelect.prices,
           },
         })
@@ -1547,59 +1691,22 @@ export const appointmentRoutes = new Hono()
     const durations = durationPlan(input, {durationMin: found.durationMin, options: storedOptions}, input.capacity ?? found.capacity);
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
 
-    // The pool, as it will be: a one-host appointment keeps none; a sent pool replaces the whole pool.
-    const assignment = input.assignment ?? (found.assignment as Assignment);
-    const rrMode = input.rrMode ?? (found.rrMode as RrMode);
-    const pool = assignment === 'SINGLE' ? [] : (input.hosts ?? found.pool);
-    const pooling = poolProblems(assignment, input.capacity ?? found.capacity, pool, input.hosts !== undefined);
+    const planned = poolPlan(input, found);
+    const pooling = poolProblems(planned.assignment, input.capacity ?? found.capacity, planned.pool, input.hosts !== undefined);
     if (Object.keys(pooling).length) return c.json(invalid(pooling), 422);
-    // Round robin's counts start over when the pool's people (or who is on) change, or the mode or the
-    // assignment does (`poolChanged`); a new priority alone keeps them.
-    const reset = assignment !== 'SINGLE' && (assignment !== found.assignment || poolChanged(found.pool, pool, found.rrMode, rrMode));
-    const poolWrite: Prisma.AppointmentUncheckedUpdateInput['pool'] =
-      assignment === 'SINGLE'
-        ? found.pool.length
-          ? {deleteMany: {}}
-          : undefined
-        : reset
-          ? {deleteMany: {}, create: pool.map(h => ({userId: h.userId, priority: h.priority, active: h.active}))}
-          : input.hosts
-            ? {update: pool.map(h => ({where: {appointmentId_userId: {appointmentId: found.id, userId: h.userId}}, data: {priority: h.priority}}))}
-            : undefined;
-
-    // Which child lists were sent AND differ from what is stored: only those are replaced.
-    const changed = {
-      weeklyHours: input.weeklyHours !== undefined && !sameRows(found.weeklyHours, input.weeklyHours, h => [h.weekday, h.startMin, h.endMin]),
-      dateOverrides:
-        input.dateOverrides !== undefined &&
-        !sameRows(
-          found.dateOverrides.map(o => ({...o, date: o.date.toISOString().slice(0, 10)})),
-          input.dateOverrides,
-          o => [o.date, o.startMin ?? null, o.endMin ?? null]
-        ),
-      questions:
-        input.questions !== undefined &&
-        !sameRows(
-          found.questions.map(q => ({label: q.label, kind: q.kind, required: q.required, options: choicesOf(q.choices)})),
-          input.questions,
-          q => [q.label, q.kind, q.required, q.options],
-          true
-        ),
-      priceKeys: input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true),
-      locations: locations !== undefined && !sameRows(found.locations, locationRows(locations), l => [l.kind, l.value ?? null], true),
-    };
 
     // A linked schedule must be the (new) host's: checked when either changes.
     const hostChanged = input.hostId !== undefined && input.hostId !== found.hostId;
     const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
     const checkSchedule = hostChanged || (input.scheduleId !== undefined && input.scheduleId !== found.scheduleId);
+    const newPrices = input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true);
     const [host, prices, scheduleOk, people] = await Promise.all([
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(c.req.url, changed.priceKeys ? input.priceKeys : undefined),
+      checkPrices(c.req.url, newPrices ? input.priceKeys : undefined),
       checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
-      input.hosts && assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
+      input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
     ]);
     if (people === 'forbidden') return forbidden(c);
     if (people) return c.json(invalid({hosts: people}), 422);
@@ -1608,64 +1715,89 @@ export const appointmentRoutes = new Hono()
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
 
-    // Children given and changed = replaced as a whole (one update: Prisma runs it in one transaction).
-    const children = {
-      ...(changed.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
-      ...(changed.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides!)}} : {}),
-      ...(changed.questions ? {questions: {deleteMany: {}, create: input.questions!.map(questionRow)}} : {}),
-      ...(changed.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys!.map((priceKey, position) => ({priceKey, position}))}} : {}),
-      ...(changed.locations ? {locations: {deleteMany: {}, create: locationRows(locations!)}} : {}),
-    };
-    const update = db.appointment.update({
-      where: {id: found.id},
-      data: {
-        ...scalarData(input),
-        durationMin: durations.durationMin,
-        durationOptions: durations.durationOptions,
-        ...children,
-        ...(poolWrite ? {pool: poolWrite} : {}),
-      } satisfies Prisma.AppointmentUncheckedUpdateInput,
-      select: adminSelect,
-    });
-    let row;
+    let saved;
     try {
-      // A pooled appointment's host is its owner: its bookings stay with the pool hosts they were given to.
-      if (input.hostId !== undefined && input.hostId !== found.hostId && assignment === 'SINGLE' && found.assignment === 'SINGLE') {
-        // A new host takes over the bookings still to come, in the same transaction: their time now
-        // blocks the new host's calendar (the exclusion constraint refuses it if it overlaps theirs).
-        const [updated] = await db.$transaction([
-          update,
-          db.$executeRaw`
-            WITH moved AS (
-              UPDATE "bookings" SET "host_id" = ${input.hostId}, "updated_at" = now()
-              WHERE "appointment_id" = ${found.id} AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT')
-                AND "starts_at" > now() - interval '1 day' AND "ends_at" > now()
-              RETURNING "id"
-            )
-            UPDATE "booking_hosts" SET "host_id" = ${input.hostId}
-            WHERE "booking_id" IN (SELECT "id" FROM moved) AND "host_id" = ${hostKeyOf(found)}`,
-        ]);
-        row = updated;
-      } else {
-        row = await update;
-      }
+      saved = await db.$transaction(async tx => {
+        // The row lock first: a second edit of this appointment waits here, then compares its lists with
+        // what the first one wrote, so two edits at once never write the same child rows twice. NO KEY
+        // UPDATE: a booking's foreign-key check on this row (KEY SHARE) is not held up by it.
+        const locked = await tx.$queryRaw<{id: number}[]>`SELECT "id" FROM "appointments" WHERE "id" = ${found.id} FOR NO KEY UPDATE`;
+        const fresh = locked.length ? await tx.appointment.findFirst({where: owned, select: editSelect}) : null;
+        if (!fresh) throw new EditRefused('gone');
+        const {assignment, rrMode, pool} = poolPlan(input, fresh);
+        // Round robin's counts start over when the pool's people (or who is on) change, or the mode or the
+        // assignment does (`poolChanged`); a new priority alone keeps them.
+        const reset = assignment !== 'SINGLE' && (assignment !== fresh.assignment || poolChanged(fresh.pool, pool, fresh.rrMode, rrMode));
+        const poolWrite: Prisma.AppointmentUncheckedUpdateInput['pool'] =
+          assignment === 'SINGLE'
+            ? fresh.pool.length
+              ? {deleteMany: {}}
+              : undefined
+            : reset
+              ? {deleteMany: {}, create: pool.map(h => ({userId: h.userId, priority: h.priority, active: h.active}))}
+              : input.hosts
+                ? {update: pool.map(h => ({where: {appointmentId_userId: {appointmentId: fresh.id, userId: h.userId}}, data: {priority: h.priority}}))}
+                : undefined;
+        // Only the child lists sent AND different from what is stored now are written; questions question
+        // by question (`questionWrites`), the others replaced as a whole.
+        const questions = input.questions !== undefined ? questionWrites(fresh.questions, input.questions) : undefined;
+        const children = {
+          ...(input.weeklyHours !== undefined && !sameRows(fresh.weeklyHours, input.weeklyHours, h => [h.weekday, h.startMin, h.endMin])
+            ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}}
+            : {}),
+          ...(input.dateOverrides !== undefined &&
+          !sameRows(
+            fresh.dateOverrides.map(o => ({...o, date: o.date.toISOString().slice(0, 10)})),
+            input.dateOverrides,
+            o => [o.date, o.startMin ?? null, o.endMin ?? null]
+          )
+            ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}}
+            : {}),
+          ...(questions ? {questions} : {}),
+          ...(input.priceKeys !== undefined && !sameRows(fresh.prices.map(p => p.priceKey), input.priceKeys, k => [k], true)
+            ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}}
+            : {}),
+          ...(locations !== undefined && !sameRows(fresh.locations, locationRows(locations), l => [l.kind, l.value ?? null], true)
+            ? {locations: {deleteMany: {}, create: locationRows(locations)}}
+            : {}),
+        };
+        // A pooled appointment's host is its owner: its bookings stay with the pool hosts they were given to.
+        const moving = input.hostId !== undefined && input.hostId !== fresh.hostId && assignment === 'SINGLE' && fresh.assignment === 'SINGLE';
+        if (moving && !(await takeOverBookings(tx, fresh.id, hostKeyOf(fresh), input.hostId!))) throw new EditRefused('host_busy');
+        const row = await tx.appointment.update({
+          where: {id: fresh.id},
+          data: {
+            ...scalarData(input),
+            durationMin: durations.durationMin,
+            durationOptions: durations.durationOptions,
+            ...children,
+            ...(poolWrite ? {pool: poolWrite} : {}),
+          } satisfies Prisma.AppointmentUncheckedUpdateInput,
+          select: adminSelect,
+        });
+        return {row, assignment, rrMode, pool, reset, before: fresh, moving};
+      });
     } catch (error) {
-      if (isUnique(error)) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
-      if (isOverlapError(error)) {
-        return c.json(invalid({hostId: 'That host already has bookings at times this appointment has bookings. Choose another host.'}), 409);
+      if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
+      if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
+        return c.json(invalid({hostId: 'That host already has bookings or time off at times this appointment has bookings. Choose another host.'}), 409);
       }
+      if (isSlugTaken(error)) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
       throw error;
     }
+    const {row, assignment, rrMode, pool, reset, before} = saved;
+    // The moved bookings' effects are queued with them; the kick after the answer (a refused one loses nothing).
+    if (saved.moving) background(c, kickEffects(c.req.url));
     // The cache, the audit lines and the host names side by side: one round trip after the write.
     const [hosts] = await Promise.all([
       hostNames(db, poolIds(row)),
-      cache.del(cacheKey(found.slug)),
-      row.slug !== found.slug ? cache.del(cacheKey(row.slug)) : null,
+      cache.del(cacheKey(before.slug)),
+      row.slug !== before.slug ? cache.del(cacheKey(row.slug)) : null,
       cache.del(SITEMAP_KEY),
-      input.type && input.type !== found.type
+      input.type && input.type !== before.type
         ? audit(db, {actorUserId: me, action: 'appointment_type_changed', target: ['appointment', row.id], meta: {type: input.type}})
         : null,
-      input.hosts || assignment !== found.assignment || rrMode !== found.rrMode
+      input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
         ? audit(db, {
             actorUserId: me,
             action: 'appointment_pool_changed',
