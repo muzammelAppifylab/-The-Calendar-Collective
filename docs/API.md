@@ -616,16 +616,18 @@ requester reaches it (anyone else, the owner included, gets a 404).
 
 | Route | Answer |
 | --- | --- |
-| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
 | `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
-now), or `site:booking:emails` was taken from an export made with whole addresses; 409 `not_ready`; 410 `expired`; 404 not theirs |
+now), `site:booking:emails` was taken from an export made with whole addresses, or (an `own` export) they no
+longer host, nor are in the pool of, an appointment whose bookings it holds (contacts: any appointment they hosted when it was made); 409 `not_ready`; 410 `expired`; 404 not theirs |
 
 `ExportStatus`: `{id, kind, status: running|ready|failed|expired, rows, truncated, fileName, error, createdAt, finishedAt, expiresAt}`.
 
 The file: UTF-8 with a BOM, CRLF, RFC 4180 quoting; a text cell starting with `=`, `+`, `-`, `@`, a tab or a
-carriage return gets a leading `'` (so a spreadsheet never runs it as a formula; a phone number `+44…` too).
+carriage return gets a leading `'` (so a spreadsheet never runs it as a formula), except a plain phone number
+(`+` then only digits, spaces, dashes, parentheses and dots, as `+44 20 7946 0000`), which can't run anything.
 Times are UTC. Bookings columns: Booking ID, Status, Starts, Ends, Guest time zone, Appointment, Hosts, Name,
 Email, Booked as, Where, Where (details), Guests, Price, Cancelled by, Cancel reason, Host note, Answers, Booked
 at. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next booking.
@@ -637,7 +639,9 @@ left: the file holds what was read, `truncated: true`
 (narrow the filter). Done, it writes the row and audits `booking_export_made` (who, kind, rows, scope, whether
 addresses were whole, the filter's fields; a search only as "searched", never its words). No file storage on the
 site: failed at once with words for people. A file is kept 24 hours (`expired` after), then `booking-cleanup`
-deletes it; the row goes after 30 days.
+deletes it; the row goes after 30 days. The file's id is on the row before its bytes are sent, and the upload is
+cut off 55 s into the run, so a run that fails or is stopped at the job's 60 s never leaves a file behind: the
+cleanup marks a running export over 15 minutes old failed and deletes the file of any failed export.
 
 ## Also served (each file's header has its requests and answers)
 
@@ -744,7 +748,7 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run); deletes CSV export files a day after they were finished (10 a run) and their rows after 30 days |
+| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
 | `booking-exports` (retries 2, 2 at once) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
 | `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |

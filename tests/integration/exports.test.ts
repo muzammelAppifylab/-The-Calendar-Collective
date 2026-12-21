@@ -86,13 +86,14 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
   let reader: Browser;
   let hostId: number;
   let otherId: number;
-  const realNow = exportDeps.now;
+  const realDeps = {...exportDeps};
+  const noJob = (async () => ({id: 'job_test', list: 'booking-exports', runAt: '', deduplicated: false, local: false})) as typeof sendJob;
 
   beforeAll(configureEnv);
   afterAll(() => db.$disconnect());
   afterEach(() => {
     exportJobDeps.send = sendJob;
-    exportDeps.now = realNow;
+    Object.assign(exportDeps, realDeps);
   });
   beforeEach(async () => {
     await resetDatabase();
@@ -196,9 +197,13 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     ]);
     expect(audits[0]!.meta).toMatchObject({kind: 'bookings', rows: 3, scope: 'own', emails: false, when: 'all', search: false});
 
-    // Without the export permission (reading is not enough), or signed out: refused.
+    // Without the export permission (reading is not enough), or signed out: refused, whatever the body.
     expect((await reader.post('/site-api/exports', {kind: 'bookings', filter: {}})).status).toBe(403);
-    expect((await new Browser(app, '198.51.100.1').post('/site-api/exports', {kind: 'bookings', filter: {}})).status).toBe(401);
+    expect((await reader.post('/site-api/exports', {kind: 'users'})).status).toBe(403);
+    const signedOut = new Browser(app, '198.51.100.1');
+    expect((await signedOut.post('/site-api/exports', {kind: 'bookings', filter: {}})).status).toBe(401);
+    expect((await signedOut.post('/site-api/exports', {kind: 'users'})).status).toBe(401);
+    expect((await signedOut.post('/site-api/exports', {kind: 'bookings', filter: {when: 'range', from: 'x'}})).status).toBe(401);
     // Bad input.
     expect((await host.post('/site-api/exports', {kind: 'users', filter: {}})).status).toBe(422);
     expect((await host.post('/site-api/exports', {kind: 'bookings', filter: {when: 'range', from: 'x'}})).status).toBe(422);
@@ -219,6 +224,86 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     await db.rolePermission.deleteMany({where: {role: {slug: 'exporter'}, permission: {codename: 'site:booking:read_own'}}});
     const noRead = await reader.get(`/site-api/exports/${(own.json.export as ExportStatus).id}/download`);
     expect([noRead.status, noRead.json.error]).toEqual([403, 'access_changed']);
+
+    // The host's appointment handed to another host: the file holds its bookings, so it is closed to them now
+    // (the bookings and the contacts export alike), though the permissions didn't change.
+    await db.appointment.update({where: {id: mine}, data: {hostId: otherId}});
+    for (const id of [exp.id, (contacts.json.export as ExportStatus).id]) {
+      const lost = await host.get(`/site-api/exports/${id}/download`);
+      expect([lost.status, lost.json.error]).toEqual([403, 'access_changed']);
+    }
+  });
+
+  it('an _own export of a pool’s bookings closes once its host leaves the pool; bookings of appointments they never hosted don’t count', async () => {
+    const pool = await appointment('Pool call', otherId);
+    const left = await appointment('Old team call', otherId);
+    await db.appointmentHost.create({data: {appointmentId: pool, userId: hostId}});
+    await manyBookings(pool, 2, 'pool', 1);
+    await manyBookings(left, 1, 'left', 10);
+    // Booked with the host (round robin, collective): `_own` reaches them through `booking_hosts`.
+    await db.$executeRaw`
+      INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active")
+      SELECT "id", ${hostId}, "appointment_id", "starts_at", "ends_at", "id", true FROM "bookings"`;
+    const made = await host.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}});
+    const exp = made.json.export as ExportStatus;
+    expect(exp).toMatchObject({status: 'ready', rows: 3});
+    // Only the pool's appointment is held: the host never hosted the other one, which stays in their list.
+    expect((await db.bookingExport.findUniqueOrThrow({where: {id: exp.id}, select: {appointmentIds: true}})).appointmentIds).toEqual([pool]);
+    expect((await host.get(`/site-api/exports/${exp.id}/download`)).status).toBe(200);
+    // Out of the pool: closed.
+    await db.appointmentHost.deleteMany({where: {appointmentId: pool, userId: hostId}});
+    const lost = await host.get(`/site-api/exports/${exp.id}/download`);
+    expect([lost.status, lost.json.error]).toEqual([403, 'access_changed']);
+    // An `all` export holds no appointments: nothing to check.
+    const wide = (await admin.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}})).json.export as ExportStatus;
+    expect((await db.bookingExport.findUniqueOrThrow({where: {id: wide.id}, select: {appointmentIds: true}})).appointmentIds).toEqual([]);
+    expect((await admin.get(`/site-api/exports/${wide.id}/download`)).status).toBe(200);
+  });
+
+  it('no stray file: its id is saved before the upload, a slow upload is cut off, the cleanup deletes the file of an export that stopped', async () => {
+    const a = await appointment('Intro call', hostId);
+    await manyBookings(a, 3, 'x');
+    exportJobDeps.send = noJob;
+    const id = ((await admin.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}})).json.export as ExportStatus).id;
+
+    // A slow upload: the file's id is on the row before the PUT, the PUT is cut off, and the file is deleted at once.
+    exportDeps.stopAfterMs = 200;
+    let onRow: string | null = null;
+    let cutAt = 0;
+    const t0 = Date.now();
+    exportDeps.putFile = (async (_upload: unknown, _body: Blob, {signal}: {signal?: AbortSignal} = {}) => {
+      onRow = (await db.bookingExport.findUniqueOrThrow({where: {id}, select: {fileId: true}})).fileId;
+      await new Promise(resolve => signal!.addEventListener('abort', resolve));
+      cutAt = Date.now() - t0;
+      return {ok: false, status: 0, code: 'E_UPLOAD_FAILED', message: 'The upload stopped. Try again.'};
+    }) as typeof exportDeps.putFile;
+    await expect(runExportJob(db, {id}, JOB)).rejects.toThrow(/upload failed/);
+    expect(onRow).toMatch(/^file_/);
+    expect(cutAt).toBeLessThan(5_000);
+    expect(storedFiles.has(onRow!)).toBe(false);
+
+    // A run killed after its PUT (simulated: the storage call never returns and nothing runs after it).
+    Object.assign(exportDeps, realDeps);
+    exportDeps.completeUpload = (async () => {
+      throw new Error('killed at 60 s');
+    }) as typeof exportDeps.completeUpload;
+    exportDeps.deleteFile = (async () => {
+      throw new Error('killed at 60 s');
+    }) as typeof exportDeps.deleteFile;
+    await expect(runExportJob(db, {id}, JOB)).rejects.toThrow(/killed/);
+    Object.assign(exportDeps, realDeps);
+    const stray = (await db.bookingExport.findUniqueOrThrow({where: {id}, select: {fileId: true}})).fileId!;
+    expect(storedFiles.has(stray)).toBe(true);
+    // Still inside its time: left alone.
+    expect(await purgeExports(db)).toBe(0);
+    expect(storedFiles.has(stray)).toBe(true);
+    // Past it: marked failed, its file deleted; a later try of its job does nothing.
+    await db.$executeRaw`UPDATE "booking_exports" SET "created_at" = now() - interval '20 minutes' WHERE "id" = ${id}`;
+    expect(await purgeExports(db)).toBe(1);
+    expect(storedFiles.has(stray)).toBe(false);
+    expect(await db.bookingExport.findUniqueOrThrow({where: {id}, select: {status: true, fileId: true}})).toEqual({status: 'failed', fileId: null});
+    expect(await runExportJob(db, {id}, JOB)).toBeNull();
+    expect(storedFiles.size).toBe(0);
   });
 
   it('formula-safe, quoted cells; addresses and numbers masked without site:booking:emails, whole with it', async () => {
@@ -254,19 +339,20 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     const header = rows[0]!;
     const col = (name: string) => header.indexOf(name);
     const names = rows.slice(1).map(r => r[col('Name')]);
-    expect(names).toEqual([`'=HYPERLINK("http://evil.example","x") Smith`, `'+1 -2`, `'@SUM(A1) Zoë, "the" boss`]);
+    // `+1 -2` is only digits and dashes after the +, as a phone number: it can't call anything, so no quote.
+    expect(names).toEqual([`'=HYPERLINK("http://evil.example","x") Smith`, '+1 -2', `'@SUM(A1) Zoë, "the" boss`]);
     expect(rows[1]![col('Email')]).toMatch(/^1•••@example\.test$/);
     expect(rows[1]![col('Where (details)')]).toBe('•••• 0000');
     expect(rows[1]![col('Host note')]).toBe('line one\nline two');
     expect(rows[1]![col('Answers')]).toBe('Work email: w•••@example.test');
-    // Every text cell that would start a formula starts with a quote.
-    for (const r of rows) for (const cell of r) expect(cell).not.toMatch(/^[=+\-@\t\r]/);
+    // Every text cell that would start a formula starts with a quote (a plain phone number aside).
+    for (const r of rows) for (const cell of r) if (!/^\+[0-9 ().-]+$/.test(cell)) expect(cell).not.toMatch(/^[=+\-@\t\r]/);
 
     const whole = await owner.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}});
     const wholeRows = parseCsv((await fileText((whole.json.export as ExportStatus).id)).slice(1));
     expect(wholeRows[1]![col('Email')]).toBe('11@example.test');
-    // A number starting with + is text that a spreadsheet would read as a formula: it gets the quote too.
-    expect(wholeRows[1]![col('Where (details)')]).toBe("'+44 20 7946 0000");
+    // A phone number keeps its + and gets no quote (a quote would show in the spreadsheet).
+    expect(wholeRows[1]![col('Where (details)')]).toBe('+44 20 7946 0000');
     expect(wholeRows[1]![col('Answers')]).toBe('Work email: work@example.test');
 
     // Contacts: the same rule.
@@ -293,7 +379,7 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     expect((await db.bookingExport.findFirstOrThrow({where: {id: 1}})).status).toBe('failed');
     // Two at once: the database lets one in.
     await db.bookingExport.deleteMany({});
-    exportJobDeps.send = (async () => ({id: 'job_test', list: 'booking-exports', runAt: '', deduplicated: false, local: false})) as typeof sendJob;
+    exportJobDeps.send = noJob;
     const both = await Promise.all([admin.post('/site-api/exports', {kind: 'bookings', filter: {}}), admin.post('/site-api/exports', {kind: 'contacts', filter: {}})]);
     expect(both.map(r => r.status).sort()).toEqual([202, 409]);
     exportJobDeps.send = sendJob;

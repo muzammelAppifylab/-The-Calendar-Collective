@@ -1109,6 +1109,9 @@ model BookingExport {
   fileId     String?   @map("file_id") @db.VarChar(32)
   bytes      Int?
   error      String?   @db.VarChar(200)
+  /// `own` exports: the appointments its rows came from that the requester hosted when it was built (the
+  /// download refuses once they no longer host one). Empty for `all`.
+  appointmentIds Int[]     @map("appointment_ids")
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
 
