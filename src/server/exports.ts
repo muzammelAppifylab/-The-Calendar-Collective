@@ -5,10 +5,10 @@ import {audit} from '../platform/auth';
 import {DontRetry, type JobInfo} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {completeUpload, createUpload, deleteFile} from '../platform/files';
-import {putFile} from '../platform/files-browser';
 import {SiteKeyMissing} from '../platform/api';
 import {baseUrl} from './booking-notices';
 import {CSV_BOM, type CsvCell, csvRow} from './csv';
+import {putFromServer} from './storage-put';
 import {bookingLocationOf} from './locations';
 import {
   adminBookingsWhere,
@@ -62,7 +62,7 @@ export const EXPORT_STOPPED = 'The export stopped before it finished. Try again.
 /** Tests swap these (the platform's storage; the clock; when the upload is cut off). */
 export const exportDeps = {
   createUpload,
-  putFile,
+  putFile: putFromServer,
   completeUpload,
   deleteFile,
   now: () => Date.now(),
@@ -374,8 +374,8 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
     if (STORAGE_WORDS[grant.code]) throw new ExportRefused(STORAGE_WORDS[grant.code]!);
     throw new Error(`storage refused the upload (${grant.code})`);
   }
-  // The upload address is the storage itself; an older grant gives a path on the platform's address.
-  const upload = {...grant.data.upload, url: new URL(grant.data.upload.url, requestUrl).href};
+  // The storage itself (direct), or the platform's relay (a path on SITE_URL): `putFromServer` knows which.
+  const upload = grant.data.upload;
   const fileId = grant.data.file.id;
   try {
     // The file's id on the row BEFORE any byte goes: a run killed past here leaves a file the cleanup finds.

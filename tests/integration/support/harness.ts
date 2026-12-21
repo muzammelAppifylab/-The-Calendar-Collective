@@ -273,7 +273,16 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('files without the Site Key');
     return fakeFiles((init?.method ?? 'GET').toUpperCase(), url.slice(`${PLATFORM}/api/site/v1/files`.length), init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
   }
+  // The platform's upload relay (no direct storage): a path on SITE_URL, answers the file as JSON.
+  if (url.startsWith(`${PLATFORM}/__platform/files/relay/`) && (init?.method ?? 'GET').toUpperCase() === 'PUT') {
+    uploadPuts.push(url);
+    const file = storedFiles.get(new URL(url).pathname.split('/')[4]!);
+    if (!file) return new Response(JSON.stringify({errors: [{code: 'E_UPLOAD_EXPIRED'}]}), {status: 410});
+    file.bytes = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer());
+    return new Response(JSON.stringify({data: {file: {id: file.id, name: file.name, contentType: file.contentType, size: file.size, visibility: file.visibility, status: file.status}}}), {status: 200});
+  }
   if (url.startsWith(`${PLATFORM}/__storage/`)) {
+    if ((init?.method ?? 'GET').toUpperCase() === 'PUT') uploadPuts.push(url);
     const id = new URL(url).pathname.split('/')[2]!;
     const file = storedFiles.get(id);
     if (!file) return new Response('', {status: 404});
@@ -302,8 +311,10 @@ export interface FakeFile {
   bytes?: Uint8Array;
 }
 export const storedFiles = new Map<string, FakeFile>();
-/** `ok`, or `needs_pack` (every upload: E_STORAGE_NEEDS_PACK, 402). */
-export const storageMode: {current: 'ok' | 'needs_pack'} = {current: 'ok'};
+/** `ok`, `relay` (no direct storage: the platform's relay path, as `site_files.service.ts` gives), or `needs_pack` (every upload: E_STORAGE_NEEDS_PACK, 402). */
+export const storageMode: {current: 'ok' | 'relay' | 'needs_pack'} = {current: 'ok'};
+/** Where each upload PUT went (the storage, or the relay), for the tests. */
+export const uploadPuts: string[] = [];
 
 function fakeFiles(method: string, path: string, body: Record<string, unknown> | null): Response {
   const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
@@ -314,7 +325,10 @@ function fakeFiles(method: string, path: string, body: Record<string, unknown> |
     const id = `file_${String(storedFiles.size + 1).padStart(26, '0')}`;
     const file: FakeFile = {id, name: String(body?.name), contentType: String(body?.contentType), size: Number(body?.size), visibility: String(body?.visibility ?? 'private'), status: 'pending'};
     storedFiles.set(id, file);
-    const upload = {method: 'PUT', url: `${PLATFORM}/__storage/${id}`, headers: {'content-type': file.contentType}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: true, file: shape(file)};
+    const upload =
+      storageMode.current === 'relay'
+        ? {method: 'PUT', url: `/__platform/files/relay/${id}`, headers: {'Content-Type': 'application/octet-stream'}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: false, file: shape(file)}
+        : {method: 'PUT', url: `${PLATFORM}/__storage/${id}`, headers: {'content-type': file.contentType}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: true, file: shape(file)};
     return json(201, {data: {file: shape(file), upload}});
   }
   const match = /^\/(file_[0-9a-z]{26})(\/[a-z]+)?$/.exec(path);
@@ -374,6 +388,7 @@ export async function resetDatabase() {
   resetEmailStatusForTests();
   storedFiles.clear();
   storageMode.current = 'ok';
+  uploadPuts.length = 0;
   ownerTickets.clear();
   platformOwner.current = null;
   resetOwnerSeatForTests();

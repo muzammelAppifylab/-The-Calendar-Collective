@@ -6,7 +6,7 @@ import {sendJob} from '../../src/platform/background';
 import {app} from '../../src/server/app';
 import {EXPORT_READ_BUDGET_MS, exportDeps, purgeExports, runExportJob} from '../../src/server/exports';
 import {exportJobDeps} from '../../src/server/routes/exports';
-import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, storageMode, storedFiles, userId} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, storageMode, storedFiles, uploadPuts, userId} from './support/harness';
 
 /**
  * CSV exports against a real Postgres (docs/CALENDLY-PARITY-DESIGN.md step 2.9): 10,000 bookings in batches of
@@ -363,6 +363,19 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
       ['n•••@example.test', '•••• 0000', 'Guest', '1'],
       ['n•••@example.test', '•••• 0000', 'Guest', '1'],
     ]);
+  });
+
+  it('no direct storage: the file goes through the platform’s relay on SITE_URL (server code, never the site’s own address)', async () => {
+    const a = await appointment('Intro call', hostId);
+    await manyBookings(a, 3, 'r');
+    storageMode.current = 'relay';
+    const made = (await admin.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all'}})).json.export as ExportStatus;
+    expect(made).toMatchObject({status: 'ready', rows: 3});
+    // files.md / the platform: a relay path from server code is prefixed with SITE_URL.
+    expect(uploadPuts).toHaveLength(1);
+    expect(uploadPuts[0]).toMatch(/^https:\/\/platform\.example\.test\/__platform\/files\/relay\/file_/);
+    const file = [...storedFiles.values()][0]!;
+    expect(new TextDecoder().decode(file.bytes!).split('\n').filter(Boolean)).toHaveLength(4);
   });
 
   it('one running export per person; ten an hour; no storage fails it in words; a day later the file is gone', async () => {
