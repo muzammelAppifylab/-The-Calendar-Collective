@@ -350,7 +350,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports" RESTART IDENTITY CASCADE'
+    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
@@ -402,6 +402,9 @@ export class Browser {
       if (!('x-csrf-token' in extra)) headers.set('x-csrf-token', this.cookie('site_csrf') ?? '');
     }
     if (body !== undefined) headers.set('content-type', 'application/json');
+    // A booking needs an idempotency key (orders-and-stock.md); the booking page sends a fresh one per attempt.
+    // Pass `'idempotency-key': ''` to send none.
+    if (method === 'POST' && path === '/site-api/bookings' && !('idempotency-key' in extra)) headers.set('idempotency-key', `test-${crypto.randomUUID()}`);
     const jar = [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ');
     if (this.jar.size) headers.set(this.gateway === 'preview' ? PREVIEW_COOKIE_HEADER : 'cookie', jar);
 

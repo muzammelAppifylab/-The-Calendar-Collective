@@ -526,7 +526,7 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
-  /** Who cancelled: `invitee`, `host`, `payment_failed` or `payment_timeout`. */
+  /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed). */
   cancelReason: string | null;
   /** The reason typed when cancelling (plain text: shown as text, never as markup). */
   cancelNote: string | null;

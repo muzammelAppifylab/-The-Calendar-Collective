@@ -65,12 +65,12 @@ export function dailyCountsSql(lo: Prisma.Sql, hi: Prisma.Sql, appointmentId: nu
       FROM "bookings" b
       WHERE b."created_at" >= ${lo} AND b."created_at" < ${hi} ${only}
         -- An unpaid hold that ran out, or whose checkout failed, was never a booking.
-        AND NOT (b."status" = 'CANCELLED' AND COALESCE(b."cancel_reason", '') IN ('payment_failed', 'payment_timeout'))
+        AND NOT (b."status" = 'CANCELLED' AND COALESCE(b."cancel_reason", '') IN ('payment_failed', 'payment_timeout', 'paid_slot_taken'))
       UNION ALL
       SELECT b."id", b."appointment_id", b."host_id", (b."cancelled_at" AT TIME ZONE ${tz})::date, 0, 1, 0, 0
       FROM "bookings" b
       WHERE b."cancelled_at" >= ${lo} AND b."cancelled_at" < ${hi} ${only}
-        AND b."status" = 'CANCELLED' AND COALESCE(b."cancel_reason", '') NOT IN ('payment_failed', 'payment_timeout')
+        AND b."status" = 'CANCELLED' AND COALESCE(b."cancel_reason", '') NOT IN ('payment_failed', 'payment_timeout', 'paid_slot_taken')
       UNION ALL
       SELECT b."id", b."appointment_id", b."host_id", (b."rescheduled_at" AT TIME ZONE ${tz})::date, 0, 0, 1, 0
       FROM "bookings" b

@@ -1,7 +1,8 @@
 import {Prisma} from '../generated/prisma/client';
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
-import {enqueueEffects, kickEffects} from './effects';
+import {enqueueFrom, kickEffects} from './effects';
+import {lockAll} from './host-locks';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
 
@@ -89,52 +90,123 @@ export async function recordMembership(membership: PlatformMembership, mode: str
   }
 }
 
+/** Why a paid booking couldn't be confirmed: its time, or the person's one booking of it, went to someone else. */
+export const PAID_SLOT_TAKEN = 'paid_slot_taken';
+
 /**
- * A paid booking fee: the booking whose `checkout_id` is this checkout (set by OUR route when it
- * started the checkout, never from metadata) becomes CONFIRMED, once. A hold that ran out while
- * the buyer paid is confirmed too: the money is taken (the seat may then be over capacity; the
- * admin sees it in the bookings list).
+ * The booking this checkout pays for: the one whose `checkout_id` is this checkout (set by OUR route).
+ * When that write was lost after the checkout started, the booking our route named in the checkout's
+ * metadata (the platform signs the event, and only our server writes the metadata), if it has no checkout
+ * yet, is for this price and was made by this buyer. Another checkout never takes over a booking's.
+ */
+async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, checkout: Checkout) {
+  const byCheckout = await db.booking.findUnique({where: {checkoutId: checkout.id}, select: {id: true, priceKey: true}});
+  if (byCheckout) return byCheckout.priceKey === checkout.price ? byCheckout.id : null;
+  const id = userIdOf(checkout.metadata?.bookingId);
+  const buyer = userIdOf(checkout.customerRef);
+  if (!id || !buyer) return null;
+  const named = await db.booking.findFirst({
+    where: {id, checkoutId: null, priceKey: checkout.price, userId: buyer},
+    select: {id: true},
+  });
+  return named?.id ?? null;
+}
+
+/**
+ * A paid booking fee (orders-and-stock.md "Paying takes time"): the booking becomes CONFIRMED, once.
+ * A hold that ran out while the buyer paid takes its time again, under the hosts' locks, when it is
+ * still free. When it isn't (another booking has it, or this person booked the appointment again), the
+ * money is never ignored: the booking stays CANCELLED (`paid_slot_taken`) with `needs_refund`, and the
+ * outbox tells the invitee and the hosts. ONE transaction: no half-confirmed booking whose time is still
+ * offered to others. Returns true when it was confirmed now.
  */
 export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
   const db = database();
-  const booking = await db.booking.findUnique({
-    where: {checkoutId: checkout.id},
-    select: {id: true, priceKey: true},
-  });
-  if (!booking || booking.priceKey !== checkout.price) return false;
-  let count: number;
+  const id = await bookingForCheckout(db, checkout);
+  if (!id) return false;
+  let outcome: 'confirmed' | 'taken' | null;
   try {
-    ({count} = await db.booking.updateMany({
-      where: {
-        id: booking.id,
-        OR: [{status: 'PENDING_PAYMENT'}, {status: 'CANCELLED', cancelReason: 'payment_timeout'}],
-      },
-      data: {status: 'CONFIRMED', holdExpiresAt: null, cancelledAt: null, cancelReason: null},
-    }));
+    outcome = await settlePaid(db, id, checkout.id, false);
   } catch (error) {
-    // P2002: the buyer booked this appointment again after the hold ran out; that booking stands.
-    if ((error as {code?: unknown} | null)?.code === 'P2002') {
-      console.warn(`[bookings] paid booking ${booking.id}: a newer booking of the same person stands`);
-      return false;
-    }
-    throw error;
-  }
-  if (!count) return false;
-  // Its time is held for good now. A hold that ran out may have given the time away meanwhile: the booking
-  // stands (the money is taken) and the overlap is refused only for the interval (the admin sees both).
-  try {
-    await db.bookingHost.updateMany({where: {bookingId: booking.id}, data: {active: true, holdUntil: null}});
-  } catch (error) {
+    // The backstop (another path took the time without our lock): settle it as taken, in a new transaction.
     if (!isOverlapError(error)) throw error;
-    console.warn(`[bookings] paid booking ${booking.id}: its time was taken while the payment was open`);
+    outcome = await settlePaid(db, id, checkout.id, true);
   }
-  // A round-robin booking cancelled when its hold ran out gave its count back: it counts again.
-  await recountRevived(db, booking.id);
-  // Its effects (meeting, confirmation, reminder) go through the outbox. Queued after the confirm: if
-  // this write is lost, the cleanup queues the unsent confirmation again.
-  await enqueueEffects(db, [booking.id]);
+  if (!outcome) return false;
+  if (outcome === 'taken') console.warn(`[bookings] paid booking ${id}: its time was taken while the payment was open; refund owed`);
   await kickEffects(null);
-  return true;
+  return outcome === 'confirmed';
+}
+
+/** One transaction: the hosts' locks, the lapsed holds in the way freed, then ONE statement that confirms it or marks the refund. */
+async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number, checkoutId: string, forceTaken: boolean): Promise<'confirmed' | 'taken' | null> {
+  return db.$transaction(async tx => {
+    const hosts = await tx.bookingHost.findMany({where: {bookingId: id}, select: {hostId: true}});
+    const keys = [...new Set(hosts.map(h => h.hostId))];
+    if (keys.length) {
+      await tx.$executeRaw(lockAll(keys));
+      // Other people's holds that ran out, where they'd be in the way (the exclusion constraint can't read the clock).
+      await tx.$executeRaw`
+        UPDATE "booking_hosts" h SET "active" = false
+        FROM "booking_hosts" m
+        WHERE m."booking_id" = ${id} AND h."host_id" = m."host_id" AND h."booking_id" <> ${id}
+          AND h."active" AND h."hold_until" <= now()
+          AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(m."blocked_from", m."blocked_to")`;
+    }
+    const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
+    const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
+      WITH me AS (
+        SELECT "id", "appointment_id", "email", "user_id" FROM "bookings"
+        WHERE "id" = ${id} AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})
+          AND ("status" = 'PENDING_PAYMENT' OR ("status" = 'CANCELLED' AND "cancel_reason" = 'payment_timeout'))
+        FOR UPDATE
+      ),
+      mine AS (SELECT "host_id", "blocked_from", "blocked_to", "seat_key" FROM "booking_hosts" WHERE "booking_id" = ${id}),
+      g AS (
+        SELECT ${forceTaken}
+          -- Another meeting overlaps it on one of its hosts (what the exclusion constraint would refuse).
+          OR EXISTS (
+            SELECT 1 FROM mine m JOIN "booking_hosts" h ON h."host_id" = m."host_id"
+            WHERE ${live} AND h."seat_key" <> m."seat_key"
+              AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(m."blocked_from", m."blocked_to"))
+          -- Its group seat filled up meanwhile.
+          OR EXISTS (
+            SELECT 1 FROM mine m JOIN me ON true JOIN "appointments" ap ON ap."id" = me."appointment_id"
+            WHERE (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."host_id" = m."host_id" AND h."seat_key" = m."seat_key") >= ap."capacity")
+          -- The same person booked this appointment again (the one-live-booking indexes).
+          OR EXISTS (
+            SELECT 1 FROM "bookings" x JOIN me ON x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
+            WHERE x."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+              AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id")))
+          AS taken
+      ),
+      b AS (
+        UPDATE "bookings" bk SET
+          "checkout_id" = ${checkoutId},
+          "status" = CASE WHEN g.taken THEN 'CANCELLED' ELSE 'CONFIRMED' END,
+          "hold_expires_at" = NULL,
+          "cancelled_at" = CASE WHEN g.taken THEN COALESCE(bk."cancelled_at", now()) END,
+          "cancel_reason" = CASE WHEN g.taken THEN ${PAID_SLOT_TAKEN} END,
+          "needs_refund" = bk."needs_refund" OR g.taken,
+          -- A refund owed is a change the outbox must act on (its notices); a confirm keeps the hold's version.
+          "version" = bk."version" + CASE WHEN g.taken THEN 1 ELSE 0 END,
+          "updated_at" = now()
+        FROM me, g WHERE bk."id" = me."id"
+        RETURNING bk."id", bk."version"
+      ),
+      hb AS (
+        UPDATE "booking_hosts" SET "active" = NOT g.taken, "hold_until" = NULL
+        FROM g WHERE "booking_id" IN (SELECT "id" FROM b)
+        RETURNING "booking_id"
+      ),
+      -- Its effects (meeting, confirmation, reminder; or the refund notices) go through the outbox, with it.
+      fx AS (${enqueueFrom(Prisma.sql`b`)})
+      SELECT (SELECT "id" FROM b) AS id, (SELECT taken FROM g) AS taken`;
+    if (!row?.id) return null;
+    // A round-robin booking cancelled when its hold ran out gave its count back: it counts again.
+    if (!row.taken) await recountRevived(tx, id);
+    return row.taken ? 'taken' : 'confirmed';
+  });
 }
 
 export const paymentHooks = definePaymentHooks({

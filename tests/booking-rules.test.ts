@@ -2,7 +2,8 @@ import {describe, expect, it} from 'vitest';
 
 import {maskPhone, normalizePhone} from '../src/lib/booking';
 import {durationPlan, parseAppointment, parseLocations} from '../src/server/routes/appointments';
-import {answersExcerpt, chooseLocation, filterWindow, maskEmail, parseAnswers} from '../src/server/routes/bookings';
+import {answersExcerpt, filterWindow, maskEmail} from '../src/server/booking-queries';
+import {chooseLocation, parseAnswers} from '../src/server/routes/bookings';
 
 /** The booking platform's input rules and admin filters: pure parts, no database. */
 

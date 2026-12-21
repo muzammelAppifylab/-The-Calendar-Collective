@@ -211,6 +211,14 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     // Roles are read on every request: the same session sees the change.
     const refused = await reader.get(`/site-api/exports/${(wide.json.export as ExportStatus).id}/download`);
     expect([refused.status, refused.json.error]).toEqual([403, 'access_changed']);
+
+    // An `_own` export, then the read permission taken away (the export one kept): closed too.
+    const own = await reader.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}});
+    expect(own.json.export).toMatchObject({status: 'ready'});
+    expect((await reader.get(`/site-api/exports/${(own.json.export as ExportStatus).id}/download`)).status).toBe(200);
+    await db.rolePermission.deleteMany({where: {role: {slug: 'exporter'}, permission: {codename: 'site:booking:read_own'}}});
+    const noRead = await reader.get(`/site-api/exports/${(own.json.export as ExportStatus).id}/download`);
+    expect([noRead.status, noRead.json.error]).toEqual([403, 'access_changed']);
   });
 
   it('formula-safe, quoted cells; addresses and numbers masked without site:booking:emails, whole with it', async () => {

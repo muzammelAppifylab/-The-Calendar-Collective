@@ -48,8 +48,10 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvit
 import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
-import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, weekdayOf, zonedToUtc} from '../slots';
+import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {releaseHosts} from '../pool';
+import {lockAll, lockArgs} from '../host-locks';
+import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, ownBookings, staffScopeSql, adminBookingsWhere, afterBooking, hostOfSql} from '../booking-queries';
 import {
   calendarKeysOf,
   cutoffMinOf,
@@ -192,22 +194,6 @@ const tooMany = (c: Context) => {
 /* ---------------------------- seats, atomically ---------------------------- */
 
 /** The advisory lock of a calendar: a host's (`users.id`), or an appointment's own when it has no host (key = −id). */
-const lockArgs = (key: number): [number, number] => (key > 0 ? [1, key] : [2, -key]);
-
-/**
- * SQL: blocking locks on these calendars, in ascending order, in ONE statement (`unnest` yields the
- * array in order). Collective bookings lock every host this way and a one-host booking holds one lock,
- * so no two of them can each wait for the other: no deadlock.
- */
-function lockAll(keys: readonly number[]): Prisma.Sql {
-  if (keys.length === 1) {
-    const [k1, k2] = lockArgs(keys[0]!);
-    return Prisma.sql`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`;
-  }
-  const sorted = [...keys].sort((x, y) => x - y);
-  return Prisma.sql`SELECT count(pg_advisory_xact_lock(1, k."host")) FROM unnest(${sorted}::int[]) AS k("host")`;
-}
-
 /** Round robin tries at most this many free hosts (each a try-lock that never waits). */
 const ROUND_ROBIN_TRIES = 5;
 
@@ -255,7 +241,8 @@ type CheckRow = {id: number | null; has_seat: boolean | null; clash: boolean | n
 const MINUTE_MASK = 4294967295;
 
 type Db = PrismaClient | Prisma.TransactionClient;
-const isClient = (db: Db): db is PrismaClient => '$transaction' in db;
+// Prisma 7's transaction client has `$transaction` too (nested); it lacks `$connect`.
+const isClient = (db: Db): db is PrismaClient => typeof (db as {$connect?: unknown}).$connect === 'function';
 
 /** Runs `work` in a transaction: the caller's when it is already in one (an idempotent attempt), else a new one. */
 async function inTransaction<T>(db: Db, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -957,12 +944,6 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
 /** This site's own address (calendar files and their links): the platform's name for it, else the request's. */
 const siteOrigin = (c: Context) => new URL(config.siteUrl ?? c.req.url).origin;
 
-/** `maria@example.com` → `m•••@example.com` */
-export function maskEmail(email: string): string {
-  const at = email.indexOf('@');
-  return at > 0 ? `${email[0]}•••${email.slice(at)}` : '•••';
-}
-
 /**
  * The booking a link's token is for: the invitee's manage token (one indexed read), else a guest's own
  * token (`booking_guests.token_hash`, one more indexed read only then). `guest`: whose it is when it is a
@@ -981,42 +962,6 @@ async function byToken<S extends Prisma.BookingSelect>(
 }
 
 /* ---------------------------- admin filters ---------------------------- */
-
-/** The staff list's filter, as `GET /bookings/admin` and its CSV export (step 2.9) take it. */
-export type AdminFilter = {
-  when: BookingFilter;
-  tz: string;
-  from: string;
-  to: string;
-  status: string;
-  type: string;
-  appointmentId: number | undefined;
-  search: string;
-};
-
-/** Checks the staff list's filter (query strings). Pure. */
-export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | {fields: Fields} {
-  const when = (typeof value.when === 'string' && value.when ? value.when : 'upcoming') as BookingFilter;
-  const fields: Fields = {};
-  if (!(BOOKING_FILTERS as readonly string[]).includes(when)) fields.when = 'Choose a period.';
-  const tz = typeof value.tz === 'string' && value.tz ? value.tz : 'UTC';
-  if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
-  const from = typeof value.from === 'string' ? value.from : '';
-  const to = typeof value.to === 'string' ? value.to : '';
-  if (when === 'range') {
-    if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
-    if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
-    if (!fields.from && !fields.to && (daysBetween(from, to) < 0 || daysBetween(from, to) > 366)) fields.to = 'Choose an end date within a year after the start.';
-  }
-  const status = typeof value.status === 'string' && value.status ? value.status : '';
-  if (status && !(BOOKING_STATUSES as readonly string[]).includes(status)) fields.status = 'Choose a status.';
-  const type = typeof value.type === 'string' && value.type ? value.type : '';
-  if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
-  const appointmentId = typeof value.appointmentId === 'string' && value.appointmentId ? idOf(value.appointmentId) : undefined;
-  const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
-  if (Object.keys(fields).length) return {fields};
-  return {when, tz, from, to, status, type, appointmentId, search};
-}
 
 const adminQuery = validator('query', (value, c) => {
   const parsed = parseAdminFilter(value);
@@ -1041,100 +986,6 @@ const calendarQuery = validator('query', (value, c) => {
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {tz, from, to, type: type as AppointmentType | ''};
 });
-
-/** The [start, end) of a filter in the admin's zone, and its order. Pure. */
-export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = ''): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
-  const today = dateIn(now, tz);
-  const day = (date: string) => zonedToUtc(date, 0, tz);
-  switch (when) {
-    case 'upcoming':
-      return {start: now, order: 'asc'};
-    case 'past':
-      return {end: now, order: 'desc'};
-    case 'today':
-      return {start: day(today), end: day(addDays(today, 1)), order: 'asc'};
-    case 'week': {
-      // Weeks start on Monday.
-      const monday = addDays(today, -((weekdayOf(today) + 6) % 7));
-      return {start: day(monday), end: day(addDays(monday, 7)), order: 'asc'};
-    }
-    case 'month': {
-      const first = `${today.slice(0, 7)}-01`;
-      const [y, m] = today.split('-').map(Number);
-      const next = m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, '0')}-01`;
-      return {start: day(first), end: day(next), order: 'asc'};
-    }
-    case 'range':
-      return {start: day(from), end: day(addDays(to, 1)), order: 'asc'};
-    default:
-      return {order: 'desc'};
-  }
-}
-
-export const adminSelect = {
-  id: true,
-  status: true,
-  startsAt: true,
-  endsAt: true,
-  timezone: true,
-  userId: true,
-  email: true,
-  firstName: true,
-  lastName: true,
-  priceKey: true,
-  cancelReason: true,
-  cancelNote: true,
-  needsRefund: true,
-  createdAt: true,
-  answers: true,
-  guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
-  locationKind: true,
-  locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true, ...appointmentLocationSelect}},
-  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
-  // Who it is booked with (a collective booking: every host).
-  hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
-} as const;
-
-type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
-
-export async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
-  const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
-  if (!unique.length) return new Map();
-  const users = await db.user.findMany({
-    where: {id: {in: unique}},
-    select: {id: true, name: true, ...(needed ? {email: true} : {})},
-    take: unique.length,
-  });
-  return new Map(users.map(u => [u.id, {email: (u as {email?: string}).email ?? '', name: u.name}]));
-}
-
-/** A booking's saved answers, read defensively (older rows have no `kind` or `values`). */
-export function storedAnswers(json: unknown): BookingAnswer[] {
-  if (!Array.isArray(json)) return [];
-  return (json as Array<Record<string, unknown> | null>).slice(0, 50).map(a => {
-    const kind = typeof a?.kind === 'string' && (QUESTION_KINDS as readonly string[]).includes(a.kind) ? (a.kind as QuestionKind) : undefined;
-    const values = Array.isArray(a?.values) ? a.values.filter((v): v is string => typeof v === 'string').slice(0, L.questionOptions) : undefined;
-    return {
-      questionId: Number(a?.questionId) || 0,
-      label: String(a?.label ?? ''),
-      ...(kind ? {kind} : {}),
-      value: String(a?.value ?? ''),
-      ...(values ? {values} : {}),
-    };
-  });
-}
-
-/** The first answer as `Label: value`, cut to 80 characters. */
-export function answersExcerpt(answers: unknown, fullEmails = false): string | null {
-  // Without the emails permission an email answer is never shown: take the first answer that is not one.
-  const first = Array.isArray(answers)
-    ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || a.kind !== 'email'))
-    : undefined;
-  if (!first || first.value === undefined || first.value === '') return null;
-  const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
-}
 
 function toAdminRow(
   row: AdminSelectRow,
@@ -1172,68 +1023,6 @@ function toAdminRow(
   };
 }
 
-/**
- * `_own` (bookings of appointments they host): the appointment is mine, or the booking is booked with
- * me (a round-robin booking given to me, a collective one I'm in: `booking_hosts`, any state).
- */
-const ownBookings = (me: number): Prisma.BookingWhereInput => ({OR: [{appointment: {hostId: me}}, {hosts: {some: {hostId: me}}}]});
-
-/** The SQL for the same rule: `me` hosts the booking aliased `b`. Fixed fragments; each EXISTS on a primary key. */
-const hostOfSql = (me: number) => Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
-    OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
-
-/** The bookings a scope reaches, on the booking aliased `b`: all, or (`own`) the ones `me` hosts. */
-export const scopeSql = (all: boolean, me: number): Prisma.Sql => (all ? Prisma.sql`true` : hostOfSql(me));
-
-/** The bookings `codename` reaches, on the booking aliased `b`: all, or (`_own`) the ones the viewer hosts. */
-export async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
-  const scope = await permissionScope(c, codename);
-  return scopeSql(scope === 'all', (c.var as {viewer: Viewer}).viewer.id!);
-}
-
-/**
- * The staff list's `where` for a filter (without the page's cursor) and its order: the window in the admin's
- * zone, status, type, appointment, the search (names; an address only with `fullEmails`, which costs one
- * bounded lookup of matching accounts) and the scope (`all`, else the bookings `me` hosts). The list and its
- * CSV export (step 2.9) both use it, so an export holds exactly what the list shows.
- */
-export async function adminBookingsWhere(
-  db: PrismaClient,
-  q: AdminFilter,
-  o: {all: boolean; me: number; fullEmails: boolean; now: Date}
-): Promise<{where: Prisma.BookingWhereInput; order: 'asc' | 'desc'}> {
-  const window = filterWindow(q.when, q.tz, o.now, q.from, q.to);
-  let searchWhere: Prisma.BookingWhereInput | undefined;
-  if (q.search) {
-    const or: Prisma.BookingWhereInput[] = [
-      {firstName: {contains: q.search, mode: 'insensitive'}},
-      {lastName: {contains: q.search, mode: 'insensitive'}},
-    ];
-    if (o.fullEmails && q.search.includes('@')) {
-      const needle = q.search.toLowerCase();
-      const users = await db.user.findMany({where: {email: {contains: needle}}, select: {id: true}, take: 50});
-      or.push({email: {contains: needle}});
-      if (users.length) or.push({userId: {in: users.map(u => u.id)}});
-    }
-    searchWhere = {OR: or};
-  }
-  const where: Prisma.BookingWhereInput = {
-    AND: [
-      window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
-      q.status ? {status: q.status} : {},
-      q.appointmentId ? {appointmentId: q.appointmentId} : {},
-      q.type ? {appointment: {type: q.type}} : {},
-      o.all ? {} : ownBookings(o.me),
-      searchWhere ?? {},
-    ],
-  };
-  return {where, order: window.order};
-}
-
-/** Keyset: the bookings after `(at, id)` in the list's order. */
-export const afterBooking = (order: 'asc' | 'desc', at: Date, id: number): Prisma.BookingWhereInput =>
-  order === 'asc' ? {OR: [{startsAt: {gt: at}}, {startsAt: at, id: {gt: id}}]} : {OR: [{startsAt: {lt: at}}, {startsAt: at, id: {lt: id}}]};
-
 /** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
 async function staffWhere(c: Context, codename: string, id: number): Promise<Prisma.BookingWhereInput> {
   const scope = await permissionScope(c, codename);
@@ -1257,9 +1046,9 @@ export const bookingRoutes = new Hono()
     if (input.guests.length) {
       attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
     }
-    if (await overLimit(c, db, ...attempts)) return tooMany(c);
-
-    const [a, settings] = await Promise.all([loadLiveAppointment(db, input.appointment), loadBookingSettings(db)]);
+    // The limits and the appointment side by side (one round trip): an attempt over the limit is still counted.
+    const [over, a, settings] = await Promise.all([overLimit(c, db, ...attempts), loadLiveAppointment(db, input.appointment), loadBookingSettings(db)]);
+    if (over) return tooMany(c);
     if (!a) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
     const paid = a.priceKeys.length > 0;
     if (!signedIn && paid) return c.json(problem('sign_in_required', 'Sign in or create an account to book a paid appointment.'), 401);
@@ -1311,8 +1100,11 @@ export const bookingRoutes = new Hono()
 
     // A booking attempt carries a key from the browser: a double click, a retry or a reload gets the SAME
     // booking (`idempotent` answers a repeat from the stored answer, without checking the slot again).
+    // Required (orders-and-stock.md rule 1). The scope never holds the address (AGENTS.md: never copy emails
+    // into your own tables): a guest's is its SHA-256, which also keeps any valid address under 120 characters.
     const key = idempotencyKeyOf(c.req.raw);
-    const scope = `booking:${userId ?? `guest:${email}`}`;
+    if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each booking attempt.'), 400);
+    const scope = `booking:${userId ?? `guest:${await sha256Hex(email!)}`}`;
     const end = new Date(input.start.getTime() + durationMin * MINUTE);
     const location = (where as {location: StoredLocation}).location;
     let id: number;
@@ -1334,33 +1126,29 @@ export const bookingRoutes = new Hono()
     };
     const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
     try {
-      if (key) {
-        // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
-        const done = await idempotent(
-          db,
-          {
-            scope,
-            key,
-            request: {
-              appointment: a.id,
-              start: input.start.toISOString(),
-              email,
-              firstName,
-              lastName,
-              priceKey,
-              answers: parsed.answers,
-              viaLink: draft.linkHash !== null,
-              location,
-              durationMin,
-              ...(input.guests.length ? {guests: input.guests} : {}),
-            },
+      // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
+      const done = await idempotent(
+        db,
+        {
+          scope,
+          key,
+          request: {
+            appointment: a.id,
+            start: input.start.toISOString(),
+            email,
+            firstName,
+            lastName,
+            priceKey,
+            answers: parsed.answers,
+            viaLink: draft.linkHash !== null,
+            location,
+            durationMin,
+            ...(input.guests.length ? {guests: input.guests} : {}),
           },
-          async tx => ({id: await insertIfFree(tx, a, draft)})
-        );
-        id = done.value.id;
-      } else {
-        id = await insertIfFree(db, a, draft);
-      }
+        },
+        async tx => ({id: await insertIfFree(tx, a, draft)})
+      );
+      id = done.value.id;
     } catch (error) {
       if (error instanceof Refused) {
         if (error.reason === 'already') return already();

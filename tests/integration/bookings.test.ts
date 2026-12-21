@@ -414,4 +414,105 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const refused = await new Browser(app, '198.51.100.13').post('/site-api/bookings', guest({start: slot(12)}));
     expect(refused.status).toBe(401);
   });
+
+  it('a booking attempt without an Idempotency-Key is refused (400), and one key books once', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const visitor = new Browser(app, '198.51.100.20');
+    const none = await visitor.request('POST', '/site-api/bookings', guest(), {'idempotency-key': ''});
+    expect(none.status).toBe(400);
+    expect(none.json.error).toBe('idempotency_key_required');
+    const key = {'idempotency-key': 'retry-key-0123456789'};
+    expect((await visitor.request('POST', '/site-api/bookings', guest(), key)).status).toBe(201);
+    expect((await visitor.request('POST', '/site-api/bookings', guest(), key)).status).toBe(201); // the same answer, not a second booking
+    expect(await db.booking.count({where: {email: 'maria@example.test'}})).toBe(1);
+  });
+
+  it('a payment that arrives after its time was taken: CANCELLED paid_slot_taken, needs_refund, invitee and host told', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    // Someone else booked the time once the unpaid hold had run out.
+    expect((await new Browser(app, '198.51.100.21').post('/site-api/bookings', guest())).status).toBe(201);
+    const other = await db.booking.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {id: true}});
+    const seat = await db.bookingHost.findFirstOrThrow({where: {bookingId: other.id}});
+    const memberId = await userId('member@example.test');
+    const late = await db.booking.create({
+      data: {
+        appointmentId,
+        startsAt: new Date(slot()),
+        endsAt: new Date(new Date(slot()).getTime() + 3600_000),
+        userId: memberId,
+        status: 'CANCELLED',
+        cancelReason: 'payment_timeout',
+        cancelledAt: new Date(),
+        priceKey: 'consult-50',
+        checkoutId: 'pcs_latecheckout1',
+      },
+      select: {id: true},
+    });
+    await db.bookingHost.create({
+      data: {...seat, bookingId: late.id, active: false, holdUntil: new Date(Date.now() - 60_000), countedAt: null},
+    });
+    emails.length = 0;
+    const paid = await confirmPaidBooking({
+      id: 'pcs_latecheckout1',
+      mode: 'test',
+      status: 'paid',
+      price: 'consult-50',
+      quantity: 1,
+      email: 'member@example.test',
+      amountCents: 5000,
+      currency: 'USD',
+      paidAt: new Date().toISOString(),
+      subscription: null,
+      metadata: {bookingId: String(late.id)},
+      customerRef: String(memberId),
+    });
+    expect(paid).toBe(false);
+    const row = await db.booking.findUniqueOrThrow({where: {id: late.id}});
+    expect([row.status, row.cancelReason, row.needsRefund]).toEqual(['CANCELLED', 'paid_slot_taken', true]);
+    expect((await db.bookingHost.findFirstOrThrow({where: {bookingId: late.id}})).active).toBe(false);
+    // The booking that holds the time is untouched.
+    expect((await db.booking.findUniqueOrThrow({where: {id: other.id}})).status).toBe('CONFIRMED');
+    expect(emails.some(e => e.to === 'member@example.test' && e.subject?.startsWith('Not booked'))).toBe(true);
+    expect(emails.some(e => e.to === 'admin@example.test' && e.subject?.startsWith('Refund owed'))).toBe(true);
+  });
+
+  it('a payment that arrives after its hold ran out, while the time is still free, confirms it', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    const memberId = await userId('member@example.test');
+    const late = await db.booking.create({
+      data: {
+        appointmentId,
+        startsAt: new Date(slot(14)),
+        endsAt: new Date(new Date(slot(14)).getTime() + 3600_000),
+        userId: memberId,
+        status: 'CANCELLED',
+        cancelReason: 'payment_timeout',
+        cancelledAt: new Date(),
+        priceKey: 'consult-50',
+        // The write of the checkout id was lost: found through the checkout's metadata, for this buyer only.
+        checkoutId: null,
+      },
+      select: {id: true},
+    });
+    const checkout = (customerRef: string) => ({
+      id: 'pcs_latecheckout2',
+      mode: 'test' as const,
+      status: 'paid' as const,
+      price: 'consult-50',
+      quantity: 1,
+      email: 'member@example.test',
+      amountCents: 5000,
+      currency: 'USD',
+      paidAt: new Date().toISOString(),
+      subscription: null,
+      metadata: {bookingId: String(late.id)},
+      customerRef,
+    });
+    expect(await confirmPaidBooking(checkout(String(memberId + 999)))).toBe(false); // another buyer
+    expect(await confirmPaidBooking(checkout(String(memberId)))).toBe(true);
+    const row = await db.booking.findUniqueOrThrow({where: {id: late.id}});
+    expect([row.status, row.checkoutId, row.needsRefund]).toEqual(['CONFIRMED', 'pcs_latecheckout2', false]);
+  });
 });

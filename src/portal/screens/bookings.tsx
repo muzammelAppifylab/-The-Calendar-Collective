@@ -70,6 +70,7 @@ const CANCEL_REASONS: Record<string, string> = {
   host: 'Cancelled by the host',
   payment_failed: 'The payment failed',
   payment_timeout: 'The payment was not finished in time',
+  paid_slot_taken: 'Paid after the hold ran out, and the time was taken: refund owed',
 };
 
 const EMPTY_TITLES: Record<BookingTab, string> = {

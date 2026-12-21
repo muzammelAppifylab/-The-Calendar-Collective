@@ -19,8 +19,8 @@ import {
   scopeSql,
   storedAnswers,
   userEmails,
-} from './routes/bookings';
-import {handleOf, listContacts} from './routes/contacts';
+} from './booking-queries';
+import {handleOf, listContacts} from './contact-queries';
 
 /**
  * CSV exports (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md has the routes). A request saves a
@@ -33,6 +33,10 @@ import {handleOf, listContacts} from './routes/contacts';
  *
  * Bounded: at most 100,000 rows, read within 40 s (then the file holds what was read, `truncated`), so a run
  * fits the job's 60 s with the upload. Memory: the file's bytes once (about 250 bytes a row) plus one batch.
+ * Batches are 1,000 rows, not the ≤100 a request page takes (performance.md): this is a background job, not a
+ * request, each batch is one keyset read on the list's own index, and a smaller batch would only add round
+ * trips (100 for a 100k-row file instead of 10x that). ONE job and ONE file, not a job per batch: the storage
+ * takes a file in one upload, so a partial file can't be continued by a later job.
  */
 
 export const EXPORTS_LIST = 'booking-exports';
@@ -66,7 +70,7 @@ const LOCATION_WORDS: Record<LocationKind, string> = {
   PLATFORM_MEETING: 'Online meeting',
 };
 
-const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished'};
+const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed'};
 
 /** The file's name: the list and today (UTC). */
 export const exportFileName = (kind: ExportKind, now: Date) => `${kind} ${now.toISOString().slice(0, 10)}.csv`;
@@ -305,11 +309,18 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   }
   // The upload address is the storage itself; an older grant gives a path on the platform's address.
   const upload = {...grant.data.upload, url: new URL(grant.data.upload.url, requestUrl).href};
-  const put = await exportDeps.putFile(upload, body);
-  if (!put.ok) throw new Error(`the upload failed (${put.code})`);
-  const done = await exportDeps.completeUpload(requestUrl, grant.data.file.id);
-  if (!done.ok) throw new Error(`the upload was not accepted (${done.code})`);
-  return {rows, bytes: body.size, truncated, fileId: grant.data.file.id, batchMs};
+  const fileId = grant.data.file.id;
+  try {
+    const put = await exportDeps.putFile(upload, body);
+    if (!put.ok) throw new Error(`the upload failed (${put.code})`);
+    const done = await exportDeps.completeUpload(requestUrl, fileId);
+    if (!done.ok) throw new Error(`the upload was not accepted (${done.code})`);
+  } catch (error) {
+    // The file this try started is never left behind: the retry makes its own.
+    await exportDeps.deleteFile(requestUrl, fileId).catch(() => undefined);
+    throw error;
+  }
+  return {rows, bytes: body.size, truncated, fileId, batchMs};
 }
 
 /** Non-personal words about the filter for the audit log: never the search text, only whether there was one. */

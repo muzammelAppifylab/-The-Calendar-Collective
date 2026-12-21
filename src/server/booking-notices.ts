@@ -66,6 +66,26 @@ export async function newManageToken(): Promise<{token: string; hash: string}> {
   return {token, hash: await sha256Hex(token)};
 }
 
+/**
+ * The invitee's manage token for this booking's confirmation, the SAME on every retry of it: an HMAC of
+ * the booking and its version under a key derived from the site's secret. A retry then sends the same
+ * email key (the platform sends it once) and never breaks the link in an email that already went. A new
+ * version (confirmed again after a cancel) gets a new token. No secret (a local run): a random one.
+ */
+export async function confirmationManageToken(bookingId: number, version: number): Promise<{token: string; hash: string}> {
+  const secret = config.jwtSecret;
+  if (!secret) return newManageToken();
+  const subtle = crypto.subtle;
+  const sign = async (key: BufferSource, message: string) => {
+    const k = await subtle.importKey('raw', key, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+    return new Uint8Array(await subtle.sign('HMAC', k, new TextEncoder().encode(message)));
+  };
+  // A key of its own, so a manage token never reveals or reuses the JWT key.
+  const derived = await sign(new TextEncoder().encode(secret), 'calendar-collective/booking-manage-token/v1');
+  const token = toBase64Url(await sign(derived, `${bookingId}:${version}`));
+  return {token, hash: await sha256Hex(token)};
+}
+
 /** Where platform calls go when there is no request (jobs, hooks): `config.siteUrl` wins anyway. */
 export const baseUrl = () => config.siteUrl ?? 'http://localhost/';
 
@@ -327,27 +347,30 @@ async function inviteGuests(db: PrismaClient, loaded: Loaded): Promise<void> {
     UPDATE "booking_guests" g SET "token_hash" = u."hash"
     FROM unnest(${booking.guests.map(g => g.position)}::int[], ${tokens.map(t => t.hash)}::text[]) AS u("position", "hash")
     WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
-  for (const [i, guest] of booking.guests.entries()) {
-    const {token, hash} = tokens[i]!;
-    await bestEffort(
-      {
-        to: guest.email,
-        subject: `Invitation: ${a.title}`,
-        key: guestKey(booking.id, guest.position, `confirmed-${hash.slice(0, 16)}`),
-        text: [
-          'Hello,',
-          '',
-          `${inviteeName} added you as a guest to ${a.title} (${minutesOf(booking)} minutes).`,
-          `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
-          guestWhereLine(where, inviteeName, {platform, join: siteLink(joinPath(token))}),
-          '',
-          `Only ${inviteeName} can cancel or reschedule it; you will hear from us if it changes.`,
-        ].join('\n'),
-        links: calendarLinks(loaded, token, true),
-      },
-      `guest invitation ${booking.id}`
-    );
-  }
+  // Side by side: a booking has a handful of guests at most (BOOKING_LIMITS).
+  await Promise.all(
+    booking.guests.map((guest, i) => {
+      const {token, hash} = tokens[i]!;
+      return bestEffort(
+        {
+          to: guest.email,
+          subject: `Invitation: ${a.title}`,
+          key: guestKey(booking.id, guest.position, `confirmed-${hash.slice(0, 16)}`),
+          text: [
+            'Hello,',
+            '',
+            `${inviteeName} added you as a guest to ${a.title} (${minutesOf(booking)} minutes).`,
+            `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
+            guestWhereLine(where, inviteeName, {platform, join: siteLink(joinPath(token))}),
+            '',
+            `Only ${inviteeName} can cancel or reschedule it; you will hear from us if it changes.`,
+          ].join('\n'),
+          links: calendarLinks(loaded, token, true),
+        },
+        `guest invitation ${booking.id}`
+      );
+    })
+  );
 }
 
 /* ------------------------------ the drain's emails ------------------------------ */
@@ -372,8 +395,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
 
   if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
     if (inviteeEmail) {
-      // A fresh manage link: only its hash is kept. A retry makes another (the newest one works).
-      const {token, hash} = await newManageToken();
+      // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once).
+      const {token, hash} = await confirmationManageToken(booking.id, booking.version);
       const {count} = await db.booking.updateMany({
         where: {id: booking.id, status: 'CONFIRMED', confirmationSentAt: null},
         data: {manageTokenHash: hash},
@@ -383,8 +406,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         {
           to: inviteeEmail,
           subject: `Confirmed: ${a.title}`,
-          // A retry makes a new manage link, so a new email: the key carries a piece of its hash.
-          key: `booking-${booking.id}-confirmed-${hash.slice(0, 16)}`,
+          // Fixed by the booking and its version: a retry is the same email, sent once.
+          key: `booking-${booking.id}-confirmed-v${booking.version}`,
           text: [
             `Hi ${inviteeName},`,
             '',
@@ -410,18 +433,20 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     // Its guests, once (the run that marked the confirmation).
     if (first) await inviteGuests(db, loaded);
     // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
-    for (const [i, host] of hosts.entries()) {
-      await bestEffort(
-        {
-          to: host.email,
-          subject: `New booking: ${a.title}`,
-          key: hostKey(`booking-${booking.id}-new-host`, i, host.id),
-          text: [`${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`, `When: ${hostWhen}`, whereLine(where, {platform}, true), '', 'See it in your dashboard.'].join('\n'),
-          path: '/dashboard/bookings',
-        },
-        `host notice ${booking.id}`
-      );
-    }
+    await Promise.all(
+      hosts.map((host, i) =>
+        bestEffort(
+          {
+            to: host.email,
+            subject: `New booking: ${a.title}`,
+            key: hostKey(`booking-${booking.id}-new-host`, i, host.id),
+            text: [`${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`, `When: ${hostWhen}`, whereLine(where, {platform}, true), '', 'See it in your dashboard.'].join('\n'),
+            path: '/dashboard/bookings',
+          },
+          `host notice ${booking.id}`
+        )
+      )
+    );
     return;
   }
 
@@ -432,6 +457,11 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     if (booking.effectsVersion >= booking.version) return;
     if (booking.lastNotice === `confirmed:${startMs}` || booking.lastNotice === `rescheduled:${startMs}`) return;
     kind = 'rescheduled';
+  } else if (booking.status === 'CANCELLED' && booking.cancelReason === 'paid_slot_taken') {
+    // Paid after the hold ran out and the time was gone: money arrived, so the invitee and the hosts are
+    // told whatever `notifyCancelled` says (orders-and-stock.md: never ignore money that arrived).
+    await sendRefundOwed(db, loaded, {when, hostWhen, startMs});
+    return;
   } else if (booking.status === 'CANCELLED') {
     // An unpaid hold that ran out, or was walked away from, was never confirmed to anyone: no email.
     if (!a.notifyCancelled) return;
@@ -557,7 +587,59 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   if (await trySend(notices[0]!, `${kind} notice ${booking.id}`)) {
     await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
   }
-  for (const notice of notices.slice(1)) await bestEffort(notice, `${kind} notice ${booking.id}`);
+  // The rest side by side (a booking's few guests and hosts), each best effort.
+  await Promise.all(notices.slice(1).map(notice => bestEffort(notice, `${kind} notice ${booking.id}`)));
+}
+
+/**
+ * A paid booking that couldn't be confirmed (`paid_slot_taken`, `needs_refund`): the invitee learns the
+ * time was taken and that the payment will be refunded; each host learns a refund is owed. Once: the
+ * invitee's email marks `refund:<start>`, and every email's key is fixed by the booking.
+ */
+async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string; startMs: number}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
+  const a = booking.appointment;
+  const mark = `refund:${at.startMs}`;
+  if (booking.lastNotice === mark) return;
+  const keyBase = `booking-${booking.id}-refund-owed`;
+  if (inviteeEmail) {
+    // Busy or today's limit throws (the outbox tries again); refused for good is logged and the hosts still hear.
+    await trySend(
+      {
+        to: inviteeEmail,
+        subject: `Not booked: ${a.title}`,
+        key: `${keyBase}-invitee`,
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your payment for ${a.title} on ${at.when} arrived after your hold on that time ran out, and someone else had booked it by then.`,
+          'So it is not booked, and your payment will be refunded.',
+          '',
+          'You can book another time any day.',
+        ].join('\n'),
+        path: `/book/${a.slug}/`,
+      },
+      `refund notice ${booking.id}`
+    );
+  }
+  await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
+  await Promise.all(
+    hosts.map((host, i) =>
+      bestEffort(
+        {
+          to: host.email,
+          subject: `Refund owed: ${a.title}`,
+          key: hostKey(`${keyBase}-host`, i, host.id),
+          text: [
+            `${inviteeName} paid for ${a.title} on ${at.hostWhen} after their hold ran out, and the time was taken by then.`,
+            'The booking is cancelled. Refund the payment in your payment provider.',
+          ].join('\n'),
+          path: '/dashboard/bookings',
+        },
+        `refund notice ${booking.id}`
+      )
+    )
+  );
 }
 
 /* -------------------------------- handlers -------------------------------- */

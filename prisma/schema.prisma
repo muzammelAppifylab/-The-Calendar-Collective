@@ -734,6 +734,9 @@ model Booking {
   notices     BookingNotice[]
   guests      BookingGuest[]
 
+  /// Only in migrations (Prisma can't hold them): one live booking per person per appointment
+  /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
+  /// PENDING_PAYMENT) and the search's trigram indexes on `first_name`, `last_name`, `email`.
   @@index([appointmentId, startsAt])
   @@index([startsAt, id])
   /// Contacts (step 2.8): people with an account by `(user_id, id)`, guests by `(email, id)`.

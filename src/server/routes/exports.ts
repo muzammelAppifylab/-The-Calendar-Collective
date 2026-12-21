@@ -12,8 +12,8 @@ import {can as canFor, permissionScope, problem, requireAuth, requirePermission,
 import type {Viewer} from '../../platform/types';
 import {type ExportRow, EXPORTS_LIST, exportFileName, loadExport, statusOf} from '../exports';
 import {PERMISSIONS} from '../permissions';
-import {parseAdminFilter} from './bookings';
-import {contactSearchOf} from './contacts';
+import {parseAdminFilter} from '../booking-queries';
+import {contactSearchOf} from '../contact-queries';
 
 /**
  * CSV exports of the Bookings and Contacts lists (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md; the job:
@@ -82,14 +82,16 @@ const startBody = validator('json', (value, c) => {
 
 const idOf = (value: string) => (/^\d{1,9}$/.test(value) ? Number(value) : 0);
 
-/** The viewer's own export by id, else null (a running one past its time is marked failed first). */
+/**
+ * The viewer's own export by id, else null. A running one past its time READS as failed; a read never
+ * writes (the next POST marks it failed in its own statement, and the job's own finish is conditional).
+ */
 async function mine(db: PrismaClient, id: number, me: number) {
   if (!id) return null;
   const row = await loadExport(db, id);
   if (!row || row.user_id !== me) return null;
   if (row.status === 'running' && Date.now() - row.created_at.getTime() > STALE_MINUTES * 60_000) {
-    await db.bookingExport.updateMany({where: {id, status: 'running'}, data: {status: 'failed', error: STOPPED, finishedAt: new Date()}});
-    return loadExport(db, id);
+    return {...row, status: 'failed' as const, error: STOPPED, finished_at: new Date(row.created_at.getTime() + STALE_MINUTES * 60_000)};
   }
   return row;
 }
@@ -167,7 +169,8 @@ export const exportRoutes = new Hono()
     if (status.status !== 'ready' || !row.file_id) return c.json(problem('not_ready', 'This export isn’t ready.'), 409);
     // Access as it is NOW: a file made with more than the viewer still holds stays closed to them.
     const [scope, full] = await Promise.all([exportScope(c), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    if ((row.scope === 'all' && scope !== 'all') || (row.full_emails && !full)) {
+    // Any read scope lost (`all` → `own`, or none left at all) or the full addresses lost: closed.
+    if (scope === 'none' || (row.scope === 'all' && scope !== 'all') || (row.full_emails && !full)) {
       return c.json(problem('access_changed', 'Your access changed since this export was made. Export again.'), 403);
     }
     const link = await fileUrl(c.req.url, row.file_id, {expiresIn: 300, download: true});
