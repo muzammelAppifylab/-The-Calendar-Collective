@@ -337,6 +337,12 @@ export const latestExportQuery = (kind: ExportKind) =>
     refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false),
   });
 
+/** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
+export const paymentsQuery = queryOptions({
+  queryKey: ['payments'],
+  queryFn: () => bookingApi.payments(),
+});
+
 /** Every outgoing webhook (at most 20: one page). */
 export const webhooksQuery = queryOptions({
   queryKey: ['webhooks'],

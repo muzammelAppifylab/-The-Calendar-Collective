@@ -41,6 +41,7 @@ import {
   healthQuery,
   hostProfileQuery,
   meQuery,
+  paymentsQuery,
   permissionsQuery,
   rolesQuery,
   schedulesQuery,
@@ -163,6 +164,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
   {to: '/webhooks', label: 'Webhooks', icon: 'code', ability: 'manageWebhooks'},
+  {to: '/payments', label: 'Payments', icon: 'credit-card', ability: ['managePayments', 'seePayments']},
   {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
   {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
   {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
@@ -519,6 +521,13 @@ const webhooksRoute = createRoute({
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(webhooksQuery)),
   component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
 });
+const paymentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/payments',
+  staticData: {title: 'Payments'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
+  component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
+});
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/profile',
@@ -617,6 +626,7 @@ export const routeTree = rootRoute.addChildren([
   availabilityRoute,
   automationsRoute,
   webhooksRoute,
+  paymentsRoute,
   profileRoute,
   bookingsRoute,
   contactsRoute,
