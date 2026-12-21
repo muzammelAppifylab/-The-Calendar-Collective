@@ -3,6 +3,7 @@ import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
 import {enqueueFrom, kickEffects} from './effects';
 import {lockAll} from './host-locks';
+import {linkUsesBack} from './link-uses';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
 
@@ -124,26 +125,57 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
   const db = database();
   const id = await bookingForCheckout(db, checkout);
   if (!id) return false;
+  return settleBookingPayment(db, id, checkout.id);
+}
+
+/**
+ * The one way a paid booking fee is settled, whoever took the money: the built-in checkout
+ * (`confirmPaidBooking`, `checkoutId` = its `pcs_…`) and the owner's own provider
+ * (`src/server/payments/provider-checkout.ts`, `checkoutId` = `ppc_<provider_checkouts.id>`). Confirmed
+ * once; a time taken meanwhile → CANCELLED `paid_slot_taken` with `needs_refund`; a booking cancelled
+ * another way → `needs_refund`. Idempotent: a second call for the same payment changes nothing.
+ */
+export async function settleBookingPayment(db: NonNullable<ReturnType<typeof getDb>>, id: number, checkoutId: string): Promise<boolean> {
   let outcome: 'confirmed' | 'taken' | null;
   try {
-    outcome = await settlePaid(db, id, checkout.id, false);
+    outcome = await settlePaid(db, id, checkoutId, false);
   } catch (error) {
     // The backstop (another path took the time without our lock): settle it as taken, in a new transaction.
     if (!isOverlapError(error)) throw error;
-    outcome = await settlePaid(db, id, checkout.id, true);
+    outcome = await settlePaid(db, id, checkoutId, true);
   }
   if (!outcome) {
     // Paid for a booking that was cancelled another way meanwhile (the host, the invitee, a failed
     // checkout): the money is never ignored, the admin sees "Refund owed".
     const flagged = await db.$executeRaw`
-      UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkout.id}), "updated_at" = now()
-      WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND ("checkout_id" IS NULL OR "checkout_id" = ${checkout.id})`;
+      UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkoutId}), "updated_at" = now()
+      WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})`;
     if (flagged) console.warn(`[bookings] paid booking ${id} was already cancelled; refund owed`);
     return false;
   }
   if (outcome === 'taken') console.warn(`[bookings] paid booking ${id}: its time was taken while the payment was open; refund owed`);
   await kickEffects(null);
   return outcome === 'confirmed';
+}
+
+/**
+ * A payment that failed (the built-in checkout's `checkout.failed`, or the owner's provider saying so): its
+ * unpaid hold is cancelled (`payment_failed`), its time freed, and a single-use link it was booked through
+ * gets its use back (nothing was booked). ONE statement; a booking already confirmed or cancelled is left
+ * alone. Returns how many holds it cancelled.
+ */
+export async function failPaidHold(db: NonNullable<ReturnType<typeof getDb>>, checkoutId: string): Promise<number> {
+  const [row] = await db.$queryRaw<{n: bigint}[]>`
+    WITH c AS (
+      UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
+        "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+      WHERE "checkout_id" = ${checkoutId} AND "status" = 'PENDING_PAYMENT'
+      RETURNING "id"
+    ),
+    ${releaseHosts(Prisma.sql`c`)},
+    ${linkUsesBack(Prisma.sql`c`)}
+    SELECT count(*) AS n FROM c`;
+  return Number(row?.n ?? 0);
 }
 
 /** One transaction: the hosts' locks, the lapsed holds in the way freed, then ONE statement that confirms it or marks the refund. */
@@ -236,16 +268,8 @@ export const paymentHooks = definePaymentHooks({
 
   async onCheckoutFailed(checkout) {
     await recordOrder(checkout, 'failed');
-    // The seat is free again (ONE statement: the booking and its interval).
-    await database().$executeRaw`
-      WITH c AS (
-        UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
-          "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
-        WHERE "checkout_id" = ${checkout.id} AND "status" = 'PENDING_PAYMENT'
-        RETURNING "id"
-      ),
-      ${releaseHosts(Prisma.sql`c`)}
-      SELECT count(*) FROM h`;
+    // The seat is free again (ONE statement: the booking, its interval, its single-use link's use).
+    await failPaidHold(database(), checkout.id);
   },
 
   async onMembershipChanged(membership, event) {
