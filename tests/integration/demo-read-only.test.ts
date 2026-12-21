@@ -78,6 +78,8 @@ const WRITTEN_TABLES = [
   'one_off_links',
   'webhook_subscriptions',
   'webhook_deliveries',
+  'provider_settings',
+  'provider_prices',
   'platform_settings',
   'bookings',
   'booking_hosts',
@@ -182,7 +184,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
     expect(me.status).toBe(200);
     expect(me.json.roles).toEqual(expect.arrayContaining(['demo-read-only', 'member']));
     const abilities = me.json.abilities as Record<string, boolean>;
-    expect(abilities).toMatchObject({seeSetup: true, seeWebhooks: true, seeBookings: true, manageUsers: true, manageRoles: true, readAudit: true});
+    expect(abilities).toMatchObject({seeSetup: true, seeWebhooks: true, seePayments: true, seeBookings: true, manageUsers: true, manageRoles: true, readAudit: true});
     const writes = Object.entries(abilities).filter(([key, on]) => on && /^(manage(?!Users$|Roles$)|update|edit|export)/.test(key));
     expect(writes).toEqual([]);
   });
@@ -231,6 +233,8 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       // Webhooks
       '/site-api/webhooks',
       `/site-api/webhooks/${ids.webhook}/deliveries`,
+      // Payments
+      '/site-api/payments',
       // Users, Roles, Activity, Your account
       '/site-api/admin/users',
       '/site-api/admin/roles',
@@ -306,6 +310,10 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['DELETE', `/site-api/webhooks/${ids.webhook}`],
       // Booking settings
       ['PUT', '/site-api/booking-settings', {guestBookingEnabled: false}],
+      // Payments
+      ['PUT', '/site-api/payments', {provider: 'platform'}],
+      ['POST', '/site-api/payments/prices', {key: 'demo-1', name: 'Demo', amount: '5', currency: 'USD', requestKey: 'rk-demo-0123456789'}],
+      ['POST', '/site-api/payments/prices/1/archive'],
       // Bookings (the screen it already saw)
       ['POST', `/site-api/bookings/admin/${ids.booking}/cancel`, {reason: 'demo'}],
       ['POST', `/site-api/bookings/admin/${ids.booking}/no-show`],
