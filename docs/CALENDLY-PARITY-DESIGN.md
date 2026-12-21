@@ -1,6 +1,6 @@
 # Calendar Collective: backend design for Calendly-level parity
 
-Date: 2026-12-17 · Builds on `docs/CALENDLY-GAP-AUDIT.md` (what is missing) and `docs/STATUS-RESEARCH.md` (run status).
+Date: 2026-12-17 · Builds on `docs/CALENDLY-GAP-AUDIT.md` (what is missing) (the run-status note it also built on was dated and has been removed).
 Scope: P0 and P1 backends only. The product is our own, under our own name and design. Calendly is the reference for
 behaviour, never for copy or branding.
 Rules applied: `AGENTS.md`, `docs/agent/database.md`, `performance.md`, `cache.md`, `background-jobs.md`, `security.md`,
@@ -270,7 +270,7 @@ migration at a time (`database.md`). Sizes: S ≤1 day, M 2–4 days, L 1–2 we
 seed updated so it still loads twice, and a "who may / who may not" integration test.
 
 ### Phase 0: do first (not in this doc's scope)
-The `guestEmail` CHECK fix (main session), the 3 failing integration files (`STATUS-RESEARCH.md` §3), and the template
+The `guestEmail` CHECK fix (main session), the 3 failing integration files of that time, and the template
 upgrade to **0.10.36** (required: ≥ 0.10.33). How, the template's developer way (`DEVELOPERS.md` §11, `upgrade.md:233-239`):
 add `upstream` = `EzyStudio/web-app-template`, commit everything, `git merge v0.10.36` (first time
 `--allow-unrelated-histories`: our history doesn't share the template's), `--theirs` for `package-lock.json` and the

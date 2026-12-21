@@ -45,7 +45,8 @@ import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
-import {can as canFor, forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {listPrices} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
@@ -100,7 +101,6 @@ import {lockCalendars} from '../host-locks';
 const PAGE_SIZE = 20;
 
 /** `can` for a route context (its variables are wider than the guard expects). */
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 const DAY_SECONDS = 86_400;
 const RESERVED_SLUGS = new Set(['manage', 'prices', 'sitemap', 'by-token', 'mine', 'admin', 'thanks', 'embed', 'host-limits']);
 

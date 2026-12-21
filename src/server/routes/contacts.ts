@@ -1,10 +1,9 @@
-import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {CONTACT_LIMITS as L} from '../../lib/contacts';
-import {can as canFor, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
 import {staffScopeSql} from '../booking-queries';
 import {contactSearchOf, handleOf, listContacts, readContact} from '../contact-queries';
@@ -29,7 +28,6 @@ import {contactSearchOf, handleOf, listContacts, readContact} from '../contact-q
  */
 
 type Fields = Record<string, string>;
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 
 const listQuery = validator('query', (value, c) => {
   const fields: Fields = {};

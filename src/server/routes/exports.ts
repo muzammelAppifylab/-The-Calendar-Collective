@@ -8,8 +8,8 @@ import {audit} from '../../platform/auth';
 import {sendJob} from '../../platform/background';
 import type {PrismaClient} from '../../platform/db';
 import {fileUrl} from '../../platform/files';
-import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {
   EXPORT_STALE_MINUTES as STALE_MINUTES,
   EXPORT_STOPPED as STOPPED,
@@ -42,7 +42,6 @@ import {contactSearchOf} from '../contact-queries';
  * ten an hour; a file is kept a day.
  */
 
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 type Fields = Record<string, string>;
 const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the filter.'), fields});
 

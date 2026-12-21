@@ -6,7 +6,8 @@ import {Prisma} from '../../generated/prisma/client';
 import {BOOKING_LIMITS as L, LINK_TOKEN_RE, type OneOffLink, SLUG_RE} from '../../lib/booking';
 import {audit} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
-import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import type {Viewer} from '../../platform/types';
 import {newManageToken} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
@@ -33,7 +34,6 @@ type Fields = Record<string, string>;
 const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields});
 
 /** `can` for a route context (its variables are wider than the guard expects). */
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 
 const idOf = (value: unknown) => {
   const n = Number(value);

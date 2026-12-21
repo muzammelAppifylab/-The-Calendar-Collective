@@ -38,7 +38,8 @@ import {background} from '../../platform/auth/kit';
 import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
-import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {meetingLink, startMeeting} from '../../platform/meetings';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
@@ -121,7 +122,6 @@ import {type LinkProblem, linkProblem} from './one-off-links';
 const PAGE_SIZE = 25;
 
 /** `can` for a route context (its variables are wider than the guard expects). */
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 const MINUTE = 60_000;
 const HOLD_MS = L.paymentHoldMin * MINUTE;
 const ACTIVE_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT'];
