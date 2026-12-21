@@ -34,6 +34,7 @@ import {
 import {cleanHostNote, CONTACT_LIMITS} from '../../lib/contacts';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
+import {background} from '../../platform/auth/kit';
 import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
@@ -355,10 +356,26 @@ function freeHolds(a: LiveAppointment, keys: readonly number[], lo: Date, hi: Da
           LIMIT 1000
         ) f
       ) f
-      WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id" AND ${gate} ${notMine}
+      -- Checked again on h itself: the statement's snapshot may predate the lock, and only h's own
+      -- conditions are re-read when its row was changed meanwhile (a late payment confirmed it).
+      WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id" AND h."active" AND h."hold_until" <= now()
+        AND ${gate} ${notMine}
       RETURNING h."booking_id"
     )`;
 }
+
+/** The gate of a sweep that runs in the same statement as its lock (CTE `l`): true once the lock is held. */
+const LOCKED = Prisma.sql`EXISTS (SELECT 1 FROM l)`;
+
+/**
+ * SQL: blocking locks on `keys` (CTE `l`), then the hold sweep `free` (built with `LOCKED` as its gate),
+ * in ONE statement. Safe although its snapshot is taken before the lock is granted: the sweep only
+ * frees holds that ran out, and every condition it relies on is on the row it updates, so a row the
+ * previous lock holder changed is re-read before it is touched (READ COMMITTED). Rows written after the
+ * snapshot are new and not lapsed. The seat check runs in the NEXT statement, with a fresh snapshot.
+ */
+// The main query reads `l`, so the lock is taken first: the data-modifying CTEs nobody reads run after it.
+const lockAndSweep = (keys: readonly number[], free: Prisma.Sql) => Prisma.sql`WITH l AS (${lockAll(keys)}), ${free} SELECT (SELECT count(*) FROM l)`;
 
 /** The backstop: another path made the time overlap after all (`23P01`) → refused as taken. */
 async function backstop<T>(work: () => Promise<T>): Promise<T> {
@@ -371,19 +388,18 @@ async function backstop<T>(work: () => Promise<T>): Promise<T> {
 }
 
 /**
- * Blocking locks on `keys`, the hold sweep, then the CTE: one transaction (or the caller's), its row.
- * A new transaction is sent as one batch: lock, sweep, CTE.
+ * Blocking locks on `keys` with the hold sweep (`free`, gated by `LOCKED`), then the CTE: two statements
+ * in one transaction (or the caller's), its row. Two round trips while the hosts are locked, not three.
  */
 async function underLocks(db: Db, a: LiveAppointment, keys: readonly number[], free: Prisma.Sql, cte: Prisma.Sql): Promise<CheckRow | undefined> {
-  const sweep = Prisma.sql`WITH ${free} SELECT 1`;
+  const locked = lockAndSweep(keys, free);
   return backstop(async () => {
     if (isClient(db)) {
-      const [, , rows] = await db.$transaction([db.$executeRaw(lockAll(keys)), db.$executeRaw(sweep), db.$queryRaw<CheckRow[]>(cte)]);
+      const [, rows] = await db.$transaction([db.$executeRaw(locked), db.$queryRaw<CheckRow[]>(cte)]);
       return rows[0];
     }
     // Already inside a transaction (an idempotent attempt): the locks last until it commits.
-    await db.$executeRaw(lockAll(keys));
-    await db.$executeRaw(sweep);
+    await db.$executeRaw(locked);
     return (await db.$queryRaw<CheckRow[]>(cte))[0];
   });
 }
@@ -407,19 +423,43 @@ async function firstFree(
   return backstop(() =>
     inTransaction(db, async tx => {
       let last: Refused['reason'] = 'slot';
-      for (const key of order.slice(0, ROUND_ROBIN_TRIES)) {
-        const [k1, k2] = lockArgs(key);
-        const [lock] = await tx.$queryRaw<{got: boolean}[]>`
-          WITH l AS (SELECT pg_try_advisory_xact_lock(${k1}::int, ${k2}::int) AS got),
-          ${freeHolds(a, [key], span.lo, span.hi, who, Prisma.sql`(SELECT got FROM l)`)}
-          SELECT got FROM l`;
-        if (!lock?.got) continue;
+      /** Hosts someone else was booking right then (try-lock lost): not known to be taken. */
+      const busy: number[] = [];
+      /** The highest host whose lock this transaction holds. */
+      let held = -Infinity;
+      const tryHost = async (key: number): Promise<number | null> => {
         const row = (await tx.$queryRaw<CheckRow[]>(cte(key)))[0];
         if (row?.id) return row.id;
         const bad = viaLink ? linkRefusal(row) : null;
         if (bad) throw bad;
         if (row?.dup) throw new Refused('already');
         if (row?.over_limit) last = 'limit';
+        return null;
+      };
+      const tries = order.slice(0, ROUND_ROBIN_TRIES);
+      for (const key of tries) {
+        const [k1, k2] = lockArgs(key);
+        const [lock] = await tx.$queryRaw<{got: boolean}[]>`
+          WITH l AS (SELECT pg_try_advisory_xact_lock(${k1}::int, ${k2}::int) AS got),
+          ${freeHolds(a, [key], span.lo, span.hi, who, Prisma.sql`(SELECT got FROM l)`)}
+          SELECT got FROM l`;
+        if (!lock?.got) {
+          busy.push(key);
+          continue;
+        }
+        held = Math.max(held, key);
+        const id = await tryHost(key);
+        if (id) return id;
+      }
+      // Every host tried was taken or busy. A busy one is only being booked by someone else, maybe at
+      // another time: wait for it (in ranked order) instead of answering "just taken". No deadlock:
+      // only a host above every lock held is waited for, the same ascending order collective bookings use.
+      for (const key of busy) {
+        if (key <= held) continue;
+        await tx.$executeRaw(lockAndSweep([key], freeHolds(a, [key], span.lo, span.hi, who, LOCKED)));
+        held = key;
+        const id = await tryHost(key);
+        if (id) return id;
       }
       throw new Refused(last);
     })
@@ -538,7 +578,7 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
   const keys = calendarKeysOf(a);
   if (!keys.length) throw new Refused('slot');
   const {sql, lo, hi} = insert(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
-  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who), sql);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who, LOCKED), sql);
   if (!row?.id) throw refusal(row, b.linkHash !== null);
   return row.id;
 }
@@ -615,7 +655,7 @@ async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: nu
   const keys = calendarKeysOf(a);
   if (!keys.length) throw new Refused('slot');
   const {sql, lo, hi} = move(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
-  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, null), sql);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, null, LOCKED), sql);
   if (!row?.id) throw refusal(row);
 }
 
@@ -1179,7 +1219,7 @@ export const bookingRoutes = new Hono()
 
     if (!paid) {
       // The booking's effects are queued with it: ask for a run now (a refused ask loses nothing).
-      await kickEffects(c.req.url);
+      background(c, kickEffects(c.req.url));
       return c.json({booking: view, redirectUrl: a.confirmationRedirectUrl, checkout: null}, 201);
     }
 
@@ -1209,6 +1249,12 @@ export const bookingRoutes = new Hono()
         lk AS (
           UPDATE "one_off_links" SET "uses" = "uses" - 1
           WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        ),
+        -- The attempt's key is freed with it: a retry (the page keeps the key after a 5xx) makes a NEW
+        -- attempt, never a checkout for this cancelled booking whose payment nothing would accept.
+        k AS (
+          DELETE FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} AND EXISTS (SELECT 1 FROM c)
           RETURNING "id"
         )
         SELECT count(*) FROM h`;
@@ -1268,7 +1314,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)}); // already done: same answer
       return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
-    await kickEffects(c.req.url);
+    background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
   })
 
@@ -1296,7 +1342,7 @@ export const bookingRoutes = new Hono()
       const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
       return c.json(problem('slot_unavailable', message), 409);
     }
-    await kickEffects(c.req.url);
+    background(c, kickEffects(c.req.url));
     return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
   })
 
@@ -1438,7 +1484,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
       return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
-    await kickEffects(c.req.url);
+    background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
   })
 
@@ -1605,7 +1651,7 @@ export const bookingRoutes = new Hono()
     }
     if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_no_show', target: ['booking', id]});
-      await kickEffects(c.req.url);
+      background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, status: 'NO_SHOW' as const});
   })
@@ -1639,7 +1685,7 @@ export const bookingRoutes = new Hono()
     }
     if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_cancelled', target: ['booking', id]});
-      await kickEffects(c.req.url);
+      background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, status: 'CANCELLED' as const});
   })

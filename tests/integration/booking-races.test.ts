@@ -1,0 +1,138 @@
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+
+import '../../src/server/background';
+import type {Checkout} from '../../src/platform/payments';
+import {createDb} from '../../src/platform/db';
+import {app} from '../../src/server/app';
+import {runBookingCleanup} from '../../src/server/booking-notices';
+import {confirmPaidBooking} from '../../src/server/payments-hooks';
+import {addDays} from '../../src/server/slots';
+import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+
+/**
+ * Races between the paths that change a booking at the same moment: the cleanup against a late payment,
+ * a payment for a booking cancelled another way, round robin with every host busy at once, and a paid
+ * retry after a failed checkout.
+ */
+
+const today = () => new Date().toISOString().slice(0, 10);
+const slot = (hour = 10, days = 2) => `${addDays(today(), days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
+const allWeek = Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'}));
+const appointment = (over: Record<string, unknown> = {}) => ({title: 'Race call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek, questions: [], ...over});
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+
+const checkout = (id: string, bookingId: number, buyer: number): Checkout => ({
+  id,
+  mode: 'test',
+  status: 'paid',
+  price: 'consult-50',
+  quantity: 1,
+  email: 'member@example.test',
+  amountCents: 5000,
+  currency: 'USD',
+  paidAt: new Date().toISOString(),
+  subscription: null,
+  metadata: {bookingId: String(bookingId)},
+  customerRef: String(buyer),
+});
+
+describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () => {
+  let admin: Browser;
+  let member: Browser;
+
+  beforeAll(configureEnv);
+  afterAll(() => db.$disconnect());
+  beforeEach(async () => {
+    await resetDatabase();
+    const owner = await ownerSignedIn(app, undefined, '203.0.113.1');
+    admin = await signedIn(app, 'admin@example.test', undefined, '203.0.113.2');
+    member = await signedIn(app, 'member@example.test', undefined, '203.0.113.3');
+    await owner.get('/site-api/me');
+    expect((await owner.request('PUT', `/site-api/admin/users/${await userId('admin@example.test')}/roles`, {roles: ['member', 'admin']})).status).toBe(200);
+  });
+
+  /** A paid hold that ran out a minute ago, with its interval, as the booking route leaves it. */
+  async function lapsedHold(checkoutId: string | null, status = 'PENDING_PAYMENT', cancelReason: string | null = null) {
+    const made = await admin.post('/site-api/appointments/manage', appointment());
+    const a = made.json.appointment as {id: number};
+    await db.appointmentPrice.create({data: {appointmentId: a.id, priceKey: 'consult-50'}});
+    const hostId = await userId('admin@example.test');
+    const memberId = await userId('member@example.test');
+    const start = new Date(slot());
+    const end = new Date(start.getTime() + 3600_000);
+    const past = new Date(Date.now() - 60_000);
+    const booking = await db.booking.create({
+      data: {appointmentId: a.id, startsAt: start, endsAt: end, userId: memberId, status, cancelReason, cancelledAt: status === 'CANCELLED' ? past : null, priceKey: 'consult-50', checkoutId, holdExpiresAt: status === 'PENDING_PAYMENT' ? past : null, hostId},
+      select: {id: true},
+    });
+    await db.bookingHost.create({
+      data: {bookingId: booking.id, hostId, appointmentId: a.id, blockedFrom: start, blockedTo: end, seatKey: (BigInt(a.id) << 32n) | BigInt(Math.floor(start.getTime() / 60_000)), active: status === 'PENDING_PAYMENT', holdUntil: past},
+    });
+    return {id: booking.id, memberId};
+  }
+
+  it('the cleanup never cancels a hold whose payment was confirmed while it ran', async () => {
+    const {id} = await lapsedHold('pcs_race1');
+    const payer = createDb(DATABASE_URL);
+    try {
+      // The payment confirms the hold and keeps its row locked a moment; the cleanup reads the hold as
+      // unpaid meanwhile and waits for the row.
+      const paying = payer.$transaction(
+        async tx => {
+          await tx.$executeRaw`UPDATE "bookings" SET "status" = 'CONFIRMED', "hold_expires_at" = NULL WHERE "id" = ${id}`;
+          await tx.$executeRaw`UPDATE "booking_hosts" SET "hold_until" = NULL, "active" = true WHERE "booking_id" = ${id}`;
+          await sleep(800);
+        },
+        {timeout: 5000}
+      );
+      await sleep(200);
+      await Promise.all([paying, runBookingCleanup(db)]);
+    } finally {
+      await payer.$disconnect();
+    }
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {status: true, cancelReason: true}})).toEqual({status: 'CONFIRMED', cancelReason: null});
+    expect((await db.bookingHost.findFirstOrThrow({where: {bookingId: id}})).active).toBe(true);
+  });
+
+  it('a payment for a booking cancelled another way is never ignored: needs_refund', async () => {
+    // The host cancelled the unpaid hold before the checkout id was saved; the buyer still paid.
+    const {id, memberId} = await lapsedHold(null, 'CANCELLED', 'host');
+    expect(await confirmPaidBooking(checkout('pcs_paid_cancelled', id, memberId))).toBe(false);
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {status: true, needsRefund: true, checkoutId: true}})).toEqual({
+      status: 'CANCELLED',
+      needsRefund: true,
+      checkoutId: 'pcs_paid_cancelled',
+    });
+  });
+
+  it('round robin: everyone booking different free times at once gets one (no "just taken")', async () => {
+    await db.user.createMany({data: [1, 2, 3].map(n => ({email: `p${n}@example.test`, passwordHash: 'x', name: `Pool ${n}`}))});
+    const pool = await Promise.all([1, 2, 3].map(n => userId(`p${n}@example.test`)));
+    expect((await admin.post('/site-api/appointments/manage', appointment({assignment: 'ROUND_ROBIN', hosts: pool.map(u => ({userId: u}))}))).status).toBe(201);
+    const answers = await Promise.all(
+      Array.from({length: 12}, (_, i) =>
+        new Browser(app, `198.51.100.${40 + i}`).post('/site-api/bookings', {appointment: 'race-call', start: slot(i + 1), timezone: 'UTC', firstName: 'R', lastName: `R${i}`, email: `rr${i}@example.test`, answers: {}})
+      )
+    );
+    expect(answers.map(a => a.status)).toEqual(Array(12).fill(201));
+    // And never two meetings at once on one host.
+    const rows = await db.bookingHost.findMany({where: {active: true}, select: {hostId: true, blockedFrom: true}});
+    expect(new Set(rows.map(r => `${r.hostId}@${r.blockedFrom.toISOString()}`)).size).toBe(12);
+  });
+
+  it('a paid attempt whose checkout failed frees its key: the retry is a new attempt, not the cancelled one', async () => {
+    const made = await admin.post('/site-api/appointments/manage', appointment());
+    await db.appointmentPrice.create({data: {appointmentId: (made.json.appointment as {id: number}).id, priceKey: 'consult-50'}});
+    const key = {'idempotency-key': 'paid-retry-key-0123456789'};
+    const body = {appointment: 'race-call', start: slot(), timezone: 'UTC', answers: {}, priceKey: 'consult-50', gateway: 'stripe'};
+    // No payments platform in the tests: the checkout fails (5xx), as a platform outage would.
+    const first = await member.request('POST', '/site-api/bookings', body, key);
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(await db.booking.findMany({select: {status: true, cancelReason: true}})).toEqual([{status: 'CANCELLED', cancelReason: 'payment_failed'}]);
+    expect(await db.idempotencyKey.count()).toBe(0);
+    const retry = await member.request('POST', '/site-api/bookings', body, key);
+    expect(retry.status).toBeGreaterThanOrEqual(500);
+    // A second, new attempt (also cancelled: the platform is still down), never a checkout for the first.
+    expect(await db.booking.count({where: {cancelReason: 'payment_failed'}})).toBe(2);
+  });
+});

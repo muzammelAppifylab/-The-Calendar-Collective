@@ -140,7 +140,9 @@ Auth: none for a FREE appointment while guest booking is on; otherwise signed in
 10 per 10 minutes per IP (`429 rate_limited`, `Retry-After`). Header **`Idempotency-Key`** (16 to 64 letters,
 digits, `-`, `_`) is required: one per booking attempt, the SAME on a retry, a double click or a reload, which then
 get the first answer back without booking twice. Missing or malformed: `400 idempotency_key_required`; the same key
-with a different body: `409 idempotency_conflict`.
+with a different body: `409 idempotency_conflict`. A paid attempt whose checkout could not start (`502`/`503`,
+booking `payment_failed`) frees its key: the same key again is a NEW attempt. Round robin: a host someone else is
+booking right then is waited for, not skipped, so `409 slot_unavailable` means every host tried is really taken.
 ```jsonc
 {
   "appointment": "intro-call",               // slug
@@ -201,7 +203,8 @@ frees the seat (`payment_failed` / after 30 minutes `payment_timeout`). A paymen
 ran out takes the seat again when it is still free (CONFIRMED as usual); when the time was taken meanwhile, the
 booking stays CANCELLED with `cancelReason: "paid_slot_taken"`, the checkout is marked `needs_refund`, the invitee
 gets "Not booked" and every host "Refund owed" (refund it in the payments dashboard): money that arrived is never
-ignored.
+ignored. A payment for a booking that was cancelled another way meanwhile (the host, the invitee) marks it
+`needs_refund` too.
 
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
@@ -627,7 +630,8 @@ at. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Nex
 
 The job reads 1,000 rows a statement on the list's own keyset (bookings: the page and its hosts, 2 statements;
 contacts: 1), builds the file in memory and stores it in one upload (a platform file needs its size up front).
-It stops at 100,000 rows or after 40 s of reading with more left: the file holds what was read, `truncated: true`
+It stops at 100,000 rows, at 32 MB (the file is built in a Worker's 128 MB) or after 40 s of reading with more
+left: the file holds what was read, `truncated: true`
 (narrow the filter). Done, it writes the row and audits `booking_export_made` (who, kind, rows, scope, whether
 addresses were whole, the filter's fields; a search only as "searched", never its words). No file storage on the
 site: failed at once with words for people. A file is kept 24 hours (`expired` after), then `booking-cleanup`

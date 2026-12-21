@@ -42,6 +42,11 @@ import {handleOf, listContacts} from './contact-queries';
 export const EXPORTS_LIST = 'booking-exports';
 /** Reading stops here (ms after the start), leaving the upload room inside the job's 60 s. */
 export const EXPORT_READ_BUDGET_MS = 40_000;
+/**
+ * The file is built in memory (the storage takes one upload) and a Worker has 128 MB: past this size
+ * the file holds what was read (`truncated`). 100,000 rows of long answers and notes would be ~100 MB.
+ */
+export const EXPORT_MAX_BYTES = 32 * 1024 * 1024;
 
 /** Tests swap these (the platform's storage; the clock). */
 export const exportDeps = {
@@ -277,18 +282,24 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, L.maxRows + 1);
   const batchMs: number[] = [];
   let rows = 0;
+  let bytes = chunks[0]!.byteLength;
   let truncated = false;
   let mark = exportDeps.now();
   for await (const batch of batches) {
     const room = L.maxRows - rows;
     const kept = batch.length > room ? batch.slice(0, room) : batch;
-    if (kept.length) chunks.push(encoder.encode(kept.map(csvRow).join('')));
+    if (kept.length) {
+      const chunk = encoder.encode(kept.map(csvRow).join(''));
+      chunks.push(chunk);
+      bytes += chunk.byteLength;
+    }
     rows += kept.length;
     const now = exportDeps.now();
     batchMs.push(now - mark);
     mark = now;
-    // Past the cap (the row read past it), or out of time with more to read: the file holds what was read.
-    if (batch.length > room || (now - start > EXPORT_READ_BUDGET_MS && batch.length >= L.batch)) {
+    // Past the cap (the row read past it), past the size cap, or out of time with more to read: the file
+    // holds what was read.
+    if (batch.length > room || (bytes >= EXPORT_MAX_BYTES && batch.length >= L.batch) || (now - start > EXPORT_READ_BUDGET_MS && batch.length >= L.batch)) {
       truncated = true;
       break;
     }

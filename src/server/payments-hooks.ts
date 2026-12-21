@@ -132,7 +132,15 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
     if (!isOverlapError(error)) throw error;
     outcome = await settlePaid(db, id, checkout.id, true);
   }
-  if (!outcome) return false;
+  if (!outcome) {
+    // Paid for a booking that was cancelled another way meanwhile (the host, the invitee, a failed
+    // checkout): the money is never ignored, the admin sees "Refund owed".
+    const flagged = await db.$executeRaw`
+      UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkout.id}), "updated_at" = now()
+      WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND ("checkout_id" IS NULL OR "checkout_id" = ${checkout.id})`;
+    if (flagged) console.warn(`[bookings] paid booking ${id} was already cancelled; refund owed`);
+    return false;
+  }
   if (outcome === 'taken') console.warn(`[bookings] paid booking ${id}: its time was taken while the payment was open; refund owed`);
   await kickEffects(null);
   return outcome === 'confirmed';

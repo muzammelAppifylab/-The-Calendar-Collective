@@ -667,6 +667,9 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
         WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
         ORDER BY "hold_expires_at" LIMIT 200
       )
+        -- Again on the row itself: a payment confirmed meanwhile (its row re-read once its lock is free)
+        -- must stay confirmed. The subquery's answer alone is from before that payment.
+        AND "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
       RETURNING "id"
     ),
     ${releaseHosts(Prisma.sql`c`)}
