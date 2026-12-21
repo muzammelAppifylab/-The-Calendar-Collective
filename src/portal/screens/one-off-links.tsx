@@ -7,7 +7,7 @@ import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
 import {oneOffLinksQuery} from '../queries';
 import {when} from '../shared';
-import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Select, useConfirm, useToast} from '../ui';
+import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, Select, useConfirm, useToast} from '../ui';
 
 /**
  * "Single-use links", opened from an appointment's ⋯ menu on the Appointments screen
@@ -15,7 +15,7 @@ import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Selec
  * they host; the server checks again). Make a link that books this appointment once (or up to the
  * bookings chosen) before it expires, even an unlisted one; copy it (its address is shown ONCE: only
  * a hash is kept); see the active ones; revoke one. A booking spends a use for good: cancelling it
- * doesn't give it back.
+ * doesn't give it back. `readOnly` (only `seeSetup`, the store demo): the active links, nothing to make or revoke.
  */
 
 const USES = [1, 2, 3, 5, 10, 25, 50, 100].filter(n => n >= L.linkUses.min && n <= L.linkUses.max);
@@ -24,7 +24,7 @@ const DAYS = [1, 7, 14, 30, 60, 90].filter(n => n >= L.linkDays.min && n <= L.li
 const usesLabel = (n: number) => (n === 1 ? 'Once' : `${n} bookings`);
 const daysLabel = (n: number) => (n === 1 ? '1 day' : `${n} days`);
 
-function LinkRow({link, onRevoke, busy}: {link: OneOffLink; onRevoke: (link: OneOffLink) => void; busy: boolean}) {
+function LinkRow({link, onRevoke, busy}: {link: OneOffLink; onRevoke: ((link: OneOffLink) => void) | null; busy: boolean}) {
   return (
     <li className="one-off-row">
       <div className="one-off-main">
@@ -38,14 +38,24 @@ function LinkRow({link, onRevoke, busy}: {link: OneOffLink; onRevoke: (link: One
           Made {when(link.createdAt)} · expires {when(link.expiresAt)}
         </p>
       </div>
-      <Button size="sm" variant="secondary" icon="x" onClick={() => onRevoke(link)} disabled={busy}>
-        Revoke
-      </Button>
+      {onRevoke && (
+        <Button size="sm" variant="secondary" icon="x" onClick={() => onRevoke(link)} disabled={busy}>
+          Revoke
+        </Button>
+      )}
     </li>
   );
 }
 
-export function OneOffLinksDrawer({appointment, onClose}: {appointment: AppointmentSummary | null; onClose: () => void}) {
+export function OneOffLinksDrawer({
+  appointment,
+  onClose,
+  readOnly = false,
+}: {
+  appointment: AppointmentSummary | null;
+  onClose: () => void;
+  readOnly?: boolean;
+}) {
   const open = appointment !== null;
   const id = appointment?.id ?? 0;
   const queryClient = useQueryClient();
@@ -120,31 +130,36 @@ export function OneOffLinksDrawer({appointment, onClose}: {appointment: Appointm
       }
       onSubmit={event => {
         event.preventDefault();
-        if (!create.isPending && !full) create.mutate();
+        if (!readOnly && !create.isPending && !full) create.mutate();
       }}
       footer={
         <>
+          {readOnly && <ReadOnlyBadge />}
           <Button variant="secondary" onClick={close} disabled={create.isPending}>
             Close
           </Button>
-          <Button type="submit" icon="link" pending={create.isPending} pendingLabel="Making link…" disabled={full || links.isPending}>
-            Make a link
-          </Button>
+          {!readOnly && (
+            <Button type="submit" icon="link" pending={create.isPending} pendingLabel="Making link…" disabled={full || links.isPending}>
+              Make a link
+            </Button>
+          )}
         </>
       }>
       <div className="form-stack">
         {appointment?.status === 'DRAFT' && (
           <p className="muted">This appointment is a draft: its links book once it is live.</p>
         )}
-        <div className="form-grid">
-          <Field id="f-link-uses" label="Bookings allowed" error={fieldErrors?.maxUses}>
-            <Select id="f-link-uses" value={maxUses} onChange={event => setMaxUses(event.target.value)} options={USES.map(n => ({value: String(n), label: usesLabel(n)}))} disabled={create.isPending} />
-          </Field>
-          <Field id="f-link-days" label="Expires after" error={fieldErrors?.expiresInDays}>
-            <Select id="f-link-days" value={days} onChange={event => setDays(event.target.value)} options={DAYS.map(n => ({value: String(n), label: daysLabel(n)}))} disabled={create.isPending} />
-          </Field>
-        </div>
-        {full && <p className="muted">This appointment has {L.linksPerAppointment} active links, the most it keeps. Revoke one to make another.</p>}
+        {!readOnly && (
+          <div className="form-grid">
+            <Field id="f-link-uses" label="Bookings allowed" error={fieldErrors?.maxUses}>
+              <Select id="f-link-uses" value={maxUses} onChange={event => setMaxUses(event.target.value)} options={USES.map(n => ({value: String(n), label: usesLabel(n)}))} disabled={create.isPending} />
+            </Field>
+            <Field id="f-link-days" label="Expires after" error={fieldErrors?.expiresInDays}>
+              <Select id="f-link-days" value={days} onChange={event => setDays(event.target.value)} options={DAYS.map(n => ({value: String(n), label: daysLabel(n)}))} disabled={create.isPending} />
+            </Field>
+          </div>
+        )}
+        {full && !readOnly && <p className="muted">This appointment has {L.linksPerAppointment} active links, the most it keeps. Revoke one to make another.</p>}
         {create.error && !fieldErrors && <ErrorNote error={create.error} title="No link made" />}
 
         {made && (
@@ -173,12 +188,12 @@ export function OneOffLinksDrawer({appointment, onClose}: {appointment: Appointm
             <LoadingBlock rows={2} />
           ) : !items.length ? (
             <EmptyState icon="link" title="No active links">
-              Make one above, then send it to the person who should book.
+              {readOnly ? 'This appointment has no single-use links right now.' : 'Make one above, then send it to the person who should book.'}
             </EmptyState>
           ) : (
             <ul className="one-off-list" aria-label="Active single-use links">
               {items.map(link => (
-                <LinkRow key={link.id} link={link} onRevoke={askRevoke} busy={revoke.isPending && revoke.variables?.id === link.id} />
+                <LinkRow key={link.id} link={link} onRevoke={readOnly ? null : askRevoke} busy={revoke.isPending && revoke.variables?.id === link.id} />
               ))}
             </ul>
           )}

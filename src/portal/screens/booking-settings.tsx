@@ -2,15 +2,19 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery} from '../queries';
-import {Button, Card, EmptyState, ErrorNote, LoadingBlock, PageHeader, Switch, useToast} from '../ui';
+import {useMe} from '../shared';
+import {Button, Card, EmptyState, ErrorNote, LoadingBlock, PageHeader, ReadOnlyBadge, Switch, useToast} from '../ui';
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
  * site-wide booking rules. A switch applies at once (PUT /site-api/booking-settings).
  * Layout (after Zapier Settings): the big page title, then a section card per topic with a bold
  * title and a muted line; each setting one row: label + description left, its control right.
+ * A viewer with only `seeSetup` (the store demo) sees the settings, their switches off-limits.
  */
 export function BookingSettings() {
+  const me = useMe();
+  const readOnly = Boolean(me.data && !me.data.abilities.manageBookingSettings);
   const queryClient = useQueryClient();
   const toast = useToast();
   const settings = useQuery(bookingSettingsQuery);
@@ -25,7 +29,7 @@ export function BookingSettings() {
 
   return (
     <div className="app-page app-page-narrow screen-booking-settings">
-      <PageHeader title="Booking settings" description="Rules for every appointment on this site." />
+      <PageHeader title="Booking settings" description="Rules for every appointment on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
 
       <Card title="Who can book" description="Paid appointments always need an account, so the payment has an owner.">
         {settings.error ? (
@@ -49,6 +53,7 @@ export function BookingSettings() {
                 description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
                 checked={Boolean(guest)}
                 pending={save.isPending}
+                disabled={readOnly}
                 onChange={on => save.mutate(on)}
               />
             </div>

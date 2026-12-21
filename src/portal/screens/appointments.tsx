@@ -20,6 +20,7 @@ import {
   Menu,
   type MenuItem,
   PageHeader,
+  ReadOnlyBadge,
   SearchInput,
   SegmentedControl,
   Select,
@@ -51,11 +52,16 @@ function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
  * type on the left, search on the right), then a plain list with column heads:
  * Name (colour tile, title, meta), Booking page (path + copy), Status (the Live
  * switch) and the row's open / ⋯ actions. Create and edit in the wizard drawer;
- * `?new=1` (the sidebar's "+ Create" menu) opens the create drawer once.
+ * `?new=1` (the sidebar's "+ Create" menu) opens the create drawer once. A viewer with only `seeSetup`
+ * (the store demo) sees every appointment read-only: no create, edit, live switch or delete.
  */
 export function Appointments() {
   const me = useMe();
-  const canMagic = Boolean(me.data?.abilities.manageMagicSlots);
+  const abilities = me.data?.abilities;
+  const readOnly = Boolean(abilities && !abilities.manageAppointments && !abilities.manageOwnAppointments);
+  const canMagic = Boolean(abilities?.manageMagicSlots);
+  // A read-only viewer may open (view) a Magic Slot; only an editor without the Magic Slot permission can't.
+  const canOpenMagic = canMagic || readOnly;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const params = useSearch({from: '/appointments'});
@@ -81,9 +87,9 @@ export function Appointments() {
   // or Back does not open it again.
   useEffect(() => {
     if (params.new !== 1) return;
-    setDrawer('new');
+    if (!readOnly) setDrawer('new');
     void navigate({to: '/appointments', search: {}, replace: true});
-  }, [params.new, navigate]);
+  }, [params.new, navigate, readOnly]);
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['appointments']});
   const setStatus = useMutation({
@@ -145,16 +151,17 @@ export function Appointments() {
   const row = (a: Row) => {
     const busy = busyKey === a.id;
     const otherBusy = busyKey !== null && !busy;
-    const locked = a.type === 'MAGIC_SLOT' && !canMagic;
+    const locked = a.type === 'MAGIC_SLOT' && !canOpenMagic;
     const live = a.status === 'LIVE';
     const items: MenuItem[] = [
-      {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
+      readOnly
+        ? {label: 'View', icon: 'eye', onSelect: () => setDrawer(a.id)}
+        : {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
       {label: 'Single-use links', icon: 'link', onSelect: () => setLinksFor(a), disabled: locked},
-      ...(a.type === 'MAGIC_SLOT' && canMagic
+      ...(a.type === 'MAGIC_SLOT' && canOpenMagic
         ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
         : []),
-      'separator',
-      {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a), disabled: locked},
+      ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a), disabled: locked}] satisfies MenuItem[])),
     ];
     return (
       <li key={a.id} className="appt-row" aria-busy={busy || undefined}>
@@ -225,7 +232,7 @@ export function Appointments() {
               }
               checked={live}
               pending={busy && setStatus.isPending}
-              disabled={otherBusy || locked || (busy && remove.isPending)}
+              disabled={readOnly || otherBusy || locked || (busy && remove.isPending)}
               onChange={on => toggleLive(a, on)}
             />
           </div>
@@ -313,9 +320,11 @@ export function Appointments() {
         icon="calendar"
         title="No appointments yet"
         action={
-          <Button icon="plus" onClick={() => setDrawer('new')}>
-            New appointment
-          </Button>
+          readOnly ? undefined : (
+            <Button icon="plus" onClick={() => setDrawer('new')}>
+              New appointment
+            </Button>
+          )
         }>
         Create one, set your hours, and share its booking link.
       </EmptyState>
@@ -336,12 +345,15 @@ export function Appointments() {
         description="What people can book: each one has its own booking page, hours and questions."
         actions={
           <>
+            {readOnly && <ReadOnlyBadge />}
             <Button variant="secondary" icon="clock" onClick={() => setLimitsOpen(true)}>
               Meeting limits
             </Button>
-            <Button icon="plus" onClick={() => setDrawer('new')}>
-              New appointment
-            </Button>
+            {!readOnly && (
+              <Button icon="plus" onClick={() => setDrawer('new')}>
+                New appointment
+              </Button>
+            )}
           </>
         }
       />
@@ -393,14 +405,15 @@ export function Appointments() {
       <AppointmentDrawer
         open={drawer !== null}
         mode={drawer === 'new' ? 'new' : 'edit'}
+        readOnly={readOnly}
         editing={editingId !== null ? ((editing.data?.appointment as AppointmentAdmin | undefined) ?? null) : null}
         loading={editingId !== null && editing.isPending}
         loadError={editingId !== null ? editing.error : null}
         onClose={() => setDrawer(null)}
         onSaved={() => setDrawer(null)}
       />
-      <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} />
-      <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} />
+      <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
+      <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
     </div>
   );
 }

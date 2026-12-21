@@ -48,7 +48,9 @@ export function Overview() {
   const health = useQuery(healthQuery);
   const site = useQuery(siteQuery);
   const twoFactor = useQuery(twoFactorQuery);
-  const emailProblem = useQuery({...emailProblemQuery, enabled: Boolean(abilities?.manageBookingSettings)});
+  // `seeSetup`: the booking setup, read-only (the store demo); the overview links its screens too.
+  const seesSetup = Boolean(abilities?.seeSetup);
+  const emailProblem = useQuery({...emailProblemQuery, enabled: Boolean(abilities?.manageBookingSettings || seesSetup)});
   // Under the screens' own query keys, so a save there refreshes these too.
   const users = useQuery({...firstUsersQuery, enabled: Boolean(abilities?.manageUsers)});
   const activity = useQuery({...firstAuditQuery, enabled: Boolean(abilities?.readAudit)});
@@ -92,11 +94,11 @@ export function Overview() {
       detail: 'What people can book, and for how long.',
       to: '/appointments',
       icon: 'calendar',
-      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments),
+      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup),
     },
     {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
-    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings)},
-    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots)},
+    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings || seesSetup)},
+    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots || seesSetup)},
     {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
     {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
   ];
@@ -173,7 +175,7 @@ export function Overview() {
                 View the website
               </a>
             )}
-            {(abilities?.manageAppointments || abilities?.manageOwnAppointments) && (
+            {(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup) && (
               <Link className={buttonClass()} to="/appointments">
                 <Icon name="calendar" size={18} />
                 Appointments

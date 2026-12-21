@@ -8,7 +8,7 @@ import {copyText} from '../booking-shared';
 import {timeZones} from '../hours-editor';
 import {browserTimeZone, hostProfileQuery, hostsQuery} from '../queries';
 import {useMe} from '../shared';
-import {Button, Card, ErrorNote, Field, LoadingBlock, Notice, PageHeader, rules, Select, useForm, useToast} from '../ui';
+import {Button, Card, ErrorNote, Field, LoadingBlock, Notice, PageHeader, ReadOnlyBadge, ReadOnlyFields, rules, Select, useForm, useToast} from '../ui';
 
 /**
  * `/dashboard/profile` (holders of `manageHostProfiles`, or `manageOwnHostProfile` for their own): the
@@ -16,7 +16,8 @@ import {Button, Card, ErrorNote, Field, LoadingBlock, Notice, PageHeader, rules,
  * It lists their LIVE, Public appointments in the order set on each one ("Place on your page"); an
  * Unlisted one is left out, its own link still books. A host with no page yet gets an address made from
  * their name to start from. Someone who manages every page and the users (`manageHostProfiles` +
- * `manageUsers`) can pick any host; the server checks both again.
+ * `manageUsers`) can pick any host; the server checks both again. A viewer with only `seeSetup` (the
+ * store demo) sees any host's page, read-only.
  */
 
 const EMPTY = {slug: '', bio: '', timezone: 'UTC'};
@@ -46,7 +47,8 @@ export function Profile() {
   const me = useMe();
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
-  const canPickHost = Boolean(abilities?.manageHostProfiles && abilities?.manageUsers);
+  const readOnly = Boolean(abilities && !abilities.manageHostProfiles && !abilities.manageOwnHostProfile);
+  const canPickHost = Boolean((abilities?.manageHostProfiles || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const toast = useToast();
   // The host whose page is shown: null = the viewer.
@@ -101,6 +103,7 @@ export function Profile() {
         actions={
           saved?.slug ? (
             <>
+              {readOnly && <ReadOnlyBadge />}
               <Button variant="secondary" icon="copy" onClick={() => void copy(saved.slug!)}>
                 Copy link
               </Button>
@@ -108,6 +111,8 @@ export function Profile() {
                 Open page
               </Button>
             </>
+          ) : readOnly ? (
+            <ReadOnlyBadge />
           ) : undefined
         }
       />
@@ -132,27 +137,33 @@ export function Profile() {
         ) : profile.isPending ? (
           <LoadingBlock rows={3} />
         ) : (
-          <form className="form-stack" onSubmit={form.submit(values => save.mutate(values))} noValidate>
+          <form className="form-stack" onSubmit={readOnly ? event => event.preventDefault() : form.submit(values => save.mutate(values))} noValidate>
             {!saved?.slug && (
               <Notice tone="info" title="No page yet">
-                Choose its address and save: your page goes up at once with every Live, Public appointment you host.
+                {readOnly
+                  ? 'This host has no public page yet.'
+                  : 'Choose its address and save: your page goes up at once with every Live, Public appointment you host.'}
               </Notice>
             )}
-            <Field id="f-slug" label="Address" error={form.error('slug')} info={`/u/${slugPreview}/ · Changing it breaks links to the old address.`}>
-              <input {...form.field('slug')} autoComplete="off" spellCheck={false} placeholder="maria-lopez" />
-            </Field>
-            <Field id="f-bio" label="Bio" optional error={form.error('bio')} info={`A few lines about you, at most ${L.bio} characters.`}>
-              <textarea {...form.field('bio')} rows={4} />
-            </Field>
-            <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="Where you are. Guests always see times in their own zone.">
-              <Select {...form.field('timezone')} options={zones} />
-            </Field>
+            <ReadOnlyFields readOnly={readOnly}>
+              <Field id="f-slug" label="Address" error={form.error('slug')} info={`/u/${slugPreview}/ · Changing it breaks links to the old address.`}>
+                <input {...form.field('slug')} autoComplete="off" spellCheck={false} placeholder="maria-lopez" />
+              </Field>
+              <Field id="f-bio" label="Bio" optional error={form.error('bio')} info={`A few lines about you, at most ${L.bio} characters.`}>
+                <textarea {...form.field('bio')} rows={4} />
+              </Field>
+              <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="Where you are. Guests always see times in their own zone.">
+                <Select {...form.field('timezone')} options={zones} />
+              </Field>
+            </ReadOnlyFields>
             {fieldError && <ErrorNote error={save.error} title="Not saved" />}
-            <div className="form-actions">
-              <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-                {saved?.slug ? 'Save page' : 'Create page'}
-              </Button>
-            </div>
+            {!readOnly && (
+              <div className="form-actions">
+                <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+                  {saved?.slug ? 'Save page' : 'Create page'}
+                </Button>
+              </div>
+            )}
           </form>
         )}
       </Card>
