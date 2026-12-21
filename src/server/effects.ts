@@ -466,7 +466,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   }
   const a = b.appointment;
   const capacity = seat?.capacity ?? 1;
-  const create = (externalRef: string) =>
+  // `sized: false` leaves the size to the platform (the package's own cap), after it refused ours.
+  const create = (externalRef: string, sized = true) =>
     meetingCall(() =>
       createMeeting(url, {
         title: group ? a.title.slice(0, 120) : `${a.title}${b.firstName ? ` · ${b.firstName}` : ''}`.slice(0, 120),
@@ -476,15 +477,19 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
         durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
         // The hosts (every host of a collective booking), the invitee and their guests (step 2.5), with room
         // for a second device. A group room: every seat with a guest and a second device (the platform's 300 at most).
-        maxParticipants: group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25),
+        ...(sized ? {maxParticipants: group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25)} : {}),
         externalRef,
       })
     );
   // A group room is keyed by its time, so two bookings of that time made at once still get the SAME room
   // (a retried create answers the same meeting). One that was cancelled (everyone left, then someone booked
   // again) is not reused: a room of this booking's own is made instead.
-  let created = await create(group ? `seat-${b.appointmentId}-${Math.floor(b.startsAt.getTime() / 60_000)}-${minutesOf(b)}` : `booking-${b.id}-v${b.version}`);
-  if (group && created.ok && created.data.meeting.status === 'cancelled') created = await create(`seat-${b.appointmentId}-b${b.id}-v${b.version}`);
+  const firstRef = group ? `seat-${b.appointmentId}-${Math.floor(b.startsAt.getTime() / 60_000)}-${minutesOf(b)}` : `booking-${b.id}-v${b.version}`;
+  let sized = true;
+  let created = await create(firstRef);
+  // The owner's package holds fewer people than we asked for: the room at the package's size, never none.
+  if (!created.ok && created.code === 'E_MEETING_TOO_MANY_PEOPLE') created = await create(firstRef, (sized = false));
+  if (group && created.ok && created.data.meeting.status === 'cancelled') created = await create(`seat-${b.appointmentId}-b${b.id}-v${b.version}`, sized);
   if (created.ok) {
     await record({status: 'active', appliedVersion: b.version, externalId: String(created.data.meeting.id), lastError: null});
     return;

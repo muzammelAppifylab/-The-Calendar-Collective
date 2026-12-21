@@ -84,6 +84,8 @@ export const meetingCalls: {method: string; path: string; body: Record<string, u
 export const meetings = new Map<number, FakeMeeting>();
 /** `ok`, `needs_package` (every call: E_MEETING_NEEDS_PACKAGE, 402) or `down` (the platform doesn't answer). */
 export const meetingMode: {current: 'ok' | 'needs_package' | 'down'} = {current: 'ok'};
+/** The package's people cap (null: none): a create asking for more answers 422 E_MEETING_TOO_MANY_PEOPLE, as the platform does. */
+export const meetingCap: {current: number | null} = {current: null};
 
 function fakeMeetings(method: string, path: string, body: Record<string, unknown> | null): Response {
   const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
@@ -91,6 +93,7 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
   if (meetingMode.current === 'needs_package') return error(402, 'E_MEETING_NEEDS_PACKAGE');
   const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: false, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
   if (method === 'POST' && path === '') {
+    if (meetingCap.current !== null && Number(body?.maxParticipants ?? meetingCap.current) > meetingCap.current) return error(422, 'E_MEETING_TOO_MANY_PEOPLE');
     // A retried create with the same externalRef answers the same meeting.
     const ref = typeof body?.externalRef === 'string' ? body.externalRef : null;
     const same = ref ? [...meetings.values()].find(m => m.externalRef === ref) : undefined;
@@ -362,6 +365,7 @@ export async function resetDatabase() {
   meetingCalls.length = 0;
   meetings.clear();
   meetingMode.current = 'ok';
+  meetingCap.current = null;
   storedFiles.clear();
   storageMode.current = 'ok';
   ownerTickets.clear();

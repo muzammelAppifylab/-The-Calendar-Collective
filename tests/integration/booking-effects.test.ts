@@ -13,6 +13,7 @@ import {
   db,
   emails,
   meetingCalls,
+  meetingCap,
   meetingMode,
   meetings,
   ownerSignedIn,
@@ -246,6 +247,18 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     } finally {
       await Promise.all([one.$disconnect(), two.$disconnect(), holder.$disconnect()]);
     }
+  });
+
+  it('a package that holds fewer people than asked: the meeting is made at the package size, never skipped', async () => {
+    meetingCap.current = 3;
+    expect((await new Browser(app, '198.51.100.6').post('/site-api/bookings', guest())).status).toBe(201);
+    const booking = await bookingOf('maria@example.test');
+    expect(await syncOf(booking.id)).toMatchObject({status: 'active', lastError: null});
+    const creates = meetingCalls.filter(c => c.method === 'POST' && c.path === '');
+    expect(creates).toHaveLength(2);
+    expect(creates[0]!.body?.maxParticipants).toBe(4);
+    // The second create leaves the size to the platform (its package's cap).
+    expect(creates[1]!.body).not.toHaveProperty('maxParticipants');
   });
 
   it('meetings not set up: the booking stands, the meeting is skipped once, the confirmation says so, no retry loop', async () => {
