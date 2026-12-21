@@ -137,7 +137,7 @@ list: LIVE, `PUBLIC`, `STANDARD` only (never a draft, an UNLISTED one or a Magic
 
 ### `POST /site-api/bookings`
 Auth: none for a FREE appointment while guest booking is on; otherwise signed in. Rate limit:
-10 per 10 minutes per IP (`429 rate_limited`, `Retry-After`). Header **`Idempotency-Key`** (16 to 64 letters,
+10 per 10 minutes per IP for a guest, per account for a signed-in booker (an office behind one address isn't one budget) (`429 rate_limited`, `Retry-After`). Header **`Idempotency-Key`** (16 to 64 letters,
 digits, `-`, `_`) is required: one per booking attempt, the SAME on a retry, a double click or a reload, which then
 get the first answer back without booking twice. Missing or malformed: `400 idempotency_key_required`; the same key
 with a different body: `409 idempotency_conflict`. A paid attempt whose checkout could not start (`502`/`503`,

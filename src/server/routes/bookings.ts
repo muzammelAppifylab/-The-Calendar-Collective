@@ -74,7 +74,7 @@ import {type LinkProblem, linkProblem} from './one-off-links';
 /**
  * Bookings (docs/API.md has every request and answer).
  *
- * Public (rate limited per IP):
+ * Public (rate limited per IP; a signed-in booker per account):
  *   POST /site-api/bookings                                  book a slot (guest or signed in; paid → checkout)
  *   GET  /site-api/bookings/by-token/:token                  the invitee's booking (the emailed manage link)
  *   POST /site-api/bookings/by-token/:token/cancel           cancel {reason?} (until the appointment's cutoff, default 4 h before the start)
@@ -146,8 +146,8 @@ const LIMITS = {
   /** Guests added from one IP an hour (one row per booking, `weight` = its guests). */
   guests: {max: 20, windowMin: 60},
 } as const;
-/** `weight`: how many sends it stands for (1 by default). */
-type Attempt = {kind: keyof typeof LIMITS; key?: string; weight?: number};
+/** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
+type Attempt = {kind: keyof typeof LIMITS; key?: string; account?: number; weight?: number};
 
 async function ipHashOf(c: Context): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
@@ -162,10 +162,14 @@ async function ipHashOf(c: Context): Promise<string> {
  */
 async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): Promise<boolean> {
   const rows = await Promise.all(
-    attempts.map(async ({kind, key}) => ({
+    attempts.map(async ({kind, key, account}) => ({
       kind,
       hash:
-        key === undefined
+        account !== undefined
+          ? config.jwtSecret
+            ? await subjectHash(config.jwtSecret, 'booking-account', String(account))
+            : await sha256Hex(`booking-account:${account}`)
+          : key === undefined
           ? await ipHashOf(c)
           : config.jwtSecret
             ? await subjectHash(config.jwtSecret, 'booking-email', key)
@@ -1122,7 +1126,9 @@ export const bookingRoutes = new Hono()
     const signedIn = viewer.state === 'user' && viewer.id !== null;
     // ONE statement for every limit: this IP, a guest booker's address, and each added guest's address
     // with the IP's guest budget (step 2.5: guests are never emailed, but each one gets links of their own).
-    const attempts: Attempt[] = [{kind: 'book'}];
+    // A signed-in booker counts for their account, not the IP: a whole office or campus behind one address
+    // isn't 10 bookings in 10 minutes between them. A guest still counts for the IP.
+    const attempts: Attempt[] = [signedIn ? {kind: 'book', account: viewer.id!} : {kind: 'book'}];
     if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase()});
     if (input.guests.length) {
       attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));

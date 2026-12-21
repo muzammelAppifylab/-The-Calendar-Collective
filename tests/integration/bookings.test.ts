@@ -286,6 +286,17 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect(racers.map(r => r.status).sort()).toEqual([201, 409, 409]);
   });
 
+  it('a signed-in booker counts for their account, not the shared IP (an office behind one address)', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: [], capacity: 30}));
+    const office = '198.51.100.99';
+    // Ten guests from the office's one address: the IP's limit is reached.
+    for (let i = 0; i < 10; i++) expect((await new Browser(app, office).post('/site-api/bookings', guest({start: slot(8 + (i % 10)), email: `g${i}@example.test`}))).status).toBe(201);
+    expect((await new Browser(app, office).post('/site-api/bookings', guest({start: slot(18), email: 'g10@example.test'}))).status).toBe(429);
+    // A colleague signed in from the same address still books (their own account's limit).
+    const colleague = await signedIn(app, 'colleague@example.test', undefined, office);
+    expect((await colleague.post('/site-api/bookings', guest({start: slot(19), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
+  });
+
   it('group slots fill up seat by seat', async () => {
     await admin.post('/site-api/appointments/manage', appointment({capacity: 2, questions: []}));
     const visitor = new Browser(app, '198.51.100.8');
