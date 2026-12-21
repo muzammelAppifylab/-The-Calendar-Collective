@@ -418,36 +418,73 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
     b.syncs = [row];
   };
 
+  // A group appointment (capacity > 1): everyone booked at the same time meets in ONE room. ONE query:
+  // the capacity, and the room another confirmed booking of this time already has (when it is a group).
+  const [seat] = await db.$queryRaw<{capacity: number; shared: string | null}[]>`
+    SELECT a."capacity",
+      CASE WHEN a."capacity" > 1 THEN (
+        SELECT s."external_id" FROM "bookings" x JOIN "booking_syncs" s ON s."booking_id" = x."id"
+        WHERE x."appointment_id" = ${b.appointmentId} AND x."starts_at" = ${b.startsAt} AND x."ends_at" = ${b.endsAt}
+          AND x."id" <> ${b.id} AND x."status" = 'CONFIRMED'
+          AND s."target" = ${PLATFORM_MEETING} AND s."status" = 'active' AND s."external_id" IS NOT NULL
+        ORDER BY s."id" LIMIT 1
+      ) END AS "shared"
+    FROM "appointments" a WHERE a."id" = ${b.appointmentId}`;
+  const group = (seat?.capacity ?? 1) > 1;
+  /** Cancels this booking's room unless it is a group room someone else still uses. */
+  const leave = async (externalId: string, what: string) => {
+    if (group) {
+      const [inUse] = await db.$queryRaw<{used: boolean}[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM "bookings" x JOIN "booking_syncs" s ON s."booking_id" = x."id"
+          WHERE x."appointment_id" = ${b.appointmentId} AND x."id" <> ${b.id} AND x."status" = 'CONFIRMED'
+            AND s."target" = ${PLATFORM_MEETING} AND s."status" = 'active' AND s."external_id" = ${externalId}
+        ) AS used`;
+      if (inUse?.used) return null;
+    }
+    const r = await meetingCall(() => cancelMeeting(url, externalId));
+    if (!r.ok && retryable(r)) throw new Error(`The ${what} of booking ${b.id} was not cancelled yet (${r.code}).`);
+    return r;
+  };
+
   if (!wantsMeeting(b)) {
-    // A cancelled booking's meeting is cancelled. (A no-show's has happened; a link the host added later
-    // leaves the made meeting alone.)
+    // A cancelled booking's meeting is cancelled (a group's only once nobody else of that time uses it).
+    // (A no-show's has happened; a link the host added later leaves the made meeting alone.)
     if (b.status === 'CANCELLED' && sync?.status === 'active' && sync.externalId) {
-      const r = await meetingCall(() => cancelMeeting(url, sync.externalId!));
-      if (!r.ok && retryable(r)) throw new Error(`The meeting of booking ${b.id} was not cancelled yet (${r.code}).`);
-      await record({status: 'cancelled', appliedVersion: b.version, lastError: r.ok ? null : r.code.slice(0, 200)});
+      const r = await leave(sync.externalId, 'meeting');
+      await record({status: 'cancelled', appliedVersion: b.version, lastError: r && !r.ok ? r.code.slice(0, 200) : null});
     }
     return;
   }
   if (sync?.status === 'active' && sync.externalId && sync.appliedVersion === b.version) return;
-  // Made for an earlier time (the booking moved): cancel it, then make the one for this time.
-  if (sync?.status === 'active' && sync.externalId) {
-    const r = await meetingCall(() => cancelMeeting(url, sync.externalId!));
-    if (!r.ok && retryable(r)) throw new Error(`The old meeting of booking ${b.id} was not cancelled yet (${r.code}).`);
+  // Made for an earlier time (the booking moved): leave it, then take the one for this time.
+  if (sync?.status === 'active' && sync.externalId && sync.externalId !== seat?.shared) await leave(sync.externalId, 'old meeting');
+  // A group time whose room is already made: this booking joins it, no new meeting.
+  if (group && seat?.shared) {
+    await record({status: 'active', appliedVersion: b.version, externalId: seat.shared, lastError: null});
+    return;
   }
   const a = b.appointment;
-  const created = await meetingCall(() =>
-    createMeeting(url, {
-      title: `${a.title}${b.firstName ? ` · ${b.firstName}` : ''}`.slice(0, 120),
-      kind: 'meeting',
-      startsAt: b.startsAt.toISOString(),
-      // The booking's own length (the duration it chose).
-      durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
-      // The hosts (every host of a collective booking), the invitee and their guests (step 2.5), with room
-      // for a second device.
-      maxParticipants: Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25),
-      externalRef: `booking-${b.id}-v${b.version}`,
-    })
-  );
+  const capacity = seat?.capacity ?? 1;
+  const create = (externalRef: string) =>
+    meetingCall(() =>
+      createMeeting(url, {
+        title: group ? a.title.slice(0, 120) : `${a.title}${b.firstName ? ` · ${b.firstName}` : ''}`.slice(0, 120),
+        kind: 'meeting',
+        startsAt: b.startsAt.toISOString(),
+        // The booking's own length (the duration it chose).
+        durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
+        // The hosts (every host of a collective booking), the invitee and their guests (step 2.5), with room
+        // for a second device. A group room: every seat with a guest and a second device (the platform's 300 at most).
+        maxParticipants: group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25),
+        externalRef,
+      })
+    );
+  // A group room is keyed by its time, so two bookings of that time made at once still get the SAME room
+  // (a retried create answers the same meeting). One that was cancelled (everyone left, then someone booked
+  // again) is not reused: a room of this booking's own is made instead.
+  let created = await create(group ? `seat-${b.appointmentId}-${Math.floor(b.startsAt.getTime() / 60_000)}-${minutesOf(b)}` : `booking-${b.id}-v${b.version}`);
+  if (group && created.ok && created.data.meeting.status === 'cancelled') created = await create(`seat-${b.appointmentId}-b${b.id}-v${b.version}`);
   if (created.ok) {
     await record({status: 'active', appliedVersion: b.version, externalId: String(created.data.meeting.id), lastError: null});
     return;
