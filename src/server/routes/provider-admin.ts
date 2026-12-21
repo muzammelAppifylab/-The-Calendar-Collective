@@ -19,7 +19,7 @@ import {
 } from '../../platform/payment-providers';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
-import {isPaymentChoice, readPick, webhookUrlOf} from '../payments/settings';
+import {isPaymentChoice, providerPriceOptions, readPick, webhookUrlOf} from '../payments/settings';
 
 /**
  * The Payments screen's API (docs/agent/payments-providers.md §1): how paid bookings are paid, and the picked
@@ -36,6 +36,10 @@ import {isPaymentChoice, readPick, webhookUrlOf} from '../payments/settings';
  *                                                the idempotency key `price:<requestKey>`; PayPal's is kept
  *                                                here, its Orders API takes the amount), stored in this mode
  *   POST /site-api/payments/prices/:id/archive   stops selling it (a new amount is a new price)
+ *   GET  /site-api/payments/selling              PUBLIC: what a booking page sells with: `{provider}` and, for
+ *                                                an owner's provider, its prices on sale now (key, name, amount;
+ *                                                what the page shows anyway). `platform`: no prices here, the
+ *                                                page reads the platform catalogue as before.
  */
 
 type Fields = Record<string, string>;
@@ -119,6 +123,14 @@ const idOf = (c: Context) => {
 };
 
 export const providerAdminRoutes = new Hono()
+  .get('/selling', withDb, async c => {
+    const db = c.var.db;
+    const pick = await readPick(db);
+    const prices = pick === 'platform' ? [] : await providerPriceOptions(db, pick, providerMode(pick));
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({provider: pick, prices});
+  })
+
   .get('/', withViewer, requireAuth, canSee, withDb, async c => {
     const db = c.var.db;
     const pick = await readPick(db);

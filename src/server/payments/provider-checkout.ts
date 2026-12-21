@@ -110,7 +110,8 @@ export async function startProviderCheckout(
   const key = `checkout:${checkout.id}`;
   // `checkout=` makes the page loaded in the payment window tell this tab and close (notifyPaymentOpener).
   const successUrl = `${input.origin}/thanks-provider/?ref=${checkout.id}&checkout=${bookingCheckoutId(checkout.id)}`;
-  const cancelUrl = `${input.origin}${input.cancelPath}`;
+  // Cancelled at the provider: back to the booking page, which closes the payment window the same way.
+  const cancelUrl = `${input.origin}${input.cancelPath}${input.cancelPath.includes('?') ? '&' : '?'}checkout=${bookingCheckoutId(checkout.id)}`;
   const stored = storedOf(input.price);
   let started: {ok: true; providerRef: string | null; step: CheckoutStep} | {ok: false; status: number; code: string};
   if (provider === 'stripe') {

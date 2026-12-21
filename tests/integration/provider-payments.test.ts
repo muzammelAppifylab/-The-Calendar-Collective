@@ -466,6 +466,8 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(sent[0]!.headers.get('idempotency-key')).toBe(`checkout:${checkout.id}`);
     expect([...form.keys()].filter(k => /amount|currency|unit/.test(k))).toEqual([]);
     expect(form.get('success_url')).toBe(`${ORIGIN}/thanks-provider/?ref=${checkout.id}&checkout=ppc_${checkout.id}&session_id={CHECKOUT_SESSION_ID}`);
+    // Cancelled at Stripe: back to the booking page, with `checkout=` so the payment window closes itself.
+    expect(form.get('cancel_url')).toBe(`${ORIGIN}/book/paid-call/?checkout=ppc_${checkout.id}`);
     // The answer the booking page opens with openCheckout().
     expect(answer.json.checkout).toMatchObject({id: `ppc_${checkout.id}`, ref: checkout.id, provider: 'stripe', mode: 'test', embedded: {kind: 'window', gateway: 'stripe', checkoutUrl: `https://checkout.stripe.com/c/pay/${checkout.providerRef}`}});
 
@@ -835,6 +837,9 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     await sellWith('stripe');
     // The appointment form's price list is the picked provider's.
     expect((await owner.get('/site-api/appointments/prices')).json).toMatchObject({provider: 'stripe', prices: [{key: 'consult-50', amountCents: 5000, currency: 'USD', interval: 'one_time'}]});
+    // The booking page's prices (public, signed out): the picked provider's, on sale now.
+    const anon = new Browser(app, '203.0.113.77');
+    expect((await anon.get('/site-api/payments/selling')).json).toEqual({provider: 'stripe', prices: [{key: 'consult-50', name: expect.any(String), amountCents: 5000, currency: 'USD', interval: 'one_time'}]});
     // A key the picked provider doesn't sell can't be put on an appointment.
     const made = await owner.get('/site-api/appointments/manage');
     const apptId = ((made.json.items ?? made.json.appointments) as {id: number}[])[0]!.id;
