@@ -301,7 +301,7 @@ phase, move `booking-notices.ts` off the removed `notification` kind onto `sendE
 | 2.6 | Webhooks | `webhook_subscriptions` (+ `webhook_deliveries`) | `routes/webhooks.ts` (owner only; as Event `admin-webhooks.ts`: secret shown once, test send), `src/server/webhooks/{sign,deliver,url}.ts` (as IntelForm `webhooks/`), drain step | Standard Webhooks vectors; URL refusals (IPs, private suffixes, IP-echo names); 410 disables; failing for 24 h disables and emails the owner; a retry keeps `webhook-id` and body | Done (9cdeb06) |
 | 2.7 | Analytics | `booking_daily_stats` | `stats-rollup` schedule, `routes/analytics.ts`, screen | today counted live (bounded), the past from the rollup | Done (cc194e7) |
 | 2.8 | Contacts + host notes | `bookings_contacts` (`(email, id)` index, `host_note`) | `routes/contacts.ts` (keyset by `coalesce(user_id, email)`), screen | emails masked without `site:booking:emails` | Done (7407b0e) |
-| 2.9 | CSV export | none | job: batches of 1,000 → a platform file (`files.md`), audited | 10k rows inside 60 s per batch; access checked | S |
+| 2.9 | CSV export | `booking_exports` (one row per export; one running per person, partial unique index) | ONE job per export reads 1,000-row keyset batches, builds the file in memory, one upload to a platform file (`files.md`: its size is needed up front); stops at 100,000 rows or 40 s of reading (`truncated`), audited | access checked again at download | S |
 
 ### Git and commits (as the siblings and this repo do)
 | Item | Convention | Seen in |

@@ -137,7 +137,10 @@ list: LIVE, `PUBLIC`, `STANDARD` only (never a draft, an UNLISTED one or a Magic
 
 ### `POST /site-api/bookings`
 Auth: none for a FREE appointment while guest booking is on; otherwise signed in. Rate limit:
-10 per 10 minutes per IP (`429 rate_limited`, `Retry-After`).
+10 per 10 minutes per IP (`429 rate_limited`, `Retry-After`). Header **`Idempotency-Key`** (16 to 64 letters,
+digits, `-`, `_`) is required: one per booking attempt, the SAME on a retry, a double click or a reload, which then
+get the first answer back without booking twice. Missing or malformed: `400 idempotency_key_required`; the same key
+with a different body: `409 idempotency_conflict`.
 ```jsonc
 {
   "appointment": "intro-call",               // slug
@@ -194,14 +197,19 @@ background jobs").
 Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `checkout.embedded`).
 After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment;
 the booking becomes CONFIRMED and the confirmation email goes out. A failed or abandoned payment
-frees the seat (`payment_failed` / after 30 minutes `payment_timeout`).
+frees the seat (`payment_failed` / after 30 minutes `payment_timeout`). A payment that arrives after the hold
+ran out takes the seat again when it is still free (CONFIRMED as usual); when the time was taken meanwhile, the
+booking stays CANCELLED with `cancelReason: "paid_slot_taken"`, the checkout is marked `needs_refund`, the invitee
+gets "Not booked" and every host "Refund owed" (refund it in the payments dashboard): money that arrived is never
+ignored.
 
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
 reached / inside the host's time off; reload slots) · `409
 already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
-`429 rate_limited` · `502/503` payments problem (message in words). With `link`: `404
+`429 rate_limited` · `400 idempotency_key_required` · `409 idempotency_conflict` · `502/503` payments
+problem (message in words). With `link`: `404
 link_not_found` (unknown, revoked, malformed, or another appointment's link) · `410 link_used` (no
 uses left, a race lost included) · `410 link_expired`; a link problem is answered before the time's.
 
@@ -543,7 +551,7 @@ with `site:booking:emails`); `cursor`.
   "location": {"kind": "PHONE_INVITEE", "value": "+442079460000"}, // the booking's place, every value whole (staff)
   "answersExcerpt": "Topic: Pricing",     // the first answer, ≤ 80 characters (… when cut); null when none
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
-  "priceKey": null, "cancelReason": null, // who cancelled: invitee, host, payment_failed, payment_timeout
+  "priceKey": null, "cancelReason": null, // who cancelled: invitee, host, payment_failed, payment_timeout, paid_slot_taken (paid too late: refund owed)
   "cancelNote": null,                     // the reason typed when cancelling (≤ 500, plain text: show it as text)
   "guestCount": 0, "createdAt": "…",
   "hosts": [{"id": 12, "name": "Ana"}]    // who it is booked with: the host, the round-robin host, or every collective host
@@ -553,6 +561,7 @@ with `site:booking:emails`); `cursor`.
 
 | Method + path | Answer |
 | --- | --- |
+| `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}}], truncated}` (names only: no addresses, no answers; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
 | `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`); 404 |
 | `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
@@ -605,7 +614,8 @@ requester reaches it (anyone else, the owner included, gets a 404).
 | `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
-| `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope, or `site:booking:emails`, shrank since; 409 `not_ready`; 410 `expired`; 404 not theirs |
+| `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
+now), or `site:booking:emails` was taken from an export made with whole addresses; 409 `not_ready`; 410 `expired`; 404 not theirs |
 
 `ExportStatus`: `{id, kind, status: running|ready|failed|expired, rows, truncated, fileName, error, createdAt, finishedAt, expiresAt}`.
 
@@ -622,6 +632,14 @@ It stops at 100,000 rows or after 40 s of reading with more left: the file holds
 addresses were whole, the filter's fields; a search only as "searched", never its words). No file storage on the
 site: failed at once with words for people. A file is kept 24 hours (`expired` after), then `booking-cleanup`
 deletes it; the row goes after 30 days.
+
+## Also served (each file's header has its requests and answers)
+
+- `/site-api/checkout`: the template's payments routes (`src/server/routes/checkout.ts`, `docs/agent/payments.md`).
+- `/site-api/role-access/*` (`site:role:read`, changes `site:user:update`): who has a role, and invitations to one
+  (`src/server/routes/role-access.ts`).
+- `GET /site-api/activity?before=&kind=&period=&who=` (`site:audit:read`): the audit log, filtered
+  (`src/server/routes/activity.ts`).
 
 ## Staff: analytics (`site:booking:read` / `_own`)
 
