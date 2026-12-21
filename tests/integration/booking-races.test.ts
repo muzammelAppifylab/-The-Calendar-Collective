@@ -259,6 +259,29 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
     void gaveUp;
   });
 
+  it('missed confirmations never stall behind the same rows: ones already queued are skipped, the rest are taken', async () => {
+    const made = await admin.post('/site-api/appointments/manage', appointment());
+    const appointmentId = (made.json.appointment as {id: number}).id;
+    const old = new Date(Date.now() - 30 * 3_600_000);
+    const ids: number[] = [];
+    for (let i = 0; i < 25; i++) {
+      const start = new Date(slot(10, 2 + i));
+      const row = await db.booking.create({
+        data: {appointmentId, startsAt: start, endsAt: new Date(start.getTime() + 3600_000), email: `s${i}@example.test`, status: 'CONFIRMED', createdAt: old, version: 1, effectsVersion: 1},
+        select: {id: true},
+      });
+      ids.push(row.id);
+    }
+    // The first 20 are already waiting in the outbox (still failing, say): the cleanup must not spend its run on them.
+    await db.bookingFxQueue.deleteMany();
+    await db.bookingFxQueue.createMany({data: ids.slice(0, 20).map(bookingId => ({bookingId, version: 1, attempts: 3, nextAt: new Date(Date.now() + 3_600_000)}))});
+    await runBookingCleanup(db);
+    const queued = await db.bookingFxQueue.findMany({select: {bookingId: true, attempts: true}, orderBy: {bookingId: 'asc'}});
+    expect(queued.map(r => r.bookingId)).toEqual(ids);
+    // The waiting ones keep their back-off (not started over every 15 minutes).
+    expect(queued.filter(r => ids.slice(0, 20).includes(r.bookingId)).every(r => r.attempts === 3)).toBe(true);
+  });
+
   it('a booking made from a cached appointment whose host just changed never lands on the old host', async () => {
     const made = await admin.post('/site-api/appointments/manage', appointment());
     const appointmentId = (made.json.appointment as {id: number}).id;

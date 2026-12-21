@@ -654,13 +654,17 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   //    that FINISHED without sending (`effects_version` reached: email not set up) never sent it: any time in
   //    3 days. One that did NOT finish may have sent it and lost the write after: only within 23 hours, while
   //    the platform still answers the same email key with "already sent" (24 hours), never a second email.
+  //    Ones already waiting in the outbox are left to their back-off (never started over, never in the way of
+  //    the rest), so a few that keep failing can't hold the others back. Partial index
+  //    `bookings_unconfirmed_created_at_idx` (created_at): a handful of rows, not every confirmed booking.
   const missed = await db.$queryRaw<{id: number}[]>`
-    SELECT "id" FROM "bookings"
-    WHERE "status" = 'CONFIRMED' AND "confirmation_sent_at" IS NULL AND "starts_at" > ${now}
-      AND "created_at" < ${new Date(now.getTime() - 10 * 60_000)}
-      AND "created_at" > CASE WHEN "effects_version" >= "version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
-                              ELSE ${new Date(now.getTime() - 23 * 3_600_000)}::timestamptz END
-    ORDER BY "id" LIMIT 20`;
+    SELECT b."id" FROM "bookings" b
+    WHERE b."status" = 'CONFIRMED' AND b."confirmation_sent_at" IS NULL AND b."starts_at" > ${now}
+      AND b."created_at" < ${new Date(now.getTime() - 10 * 60_000)} AND b."created_at" > ${new Date(now.getTime() - 3 * 86_400_000)}
+      AND b."created_at" > CASE WHEN b."effects_version" >= b."version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
+                                ELSE ${new Date(now.getTime() - 23 * 3_600_000)}::timestamptz END
+      AND NOT EXISTS (SELECT 1 FROM "booking_fx_queue" q WHERE q."booking_id" = b."id")
+    ORDER BY b."created_at" LIMIT 100`;
   if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
   // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
   //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`).
