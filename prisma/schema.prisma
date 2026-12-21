@@ -733,6 +733,7 @@ model Booking {
   hosts       BookingHost[]
   effects     BookingFxQueue?
   syncs       BookingSync[]
+  providerCheckouts ProviderCheckout[]
   notices     BookingNotice[]
   guests      BookingGuest[]
 
@@ -1120,4 +1121,82 @@ model BookingExport {
   @@index([userId, id])
   @@index([finishedAt])
   @@map("booking_exports")
+}
+
+/// The owner's payment provider for paid bookings (docs/agent/payments-providers.md): ONE row (id 1).
+/// `platform` (the built-in payments, also when there is no row), `ezypay`, `stripe` or `paypal` (the
+/// owner's own account, keys on the Secrets page). CHECKs in the migration. Saved from the Payments screen.
+model ProviderSettings {
+  id        Int      @id @default(1)
+  provider  String   @default("platform") @db.VarChar(10)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("provider_settings")
+}
+
+/// A one-time price at the owner's own provider, made from the Payments screen. An appointment charges a
+/// price by its KEY (`appointment_prices.price_key`): with a provider picked, the key is looked up here for
+/// that provider in the mode its keys are in now (`mode`), never archived. One live row per
+/// (provider, mode, key): partial unique index `provider_prices_live_key` in the migration. Never changes:
+/// a new amount is a new price; the old one is archived (`archived_at`). `provider_price_id`: Stripe
+/// `price_…`, Ezypay `price_…`; null for PayPal (its Orders API takes the amount stored here).
+model ProviderPrice {
+  id                Int       @id @default(autoincrement())
+  key               String    @db.VarChar(63)
+  name              String    @db.VarChar(120)
+  provider          String    @db.VarChar(10)
+  mode              String    @db.VarChar(4)
+  providerPriceId   String?   @map("provider_price_id") @db.VarChar(120)
+  providerProductId String?   @map("provider_product_id") @db.VarChar(120)
+  amountMinor       Int       @map("amount_minor")
+  currency          String    @db.Char(3)
+  /// `one_time` only: a booking is paid once.
+  interval          String    @default("one_time") @db.VarChar(8)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  archivedAt        DateTime? @map("archived_at") @db.Timestamptz(3)
+
+  checkouts ProviderCheckout[]
+
+  @@index([provider, mode, id])
+  @@map("provider_prices")
+}
+
+/// One payment attempt for a paid booking at the owner's provider: its id is the `ref` the provider carries
+/// back and the idempotency key (`checkout:<id>`); the booking's `checkout_id` is `ppc_<id>`. `status`: open,
+/// paid, failed, refunded. `provider_ref`: Stripe `cs_…`, Ezypay `pay_…`, PayPal order id.
+/// `provider_payment_id`: what a refund event names (Stripe `pi_…`, Ezypay `pay_…`, PayPal capture id).
+model ProviderCheckout {
+  id                Int       @id @default(autoincrement())
+  bookingId         Int       @map("booking_id")
+  /// The buyer (`users.id`, no foreign key: a payment outlives the account).
+  userId            Int       @map("user_id")
+  priceId           Int       @map("price_id")
+  provider          String    @db.VarChar(10)
+  mode              String    @db.VarChar(4)
+  providerRef       String?   @map("provider_ref") @db.VarChar(120)
+  providerPaymentId String?   @map("provider_payment_id") @db.VarChar(120)
+  status            String    @default("open") @db.VarChar(8)
+  paidAt            DateTime? @map("paid_at") @db.Timestamptz(3)
+  refundedAt        DateTime? @map("refunded_at") @db.Timestamptz(3)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  price   ProviderPrice @relation(fields: [priceId], references: [id], onDelete: Restrict)
+  booking Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerRef])
+  @@index([bookingId])
+  @@index([priceId])
+  @@index([provider, providerPaymentId])
+  @@map("provider_checkouts")
+}
+
+/// Each provider webhook event handled once (the primary key refuses a second insert).
+model ProviderEvent {
+  provider String   @db.VarChar(10)
+  eventId  String   @map("event_id") @db.VarChar(120)
+  at       DateTime @default(now()) @db.Timestamptz(3)
+
+  @@id([provider, eventId])
+  @@map("provider_events")
 }
