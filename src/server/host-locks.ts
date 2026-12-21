@@ -20,3 +20,15 @@ export function lockAll(keys: readonly number[]): Prisma.Sql {
   const sorted = [...keys].sort((x, y) => x - y);
   return Prisma.sql`SELECT count(pg_advisory_xact_lock(1, k."host")) FROM unnest(${sorted}::int[]) AS k("host")`;
 }
+
+/**
+ * SQL: as `lockAll`, for calendar keys of either kind (a host's, or an appointment without a host, < 0),
+ * each on the lock `lockArgs` gives it, in ascending order, in ONE statement. Hosts alone lock exactly
+ * what `lockAll` does, in the same order.
+ */
+export function lockCalendars(keys: readonly number[]): Prisma.Sql {
+  const sorted = [...new Set(keys)].sort((x, y) => x - y);
+  return Prisma.sql`
+    SELECT count(pg_advisory_xact_lock(CASE WHEN k."key" > 0 THEN 1 ELSE 2 END, abs(k."key")))
+    FROM unnest(${sorted}::int[]) AS k("key")`;
+}
