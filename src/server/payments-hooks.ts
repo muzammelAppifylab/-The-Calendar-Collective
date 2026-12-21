@@ -3,6 +3,7 @@ import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
 import {enqueueFrom, kickEffects} from './effects';
 import {lockAll} from './host-locks';
+import {linkUsesBack} from './link-uses';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
 
@@ -161,6 +162,11 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
           AND h."active" AND h."hold_until" <= now()
           AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(m."blocked_from", m."blocked_to")`;
     }
+    // Its single-use link's row, locked after the hosts (the booking route's order): two late payments
+    // through one link never both take its last use.
+    await tx.$queryRaw`
+      SELECT l."id" FROM "one_off_links" l JOIN "bookings" b ON b."one_off_link_id" = l."id"
+      WHERE b."id" = ${id} FOR UPDATE OF l`;
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
@@ -181,6 +187,10 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
           OR EXISTS (
             SELECT 1 FROM mine m JOIN me ON true JOIN "appointments" ap ON ap."id" = me."appointment_id"
             WHERE (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."host_id" = m."host_id" AND h."seat_key" = m."seat_key") >= ap."capacity")
+          -- A single-use link this hold gave its use back to was filled by someone else meanwhile.
+          OR EXISTS (
+            SELECT 1 FROM me JOIN "one_off_links" l ON l."id" = me."one_off_link_id"
+            WHERE me."status" = 'CANCELLED' AND l."uses" >= l."max_uses")
           -- The same person booked this appointment again (the one-live-booking indexes).
           OR EXISTS (
             SELECT 1 FROM "bookings" x JOIN me ON x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
@@ -210,7 +220,7 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
       -- A hold that had run out gave its single-use link the use back: confirmed now, it takes it again.
       lr AS (
         UPDATE "one_off_links" l SET "uses" = l."uses" + 1
-        FROM me, g WHERE NOT g.taken AND me."status" = 'CANCELLED' AND l."id" = me."one_off_link_id"
+        FROM me, g WHERE NOT g.taken AND me."status" = 'CANCELLED' AND l."id" = me."one_off_link_id" AND l."uses" < l."max_uses"
           AND EXISTS (SELECT 1 FROM b)
         RETURNING l."id"
       ),
@@ -244,7 +254,8 @@ export const paymentHooks = definePaymentHooks({
         WHERE "checkout_id" = ${checkout.id} AND "status" = 'PENDING_PAYMENT'
         RETURNING "id"
       ),
-      ${releaseHosts(Prisma.sql`c`)}
+      ${releaseHosts(Prisma.sql`c`)},
+      ${linkUsesBack(Prisma.sql`c`)}
       SELECT count(*) FROM h`;
   },
 

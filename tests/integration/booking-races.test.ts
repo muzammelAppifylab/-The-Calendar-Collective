@@ -5,7 +5,7 @@ import type {Checkout} from '../../src/platform/payments';
 import {createDb} from '../../src/platform/db';
 import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
-import {confirmPaidBooking} from '../../src/server/payments-hooks';
+import {confirmPaidBooking, paymentHooks} from '../../src/server/payments-hooks';
 import {LOCK_WAIT} from '../../src/server/routes/bookings';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
@@ -187,6 +187,42 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
     // The payment arrives late and the time is still free: confirmed, and the link's use is taken again.
     expect(await confirmPaidBooking(checkout('pcs_link1', id, memberId))).toBe(true);
     expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(1);
+  });
+
+  it('a late payment through a single-use link that someone else filled meanwhile: refund owed, never an error', async () => {
+    const {id, memberId} = await lapsedHold('pcs_link_full');
+    const {appointmentId} = await db.booking.findUniqueOrThrow({where: {id}, select: {appointmentId: true}});
+    const link = await db.oneOffLink.create({
+      data: {appointmentId, tokenHash: 'b'.repeat(64), maxUses: 1, uses: 1, expiresAt: new Date(Date.now() + 86_400_000), createdBy: 1},
+      select: {id: true},
+    });
+    await db.booking.update({where: {id}, data: {oneOffLinkId: link.id}});
+    await runBookingCleanup(db);
+    expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(0);
+    // Another person books through the link while the first one's payment is still on its way.
+    await db.oneOffLink.update({where: {id: link.id}, data: {uses: 1}});
+    // The late payment: the link has no use left, so the booking can't come back. Never a thrown
+    // constraint error (the platform would retry it for ever), always the refund flag.
+    expect(await confirmPaidBooking(checkout('pcs_link_full', id, memberId))).toBe(false);
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {status: true, cancelReason: true, needsRefund: true}})).toEqual({
+      status: 'CANCELLED',
+      cancelReason: 'paid_slot_taken',
+      needsRefund: true,
+    });
+    expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(1);
+  });
+
+  it('a failed checkout through a single-use link gives the use back', async () => {
+    const {id} = await lapsedHold('pcs_link_failed');
+    const {appointmentId} = await db.booking.findUniqueOrThrow({where: {id}, select: {appointmentId: true}});
+    const link = await db.oneOffLink.create({
+      data: {appointmentId, tokenHash: 'c'.repeat(64), maxUses: 1, uses: 1, expiresAt: new Date(Date.now() + 86_400_000), createdBy: 1},
+      select: {id: true},
+    });
+    await db.booking.update({where: {id}, data: {oneOffLinkId: link.id, holdExpiresAt: new Date(Date.now() + 600_000)}});
+    await paymentHooks.onCheckoutFailed!({...checkout('pcs_link_failed', id, 1), status: 'failed', paidAt: null}, {mode: 'test'} as never);
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {status: true, cancelReason: true}})).toEqual({status: 'CANCELLED', cancelReason: 'payment_failed'});
+    expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(0);
   });
 
   it('a missed confirmation is queued again only while it cannot become a second email', async () => {
