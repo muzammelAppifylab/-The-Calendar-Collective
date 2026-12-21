@@ -1215,6 +1215,21 @@ async function checkPrices(requestUrl: string, keys: string[] | undefined): Prom
 }
 
 /** A question as stored: its choices in the `choices` JSON column (never the old `options` array). */
+/**
+ * The same rows, compared by `key`: in order when `ordered` (questions, prices, locations), else as a set
+ * (weekly hours, date overrides: stored sorted, sent in any order). Pure.
+ */
+export function sameRows<A, B>(stored: readonly A[], sent: readonly B[], key: (row: A | B) => unknown[], ordered = false): boolean {
+  if (stored.length !== sent.length) return false;
+  const keys = (rows: readonly (A | B)[]) => {
+    const list = rows.map(r => JSON.stringify(key(r)));
+    return ordered ? list : list.sort();
+  };
+  const a = keys(stored);
+  const b = keys(sent);
+  return a.every((k, i) => k === b[i]);
+}
+
 const questionRow = ({options, ...q}: NonNullable<AppointmentInput['questions']>[number], position: number) => ({...q, choices: options, position});
 
 /** A question's stored choices, as strings (anything else in the JSON is dropped). */
@@ -1503,6 +1518,11 @@ export const appointmentRoutes = new Hono()
             rrMode: true,
             capacity: true,
             pool: {select: {userId: true, priority: true, active: true}, take: L.poolHosts},
+            // The children as stored, so an unchanged list is not deleted and written again (questions keep their ids).
+            weeklyHours: adminSelect.weeklyHours,
+            dateOverrides: adminSelect.dateOverrides,
+            questions: {select: {label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
+            prices: adminSelect.prices,
           },
         })
       : null;
@@ -1547,6 +1567,28 @@ export const appointmentRoutes = new Hono()
             ? {update: pool.map(h => ({where: {appointmentId_userId: {appointmentId: found.id, userId: h.userId}}, data: {priority: h.priority}}))}
             : undefined;
 
+    // Which child lists were sent AND differ from what is stored: only those are replaced.
+    const changed = {
+      weeklyHours: input.weeklyHours !== undefined && !sameRows(found.weeklyHours, input.weeklyHours, h => [h.weekday, h.startMin, h.endMin]),
+      dateOverrides:
+        input.dateOverrides !== undefined &&
+        !sameRows(
+          found.dateOverrides.map(o => ({...o, date: o.date.toISOString().slice(0, 10)})),
+          input.dateOverrides,
+          o => [o.date, o.startMin ?? null, o.endMin ?? null]
+        ),
+      questions:
+        input.questions !== undefined &&
+        !sameRows(
+          found.questions.map(q => ({label: q.label, kind: q.kind, required: q.required, options: choicesOf(q.choices)})),
+          input.questions,
+          q => [q.label, q.kind, q.required, q.options],
+          true
+        ),
+      priceKeys: input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true),
+      locations: locations !== undefined && !sameRows(found.locations, locationRows(locations), l => [l.kind, l.value ?? null], true),
+    };
+
     // A linked schedule must be the (new) host's: checked when either changes.
     const hostChanged = input.hostId !== undefined && input.hostId !== found.hostId;
     const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
@@ -1555,7 +1597,7 @@ export const appointmentRoutes = new Hono()
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(c.req.url, input.priceKeys),
+      checkPrices(c.req.url, changed.priceKeys ? input.priceKeys : undefined),
       checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
       input.hosts && assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
     ]);
@@ -1566,13 +1608,13 @@ export const appointmentRoutes = new Hono()
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
 
-    // Children given = replaced as a whole (one update: Prisma runs it in one transaction).
+    // Children given and changed = replaced as a whole (one update: Prisma runs it in one transaction).
     const children = {
-      ...(input.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
-      ...(input.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}} : {}),
-      ...(input.questions ? {questions: {deleteMany: {}, create: input.questions.map(questionRow)}} : {}),
-      ...(input.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
-      ...(locations ? {locations: {deleteMany: {}, create: locationRows(locations)}} : {}),
+      ...(changed.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
+      ...(changed.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides!)}} : {}),
+      ...(changed.questions ? {questions: {deleteMany: {}, create: input.questions!.map(questionRow)}} : {}),
+      ...(changed.priceKeys ? {prices: {deleteMany: {}, create: input.priceKeys!.map((priceKey, position) => ({priceKey, position}))}} : {}),
+      ...(changed.locations ? {locations: {deleteMany: {}, create: locationRows(locations!)}} : {}),
     };
     const update = db.appointment.update({
       where: {id: found.id},
@@ -1614,19 +1656,24 @@ export const appointmentRoutes = new Hono()
       }
       throw error;
     }
-    await Promise.all([cache.del(cacheKey(found.slug)), row.slug !== found.slug ? cache.del(cacheKey(row.slug)) : null, cache.del(SITEMAP_KEY)]);
-    if (input.type && input.type !== found.type) {
-      await audit(db, {actorUserId: me, action: 'appointment_type_changed', target: ['appointment', row.id], meta: {type: input.type}});
-    }
-    if (input.hosts || assignment !== found.assignment || rrMode !== found.rrMode) {
-      await audit(db, {
-        actorUserId: me,
-        action: 'appointment_pool_changed',
-        target: ['appointment', row.id],
-        meta: {assignment, rrMode, hosts: pool.map(h => String(h.userId)), countsReset: reset},
-      });
-    }
-    const hosts = await hostNames(db, poolIds(row));
+    // The cache, the audit lines and the host names side by side: one round trip after the write.
+    const [hosts] = await Promise.all([
+      hostNames(db, poolIds(row)),
+      cache.del(cacheKey(found.slug)),
+      row.slug !== found.slug ? cache.del(cacheKey(row.slug)) : null,
+      cache.del(SITEMAP_KEY),
+      input.type && input.type !== found.type
+        ? audit(db, {actorUserId: me, action: 'appointment_type_changed', target: ['appointment', row.id], meta: {type: input.type}})
+        : null,
+      input.hosts || assignment !== found.assignment || rrMode !== found.rrMode
+        ? audit(db, {
+            actorUserId: me,
+            action: 'appointment_pool_changed',
+            target: ['appointment', row.id],
+            meta: {assignment, rrMode, hosts: pool.map(h => String(h.userId)), countsReset: reset},
+          })
+        : null,
+    ]);
     return c.json({appointment: toAdmin(row, hosts)});
   })
 
