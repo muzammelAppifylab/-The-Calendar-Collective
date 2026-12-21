@@ -6,6 +6,7 @@ import {createDb} from '../../src/platform/db';
 import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
 import {confirmPaidBooking} from '../../src/server/payments-hooks';
+import {LOCK_WAIT} from '../../src/server/routes/bookings';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
@@ -134,5 +135,41 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
     expect(retry.status).toBeGreaterThanOrEqual(500);
     // A second, new attempt (also cancelled: the platform is still down), never a checkout for the first.
     expect(await db.booking.count({where: {cancelReason: 'payment_failed'}})).toBe(2);
+  });
+
+  it('a host busy past the lock wait: 503 booking_busy with Retry-After, nothing booked, the key free for a retry', async () => {
+    expect((await admin.post('/site-api/appointments/manage', appointment())).status).toBe(201);
+    const hostId = await userId('admin@example.test');
+    const holder = createDb(DATABASE_URL);
+    const wait = LOCK_WAIT.ms;
+    LOCK_WAIT.ms = 300;
+    try {
+      // Someone else is booking this host and holds its lock for a while.
+      let release!: () => void;
+      const held = new Promise<void>(r => (release = r));
+      const locking = holder.$transaction(
+        async tx => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(1, ${hostId}::int)`;
+          await held;
+        },
+        {timeout: 10_000}
+      );
+      await sleep(100);
+      const key = {'idempotency-key': 'busy-host-key-0123456789'};
+      const body = {appointment: 'race-call', start: slot(), timezone: 'UTC', firstName: 'B', lastName: 'U', email: 'busy@example.test', answers: {}};
+      const visitor = new Browser(app, '198.51.100.90');
+      const answer = await visitor.request('POST', '/site-api/bookings', body, key);
+      expect(answer.status).toBe(503);
+      expect(answer.json.error).toBe('booking_busy');
+      expect(answer.headers.get('retry-after')).toBe('2');
+      expect(await db.booking.count()).toBe(0);
+      release();
+      await locking;
+      // The same key again, once the host is free: booked.
+      expect((await visitor.request('POST', '/site-api/bookings', body, key)).status).toBe(201);
+    } finally {
+      LOCK_WAIT.ms = wait;
+      await holder.$disconnect();
+    }
   });
 });

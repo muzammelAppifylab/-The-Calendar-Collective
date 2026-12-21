@@ -143,6 +143,8 @@ get the first answer back without booking twice. Missing or malformed: `400 idem
 with a different body: `409 idempotency_conflict`. A paid attempt whose checkout could not start (`502`/`503`,
 booking `payment_failed`) frees its key: the same key again is a NEW attempt. Round robin: a host someone else is
 booking right then is waited for, not skipped, so `409 slot_unavailable` means every host tried is really taken.
+A host so busy that the wait for its lock passes 8 s: `503 booking_busy` (`Retry-After: 2`), nothing booked;
+the same key again is a fresh try (the reschedule route answers the same).
 ```jsonc
 {
   "appointment": "intro-call",               // slug

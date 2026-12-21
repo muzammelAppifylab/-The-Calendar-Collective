@@ -192,6 +192,12 @@ const tooMany = (c: Context) => {
   return c.json(problem('rate_limited', 'Too many tries from here. Wait a few minutes and try again.'), 429);
 };
 
+/** So many people are booking this host right now that the wait ran out: nothing was booked, try again. */
+const busy = (c: Context) => {
+  c.header('Retry-After', '2');
+  return c.json(problem('booking_busy', 'Many people are booking right now. Try again in a moment.'), 503);
+};
+
 /* ---------------------------- seats, atomically ---------------------------- */
 
 /** The advisory lock of a calendar: a host's (`users.id`), or an appointment's own when it has no host (key = −id). */
@@ -231,7 +237,7 @@ interface NewBooking {
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
 class Refused extends Error {
-  constructor(readonly reason: 'slot' | 'limit' | 'already' | LinkProblem) {
+  constructor(readonly reason: 'slot' | 'limit' | 'already' | 'busy' | LinkProblem) {
     super(reason);
   }
 }
@@ -375,7 +381,23 @@ const LOCKED = Prisma.sql`EXISTS (SELECT 1 FROM l)`;
  * snapshot are new and not lapsed. The seat check runs in the NEXT statement, with a fresh snapshot.
  */
 // The main query reads `l`, so the lock is taken first: the data-modifying CTEs nobody reads run after it.
-const lockAndSweep = (keys: readonly number[], free: Prisma.Sql) => Prisma.sql`WITH l AS (${lockAll(keys)}), ${free} SELECT (SELECT count(*) FROM l)`;
+// The wait for the lock is bounded (`lock_timeout`, set first in the same statement, for this transaction
+// only): a host so busy that the wait passes it answers "busy, try again" (`Refused('busy')`, 503) instead of
+// holding the request until the transaction's own timeout (15 s) and failing it as an error.
+const lockAndSweep = (keys: readonly number[], free: Prisma.Sql) =>
+  Prisma.sql`WITH t AS (SELECT set_config('lock_timeout', ${`${LOCK_WAIT.ms}ms`}, true) AS v),
+    -- t.v read inside: the lock is asked for only after the timeout is set.
+    l AS (SELECT x.* FROM t CROSS JOIN LATERAL (${lockAll(keys)} WHERE t.v IS NOT NULL) x),
+    ${free} SELECT (SELECT count(*) FROM l)`;
+
+/** How long a booking waits for a busy host's lock (tests shorten it). */
+export const LOCK_WAIT = {ms: 8000};
+
+/** Postgres gave up waiting for a lock (`55P03`, `lock_timeout`). */
+const isLockTimeout = (error: unknown) => {
+  const e = error as {meta?: {code?: unknown; driverAdapterError?: {cause?: {originalCode?: unknown}}}; message?: unknown} | null;
+  return e?.meta?.code === '55P03' || e?.meta?.driverAdapterError?.cause?.originalCode === '55P03' || (typeof e?.message === 'string' && /55P03|lock timeout/i.test(e.message));
+};
 
 /** The backstop: another path made the time overlap after all (`23P01`) → refused as taken. */
 async function backstop<T>(work: () => Promise<T>): Promise<T> {
@@ -383,6 +405,7 @@ async function backstop<T>(work: () => Promise<T>): Promise<T> {
     return await work();
   } catch (error) {
     if (isOverlapError(error)) throw new Refused('slot');
+    if (isLockTimeout(error)) throw new Refused('busy');
     throw error;
   }
 }
@@ -1192,6 +1215,7 @@ export const bookingRoutes = new Hono()
     } catch (error) {
       if (error instanceof Refused) {
         if (error.reason === 'already') return already();
+        if (error.reason === 'busy') return busy(c);
         if (error.reason === 'link_not_found' || error.reason === 'link_used' || error.reason === 'link_expired') return linkProblem(c, error.reason);
         const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
         return c.json(problem('slot_unavailable', message), 409);
@@ -1339,6 +1363,7 @@ export const bookingRoutes = new Hono()
       await moveIfFree(db, a, {id: row.id, hostId: row.hostId}, start, end, timezone);
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
+      if (error.reason === 'busy') return busy(c);
       const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
       return c.json(problem('slot_unavailable', message), 409);
     }
