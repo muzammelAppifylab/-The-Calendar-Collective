@@ -678,6 +678,9 @@ model Booking {
   appointmentId      Int       @map("appointment_id")
   startsAt           DateTime  @map("starts_at") @db.Timestamptz(3)
   endsAt             DateTime  @map("ends_at") @db.Timestamptz(3)
+  /// Released from "one upcoming booking per person per appointment": it had ended when the same person booked
+  /// this appointment again (the partial unique indexes `bookings_appointment_*_upcoming_key` skip it).
+  releasedAt         DateTime? @map("released_at") @db.Timestamptz(3)
   /// The signed-in booker (`users.id`, no foreign key: the lead outlives the account).
   userId             Int?      @map("user_id")
   /// Guests only (trimmed, lower-cased); null for account bookings.

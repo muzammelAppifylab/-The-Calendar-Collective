@@ -153,7 +153,7 @@ That covers roughly Calendly's **Free + part of Standard** tier.
 ---
 
 ## 4. Small issues noticed during the audit (not features)
-- The original plan (`docs/PLAN.md`) asked for "one booking per email": it is there, as partial unique indexes on live (CONFIRMED, PENDING_PAYMENT) bookings per appointment and account or address, in migration `20261102103802` (raw SQL; Prisma's schema can't hold a partial index, so the model doesn't show it).
+- The original plan (`docs/PLAN.md`) asked for "one booking per email": it is there as one UPCOMING booking per person, partial unique indexes on live (CONFIRMED, PENDING_PAYMENT), unreleased bookings per appointment and account or address (migrations `20261221140001`/`…02`; raw SQL, Prisma's schema can't hold a partial index). A booking whose meeting has ended is released when the same person books again, so repeat clients can book.
 - The cancel/reschedule cutoff is a fixed constant (`L.changeCutoffMin`), while minimum notice is per appointment — owners will expect to set both per appointment.
 - Every invitee of an appointment receives the same `meetingUrl`; for one-to-one sessions that is a privacy risk (anyone who booked once can join later sessions). Auto-generated links (P0 #3) fix this.
 - Uncommitted work on this branch (`invite-user.tsx`, `users.tsx`, `role-access.ts`, `role-queries.ts`) was not reviewed here.

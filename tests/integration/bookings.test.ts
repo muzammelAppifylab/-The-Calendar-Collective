@@ -251,6 +251,41 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect(offGrid.status).toBe(409);
   });
 
+  it('a repeat client: once their session has ended they book the same appointment again; never two upcoming at once', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const visitor = new Browser(app, '198.51.100.70');
+    expect((await visitor.post('/site-api/bookings', guest())).status).toBe(201);
+    // (While it is still to come, the same email again is 409 already_booked: the test above; the guest
+    // address limit is 3 an hour, so this one books three times.)
+
+    // The session took place (it is in the past now).
+    const first = await db.booking.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {id: true}});
+    const past = new Date(Date.now() - 3 * 86_400_000);
+    const pastEnd = new Date(past.getTime() + 3_600_000);
+    await db.booking.update({where: {id: first.id}, data: {startsAt: past, endsAt: pastEnd}});
+    await db.bookingHost.updateMany({where: {bookingId: first.id}, data: {blockedFrom: past, blockedTo: pastEnd}});
+
+    // Next week's session: booked (it was 409 already_booked for ever).
+    const again = await visitor.post('/site-api/bookings', guest({start: slot(12)}));
+    expect(again.status).toBe(201);
+    expect(await db.booking.count({where: {email: 'maria@example.test', status: 'CONFIRMED'}})).toBe(2);
+    // And still never two to come at once.
+    expect((await visitor.post('/site-api/bookings', guest({start: slot(14)}))).json.error).toBe('already_booked');
+
+    // A signed-in client too (one per account).
+    expect((await member.post('/site-api/bookings', guest({start: slot(15), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
+    const mine = await db.booking.findFirstOrThrow({where: {userId: await userId('member@example.test')}, select: {id: true}});
+    await db.booking.update({where: {id: mine.id}, data: {startsAt: new Date(past.getTime() + 7_200_000), endsAt: new Date(pastEnd.getTime() + 7_200_000)}});
+    await db.bookingHost.updateMany({where: {bookingId: mine.id}, data: {blockedFrom: new Date(past.getTime() + 7_200_000), blockedTo: new Date(pastEnd.getTime() + 7_200_000)}});
+    expect((await member.post('/site-api/bookings', guest({start: slot(16), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
+
+    // Two bookings of one person at once, at different times: exactly one (the unique index holds).
+    const racers = await Promise.all(
+      [17, 18, 19].map((h, i) => new Browser(app, `198.51.100.${80 + i}`).post('/site-api/bookings', guest({start: slot(h), email: 'race@example.test'})))
+    );
+    expect(racers.map(r => r.status).sort()).toEqual([201, 409, 409]);
+  });
+
   it('group slots fill up seat by seat', async () => {
     await admin.post('/site-api/appointments/manage', appointment({capacity: 2, questions: []}));
     const visitor = new Browser(app, '198.51.100.8');

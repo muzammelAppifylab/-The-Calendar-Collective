@@ -225,6 +225,21 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
     expect((await db.oneOffLink.findUniqueOrThrow({where: {id: link.id}})).uses).toBe(0);
   });
 
+  it('a late payment from a repeat client: their ended session never blocks it (released), an upcoming one does', async () => {
+    const {id, memberId} = await lapsedHold('pcs_repeat');
+    await runBookingCleanup(db);
+    const {appointmentId} = await db.booking.findUniqueOrThrow({where: {id}, select: {appointmentId: true}});
+    // Their session last week, still CONFIRMED (sessions that took place stay so).
+    const past = new Date(Date.now() - 7 * 86_400_000);
+    const old = await db.booking.create({
+      data: {appointmentId, startsAt: past, endsAt: new Date(past.getTime() + 3_600_000), userId: memberId, status: 'CONFIRMED', hostId: await userId('admin@example.test')},
+      select: {id: true},
+    });
+    expect(await confirmPaidBooking(checkout('pcs_repeat', id, memberId))).toBe(true);
+    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {status: true}})).status).toBe('CONFIRMED');
+    expect((await db.booking.findUniqueOrThrow({where: {id: old.id}, select: {releasedAt: true}})).releasedAt).not.toBeNull();
+  });
+
   it('a missed confirmation is queued again only while it cannot become a second email', async () => {
     const made = await admin.post('/site-api/appointments/manage', appointment());
     const appointmentId = (made.json.appointment as {id: number}).id;

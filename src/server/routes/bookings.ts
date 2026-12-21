@@ -309,7 +309,7 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
   const dup = guestEmail
     ? Prisma.sql`EXISTS (
         SELECT 1 FROM "users" u JOIN "bookings" x ON x."user_id" = u."id"
-        WHERE u."email" = ${guestEmail} AND x."appointment_id" = ${a.id}
+        WHERE u."email" = ${guestEmail} AND x."appointment_id" = ${a.id} AND x."ends_at" > now()
           AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now())))`
     : Prisma.sql`false`;
   const current = isPooled(a)
@@ -355,7 +355,15 @@ function freeHolds(a: LiveAppointment, keys: readonly number[], lo: Date, hi: Da
         RETURNING "id"
       ),
       ${releaseHosts(Prisma.sql`mine`)},
-      ${linkUsesBack(Prisma.sql`mine`)},`
+      ${linkUsesBack(Prisma.sql`mine`)},
+      -- The booker's own bookings of this appointment whose meeting has ended: released from "one upcoming
+      -- booking per person" (the partial unique indexes skip them), so a repeat client books again.
+      released AS (
+        UPDATE "bookings" SET "released_at" = now()
+        WHERE "appointment_id" = ${a.id} AND ("user_id" = ${who.userId}::int OR "email" = ${who.email})
+          AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND "released_at" IS NULL AND "ends_at" <= now() AND ${gate}
+        RETURNING "id"
+      ),`
     : Prisma.empty;
   const notMine = who ? Prisma.sql`AND h."booking_id" NOT IN (SELECT "id" FROM mine)` : Prisma.empty;
   return Prisma.sql`${mine}
@@ -1197,7 +1205,7 @@ export const bookingRoutes = new Hono()
       location,
       guests: input.guests,
     };
-    const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
+    const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking for this appointment. Use the link in its confirmation email to change it.'), 409);
     try {
       // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
       const done = await idempotent(

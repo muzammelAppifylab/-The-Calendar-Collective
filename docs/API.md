@@ -212,7 +212,7 @@ ignored. A payment for a booking that was cancelled another way meanwhile (the h
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
 reached / inside the host's time off; reload slots) · `409
-already_booked` (one active booking per email per appointment) · `409 choose_gateway` with
+already_booked` (one UPCOMING booking per email or account per appointment: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `400 idempotency_key_required` · `409 idempotency_conflict` · `502/503` payments
 problem (message in words). With `link`: `404

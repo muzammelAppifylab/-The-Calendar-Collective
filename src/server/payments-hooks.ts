@@ -167,6 +167,14 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
     await tx.$queryRaw`
       SELECT l."id" FROM "one_off_links" l JOIN "bookings" b ON b."one_off_link_id" = l."id"
       WHERE b."id" = ${id} FOR UPDATE OF l`;
+    // The same person's bookings of this appointment whose meeting has ended are released (as the booking
+    // route does), so only an UPCOMING one of theirs counts below (and the partial unique indexes agree).
+    await tx.$executeRaw`
+      UPDATE "bookings" x SET "released_at" = now()
+      FROM "bookings" me
+      WHERE me."id" = ${id} AND x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
+        AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id"))
+        AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."released_at" IS NULL AND x."ends_at" <= now()`;
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
@@ -191,10 +199,10 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
           OR EXISTS (
             SELECT 1 FROM me JOIN "one_off_links" l ON l."id" = me."one_off_link_id"
             WHERE me."status" = 'CANCELLED' AND l."uses" >= l."max_uses")
-          -- The same person booked this appointment again (the one-live-booking indexes).
+          -- The same person has another upcoming booking of this appointment (the one-upcoming-booking indexes).
           OR EXISTS (
             SELECT 1 FROM "bookings" x JOIN me ON x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
-            WHERE x."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+            WHERE x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."released_at" IS NULL
               AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id")))
           AS taken
       ),
