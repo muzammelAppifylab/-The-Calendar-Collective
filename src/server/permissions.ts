@@ -169,6 +169,29 @@ export const CATALOGUE = definePermissions({
     group: 'Integrations',
     ability: 'manageWebhooks',
   },
+
+  // ---- Payments (docs/agent/payments-providers.md) ----
+  /**
+   * The Payments screen (`/dashboard/payments`): how paid bookings are paid (the built-in payments, or the
+   * owner's own Ezypay, Stripe or PayPal) and the provider's prices. Changes where the money goes.
+   */
+  PAYMENTS_MANAGE: {
+    codename: 'site:payments:manage',
+    title: 'Manage payments',
+    description: 'Choose how paid bookings are paid (built-in, Ezypay, Stripe or PayPal) and make their prices.',
+    group: 'Payments',
+    ability: 'managePayments',
+    roles: ['admin'],
+  },
+  /** Open the Payments screen without changing it (the store preview's read-only demo admin has it). */
+  PAYMENTS_VIEW: {
+    codename: 'site:payments:view',
+    title: 'See payment settings',
+    description: 'See which payment provider is chosen, whether its keys are set, and its prices. Never a key.',
+    group: 'Payments',
+    ability: 'seePayments',
+    roles: ['admin'],
+  },
 });
 
 /** Codenames by key: `PERMISSIONS.APPOINTMENT_MANAGE` is `'site:appointment:manage'`. */
