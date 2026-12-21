@@ -99,7 +99,7 @@ That covers roughly Calendly's **Free + part of Standard** tier.
 | Calendly feature | Us | Notes |
 | --- | --- | --- |
 | Collect payment at booking (Stripe, PayPal) | ✅ | Built-in checkout |
-| Owner picks their own Stripe / PayPal / Ezypay | ❌ | No code outside `src/platform/` uses `payment-providers`, so there's no admin screen for it. The template rules (`payments-providers.md`) require one for a store app that sells: fix this before submitting to the store |
+| Owner picks their own Stripe / PayPal / Ezypay | ✅ | Dashboard **Payments** (`site:payments:manage`): the built-in payments, or the owner's own Ezypay, Stripe or PayPal (only one whose keys are set), its prices, and the webhook address; the booking page pays at the picked provider (`docs/API.md`, Owner: payments) |
 | Automatic refunds on cancel | ❌ | Manual: "Refund owed" flag only |
 | Coupons / discounts | ❌ | |
 
