@@ -1,15 +1,5 @@
--- Wrapped in one transaction: if any statement fails, none of them apply
--- and the live site keeps its old schema (docs/agent/database.md).
--- Trigram indexes for the bookings and contacts search (a name or a guest address, matched with ILIKE/LIKE
--- '<typed>%'): without them each search reads every booking in scope. GIN on gin_trgm_ops serves LIKE and
--- ILIKE on any pattern of 3+ characters. Expression-free but GIN: Prisma's schema can't hold the opclass, so
--- they live here only; a later `--create-only` migration must not drop them.
-BEGIN;
-
+-- The trigram extension for the bookings and contacts search (a name or a guest address, matched with
+-- ILIKE/LIKE '<typed>%'). Its three GIN indexes on "bookings" are built in the next three migrations, each
+-- ALONE and CONCURRENTLY: "bookings" is a big live table, and a plain CREATE INDEX would block every booking
+-- write while it builds (docs/agent/database.md "Big live tables").
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
-
-CREATE INDEX "bookings_first_name_trgm_idx" ON "bookings" USING gin ("first_name" gin_trgm_ops);
-CREATE INDEX "bookings_last_name_trgm_idx" ON "bookings" USING gin ("last_name" gin_trgm_ops);
-CREATE INDEX "bookings_email_trgm_idx" ON "bookings" USING gin ("email" gin_trgm_ops);
-
-COMMIT;

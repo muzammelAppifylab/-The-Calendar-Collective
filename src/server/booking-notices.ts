@@ -26,7 +26,9 @@ export {whereLine};
  *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
  *                                             confirmations that never went out again, purge single-use
  *                                             links 30 days after they expire, purge done
- *                                             automation notices and webhook deliveries after 30 days
+ *                                             automation notices and webhook deliveries after 30 days,
+ *                                             calendar/meeting sync rows 90 days after their booking
+ *                                             ended, inactive host intervals after 13 months
  *   booking-reminders  {bookingId, startsAt}  RETIRED (step 2.2): old jobs still waiting arm their
  *                                             booking's notices (`runRetiredReminder`); nothing sends it
  *   booking-emails     {bookingId, kind}      OLD jobs still waiting from before the outbox: they queue the
@@ -674,11 +676,13 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     ),
     ${releaseHosts(Prisma.sql`c`)}
     SELECT count(*) FROM h`;
-  // 2. The rate-limit ledger keeps a day.
+  // 2. The rate-limit ledger keeps a day. Up to 50,000 rows a run (200,000 an hour at one run per 15 minutes),
+  //    so it keeps up with the booking routes at their busiest, in ONE statement on `booking_attempts_created_at_idx`.
+  //    Only rows a day old are touched, and nothing else locks them: no booking waits on it.
   await db.$executeRaw`
     DELETE FROM "booking_attempts" WHERE "id" IN (
       SELECT "id" FROM "booking_attempts" WHERE "created_at" < ${new Date(now.getTime() - 86_400_000)}
-      ORDER BY "created_at" LIMIT 5000
+      ORDER BY "created_at" LIMIT 50000
     )`;
   // 3. Confirmations that never went out (email wasn't set up, the drain gave up): queue them again.
   const missed = await db.booking.findMany({
@@ -708,4 +712,22 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     )`;
   // 6. Webhook deliveries go 30 days after they were made (delivered or not), 5,000 at a time (step 2.6).
   await purgeWebhookDeliveries(db, now);
+  // 7. Calendar and meeting sync rows go 90 days after their booking ended (docs/CALENDLY-PARITY-DESIGN.md),
+  //    5,000 at a time: read in booking order on `booking_syncs_booking_id_host_id_target_key`, each booking by its
+  //    primary key. The oldest bookings come first and their rows go, so a run reads little past what it deletes.
+  await db.$executeRaw`
+    DELETE FROM "booking_syncs" WHERE "id" IN (
+      SELECT s."id" FROM "booking_syncs" s JOIN "bookings" b ON b."id" = s."booking_id"
+      WHERE b."ends_at" < ${new Date(now.getTime() - 90 * 86_400_000)}
+      ORDER BY s."booking_id" LIMIT 5000
+    )`;
+  // 8. A host's interval of a booking that is no longer on (cancelled, a released hold) goes 13 months after it
+  //    ended (the design keeps `booking_hosts` 13 months), 5,000 at a time (partial index
+  //    `booking_hosts_blocked_to_inactive_idx`). Active ones stay: they say who a booking is with.
+  await db.$executeRaw`
+    DELETE FROM "booking_hosts" WHERE ("booking_id", "host_id") IN (
+      SELECT "booking_id", "host_id" FROM "booking_hosts"
+      WHERE NOT "active" AND "blocked_to" < ${new Date(now.getTime() - 395 * 86_400_000)}
+      ORDER BY "blocked_to" LIMIT 5000
+    )`;
 }

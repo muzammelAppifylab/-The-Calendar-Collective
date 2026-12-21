@@ -21,6 +21,13 @@ describe('csv', () => {
     expect(csvEscape('a=b')).toBe('a=b');
   });
 
+  it('a plain phone number keeps its + (no quote); anything more after the + is still escaped', () => {
+    for (const phone of ['+44 20 7946 0000', '+1 (555) 010-0000', '+1.555.010.0000', '+15550100000']) expect(csvEscape(phone)).toBe(phone);
+    for (const formula of ['+1+1', '+1*2', '+A1', '+SUM(1)', '+', '+ ', '+1\t2', '+1 555,0000', '-555 0100']) {
+      expect(csvEscape(formula).replace(/^"/, '')).toMatch(/^'/);
+    }
+  });
+
   it('numbers, booleans and dates are never escaped; empty values are empty', () => {
     expect(csvEscape(-5)).toBe('-5');
     expect(csvEscape(1.5)).toBe('1.5');

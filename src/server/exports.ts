@@ -1,4 +1,4 @@
-import type {Prisma} from '../generated/prisma/client';
+import {Prisma} from '../generated/prisma/client';
 import {type BookingStatus, type LocationKind, maskPhone} from '../lib/booking';
 import {EXPORT_LIMITS as L, type ExportKind, type ExportState, type ExportStatus} from '../lib/exports';
 import {audit} from '../platform/auth';
@@ -31,6 +31,12 @@ import {handleOf, listContacts} from './contact-queries';
  * audits who, what filter and how many rows. The file is downloaded through `/site-api/exports/:id/download`,
  * which checks access again and answers a 5-minute link; the cleanup deletes it after 24 hours.
  *
+ * No stray files: the file's id is saved on the row as soon as the storage grants it (before the bytes go), the
+ * upload is cut off 55 s after the run started, and the cleanup deletes the file of a row that failed or never
+ * finished (a run killed at the job's 60 s leaves its row `running`, then `failed` after 15 minutes). An `own`
+ * export keeps the appointments its rows came from that the requester hosted (`appointment_ids`): the download
+ * refuses it once they no longer host one of them.
+ *
  * Bounded: at most 100,000 rows, read within 40 s (then the file holds what was read, `truncated`), so a run
  * fits the job's 60 s with the upload. Memory: the file's bytes once (about 250 bytes a row) plus one batch.
  * Batches are 1,000 rows, not the ≤100 a request page takes (performance.md): this is a background job, not a
@@ -47,18 +53,27 @@ export const EXPORT_READ_BUDGET_MS = 40_000;
  * the file holds what was read (`truncated`). 100,000 rows of long answers and notes would be ~100 MB.
  */
 export const EXPORT_MAX_BYTES = 32 * 1024 * 1024;
+/** The upload is cut off this long after the run started (ms): a slow PUT fails inside the job's 60 s, not past it. */
+export const EXPORT_STOP_MS = 55_000;
+/** A running export older than this stopped (its job was lost or gave up): it reads as failed, and the cleanup marks it so. */
+export const EXPORT_STALE_MINUTES = 15;
+export const EXPORT_STOPPED = 'The export stopped before it finished. Try again.';
 
-/** Tests swap these (the platform's storage; the clock). */
+/** Tests swap these (the platform's storage; the clock; when the upload is cut off). */
 export const exportDeps = {
   createUpload,
   putFile,
   completeUpload,
   deleteFile,
   now: () => Date.now(),
+  stopAfterMs: EXPORT_STOP_MS,
 };
 
 /** A failure trying again can't fix (no storage, no room): the row says it in words, the job stops. */
 class ExportRefused extends Error {}
+
+/** The row stopped running while this run built it (the cleanup marked it failed, another run finished it). */
+class ExportGone extends Error {}
 
 const STORAGE_WORDS: Record<string, string> = {
   E_STORAGE_NEEDS_PACK: 'This site has no file storage yet. The owner can add it on the dashboard’s Storage page.',
@@ -96,6 +111,8 @@ type Row = {
   file_name: string;
   file_id: string | null;
   error: string | null;
+  /** `own`: the appointments the requester hosted among its rows' (empty for `all`). */
+  appointment_ids: number[];
   created_at: Date;
   finished_at: Date | null;
 };
@@ -113,30 +130,54 @@ const rowSelect = {
   fileName: true,
   fileId: true,
   error: true,
+  appointmentIds: true,
   createdAt: true,
   finishedAt: true,
 } as const;
 
+const toRow = (r: Prisma.BookingExportGetPayload<{select: typeof rowSelect}>): Row => ({
+  id: r.id,
+  user_id: r.userId,
+  kind: r.kind,
+  filter: r.filter,
+  scope: r.scope,
+  full_emails: r.fullEmails,
+  status: r.status,
+  rows: r.rows,
+  truncated: r.truncated,
+  file_name: r.fileName,
+  file_id: r.fileId,
+  error: r.error,
+  appointment_ids: r.appointmentIds ?? [],
+  created_at: r.createdAt,
+  finished_at: r.finishedAt,
+});
+
 export async function loadExport(db: PrismaClient, id: number): Promise<Row | null> {
   const r = await db.bookingExport.findUnique({where: {id}, select: rowSelect});
-  return r
-    ? {
-        id: r.id,
-        user_id: r.userId,
-        kind: r.kind,
-        filter: r.filter,
-        scope: r.scope,
-        full_emails: r.fullEmails,
-        status: r.status,
-        rows: r.rows,
-        truncated: r.truncated,
-        file_name: r.fileName,
-        file_id: r.fileId,
-        error: r.error,
-        created_at: r.createdAt,
-        finished_at: r.finishedAt,
-      }
-    : null;
+  return r ? toRow(r) : null;
+}
+
+/** The newest export matching `where` (one query; on the `[userId, id]` index when `where` has the user). */
+export async function newestExport(db: PrismaClient, where: Prisma.BookingExportWhereInput): Promise<Row | null> {
+  const r = await db.bookingExport.findFirst({where, select: rowSelect, orderBy: {id: 'desc'}});
+  return r ? toRow(r) : null;
+}
+
+/**
+ * Of `among` (or, null, of every appointment), the ones `me` hosts now: its host, or in its pool (any
+ * `appointment_hosts` row), as `_own` reaches an appointment's bookings. ONE statement, on the primary keys and
+ * `appointment_hosts(user_id)`; at most 1,000.
+ */
+export async function hostedAppointments(db: PrismaClient, me: number, among: number[] | null): Promise<number[]> {
+  const only = among ? Prisma.sql`AND a."id" = ANY(${among}::int[])` : Prisma.empty;
+  const onlyPool = among ? Prisma.sql`AND ah."appointment_id" = ANY(${among}::int[])` : Prisma.empty;
+  const rows = await db.$queryRaw<Array<{id: number}>>`
+    SELECT a."id" FROM "appointments" a WHERE a."host_id" = ${me} ${only}
+    UNION
+    SELECT ah."appointment_id" FROM "appointment_hosts" ah WHERE ah."user_id" = ${me} ${onlyPool}
+    ORDER BY 1 LIMIT 1000`;
+  return rows.map(r => r.id);
 }
 
 /** What the requester sees. A ready file older than a day reads as expired, even before the cleanup ran. */
@@ -188,8 +229,11 @@ type Batch = CsvCell[][];
 const exportSelect = {...adminSelect, hostNote: true} as const;
 type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
 
-/** The Bookings list, 1,000 rows a batch: TWO statements a batch (the bookings; their bookers' and hosts' names). */
-async function* bookingBatches(db: PrismaClient, r: Row, limit: number): AsyncGenerator<Batch> {
+/**
+ * The Bookings list, 1,000 rows a batch: TWO statements a batch (the bookings; their bookers' and hosts' names).
+ * Each row's appointment goes in `seen`.
+ */
+async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Set<number>): AsyncGenerator<Batch> {
   const parsed = parseAdminFilter((r.filter ?? {}) as Record<string, unknown>);
   if ('fields' in parsed) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
   const full = r.full_emails;
@@ -206,6 +250,7 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number): AsyncGe
     });
     if (!rows.length) return;
     const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], full);
+    for (const b of rows) seen.add(b.appointment.id);
     yield rows.map(b => {
       const user = b.userId ? users.get(b.userId) : undefined;
       const email = b.email ?? user?.email ?? null;
@@ -267,19 +312,23 @@ export interface ExportResult {
   bytes: number;
   truncated: boolean;
   fileId: string;
+  /** `own`: the appointments the requester hosts among the rows' (contacts: every one they host); `all`: empty. */
+  appointmentIds: number[];
   /** How long each batch took to read and write (ms). */
   batchMs: number[];
 }
 
 /**
  * Builds one export's file and stores it. The rows are read one past the cap, so `truncated` is exact; a read
- * that runs past `EXPORT_READ_BUDGET_MS` stops there (also `truncated`).
+ * that runs past `EXPORT_READ_BUDGET_MS` stops there (also `truncated`). The upload is cut off
+ * `exportDeps.stopAfterMs` after `startedAt` (the run's start).
  */
-export async function buildExport(db: PrismaClient, r: Row, requestUrl: string | URL): Promise<ExportResult> {
+export async function buildExport(db: PrismaClient, r: Row, requestUrl: string | URL, startedAt = Date.now()): Promise<ExportResult> {
   const start = exportDeps.now();
   const encoder = new TextEncoder();
   const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? CONTACT_HEADER : BOOKING_HEADER))];
-  const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, L.maxRows + 1);
+  const seen = new Set<number>();
+  const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, L.maxRows + 1, seen);
   const batchMs: number[] = [];
   let rows = 0;
   let bytes = chunks[0]!.byteLength;
@@ -307,9 +356,16 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   const body = new Blob(chunks as BlobPart[], {type: 'text/csv'});
   chunks.length = 0;
 
+  // Side by side: the upload's grant, the appointments an `own` export may hold (contacts: every one the
+  // requester hosts), and the file an earlier try of this export left behind, deleted.
   let grant: Awaited<ReturnType<typeof createUpload>>;
+  let appointmentIds: number[];
   try {
-    grant = await exportDeps.createUpload(requestUrl, {name: r.file_name, contentType: 'text/csv', size: body.size, visibility: 'private'});
+    [grant, appointmentIds] = await Promise.all([
+      exportDeps.createUpload(requestUrl, {name: r.file_name, contentType: 'text/csv', size: body.size, visibility: 'private'}),
+      r.scope === 'all' ? [] : r.kind === 'contacts' ? hostedAppointments(db, r.user_id, null) : seen.size ? hostedAppointments(db, r.user_id, [...seen]) : [],
+      r.file_id ? exportDeps.deleteFile(requestUrl, r.file_id).catch(() => undefined) : undefined,
+    ]);
   } catch (error) {
     if (error instanceof SiteKeyMissing) throw new ExportRefused('File storage isn’t reachable from this computer (no Site Key).');
     throw error;
@@ -322,7 +378,12 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   const upload = {...grant.data.upload, url: new URL(grant.data.upload.url, requestUrl).href};
   const fileId = grant.data.file.id;
   try {
-    const put = await exportDeps.putFile(upload, body);
+    // The file's id on the row BEFORE any byte goes: a run killed past here leaves a file the cleanup finds.
+    const {count} = await db.bookingExport.updateMany({where: {id: r.id, status: 'running'}, data: {fileId}});
+    if (!count) throw new ExportGone();
+    // Cut off inside the job's 60 s: a PUT still going then fails here, and its file is deleted below.
+    const signal = AbortSignal.timeout(Math.max(1, exportDeps.stopAfterMs - (Date.now() - startedAt)));
+    const put = await exportDeps.putFile(upload, body, {signal});
     if (!put.ok) throw new Error(`the upload failed (${put.code})`);
     const done = await exportDeps.completeUpload(requestUrl, fileId);
     if (!done.ok) throw new Error(`the upload was not accepted (${done.code})`);
@@ -331,7 +392,7 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
     await exportDeps.deleteFile(requestUrl, fileId).catch(() => undefined);
     throw error;
   }
-  return {rows, bytes: body.size, truncated, fileId, batchMs};
+  return {rows, bytes: body.size, truncated, fileId, appointmentIds, batchMs};
 }
 
 /** Non-personal words about the filter for the audit log: never the search text, only whether there was one. */
@@ -349,14 +410,16 @@ function filterFacts(r: Row): Record<string, string | number | boolean | null> {
  * that is no longer running is left alone.
  */
 export async function runExportJob(db: PrismaClient, data: unknown, job: Pick<JobInfo, 'attempt' | 'maxAttempts'>): Promise<ExportResult | null> {
+  const startedAt = Date.now();
   const id = Number((data as {id?: unknown} | null)?.id);
   if (!Number.isSafeInteger(id) || id < 1) throw new DontRetry('Not an export.');
   const r = await loadExport(db, id);
   if (!r || r.status !== 'running') return null;
   let result: ExportResult;
   try {
-    result = await buildExport(db, r, baseUrl());
+    result = await buildExport(db, r, baseUrl(), startedAt);
   } catch (error) {
+    if (error instanceof ExportGone) return null;
     const refused = error instanceof ExportRefused;
     if (refused || job.attempt >= job.maxAttempts) {
       const words = refused ? error.message : 'The export stopped before it finished. Try again.';
@@ -367,7 +430,7 @@ export async function runExportJob(db: PrismaClient, data: unknown, job: Pick<Jo
   }
   const {count} = await db.bookingExport.updateMany({
     where: {id, status: 'running'},
-    data: {status: 'ready', rows: result.rows, bytes: result.bytes, truncated: result.truncated, fileId: result.fileId, finishedAt: new Date()},
+    data: {status: 'ready', rows: result.rows, bytes: result.bytes, truncated: result.truncated, fileId: result.fileId, appointmentIds: result.appointmentIds, finishedAt: new Date()},
   });
   if (!count) {
     // Another run finished it meanwhile: this file is one too many.
@@ -384,28 +447,39 @@ export async function runExportJob(db: PrismaClient, data: unknown, job: Pick<Jo
 }
 
 /**
- * The cleanup's step: files of exports made more than a day ago are deleted (at most 10 a run, 5 at once) and
- * their rows say `expired`; rows go after 30 days. A delete the storage refuses is tried again next run.
+ * The cleanup's step. A running export past its time is marked failed first (a later try of its job then does
+ * nothing, and no run can mark it ready after its file is gone). Then files are deleted, at most 10 a run, side by
+ * side: of exports made ready more than a day ago (their rows say `expired`), and of exports that failed or
+ * stopped (a run killed at the job's 60 s leaves the file it had started). Rows go after 30 days. A delete the
+ * storage refuses is tried again next run.
  */
 export async function purgeExports(db: PrismaClient, now = new Date()): Promise<number> {
+  await db.bookingExport.updateMany({
+    where: {status: 'running', createdAt: {lt: new Date(now.getTime() - EXPORT_STALE_MINUTES * 60_000)}},
+    data: {status: 'failed', error: EXPORT_STOPPED, finishedAt: now},
+  });
   const old = await db.bookingExport.findMany({
-    where: {status: 'ready', finishedAt: {lt: new Date(now.getTime() - L.keepHours * 3_600_000)}},
+    where: {
+      fileId: {not: null},
+      OR: [{status: 'ready', finishedAt: {lt: new Date(now.getTime() - L.keepHours * 3_600_000)}}, {status: 'failed'}],
+    },
     select: {id: true, fileId: true},
-    orderBy: {finishedAt: 'asc'},
+    orderBy: {id: 'asc'},
     take: 10,
   });
-  const gone: number[] = [];
-  for (let i = 0; i < old.length; i += 5) {
-    const settled = await Promise.all(
-      old.slice(i, i + 5).map(async e => {
-        if (!e.fileId) return e.id;
-        const res = await exportDeps.deleteFile(baseUrl(), e.fileId).catch(() => null);
-        return res && (res.ok || res.code === 'E_FILE_NOT_FOUND') ? e.id : null;
-      })
-    );
-    gone.push(...settled.filter((x): x is number => x !== null));
+  const settled = await Promise.all(
+    old.map(async e => {
+      const res = await exportDeps.deleteFile(baseUrl(), e.fileId!).catch(() => null);
+      return res && (res.ok || res.code === 'E_FILE_NOT_FOUND') ? e.id : null;
+    })
+  );
+  const gone = settled.filter((x): x is number => x !== null);
+  // ONE statement for both kinds: a ready row reads `expired`, a failed one stays failed; neither keeps the id.
+  if (gone.length) {
+    await db.$executeRaw`
+      UPDATE "booking_exports" SET "file_id" = NULL, "status" = CASE WHEN "status" = 'ready' THEN 'expired' ELSE "status" END
+      WHERE "id" = ANY(${gone}::int[]) AND "status" IN ('ready', 'failed')`;
   }
-  if (gone.length) await db.bookingExport.updateMany({where: {id: {in: gone}, status: 'ready'}, data: {status: 'expired', fileId: null}});
   await db.$executeRaw`
     DELETE FROM "booking_exports" WHERE "id" IN (
       SELECT "id" FROM "booking_exports" WHERE "status" <> 'running' AND "created_at" < ${new Date(now.getTime() - 30 * 86_400_000)}

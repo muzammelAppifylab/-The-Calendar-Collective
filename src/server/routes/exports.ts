@@ -10,7 +10,17 @@ import type {PrismaClient} from '../../platform/db';
 import {fileUrl} from '../../platform/files';
 import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
-import {type ExportRow, EXPORTS_LIST, exportFileName, loadExport, statusOf} from '../exports';
+import {
+  EXPORT_STALE_MINUTES as STALE_MINUTES,
+  EXPORT_STOPPED as STOPPED,
+  type ExportRow,
+  EXPORTS_LIST,
+  exportFileName,
+  hostedAppointments,
+  loadExport,
+  newestExport,
+  statusOf,
+} from '../exports';
 import {PERMISSIONS} from '../permissions';
 import {parseAdminFilter} from '../booking-queries';
 import {contactSearchOf} from '../contact-queries';
@@ -28,7 +38,7 @@ import {contactSearchOf} from '../contact-queries';
  * permission: an export holds only what its list shows that person, with the same filter, scope and masking
  * (addresses and numbers whole only with `site:booking:emails`). An export is its requester's alone: anyone
  * else, the owner included, gets a 404. The download checks access again: someone whose permissions shrank
- * since gets a 403 and exports again. At most one running export per person (a unique index decides) and
+ * since, or who no longer hosts an appointment an `own` export holds bookings of, gets a 403 and exports again. At most one running export per person (a unique index decides) and
  * ten an hour; a file is kept a day.
  */
 
@@ -36,10 +46,7 @@ const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Va
 type Fields = Record<string, string>;
 const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the filter.'), fields});
 
-/** A running export older than this stopped (its job was lost or gave up): it reads as failed. */
-const STALE_MINUTES = 15;
 const PER_HOUR = 10;
-const STOPPED = 'The export stopped before it finished. Try again.';
 
 /** What the viewer may export: `all` (every booking), `own`, or nothing. Both the export and the read permission count. */
 async function exportScope(c: Context): Promise<'all' | 'own' | 'none'> {
@@ -83,17 +90,21 @@ const startBody = validator('json', (value, c) => {
 const idOf = (value: string) => (/^\d{1,9}$/.test(value) ? Number(value) : 0);
 
 /**
- * The viewer's own export by id, else null. A running one past its time READS as failed; a read never
- * writes (the next POST marks it failed in its own statement, and the job's own finish is conditional).
+ * A running export past its time READS as failed; a read never writes (the next POST or the cleanup marks it
+ * failed in its own statement, and the job's own finish is conditional).
  */
+function asSeen(row: ExportRow): ExportRow {
+  if (row.status === 'running' && Date.now() - row.created_at.getTime() > STALE_MINUTES * 60_000) {
+    return {...row, status: 'failed', error: STOPPED, finished_at: new Date(row.created_at.getTime() + STALE_MINUTES * 60_000)};
+  }
+  return row;
+}
+
+/** The viewer's own export by id, else null. */
 async function mine(db: PrismaClient, id: number, me: number) {
   if (!id) return null;
   const row = await loadExport(db, id);
-  if (!row || row.user_id !== me) return null;
-  if (row.status === 'running' && Date.now() - row.created_at.getTime() > STALE_MINUTES * 60_000) {
-    return {...row, status: 'failed' as const, error: STOPPED, finished_at: new Date(row.created_at.getTime() + STALE_MINUTES * 60_000)};
-  }
-  return row;
+  return row && row.user_id === me ? asSeen(row) : null;
 }
 
 /** Tests swap `send` to build the file themselves (the platform's `sendJob` otherwise). */
@@ -102,7 +113,8 @@ export const exportJobDeps = {send: sendJob};
 const guards = [withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_EXPORT, {orOwn: true}), withDb] as const;
 
 export const exportRoutes = new Hono()
-  .post('/', startBody, ...guards, async c => {
+  // The guards first: a signed-out caller gets 401 and someone without the permission 403, whatever the body.
+  .post('/', ...guards, startBody, async c => {
     const {kind, filter} = c.req.valid('json');
     const db = c.var.db;
     const me = c.var.viewer.id!;
@@ -122,12 +134,13 @@ export const exportRoutes = new Hono()
       WHERE (SELECT count(*) FROM stale) >= 0
         AND (SELECT count(*) FROM "booking_exports" e WHERE e."user_id" = ${me} AND e."created_at" > now() - interval '1 hour') < ${PER_HOUR}
       ON CONFLICT ("user_id") WHERE "status" = 'running' DO NOTHING
-      RETURNING "id", "user_id", "kind", "filter", "scope", "full_emails", "status", "rows", "truncated", "file_name", "file_id", "error", "created_at", "finished_at"`;
+      RETURNING "id", "user_id", "kind", "filter", "scope", "full_emails", "status", "rows", "truncated", "file_name", "file_id", "error",
+        COALESCE("appointment_ids", '{}') AS "appointment_ids", "created_at", "finished_at"`;
     if (!row) {
-      const running = await db.bookingExport.findFirst({where: {userId: me, status: 'running'}, select: {id: true}});
+      // ONE read: the running one, whole (at most one per person: the unique index).
+      const running = await newestExport(db, {userId: me, status: 'running'});
       if (running) {
-        const current = await loadExport(db, running.id);
-        return c.json({...problem('export_running', 'Your last export is still being made. Wait for it to finish.'), export: current ? statusOf(current) : null}, 409);
+        return c.json({...problem('export_running', 'Your last export is still being made. Wait for it to finish.'), export: statusOf(running)}, 409);
       }
       return c.json(problem('rate_limited', `You made ${PER_HOUR} exports in the last hour. Try again later.`), 429);
     }
@@ -147,8 +160,9 @@ export const exportRoutes = new Hono()
   .get('/latest', ...guards, async c => {
     const kind = c.req.query('kind');
     if (!kind || !(EXPORT_KINDS as readonly string[]).includes(kind)) return c.json(invalid({kind: 'Choose bookings or contacts.'}), 422);
-    const latest = await c.var.db.bookingExport.findFirst({where: {userId: c.var.viewer.id!, kind}, select: {id: true}, orderBy: {id: 'desc'}});
-    const row = latest ? await mine(c.var.db, latest.id, c.var.viewer.id!) : null;
+    // ONE read, on the `[userId, id]` index.
+    const latest = await newestExport(c.var.db, {userId: c.var.viewer.id!, kind});
+    const row = latest ? asSeen(latest) : null;
     c.header('Cache-Control', 'private, no-store');
     return c.json({export: row ? statusOf(row) : null} satisfies {export: ExportStatus | null});
   })
@@ -168,9 +182,15 @@ export const exportRoutes = new Hono()
     if (status.status === 'expired') return c.json(problem('expired', 'This export was deleted after a day. Export again.'), 410);
     if (status.status !== 'ready' || !row.file_id) return c.json(problem('not_ready', 'This export isn’t ready.'), 409);
     // Access as it is NOW: a file made with more than the viewer still holds stays closed to them.
-    const [scope, full] = await Promise.all([exportScope(c), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    // Any read scope lost (`all` → `own`, or none left at all) or the full addresses lost: closed.
-    if (scope === 'none' || (row.scope === 'all' && scope !== 'all') || (row.full_emails && !full)) {
+    const held = row.scope === 'own' ? row.appointment_ids : [];
+    const [scope, full, hosted] = await Promise.all([
+      exportScope(c),
+      can(c, PERMISSIONS.BOOKING_EMAILS),
+      held.length ? hostedAppointments(db, c.var.viewer.id!, held) : held,
+    ]);
+    // Any read scope lost (`all` → `own`, or none left at all), the full addresses lost, or (`own`) an
+    // appointment the file holds bookings of no longer theirs (host or in its pool): closed.
+    if (scope === 'none' || (row.scope === 'all' && scope !== 'all') || (row.full_emails && !full) || hosted.length < held.length) {
       return c.json(problem('access_changed', 'Your access changed since this export was made. Export again.'), 403);
     }
     const link = await fileUrl(c.req.url, row.file_id, {expiresIn: 300, download: true});
