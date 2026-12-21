@@ -46,6 +46,8 @@ in `src/server/automations.ts`.
 | `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
 | `site:setup:read` | `seeSetup` | admin | SEE the booking setup, never change it: every appointment (Magic Slots too), automation, single-use link, host's schedules, time off, page and meeting limits, and the booking settings' email problem. Every GET below marked **read** lets it in and shows every host's rows; no write does |
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
+| `site:payments:manage` | `managePayments` | admin | pick how paid bookings are paid (the platform, or the owner's own Ezypay, Stripe or PayPal) and manage that provider's prices |
+| `site:payments:view` | `seePayments` | admin (and the read-only demo role) | open the Payments screen without changing anything |
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
 caller may not reach answers **404** (never 403), so ids are not confirmed. The two read codenames are
@@ -179,6 +181,9 @@ Answers:
 // 201 paid → PENDING_PAYMENT, seat held 30 minutes; open the checkout like the Buy button does
 {"booking": BookingView, "redirectUrl": null,
  "checkout": {"id": "pcs_…", "mode": "test", "embedded": {…}, "redirectUrl": "/checkout/?id=pcs_…"}}
+// 201 paid at the owner's OWN provider (see "Owner: payments"): open `embedded` with openCheckout()
+{"booking": BookingView, "redirectUrl": null,
+ "checkout": {"id": "ppc_12", "ref": 12, "provider": "stripe", "mode": "test", "embedded": {"kind": "window", …}, "redirectUrl": null}}
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
 durationMin /* this booking's own */}, location: {kind, value}, canChange, changesCloseAt, guests,
@@ -207,7 +212,10 @@ duration and place (the new time is checked for that duration).
 Right after booking it is `false`: the meeting is made by the outbox drain (see "Emails and
 background jobs").
 
-Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `checkout.embedded`).
+Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `checkout.embedded`). At the owner's
+own provider (`checkout.provider` set, `redirectUrl` null): `openCheckout({id, embedded})` (`src/lib/checkout-session.ts`)
+with `getStatus` reading `GET /site-api/provider-checkout/<ref>/status`; paid → `/thanks-provider/?ref=<ref>`, which
+confirms with the provider (below). The amount is always the stored price's: money fields in the body are ignored.
 After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment;
 the booking becomes CONFIRMED and the confirmation email goes out. A failed or abandoned payment
 frees the seat (`payment_failed` / after 30 minutes `payment_timeout`). A payment that arrives after the hold
@@ -223,7 +231,10 @@ reached / inside the host's time off; reload slots) · `409
 already_booked` (one UPCOMING booking per email or account per appointment: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `400 idempotency_key_required` · `409 idempotency_conflict` · `502/503` payments
-problem (message in words). With `link`: `404
+problem (message in words). At the owner's own provider: `409 price_unavailable` (the picked provider has no price
+on sale with the appointment's key, in the mode its keys are in now; nothing held) · `409 choose_gateway` (Ezypay
+with several gateways) · `422/502/503 checkout_failed` (the provider refused or did not answer: the hold is released
+like `payment_failed`, a single-use link gets its use back, the key is freed). With `link`: `404
 link_not_found` (unknown, revoked, malformed, or another appointment's link) · `410 link_used` (no
 uses left, a race lost included) · `410 link_expired`; a link problem is answered before the time's.
 
@@ -664,6 +675,39 @@ site: failed at once with words for people. A file is kept 24 hours (`expired` a
 deletes it; the row goes after 30 days. The file's id is on the row before its bytes are sent, and the upload is
 cut off 55 s into the run, so a run that fails or is stopped at the job's 60 s never leaves a file behind: the
 cleanup marks a running export over 15 minutes old failed and deletes the file of any failed export.
+
+## Owner: payments (`site:payments:manage`; look only: `site:payments:view`)
+
+How paid bookings are paid (`src/server/routes/provider-admin.ts`, `provider-checkout.ts`, `provider-webhooks.ts`,
+`src/server/payments/`; the rules: `docs/agent/payments-providers.md`). The pick is one row (`provider_settings`):
+`platform` (the site's built-in payments, the default: everything above works as before) or the owner's OWN
+`ezypay`, `stripe` or `paypal` account, whose keys they add on the app's Secrets page. Key values never leave the
+server: the screen gets only which NAMES are set. An appointment charges its prices by KEY; the pick decides the
+catalogue the key is found in (the platform's, or `provider_prices` for the picked provider in the mode its keys are in
+now, not archived), so an appointment keeps charging when the owner switches and makes the same key there.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/payments` | `{provider, providers: [{provider, name, ready, mode, secrets: [{name, set}], keyLooksWrong, modesDiffer, liveInPreview, webhookUrl}], prices, canManage}` (`src/lib/provider-payments.ts`); view or manage; `private, no-store` |
+| `PUT /site-api/payments` | `{provider: 'platform' \| 'ezypay' \| 'stripe' \| 'paypal'}` → `{provider}`; `409 provider_not_ready` unless every key is set and usable here (a live key in the Preview is not); audited (`payments_provider_changed`) |
+| `POST /site-api/payments/prices` | `{key, name, amount: "49.50", currency: "USD", requestKey}` (one-time only; `requestKey` 16–64 chars, one per form opening) → 201 `{price}`. Stripe and Ezypay make it there with idempotency key `price:<requestKey>`; PayPal's is kept here (its Orders API takes the stored amount). `409 provider_not_ready` (pick is `platform` or not ready) · `409` key on sale already (checked before the provider is called) · `502/503 provider_error` · 422; audited |
+| `POST /site-api/payments/prices/:id/archive` | `{price}`: stops selling it (a new amount is a new price); audited |
+| `GET /site-api/payments/selling` | PUBLIC: `{provider, prices: [{key, name, amountCents, currency, interval}]}`: the picked provider's prices on sale now (`[]` for `platform`: the booking page reads the platform catalogue) |
+| `GET /site-api/provider-checkout/:id` | signed in, the buyer's own (else 404): THE confirm for `/thanks-provider/`: re-reads the payment from the provider (PayPal: captures an approved order once, request id `capture:<id>`), checks ref, mode, price, amount and currency against the stored row, then settles the booking like the built-in checkout (`paid_slot_taken` + `needsRefund` when the time was taken). `{checkout: {id, provider, mode, status: open\|paid\|failed\|refunded, amountCents, currency}, booking: {status, cancelReason, needsRefund, startsAt, appointment: {title, slug}}}` |
+| `GET /site-api/provider-checkout/:id/status` | `{status}`: the stored status only (no provider call), for the booking page while the payment window is open |
+| `POST /site-api/payment-webhooks/stripe` · `/paypal` · `/ezypay` | the provider's events, mounted before the same-origin and CSRF checks; rate-limited per IP first (429), body ≤ 256 KB; the signature is checked on the raw body (Stripe `Stripe-Signature` with a 5-minute window and PayPal `verify-webhook-signature`: bad, stale or missing → 400; Ezypay: a bad or stale `ezy-signature` → 400, and the event is always re-read from Ezypay by its id, so an unsigned or forged body can't make anything happen), nothing changed. Each event id is kept once (`provider_events`): a repeat answers 200 and does nothing. The payment is always RE-READ from the provider before acting; an event of the other mode is ignored (200). A payment that can't be confirmed yet answers 500 so the provider retries |
+
+Webhook address to paste at the provider: `<the site's address>/site-api/payment-webhooks/<provider>` (the screen
+shows it with the events to choose). Stripe: `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
+`checkout.session.async_payment_failed`, `checkout.session.expired`, `charge.refunded`. Ezypay: `payment.succeeded`,
+`payment.failed`, `payment.refunded`. PayPal: `CHECKOUT.ORDER.APPROVED`, `PAYMENT.CAPTURE.COMPLETED`,
+`PAYMENT.CAPTURE.DENIED`, `PAYMENT.CAPTURE.REFUNDED`.
+
+A checkout at the provider is a `provider_checkouts` row (`id` = the `ref` sent to the provider, idempotency key
+`checkout:<id>`); the booking's `checkoutId` is `ppc_<id>`. The same booking attempt again reuses its open checkout.
+A failed or expired payment frees the seat like `payment_failed` and gives a single-use link its use back; an
+abandoned one is freed by the hold's 30 minutes. A refund at the provider is recorded on the checkout (`refunded`);
+the booking itself is cancelled by staff as usual.
 
 ## Also served (each file's header has its requests and answers)
 

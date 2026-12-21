@@ -11,6 +11,9 @@ import {mobileRoutes} from './mobile';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
+import {providerAdminRoutes} from './routes/provider-admin';
+import {providerCheckoutRoutes} from './routes/provider-checkout';
+import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
 import {appointmentRoutes} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
@@ -42,6 +45,9 @@ import {webhookRoutes} from './routes/webhooks';
  *   GET  /site          the site's brand                        routes/site.ts
  *   *    /checkout/...  start and confirm a payment             routes/checkout.ts
  *   *    /memberships/... the member's memberships               routes/checkout.ts
+ *   *    /payments/...  the owner's payment provider and its prices routes/provider-admin.ts
+ *   GET  /provider-checkout/:id  confirm a booking paid at that provider routes/provider-checkout.ts
+ *   POST /payment-webhooks/{stripe,ezypay,paypal}  that provider's events routes/provider-webhooks.ts
  *   *    /appointments/... bookable appointments, slots           routes/appointments.ts
  *   *    /bookings/...  book, manage link, mine, staff list       routes/bookings.ts
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
@@ -70,6 +76,9 @@ export const app = new Hono()
   .basePath('/site-api')
   // The editor Preview only: auth cookies carried in headers (its gateway drops cookies).
   .use(previewCookies)
+  // The owner's payment provider posts here cross-site, with no CSRF token: BEFORE `sameOrigin` and `csrf`,
+  // with its own per-IP limit, body limit and signature check (docs/agent/payments-providers.md §4).
+  .route('/payment-webhooks', providerWebhooks)
   .use(sameOrigin)
   // The Buy button posts here as a plain form too (no JavaScript): BEFORE `csrf`, with its own
   // `formCsrf` (the token, or a same-origin form post). Keep it here (docs/agent/payments.md).
@@ -104,6 +113,8 @@ export const app = new Hono()
   .route('/role-access', roleAccessRoutes)
   .route('/site', siteRoutes)
   .route('/memberships', membershipRoutes)
+  .route('/payments', providerAdminRoutes)
+  .route('/provider-checkout', providerCheckoutRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
   .route('/booking-settings', bookingSettingsRoutes)

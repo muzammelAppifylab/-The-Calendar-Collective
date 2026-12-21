@@ -9,25 +9,35 @@ More detail: `docs/API.md` and `docs/PLAN.md`.
 
 | Area | Code |
 | --- | --- |
-| Public pages | `src/pages/`: `index`, `book/[slug]`, `book/manage/[token]`, `embed/[slug]`, `checkout`, `thanks`, `blog/`, `account/*` |
+| Public pages | `src/pages/`: `index`, `book/[slug]`, `book/manage/[token]`, `embed/[slug]`, `checkout`, `thanks`, `thanks-provider`, `blog/`, `account/*` |
 | Booking logic | `src/lib/booking.ts`, `src/server/slots.ts`, `src/server/booking-notices.ts` |
 | Site API | `src/server/routes/`: `appointments`, `bookings`, `booking-settings`, `checkout`, `activity`, `role-access` |
-| Payments | `src/server/payments-hooks.ts` (records what was bought; a paid booking is confirmed there) |
+| Payments | `src/server/payments-hooks.ts` (records what was bought; a paid booking is confirmed there); the owner's own provider: `src/server/payments/`, routes `provider-admin`, `provider-checkout`, `provider-webhooks` |
 | Background jobs | `src/server/background.ts`, schedules in `background.json` (confirmation, reminders, cleanup) |
-| Dashboard screens | `src/portal/screens/` (appointments, bookings, calendar, settings, users, roles, activity) |
+| Dashboard screens | `src/portal/screens/` (appointments, bookings, calendar, settings, payments, users, roles, activity) |
 | Words and navigation | `src/content/site.ts` |
 
 **Tables of this app:** `appointments`, `weekly_hours`, `date_overrides`, `invitee_questions`,
-`appointment_prices`, `bookings`, `booking_attempts`, `platform_settings`, `role_invites`, on top of the
+`appointment_prices`, `bookings`, `booking_attempts`, `platform_settings`, `role_invites`, `provider_settings`,
+`provider_prices`, `provider_checkouts`, `provider_events`, on top of the
 template's own (users, roles, permissions, sessions, audit events, orders, idempotency keys, jobs).
 Settings the owner edits live in `platform_settings` (the booking settings screen), not in files.
 
 **Keep when updating the template:** everything in `src/server/`, `src/portal/screens/`, `src/pages/book/`,
-`src/pages/embed/`, `src/pages/checkout`, `src/pages/thanks`, `src/lib/booking.ts`, `src/content/site.ts`,
+`src/pages/embed/`, `src/pages/checkout`, `src/pages/thanks`, `src/pages/thanks-provider`, `src/lib/booking.ts`, `src/content/site.ts`,
 the brand styles (`src/styles/`, `src/components/home/`, `src/components/ui/`), `prisma/migrations/` and
 `prisma/seed.sql`. Never edit the template's managed files (`src/platform/`, `docs/agent/`, `AGENTS.md`…).
 
 A paid booking that is cancelled is flagged "Refund owed" in the dashboard; the owner refunds it in the payment provider.
+
+**Payments: the owner picks the provider.** Dashboard → **Payments** (`site:payments:manage`; the read-only demo
+role can open it): the site's built-in payments (the default, nothing to set up), or the owner's own **Ezypay**,
+**Stripe** or **PayPal** account. A provider can be picked once all its keys are on the app's Secrets page (sandbox
+values under Staging, live ones under Production); the screen says which names are missing and the webhook address
+to paste at the provider (`<site>/site-api/payment-webhooks/<provider>`). Then add one-time prices there (a key, a
+name, an amount); an appointment's payment plans charge them by key, so the same key at another provider keeps an
+appointment selling after a switch. The amount always comes from the stored price, and every payment is re-read
+from the provider before a booking is confirmed. Details: `docs/API.md` ("Owner: payments").
 
 ## Contents
 

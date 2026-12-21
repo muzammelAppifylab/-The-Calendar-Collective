@@ -13,13 +13,14 @@ INSERT INTO "permissions" ("codename", "title", "description", "group_name") VAL
   ('site:audit:read', 'See the activity log', 'Sign-ins, password changes, role changes.', 'Security'),
   ('site:booking:read', 'See bookings', 'See every booking and its answers.', 'Bookings'),
   ('site:setup:read', 'See the booking setup', 'See every appointment, availability, automation, single-use link, host page and the booking settings, without changing them.', 'Appointments'),
-  ('site:webhook:read', 'See webhooks', 'See the webhooks and their deliveries, without changing them or seeing their secrets.', 'Integrations')
+  ('site:webhook:read', 'See webhooks', 'See the webhooks and their deliveries, without changing them or seeing their secrets.', 'Integrations'),
+  ('site:payments:view', 'See payment settings', 'See which payment provider is chosen, whether its keys are set, and its prices. Never a key.', 'Payments')
 ON CONFLICT ("codename") DO NOTHING;
 
 -- Their default roles, as the permission sync grants them the first time.
 INSERT INTO "role_permissions" ("role_id", "permission_id")
 SELECT r."id", p."id"
-FROM (VALUES ('admin', 'site:role:read'), ('admin', 'site:audit:read'), ('admin', 'site:booking:read'), ('admin', 'site:setup:read')) AS g(slug, codename)
+FROM (VALUES ('admin', 'site:role:read'), ('admin', 'site:audit:read'), ('admin', 'site:booking:read'), ('admin', 'site:setup:read'), ('admin', 'site:payments:view')) AS g(slug, codename)
 JOIN "roles" r ON r."slug" = g.slug
 JOIN "permissions" p ON p."codename" = g.codename
 ON CONFLICT DO NOTHING;
@@ -32,7 +33,7 @@ ON CONFLICT ("slug") DO UPDATE SET "name" = EXCLUDED."name", "description" = EXC
 INSERT INTO "role_permissions" ("role_id", "permission_id")
 SELECT r."id", p."id"
 FROM "roles" r
-JOIN "permissions" p ON p."codename" IN ('site:user:read', 'site:role:read', 'site:audit:read', 'site:booking:read', 'site:setup:read', 'site:webhook:read')
+JOIN "permissions" p ON p."codename" IN ('site:user:read', 'site:role:read', 'site:audit:read', 'site:booking:read', 'site:setup:read', 'site:webhook:read', 'site:payments:view')
 WHERE r."slug" = 'demo-read-only'
 ON CONFLICT DO NOTHING;
 

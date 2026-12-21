@@ -205,6 +205,11 @@ choose, in the app's admin, how they get paid: **Ezypay** or **their own Stripe 
   stay as they are.
 - On the submission form you say whether your app sells anything and, if it does, accept the payments
   agreement for that version.
+- **In this app:** Dashboard → **Payments** (permission `site:payments:manage`, admin by default; the read-only
+  demo role opens it without changing anything). The owner picks the site's built-in payments (the default),
+  Ezypay, their own Stripe or their own PayPal; a provider is pickable once its keys are on the Secrets page, and
+  the screen names the missing keys and the webhook address to paste. Paid bookings then pay that provider, at the
+  prices the owner adds on the same screen (`README.md` "Payments", `docs/API.md` "Owner: payments").
 - **What happens when it fails.** A reviewer opens the preview's admin and looks for the choice. A version
   that sells without it is refused with that reason; only a new submission can be approved. We never read
   or switch off your payment code.
