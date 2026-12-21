@@ -17,6 +17,7 @@ import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
+import {readScope, requireReadOr} from '../read-access';
 import {isTimeZone} from '../slots';
 import {clearSitemap, durationsOf} from './appointments';
 import {legacyLocation} from '../locations';
@@ -33,6 +34,7 @@ import type {Prisma} from '../../generated/prisma/client';
  * Holders of `site:host_profile:manage` (every host's) or `site:host_profile:manage_own` (their own):
  *   GET  /site-api/hosts/manage?hostId=   a host's profile (default: mine)
  *   PUT  /site-api/hosts/manage           {hostId?, slug, bio, timezone}; an address already taken: 409
+ * The GET also lets in `site:setup:read` (every host's, read-only); the PUT never does.
  * Another host's profile (without `manage`) is a 404, never a 403: no oracle.
  */
 
@@ -106,14 +108,15 @@ const profileSelect = {slug: true, bio: true, timezone: true} as const;
 
 /**
  * The host a profile request is about, with their name: mine by default (the name from the viewer, no
- * read); another user only for holders of `site:host_profile:manage` (all), and only an active user.
- * Anything else is null: the route answers 404.
+ * read); another user only for holders of `site:host_profile:manage` (all; on the GET, `reading`,
+ * `site:setup:read` too), and only an active user. Anything else is null: the route answers 404.
  */
-async function profileHost(c: Context, db: PrismaClient, asked: number | undefined): Promise<{id: number; name: string} | null> {
+async function profileHost(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<{id: number; name: string} | null> {
   const viewer = (c.var as {viewer: Viewer}).viewer;
   const me = viewer.id!;
   if (asked === undefined || asked === me) return {id: me, name: viewer.name ?? ''};
-  if ((await permissionScope(c, PERMISSIONS.HOST_PROFILE_MANAGE)) !== 'all') return null;
+  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.HOST_PROFILE_MANAGE) : await permissionScope(c, PERMISSIONS.HOST_PROFILE_MANAGE);
+  if (scope !== 'all') return null;
   const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true, name: true}});
   return user;
 }
@@ -142,8 +145,8 @@ const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code ==
 
 export const hostRoutes = new Hono()
   // ---- the host's own profile (registered before `/:slug`; `manage` is a reserved address) ----
-  .get('/manage', hostQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.HOST_PROFILE_MANAGE, {orOwn: true}), withDb, async c => {
-    const host = await profileHost(c, c.var.db, c.req.valid('query').hostId);
+  .get('/manage', hostQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.HOST_PROFILE_MANAGE, {orOwn: true}), withDb, async c => {
+    const host = await profileHost(c, c.var.db, c.req.valid('query').hostId, true);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
     const row = await c.var.db.hostProfile.findUnique({where: {userId: host.id}, select: profileSelect});
     c.header('Cache-Control', 'private, no-store');

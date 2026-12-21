@@ -10,6 +10,7 @@ import {can as canFor, permissionScope, problem, requireAuth, requirePermission,
 import type {Viewer} from '../../platform/types';
 import {newManageToken} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
+import {requireReadOr} from '../read-access';
 
 /**
  * Single-use links (docs/CALENDLY-PARITY-DESIGN.md step 2.3; docs/API.md has every request and answer).
@@ -21,7 +22,8 @@ import {PERMISSIONS} from '../permissions';
  * its own statement (`routes/bookings.ts`); a cancel never gives it back.
  *
  * Holders of `site:appointment:manage` (every appointment) or `site:appointment:manage_own` (those they
- * host); a MAGIC_SLOT also needs `site:appointment:magic_slot`. Anything else is a 404, never a 403:
+ * host); a MAGIC_SLOT also needs `site:appointment:magic_slot`. The GET also lets in `site:setup:read` (every
+ * appointment's links, read-only). Anything else is a 404, never a 403:
  *   GET    /site-api/one-off-links?appointmentId=   the appointment's ACTIVE links, newest first
  *   POST   /site-api/one-off-links                  {appointmentId, maxUses?, expiresInDays?} → 201 {link, path}
  *   DELETE /site-api/one-off-links/:id              revoke (the row goes; the link stops at once)
@@ -57,10 +59,16 @@ export type LinkProblem = keyof typeof LINK_PROBLEMS;
 
 export const linkProblem = (c: Context, code: LinkProblem) => c.json(problem(code, LINK_PROBLEMS[code].message), LINK_PROBLEMS[code].status);
 
-/** SQL: the appointment `a` is one the viewer may make links for (fixed fragments). */
-async function appointmentScope(c: Context): Promise<Prisma.Sql> {
+/**
+ * SQL: the appointment `a` is one the viewer may make links for (fixed fragments). On the GET (`reading`),
+ * `site:setup:read` sees every appointment's, Magic Slots included.
+ */
+async function appointmentScope(c: Context, reading = false): Promise<Prisma.Sql> {
   const viewer = (c.var as {viewer: Viewer}).viewer;
-  const [scope, magic] = await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+  const reader = reading && (await permissionScope(c, PERMISSIONS.SETUP_READ)) === 'all';
+  const [scope, magic] = reader
+    ? (['all', true] as const)
+    : await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
   const mine = scope === 'all' ? Prisma.sql`true` : Prisma.sql`a."host_id" = ${viewer.id!}::int`;
   const type = magic ? Prisma.sql`true` : Prisma.sql`a."type" <> 'MAGIC_SLOT'`;
   return Prisma.sql`(${mine} AND ${type})`;
@@ -117,9 +125,9 @@ const statusBody = validator('json', (value, c) => {
 });
 
 export const oneOffLinkRoutes = new Hono()
-  .get('/', listQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/', listQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {appointmentId} = c.req.valid('query');
-    const scope = await appointmentScope(c);
+    const scope = await appointmentScope(c, true);
     // ONE query: the appointment's access and its active links (bounded by the cap; index (appointment_id, id)).
     const rows = await c.var.db.$queryRaw<Array<LinkRow | {id: null}>>`
       SELECT l."id", l."appointment_id", l."max_uses", l."uses", l."expires_at", l."created_at"

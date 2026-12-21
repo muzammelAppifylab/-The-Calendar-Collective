@@ -6,6 +6,7 @@ import {BOOKING_LIMITS as L, type TimeOff, type TimeOffPage} from '../../lib/boo
 import {Prisma} from '../../generated/prisma/client';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {PERMISSIONS} from '../permissions';
+import {requireReadOr} from '../read-access';
 import {ownerFor, ownerQuery, ownScope} from './schedules';
 
 /**
@@ -14,7 +15,8 @@ import {ownerFor, ownerQuery, ownScope} from './schedules';
  * slot inside one is not offered, and booking or moving a booking into one is a 409 `slot_unavailable`.
  * Bookings already made in that time stay; the host cancels them if they want to.
  *
- * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own):
+ * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own); the GET also
+ * `site:setup:read` (every host's, read-only):
  *   GET    /site-api/time-off?hostId=&cursor=   a host's time off still to come (default: mine), by start
  *   POST   /site-api/time-off                   {hostId?, startsAt, endsAt, note?}
  *   PATCH  /site-api/time-off/:id               any of startsAt, endsAt, note
@@ -111,9 +113,9 @@ function cursorOf(raw: string): {start: Date; id: bigint} | null {
 const notFound = (c: Context) => c.json(problem('not_found', 'No such time off.'), 404);
 
 export const timeOffRoutes = new Hono()
-  .get('/', ownerQuery('hostId'), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/', ownerQuery('hostId'), withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const {owner: asked, cursor: rawCursor} = c.req.valid('query');
-    const host = await ownerFor(c, c.var.db, asked);
+    const host = await ownerFor(c, c.var.db, asked, true);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
     const cursor = cursorOf(rawCursor);
     // Keyset by (start, id) over the host's blocks still to come, on `busy_blocks_host_range_idx`.

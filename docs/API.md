@@ -44,9 +44,14 @@ in `src/server/automations.ts`.
 | `site:host_profile:manage` | `manageHostProfiles` | admin | every host's public page (address, bio, time zone) |
 | `site:host_profile:manage_own` | `manageOwnHostProfile` | nobody | their own public page |
 | `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
+| `site:setup:read` | `seeSetup` | admin | SEE the booking setup, never change it: every appointment (Magic Slots too), automation, single-use link, host's schedules, time off, page and meeting limits, and the booking settings' email problem. Every GET below marked **read** lets it in and shows every host's rows; no write does |
+| `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
-caller may not reach answers **404** (never 403), so ids are not confirmed.
+caller may not reach answers **404** (never 403), so ids are not confirmed. The two read codenames are
+what the store preview's read-only demo admin holds (`prisma/demo-login.sql`, with every other `…:read`):
+it opens every admin screen and every write refuses it (403), `tests/integration/demo-read-only.test.ts`.
+A host with `_own` and a read codename SEES everyone's rows and still CHANGES only their own.
 
 ---
 
@@ -291,11 +296,14 @@ location: {kind, value}}` (as in `BookingView`).
 | --- | --- | --- | --- |
 | `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled}}` |
 | `PUT /site-api/booking-settings` | `site:booking:settings` | `{guestBookingEnabled: boolean}` | `{settings}`; 422; audited |
-| `GET /site-api/booking-settings/email` | `site:booking:settings` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
+| `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 
 ---
 
 ## Staff: appointments (`site:appointment:manage`, or `_own` for appointments they host)
+
+The four GETs (prices, list, one, host limits) are also **read** (`site:setup:read`: every host's, Magic
+Slots included); POST, PATCH, DELETE and the PUT need `manage` / `_own` as before.
 
 | Method + path | Answer |
 | --- | --- |
@@ -305,8 +313,8 @@ location: {kind, value}}` (as in `BookingView`).
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (Magic Slot without its permission, or another host without `manage`); 409 slug taken; 422; 503 payments |
 | `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list (`hosts` too), and only a list that differs from the stored one is written; edits of one appointment at once run one after the other (a row lock), each against what the last one saved. `questions` keep their ids: send each question's `id` (from `GET`) and it is matched by id (renamed, moved or changed, it keeps its id; an id the appointment doesn't have is a new question); without ids, a question is matched by its label, then by its place; a question left out is deleted. Answers, and a booking page already open, refer to questions by id. A new `hostId` moves upcoming bookings to that host when the appointment is and stays one-host, under both hosts' locks, each at a new `version` with its effects queued (its platform meeting is made again; nobody is emailed, the time is the same); 409 `fields.hostId`, nothing changed, when any of them falls on that host's bookings, holds, time off or outside calendars (buffers included). A pool change never moves a booking. 409 `fields.slug` only when another appointment has the address; a linked schedule must be the (new) host's (422 `fields.scheduleId`); a pool change is audited (`appointment_pool_changed`) |
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
-| `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` (else 404); 404 unknown host |
-| `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; same rules as GET; 422; audited |
+| `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` or `site:setup:read` (else 404); 404 unknown host |
+| `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; another host needs `site:appointment:manage` (never `site:setup:read`), else 404; 422; audited |
 
 Body (create; every field optional on PATCH):
 ```jsonc
@@ -389,6 +397,9 @@ page (and the sitemap with them).
 
 ## Staff: automations (`site:appointment:manage`, or `_own` for appointments they host)
 
+`GET /site-api/automations` is also **read** (`site:setup:read`: every scope, the global list too); the
+writes and `POST …/preview` are not.
+
 Emails a booking sends by rule (step 2.2), as Calendly's automations: **when** (`trigger` + `offsetMin`),
 **to whom** (`recipient`: `guest`, or `host` = every host of the booking) and **what** (`subject` ≤ 150,
 `body` ≤ 4000, plain text: a blank line starts a paragraph). A rule belongs to one appointment
@@ -428,6 +439,8 @@ booking's reminder when they run.
 
 ## Staff: single-use links (`site:appointment:manage`, or `_own` for appointments they host)
 
+`GET /site-api/one-off-links` is also **read** (`site:setup:read`: every appointment's, Magic Slots too).
+
 A `MAGIC_SLOT`'s links also need `site:appointment:magic_slot`. Another host's appointment or link is
 404. A link is made for a DRAFT too (it books once the appointment is live). At most 50 ACTIVE links
 (uses left, not expired) per appointment. `OneOffLink` = `{id, appointmentId, maxUses, uses,
@@ -440,6 +453,8 @@ expiresAt, createdAt}`: never the token or its hash.
 | `DELETE /site-api/one-off-links/:id` | revoke: the row is deleted and the link stops at once (`404 link_not_found` for the invitee); `{ok: true}`; bookings made through it stay; audited (`one_off_link_revoked`) |
 
 ## Owner: outgoing webhooks (`site:webhook:manage`)
+
+The two GETs (the list, a webhook's deliveries) are also **read** (`site:webhook:read`); nothing else is.
 
 Booking events POSTed to the owner's other tools (`src/server/routes/webhooks.ts`,
 `src/server/webhooks/`). No role has the permission by default: a webhook sends booking data out of the
@@ -515,10 +530,11 @@ one email. Turn it back on here once the receiver works; deliveries are kept 30 
 
 A host's public page lives at `/u/<slug>/` (`host_profiles`, one row per host, the same row as
 their meeting limits). No address = no page yet. Another host's profile (without `manage`) is 404.
+The GET is also **read** (`site:setup:read`: any active host's); the PUT is not.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/hosts/manage?hostId=` | `{profile: {hostId, name, slug, suggestedSlug, bio, timezone}}`; `slug` null = no page yet (`suggestedSlug` comes from the name); default me; another host needs `manage` and must be active (else 404) |
+| `GET /site-api/hosts/manage?hostId=` | `{profile: {hostId, name, slug, suggestedSlug, bio, timezone}}`; `slug` null = no page yet (`suggestedSlug` comes from the name); default me; another host needs `manage` or `site:setup:read` and must be active (else 404) |
 | `PUT /site-api/hosts/manage` | body `{hostId?, slug, bio?, timezone}`: `slug` 3–60 lower-case letters, digits and single dashes, not a reserved word (`RESERVED_HOST_SLUGS`: `manage`, `admin`, `sitemap`…); `bio` ≤ 500; `{profile}`; 409 `fields.slug` when another host has it; 422; 404 as GET; clears the sitemap; audited (`host_profile_changed`). Changing the address breaks links to the old one. |
 
 ## Staff: availability schedules and time off (`site:schedule:manage`, or `_own` for their own)
@@ -528,16 +544,17 @@ A schedule is a host's named weekly hours + date overrides in one zone. Appointm
 cleared on save). One default per host: their first schedule; new appointments start on it in the
 dashboard. Time off is time a host can't be booked on ANY appointment they host: slots inside it
 are left out, and booking or rescheduling into it is `409 slot_unavailable`. Bookings already made
-then stay. Another host's schedule or time off (without `site:schedule:manage`) is 404.
+then stay. Another host's schedule or time off (without `site:schedule:manage`) is 404. The three
+GETs are also **read** (`site:setup:read`: any host's, read-only); the writes need `manage` / `_own`.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt`), the default first; at most 20 a host; default me; another host needs `manage` (else 404) |
+| `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt`), the default first; at most 20 a host; default me; another host needs `manage` or `site:setup:read` (else 404) |
 | `GET /site-api/schedules/:id` | `{schedule: ScheduleDetail}` (+ `weeklyHours`, `dateOverrides` as on an appointment); 404 |
 | `POST /site-api/schedules` | body `{ownerId?, name (1–60), timezone, isDefault?, weeklyHours, dateOverrides}` (hours as on an appointment); 201 `{schedule}`; 409 `too_many_schedules` (20); 422; 404 another host without `manage`; audited |
 | `PATCH /site-api/schedules/:id` | any of `name, timezone, isDefault: true, weeklyHours, dateOverrides`; a list REPLACES the whole list; clears every linked appointment's cached view; `{schedule}`; 422 `isDefault: false` on the default (make another the default instead); 404 |
 | `DELETE /site-api/schedules/:id` | `{ok: true}`; 409 `schedule_in_use` while an appointment links it; deleting the default makes the host's oldest other schedule the default; 404; audited |
-| `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` (else 404) |
+| `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` or `site:setup:read` (else 404) |
 | `POST /site-api/time-off` | body `{hostId?, startsAt, endsAt, note?}` (ISO 8601 instants with their zone; end after start, still to come, at most 366 days; note ≤ 80, private to the host and staff); 201 `{timeOff}`; 409 `too_much_time_off` (200 upcoming blocks); 422 |
 | `PATCH /site-api/time-off/:id` | any of `startsAt, endsAt, note`; `{timeOff}`; 422; 404 |
 | `DELETE /site-api/time-off/:id` | `{ok: true}`; 404 |

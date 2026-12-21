@@ -9,7 +9,7 @@ import {
   ownCodename,
   scopeOf,
 } from '../src/platform/auth/codenames';
-import {type Abilities, abilitiesFor, CATALOGUE, NO_ABILITIES} from '../src/server/permissions';
+import {type Abilities, abilitiesFor, CATALOGUE, NO_ABILITIES, PERMISSIONS} from '../src/server/permissions';
 
 describe('the permission catalogue', () => {
   it('is well formed', () => {
@@ -22,6 +22,9 @@ describe('the permission catalogue', () => {
     expect(CORE.ROLE_READ).toBe('site:role:read');
     expect(CORE.ROLE_UPDATE).toBe('site:role:update');
     expect(CORE.AUDIT_READ).toBe('site:audit:read');
+    // The read-only codenames (the store demo's): every GET of their screens, never a write.
+    expect(PERMISSIONS.SETUP_READ).toBe('site:setup:read');
+    expect(PERMISSIONS.WEBHOOK_READ).toBe('site:webhook:read');
     expect(Object.keys(NO_ABILITIES).sort()).toEqual(
       [
         'editRoles',
@@ -45,6 +48,8 @@ describe('the permission catalogue', () => {
         'exportBookings',
         'exportOwnBookings',
         'manageWebhooks',
+        'seeSetup',
+        'seeWebhooks',
       ].sort()
     );
     expect(Object.values(NO_ABILITIES).every(v => v === false)).toBe(true);
@@ -76,6 +81,8 @@ describe('the permission catalogue', () => {
       exportBookings: false,
       exportOwnBookings: false,
       manageWebhooks: false,
+      seeSetup: false,
+      seeWebhooks: false,
     } satisfies Abilities);
     // The type is exact: a key nobody declared does not exist.
     // @ts-expect-error not in the catalogue

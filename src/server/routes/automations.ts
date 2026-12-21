@@ -20,6 +20,7 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import type {Viewer} from '../../platform/types';
 import {noticeHtml, siteLink} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
+import {readScope, requireReadOr} from '../read-access';
 
 /**
  * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; docs/API.md has every
@@ -27,6 +28,7 @@ import {PERMISSIONS} from '../permissions';
  * (`src/server/automations.ts`). Part of an appointment's setup, so the appointment permissions:
  *   `site:appointment:manage`      every rule: the global ones (every appointment) and any appointment's
  *   `site:appointment:manage_own`  the rules of appointments they host (never the global ones)
+ *   `site:setup:read`              the GET only: every rule, read-only
  * Anything else is a 404, never a 403: no oracle.
  *
  *   GET    /site-api/automations?appointmentId=    one scope's rules in order (absent: the global ones)
@@ -150,10 +152,11 @@ const toRule = (row: RuleRow): AutomationRule => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
-/** Every rule (`manage`) or only those of appointments the viewer hosts (`manage_own`). */
-async function scopeOf(c: Context): Promise<{all: boolean; me: number}> {
+/** Every rule (`manage`; on the GET, `reading`, `site:setup:read` too) or only those of appointments the viewer hosts (`manage_own`). */
+async function scopeOf(c: Context, reading = false): Promise<{all: boolean; me: number}> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return {all: (await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) === 'all', me};
+  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+  return {all: scope === 'all', me};
 }
 
 /** A rule's WHERE for this viewer: `_own` holders reach only rules of appointments they host. */
@@ -200,9 +203,9 @@ const previewBody = validator('json', (value, c) => {
 });
 
 export const automationRoutes = new Hono()
-  .get('/', scopeQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/', scopeQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {appointmentId} = c.req.valid('query');
-    const scope = await scopeOf(c);
+    const scope = await scopeOf(c, true);
     if (!(await scopeAllowed(c.var.db, appointmentId, scope))) return c.json(problem('not_found', 'No such appointment.'), 404);
     // Bounded by the cap (one page). Index: (appointment_id, position).
     const rows = await c.var.db.notificationRule.findMany({

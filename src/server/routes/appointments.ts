@@ -49,6 +49,7 @@ import {can as canFor, forbidden, permissionScope, problem, requireAuth, require
 import {listPrices} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
+import {readScope, requireReadOr} from '../read-access';
 import {
   addDays,
   computePoolSlots,
@@ -94,7 +95,8 @@ import {lockCalendars} from '../host-locks';
  *   POST   /site-api/appointments/manage
  *   PATCH  /site-api/appointments/manage/:id
  *   DELETE /site-api/appointments/manage/:id
- * Creating, switching to or editing a MAGIC_SLOT also needs `site:appointment:magic_slot`.
+ * Creating, switching to or editing a MAGIC_SLOT also needs `site:appointment:magic_slot`. The four GETs also let in
+ * `site:setup:read` (every host's, read-only; `src/server/read-access.ts`); the writes never do.
  */
 
 const PAGE_SIZE = 20;
@@ -1494,12 +1496,14 @@ const hostQuery = validator('query', (value, c) => {
 
 /**
  * The host a limits request is about: mine by default; another user only for holders of
- * `site:appointment:manage` (all), and only an active user. Anything else is a 404 (no oracle).
+ * `site:appointment:manage` (all; on the GET, `reading`, `site:setup:read` too), and only an active user.
+ * Anything else is a 404 (no oracle).
  */
-async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined): Promise<number | null> {
+async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
   if (asked === undefined || asked === me) return me;
-  if ((await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) !== 'all') return null;
+  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+  if (scope !== 'all') return null;
   const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
   return user?.id ?? null;
 }
@@ -1513,7 +1517,7 @@ const hostLimitsOf = (hostId: number, row: {maxPerDay: number | null; maxPerWeek
 
 export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
-  .get('/prices', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
+  .get('/prices', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
     // Recurring prices are left out: a booking is paid once.
     const catalogue = await listPrices(c.req.url, {ttlSeconds: 60});
     if (!catalogue.ok) return c.json(problem('payments_unavailable', catalogue.message), 503);
@@ -1524,8 +1528,8 @@ export const appointmentRoutes = new Hono()
     return c.json({prices, ready: catalogue.data.ready, mode: catalogue.data.mode});
   })
 
-  .get('/host-limits', hostQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
-    const hostId = await limitsHost(c, c.var.db, c.req.valid('query').hostId);
+  .get('/host-limits', hostQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const hostId = await limitsHost(c, c.var.db, c.req.valid('query').hostId, true);
     if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
     const row = await c.var.db.hostProfile.findUnique({where: {userId: hostId}, select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true}});
     c.header('Cache-Control', 'private, no-store');
@@ -1552,9 +1556,9 @@ export const appointmentRoutes = new Hono()
     return c.json({limits: hostLimitsOf(hostId, row)});
   })
 
-  .get('/manage', listQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/manage', listQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {before, status, type, search} = c.req.valid('query');
-    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     const cursor = idOf(before);
     const rows = await c.var.db.appointment.findMany({
       select: summarySelect,
@@ -1577,9 +1581,9 @@ export const appointmentRoutes = new Hono()
     return c.json(answer);
   })
 
-  .get('/manage/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/manage/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     const row = id
       ? await c.var.db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!})}, select: adminSelect})
       : null;
