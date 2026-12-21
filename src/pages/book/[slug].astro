@@ -38,6 +38,7 @@ import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
+import {SITE} from '../../content/site';
 
 export const prerender = false;
 
@@ -146,7 +147,7 @@ const initials = (name: string) =>
           data-title={appointment.title}
           data-durations={durations.length}
           data-places={places.length}>
-          <BookingSummary appointment={appointment} priceText={priceText} />
+          <BookingSummary appointment={appointment} priceText={priceText} siteName={site?.name ?? SITE.name} />
 
           <div class="book-pane">
             {

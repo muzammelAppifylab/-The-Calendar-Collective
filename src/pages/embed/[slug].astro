@@ -2,7 +2,7 @@
 /**
  * `/embed/<slug>/`: the Magic Slot shown inside OTHER websites (docs/design/DESIGN-SYSTEM.md › 6.11,
  * docs/API.md "Magic Slot embed"). A bare page (no site header or footer): the appointment's
- * head, the month calendar and the day's times, and "Booked with The Calendar Collective".
+ * head, the month calendar and the day's times, and "Booked with <the site's name>".
  *
  * Query (all optional, anything else ignored):
  * - `mode=inline|pill`: inline (default) shows the calendar; pill shows a "Book a time" button
@@ -30,9 +30,16 @@ import {backend, read} from '../../server/backend';
 export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
-const answer = await backend(Astro.request)
-  .appointments[':slug'].$get({param: {slug}})
-  .catch(() => null);
+// The appointment and the site's name (the brand under the calendar), side by side; no visitor is read.
+const [answer, siteAnswer] = await Promise.all([
+  backend(Astro.request)
+    .appointments[':slug'].$get({param: {slug}})
+    .catch(() => null),
+  backend(Astro.request)
+    .site.$get()
+    .catch(() => null),
+]);
+const siteName = (siteAnswer?.ok ? (await read<{site: {name: string} | null}>(Promise.resolve(siteAnswer)))?.site?.name : null) || SITE.name;
 const appointment = answer?.ok ? ((await read<{appointment: PublicAppointment}>(Promise.resolve(answer)))?.appointment ?? null) : null;
 const missing = !appointment && answer?.status === 404;
 if (!appointment) Astro.response.status = missing ? 404 : 503;
@@ -95,7 +102,7 @@ const meta = appointment
               <div class:list={['ms-embed', accent, tag]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays}>
                 <div class="ms-embed-head">
                   <span class="bk-avatar is-sm" aria-hidden="true">
-                    {initials(appointment.host?.name ?? 'The Calendar Collective')}
+                    {initials(appointment.host?.name ?? siteName)}
                   </span>
                   <div class="ms-embed-heading">
                     <h1 class="ms-embed-title">{appointment.title}</h1>
@@ -128,7 +135,7 @@ const meta = appointment
                 <p class="ms-embed-foot">
                   Booked with{' '}
                   <a href="/" target="_blank" rel="noopener noreferrer">
-                    The Calendar Collective
+                    {siteName}
                   </a>
                 </p>
               </div>
@@ -140,7 +147,7 @@ const meta = appointment
             <p class="ms-embed-meta">{missing ? 'The link may be old or the appointment closed.' : 'Something went wrong on our side. Try again in a minute.'}</p>
             <p class="ms-embed-foot">
               <a href="/" target="_blank" rel="noopener noreferrer">
-                The Calendar Collective
+                {siteName}
               </a>
             </p>
           </div>

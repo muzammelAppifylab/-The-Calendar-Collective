@@ -13,6 +13,7 @@ import {
 } from '@tanstack/react-router';
 import {useEffect, useRef, useState} from 'react';
 
+import {SITE} from '../content/site';
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
 import type {Abilities} from '../lib/types';
 import {backendOnly} from '../platform/backend-only';
@@ -67,9 +68,6 @@ import {
   type MenuItem,
   ToastProvider,
 } from './ui';
-
-/** The top bar's name while the site has none of its own. */
-const PLATFORM_NAME = 'The Calendar Collective';
 
 /** `?new=1`: open the screen's create drawer (the sidebar's Create menu links here). */
 const newSearch = (search: Record<string, unknown>): {new?: 1} =>
@@ -295,7 +293,7 @@ function Shell() {
   if (signedOut) return null;
 
   // The site's name from the platform; the platform's own name until one is set.
-  const name = siteName ?? PLATFORM_NAME;
+  const name = siteName ?? SITE.name;
   const logo = site.data?.site?.logo;
   // The sidebar's Create menu: only what this visitor may create (the screen opens its drawer on `?new=1`).
   const createItems: MenuItem[] = [

@@ -18,9 +18,11 @@ interface Props {
   /** The page's one <h1> is the title; an embed passes 'h2'. */
   headingLevel?: 'h1' | 'h2';
   sticky?: boolean;
+  /** The site's name (from the platform: a rename in the dashboard shows here). */
+  siteName: string;
 }
 
-const {appointment: a, priceText, headingLevel = 'h1', sticky = false} = Astro.props;
+const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName} = Astro.props;
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
 const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
@@ -39,10 +41,10 @@ const paragraphs = a.description
 
 <aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label="About this appointment">
   <div class="summary-host">
-    <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? 'The Calendar Collective')}</span>
+    <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? siteName)}</span>
     <div>
       {hostName && <p class="summary-host-name">{hostName}</p>}
-      <p class="summary-host-org">{hostName ? 'with The Calendar Collective' : 'The Calendar Collective'}</p>
+      <p class="summary-host-org">{hostName ? `with ${siteName}` : siteName}</p>
     </div>
   </div>
 

@@ -18,7 +18,7 @@ import Accent from '../components/home/Accent.astro';
 import HeroVisual from '../components/home/HeroVisual.astro';
 import Icon, {type IconName} from '../components/home/Icon.astro';
 import PostCard from '../components/PostCard.astro';
-import {HOME} from '../content/site';
+import {HOME, SITE} from '../content/site';
 import Base from '../layouts/Base.astro';
 import {publishedPosts} from '../lib/posts';
 import {staticContext} from '../server/page';
@@ -400,7 +400,7 @@ const statusIcon: Record<string, IconName> = {confirmed: 'check', pending: 'cloc
                       ))
                     }
                   </ul>
-                  <p class="ms-embed-foot">Booked with The Calendar Collective</p>
+                  <p class="ms-embed-foot">Booked with {site?.name ?? SITE.name}</p>
                 </div>
               </div>
             </div>
