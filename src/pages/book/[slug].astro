@@ -11,7 +11,9 @@
  *   - otherwise (paid, or guest booking off) → "Sign in to book" with a return URL that
  *     brings the chosen time back (`?start=`)
  * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
- * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md).
+ * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md), or, when the owner
+ * picked their own Ezypay, Stripe or PayPal (Payments screen), that provider's payment window, then
+ * `/thanks-provider/?ref=…` (docs/agent/payments-providers.md).
  * An UNLISTED appointment books the same; its page is `noindex` and `private, no-store`.
  *
  * Several durations (step 2.4): a choice above the calendar; the times are read for the one chosen
@@ -67,14 +69,20 @@ if (unlisted || viaLink) {
 }
 if (viaLink) Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 
-// Prices come from the payments catalogue by KEY (never an amount in code).
-let prices: Price[] = [];
+// Prices come from the payments catalogue by KEY (never an amount in code): the platform's, or the prices
+// at the owner's own provider when they picked one on the Payments screen (`GET /site-api/payments/selling`).
+type Shown = Pick<Price, 'key' | 'name' | 'amountCents' | 'currency'>;
+let prices: Shown[] = [];
 if (appointment && !appointment.free) {
-  const catalogue = await listPrices(Astro.url, {ttlSeconds: 60}).catch(() => null);
-  if (catalogue?.ok) {
-    const byKey = new Map(catalogue.data.prices.map(p => [p.key, p]));
-    prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Price => Boolean(p));
-  }
+  const selling = await read<{provider: string; prices: Shown[]}>(backend(Astro.request).payments.selling.$get()).catch(() => null);
+  const catalogue =
+    selling && selling.provider !== 'platform'
+      ? selling.prices
+      : await listPrices(Astro.url, {ttlSeconds: 60})
+          .then(c => (c.ok ? c.data.prices : []))
+          .catch(() => []);
+  const byKey = new Map<string, Shown>(catalogue.map(p => [p.key, p]));
+  prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Shown => Boolean(p));
 }
 // One-line answers: the input each kind of question gets (the server checks the same formats).
 const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>> = {
@@ -85,7 +93,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
   date: {type: 'date', autocomplete: 'off'},
   url: {type: 'url', autocomplete: 'url', inputmode: 'url', maxlength: BOOKING_LIMITS.url, placeholder: 'https://example.com'},
 };
-const money = (p: Price) => formatMoney(p.amountCents, p.currency, 'en-GB');
+const money = (p: Shown) => formatMoney(p.amountCents, p.currency, 'en-GB');
 const priceText = !appointment || appointment.free
   ? 'Free'
   : prices.length === 1
@@ -455,6 +463,7 @@ const initials = (name: string) =>
     type Slot,
   } from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
+  import {type CheckoutResult, openCheckout} from '../../lib/checkout-session';
   import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
   import {attemptKey, forgetAttempt} from '../../lib/idempotency';
@@ -523,6 +532,9 @@ const initials = (name: string) =>
     let mode: 'guest' | 'user' | null = null;
     let bound = false;
     let gatewaysShown = false;
+    // A booking paid at the owner's own provider (Payments screen): its started checkout, kept so pressing
+    // the button again re-opens the SAME checkout (the time is held for it) instead of booking again.
+    let providerCheckout: {start: string; ref: string; thanks: string; result: CheckoutResult} | null = null;
 
     // A single-use link: its token BEFORE anything rewrites the address (below drops the fragment).
     const viaLink = root.dataset.link === '1';
@@ -742,6 +754,8 @@ const initials = (name: string) =>
         showStep(pick);
         return {ok: false, message: 'Choose a time first.'};
       }
+      if (providerCheckout && providerCheckout.start === chosen.start) return payAtProvider(providerCheckout);
+      providerCheckout = null;
       const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
       const answers: Record<string, string | boolean | string[]> = {};
       for (const field of root.querySelectorAll<HTMLElement>('[data-question]')) {
@@ -805,6 +819,11 @@ const initials = (name: string) =>
         if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {
           return {ok: true, redirect: checkout.redirectUrl};
         }
+        const started = providerCheckoutOf(checkout);
+        if (started) {
+          providerCheckout = {start: body.start, ...started};
+          return payAtProvider(providerCheckout);
+        }
         const booking = data.booking as ConfirmedBooking;
         confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
         return {ok: true};
@@ -838,6 +857,55 @@ const initials = (name: string) =>
         return result;
       }
       return result;
+    }
+
+    /** `{checkout: {id: 'ppc_…', ref, embedded}}` from POST /site-api/bookings when the owner picked their own provider. */
+    function providerCheckoutOf(checkout: unknown): {ref: string; thanks: string; result: CheckoutResult} | null {
+      const c = checkout as {id?: unknown; ref?: unknown; mode?: unknown; embedded?: unknown} | null;
+      if (!c || typeof c.id !== 'string' || !/^ppc_\d{1,9}$/.test(c.id) || !c.embedded || typeof c.embedded !== 'object') return null;
+      const ref = String(c.ref ?? '');
+      if (!/^\d{1,9}$/.test(ref)) return null;
+      const result = {id: c.id, mode: c.mode === 'live' ? 'live' : 'test', embedded: c.embedded} as CheckoutResult;
+      return {ref, thanks: `/thanks-provider/?ref=${ref}`, result};
+    }
+
+    /** Open the provider's payment (a payment window, or its popup); paid → the confirm page. */
+    async function payAtProvider(c: {ref: string; thanks: string; result: CheckoutResult}): Promise<SubmitResult> {
+      const status = form.querySelector<HTMLElement>('[data-form-status]');
+      const say = (message: string) => {
+        if (!status) return;
+        status.textContent = message;
+        status.hidden = false;
+        status.className = 'notice notice-error';
+        status.setAttribute('role', 'alert');
+      };
+      let outcome;
+      try {
+        outcome = await openCheckout(c.result, {
+          getStatus: async () => {
+            const res = await siteFetch(`/site-api/provider-checkout/${c.ref}/status`, {headers: {accept: 'application/json'}});
+            if (!res.ok) return null;
+            const body = (await res.json().catch(() => null)) as {status?: unknown} | null;
+            return typeof body?.status === 'string' ? body.status : null;
+          },
+          onPaid: () => window.location.assign(c.thanks),
+          onDismiss: reason => {
+            if (reason === 'failed') {
+              // The site released the time: book again from the start.
+              providerCheckout = null;
+              say('The payment did not go through, so the time was released. Choose a time and try again.');
+            } else say('The payment window was closed before paying. Press the button to open it again.');
+          },
+        });
+      } catch (error) {
+        return {ok: false, message: error instanceof Error ? error.message : 'The payment window could not be opened. Try again.'};
+      }
+      if (outcome === 'element') {
+        providerCheckout = null;
+        return {ok: false, message: 'This way to pay can’t open on this page. Choose another way to pay, or try again later.'};
+      }
+      if (outcome === 'redirect') return {ok: true};
+      return {ok: true, message: outcome === 'window' ? 'Finish paying in the payment window. This page goes on by itself.' : 'Finish paying in the payment window.'};
     }
 
     function showGateways(ways: {slug: string; name: string}[]) {
