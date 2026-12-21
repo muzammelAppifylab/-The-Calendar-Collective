@@ -41,6 +41,7 @@ import type {PrismaClient} from '../../platform/db';
 import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {meetingLink, startMeeting} from '../../platform/meetings';
+import {ezypayGateways, inCurrentMode} from '../../platform/payment-providers';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {bookingIcs} from '../../domain/ics';
@@ -51,6 +52,8 @@ import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
+import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
+import {pickedProvider} from '../payments/settings';
 import {releaseHosts} from '../pool';
 import {lockAll, lockArgs} from '../host-locks';
 import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, ownBookings, staffScopeSql, adminBookingsWhere, afterBooking, hostOfSql} from '../booking-queries';
@@ -1160,10 +1163,35 @@ export const bookingRoutes = new Hono()
     // still free, and under the meeting limits, is decided in the transaction.
     if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
 
+    // Who takes the money is the owner's pick (src/server/payments/settings.ts): the built-in payments, or
+    // their own Ezypay, Stripe or PayPal. With a provider, the price KEY is its stored row for the mode its
+    // keys are in now: the amount is that row's, never anything the browser sent.
+    const picked = paid ? await pickedProvider(db) : null;
+    let providerPrice: ProviderPriceRow | null = null;
+    if (picked) {
+      providerPrice = picked.mode
+        ? await db.providerPrice.findFirst({
+            where: {provider: picked.provider, mode: picked.mode, key: priceKey!, archivedAt: null},
+            select: {id: true, provider: true, mode: true, providerPriceId: true, amountMinor: true, currency: true, interval: true},
+          })
+        : null;
+      if (!providerPrice || !inCurrentMode(providerPrice)) {
+        return c.json(problem('price_unavailable', 'This appointment can’t be paid for right now. Try again later, or contact the host.'), 409);
+      }
+    }
+
     // A paid booking pays as the person: with several ways to pay, they choose first.
     let gateway = input.gateway;
-    if (paid && !gateway) {
+    if (paid && !gateway && !picked) {
       const ways = await listGateways(c.req.url, priceKey!);
+      if (ways.ok && ways.data.length > 1) {
+        return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
+      }
+      if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
+    }
+    // Ezypay with several gateways connected (Stripe, Xendit, Razorpay, PayPal): the buyer picks, the same way.
+    if (picked?.provider === 'ezypay' && !gateway) {
+      const ways = await ezypayGateways();
       if (ways.ok && ways.data.length > 1) {
         return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
       }
@@ -1256,6 +1284,61 @@ export const bookingRoutes = new Hono()
       return c.json({booking: view, redirectUrl: a.confirmationRedirectUrl, checkout: null}, 201);
     }
 
+    // The checkout never started: the hold is cancelled and its time freed, the single-use link gets its use
+    // back (nothing was booked), and the attempt's key is freed with it: a retry (the page keeps the key after a
+    // 5xx) makes a NEW attempt, never a checkout for this cancelled booking whose payment nothing would accept.
+    const releaseHold = () => db.$executeRaw`
+        WITH c AS (
+          UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
+            "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+          WHERE "id" = ${id} AND "status" = 'PENDING_PAYMENT'
+          RETURNING "id"
+        ),
+        ${releaseHosts(Prisma.sql`c`)},
+        lk AS (
+          UPDATE "one_off_links" SET "uses" = "uses" - 1
+          WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        ),
+        k AS (
+          DELETE FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        )
+        SELECT count(*) FROM h`;
+
+    if (providerPrice) {
+      // The owner's own provider: a checkout row for this hold, then the provider's checkout for the STORED price.
+      const started = await startProviderCheckout(db, {
+        bookingId: id,
+        userId: userId!,
+        price: providerPrice,
+        origin: new URL(c.req.url).origin,
+        cancelPath: input.cancelPath ?? `/book/${a.slug}/`,
+        gateway: gateway ?? null,
+      });
+      if (!started.ok) {
+        if (started.code === 'not_pending') return c.json(problem('booking_not_pending', 'This booking is no longer waiting for payment.'), 409);
+        await releaseHold();
+        const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
+        return c.json(problem('checkout_failed', 'The payment could not be started. Try again in a minute.'), status);
+      }
+      return c.json(
+        {
+          booking: view,
+          redirectUrl: a.confirmationRedirectUrl,
+          checkout: {
+            id: bookingCheckoutId(started.checkoutId),
+            ref: started.checkoutId,
+            provider: providerPrice.provider,
+            mode: providerPrice.mode,
+            embedded: started.step,
+            redirectUrl: null,
+          },
+        },
+        201
+      );
+    }
+
     // Paid: the platform's checkout for the price KEY (it charges the catalogue's amount).
     const started = await createCheckout(c.req.url, {
       price: priceKey!,
@@ -1270,27 +1353,7 @@ export const bookingRoutes = new Hono()
       ...(gateway ? {gateway} : {}),
     });
     if (!started.ok) {
-      await db.$executeRaw`
-        WITH c AS (
-          UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
-            "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
-          WHERE "id" = ${id} AND "status" = 'PENDING_PAYMENT'
-          RETURNING "id"
-        ),
-        ${releaseHosts(Prisma.sql`c`)},
-        -- The checkout never started: the single-use link gets its use back (nothing was booked).
-        lk AS (
-          UPDATE "one_off_links" SET "uses" = "uses" - 1
-          WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
-          RETURNING "id"
-        ),
-        -- The attempt's key is freed with it: a retry (the page keeps the key after a 5xx) makes a NEW
-        -- attempt, never a checkout for this cancelled booking whose payment nothing would accept.
-        k AS (
-          DELETE FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} AND EXISTS (SELECT 1 FROM c)
-          RETURNING "id"
-        )
-        SELECT count(*) FROM h`;
+      await releaseHold();
       const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
       return c.json(problem(started.code.toLowerCase(), started.message), status);
     }

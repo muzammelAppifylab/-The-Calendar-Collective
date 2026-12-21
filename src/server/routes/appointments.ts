@@ -46,7 +46,7 @@ import {background} from '../../platform/auth/kit';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
 import {can as canFor, forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {listPrices} from '../../platform/payments';
+import {sellingCatalogue} from '../payments/settings';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
 import {
@@ -1219,12 +1219,15 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
   };
 }
 
-/** Unknown or recurring price keys → a field message; null when every key is a one-time price. */
-async function checkPrices(requestUrl: string, keys: string[] | undefined): Promise<{fields?: Fields; unavailable?: string} | null> {
+/**
+ * Unknown or recurring price keys → a field message; null when every key is a one-time price in the catalogue
+ * the owner picked (the built-in payments', or their own provider's in the mode its keys are in now).
+ */
+async function checkPrices(db: PrismaClient, requestUrl: string, keys: string[] | undefined): Promise<{fields?: Fields; unavailable?: string} | null> {
   if (!keys?.length) return null;
-  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60});
+  const catalogue = await sellingCatalogue(db, requestUrl);
   if (!catalogue.ok) return {unavailable: catalogue.message};
-  const byKey = new Map(catalogue.data.prices.map(p => [p.key, p]));
+  const byKey = new Map(catalogue.prices.map(p => [p.key, p]));
   const bad = keys.find(k => byKey.get(k)?.interval !== 'one_time');
   return bad ? {fields: {priceKeys: `"${bad}" is not a one-time price in the catalogue.`}} : null;
 }
@@ -1513,15 +1516,12 @@ const hostLimitsOf = (hostId: number, row: {maxPerDay: number | null; maxPerWeek
 
 export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
-  .get('/prices', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
-    // Recurring prices are left out: a booking is paid once.
-    const catalogue = await listPrices(c.req.url, {ttlSeconds: 60});
+  .get('/prices', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    // The catalogue the owner picked (built-in, or their own provider's); recurring prices left out: a booking is paid once.
+    const catalogue = await sellingCatalogue(c.var.db, c.req.url);
     if (!catalogue.ok) return c.json(problem('payments_unavailable', catalogue.message), 503);
-    const prices: PriceOption[] = catalogue.data.prices
-      .filter(p => p.interval === 'one_time')
-      .slice(0, 100)
-      .map(p => ({key: p.key, name: p.name, amountCents: p.amountCents, currency: p.currency, interval: p.interval}));
-    return c.json({prices, ready: catalogue.data.ready, mode: catalogue.data.mode});
+    const prices: PriceOption[] = catalogue.prices;
+    return c.json({prices, ready: catalogue.ready, mode: catalogue.mode, provider: catalogue.provider});
   })
 
   .get('/host-limits', hostQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -1603,7 +1603,7 @@ export const appointmentRoutes = new Hono()
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
     const [host, prices, scheduleOk, people] = await Promise.all([
       hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(c.req.url, input.priceKeys),
+      checkPrices(db, c.req.url, input.priceKeys),
       scheduleOf(db, hostId, input.scheduleId),
       input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], scope, me) : null,
     ]);
@@ -1704,7 +1704,7 @@ export const appointmentRoutes = new Hono()
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(c.req.url, newPrices ? input.priceKeys : undefined),
+      checkPrices(db, c.req.url, newPrices ? input.priceKeys : undefined),
       checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
       input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
     ]);
