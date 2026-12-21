@@ -9,6 +9,7 @@ import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
+import {readScope, requireReadOr} from '../read-access';
 import {isTimeZone} from '../slots';
 import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, parseWeeklyHours, type OverrideRow, type WeeklyRow} from './appointments';
 
@@ -18,7 +19,8 @@ import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, pars
  * save clears the cached view of each of them (`clearAppointmentCaches`). docs/API.md has every
  * request and answer.
  *
- * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own):
+ * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own); the GETs also
+ * `site:setup:read` (every host's, read-only):
  *   GET    /site-api/schedules?ownerId=     a host's schedules (default: mine), the default first
  *   GET    /site-api/schedules/:id
  *   POST   /site-api/schedules              {ownerId?, name, timezone, isDefault?, weeklyHours, dateOverrides}
@@ -35,22 +37,30 @@ const idOf = (value: unknown) => {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 };
 
+/** How much of everyone's availability the viewer reaches: a GET (`reading`) counts `site:setup:read` too. */
+const scheduleScope = (c: Context, reading: boolean) =>
+  reading ? readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE) : permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE);
+
 /**
  * Whose schedules or time off a request is about: mine by default; another user only for holders of
- * `site:schedule:manage` (all), and only an active user. Anything else is null: the route answers 404.
+ * `site:schedule:manage` (all; on a GET, `reading`, `site:setup:read` too), and only an active user. Anything
+ * else is null: the route answers 404.
  */
-export async function ownerFor(c: Context, db: PrismaClient, asked: number | undefined): Promise<number | null> {
+export async function ownerFor(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
   if (asked === undefined || asked === me) return me;
-  if ((await permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE)) !== 'all') return null;
+  if ((await scheduleScope(c, reading)) !== 'all') return null;
   const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
   return user?.id ?? null;
 }
 
-/** Which rows the viewer may manage: every host's (`all`, `site:schedule:manage`) or only their own (`me`). */
-export async function ownScope(c: Context): Promise<{all: boolean; me: number}> {
+/**
+ * Which rows the viewer may manage: every host's (`all`, `site:schedule:manage`) or only their own (`me`). A GET
+ * (`reading`) sees every host's with `site:setup:read` too; a write never does.
+ */
+export async function ownScope(c: Context, reading = false): Promise<{all: boolean; me: number}> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return {all: (await permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE)) === 'all', me};
+  return {all: (await scheduleScope(c, reading)) === 'all', me};
 }
 
 /** `?ownerId=` / `?hostId=`: absent = mine; anything but an id is a 404. */
@@ -153,8 +163,8 @@ const notFound = (c: Context) => c.json(problem('not_found', 'No such schedule.'
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 
 export const scheduleRoutes = new Hono()
-  .get('/', ownerQuery('ownerId'), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
-    const owner = await ownerFor(c, c.var.db, c.req.valid('query').owner);
+  .get('/', ownerQuery('ownerId'), withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const owner = await ownerFor(c, c.var.db, c.req.valid('query').owner, true);
     if (!owner) return c.json(problem('not_found', 'No such host.'), 404);
     // Bounded by the per-host cap (`schedulesPerHost`), so one page. Index: (owner_id, id).
     const rows = await c.var.db.availabilitySchedule.findMany({
@@ -167,9 +177,9 @@ export const scheduleRoutes = new Hono()
     return c.json({items: rows.map(toSummary)});
   })
 
-  .get('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+  .get('/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c);
+    const {all, me} = await ownScope(c, true);
     const row = id ? await c.var.db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: detailSelect}) : null;
     if (!row) return notFound(c);
     c.header('Cache-Control', 'private, no-store');

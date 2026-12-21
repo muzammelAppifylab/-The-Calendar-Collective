@@ -16,7 +16,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
 import {webhookDeliveriesQuery, webhooksQuery} from '../queries';
-import {when} from '../shared';
+import {useMe, when} from '../shared';
 import {
   Badge,
   Button,
@@ -32,6 +32,7 @@ import {
   Menu,
   Notice,
   PageHeader,
+  ReadOnlyBadge,
   StatusBadge,
   type Tone,
   useConfirm,
@@ -44,6 +45,7 @@ import {
  * sent to other services (`/site-api/webhooks`, docs/API.md). Add a receiver (its signing secret is shown
  * ONCE), choose its events, send a test, make a new secret, turn it off or on, delete it, and see its
  * recent deliveries. A receiver that answers 410, or fails for 24 hours, is turned off by the site.
+ * `seeWebhooks` alone (the store demo): the receivers and their deliveries, read-only (never a secret).
  */
 
 const STATUS: Record<SubscriptionStatus, {label: string; tone: Tone}> = {
@@ -301,6 +303,8 @@ function DeliveriesDrawer({webhook, onClose}: {webhook: WebhookSubscription | nu
 }
 
 export function Webhooks() {
+  const me = useMe();
+  const readOnly = Boolean(me.data && !me.data.abilities.manageWebhooks);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -337,44 +341,58 @@ export function Webhooks() {
   });
   const remove = useMutation({mutationFn: (id: number) => bookingApi.deleteWebhook(id), onSuccess: refresh});
 
-  const menu = (w: WebhookSubscription) => (
-    <Menu
-      label={`Actions for the webhook to ${hostOf(w.url)}`}
-      items={[
-        {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(w)},
-        {label: 'Send a test', icon: 'zap', onSelect: () => test.mutate(w)},
-        {label: 'Recent deliveries', icon: 'list', onSelect: () => setLog(w)},
-        {label: w.status === 'active' ? 'Turn off' : 'Turn on', icon: w.status === 'active' ? 'ban' : 'check', onSelect: () => toggle.mutate(w)},
-        {
-          label: 'New secret',
-          icon: 'key',
-          onSelect: () =>
-            void confirm({
-              title: 'Make a new secret?',
-              body: 'The current secret stops working at once: requests are signed with the new one, so update your receiver straight after.',
-              confirmLabel: 'Make a new secret',
-              pendingLabel: 'Making…',
-              action: () => rotate.mutateAsync(w),
-            }),
-        },
-        'separator',
-        {
-          label: 'Delete',
-          icon: 'trash',
-          danger: true,
-          onSelect: () =>
-            void confirm({
-              title: `Delete the webhook to ${hostOf(w.url)}?`,
-              body: 'Nothing more is sent to it, and its delivery history is removed.',
-              confirmLabel: 'Delete webhook',
-              pendingLabel: 'Deleting…',
-              action: () => remove.mutateAsync(w.id),
-            }).then(ok => ok && toast.success('Webhook deleted.')),
-        },
-      ]}
-    />
-  );
+  const menu = (w: WebhookSubscription) =>
+    readOnly ? (
+      <Menu label={`Actions for the webhook to ${hostOf(w.url)}`} items={[{label: 'Recent deliveries', icon: 'list', onSelect: () => setLog(w)}]} />
+    ) : (
+      <Menu
+        label={`Actions for the webhook to ${hostOf(w.url)}`}
+        items={[
+          {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(w)},
+          {label: 'Send a test', icon: 'zap', onSelect: () => test.mutate(w)},
+          {label: 'Recent deliveries', icon: 'list', onSelect: () => setLog(w)},
+          {label: w.status === 'active' ? 'Turn off' : 'Turn on', icon: w.status === 'active' ? 'ban' : 'check', onSelect: () => toggle.mutate(w)},
+          {
+            label: 'New secret',
+            icon: 'key',
+            onSelect: () =>
+              void confirm({
+                title: 'Make a new secret?',
+                body: 'The current secret stops working at once: requests are signed with the new one, so update your receiver straight after.',
+                confirmLabel: 'Make a new secret',
+                pendingLabel: 'Making…',
+                action: () => rotate.mutateAsync(w),
+              }),
+          },
+          'separator',
+          {
+            label: 'Delete',
+            icon: 'trash',
+            danger: true,
+            onSelect: () =>
+              void confirm({
+                title: `Delete the webhook to ${hostOf(w.url)}?`,
+                body: 'Nothing more is sent to it, and its delivery history is removed.',
+                confirmLabel: 'Delete webhook',
+                pendingLabel: 'Deleting…',
+                action: () => remove.mutateAsync(w.id),
+              }).then(ok => ok && toast.success('Webhook deleted.')),
+          },
+        ]}
+      />
+    );
 
+  const testColumn: Column<WebhookSubscription> = {
+    key: 'test',
+    header: 'Test',
+    width: 'shrink',
+    hideOnMobile: true,
+    cell: w => (
+      <Button size="sm" variant="secondary" icon="zap" pending={test.isPending && test.variables?.id === w.id} pendingLabel="Sending…" onClick={() => test.mutate(w)}>
+        Send a test
+      </Button>
+    ),
+  };
   const columns: Column<WebhookSubscription>[] = [
     {
       key: 'url',
@@ -398,17 +416,8 @@ export function Webhooks() {
         </span>
       ),
     },
-    {
-      key: 'test',
-      header: 'Test',
-      width: 'shrink',
-      hideOnMobile: true,
-      cell: w => (
-        <Button size="sm" variant="secondary" icon="zap" pending={test.isPending && test.variables?.id === w.id} pendingLabel="Sending…" onClick={() => test.mutate(w)}>
-          Send a test
-        </Button>
-      ),
-    },
+    // A test sends a request: not for a read-only viewer.
+    ...(readOnly ? [] : [testColumn]),
     {key: 'actions', header: 'Actions', actions: true, cell: menu},
   ];
 
@@ -422,9 +431,13 @@ export function Webhooks() {
         title="Webhooks"
         description="Send booking events to your other tools (a CRM, Zapier, your own app) the moment they happen."
         actions={
-          <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || list.isPending}>
-            New webhook
-          </Button>
+          readOnly ? (
+            <ReadOnlyBadge />
+          ) : (
+            <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || list.isPending}>
+              New webhook
+            </Button>
+          )
         }
       />
       {rotated && (
@@ -450,9 +463,11 @@ export function Webhooks() {
               icon="code"
               title="No webhooks yet"
               action={
-                <Button icon="plus" onClick={() => setDrawer('new')}>
-                  New webhook
-                </Button>
+                readOnly ? undefined : (
+                  <Button icon="plus" onClick={() => setDrawer('new')}>
+                    New webhook
+                  </Button>
+                )
               }>
               Add a receiver to hear about new, moved, cancelled and missed bookings.
             </EmptyState>

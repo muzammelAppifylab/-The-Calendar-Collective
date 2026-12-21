@@ -34,6 +34,8 @@ import {
   Menu,
   type MenuItem,
   PageHeader,
+  ReadOnlyBadge,
+  ReadOnlyFields,
   rules,
   Select,
   Switch,
@@ -46,7 +48,8 @@ import {
  * `/dashboard/availability`: a host's reusable schedules and their time off (`/site-api/schedules`,
  * `/site-api/time-off`). Appointments LINK to a schedule (picked in the appointment form), so editing
  * one here changes every appointment that uses it. Time off blocks every appointment the host has.
- * Holders of `manageSchedules` + `manageUsers` can pick another host; the server checks again.
+ * Holders of `manageSchedules` + `manageUsers` can pick another host; the server checks again. A viewer with
+ * only `seeSetup` (the store demo) sees every host's, read-only: nothing to create, edit or delete.
  */
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -63,6 +66,7 @@ function ScheduleDrawer({
   editingId,
   ownerId,
   onClose,
+  readOnly,
 }: {
   open: boolean;
   /** null = a new schedule. */
@@ -70,6 +74,8 @@ function ScheduleDrawer({
   /** Whose (null = the viewer's): only for a new one. */
   ownerId: number | null;
   onClose: () => void;
+  /** Shown, never saved (`seeSetup` only). */
+  readOnly: boolean;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -158,9 +164,11 @@ function ScheduleDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={isNew ? 'New schedule' : 'Edit schedule'}
+      title={readOnly ? (editing?.name ?? 'Schedule') : isNew ? 'New schedule' : 'Edit schedule'}
       description={
-        isNew
+        readOnly
+          ? 'You can see this schedule but not change it.'
+          : isNew
           ? 'Hours you can reuse: pick this schedule in any appointment’s Availability.'
           : editing?.appointmentCount
             ? `${plural(editing.appointmentCount, 'appointment uses', 'appointments use')} this schedule: saving changes the hours of every one of them.`
@@ -168,18 +176,28 @@ function ScheduleDrawer({
       }
       onSubmit={event => {
         event.preventDefault();
+        if (readOnly) return;
         setTried(true);
         submit(event);
       }}
       footer={
-        <>
-          <Button variant="secondary" onClick={close} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!isNew && !editing}>
-            {isNew ? 'Create schedule' : 'Save schedule'}
-          </Button>
-        </>
+        readOnly ? (
+          <>
+            <ReadOnlyBadge />
+            <Button variant="secondary" onClick={close}>
+              Close
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={save.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!isNew && !editing}>
+              {isNew ? 'Create schedule' : 'Save schedule'}
+            </Button>
+          </>
+        )
       }>
       {!isNew && detail.error ? (
         <ErrorNote error={detail.error} title="The schedule could not load" />
@@ -187,23 +205,25 @@ function ScheduleDrawer({
         <LoadingBlock rows={6} />
       ) : (
         // `appt-form`: the hours editor's styles, the same as in the appointment form.
-        <div className="appt-form form-stack">
-          <Field id="f-name" label="Name" error={form.error('name')}>
-            <input {...form.field('name')} autoComplete="off" placeholder="Working hours" />
-          </Field>
-          <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="The hours below are in this zone; guests see times in their own.">
-            <Select {...form.field('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
-          </Field>
-          <Switch
-            label="Default schedule"
-            description={editing?.isDefault ? 'New appointments start on it. To change that, make another schedule the default.' : 'New appointments start on it.'}
-            checked={makeDefault}
-            onChange={setMakeDefault}
-            disabled={Boolean(editing?.isDefault)}
-          />
-          <HoursEditor week={week} setWeek={setWeek} overrides={overrides} setOverrides={setOverrides} weekError={weekError} overridesError={overridesError} />
-          {otherError && <ErrorNote error={save.error!} title="Not saved" />}
-        </div>
+        <ReadOnlyFields readOnly={readOnly}>
+          <div className="appt-form form-stack">
+            <Field id="f-name" label="Name" error={form.error('name')}>
+              <input {...form.field('name')} autoComplete="off" placeholder="Working hours" />
+            </Field>
+            <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="The hours below are in this zone; guests see times in their own.">
+              <Select {...form.field('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
+            </Field>
+            <Switch
+              label="Default schedule"
+              description={editing?.isDefault ? 'New appointments start on it. To change that, make another schedule the default.' : 'New appointments start on it.'}
+              checked={makeDefault}
+              onChange={setMakeDefault}
+              disabled={Boolean(editing?.isDefault)}
+            />
+            <HoursEditor week={week} setWeek={setWeek} overrides={overrides} setOverrides={setOverrides} weekError={weekError} overridesError={overridesError} />
+            {otherError && <ErrorNote error={save.error!} title="Not saved" />}
+          </div>
+        </ReadOnlyFields>
       )}
     </Drawer>
   );
@@ -383,7 +403,8 @@ export function Availability() {
   const me = useMe();
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
-  const canPickHost = Boolean(abilities?.manageSchedules && abilities?.manageUsers);
+  const readOnly = Boolean(abilities && !abilities.manageSchedules && !abilities.manageOwnSchedules);
+  const canPickHost = Boolean((abilities?.manageSchedules || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -420,7 +441,8 @@ export function Availability() {
     return [{value: '', label: 'You'}, ...list];
   }, [hosts.data, viewerId]);
 
-  const scheduleMenu = (s: ScheduleSummary): MenuItem[] => [
+  const scheduleMenu = (s: ScheduleSummary): MenuItem[] => (readOnly ? [{label: 'View', icon: 'eye', onSelect: () => setScheduleDrawer(s.id)}] : editMenu(s));
+  const editMenu = (s: ScheduleSummary): MenuItem[] => [
     {label: 'Edit', icon: 'pencil', onSelect: () => setScheduleDrawer(s.id)},
     ...(s.isDefault ? [] : [{label: 'Make default', icon: 'check' as const, onSelect: () => makeDefault.mutate(s)}]),
     'separator',
@@ -463,36 +485,38 @@ export function Availability() {
     {key: 'actions', header: 'Actions', actions: true, cell: s => <Menu label={`Actions for ${s.name}`} items={scheduleMenu(s)} />},
   ];
 
+  // Its actions (edit, delete) only for those who may change it.
+  const timeOffActions: Column<TimeOff> = {
+    key: 'actions',
+    header: 'Actions',
+    actions: true,
+    cell: t => (
+      <Menu
+        label={`Actions for time off ${describeTimeOff(t)}`}
+        items={[
+          {label: 'Edit', icon: 'pencil', onSelect: () => setTimeOffDrawer(t)},
+          'separator',
+          {
+            label: 'Delete',
+            icon: 'trash',
+            danger: true,
+            onSelect: () =>
+              void confirm({
+                title: 'Delete this time off?',
+                body: `${describeTimeOff(t)} becomes bookable again during the host’s hours.`,
+                confirmLabel: 'Delete time off',
+                pendingLabel: 'Deleting…',
+                action: () => removeTimeOff.mutateAsync(t.id),
+              }).then(ok => ok && toast.success('Time off deleted.')),
+          },
+        ]}
+      />
+    ),
+  };
   const timeOffColumns: Column<TimeOff>[] = [
     {key: 'when', header: 'When', cell: t => <span className="cell-title">{describeTimeOff(t)}</span>},
     {key: 'note', header: 'Note', hideOnMobile: true, cell: t => t.note ?? <span className="muted">—</span>},
-    {
-      key: 'actions',
-      header: 'Actions',
-      actions: true,
-      cell: t => (
-        <Menu
-          label={`Actions for time off ${describeTimeOff(t)}`}
-          items={[
-            {label: 'Edit', icon: 'pencil', onSelect: () => setTimeOffDrawer(t)},
-            'separator',
-            {
-              label: 'Delete',
-              icon: 'trash',
-              danger: true,
-              onSelect: () =>
-                void confirm({
-                  title: 'Delete this time off?',
-                  body: `${describeTimeOff(t)} becomes bookable again during the host’s hours.`,
-                  confirmLabel: 'Delete time off',
-                  pendingLabel: 'Deleting…',
-                  action: () => removeTimeOff.mutateAsync(t.id),
-                }).then(ok => ok && toast.success('Time off deleted.')),
-            },
-          ]}
-        />
-      ),
-    },
+    ...(readOnly ? [] : [timeOffActions]),
   ];
 
   const scheduleBusy = (makeDefault.isPending && makeDefault.variables?.id) || (removeSchedule.isPending && removeSchedule.variables) || null;
@@ -504,9 +528,13 @@ export function Availability() {
         title="Availability"
         description="Reusable schedules and time off. An appointment that uses a schedule follows every change to it; time off blocks every appointment of the host."
         actions={
-          <Button icon="plus" onClick={() => setScheduleDrawer('new')} disabled={full}>
-            New schedule
-          </Button>
+          readOnly ? (
+            <ReadOnlyBadge />
+          ) : (
+            <Button icon="plus" onClick={() => setScheduleDrawer('new')} disabled={full}>
+              New schedule
+            </Button>
+          )
         }
       />
       {canPickHost && (
@@ -539,9 +567,11 @@ export function Availability() {
               icon="clock"
               title="No schedules yet"
               action={
-                <Button icon="plus" onClick={() => setScheduleDrawer('new')}>
-                  New schedule
-                </Button>
+                readOnly ? undefined : (
+                  <Button icon="plus" onClick={() => setScheduleDrawer('new')}>
+                    New schedule
+                  </Button>
+                )
               }>
               Make one for your usual hours, then use it in as many appointments as you like.
             </EmptyState>
@@ -553,9 +583,11 @@ export function Availability() {
         title="Time off"
         description="Still to come, soonest first."
         actions={
-          <Button variant="secondary" icon="plus" onClick={() => setTimeOffDrawer('new')}>
-            Add time off
-          </Button>
+          readOnly ? undefined : (
+            <Button variant="secondary" icon="plus" onClick={() => setTimeOffDrawer('new')}>
+              Add time off
+            </Button>
+          )
         }>
         <DataTable
           caption="Time off"
@@ -573,7 +605,7 @@ export function Availability() {
         />
       </Card>
       <LoadMore query={timeOff} />
-      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} onClose={() => setScheduleDrawer(null)} />
+      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
       <TimeOffDrawer open={timeOffDrawer !== null} editing={typeof timeOffDrawer === 'object' ? timeOffDrawer : null} hostId={hostId} onClose={() => setTimeOffDrawer(null)} />
     </div>
   );

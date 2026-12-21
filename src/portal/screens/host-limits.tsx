@@ -6,14 +6,15 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {hostLimitsQuery, hostsQuery} from '../queries';
 import {useMe} from '../shared';
-import {Button, Drawer, ErrorNote, Field, LoadingBlock, Select, useForm, useToast} from '../ui';
+import {Button, Drawer, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, ReadOnlyFields, Select, useForm, useToast} from '../ui';
 
 /**
  * "Meeting limits", opened from the Appointments screen: the most meetings a host takes across EVERY
  * appointment they host, a day, a week and a month (`GET/PUT /site-api/appointments/host-limits`).
  * A host edits their own. Someone who picks hosts in the appointment form (`manageAppointments` +
  * `manageUsers`) can pick any host here too; the server checks both again.
- * Each appointment has its own limits too, in its form; whichever is reached first wins.
+ * Each appointment has its own limits too, in its form; whichever is reached first wins. `readOnly` (only
+ * `seeSetup`, the store demo): any host's limits are shown, never saved.
  */
 
 const EMPTY = {maxPerDay: '', maxPerWeek: '', maxPerMonth: ''};
@@ -35,11 +36,11 @@ const valuesOf = (l: HostLimits): Values => ({
 });
 const numberOf = (value: string) => (value.trim() ? Number(value) : null);
 
-export function HostLimitsDrawer({open, onClose}: {open: boolean; onClose: () => void}) {
+export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boolean; onClose: () => void; readOnly?: boolean}) {
   const me = useMe();
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
-  const canPickHost = Boolean(abilities?.manageAppointments && abilities?.manageUsers);
+  const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const toast = useToast();
   // The host whose limits are shown: null = the viewer.
@@ -92,16 +93,25 @@ export function HostLimitsDrawer({open, onClose}: {open: boolean; onClose: () =>
       dismissible={!save.isPending}
       title="Meeting limits"
       description="The most meetings a host takes across all their appointments. Each appointment can have its own limits too: whichever is reached first applies."
-      onSubmit={form.submit(values => save.mutate(values))}
+      onSubmit={readOnly ? event => event.preventDefault() : form.submit(values => save.mutate(values))}
       footer={
-        <>
-          <Button variant="secondary" onClick={close} disabled={save.isPending}>
-            Cancel
-          </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={limits.isPending || Boolean(limits.error)}>
-            Save limits
-          </Button>
-        </>
+        readOnly ? (
+          <>
+            <ReadOnlyBadge />
+            <Button variant="secondary" onClick={close}>
+              Close
+            </Button>
+          </>
+        ) : (
+          <>
+            <Button variant="secondary" onClick={close} disabled={save.isPending}>
+              Cancel
+            </Button>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={limits.isPending || Boolean(limits.error)}>
+              Save limits
+            </Button>
+          </>
+        )
       }>
       <div className="form-stack">
         {canPickHost && (
@@ -122,17 +132,19 @@ export function HostLimitsDrawer({open, onClose}: {open: boolean; onClose: () =>
         ) : (
           <>
             <p className="muted">Counted in each appointment's time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
-            <div className="form-grid">
-              <Field id="f-maxPerDay" label="A day" optional error={form.error('maxPerDay')}>
-                <input {...form.field('maxPerDay')} inputMode="numeric" placeholder="No limit" />
-              </Field>
-              <Field id="f-maxPerWeek" label="A week" optional error={form.error('maxPerWeek')}>
-                <input {...form.field('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
-              </Field>
-              <Field id="f-maxPerMonth" label="A month" optional error={form.error('maxPerMonth')}>
-                <input {...form.field('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
-              </Field>
-            </div>
+            <ReadOnlyFields readOnly={readOnly}>
+              <div className="form-grid">
+                <Field id="f-maxPerDay" label="A day" optional error={form.error('maxPerDay')}>
+                  <input {...form.field('maxPerDay')} inputMode="numeric" placeholder="No limit" />
+                </Field>
+                <Field id="f-maxPerWeek" label="A week" optional error={form.error('maxPerWeek')}>
+                  <input {...form.field('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
+                </Field>
+                <Field id="f-maxPerMonth" label="A month" optional error={form.error('maxPerMonth')}>
+                  <input {...form.field('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
+                </Field>
+              </div>
+            </ReadOnlyFields>
           </>
         )}
         {fieldError && <ErrorNote error={save.error} title="Not saved" />}

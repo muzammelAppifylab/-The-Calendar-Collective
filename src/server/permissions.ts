@@ -169,6 +169,31 @@ export const CATALOGUE = definePermissions({
     group: 'Integrations',
     ability: 'manageWebhooks',
   },
+  /**
+   * See the booking setup without changing it: appointments (Magic Slots included), availability, automations,
+   * single-use links, host pages and limits, booking settings. Every GET of those screens lets it in and shows every
+   * host's rows; every write still needs its manage codename (`src/server/read-access.ts`). The store preview's
+   * read-only demo admin holds it (`prisma/demo-login.sql`).
+   */
+  SETUP_READ: {
+    codename: 'site:setup:read',
+    title: 'See the booking setup',
+    description: 'See every appointment, availability, automation, single-use link, host page and the booking settings, without changing them.',
+    group: 'Appointments',
+    ability: 'seeSetup',
+    roles: ['admin'],
+  },
+  /**
+   * See the webhooks and their deliveries without changing them (never a signing secret: only its last 4). Like
+   * `site:webhook:manage`, no role gets it by default (owners hold `*`): a webhook's address can carry a token.
+   */
+  WEBHOOK_READ: {
+    codename: 'site:webhook:read',
+    title: 'See webhooks',
+    description: 'See the webhooks and their deliveries, without changing them or seeing their secrets.',
+    group: 'Integrations',
+    ability: 'seeWebhooks',
+  },
 });
 
 /** Codenames by key: `PERMISSIONS.APPOINTMENT_MANAGE` is `'site:appointment:manage'`. */

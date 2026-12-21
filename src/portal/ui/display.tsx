@@ -164,6 +164,31 @@ export function Badge({tone = 'neutral', icon, children}: {tone?: Tone; icon?: I
 }
 
 /**
+ * "Read-only": the viewer may see this screen but not change it (a read permission such as `seeSetup`,
+ * no manage one). Put it in the page header's actions where the Create / Save buttons would be.
+ */
+export function ReadOnlyBadge() {
+  return (
+    <Badge tone="neutral" icon="eye">
+      Read-only
+    </Badge>
+  );
+}
+
+/**
+ * A form's fields, shown but not editable when `readOnly` (a disabled `<fieldset>` disables every input
+ * and button in it). Otherwise its children as they are.
+ */
+export function ReadOnlyFields({readOnly, children}: {readOnly: boolean; children: ReactNode}) {
+  if (!readOnly) return <>{children}</>;
+  return (
+    <fieldset className="read-only-fields" disabled>
+      {children}
+    </fieldset>
+  );
+}
+
+/**
  * A record's state with a dot: Active, Suspended, Open, Draft… Map YOUR
  * statuses to tones once (`STATUS_TONES` in the screen) and use this
  * everywhere that status shows.

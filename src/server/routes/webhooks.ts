@@ -17,6 +17,7 @@ import {
 import {audit} from '../../platform/auth';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {PERMISSIONS} from '../permissions';
+import {requireReadOr} from '../read-access';
 import {sendTestWebhook} from '../webhooks/deliver';
 import {newWebhookSecret} from '../webhooks/sign';
 import {webhookUrlProblem} from '../webhooks/url';
@@ -24,7 +25,8 @@ import {webhookUrlProblem} from '../webhooks/url';
 /**
  * Outgoing webhooks (docs/CALENDLY-PARITY-DESIGN.md step 2.6; docs/API.md has every request and answer, and
  * how a receiver checks a signature). Holders of `site:webhook:manage` only: no role has it by default, the
- * owner always (`*`). Anything missing is a 404. As Event's `admin-webhooks.ts`:
+ * owner always (`*`). The two GETs also let in `site:webhook:read` (read-only; the secret never, as for everyone).
+ * Anything missing is a 404. As Event's `admin-webhooks.ts`:
  *
  *   GET    /site-api/webhooks                     every subscription (at most 20; the secret never, only its last 4)
  *   POST   /site-api/webhooks                     {url, events, notifyEmail?} -> 201 {subscription, secret}: the secret ONCE
@@ -156,7 +158,7 @@ const pageQuery = validator('query', (value, c) => {
 });
 
 export const webhookRoutes = new Hono()
-  .get('/', withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
+  .get('/', withViewer, requireAuth, requireReadOr(PERMISSIONS.WEBHOOK_READ, PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     // Bounded by the cap; index (status, id) isn't needed for 20 rows.
     const rows = await c.var.db.webhookSubscription.findMany({select, orderBy: {id: 'asc'}, take: L.subscriptions});
     c.header('Cache-Control', 'private, no-store');
@@ -256,7 +258,7 @@ export const webhookRoutes = new Hono()
     return c.json({ok: r.ok, status: r.status, error: r.error, eventId: r.eventId});
   })
 
-  .get('/:id/deliveries', pageQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
+  .get('/:id/deliveries', pageQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.WEBHOOK_READ, PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return notFound(c);
     const {before} = c.req.valid('query');

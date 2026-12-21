@@ -877,6 +877,16 @@ main.app-gate {
 
 /* ----------------------------------------------------------- badges -- */
 
+/* A read-only viewer's form (`ReadOnlyFields`): no frame of its own, its fields spaced as its parent's, inert. */
+.read-only-fields {
+  display: grid;
+  gap: inherit;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
 .badge {
   display: inline-flex;
   align-items: center;

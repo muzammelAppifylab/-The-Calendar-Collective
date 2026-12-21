@@ -46,6 +46,8 @@ import {
   LoadingBlock,
   Notice,
   RadioCards,
+  ReadOnlyBadge,
+  ReadOnlyFields,
   rules,
   Select,
   useForm,
@@ -338,9 +340,12 @@ export function AppointmentDrawer({
   loadError,
   onClose,
   onSaved,
+  readOnly = false,
 }: {
   open: boolean;
   mode: 'new' | 'edit';
+  /** Shown, never saved: the viewer only sees the setup (`seeSetup`, the store demo). */
+  readOnly?: boolean;
   /** The appointment to edit (null while it loads, and when creating). */
   editing: AppointmentAdmin | null;
   /** The appointment to edit is still loading. */
@@ -353,7 +358,8 @@ export function AppointmentDrawer({
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
   const canMagic = Boolean(abilities?.manageMagicSlots);
-  const canPickHost = Boolean(abilities?.manageAppointments && abilities?.manageUsers);
+  // A read-only viewer sees the host and schedule an appointment has (the pickers list them, disabled).
+  const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const toast = useToast();
 
@@ -443,7 +449,7 @@ export function AppointmentDrawer({
   // Schedules are the host's: the picker lists the chosen host's (all of them for `manageSchedules`,
   // only the viewer's own for `manageOwnSchedules`); the server checks the pair again.
   const hostNumber = v.hostId ? Number(v.hostId) : viewerId;
-  const canPickSchedule = Boolean(abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
+  const canPickSchedule = Boolean(readOnly || abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
   const schedules = useQuery({
     ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
     enabled: open && canPickSchedule && hostNumber !== null,
@@ -614,6 +620,7 @@ export function AppointmentDrawer({
 
   const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (readOnly) return;
     if (isNew && step < 3) next();
     else submit();
   };
@@ -1320,7 +1327,14 @@ export function AppointmentDrawer({
   const stepIndex = canMagic && isNew ? step - 1 : step - 2;
   const saveFailed = save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length);
 
-  const footer = isNew ? (
+  const footer = readOnly ? (
+    <>
+      <ReadOnlyBadge />
+      <Button variant="secondary" onClick={close}>
+        Close
+      </Button>
+    </>
+  ) : isNew ? (
     <>
       {step > (canMagic ? 1 : 2) ? (
         <Button variant="secondary" icon="arrow-left" onClick={() => setStep(s => (s - 1) as 1 | 2 | 3)} disabled={save.isPending}>
@@ -1362,9 +1376,11 @@ export function AppointmentDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={isNew ? 'New appointment' : 'Edit appointment'}
+      title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? 'New appointment' : 'Edit appointment'}
       description={
-        isNew
+        readOnly
+          ? 'You can see this appointment but not change it.'
+          : isNew
           ? 'Three short steps. Saving it publishes the booking page.'
           : editing?.status === 'LIVE'
             ? 'It is live: changes show on the booking page at once.'
@@ -1389,12 +1405,14 @@ export function AppointmentDrawer({
                 ))}
               </ol>
             )}
-            <div className="form-stack">
-              {isNew && step === 1 && typeStep}
-              {(!isNew || step === 2) && requiredStep}
-              {(!isNew || step === 3) && optionalStep}
-              {saveFailed && <ErrorNote error={save.error!} />}
-            </div>
+            <ReadOnlyFields readOnly={readOnly}>
+              <div className="form-stack">
+                {isNew && step === 1 && typeStep}
+                {(!isNew || step === 2) && requiredStep}
+                {(!isNew || step === 3) && optionalStep}
+                {saveFailed && <ErrorNote error={save.error!} />}
+              </div>
+            </ReadOnlyFields>
           </>
         )}
       </div>
