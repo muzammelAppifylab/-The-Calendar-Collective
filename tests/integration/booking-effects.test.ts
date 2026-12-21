@@ -15,6 +15,7 @@ import {
   db,
   emails,
   meetingCalls,
+  appEmailMode,
   meetingCap,
   meetingMode,
   meetings,
@@ -288,6 +289,25 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     await background.handlers['booking-cleanup']!({}, {id: 'job', list: 'booking-cleanup', attempt: 1, maxAttempts: 2, scheduledFor: new Date().toISOString(), group: null, local: false} as never);
     const next = Math.floor(Date.now() / 60_000) + 1;
     expect(sent).toEqual([{list: 'booking-effects', at: new Date(next * 60_000), key: `fx-${next}`}]);
+  });
+
+  it('email not set up: the owner is told on the dashboard (never a visitor), and the notice goes once an email goes', async () => {
+    appEmailMode.current = 'E_EMAIL_NOT_SET_UP';
+    expect((await new Browser(app, '198.51.100.8').post('/site-api/bookings', guest())).status).toBe(201);
+    // The booking stands; its confirmation couldn't go.
+    expect((await bookingOf('maria@example.test')).status).toBe('CONFIRMED');
+    const told = await admin.get('/site-api/booking-settings/email');
+    expect(told.status).toBe(200);
+    expect(told.json.problem).toMatchObject({code: 'not_set_up', message: expect.stringContaining("Plugins tab")});
+    // Our own words only, and only for whoever runs the booking settings.
+    expect(JSON.stringify(told.json)).not.toContain('E_EMAIL');
+    expect((await member.get('/site-api/booking-settings/email')).status).toBe(403);
+    expect((await new Browser(app, '198.51.100.9').get('/site-api/booking-settings/email')).status).toBe(401);
+
+    // The owner sets email up: the next email that goes clears the notice.
+    appEmailMode.current = 'ok';
+    expect((await new Browser(app, '198.51.100.10').post('/site-api/bookings', guest({start: slot(15), email: 'sam@example.test', firstName: 'Sam'}))).status).toBe(201);
+    expect((await admin.get('/site-api/booking-settings/email')).json.problem).toBeNull();
   });
 
   it('a package that holds fewer people than asked: the meeting is made at the package size, never skipped', async () => {

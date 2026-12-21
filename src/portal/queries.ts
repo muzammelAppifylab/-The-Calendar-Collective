@@ -227,6 +227,13 @@ export const bookingSettingsQuery = queryOptions({
   queryFn: () => bookingApi.settings(),
 });
 
+/** Why booking emails can't go out (null: they can), for the overview's notice. Admins only. */
+export const emailProblemQuery = queryOptions({
+  queryKey: ['booking-settings', 'email'],
+  queryFn: () => bookingApi.emailProblem(),
+  staleTime: 60_000,
+});
+
 /** One-time prices an appointment can charge. Changes rarely. */
 export const pricesQuery = queryOptions({
   queryKey: ['prices'],

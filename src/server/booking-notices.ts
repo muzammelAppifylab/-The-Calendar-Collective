@@ -8,6 +8,7 @@ import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, changeWindowText} from '../lib/booking';
 import {enqueueEffects} from './effects';
+import {noteEmailProblem, noteEmailSent} from './email-status';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
 import {releaseHosts} from './pool';
@@ -171,7 +172,9 @@ export async function sendNotice(notice: Notice): Promise<void> {
     }
     throw error;
   }
-  if (sent.ok) return;
+  if (sent.ok) return void (await noteEmailSent());
+  // The owner hears of a problem only they can fix (the dashboard's notice).
+  await noteEmailProblem(sent.problem);
   // The problem only: the message can hold an address.
   if (RETRY.has(sent.problem)) throw new Error(`A booking email was not sent yet (${sent.problem}).`);
   throw new DontRetry(`A booking email was not sent (${sent.problem}).`);

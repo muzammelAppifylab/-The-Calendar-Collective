@@ -291,6 +291,7 @@ location: {kind, value}}` (as in `BookingView`).
 | --- | --- | --- | --- |
 | `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled}}` |
 | `PUT /site-api/booking-settings` | `site:booking:settings` | `{guestBookingEnabled: boolean}` | `{settings}`; 422; audited |
+| `GET /site-api/booking-settings/email` | `site:booking:settings` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 
 ---
 

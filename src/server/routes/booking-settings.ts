@@ -6,6 +6,7 @@ import {audit} from '../../platform/auth';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {OWNER_EMAIL_PROBLEMS} from '../email-status';
 import {PERMISSIONS} from '../permissions';
 
 /**
@@ -13,6 +14,8 @@ import {PERMISSIONS} from '../permissions';
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: {guestBookingEnabled}
+ *   GET /site-api/booking-settings/email   `site:booking:settings`: {problem: {code, message, since} | null}
+ *                                       why booking emails can't go out (src/server/email-status.ts)
  *
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
@@ -42,6 +45,13 @@ export const bookingSettingsRoutes = new Hono()
   .get('/', withDb, async c => {
     const settings = await loadBookingSettings(c.var.db);
     return c.json({settings});
+  })
+
+  .get('/email', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
+    const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {emailProblem: true, emailProblemAt: true}});
+    const code = row?.emailProblem ?? null;
+    const message = code ? OWNER_EMAIL_PROBLEMS[code] : undefined;
+    return c.json({problem: code && message ? {code, message, since: row?.emailProblemAt?.toISOString() ?? null} : null});
   })
 
   .put('/', settingsBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {

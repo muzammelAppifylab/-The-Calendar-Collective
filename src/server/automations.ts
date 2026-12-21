@@ -7,6 +7,7 @@ import {sendEmail} from '../platform/email';
 import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink} from './booking-notices';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {kickEffects} from './effects';
+import {noteEmailProblem, noteEmailSent} from './email-status';
 
 /**
  * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; rules in
@@ -325,7 +326,9 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
     }
     throw error;
   }
-  if (sent.ok) return;
+  if (sent.ok) return void (await noteEmailSent());
+  // The owner hears of a problem only they can fix (the dashboard's notice).
+  await noteEmailProblem(sent.problem);
   // The problem only: the message can hold an address.
   if (RETRY.has(sent.problem)) throw new Error(`An automation email was not sent yet (${sent.problem}).`);
   throw new DontRetry(`An automation email was not sent (${sent.problem}).`);

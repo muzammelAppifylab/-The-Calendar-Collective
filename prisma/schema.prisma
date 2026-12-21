@@ -907,6 +907,9 @@ model PlatformSetting {
   /// in `STATS_TIMEZONE`); null = the rollup never ran. Written only by the `stats-rollup` schedule.
   statsFrom           DateTime? @map("stats_from") @db.Date
   statsThrough        DateTime? @map("stats_through") @db.Date
+  /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
+  emailProblem        String?   @map("email_problem") @db.VarChar(32)
+  emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

@@ -4,6 +4,7 @@ import {resetOwnerSeatForTests} from '../../../src/platform/auth/owner-seat';
 import {setCacheModeForTests} from '../../../src/platform/cache';
 import {PREVIEW_COOKIE_HEADER, PREVIEW_SET_COOKIE_HEADER} from '../../../src/platform/auth/preview-cookies';
 import {createDb, getDb} from '../../../src/platform/db';
+import {resetEmailStatusForTests} from '../../../src/server/email-status';
 import {inRequestScope} from '../../../src/platform/request-scope';
 import {env} from './cloudflare-workers';
 
@@ -84,6 +85,8 @@ export const meetingCalls: {method: string; path: string; body: Record<string, u
 export const meetings = new Map<number, FakeMeeting>();
 /** `ok`, `needs_package` (every call: E_MEETING_NEEDS_PACKAGE, 402) or `down` (the platform doesn't answer). */
 export const meetingMode: {current: 'ok' | 'needs_package' | 'down'} = {current: 'ok'};
+/** The app's own email (`sendEmail`): `ok`, or a problem code every send answers (`E_EMAIL_NOT_SET_UP`, …). */
+export const appEmailMode: {current: 'ok' | string} = {current: 'ok'};
 /** The package's people cap (null: none): a create asking for more answers 422 E_MEETING_TOO_MANY_PEOPLE, as the platform does. */
 export const meetingCap: {current: number | null} = {current: null};
 
@@ -225,6 +228,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('email without the Site Key');
     const key = new Headers(init?.headers).get('idempotency-key');
     if (!key) throw new Error('email without an idempotency key');
+    if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
     const raw = String(init?.body ?? '{}');
     const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]};
     const seen = appEmailKeys.get(key);
@@ -357,7 +361,7 @@ export async function resetDatabase() {
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "stats_from" = NULL, "stats_through" = NULL');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;
@@ -366,6 +370,8 @@ export async function resetDatabase() {
   meetings.clear();
   meetingMode.current = 'ok';
   meetingCap.current = null;
+  appEmailMode.current = 'ok';
+  resetEmailStatusForTests();
   storedFiles.clear();
   storageMode.current = 'ok';
   ownerTickets.clear();

@@ -5,6 +5,7 @@ import type {BookingAdminRow} from '../../lib/booking';
 import {backendOnly} from '../../platform/backend-only';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
+  emailProblemQuery,
   firstAuditQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
@@ -47,6 +48,7 @@ export function Overview() {
   const health = useQuery(healthQuery);
   const site = useQuery(siteQuery);
   const twoFactor = useQuery(twoFactorQuery);
+  const emailProblem = useQuery({...emailProblemQuery, enabled: Boolean(abilities?.manageBookingSettings)});
   // Under the screens' own query keys, so a save there refreshes these too.
   const users = useQuery({...firstUsersQuery, enabled: Boolean(abilities?.manageUsers)});
   const activity = useQuery({...firstAuditQuery, enabled: Boolean(abilities?.readAudit)});
@@ -182,6 +184,11 @@ export function Overview() {
       />
 
       {me.error && <ErrorNote error={me.error} />}
+      {emailProblem.data?.problem && (
+        <Notice tone="warning" title="Booking emails can't be sent">
+          {emailProblem.data.problem.message}
+        </Notice>
+      )}
       {health.data && !health.data.siteKey && (
         <Notice tone="info" title="Emails are not sent here">
           This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
