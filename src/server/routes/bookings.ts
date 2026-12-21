@@ -66,7 +66,7 @@ import {
   isPooled,
   type LiveAppointment,
   loadIntervals,
-  loadLiveAppointment,
+  loadBookableAppointment,
   organizerOf,
   poolMembers,
   slotRulesOf,
@@ -1137,7 +1137,7 @@ export const bookingRoutes = new Hono()
       attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
     }
     // The limits and the appointment side by side (one round trip): an attempt over the limit is still counted.
-    const [over, a, settings] = await Promise.all([overLimit(c, db, ...attempts), loadLiveAppointment(db, input.appointment), loadBookingSettings(db)]);
+    const [over, a, settings] = await Promise.all([overLimit(c, db, ...attempts), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
     if (over) return tooMany(c);
     if (!a) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
     const paid = a.priceKeys.length > 0;
@@ -1440,7 +1440,7 @@ export const bookingRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
     if (row.status !== 'CONFIRMED' || !changeable(row, row.appointment.cancelCutoffMin)) return c.json(tooLate('changed', row.appointment.cancelCutoffMin), 409);
-    const a = await loadLiveAppointment(db, row.appointment.slug);
+    const a = await loadBookableAppointment(db, row.appointment.slug);
     if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
     if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
     // The same length as booked (and the same location: the move leaves both alone).

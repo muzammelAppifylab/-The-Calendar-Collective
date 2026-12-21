@@ -561,4 +561,26 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const row = await db.booking.findUniqueOrThrow({where: {id: late.id}});
     expect([row.status, row.checkoutId, row.needsRefund]).toEqual(['CONFIRMED', 'pcs_latecheckout2', false]);
   });
+
+  it('a booking reads LIVE and the price keys fresh: a stale cached appointment never takes a booking or books a paid one free', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    // The first booking warms the cached public view (a day long).
+    expect((await new Browser(app, '198.51.100.31').post('/site-api/bookings', guest({email: 'a@example.test', start: slot(9)}))).status).toBe(201);
+
+    // Unpublished, and the clear missed (another location's cache, a failed del): the cache still says LIVE.
+    await db.appointment.update({where: {id: appointmentId}, data: {status: 'DRAFT'}});
+    // Moving the booking made before is refused the same way (the move reads it fresh too).
+    const moved = await new Browser(app, '198.51.100.31').post(`/site-api/bookings/by-token/${manageToken('a@example.test')}/reschedule`, {start: slot(15)});
+    expect([moved.status, moved.json.error]).toEqual([409, 'not_bookable']);
+    const closed = await new Browser(app, '198.51.100.32').post('/site-api/bookings', guest({email: 'b@example.test', start: slot(11)}));
+    expect([closed.status, closed.json.error]).toEqual([404, 'not_found']);
+
+    // Live again and now paid, the cache still free: a guest is asked to sign in and pay, never booked free.
+    await db.appointment.update({where: {id: appointmentId}, data: {status: 'LIVE'}});
+    await db.appointmentPrice.create({data: {appointmentId, priceKey: 'consult-50'}});
+    const paid = await new Browser(app, '198.51.100.33').post('/site-api/bookings', guest({email: 'c@example.test', start: slot(13)}));
+    expect([paid.status, paid.json.error]).toEqual([401, 'sign_in_required']);
+    expect(await db.booking.count({where: {appointmentId}})).toBe(1);
+  });
 });

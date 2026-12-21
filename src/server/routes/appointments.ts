@@ -293,6 +293,29 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
   });
 }
 
+/**
+ * `loadLiveAppointment` for a booking or a move (docs/agent/cache.md: a wrong price at checkout, or a removed thing
+ * still taking bookings, is not "harmless while old"): the cached rules, with LIVE and the price keys read fresh from
+ * the row beside them (one small query, in parallel). A clear that missed (a failed `del`) can't take a booking
+ * on an unpublished appointment, or book a now-paid one free; the stale entry is cleared on the way.
+ */
+export async function loadBookableAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
+  if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
+  const [cached, fresh] = await Promise.all([
+    loadLiveAppointment(db, slug),
+    db.appointment.findFirst({
+      where: {slug, status: 'LIVE'},
+      select: {id: true, prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys}},
+    }),
+  ]);
+  if (!cached) return null;
+  if (!fresh || fresh.id !== cached.id) {
+    await cache.del(cacheKey(slug));
+    return null;
+  }
+  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey)};
+}
+
 const limitsOf = (row: {maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null}): MeetingLimits => ({
   day: row.maxPerDay,
   week: row.maxPerWeek,
