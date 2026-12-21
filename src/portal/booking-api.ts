@@ -118,7 +118,7 @@ export interface AppointmentPayload {
   /** Its own hours: left out while a schedule is linked (the stored ones are kept). */
   weeklyHours?: WeeklyHoursInput[];
   dateOverrides?: DateOverrideInput[];
-  questions: {label: string; kind: QuestionKind; required: boolean; options: string[]}[];
+  questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]}[];
   priceKeys: string[];
 }
 

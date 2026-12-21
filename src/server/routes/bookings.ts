@@ -311,8 +311,11 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
         WHERE u."email" = ${guestEmail} AND x."appointment_id" = ${a.id}
           AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now())))`
     : Prisma.sql`false`;
+  const current = isPooled(a)
+    ? Prisma.sql`EXISTS (SELECT 1 FROM "appointment_hosts" m WHERE m."appointment_id" = ${a.id} AND m."user_id" = k."host" AND m."active")`
+    : Prisma.sql`(ap."host_id" IS NOT DISTINCT FROM ${a.hostId}::int)`;
   const ctes = Prisma.sql`
-    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min" FROM "appointments" WHERE "id" = ${a.id}),
+    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min", "host_id" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
       SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
@@ -321,11 +324,14 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
             SELECT 1 FROM "busy_blocks" bb
             WHERE bb."host_id" = k."host" AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
           ) AS clash,
-        ${overLimitSql} AS over
+        ${overLimitSql} AS over,
+        -- Still this appointment's host (or an active pool member), read fresh under the lock: a booking made
+        -- from a cached appointment while its host was being changed never lands on the old host.
+        ${current} AS current
       FROM unnest(${[...keys]}::int[]) AS k("host") CROSS JOIN ap
     ),
     chk AS (
-      SELECT bool_and(s.taken < s."capacity") AS has_seat, bool_or(s.clash) AS clash, bool_or(s.taken = 0 AND s.over) AS over_limit, ${dup} AS dup
+      SELECT bool_and(s.taken < s."capacity" AND s.current) AS has_seat, bool_or(s.clash) AS clash, bool_or(s.taken = 0 AND s.over) AS over_limit, ${dup} AS dup
       FROM s
     )`;
   return {ctes, lo, hi, seat};

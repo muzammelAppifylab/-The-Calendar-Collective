@@ -87,7 +87,8 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
   checkbox: 'One tick box with the question as its label. Required = the guest must tick it.',
 };
 
-type Question = {key: number; label: string; kind: QuestionKind; required: boolean; options: string};
+/** `id`: the saved question's (kept on save, so answers and open booking pages keep pointing at it); none = new. */
+type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string};
 /** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
 type Place = {key: number; kind: LocationKind; value: string};
 
@@ -322,7 +323,7 @@ function fromAppointment(a: AppointmentAdmin) {
     week: weekOf(a.weeklyHours),
     overrides: overridesOf(a.dateOverrides),
     scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
-    questions: a.questions.map(q => ({key: nextKey(), label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
+    questions: a.questions.map(q => ({key: nextKey(), id: q.id, label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
     priceKeys: a.priceKeys,
     places: a.locations.map((l): Place => ({key: nextKey(), kind: l.kind, value: l.value ?? ''})),
     extraDurations: a.durationOptions.slice(1),
@@ -552,6 +553,7 @@ export function AppointmentDrawer({
       ...(canPickSchedule ? {scheduleId: scheduleId ? Number(scheduleId) : null} : {}),
       ...(scheduleId ? {} : {weeklyHours: weeklyPayload(week), dateOverrides: overridesPayload(overrides)}),
       questions: questions.map(q => ({
+        ...(q.id ? {id: q.id} : {}),
         label: q.label.trim(),
         kind: q.kind,
         required: q.required,

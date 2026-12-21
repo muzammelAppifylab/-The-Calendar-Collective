@@ -207,4 +207,17 @@ describe.skipIf(!DATABASE_URL)('booking races (integration, real Postgres)', () 
     expect((await db.bookingFxQueue.findMany({select: {bookingId: true}})).map(r => r.bookingId)).toEqual([finished.id]);
     void gaveUp;
   });
+
+  it('a booking made from a cached appointment whose host just changed never lands on the old host', async () => {
+    const made = await admin.post('/site-api/appointments/manage', appointment());
+    const appointmentId = (made.json.appointment as {id: number}).id;
+    const visitor = new Browser(app, '198.51.100.95');
+    // The public page reads (and caches) the appointment with its host.
+    expect((await visitor.get('/site-api/appointments/race-call')).status).toBe(200);
+    // The host changes in the database; this Worker's cache still has the old one.
+    await db.appointment.update({where: {id: appointmentId}, data: {hostId: await userId('member@example.test')}});
+    const answer = await visitor.post('/site-api/bookings', {appointment: 'race-call', start: slot(), timezone: 'UTC', firstName: 'S', lastName: 'T', email: 'stale@example.test', answers: {}});
+    expect(answer.status).toBe(409);
+    expect(await db.booking.count()).toBe(0);
+  });
 });
