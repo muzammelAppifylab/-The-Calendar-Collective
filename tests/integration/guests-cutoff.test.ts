@@ -52,11 +52,12 @@ const manageToken = (to: string) => {
   if (!mail) throw new Error(`no confirmation email to ${to}`);
   return mail.path!.split('/')[3]!;
 };
-/** A guest's own token, from the calendar link in their invitation. */
-const guestToken = (to: string) => {
-  const mail = [...emails].reverse().find(e => e.to === to && e.subject?.startsWith('Invitation'));
-  const token = /by-token\/([A-Za-z0-9_-]{43})\/invite\.ics/.exec(mail?.text ?? '')?.[1];
-  if (!token) throw new Error(`no invitation to ${to}`);
+/** A guest's own token, from their line in the invitee's confirmation (guests are never emailed). */
+const guestToken = (guest: string, invitee = 'maria@example.test') => {
+  const mail = [...emails].reverse().find(e => e.to === invitee && e.path?.startsWith('/book/manage/'));
+  const line = (mail?.text ?? '').split('\n').find(l => l.startsWith(`- ${guest}: `));
+  const token = /by-token\/([A-Za-z0-9_-]{43})\/invite\.ics/.exec(line ?? '')?.[1];
+  if (!token) throw new Error(`no line for ${guest} in ${invitee}'s confirmation`);
   return token;
 };
 const moveStart = (minutesAhead: number) =>
@@ -131,24 +132,24 @@ describe.skipIf(!DATABASE_URL)('guests, cancel reason, cutoff (integration, real
     expect(off.json.fields.guests).toMatch(/doesn’t take guests/);
   });
 
-  it('guests get the invitation, reschedule and cancel emails with a token of their own (calendar file, join; never manage); no automations', async () => {
+  it('guests are never emailed (an address typed for someone else): the invitee gets each guest’s own links to forward; no automations', async () => {
     expect((await admin.post('/site-api/appointments/manage', appointment())).status).toBe(201);
     expect((await admin.post('/site-api/automations', {appointmentId: null, trigger: 'booked', offsetMin: 0, recipient: 'guest', subject: 'Thanks {{invitee_first_name}}', body: 'See you.'})).status).toBe(201);
     const visitor = browser('198.51.100.30');
     expect((await visitor.post('/site-api/bookings', booking({guests: ['ana@example.test', 'ben@example.test']}))).status).toBe(201);
-    const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
 
-    // The invitee's confirmation (with the manage link), and one invitation per guest (no manage link).
-    expect(emails.filter(e => e.to === 'maria@example.test' && e.path?.startsWith('/book/manage/'))).toHaveLength(1);
-    for (const [position, to] of ['ana@example.test', 'ben@example.test'].entries()) {
-      const mail = emails.filter(e => e.to === to);
-      expect(mail).toHaveLength(1);
-      expect(mail[0]!.subject).toBe('Invitation: Intro call');
-      expect(mail[0]!.key).toMatch(new RegExp(`^booking-${id}-guest-${position}-confirmed-[0-9a-f]{16}$`));
-      expect(mail[0]!.text).toContain('Maria Lopez added you as a guest');
-      expect(mail[0]!.text).not.toContain('/book/manage/');
-      expect(mail[0]!.path ?? '').not.toContain('/book/manage/');
+    // docs/agent/email.md: never an address a visitor typed for someone else.
+    expect(emails.filter(e => e.to === 'ana@example.test' || e.to === 'ben@example.test')).toEqual([]);
+    // The invitee's confirmation (with the manage link) lists each guest with their own links, never the manage link.
+    const confirmations = emails.filter(e => e.to === 'maria@example.test' && e.path?.startsWith('/book/manage/'));
+    expect(confirmations).toHaveLength(1);
+    const lines = confirmations[0]!.text!.split('\n').filter(l => l.startsWith('- '));
+    expect(lines).toHaveLength(2);
+    for (const [i, guest] of ['ana@example.test', 'ben@example.test'].entries()) {
+      expect(lines[i]).toMatch(new RegExp(`^- ${guest.replace('.', '\\.')}: calendar file \\S+/site-api/bookings/by-token/[A-Za-z0-9_-]{43}/invite\\.ics, join \\S+/b/[A-Za-z0-9_-]{43}/join$`));
+      expect(lines[i]).not.toContain('/book/manage/');
     }
+    expect(guestToken('ana@example.test')).not.toBe(guestToken('ben@example.test'));
     // The automation goes to the invitee only.
     expect(emails.filter(e => e.key?.includes('-notice-')).map(e => e.to)).toEqual(['maria@example.test']);
     // The meeting has room for them.
@@ -175,21 +176,20 @@ describe.skipIf(!DATABASE_URL)('guests, cancel reason, cutoff (integration, real
     const view = await browser().get(`/site-api/bookings/by-token/${token}`);
     expect(view.json.booking.guests).toEqual(['ana@example.test', 'ben@example.test']);
 
-    // Rescheduled and cancelled: each guest is told, once, under their own key.
+    // Rescheduled and cancelled: still no email to a guest; the invitee is asked to tell them.
     expect((await visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(14)})).status).toBe(200);
-    expect(emails.filter(e => e.to === 'ana@example.test' && e.subject === 'Rescheduled: Intro call')).toHaveLength(1);
-    expect(emails.filter(e => e.to === 'ben@example.test' && e.subject === 'Rescheduled: Intro call')).toHaveLength(1);
     expect((await visitor.post(`/site-api/bookings/by-token/${token}/cancel`, {reason: 'Something came up'})).status).toBe(200);
-    const anaCancel = emails.filter(e => e.to === 'ana@example.test' && e.subject === 'Cancelled: Intro call');
-    expect(anaCancel).toHaveLength(1);
-    expect(anaCancel[0]!.key).toMatch(new RegExp(`^booking-${id}-guest-0-cancelled-\\d+$`));
-    // The reason is for the hosts: never in a guest's email.
-    expect(anaCancel[0]!.text).not.toContain('Something came up');
+    expect(emails.filter(e => e.to === 'ana@example.test' || e.to === 'ben@example.test')).toEqual([]);
+    for (const subject of ['Rescheduled: Intro call', 'Cancelled: Intro call']) {
+      const mail = emails.filter(e => e.to === 'maria@example.test' && e.subject === subject);
+      expect(mail).toHaveLength(1);
+      expect(mail[0]!.text).toContain("We don't email your guests: please let them know.");
+    }
     // The guest's calendar file now cancels the entry.
     expect(String((await browser().get(`/site-api/bookings/by-token/${ana}/invite.ics`)).json.text)).toContain('METHOD:CANCEL');
   });
 
-  it('a guest address and an IP have a budget: guests are counted like any address the form emails', async () => {
+  it('a guest address and an IP have a budget, as any address typed on the form', async () => {
     expect((await admin.post('/site-api/appointments/manage', appointment())).status).toBe(201);
     // One address as a guest: 3 an hour, whoever adds it.
     for (let i = 0; i < 3; i++) {

@@ -177,16 +177,17 @@ durationMin /* this booking's own */}, location: {kind, value}, canChange, chang
 platformMeeting}`. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
 the appointment's `cancelCutoffMin`); `guests`: the addresses the invitee added, in order.
 
-**Guests** (step 2.5) are inserted by the booking's own statement (`booking_guests`). Each gets the
-booking's confirmation ("Invitation"), rescheduled and cancelled emails from the outbox drain, under
-their own key (`booking-<id>-guest-<n>-…`), never its manage link, never the cancel reason, never an
-automation (a rule's `guest` recipient is the invitee only) and no no-show email. Their invitation
-carries a token of their OWN (only its hash kept) that opens the calendar file (them as the only
+**Guests** (step 2.5) are inserted by the booking's own statement (`booking_guests`). They are
+**never emailed**: their addresses were typed by the visitor for someone else, on a form anyone can
+open (`docs/agent/email.md` › Who you may email). Each guest gets a token of their OWN (only its hash
+kept, the same on every retry of the confirmation) that opens the calendar file (them as the only
 `ATTENDEE`, no manage link) and `/b/<token>/join` (as `guest-<booking>-<n>`); every other `by-token`
-route answers it 404. The platform meeting has room for them. **Not a way to mail strangers**: guests
-only where the appointment allows them (one-to-one), 10 at most, each address at most 3 an hour
-(`guestInvite`, whoever adds it) and 20 guests an hour per IP (`guests`), counted in the same
-rate-limit statement as the booking (`429 rate_limited`).
+route answers it 404. The invitee's confirmation lists each guest with those two links to forward, and
+their rescheduled and cancelled emails ask them to tell their guests. Guests get no automation (a rule's
+`guest` recipient is the invitee only). The platform meeting has room for them. Guests only where the
+appointment allows them (one-to-one), 10 at most, each address at most 3 an hour (`guestInvite`,
+whoever adds it) and 20 guests an hour per IP (`guests`), counted in the same rate-limit statement as
+the booking (`429 rate_limited`).
 `location` is the place chosen when booking (kept by the booking: a later edit of the appointment
 does not move it): `IN_PERSON` the address, `PHONE_HOST` the host's number, `LINK` the host's link
 (only when CONFIRMED, else `null`), `PHONE_INVITEE` the invitee's own number MASKED (`•••• 0000`;

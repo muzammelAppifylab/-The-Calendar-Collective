@@ -41,13 +41,12 @@ export {whereLine};
  * only in that email; the calendar file (`/site-api/bookings/by-token/<token>/invite.ics`) and the join
  * page (`/b/<token>/join`) use the same token. Later emails can't carry it: they point back to it.
  *
- * Guests (step 2.5, `booking_guests`): each gets the invitee's confirmation, rescheduled and cancelled
- * emails in their own words, keyed per guest (`booking-77-guest-2-…`), after the invitee's and as best
- * effort (a guest's failed send never holds the booking up). Their confirmation carries a token of their
- * OWN (only its hash kept, `booking_guests.token_hash`) for the calendar file and the join page: never the
- * manage link, so a guest can't cancel or move the booking. Guests get no automations (`automations.ts`:
- * a rule's `guest` recipient is the invitee), no no-show email and never the cancel reason: as Calendly,
- * only the booking's own notices go to them.
+ * Guests (step 2.5, `booking_guests`) are NEVER emailed: their addresses were typed by the visitor for
+ * someone else, on a form anyone can open (`docs/agent/email.md` › Who you may email). Each guest gets a
+ * token of their OWN (only its hash kept, `booking_guests.token_hash`, the same on every retry) for the
+ * calendar file and the join page, never the manage link; the invitee's confirmation lists each guest with
+ * their links, for the invitee to forward. Guests get no automations (`automations.ts`: a rule's `guest`
+ * recipient is the invitee).
  * The cancel reason (`cancel_note`) goes to the hosts in their cancelled email, and to the invitee when a
  * host cancelled; those emails are templates whose every value (`{{reason}}`, names, title, time) the
  * platform fills in and escapes.
@@ -76,6 +75,13 @@ export async function newManageToken(): Promise<{token: string; hash: string}> {
  * version (confirmed again after a cancel) gets a new token. No secret (a local run): a random one.
  */
 export async function confirmationManageToken(bookingId: number, version: number): Promise<{token: string; hash: string}> {
+  return derivedToken(`${bookingId}:${version}`);
+}
+
+/** A guest's own token for this confirmation (calendar file and join only), the same on every retry. */
+export const guestConfirmationToken = (bookingId: number, version: number, position: number) => derivedToken(`${bookingId}:${version}:guest:${position}`);
+
+async function derivedToken(message: string): Promise<{token: string; hash: string}> {
   const secret = config.jwtSecret;
   if (!secret) return newManageToken();
   const subtle = crypto.subtle;
@@ -85,7 +91,7 @@ export async function confirmationManageToken(bookingId: number, version: number
   };
   // A key of its own, so a manage token never reveals or reuses the JWT key.
   const derived = await sign(new TextEncoder().encode(secret), 'calendar-collective/booking-manage-token/v1');
-  const token = toBase64Url(await sign(derived, `${bookingId}:${version}`));
+  const token = toBase64Url(await sign(derived, message));
   return {token, hash: await sha256Hex(token)};
 }
 
@@ -306,7 +312,7 @@ export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(
  * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
  * link. No token goes to Google: the details point back to the confirmation email.
  */
-function calendarLinks(loaded: Loaded, token: string | null, guest = false): NonNullable<Notice['links']> {
+function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
   const a = b.appointment;
   const where = locationOf(b);
@@ -320,60 +326,33 @@ function calendarLinks(loaded: Loaded, token: string | null, guest = false): Non
       endAt: b.endsAt,
       timezone: b.timezone,
       location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null),
-      details: guest ? 'Join from your invitation email.' : 'Join, change or cancel this booking from your confirmation email.',
+      details: 'Join, change or cancel this booking from your confirmation email.',
     }),
   });
   return links;
 }
 
-/** Where it meets, as a guest reads it: the invitee's own number is never theirs to see. */
-function guestWhereLine(where: StoredLocation, inviteeName: string, meeting: {platform: boolean; join?: string}): string {
-  if (where.kind === 'PHONE_INVITEE') return `Phone: the host calls ${inviteeName}.`;
-  return whereLine(where, meeting);
-}
-
-/** A guest's email key: `booking-77-guest-2-<what>`. Never the address. */
-const guestKey = (bookingId: number, position: number, what: string) => `booking-${bookingId}-guest-${position}-${what}`;
-
 /**
- * Each guest's invitation (after the invitee's confirmation went): a token of their own per guest (only
- * the hashes kept, ONE statement), then one email each, best effort.
+ * Each guest's own token for this confirmation (only the hashes kept, ONE statement), and the lines the
+ * invitee's confirmation lists them with: guests are never emailed (`email.md`), the invitee forwards them.
  */
-async function inviteGuests(db: PrismaClient, loaded: Loaded): Promise<void> {
-  const {booking, inviteeName} = loaded;
-  if (!booking.guests.length) return;
-  const a = booking.appointment;
-  const where = locationOf(booking);
+async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
+  const {booking} = loaded;
+  if (!booking.guests.length) return [];
   const platform = meetsOnPlatform(loaded);
-  const tokens = await Promise.all(booking.guests.map(() => newManageToken()));
+  const tokens = await Promise.all(booking.guests.map(g => guestConfirmationToken(booking.id, booking.version, g.position)));
   await db.$executeRaw`
     UPDATE "booking_guests" g SET "token_hash" = u."hash"
     FROM unnest(${booking.guests.map(g => g.position)}::int[], ${tokens.map(t => t.hash)}::text[]) AS u("position", "hash")
     WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
-  // Side by side: a booking has a handful of guests at most (BOOKING_LIMITS).
-  await Promise.all(
-    booking.guests.map((guest, i) => {
-      const {token, hash} = tokens[i]!;
-      return bestEffort(
-        {
-          to: guest.email,
-          subject: `Invitation: ${a.title}`,
-          key: guestKey(booking.id, guest.position, `confirmed-${hash.slice(0, 16)}`),
-          text: [
-            'Hello,',
-            '',
-            `${inviteeName} added you as a guest to ${a.title} (${minutesOf(booking)} minutes).`,
-            `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
-            guestWhereLine(where, inviteeName, {platform, join: siteLink(joinPath(token))}),
-            '',
-            `Only ${inviteeName} can cancel or reschedule it; you will hear from us if it changes.`,
-          ].join('\n'),
-          links: calendarLinks(loaded, token, true),
-        },
-        `guest invitation ${booking.id}`
-      );
-    })
-  );
+  return [
+    '',
+    "Your guests (we don't email them: forward each one their own links; they can't change or cancel the booking):",
+    ...booking.guests.map((guest, i) => {
+      const {token} = tokens[i]!;
+      return `- ${guest.email}: calendar file ${siteLink(icsPath(token))}${platform ? `, join ${siteLink(joinPath(token))}` : ''}`;
+    }),
+  ];
 }
 
 /* ------------------------------ the drain's emails ------------------------------ */
@@ -405,6 +384,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         data: {manageTokenHash: hash},
       });
       if (!count) return;
+      const guests = await guestLines(db, loaded);
       const sent = await trySend(
         {
           to: inviteeEmail,
@@ -420,6 +400,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             whereLine(where, {platform, join: siteLink(joinPath(token))}),
             '',
             `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
+            ...guests,
           ].join('\n'),
           links: calendarLinks(loaded, token),
           path: managePath(token),
@@ -429,12 +410,10 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       // Not sent (email not set up yet): the cleanup queues the booking again, with a new link.
       if (!sent) return;
     }
-    const {count: first} = await db.booking.updateMany({
+    await db.booking.updateMany({
       where: {id: booking.id, confirmationSentAt: null},
       data: {confirmationSentAt: new Date(), lastNotice: `confirmed:${startMs}`},
     });
-    // Its guests, once (the run that marked the confirmation).
-    if (first) await inviteGuests(db, loaded);
     // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
     await Promise.all(
       hosts.map((host, i) =>
@@ -479,6 +458,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   const mark = `${kind}:${startMs}`;
   if (booking.lastNotice === mark) return;
   const keyBase = `booking-${booking.id}-${kind}-${startMs}`;
+  // Guests are never emailed (`email.md`): the invitee tells them; their calendar files follow the booking.
+  const tellGuests = booking.guests.length ? ['', "We don't email your guests: please let them know. Their calendar files now show this too."] : [];
   if (kind === 'cancelled') {
     // The reason typed when cancelling: the hosts read it, and the invitee when a host cancelled. Those
     // emails are templates: the text holds only tags, and the platform fills in and escapes every value.
@@ -497,6 +478,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 'Your booking for {{event}} on {{when}} is cancelled by the host.',
                 'Their reason: {{reason}}',
                 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                ...tellGuests,
                 '',
                 'You can book another time any day.',
               ].join('\n'),
@@ -512,20 +494,13 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 '',
                 `Your booking for ${a.title} on ${when} is cancelled.`,
                 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                ...tellGuests,
                 '',
                 'You can book another time any day.',
               ].join('\n'),
               path: `/book/${a.slug}/`,
             }
       );
-    }
-    for (const guest of booking.guests) {
-      notices.push({
-        to: guest.email,
-        subject: `Cancelled: ${a.title}`,
-        key: guestKey(booking.id, guest.position, `cancelled-${startMs}`),
-        text: ['Hello,', '', `${a.title} with ${inviteeName} on ${when} is cancelled.`, 'If you added it to your calendar, the calendar file in your invitation now cancels it.'].join('\n'),
-      });
     }
     for (const [i, host] of hosts.entries()) {
       notices.push({
@@ -553,24 +528,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           whereLine(where, {platform}),
           '',
           'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
+          ...tellGuests,
         ].join('\n'),
         links: calendarLinks(loaded, null),
-      });
-    }
-    for (const guest of booking.guests) {
-      notices.push({
-        to: guest.email,
-        subject: `Rescheduled: ${a.title}`,
-        key: guestKey(booking.id, guest.position, `rescheduled-${startMs}`),
-        text: [
-          'Hello,',
-          '',
-          `${a.title} with ${inviteeName} is now on ${when}.`,
-          guestWhereLine(where, inviteeName, {platform}),
-          '',
-          'The calendar file in your invitation now has the new time.',
-        ].join('\n'),
-        links: calendarLinks(loaded, null, true),
       });
     }
     for (const [i, host] of hosts.entries()) {

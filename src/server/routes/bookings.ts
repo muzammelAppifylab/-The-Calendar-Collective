@@ -107,8 +107,9 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  *
  * Guests, cancel reason, cutoff (step 2.5): a booking may name up to 10 guests (`guests`: addresses,
  * lower-cased, each once, never the booker's own), only on a one-to-one appointment that allows them;
- * they are inserted by the booking's own statement (`booking_guests`). Guests get the booking's emails
- * from the outbox drain, never its manage link. A public form must not become a way to mail strangers:
+ * they are inserted by the booking's own statement (`booking_guests`). Guests are never emailed (an address
+ * typed for someone else, `email.md`): the invitee's confirmation lists each guest's own calendar and join
+ * links to forward, never the manage link. A public form must not become a way to reach strangers:
  * each guest address counts toward its own limit (`guestInvite`, 3 an hour, whoever adds it) and the
  * guests of one request toward the IP's budget (`guests`, 20 an hour, one row with `weight`), in the SAME
  * rate-limit statement as the booking's own. The invitee's own cancel and reschedule close
@@ -1112,7 +1113,7 @@ export const bookingRoutes = new Hono()
     if (viewer.state === 'returning') return c.json(problem('token_expired', 'Your session needs refreshing.'), 401);
     const signedIn = viewer.state === 'user' && viewer.id !== null;
     // ONE statement for every limit: this IP, a guest booker's address, and each added guest's address
-    // with the IP's guest budget (step 2.5: guests are emailed, so they are counted like any address).
+    // with the IP's guest budget (step 2.5: guests are never emailed, but each one gets links of their own).
     const attempts: Attempt[] = [{kind: 'book'}];
     if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase()});
     if (input.guests.length) {
