@@ -18,7 +18,10 @@ import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainR
  *   2. After the commit, ONE keyed kick (`kickEffects`): `sendJob('booking-effects', {}, {key: fx-<minute>})`,
  *      so at most one job is added a minute however many bookings arrive (Event `jobs/outbox.ts`). A kick
  *      the platform refuses loses nothing: the row is there.
- *   3. The `booking-effects` schedule runs every minute anyway (background.json): the backstop.
+ *   3. No schedule polls the table (`background-jobs.md` › Never): every run ends by sending ONE job for
+ *      the minute the next row is due (`scheduleNextRun`: the outbox's back-off, the next automation email,
+ *      the next webhook retry), keyed `fx-<minute>` like the kick, so it collapses with them. The 15-minute
+ *      `booking-cleanup` calls it too: the backstop for a kick or a wake the platform refused.
  *   4. A run (`drainEffects`, as IntelForm `notify/queue.ts`) CLAIMS due rows in one statement
  *      (`next_at <= now()`, `FOR UPDATE SKIP LOCKED`) and pushes their `next_at` out by the back-off for
  *      the attempt (2, 5, 15, 60 minutes) in the same statement: two runs at once never take the same
@@ -92,8 +95,8 @@ export async function enqueueEffects(db: Pick<PrismaClient, '$executeRaw'>, book
 
 /* -------------------------------- kick -------------------------------- */
 
-/** Tests swap `send` to see a refused kick (the platform's `sendJob` otherwise). */
-export const kickDeps = {send: sendJob};
+/** Tests swap `send` to see a refused kick (the platform's `sendJob` otherwise), and `local` to act as the live site. */
+export const kickDeps = {send: sendJob, local: runsJobsLocally};
 
 const minuteNow = () => Math.floor(Date.now() / 60_000);
 let lastKickMinute = -1;
@@ -107,7 +110,7 @@ let lastChainMinute = -1;
  */
 export async function kickEffects(requestUrl: string | URL | null): Promise<void> {
   const url = requestUrl ?? baseUrl();
-  const local = runsJobsLocally();
+  const local = kickDeps.local();
   const minute = minuteNow();
   if (!local && lastKickMinute === minute) return chainEffects(url);
   lastKickMinute = minute;
@@ -117,20 +120,58 @@ export async function kickEffects(requestUrl: string | URL | null): Promise<void
     if (sent.deduplicated) await chainEffects(url);
   } catch (error) {
     if (!(error instanceof JobRejected && error.code === 'E_JOBS_RATE_LIMITED')) lastKickMinute = -1;
-    console.info(`[bookings] effects run not requested now (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the schedule runs it.`);
+    console.info(`[bookings] effects run not requested now (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the cleanup asks again.`);
   }
 }
 
 /** A run at the start of the next minute (live only; at most once a minute per Worker). Never throws. */
 async function chainEffects(url: string | URL): Promise<void> {
-  if (runsJobsLocally()) return;
+  if (kickDeps.local()) return;
   const minute = minuteNow() + 1;
   if (lastChainMinute === minute) return;
   lastChainMinute = minute;
   try {
     await kickDeps.send(url, EFFECTS_LIST, {}, {at: new Date(minute * 60_000), key: `fx-${minute}`, label: 'Booking emails and meetings'});
   } catch (error) {
-    console.info(`[bookings] next effects run not requested (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the schedule runs it.`);
+    console.info(`[bookings] next effects run not requested (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the cleanup asks again.`);
+  }
+}
+
+/* -------------------------------- wake -------------------------------- */
+
+/** When the next outbox row, automation email or webhook delivery is due (null: nothing waits). Three index reads. */
+export async function nextDueAt(db: Pick<PrismaClient, '$queryRaw'>): Promise<Date | null> {
+  const [row] = await db.$queryRaw<{at: Date | null}[]>`
+    SELECT LEAST(
+      (SELECT min("next_at") FROM "booking_fx_queue"),
+      (SELECT min("due_at") FROM "booking_notices" WHERE "status" = 'pending'),
+      (SELECT min("next_at") FROM "webhook_deliveries" WHERE "status" = 'pending')
+    ) AS "at"`;
+  return row?.at ?? null;
+}
+
+let lastWakeMinute = -1;
+
+/**
+ * Sends the run for the minute the next row is due (never earlier than the next minute), keyed `fx-<minute>`:
+ * the kicks and every Worker share it, so a minute gets one run however many ask. Live only (locally the
+ * kick drains at once and nothing waits on the clock). Never throws. Returns the minute asked for.
+ */
+export async function scheduleNextRun(db: Pick<PrismaClient, '$queryRaw'>, requestUrl: string | URL | null, opts: {now?: () => number} = {}): Promise<Date | null> {
+  if (kickDeps.local()) return null;
+  const now = (opts.now ?? Date.now)();
+  try {
+    const at = await nextDueAt(db);
+    if (!at) return null;
+    const minute = Math.max(Math.ceil(at.getTime() / 60_000), Math.floor(now / 60_000) + 1);
+    const when = new Date(minute * 60_000);
+    if (minute === lastWakeMinute) return when;
+    await kickDeps.send(requestUrl ?? baseUrl(), EFFECTS_LIST, {}, {at: when, key: `fx-${minute}`, label: 'Booking emails and meetings'});
+    lastWakeMinute = minute;
+    return when;
+  } catch (error) {
+    console.info(`[bookings] next effects run not requested (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the cleanup asks again.`);
+    return null;
   }
 }
 
@@ -355,14 +396,21 @@ export async function runEffectsJob(db: PrismaClient, data: unknown, opts: {now?
     failed ??= error;
     return {delivered: 0, settled: 0, retrying: 0, disabled: 0, more: true} satisfies WebhookDrainResult;
   });
-  if (failed) throw failed;
   const result: EffectsJobResult = {...effects, more: effects.more || notices.more || webhooks.more, notices, webhooks};
-  if (result.more && k < FX_MAX_CONTINUATIONS && !runsJobsLocally()) {
+  let continued = false;
+  if (!failed && result.more && k < FX_MAX_CONTINUATIONS && !kickDeps.local()) {
     const next = k + 1;
-    await kickDeps
+    continued = await kickDeps
       .send(url, EFFECTS_LIST, {k: next}, {key: `fx-${minuteNow()}-c${next}`, label: `Booking emails and meetings, part ${next + 1}`})
-      .catch(error => console.info(`[bookings] effects continuation not sent (${(error as Error).message.slice(0, 120)}); the schedule runs it.`));
+      .then(() => true)
+      .catch(error => {
+        console.info(`[bookings] effects continuation not sent (${(error as Error).message.slice(0, 120)}); the next run takes them.`);
+        return false;
+      });
   }
+  // The next run, at the minute the next row is due (a failed run too: its rows wait out their back-off).
+  if (!continued) await scheduleNextRun(db, url, {now});
+  if (failed) throw failed;
   return result;
 }
 

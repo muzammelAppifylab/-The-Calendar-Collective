@@ -1,10 +1,12 @@
+import {readFileSync} from 'node:fs';
+
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
-import '../../src/server/background';
-import {JobRejected, sendJob} from '../../src/platform/background';
+import {JobRejected, runsJobsLocally, sendJob} from '../../src/platform/background';
 import {createDb} from '../../src/platform/db';
 import {app} from '../../src/server/app';
-import {drainEffects, kickDeps, runEffectsJob} from '../../src/server/effects';
+import {background} from '../../src/server/background';
+import {drainEffects, kickDeps, runEffectsJob, scheduleNextRun} from '../../src/server/effects';
 import {addDays} from '../../src/server/slots';
 import {
   Browser,
@@ -82,6 +84,7 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
   afterAll(() => db.$disconnect());
   afterEach(() => {
     kickDeps.send = sendJob;
+    kickDeps.local = runsJobsLocally;
   });
   beforeEach(async () => {
     await resetDatabase();
@@ -247,6 +250,44 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     } finally {
       await Promise.all([one.$disconnect(), two.$disconnect(), holder.$disconnect()]);
     }
+  });
+
+  it('no schedule polls the outbox: a run asks for one job at the minute the next row is due', async () => {
+    // background-jobs.md › Never: "a queue table you poll: send a job".
+    const manifest = JSON.parse(readFileSync(new URL('../../background.json', import.meta.url), 'utf8')) as {schedules: Record<string, {every?: string}>};
+    expect(manifest.schedules['booking-effects']).toBeUndefined();
+    expect(Object.values(manifest.schedules).filter(x => x.every === 'minute')).toEqual([]);
+
+    // As the live site: the jobs the drain asks for are seen here, nothing runs locally.
+    const sent: {list: string; at?: Date; key?: string}[] = [];
+    kickDeps.local = () => false;
+    kickDeps.send = (async (_url: string | URL, list: string, _data: unknown, opts: {at?: Date; key?: string} = {}) => {
+      sent.push({list, at: opts.at, key: opts.key});
+      return {id: `job_${sent.length}`, deduplicated: false};
+    }) as unknown as typeof sendJob;
+
+    // Nothing waiting: nothing asked for.
+    expect(await scheduleNextRun(db, PLATFORM)).toBeNull();
+    expect(sent).toEqual([]);
+
+    // The platform isn't answering: the meeting fails, the row backs off 2 minutes, and the run asks
+    // for the minute it is due again (no every-minute schedule would ever pick it up).
+    meetingMode.current = 'down';
+    expect((await new Browser(app, '198.51.100.7').post('/site-api/bookings', guest())).status).toBe(201);
+    sent.length = 0;
+    await db.bookingFxQueue.updateMany({data: {nextAt: new Date(Date.now() - 1000)}});
+    expect(await runEffectsJob(db, {})).toMatchObject({done: 0, failed: 1});
+    const [row] = await queued();
+    expect(row!.attempts).toBe(1);
+    const due = Math.ceil(row!.nextAt.getTime() / 60_000);
+    expect(sent).toEqual([{list: 'booking-effects', at: new Date(due * 60_000), key: `fx-${due}`}]);
+
+    // A row long overdue (every ask was refused): the 15-minute cleanup asks for the next minute.
+    sent.length = 0;
+    await db.bookingFxQueue.updateMany({data: {nextAt: new Date(Date.now() - 3_600_000)}});
+    await background.handlers['booking-cleanup']!({}, {id: 'job', list: 'booking-cleanup', attempt: 1, maxAttempts: 2, scheduledFor: new Date().toISOString(), group: null, local: false} as never);
+    const next = Math.floor(Date.now() / 60_000) + 1;
+    expect(sent).toEqual([{list: 'booking-effects', at: new Date(next * 60_000), key: `fx-${next}`}]);
   });
 
   it('a package that holds fewer people than asked: the meeting is made at the package size, never skipped', async () => {

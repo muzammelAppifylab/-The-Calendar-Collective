@@ -794,7 +794,7 @@ model BookingHost {
 
 /// The outbox (src/server/effects.ts): one row per booking whose effects (platform meeting, emails,
 /// reminder) are still to run. Upserted in the SAME statement as the booking write, so a change can't be
-/// lost to a refused job; a keyed kick and an every-minute schedule drain it. A drain CLAIMS due rows
+/// lost to a refused job; a keyed kick, then a job at the minute the next row is due, drain it (no polling schedule). A drain CLAIMS due rows
 /// (`next_at <= now()`, `FOR UPDATE SKIP LOCKED`) and pushes `next_at` out by the back-off in the same
 /// statement; a finished row is deleted. `version` is the booking version it was queued for.
 model BookingFxQueue {

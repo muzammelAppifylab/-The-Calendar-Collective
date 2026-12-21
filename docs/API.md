@@ -717,7 +717,9 @@ from the booking's ids). Nothing outside the database runs in a booking request:
 statement (book, reschedule, cancel, no-show; a paid booking once paid) upserts its row in the
 outbox `booking_fx_queue`, and the request then asks for one run (`booking-effects`, keyed
 `fx-<minute>`: at most one job added a minute however many bookings arrive). A refused ask loses
-nothing: the row waits for the every-minute schedule. A run (`src/server/effects.ts`) claims due rows
+nothing: the row waits, and the 15-minute cleanup asks for a run again. No schedule polls the outbox:
+every run ends by asking for one job at the minute the next row is due (an outbox back-off, the next
+automation email, the next webhook retry; keyed `fx-<minute>`, so it collapses with the kicks). A run (`src/server/effects.ts`) claims due rows
 with `FOR UPDATE SKIP LOCKED` (two runs never take the same booking), works up to 4 at once for at
 most 25 s, and backs a failed row off 2, 5, 15, then 60 minutes (let go after 8 tries, logged).
 Per booking, from its current state:
@@ -747,9 +749,9 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 
 | List / schedule | When | Does |
 | --- | --- | --- |
-| `booking-effects` (list + schedule every minute) | a kick after each booking change, the minute schedule, keyed continuations while rows are due | the table above |
-| `booking-cleanup` (every 15 min) | schedule | frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
-| `booking-exports` (retries 2, 2 at once) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
+| `booking-effects` (list, no schedule) | a kick after each booking change, keyed continuations while rows are due, and one job at the minute the next row is due (asked for by every run and by the cleanup) | the table above |
+| `booking-cleanup` (every 15 min) | schedule | asks for the outbox's next run again (the backstop for a refused kick), frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
+| `booking-exports` (retries 2, one at a time) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
 | `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |
 | `booking-emails` | old jobs from before the outbox only | each queues its booking for `booking-effects` |

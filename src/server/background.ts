@@ -3,7 +3,7 @@ import {getDb} from '../platform/db';
 import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
-import {runEffectsJob} from './effects';
+import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 
 /**
@@ -18,11 +18,11 @@ import {purgeExports, runExportJob} from './exports';
  * put a whole record (or a secret) in the data.
  *
  * The booking lists:
- *   booking-effects    the outbox drain (src/server/effects.ts): every minute (schedule), a keyed kick
- *                      after each booking change, and keyed continuations; meetings, emails, the
+ *   booking-effects    the outbox drain (src/server/effects.ts): a keyed kick after each booking change,
+ *                      keyed continuations, and one job for the minute the next row is due (no schedule); meetings, emails, the
  *                      automation emails that are due (src/server/automations.ts) and the webhook
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
- *   booking-cleanup    (schedule) holds, the rate-limit ledger, confirmations to queue again, old notices,
+ *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
  *                      of CSV exports a day after they were made
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
@@ -52,6 +52,8 @@ export const background = defineBackground({
     await runBookingCleanup(db);
     // CSV exports a day old: their files deleted (step 2.9).
     await purgeExports(db);
+    // The backstop for a kick or a wake the platform refused: the outbox's next run is asked for again.
+    await scheduleNextRun(db, null);
   },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);
