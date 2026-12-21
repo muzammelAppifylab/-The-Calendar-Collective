@@ -57,7 +57,7 @@ describe.skipIf(!DATABASE_URL)('appointment edits (integration, real Postgres)',
     expect(made.status).toBe(201);
     return (made.json.appointment as {id: number}).id;
   };
-  const questionsOf = async (id: number) => (await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment.questions as Question[];
+  const questionsOf = async (id: number) => ((await admin.get(`/site-api/appointments/manage/${id}`)).json.appointment as {questions: Question[]}).questions;
 
   it('edits at once: each one whole, in turn (no clash, no "address taken", no duplicate rows)', async () => {
     const id = await make({questions: [{label: 'Topic', kind: 'text'}], locations: [{kind: 'PHONE_INVITEE'}]});
