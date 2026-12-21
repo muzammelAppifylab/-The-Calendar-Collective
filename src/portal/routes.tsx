@@ -20,6 +20,7 @@ import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
   activityQuery,
+  type ActivityFilter,
   analyticsFilterOf,
   analyticsQuery,
   type AnalyticsSearch,
@@ -34,6 +35,7 @@ import {
   browserTimeZone,
   defaultBookingView,
   firstAuditQuery,
+  myBookingsQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
   MAGIC_SLOT_FILTER,
@@ -169,7 +171,10 @@ const NAV_ITEMS: NavItem[] = [
 ];
 
 /** Pinned to the bottom of the sidebar: the visitor's own things. (The way back to the website: the logo and the user menu.) */
-const NAV_FOOT_ITEMS: NavItem[] = [{to: '/account', label: 'Your account', icon: 'user'}];
+const NAV_FOOT_ITEMS: NavItem[] = [
+  {to: '/my-bookings', label: 'Your bookings', icon: 'calendar'},
+  {to: '/account', label: 'Your account', icon: 'user'},
+];
 
 /** The screen's title for the top bar and the tab: the deepest route's `staticData.title`. */
 function useScreenTitle() {
@@ -462,6 +467,13 @@ const accountRoute = createRoute({
     ),
   component: lazyRouteComponent(() => import('./screens/account'), 'Account'),
 });
+const myBookingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/my-bookings',
+  staticData: {title: 'Your bookings'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(myBookingsQuery)),
+  component: lazyRouteComponent(() => import('./screens/my-bookings'), 'MyBookings'),
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/users',
@@ -612,7 +624,7 @@ const activityRoute = createRoute({
       ...(who ? {who} : {}),
     };
   },
-  loaderDeps: ({search}) => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
+  loaderDeps: ({search}): ActivityFilter => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
   loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureInfiniteQueryData(activityQuery(deps))),
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),
 });
@@ -620,6 +632,7 @@ const activityRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountRoute,
+  myBookingsRoute,
   appointmentsRoute,
   availabilityRoute,
   automationsRoute,

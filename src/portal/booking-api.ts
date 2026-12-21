@@ -10,6 +10,7 @@ import type {
   DateOverrideInput,
   HostLimits,
   HostProfileAdmin,
+  MyBooking,
   OneOffLink,
   QuestionKind,
   ScheduleDetail,
@@ -170,6 +171,9 @@ export interface PriceOption {
 }
 
 export const bookingApi = {
+  // ---- my own bookings (any signed-in person) ----
+  myBookings: (before?: string) => read<{items: MyBooking[]; nextBefore: number | null}>(siteFetch(`${BASE}/bookings/mine${qs({before})}`)),
+  cancelMyBooking: (id: number, reason = '') => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', reason ? {reason} : {}))),
   // ---- appointments (site:appointment:manage | manage_own) ----
   appointments: (filter: AppointmentFilter, before?: string) =>
     read<AppointmentsPage>(siteFetch(`${BASE}/appointments/manage${qs({before, ...filter})}`)),

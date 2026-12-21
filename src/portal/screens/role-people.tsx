@@ -295,7 +295,7 @@ function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
       )}
       {add.error && <ErrorNote error={add.error} />}
       <p className="muted">
-        <Icon name="lock" size={12} /> You can only give a role whose permissions you hold, and never to yourself.
+        <Icon name="lock" size={14} /> You can only give a role whose permissions you hold, and never to yourself.
       </p>
     </section>
   );

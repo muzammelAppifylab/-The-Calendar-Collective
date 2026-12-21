@@ -159,6 +159,13 @@ async function ipHashOf(c: Context): Promise<string> {
 }
 
 /**
+ * A limit row's keyed fingerprint of an account or an address, `<kind>:<value>` like `subjectHash` (managed:
+ * typed for 'email' | 'ip' only, the HMAC takes any prefix); the same hash as before for existing rows.
+ */
+const limitHash = async (kind: 'booking-account' | 'booking-email', value: string) =>
+  config.jwtSecret ? subjectHash(config.jwtSecret, kind as 'email', value) : sha256Hex(`${kind}:${value}`);
+
+/**
  * Records these attempts and says whether any is over its limit. ONE statement, however many.
  * `key` (a guest's email, lowercased) limits per address, so one person can't be mailed in bulk
  * through this form; without it the attempt counts for the IP.
@@ -169,14 +176,10 @@ async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): 
       kind,
       hash:
         account !== undefined
-          ? config.jwtSecret
-            ? await subjectHash(config.jwtSecret, 'booking-account', String(account))
-            : await sha256Hex(`booking-account:${account}`)
+          ? await limitHash('booking-account', String(account))
           : key === undefined
-          ? await ipHashOf(c)
-          : config.jwtSecret
-            ? await subjectHash(config.jwtSecret, 'booking-email', key)
-            : await sha256Hex(`booking-email:${key}`),
+            ? await ipHashOf(c)
+            : await limitHash('booking-email', key),
       since: new Date(Date.now() - LIMITS[kind].windowMin * MINUTE),
       max: LIMITS[kind].max,
     }))

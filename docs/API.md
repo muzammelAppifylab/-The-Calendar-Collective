@@ -296,6 +296,8 @@ a checkout that fails to start gives it back, a payment that fails or runs out l
 
 ## Signed in: my bookings
 
+The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed-in person) lists these and cancels one; moving one is its email's reschedule link.
+
 | Method + path | Auth | Answer |
 | --- | --- | --- |
 | `GET /site-api/bookings/mine?before=` | signed in | `{items: MyBooking[], nextBefore}` newest first, 25 a page |

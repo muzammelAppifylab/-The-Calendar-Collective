@@ -127,6 +127,14 @@ export const appointmentQuery = (id: number) =>
     queryFn: () => bookingApi.appointment(id),
   });
 
+/** `/dashboard/my-bookings`: the signed-in person's own bookings, newest first, keyset paged. */
+export const myBookingsQuery = infiniteQueryOptions({
+  queryKey: ['my-bookings'],
+  initialPageParam: undefined as string | undefined,
+  queryFn: ({pageParam}) => bookingApi.myBookings(pageParam),
+  getNextPageParam: last => (last.nextBefore === null ? undefined : String(last.nextBefore)),
+});
+
 /** `/dashboard/bookings`: the agenda, keyset paged, filters in the key. */
 export const bookingsQuery = (filter: BookingFilter) =>
   infiniteQueryOptions({
