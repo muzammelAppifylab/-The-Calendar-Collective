@@ -142,7 +142,10 @@ digits, `-`, `_`) is required: one per booking attempt, the SAME on a retry, a d
 get the first answer back without booking twice. Missing or malformed: `400 idempotency_key_required`; the same key
 with a different body: `409 idempotency_conflict`. A paid attempt whose checkout could not start (`502`/`503`,
 booking `payment_failed`) frees its key: the same key again is a NEW attempt. Round robin: a host someone else is
-booking right then is waited for, not skipped, so `409 slot_unavailable` means every host tried is really taken.
+booking right then is tried last, and waited for only when that can't deadlock (its lock key is above every lock
+held). One below a lock already held is skipped, so under a burst `409 slot_unavailable` can mean "every host was
+taken or being booked at that instant": reloading the slots shows what is really left. (Answering 503 there
+instead sent every loser of a full slot back to retry: tested, and dropped.)
 A host so busy that the wait for its lock passes 8 s: `503 booking_busy` (`Retry-After: 2`), nothing booked;
 the same key again is a fresh try (the reschedule route answers the same).
 ```jsonc
