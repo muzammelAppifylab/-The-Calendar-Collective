@@ -3,11 +3,15 @@ import type {
   AppointmentLocationInput,
   AppointmentsPage,
   BookingAdminDetail,
+  BookingAttention,
+  BookingNeed,
   BookingSettings,
   BookingsPage,
   BookingStatus,
   CalendarBookings,
   DateOverrideInput,
+  HandoverHosts,
+  HostLeaving,
   HostLimits,
   HostProfileAdmin,
   MyBooking,
@@ -15,7 +19,10 @@ import type {
   QuestionKind,
   ScheduleDetail,
   ScheduleSummary,
+  SlotsAnswer,
+  StaffService,
   TimeOff,
+  TimeOffBookings,
   TimeOffPage,
   WeeklyHoursInput,
 } from '../lib/booking';
@@ -106,6 +113,8 @@ export interface AppointmentPayload {
   notifyNoShow: boolean;
   /** The person booking may add guests (one-to-one only). */
   allowGuests?: boolean;
+  /** One person may have several upcoming bookings of it. */
+  allowRepeat?: boolean;
   /** Minutes before the start the invitee's own cancel and reschedule close; null = 240. */
   cancelCutoffMin?: number | null;
   /** Create only: the reminder it starts with (its first automations); an edit refuses them (422). */
@@ -143,6 +152,28 @@ export interface TimeOffPayload {
   note: string | null;
 }
 
+/** What staff send to book for a client (`staffBookBody` on the server). */
+export interface StaffBookingPayload {
+  appointmentId: number;
+  start: string;
+  /** The client's zone: their emails use it. */
+  timezone: string;
+  firstName: string;
+  lastName: string;
+  /** null: a client without one (nothing is emailed to them). */
+  email: string | null;
+  phone: string | null;
+  /** Its place in the service's list of locations. */
+  location: number;
+  duration: number;
+  /** Round robin: the host; null = whoever is next. */
+  hostId: number | null;
+  priceKey: string | null;
+  note: string | null;
+}
+
+type SlotDays = {from: string; to: string; tz: string};
+
 export interface AppointmentFilter {
   status: '' | 'DRAFT' | 'LIVE';
   type: '' | 'STANDARD' | 'MAGIC_SLOT';
@@ -159,6 +190,10 @@ export interface BookingFilter {
   status: '' | BookingStatus;
   /** The admin's browser zone: Today / This week / This month are theirs (docs/PLAN.md). */
   tz: string;
+  /** One host's only; '' = everyone's. */
+  hostId: string;
+  /** Only bookings that wait for staff. */
+  needs: '' | BookingNeed;
 }
 
 /** A one-time price of the site's payments catalogue, offered as an appointment's payment plan. */
@@ -174,6 +209,10 @@ export const bookingApi = {
   // ---- my own bookings (any signed-in person) ----
   myBookings: (before?: string) => read<{items: MyBooking[]; nextBefore: number | null}>(siteFetch(`${BASE}/bookings/mine${qs({before})}`)),
   cancelMyBooking: (id: number, reason = '') => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', reason ? {reason} : {}))),
+  moveMyBooking: (id: number, body: {start: string; timezone: string}) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/reschedule`, json('POST', body))),
+  /** The times the public booking page offers. */
+  publicSlots: (slug: string, days: SlotDays, duration: number) =>
+    read<SlotsAnswer>(siteFetch(`${BASE}/appointments/${encodeURIComponent(slug)}/slots${qs({...days, duration: String(duration)})}`)),
   // ---- appointments (site:appointment:manage | manage_own) ----
   appointments: (filter: AppointmentFilter, before?: string) =>
     read<AppointmentsPage>(siteFetch(`${BASE}/appointments/manage${qs({before, ...filter})}`)),
@@ -196,6 +235,8 @@ export const bookingApi = {
           search: filter.search,
           type: filter.type,
           status: filter.status,
+          hostId: filter.hostId,
+          needs: filter.needs,
           tz: filter.tz,
         })}`
       )
@@ -205,6 +246,27 @@ export const bookingApi = {
     read<CalendarBookings>(siteFetch(`${BASE}/bookings/admin/calendar${qs(range)}`)),
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number, reason = '') => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', reason ? {reason} : {}))),
+  /** Refunds owed and bookings whose host has left, each counted to 100 at most. */
+  attention: () => read<BookingAttention>(siteFetch(`${BASE}/bookings/admin/attention`)),
+  leaving: (userId: number) => read<HostLeaving>(siteFetch(`${BASE}/bookings/admin/leaving/${userId}`)),
+  /** The client's right address: the confirmation goes there, with a new link. */
+  correctEmail: (id: number, email: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/email`, json('PUT', {email}))),
+  resendLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/resend`, json('POST', {}))),
+  markRefunded: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/refunded`, json('POST', {}))),
+  // ---- staff book for a client, move a booking, hand it over (site:booking:manage | manage_own) ----
+  staffServices: () => read<{items: StaffService[]; truncated: boolean}>(siteFetch(`${BASE}/bookings/admin/services`)),
+  serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null) =>
+    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/services/${id}/slots${qs({...days, duration: String(duration), hostId: hostId ? String(hostId) : undefined})}`)),
+  /** `key`: one per attempt, the same on a retry (a double click books once). */
+  bookForClient: (body: StaffBookingPayload, key: string) => {
+    const init = json('POST', body);
+    return read<{id: number; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  bookingSlots: (id: number, days: SlotDays, hostId: number | null) =>
+    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/${id}/slots${qs({...days, hostId: hostId ? String(hostId) : undefined})}`)),
+  handoverHosts: (id: number) => read<HandoverHosts>(siteFetch(`${BASE}/bookings/admin/${id}/hosts`)),
+  moveBooking: (id: number, body: {start?: string; hostId?: number}) =>
+    read<{ok: true; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/move`, json('POST', body))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
   startMeeting: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/meeting/start`, json('POST', {}))),
@@ -215,6 +277,9 @@ export const bookingApi = {
   // ---- contacts (site:booking:read | read_own) ----
   contacts: (search: string, cursor?: string) => read<ContactsPage>(siteFetch(`${BASE}/contacts${qs({search, cursor})}`)),
   contact: (id: string, cursor?: string) => read<ContactDetail>(siteFetch(`${BASE}/contacts/${encodeURIComponent(id)}${qs({cursor})}`)),
+
+  /** They asked to be forgotten: their details leave every booking. No undo. */
+  eraseContact: (id: string) => read<{ok: true; bookings: number}>(siteFetch(`${BASE}/contacts/${encodeURIComponent(id)}/erase`, json('POST', {}))),
 
   // ---- CSV exports (site:booking:export | export_own) ----
   startExport: (kind: ExportKind, filter: BookingsExportFilter | ContactsExportFilter) =>
@@ -242,6 +307,8 @@ export const bookingApi = {
   deleteSchedule: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/schedules/${id}`, json('DELETE'))),
   timeOff: (hostId?: number, cursor?: string) =>
     read<TimeOffPage>(siteFetch(`${BASE}/time-off${qs({hostId: hostId ? String(hostId) : undefined, cursor})}`)),
+  timeOffBookings: (span: {hostId: number | null; startsAt: string; endsAt: string}) =>
+    read<TimeOffBookings>(siteFetch(`${BASE}/time-off/bookings${qs({hostId: span.hostId ? String(span.hostId) : undefined, startsAt: span.startsAt, endsAt: span.endsAt})}`)),
   addTimeOff: (body: TimeOffPayload) => read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off`, json('POST', body))),
   updateTimeOff: (id: number, body: Partial<Omit<TimeOffPayload, 'hostId'>>) =>
     read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off/${id}`, json('PATCH', body))),
@@ -291,7 +358,8 @@ export const bookingApi = {
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
   emailProblem: () => read<{problem: {code: string; message: string; since: string | null} | null}>(siteFetch(`${BASE}/booking-settings/email`)),
-  saveSettings: (settings: BookingSettings) =>
+  meetingsReady: () => read<{available: boolean | null}>(siteFetch(`${BASE}/booking-settings/meetings`)),
+  saveSettings: (settings: Partial<BookingSettings>) =>
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
 
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----

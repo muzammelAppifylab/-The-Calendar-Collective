@@ -6,6 +6,8 @@ import {
   type BookingAnswer,
   BOOKING_FILTERS,
   BOOKING_LIMITS as L,
+  BOOKING_NEEDS,
+  type BookingNeed,
   BOOKING_STATUSES,
   type BookingFilter,
   QUESTION_KINDS,
@@ -46,6 +48,10 @@ export type AdminFilter = {
   status: string;
   type: string;
   appointmentId: number | undefined;
+  /** Only bookings with this host. */
+  hostId?: number;
+  /** Only bookings somebody still has to do something about: a refund, or a host who is still here. */
+  needs?: BookingNeed;
   search: string;
 };
 
@@ -68,9 +74,13 @@ export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | 
   const type = typeof value.type === 'string' && value.type ? value.type : '';
   if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
   const appointmentId = typeof value.appointmentId === 'string' && value.appointmentId ? idOf(value.appointmentId) : undefined;
+  const hostId = typeof value.hostId === 'string' && value.hostId ? idOf(value.hostId) : undefined;
+  if (value.hostId && !hostId) fields.hostId = 'Choose a host.';
+  const needs = typeof value.needs === 'string' && value.needs ? value.needs : undefined;
+  if (needs && !(BOOKING_NEEDS as readonly string[]).includes(needs)) fields.needs = 'Choose what to show.';
   const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
   if (Object.keys(fields).length) return {fields};
-  return {when, tz, from, to, status, type, appointmentId, search};
+  return {when, tz, from, to, status, type, appointmentId, ...(hostId ? {hostId} : {}), ...(needs ? {needs: needs as BookingNeed} : {}), search};
 }
 
 /** The [start, end) of a filter in the admin's zone, and its order. Pure. */
@@ -116,6 +126,8 @@ export const adminSelect = {
   cancelReason: true,
   cancelNote: true,
   needsRefund: true,
+  refundedAt: true,
+  erasedAt: true,
   createdAt: true,
   answers: true,
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
@@ -125,6 +137,7 @@ export const adminSelect = {
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
+  createdById: true,
 } as const;
 
 export type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
@@ -215,17 +228,35 @@ export async function adminBookingsWhere(
     }
     searchWhere = {OR: or};
   }
+  const goneHosts = q.needs === 'host' ? await hostsWhoLeft(db, o.now) : [];
   const where: Prisma.BookingWhereInput = {
     AND: [
       window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
       q.status ? {status: q.status} : {},
       q.appointmentId ? {appointmentId: q.appointmentId} : {},
       q.type ? {appointment: {type: q.type}} : {},
+      q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},
+      q.needs === 'refund' ? {needsRefund: true} : {},
+      q.needs === 'host' ? {status: 'CONFIRMED', endsAt: {gt: o.now}, hostId: {in: goneHosts}, hosts: {none: {active: true, hostId: {notIn: goneHosts}}}} : {},
       o.all ? {} : ownBookings(o.me),
       searchWhere ?? {},
     ],
   };
-  return {where, order: window.order};
+  // A booking whose host has left: the soonest is the most urgent, whatever the window.
+  return {where, order: q.needs === 'host' ? 'asc' : window.order};
+}
+
+/**
+ * Hosts of bookings still to come whose account is no longer active (suspended, or deleted). Reads the upcoming
+ * bookings only, on `(starts_at, id)`; a meeting lasts 12 hours at most, so one still running started today or yesterday.
+ */
+export async function hostsWhoLeft(db: PrismaClient, now: Date): Promise<number[]> {
+  const rows = await db.$queryRaw<{host_id: number}[]>`
+    SELECT DISTINCT h."host_id" FROM "bookings" b JOIN "booking_hosts" h ON h."booking_id" = b."id" AND h."active"
+    WHERE b."starts_at" > ${new Date(now.getTime() - 86_400_000)} AND b."ends_at" > ${now} AND b."status" = 'CONFIRMED' AND b."host_id" IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = h."host_id" AND u."status" = 'active')
+    LIMIT 500`;
+  return rows.map(r => r.host_id);
 }
 
 /** Keyset: the bookings after `(at, id)` in the list's order. */

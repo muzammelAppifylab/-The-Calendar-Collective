@@ -97,7 +97,7 @@ async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
       if (!charge.ok) throw new Error('charge re-read failed');
       if (charge.data.refunded && charge.data.paymentIntentId) {
         const row = await byPayment(db, 'stripe', charge.data.paymentIntentId);
-        if (row) await recordProviderRefund(db, row.id);
+        if (row) await recordProviderRefund(db, row.id, 'stripe');
       }
     }
     return;
@@ -120,7 +120,7 @@ async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
     if (!row) return;
     if (payment.data.status === 'refunded') {
       if (row.status === 'open') await confirm(db, row, false);
-      else await recordProviderRefund(db, row.id);
+      else await recordProviderRefund(db, row.id, 'ezypay');
       return;
     }
     await confirm(db, row, event.type === 'payment.succeeded');
@@ -147,6 +147,6 @@ async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
     if (!capture.ok) throw new Error('capture re-read failed');
     if (capture.data.status !== 'refunded') return;
     const row = await byPayment(db, 'paypal', captureId);
-    if (row) await recordProviderRefund(db, row.id);
+    if (row) await recordProviderRefund(db, row.id, 'paypal');
   }
 }

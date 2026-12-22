@@ -143,6 +143,10 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 
+/** What staff still have to do about a booking (`?needs=`): send a payment back, or give it to a host who is still here. */
+export const BOOKING_NEEDS = ['refund', 'host'] as const;
+export type BookingNeed = (typeof BOOKING_NEEDS)[number];
+
 /** Duration presets the create form offers; any whole number of minutes in range is allowed. */
 export const DURATION_PRESETS = [15, 30, 45, 60] as const;
 
@@ -440,6 +444,8 @@ export interface AppointmentAdmin extends AppointmentSummary {
   notifyNoShow: boolean;
   /** The invitee may add guests (one-to-one appointments only). */
   allowGuests: boolean;
+  /** One person may have several upcoming bookings of it (a weekly client, a family on one address). */
+  allowRepeat: boolean;
   /** Minutes before the start the invitee's own cancel and reschedule close; null = `BOOKING_LIMITS.changeCutoffMin`. */
   cancelCutoffMin: number | null;
   /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
@@ -532,13 +538,43 @@ export interface BookingAdminRow {
   cancelNote: string | null;
   /** How many guests the invitee added. */
   guestCount: number;
-  /** A paid booking that was cancelled: refund it in the payment provider. */
+  /** A paid booking that was cancelled: refund it in the payment provider, then mark it refunded. */
   needsRefund: boolean;
+  /** Its payment went back (the provider said so, or staff marked it); null = no. */
+  refundedAt: string | null;
   createdAt: string;
   /** A confirmed booking with a platform meeting: its host starts it from the dashboard. */
   platformMeeting: boolean;
   /** Who it is booked with: the host, the round-robin host it was given to, or every collective host. */
   hosts: {id: number; name: string}[];
+  /** Staff booked it for the client: nothing was paid online (`priceKey` is what they owe). */
+  staffMade: boolean;
+  /** The client's details were erased when they asked. */
+  erased: boolean;
+}
+
+/** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
+export interface StaffService {
+  id: number;
+  slug: string;
+  title: string;
+  /** The default first. */
+  durations: number[];
+  /** Every value whole: staff see the host's link and number. */
+  locations: {position: number; kind: LocationKind; value: string | null}[];
+  assignment: Assignment;
+  /** Round robin only: the hosts to choose from. */
+  hosts: {id: number; name: string}[];
+  /** Round robin: leave the host to the usual order (false: only with yourself). */
+  anyHost: boolean;
+  priceKeys: string[];
+}
+
+/** Who a booking may be handed to (`GET /site-api/bookings/admin/:id/hosts`). */
+export interface HandoverHosts {
+  hosts: {id: number; name: string}[];
+  /** Why it can't be handed over: every host attends, or a group session keeps its one host. */
+  fixed: 'collective' | 'group' | null;
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {
@@ -553,6 +589,8 @@ export interface BookingAdminDetail extends BookingAdminRow {
   hostNote: string | null;
   /** The viewer may write the note: a host of the booking, or `site:booking:manage`. */
   canEditNote: boolean;
+  /** The staff member who booked it for the client; null = the client did. */
+  bookedBy: string | null;
 }
 
 export interface BookingsPage {
@@ -585,6 +623,8 @@ export interface MyBooking {
   timezone: string;
   appointment: {slug: string; title: string; durationMin: number};
   location: BookingLocation;
+  /** Moving and cancelling it online are still open. */
+  canChange: boolean;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
@@ -641,6 +681,34 @@ export interface TimeOffPage {
 
 export interface BookingSettings {
   guestBookingEnabled: boolean;
+  /** How clients reach the business (they see it; replies to booking emails go to the address); null = not given. */
+  contactEmail: string | null;
+  contactPhone: string | null;
+}
+
+/** What waits for staff (`GET /site-api/bookings/admin/attention`), each counted to 100 at most. */
+export interface BookingAttention {
+  /** Cancelled bookings whose payment still has to go back. */
+  refunds: number;
+  /** Upcoming bookings whose host's account is no longer active. */
+  hostless: number;
+}
+
+/** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */
+export interface HostLeaving {
+  /** Their upcoming bookings, counted to 100 at most, and the first few. */
+  upcoming: number;
+  next: {id: number; startsAt: string; name: string; title: string}[];
+  /** The live one-host services that stop taking bookings without them. */
+  services: {id: number; title: string}[];
+}
+
+/** Bookings already in a time off (`GET /site-api/time-off/bookings`): they stay on unless somebody moves or cancels them. */
+export interface TimeOffBookings {
+  /** Counted to 100 at most. */
+  total: number;
+  /** The first 10. `name`: null when the viewer may not read bookings. */
+  items: {id: number; startsAt: string; endsAt: string; title: string; name: string | null}[];
 }
 
 /** `570` → `09:30`. */
@@ -662,4 +730,10 @@ export interface OneOffLink {
   uses: number;
   expiresAt: string;
   createdAt: string;
+}
+
+/** How a client reaches the business, one sentence; null when nobody filled it in (Booking settings). */
+export function contactLine(c: Pick<BookingSettings, 'contactEmail' | 'contactPhone'>): string | null {
+  const ways = [c.contactEmail && `email ${c.contactEmail}`, c.contactPhone && `call ${c.contactPhone}`].filter(Boolean);
+  return ways.length ? `Questions? You can ${ways.join(' or ')}.` : null;
 }

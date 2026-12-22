@@ -11,6 +11,8 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
+
+import {BOOKING_NEEDS, type BookingNeed} from '../lib/booking';
 import {useEffect, useRef, useState} from 'react';
 
 import {SITE} from '../content/site';
@@ -551,16 +553,18 @@ const bookingsRoute = createRoute({
   staticData: {title: 'Bookings'},
   // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
   // `?view=calendar`: the calendar instead of the list.
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'} => {
+  // `?needs=refund|host`: only what waits for staff (the overview's notices link there).
+  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
-    return {...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
+    const needs = BOOKING_NEEDS.find(item => item === search.needs);
+    return {...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
   },
-  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', calendar: search.view === 'calendar'}),
+  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', needs: search.needs ?? '', calendar: search.view === 'calendar'}) as const,
   loader: ({context: {queryClient}, deps}) =>
     warm(
       deps.calendar
         ? queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date()), tz: browserTimeZone(), type: ''}))
-        : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab))))
+        : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab, deps.needs))))
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
 });

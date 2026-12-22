@@ -5,6 +5,7 @@ import type {BookingAdminRow} from '../../lib/booking';
 import {backendOnly} from '../../platform/backend-only';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
+  attentionQuery,
   emailProblemQuery,
   firstAuditQuery,
   firstTodayBookingsQuery,
@@ -14,6 +15,7 @@ import {
   siteQuery,
   twoFactorQuery,
 } from '../queries';
+import {type SetupStep, useBookingSetup} from '../setup-steps';
 import {ago, pageCount, useMe, when} from '../shared';
 import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
@@ -58,13 +60,16 @@ export function Overview() {
   const seesBookings = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
   const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
+  const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
+  const {refunds = 0, hostless = 0} = attention.data ?? {};
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
   const firstName = firstNameOf(viewer);
 
-  // The checklist: only steps this person can do, each done from real data.
-  const steps: {label: string; detail: string; done: boolean | undefined; to?: string; icon: IconName}[] = [
+  // The checklist: only steps this person can do, each done from real data; taking bookings first.
+  const steps: SetupStep[] = [
+    ...useBookingSetup(abilities),
     {
       label: 'Confirm your email',
       detail: 'So you can always get back in.',
@@ -189,6 +194,30 @@ export function Overview() {
       {emailProblem.data?.problem && (
         <Notice tone="warning" title="Booking emails can't be sent">
           {emailProblem.data.problem.message}
+        </Notice>
+      )}
+      {hostless > 0 && (
+        <Notice
+          tone="warning"
+          title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
+              See them
+            </Link>
+          }>
+          Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
+        </Notice>
+      )}
+      {refunds > 0 && (
+        <Notice
+          tone="warning"
+          title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
+              See {refunds === 1 ? 'it' : 'them'}
+            </Link>
+          }>
+          A paid booking was cancelled. Send the money back in your payment provider, then mark it as refunded.
         </Notice>
       )}
       {health.data && !health.data.siteKey && (

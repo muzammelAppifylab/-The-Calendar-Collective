@@ -1128,3 +1128,20 @@ body:has(.book-page) {
 .bk-guests textarea {
   resize: vertical;
 }
+
+/* Under the booking panel and the manage card: the lost link, and how to reach the business. */
+.bk-help {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-5);
+}
+
+.bk-help p,
+.bk-contact {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}

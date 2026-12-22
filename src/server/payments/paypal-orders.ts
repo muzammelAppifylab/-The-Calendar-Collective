@@ -135,7 +135,7 @@ export async function createPaypalOrder(input: PaypalOrderInput): Promise<Provid
 
 export interface PaypalOrderState {
   orderId: string;
-  /** `paid` only when the order is COMPLETED and its capture COMPLETED. `approved`: the buyer approved, not captured yet. */
+  /** `paid` only when the order is COMPLETED and its capture COMPLETED, or refunded in part. `refunded`: all of it. `approved`: the buyer approved, not captured yet. */
   status: 'paid' | 'approved' | 'open' | 'failed' | 'refunded';
   /** Your `custom_id`. */
   ref: string | null;
@@ -161,9 +161,9 @@ export function paypalOrderState(order: Record<string, unknown>): PaypalOrderSta
   const capture = Array.isArray(captures) ? (captures[0] as Record<string, unknown> | undefined) : undefined;
   const captureStatus = typeof capture?.status === 'string' ? capture.status : null;
   let status: PaypalOrderState['status'] = 'open';
-  if (captureStatus === 'REFUNDED' || captureStatus === 'PARTIALLY_REFUNDED') status = 'refunded';
+  if (captureStatus === 'REFUNDED') status = 'refunded';
   else if (captureStatus === 'DECLINED' || captureStatus === 'FAILED' || order.status === 'VOIDED') status = 'failed';
-  else if (order.status === 'COMPLETED' && captureStatus === 'COMPLETED') status = 'paid';
+  else if (order.status === 'COMPLETED' && (captureStatus === 'COMPLETED' || captureStatus === 'PARTIALLY_REFUNDED')) status = 'paid';
   else if (order.status === 'APPROVED') status = 'approved';
   const money = minorOf(capture?.amount ?? unit?.amount);
   const ref = typeof unit?.custom_id === 'string' ? unit.custom_id : typeof capture?.custom_id === 'string' ? capture.custom_id : null;
@@ -205,7 +205,7 @@ export async function getPaypalCapture(captureId: string): Promise<ProviderResul
   const d = res.data;
   if (d.id !== captureId) return fail(502, 'bad_response');
   const s = d.status;
-  const status = s === 'COMPLETED' ? 'paid' : s === 'REFUNDED' || s === 'PARTIALLY_REFUNDED' ? 'refunded' : s === 'DECLINED' || s === 'FAILED' ? 'failed' : 'open';
+  const status = s === 'COMPLETED' || s === 'PARTIALLY_REFUNDED' ? 'paid' : s === 'REFUNDED' ? 'refunded' : s === 'DECLINED' || s === 'FAILED' ? 'failed' : 'open';
   const related = (d.supplementary_data as {related_ids?: {order_id?: unknown}} | undefined)?.related_ids?.order_id;
   return {ok: true, data: {captureId, status, orderId: isPaypalOrderId(related) ? related : null}};
 }

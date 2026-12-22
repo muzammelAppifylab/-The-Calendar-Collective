@@ -29,25 +29,29 @@ in `src/server/automations.ts`.
 | Codename | `/me` ability | Default | Lets you |
 | --- | --- | --- | --- |
 | `site:appointment:manage` | `manageAppointments` | admin | create/edit/delete every appointment; every automation (the global ones too) |
-| `site:appointment:manage_own` | `manageOwnAppointments` | nobody | the same for appointments they host (and their automations) |
+| `site:appointment:manage_own` | `manageOwnAppointments` | admin, host | the same for appointments they host (and their automations) |
 | `site:appointment:magic_slot` | `manageMagicSlots` | admin | create, switch to, edit or delete a `MAGIC_SLOT` |
 | `site:booking:read` | `seeBookings` | admin | see every booking, and analytics for all of them |
-| `site:booking:read_own` | `seeOwnBookings` | nobody | see bookings of appointments they host, and bookings they are a host of (round robin, collective); analytics for those |
-| `site:booking:manage` | `manageBookings` | admin | cancel bookings, mark no-shows |
-| `site:booking:manage_own` | `manageOwnBookings` | nobody | the same for those bookings |
+| `site:booking:read_own` | `seeOwnBookings` | admin, host | see bookings of appointments they host, and bookings they are a host of (round robin, collective); analytics for those |
+| `site:booking:manage` | `manageBookings` | admin | book for a client, move, hand over and cancel bookings, mark no-shows and refunds, correct a client's email, send their link again, erase a client's details |
+| `site:booking:manage_own` | `manageOwnBookings` | admin, host | the same for those bookings |
 | `site:booking:emails` | `seeBookingEmails` | nobody (owners hold `*`) | see invitees' full email addresses (otherwise `m•••@example.com`) and, on Contacts, their phone numbers (otherwise `•••• 0000`); search contacts by address |
 | `site:booking:export` | `exportBookings` | admin | export the Bookings and Contacts lists as CSV (every booking; needs `site:booking:read` too, else as `_own`) |
 | `site:booking:export_own` | `exportOwnBookings` | nobody | the same for the bookings they may see with `_own` |
-| `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off |
+| `site:booking:settings` | `manageBookingSettings` | admin | turn guest booking on/off, set how clients reach the business |
 | `site:schedule:manage` | `manageSchedules` | admin | every host's availability schedules and time off |
-| `site:schedule:manage_own` | `manageOwnSchedules` | nobody | their own schedules and time off |
+| `site:schedule:manage_own` | `manageOwnSchedules` | admin, host | their own schedules and time off |
 | `site:host_profile:manage` | `manageHostProfiles` | admin | every host's public page (address, bio, time zone) |
-| `site:host_profile:manage_own` | `manageOwnHostProfile` | nobody | their own public page |
+| `site:host_profile:manage_own` | `manageOwnHostProfile` | admin, host | their own public page |
 | `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
 | `site:setup:read` | `seeSetup` | admin | SEE the booking setup, never change it: every appointment (Magic Slots too), automation, single-use link, host's schedules, time off, page and meeting limits, and the booking settings' email problem. Every GET below marked **read** lets it in and shows every host's rows; no write does |
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
 | `site:payments:manage` | `managePayments` | admin | pick how paid bookings are paid (the platform, or the owner's own Ezypay, Stripe or PayPal) and manage that provider's prices |
 | `site:payments:view` | `seePayments` | admin (and the read-only demo role) | open the Payments screen without changing anything |
+
+**Host** is a ready-made role: the five `_own` permissions above, for a staff member who runs their own services
+(`20261222090000_everyday_booking_cases`). Admins hold the same five, so that they can give the role to somebody
+(nobody gives a role that holds more than they do).
 
 Owners hold everything. Hide UI with the abilities; every route checks again. A by-id route the
 caller may not reach answers **404** (never 403), so ids are not confirmed. The two read codenames are
@@ -118,6 +122,12 @@ host is free (the union); collective only when EVERY active host is (the interse
 `remaining: 1`. In `EQUAL` mode a host 3 or more meetings ahead of the active host with the fewest
 is left out until the others catch up. Still one query: each host's rows by a `LATERAL` read on
 the GiST index, plus the pool's counts.
+
+### `GET /site-api/services`
+Every service of the business, for `/services/`: `{services: [{slug, title, tag, description, durationOptions, locationKinds,
+capacity, assignment, hosts, priceKeys, free}]}`. LIVE, PUBLIC, STANDARD appointments whose host is an active user (pooled:
+at least one active host) or that have no host, in `position` order, at most 200. `description`: its first 200 characters.
+`hosts` is empty for round robin. One query, not cached.
 
 ### `GET /site-api/appointments/sitemap`
 Auth: none. `{appointments: [{slug, updatedAt}], hosts: [{slug, updatedAt}]}`: LIVE, `PUBLIC`,
@@ -216,19 +226,25 @@ Paid flow: go to `checkout.redirectUrl` (or mount `EmbeddedCheckout` with `check
 own provider (`checkout.provider` set, `redirectUrl` null): `openCheckout({id, embedded})` (`src/lib/checkout-session.ts`)
 with `getStatus` reading `GET /site-api/provider-checkout/<ref>/status`; paid → `/thanks-provider/?ref=<ref>`, which
 confirms with the provider (below). The amount is always the stored price's: money fields in the body are ignored.
-After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment;
+After paying, the thanks page (`/thanks/`, `GET /site-api/checkout/:id`) confirms the payment. It answers `{checkout, booking}`:
+`booking` is `{status, cancelReason, needsRefund, startsAt, endsAt, timezone, appointment: {title, slug, tag}, location,
+googleUrl}` for the signed-in buyer who owns it, and null for anyone else or a payment that was for no booking. The
+host's link and `googleUrl` come only once it is CONFIRMED. With the payment confirmed,
 the booking becomes CONFIRMED and the confirmation email goes out. A failed or abandoned payment
 frees the seat (`payment_failed` / after 30 minutes `payment_timeout`). A payment that arrives after the hold
 ran out takes the seat again when it is still free (CONFIRMED as usual); when the time was taken meanwhile, the
-booking stays CANCELLED with `cancelReason: "paid_slot_taken"`, the checkout is marked `needs_refund`, the invitee
+booking stays CANCELLED with `cancelReason: "paid_slot_taken"`, the checkout and the booking are marked `needs_refund`, the invitee
 gets "Not booked" and every host "Refund owed" (refund it in the payments dashboard): money that arrived is never
 ignored. A payment for a booking that was cancelled another way meanwhile (the host, the invitee) marks it
 `needs_refund` too.
 
+A service whose host's account is no longer active answers `404 not_found` everywhere (page, slots, booking); a round robin
+goes on with the hosts still active. An address may book 3 times an hour (`guestEmail`), 10 on a service with `allowRepeat`.
+
 Errors: `401 sign_in_required` (paid, or guest booking off) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
 reached / inside the host's time off; reload slots) · `409
-already_booked` (one UPCOMING booking per email or account per appointment: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
+already_booked` (one UPCOMING booking per email or account per appointment, unless it has `allowRepeat`: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `400 idempotency_key_required` · `409 idempotency_conflict` · `502/503` payments
 problem (message in words). At the owner's own provider: `409 price_unavailable` (the picked provider has no price
@@ -243,7 +259,7 @@ chose); otherwise show the confirmation in place.
 
 ### The manage link: `/book/manage/<token>/`
 The confirmation email links to that page. `<token>` is 43 base64url characters; only its hash is
-stored, and it only ever travels in that email. The page reads it from its own URL path and calls:
+stored, and it only ever travels in emails to the booker. The page reads it from its own URL path and calls:
 
 | Method + path | Auth | Body | 200 | Errors |
 | --- | --- | --- | --- | --- |
@@ -269,6 +285,12 @@ has none; `canChange` and `changesCloseAt` say so), read fresh in the statement 
 staff cancel at any time. A `too_late` message says how long before (`less than 1 day to go`). Pick the new time from
 the same slots route as booking (`GET /site-api/appointments/:slug/slots`). POSTs and `join` share a limit of 20 per 10 minutes per IP. Keep the token out of
 analytics and logs; don't put it in a query string.
+
+**The link is lost.** `/book/manage/` ("Find your booking") asks for the address and calls `POST /site-api/bookings/find-links`
+`{email}`: always 202 `{ok, message}`, whether or not somebody booked with it (the lookup runs after the answer), 422 for no
+address, 429 over 10 in 10 minutes per IP or 3 an hour per address. Guests' upcoming confirmed bookings go to that
+address in one email, a link each. A link that can still be worked out from the booking is the same one; otherwise a new
+one replaces it. Staff send it from the booking (`POST …/admin/:id/resend`).
 
 ### Single-use links: `/book/<slug>/?link#<token>`
 A link the host makes in the dashboard (below) books ONE appointment, an UNLISTED one too (a DRAFT
@@ -296,12 +318,13 @@ a checkout that fails to start gives it back, a payment that fails or runs out l
 
 ## Signed in: my bookings
 
-The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed-in person) lists these and cancels one; moving one is its email's reschedule link.
+The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed-in person) lists these, moves one and cancels one.
 
 | Method + path | Auth | Answer |
 | --- | --- | --- |
 | `GET /site-api/bookings/mine?before=` | signed in | `{items: MyBooking[], nextBefore}` newest first, 25 a page |
 | `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | body `{reason?}` (≤ 500); `{booking: BookingView}`; 404 not mine, 409 `too_late` (the appointment's cutoff), 422 |
+| `POST /site-api/bookings/mine/:id/reschedule` | signed in, own booking | body `{start, timezone?}`; the same rules, answers and errors as `by-token/:token/reschedule`; 404 not mine |
 
 `MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
 location: {kind, value}}` (as in `BookingView`).
@@ -310,9 +333,10 @@ location: {kind, value}}` (as in `BookingView`).
 
 | Method + path | Auth | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled}}` |
-| `PUT /site-api/booking-settings` | `site:booking:settings` | `{guestBookingEnabled: boolean}` | `{settings}`; 422; audited |
+| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, contactEmail, contactPhone}}` (both null until set; public: the booking pages show them) |
+| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{guestBookingEnabled: boolean, contactEmail: string \| null, contactPhone: string \| null}` (E.164; null or empty clears it) | `{settings}`; 422; audited (which ones changed, never the details) |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
+| `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
 ---
 
@@ -369,6 +393,7 @@ Body (create; every field optional on PATCH):
   "confirmationRedirectUrl": null,    // https only
   "notifyCancelled": true, "notifyNoShow": true,
   "allowGuests": true,                // the invitee may add up to 10 guests; default true (as Calendly); never on a group appointment (capacity > 1)
+  "allowRepeat": false,               // true: one person may hold several upcoming bookings of it (lessons, treatments)
   "cancelCutoffMin": null,            // the invitee's own cancel / reschedule close this many minutes before the start, 0–43200; null = 240
   "reminderMin": 60,                  // CREATE ONLY: its first automation, a reminder X minutes before (5–10080); null/absent = none
   "hostReminders": false,             // CREATE ONLY: and the same reminder to the host. PATCH with either: 422 (edit them in /automations)
@@ -571,6 +596,7 @@ GETs are also **read** (`site:setup:read`: any host's, read-only); the writes ne
 | `PATCH /site-api/schedules/:id` | any of `name, timezone, isDefault: true, weeklyHours, dateOverrides`; a list REPLACES the whole list; clears every linked appointment's cached view; `{schedule}`; 422 `isDefault: false` on the default (make another the default instead); 404 |
 | `DELETE /site-api/schedules/:id` | `{ok: true}`; 409 `schedule_in_use` while an appointment links it; deleting the default makes the host's oldest other schedule the default; 404; audited |
 | `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` or `site:setup:read` (else 404) |
+| `GET /site-api/time-off/bookings?hostId=&startsAt=&endsAt=` | what is already booked with the host in that time: `{total, items: [{id, startsAt, endsAt, title, name}]}` (`total` counts to 100, the first 10 listed; `name` null without a right to read those bookings). Time off never moves or cancels them; 404 as above; 422 |
 | `POST /site-api/time-off` | body `{hostId?, startsAt, endsAt, note?}` (ISO 8601 instants with their zone; end after start, still to come, at most 366 days; note ≤ 80, private to the host and staff); 201 `{timeOff}`; 409 `too_much_time_off` (200 upcoming blocks); 422 |
 | `PATCH /site-api/time-off/:id` | any of `startsAt, endsAt, note`; `{timeOff}`; 422; 404 |
 | `DELETE /site-api/time-off/:id` | `{ok: true}`; 404 |
@@ -581,7 +607,8 @@ GETs are also **read** (`site:setup:read`: any host's, read-only); the writes ne
 Query (all optional): `when` = `upcoming` (default) | `today` | `week` (Monday start) | `month` |
 `range` (+ `from`, `to`, inclusive, ≤ 366 days) | `past` | `all`; `tz` = the admin's browser
 zone (Today/This week/This month are theirs, default UTC); `type`; `status` (CONFIRMED,
-PENDING_PAYMENT, CANCELLED, NO_SHOW); `appointmentId`; `search` (first/last name; an email only
+PENDING_PAYMENT, CANCELLED, NO_SHOW); `appointmentId`; `hostId` (booked with them); `needs` = `refund` (a refund
+is owed) | `host` (still to come, and none of its hosts has an active account; always soonest first); `search` (first/last name; an email only
 with `site:booking:emails`); `cursor`.
 ```jsonc
 // 200 (upcoming/today/week/month/range: soonest first; past/all: latest first; 25 a page)
@@ -593,8 +620,11 @@ with `site:booking:emails`); `cursor`.
   "invitee": {"kind": "guest", "userId": null, "name": "Maria Lopez", "email": "m•••@example.com"},
   "priceKey": null, "cancelReason": null, // who cancelled: invitee, host, payment_failed, payment_timeout, paid_slot_taken (paid too late: refund owed)
   "cancelNote": null,                     // the reason typed when cancelling (≤ 500, plain text: show it as text)
+  "needsRefund": false,                   // paid and cancelled, the money not yet back
   "guestCount": 0, "createdAt": "…",
-  "hosts": [{"id": 12, "name": "Ana"}]    // who it is booked with: the host, the round-robin host, or every collective host
+  "hosts": [{"id": 12, "name": "Ana"}],   // who it is booked with: the host, the round-robin host, or every collective host
+  "staffMade": false,                     // staff booked it for the client: nothing was paid online (`priceKey` is what they owe)
+  "erased": false                         // the client's details were erased when they asked
 }], "nextCursor": "1793786400000.41"}
 // 422 invalid filter
 ```
@@ -602,14 +632,38 @@ with `site:booking:emails`); `cursor`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}}], truncated}` (names only: no addresses, no answers; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`); 404 |
 | `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
-| `POST /site-api/bookings/admin/:id/cancel` | body `{reason?}` (≤ 500: kept, and in the invitee's cancelled email); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: refund it in the payments dashboard. |
+| `POST /site-api/bookings/admin/:id/cancel` | body `{reason?}` (≤ 500: kept, and in the invitee's cancelled email); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: it is marked "Refund owed" (`needsRefund`), the client's email says so, and staff refund it at the provider. |
+| `POST /site-api/bookings/admin/:id/refunded` | the money went back: `{ok: true}`, clears "Refund owed" for good; repeating it answers the same; 409 `not_allowed` (none owed); 404; audited `booking_refunded`. A full refund reported by the platform, Stripe or PayPal does the same by itself; a partial one never does, nor does Ezypay's (its answer doesn't tell them apart) |
+| `PUT /site-api/bookings/admin/:id/email` | body `{email}` → `{ok: true}`: a mistyped address corrected on a guest's confirmed booking still to come. The old link stops working and the confirmation goes to the new address with a new one. 409 `account_email` (an account's address is its own) / `already_booked` / `not_allowed`; 422 (not an address, or the one it has); 404; audited `booking_email_changed`, never the address |
+| `POST /site-api/bookings/admin/:id/resend` | `{ok: true}`: emails the client their link again (at most once a minute). 409 `not_allowed` / `no_email`; 503 `email_not_sent`; 404; audited `booking_link_resent` |
+| `GET /site-api/bookings/admin/attention` | `{refunds, hostless}`: what waits for staff, each counted to 100, for the overview's notices. Scope as the list |
+| `GET /site-api/bookings/admin/leaving/:userId` | `site:booking:manage`: before an account is suspended, `{upcoming, next: [{id, startsAt, name, title}], services: [{id, title}]}`: their confirmed bookings still to come (counted to 100, the first 5) and the live one-to-one services that stop |
 | `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (any of a collective booking's hosts; an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
 
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
 dashboard's "Start meeting" action, from 15 minutes before the start until its end).
+
+### Book for a client, move, hand over
+Staff aren't bound by the client's rules on when to book (`minNoticeMin`, `bookingWindowDays`, `cancelCutoffMin`): they
+book and move from now to a year ahead. The hours, other bookings, time off, buffers, meeting limits and "one
+upcoming booking per person" (unless `allowRepeat`) still hold, decided in the same locked statement as a client's own booking.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
+| `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; 404 not one of mine or not LIVE; 422 |
+| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, priceKey?, note?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
+| `GET /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=` | where this booking could move to, at its own length (its own time counts as free), on its host's calendar or `hostId`'s; 403 another host without `site:booking:manage`; 409 `not_bookable` (a draft); 422 (also when its host has left: name another); 404 |
+| `GET /site-api/bookings/admin/:id/hosts` | `site:booking:manage` only: `{hosts: [{id, name}], fixed}`: the round robin's active pool, else everyone active who hosts here; `fixed` = `collective` (everyone attends) or `group` (one host for the session): it can't be handed over |
+| `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?}` (at least one) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
+
+A handover emails the client, the new host and the one before, each once; a platform meeting is made again for the new
+host. It sends no webhook of its own (`hostIds` is in the next one). When the client later moves a one-host booking
+themselves, it goes back to the service's own host, whose times they are shown. Changing the host of the service leaves
+bookings that were handed to somebody else with them.
 
 ## Staff: contacts (`site:booking:read` / `_own`)
 
@@ -642,6 +696,16 @@ the person (as a list row) and their bookings you may see, newest first, 25 a pa
 `nextCursor`). 404 for a person you may not see (another host's guest, a `g` id of a booking outside your
 scope). TWO statements, side by side.
 
+### `POST /site-api/contacts/:id/erase`
+`site:booking:manage`. For a client who asks to be forgotten → `{ok: true, bookings: n}`. Their name, address, phone, answers,
+notes, reasons and guests leave every booking they made, with every host, and their address the bookings they were a
+guest of and these bookings' orders. An account (`u…`): also the bookings staff or they made with its address without
+signing in. A guest (`g…`): every guest booking with that address; a client staff booked without one isn't in Contacts, and is
+erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
+too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. 409 `has_upcoming` (cancel it first) /
+`refund_owed` (settle it first); 404; audited `contact_erased` with the number of bookings, never whose. Emails already
+sent, CSV files made before (kept 24 hours) and what a webhook already delivered are out of reach.
+
 ## Staff: CSV exports (`site:booking:export` / `_own`, and the matching read)
 
 An export holds exactly what its list shows that person: the same filter, order, scope (`_own` when either the
@@ -651,7 +715,7 @@ requester reaches it (anyone else, the owner included, gets a 404).
 
 | Route | Answer |
 | --- | --- |
-| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
 | `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
@@ -695,7 +759,7 @@ now, not archived), so an appointment keeps charging when the owner switches and
 | `POST /site-api/payments/prices` | `{key, name, amount: "49.50", currency: "USD", requestKey}` (one-time only; `requestKey` 16–64 chars, one per form opening) → 201 `{price}`. Stripe and Ezypay make it there with idempotency key `price:<requestKey>`; PayPal's is kept here (its Orders API takes the stored amount). `409 provider_not_ready` (pick is `platform` or not ready) · `409` key on sale already (checked before the provider is called) · `502/503 provider_error` · 422; audited |
 | `POST /site-api/payments/prices/:id/archive` | `{price}`: stops selling it (a new amount is a new price); audited |
 | `GET /site-api/payments/selling` | PUBLIC: `{provider, prices: [{key, name, amountCents, currency, interval}]}`: the picked provider's prices on sale now (`[]` for `platform`: the booking page reads the platform catalogue) |
-| `GET /site-api/provider-checkout/:id` | signed in, the buyer's own (else 404): THE confirm for `/thanks-provider/`: re-reads the payment from the provider (PayPal: captures an approved order once, request id `capture:<id>`), checks ref, mode, price, amount and currency against the stored row, then settles the booking like the built-in checkout (`paid_slot_taken` + `needsRefund` when the time was taken). `{checkout: {id, provider, mode, status: open\|paid\|failed\|refunded, amountCents, currency}, booking: {status, cancelReason, needsRefund, startsAt, appointment: {title, slug}}}` |
+| `GET /site-api/provider-checkout/:id` | signed in, the buyer's own (else 404): THE confirm for `/thanks-provider/`: re-reads the payment from the provider (PayPal: captures an approved order once, request id `capture:<id>`), checks ref, mode, price, amount and currency against the stored row, then settles the booking like the built-in checkout (`paid_slot_taken` + `needsRefund` when the time was taken). `{checkout: {id, provider, mode, status: open\|paid\|failed\|refunded, amountCents, currency}, booking}`. `booking` has the same shape as in `GET /site-api/checkout/:id` |
 | `GET /site-api/provider-checkout/:id/status` | `{status}`: the stored status only (no provider call), for the booking page while the payment window is open |
 | `POST /site-api/payment-webhooks/stripe` · `/paypal` · `/ezypay` | the provider's events, mounted before the same-origin and CSRF checks; rate-limited per IP first (429), body ≤ 256 KB; the signature is checked on the raw body (Stripe `Stripe-Signature` with a 5-minute window and PayPal `verify-webhook-signature`: bad, stale or missing → 400; Ezypay: a bad or stale `ezy-signature` → 400, and the event is always re-read from Ezypay by its id, so an unsigned or forged body can't make anything happen), nothing changed. Each event id is kept once (`provider_events`): a repeat answers 200 and does nothing. The payment is always RE-READ from the provider before acting; an event of the other mode is ignored (200). A payment that can't be confirmed yet answers 500 so the provider retries |
 
@@ -798,8 +862,10 @@ Per booking, from its current state:
 | confirmation | CONFIRMED, not sent yet: invitee (when, the chosen place (their own number masked) or the join page, the calendar file with that place as `LOCATION`, Google Calendar, the manage link); host: "New booking" with the place in full |
 | automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
 | webhooks | the event this change is (`booking.created`, `.rescheduled`, `.cancelled`, `.no_show`) against what was last announced for the booking (`booking_syncs`, target `webhooks`): ONE statement queues a `webhook_deliveries` row per active webhook that wants it (each once per booking version) and records it. No webhook on: one read, nothing written |
-| guests | right after the invitee's confirmation, once: each guest's invitation with their own token (hashes saved in ONE statement); best effort |
-| rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ each guest and the hosts for cancel and reschedule). The cancel reason goes to the hosts, and to the invitee when a host cancelled, as a template value (`{{reason}}`: the platform fills it in and escapes it) |
+| guests | never emailed: the invitee's confirmation lists each guest's own calendar and join links to forward (only the hashes are saved, in ONE statement) |
+| rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ the hosts for cancel and reschedule; guests are never emailed). A paid booking's cancelled email says the payment will be refunded (to the hosts: that a refund is owed). The cancel reason goes to the hosts, and to the invitee when a host cancelled, as a template value (`{{reason}}`: the platform fills it in and escapes it) |
+
+Every email to a client ends with how to reach the business (`contactEmail`, `contactPhone`, when set), and a reply goes to `contactEmail`.
 
 Then the same run sends the automation emails that are due (`drainNotices`, at most 15 s): it claims
 up to 25 pending rows whose `due_at` has come (`FOR UPDATE SKIP LOCKED`, so two runs never take the

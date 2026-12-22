@@ -493,6 +493,8 @@ model Appointment {
   maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
   /// The invitee may add up to 10 guests to a booking (one-to-one appointments only; step 2.5).
   allowGuests             Boolean  @default(true) @map("allow_guests")
+  /// One person may have several upcoming bookings of it (a weekly client, a family on one address).
+  allowRepeat             Boolean  @default(false) @map("allow_repeat")
   /// Minutes before the start the invitee's own cancel and reschedule close (0–43200, CHECK in the
   /// migration); null = 240. Staff cancel at any time.
   cancelCutoffMin         Int?     @map("cancel_cutoff_min")
@@ -683,7 +685,7 @@ model Booking {
   releasedAt         DateTime? @map("released_at") @db.Timestamptz(3)
   /// The signed-in booker (`users.id`, no foreign key: the lead outlives the account).
   userId             Int?      @map("user_id")
-  /// Guests only (trimmed, lower-cased); null for account bookings.
+  /// Guests only (trimmed, lower-cased); null for account bookings, and for a client with no email staff booked for.
   email              String?   @db.VarChar(254)
   firstName          String    @default("") @map("first_name") @db.VarChar(80)
   lastName           String    @default("") @map("last_name") @db.VarChar(80)
@@ -708,6 +710,10 @@ model Booking {
   hostNote           String?   @map("host_note") @db.VarChar(2000)
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
   needsRefund        Boolean   @default(false) @map("needs_refund")
+  /// Its payment went back: the provider said so, or staff marked it. Never owed again after that.
+  refundedAt         DateTime? @map("refunded_at") @db.Timestamptz(3)
+  /// The client's details were erased when they asked (src/server/erase.ts); the booking stays for the numbers.
+  erasedAt           DateTime? @map("erased_at") @db.Timestamptz(3)
   /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
   oneOffLinkId       Int?      @map("one_off_link_id")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
@@ -720,6 +726,10 @@ model Booking {
   lastNotice         String?   @map("last_notice") @db.VarChar(40)
   /// The host it was booked with (`users.id`, no foreign key); null when the appointment has none.
   hostId             Int?      @map("host_id")
+  /// The host it was with before it changed hands, until the emails about it have gone (`users.id`, no foreign key).
+  handedFromHostId   Int?      @map("handed_from_host_id")
+  /// The staff member who booked it for the client (`users.id`, no foreign key); null = the client did.
+  createdById        Int?      @map("created_by_id")
   /// The location the invitee chose (an `appointment_locations` kind), kept as it was then; `locationValue`
   /// = its address, link or number (the invitee's own for `PHONE_INVITEE`). Null = booked before step 2.4:
   /// it meets at its appointment's first location. CHECK in the migration.
@@ -740,7 +750,7 @@ model Booking {
   notices     BookingNotice[]
   guests      BookingGuest[]
 
-  /// Only in migrations (Prisma can't hold them): one live booking per person per appointment
+  /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
   /// PENDING_PAYMENT) and the search's trigram indexes on `first_name`, `last_name`, `email`.
   @@index([appointmentId, startsAt])
@@ -756,7 +766,7 @@ model Booking {
 }
 
 /// A guest the invitee added to their booking (step 2.5): at most 10 (`position` 0..9), each address
-/// lower-cased and once per booking. Guests get the booking's emails and calendar file, never its manage
+/// lower-cased and once per booking. Guests are never emailed: the invitee forwards them their own calendar file and join links, never the manage
 /// link. `tokenHash`: SHA-256 of the guest's own link token (calendar file, join page), set when their
 /// confirmation is sent; the token is only emailed. CHECKs in the migration.
 model BookingGuest {
@@ -769,6 +779,8 @@ model BookingGuest {
 
   @@id([bookingId, position])
   @@unique([bookingId, email])
+  /// Erasing a client finds the bookings they were a guest of.
+  @@index([email])
   @@map("booking_guests")
 }
 
@@ -891,7 +903,8 @@ model BusyBlock {
 model BookingAttempt {
   id        BigInt   @id @default(autoincrement())
   /// `book`, `manage`, `guestEmail` (a guest booker's address, hashed, in `ipHash`), `guestInvite` (an
-  /// added guest's address, hashed) or `guests` (the IP's guest budget: `weight` guests in one row).
+  /// added guest's address, hashed), `guests` (the IP's guest budget: `weight` guests in one row), `staffBook`
+  /// (one staff account), `findLink` (an IP asking for its links) or `findEmail` (the address, hashed).
   kind      String   @db.VarChar(16)
   ipHash    String   @map("ip_hash") @db.Char(64)
   /// How many sends this attempt stands for (1–100; CHECK in the migration).
@@ -911,6 +924,9 @@ model PlatformSetting {
   /// in `STATS_TIMEZONE`); null = the rollup never ran. Written only by the `stats-rollup` schedule.
   statsFrom           DateTime? @map("stats_from") @db.Date
   statsThrough        DateTime? @map("stats_through") @db.Date
+  /// How clients reach the business: shown to them, and where replies to booking emails go; null = not given.
+  contactEmail        String?   @map("contact_email") @db.VarChar(254)
+  contactPhone        String?   @map("contact_phone") @db.VarChar(32)
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)

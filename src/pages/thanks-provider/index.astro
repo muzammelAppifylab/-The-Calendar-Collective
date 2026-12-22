@@ -7,9 +7,10 @@
  * the URL alone: only `status: 'paid'` says thank you. The buyer's own checkout only (signed in). Rendered on
  * request; never indexed.
  */
-import TestModeBadge from '../../components/payments/TestModeBadge.astro';
+import PaymentOutcome from '../../components/booking/PaymentOutcome.astro';
 import Base from '../../layouts/Base.astro';
 import {formatMoney} from '../../lib/format';
+import {type PaidBooking, paymentState} from '../../lib/paid-booking';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
 
@@ -17,13 +18,7 @@ export const prerender = false;
 
 type Answer = {
   checkout: {id: number; provider: string; mode: 'test' | 'live'; status: 'open' | 'paid' | 'failed' | 'refunded'; amountCents: number; currency: string};
-  booking: {
-    status: string;
-    cancelReason: string | null;
-    needsRefund: boolean;
-    startsAt: string;
-    appointment: {title: string; slug: string};
-  } | null;
+  booking: PaidBooking | null;
 };
 
 const raw = Astro.url.searchParams.get('ref') ?? '';
@@ -32,105 +27,18 @@ const [{site, viewer}, found] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   id ? read<Answer>(backend(Astro.request)['provider-checkout'][':id'].$get({param: {id}})) : Promise.resolve(null),
 ]);
-Astro.response.headers.set('Cache-Control', 'private, no-store');
 const checkout = found?.checkout ?? null;
 const booking = found?.booking ?? null;
-const paid = checkout?.status === 'paid';
-// Paid, but the time was taken meanwhile (paid after the hold ran out): the host refunds it.
-const slotTaken = paid && booking?.status === 'CANCELLED';
-// Still `open`: the provider has not confirmed it yet (a few seconds). The page refreshes.
-const waiting = checkout?.status === 'open';
-const signedIn = viewer.state === 'user';
 if (!checkout) Astro.response.status = 404;
-const amount = checkout ? formatMoney(checkout.amountCents, checkout.currency) : '';
-const when = booking
-  ? new Intl.DateTimeFormat('en-GB', {dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC'}).format(new Date(booking.startsAt)) + ' UTC'
-  : '';
-const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/` : '/';
+const state = paymentState(checkout, booking);
+const signInHref = viewer.state === 'user' ? undefined : `/account/login/?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-<Base site={site} viewer={viewer} title={paid && !slotTaken ? 'You’re booked' : 'Payment'} noindex>
-  <main id="main" tabindex="-1" class="wrap narrow section center">
-    <TestModeBadge mode={checkout?.mode ?? null} />
-    {
-      paid && slotTaken ? (
-        <>
-          <h1>Your payment arrived after the time was taken</h1>
-          <p class="lede">
-            Your payment of {amount} went through, but {booking ? `“${booking.appointment.title}”` : 'this time'} was booked by someone else meanwhile. The
-            host has been told to refund you.
-          </p>
-          <p>
-            <a class="button" href={again}>Choose another time</a>
-          </p>
-        </>
-      ) : paid ? (
-        <>
-          <h1>You’re booked</h1>
-          <p class="lede">
-            Your payment of {amount} went through{booking ? ` for “${booking.appointment.title}”, ${when}` : ''}. A confirmation is on its way to your email.
-          </p>
-          <p>
-            <a class="button" href="/">Back to home</a>
-          </p>
-        </>
-      ) : waiting ? (
-        <>
-          <h1>Confirming your payment</h1>
-          <p class="lede">This takes a few seconds. This page checks again by itself.</p>
-          <p>
-            <a class="button button-secondary" href={Astro.url.pathname + Astro.url.search} data-thanks-retry>
-              Check again
-            </a>
-          </p>
-        </>
-      ) : checkout ? (
-        <>
-          <h1>{checkout.status === 'refunded' ? 'This payment was refunded' : 'The payment did not go through'}</h1>
-          <p class="lede">
-            {checkout.status === 'refunded' ? 'The booking is not on.' : 'Nothing was charged, and the time was released.'}
-          </p>
-          <p>
-            <a class="button" href={again}>Choose a time</a>
-          </p>
-        </>
-      ) : (
-        <>
-          <h1>We could not find this payment</h1>
-          <p class="lede">
-            {signedIn ? 'If you paid, your confirmation is in your email.' : 'Sign in with the account you booked with to see it.'}
-          </p>
-          <p>
-            <a class="button" href={signedIn ? '/' : `/account/login/?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`}>
-              {signedIn ? 'Back to home' : 'Sign in'}
-            </a>
-          </p>
-        </>
-      )
-    }
-  </main>
+<Base site={site} viewer={viewer} title={state === 'booked' ? 'You’re booked' : 'Payment'} noindex>
+  <PaymentOutcome
+    checkout={checkout}
+    booking={booking}
+    amount={checkout ? formatMoney(checkout.amountCents, checkout.currency) : ''}
+    signInHref={signInHref}
+  />
 </Base>
-
-<script>
-  // While the payment is being confirmed: look again every 3 seconds (at most 10 times).
-  document.addEventListener('astro:page-load', () => {
-    const retry = document.querySelector<HTMLAnchorElement>('[data-thanks-retry]');
-    const store = (() => {
-      try {
-        return window.sessionStorage;
-      } catch {
-        return null;
-      }
-    })();
-    if (!retry) {
-      store?.removeItem('thanks-provider-tries');
-      return;
-    }
-    const tries = Number(store?.getItem('thanks-provider-tries') ?? 0);
-    if (tries >= 10) return;
-    setTimeout(() => {
-      store?.setItem('thanks-provider-tries', String(tries + 1));
-      window.location.reload();
-    }, 3000);
-  });
-</script>

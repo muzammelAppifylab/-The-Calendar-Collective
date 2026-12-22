@@ -149,7 +149,7 @@ export async function settleBookingPayment(db: NonNullable<ReturnType<typeof get
     // checkout): the money is never ignored, the admin sees "Refund owed".
     const flagged = await db.$executeRaw`
       UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkoutId}), "updated_at" = now()
-      WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})`;
+      WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND "refunded_at" IS NULL AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})`;
     if (flagged) console.warn(`[bookings] paid booking ${id} was already cancelled; refund owed`);
     return false;
   }
@@ -176,6 +176,16 @@ export async function failPaidHold(db: NonNullable<ReturnType<typeof getDb>>, ch
     ${linkUsesBack(Prisma.sql`c`)}
     SELECT count(*) AS n FROM c`;
   return Number(row?.n ?? 0);
+}
+
+/**
+ * The whole payment went back (the platform or the owner's provider says so): nothing is owed any more, and
+ * cancelling the booking later owes nothing either. A second call changes nothing.
+ */
+export async function markBookingRefunded(db: Pick<NonNullable<ReturnType<typeof getDb>>, '$executeRaw'>, checkoutId: string): Promise<void> {
+  await db.$executeRaw`
+    UPDATE "bookings" SET "needs_refund" = false, "refunded_at" = now(), "updated_at" = now()
+    WHERE "checkout_id" = ${checkoutId} AND "refunded_at" IS NULL`;
 }
 
 /** One transaction: the hosts' locks, the lapsed holds in the way freed, then ONE statement that confirms it or marks the refund. */
@@ -230,9 +240,11 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
           OR EXISTS (
             SELECT 1 FROM me JOIN "one_off_links" l ON l."id" = me."one_off_link_id"
             WHERE me."status" = 'CANCELLED' AND l."uses" >= l."max_uses")
-          -- The same person has another upcoming booking of this appointment (the one-upcoming-booking indexes).
+          -- The same person has another upcoming booking of this appointment (the one-upcoming-booking indexes),
+          -- unless it may be booked more than once.
           OR EXISTS (
             SELECT 1 FROM "bookings" x JOIN me ON x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
+              JOIN "appointments" ap ON ap."id" = me."appointment_id" AND NOT ap."allow_repeat"
             WHERE x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."released_at" IS NULL
               AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id")))
           AS taken
@@ -245,6 +257,7 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
           "cancelled_at" = CASE WHEN g.taken THEN COALESCE(bk."cancelled_at", now()) END,
           "cancel_reason" = CASE WHEN g.taken THEN ${PAID_SLOT_TAKEN} END,
           "needs_refund" = bk."needs_refund" OR g.taken,
+          "released_at" = CASE WHEN (SELECT "allow_repeat" FROM "appointments" WHERE "id" = bk."appointment_id") THEN COALESCE(bk."released_at", now()) ELSE bk."released_at" END,
           -- A refund owed is a change the outbox must act on (its notices); a confirm keeps the hold's version.
           "version" = bk."version" + CASE WHEN g.taken THEN 1 ELSE 0 END,
           "updated_at" = now()
@@ -294,9 +307,11 @@ export const paymentHooks = definePaymentHooks({
   },
 
   async onRefund(refund: Refund) {
-    await database().order.updateMany({
+    const db = database();
+    await db.order.updateMany({
       where: {checkoutId: refund.checkoutId},
       data: {status: refund.full ? 'refunded' : 'partially_refunded'},
     });
+    if (refund.full) await markBookingRefunded(db, refund.checkoutId);
   },
 });

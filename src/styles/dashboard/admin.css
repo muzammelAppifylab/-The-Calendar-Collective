@@ -318,3 +318,10 @@
   flex: 1 1 14rem;
   min-width: 0;
 }
+
+/* The suspend question: what the person leaves behind, one line each. */
+.users-leaving {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-3);
+}

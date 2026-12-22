@@ -38,6 +38,7 @@ export const CATALOGUE = definePermissions({
     description: 'Create and edit appointments they host themselves.',
     group: 'Appointments',
     ability: 'manageOwnAppointments',
+    roles: ['admin', 'host'],
   },
   /** Magic Slot appointments: create, switch to and edit (owners and admins). */
   MAGIC_SLOT_MANAGE: {
@@ -64,6 +65,7 @@ export const CATALOGUE = definePermissions({
     description: 'Create, edit and delete their own schedules and time off.',
     group: 'Appointments',
     ability: 'manageOwnSchedules',
+    roles: ['admin', 'host'],
   },
   /** Every host's public page and profile (`/dashboard/profile`, `/u/<slug>/`). */
   HOST_PROFILE_MANAGE: {
@@ -81,6 +83,7 @@ export const CATALOGUE = definePermissions({
     description: 'Edit their own public page: its address, bio and time zone.',
     group: 'Appointments',
     ability: 'manageOwnHostProfile',
+    roles: ['admin', 'host'],
   },
   /** See every booking (the leads list). */
   BOOKING_READ: {
@@ -98,12 +101,13 @@ export const CATALOGUE = definePermissions({
     description: 'See bookings of appointments they host.',
     group: 'Bookings',
     ability: 'seeOwnBookings',
+    roles: ['admin', 'host'],
   },
-  /** Cancel bookings and mark no-shows. */
+  /** Book for clients, move, hand over and cancel bookings, mark no-shows. */
   BOOKING_MANAGE: {
     codename: 'site:booking:manage',
     title: 'Manage bookings',
-    description: 'Cancel any booking and mark no-shows.',
+    description: 'Book for clients, move or cancel any booking, hand it to another host, and mark no-shows.',
     group: 'Bookings',
     ability: 'manageBookings',
     roles: ['admin'],
@@ -112,9 +116,10 @@ export const CATALOGUE = definePermissions({
   BOOKING_MANAGE_OWN: {
     codename: 'site:booking:manage_own',
     title: 'Manage own bookings',
-    description: 'Cancel and mark no-shows on bookings of appointments they host.',
+    description: 'Book clients into appointments they host, and move, cancel or mark no-shows on those bookings.',
     group: 'Bookings',
     ability: 'manageOwnBookings',
+    roles: ['admin', 'host'],
   },
   /**
    * Full email addresses of invitees in the bookings list (others see `m•••@example.com`).

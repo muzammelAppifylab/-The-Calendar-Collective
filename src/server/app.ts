@@ -4,6 +4,7 @@ import {bodyLimit} from 'hono/body-limit';
 import {isPreview} from '../platform/api';
 import {adminRoutes, authRoutes, getAccess, getViewer} from '../platform/auth';
 import {config} from '../platform/config';
+import {getDb} from '../platform/db';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
@@ -15,7 +16,7 @@ import {providerAdminRoutes} from './routes/provider-admin';
 import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
-import {appointmentRoutes} from './routes/appointments';
+import {appointmentRoutes, clearHostCaches} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
@@ -25,6 +26,7 @@ import {hostRoutes} from './routes/hosts';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {roleAccessRoutes} from './routes/role-access';
 import {scheduleRoutes} from './routes/schedules';
+import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
 import {timeOffRoutes} from './routes/time-off';
 import {webhookRoutes} from './routes/webhooks';
@@ -54,6 +56,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
+ *   GET  /services      what clients can book (/services/)      routes/services.ts
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
@@ -109,6 +112,14 @@ export const app = new Hono()
   })
 
   .route('/auth', authRoutes(authSettings))
+  // Suspended or back: the services they host stop or start taking bookings at once (platform route, our caches).
+  .use('/admin/users/:id', async (c, next) => {
+    const id = Number(c.req.param('id'));
+    await next();
+    if (c.req.method !== 'PATCH' || !c.res.ok) return;
+    const db = getDb();
+    if (db && Number.isSafeInteger(id)) await clearHostCaches(db, id);
+  })
   .route('/admin', adminRoutes)
   .route('/role-access', roleAccessRoutes)
   .route('/site', siteRoutes)
@@ -121,6 +132,7 @@ export const app = new Hono()
   .route('/schedules', scheduleRoutes)
   .route('/time-off', timeOffRoutes)
   .route('/hosts', hostRoutes)
+  .route('/services', serviceRoutes)
   .route('/automations', automationRoutes)
   .route('/one-off-links', oneOffLinkRoutes)
   .route('/webhooks', webhookRoutes)

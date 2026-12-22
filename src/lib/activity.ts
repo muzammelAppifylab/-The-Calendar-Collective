@@ -49,7 +49,7 @@ export const ACTIVITY_KINDS = {
     'one_off_link_created',
     'one_off_link_revoked',
   ],
-  bookings: ['booking_cancelled', 'booking_no_show', 'booking_note_saved'],
+  bookings: ['booking_made', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'contact_erased'],
   webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
 } as const satisfies Record<string, readonly string[]>;
 

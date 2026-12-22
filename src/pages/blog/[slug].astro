@@ -93,12 +93,12 @@ const image = !cover ? null : typeof cover === 'string' ? cover : (await getImag
       }
     </article>
 
-    <aside class="post-cta" data-guest-only>
+    <aside class="post-cta">
       <div>
-        <h2 class="t-display-s">Make room for your own bookings</h2>
-        <p>Create a free account and publish your first booking page in a few minutes.</p>
+        <h2 class="t-display-s">Ready to book?</h2>
+        <p>Choose a service and pick a time that suits you.</p>
       </div>
-      <a class="button button-lg" href={`/account/register/?next=${encodeURIComponent('/dashboard')}`} data-astro-prefetch>Get started</a>
+      <a class="button button-lg" href="/services/">Book an appointment</a>
     </aside>
 
     {

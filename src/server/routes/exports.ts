@@ -82,6 +82,8 @@ const startBody = validator('json', (value, c) => {
   if (parsed.status) filter.status = parsed.status;
   if (parsed.type) filter.type = parsed.type;
   if (parsed.appointmentId) filter.appointmentId = String(parsed.appointmentId);
+  if (parsed.hostId) filter.hostId = String(parsed.hostId);
+  if (parsed.needs) filter.needs = parsed.needs;
   if (parsed.search) filter.search = parsed.search;
   return {kind, filter};
 });

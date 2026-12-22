@@ -168,6 +168,7 @@ const EMPTY = {
   notifyNoShow: true,
   /** Step 2.5: guests on by default (as Calendly); the invitee's cutoff, '' = the default 4 hours. */
   allowGuests: true,
+  allowRepeat: false,
   cutoff: '',
   cutoffUnit: 'h',
   reminder: true,
@@ -307,6 +308,7 @@ function fromAppointment(a: AppointmentAdmin) {
       notifyCancelled: a.notifyCancelled,
       notifyNoShow: a.notifyNoShow,
       allowGuests: a.allowGuests,
+      allowRepeat: a.allowRepeat,
       ...(a.cancelCutoffMin === null ? {cutoff: '', cutoffUnit: 'h'} : (({minNotice, minNoticeUnit}) => ({cutoff: minNotice, cutoffUnit: minNoticeUnit}))(noticeOf(a.cancelCutoffMin))),
       // Its reminders are automations once it exists (the Automations screen); the form keeps defaults.
       reminder: true,
@@ -550,6 +552,7 @@ export function AppointmentDrawer({
       notifyCancelled: Boolean(v.notifyCancelled),
       notifyNoShow: Boolean(v.notifyNoShow),
       allowGuests: Boolean(v.allowGuests),
+      allowRepeat: Boolean(v.allowRepeat),
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
       ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
@@ -1216,11 +1219,21 @@ export function AppointmentDrawer({
           description={
             v.group && !pooled
               ? 'Not with group slots: each person books their own seat.'
-              : 'Each guest gets the booking’s emails and calendar file; only the person who booked can change it.'
+              : 'We don’t email guests: the confirmation has each one’s calendar file and joining link to forward. Only the person who booked can change it.'
           }
           checked={Boolean(v.allowGuests) && !(v.group && !pooled)}
           disabled={Boolean(v.group) && !pooled}
           onChange={on => form.set('allowGuests', on)}
+        />
+      </fieldset>
+
+      <fieldset className="form-section">
+        <legend>Regular clients</legend>
+        <Checkbox
+          label="Let one person book this several times ahead"
+          description="For lessons or treatments people come back for. Off: each person has one upcoming booking of it at a time."
+          checked={Boolean(v.allowRepeat)}
+          onChange={on => form.set('allowRepeat', on)}
         />
       </fieldset>
 

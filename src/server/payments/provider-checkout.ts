@@ -11,7 +11,7 @@ import {
   startEzypayCheckout,
   type StoredPrice,
 } from '../../platform/payment-providers';
-import {failPaidHold, settleBookingPayment} from '../payments-hooks';
+import {failPaidHold, markBookingRefunded, settleBookingPayment} from '../payments-hooks';
 import {capturePaypalOrder, createPaypalOrder, getPaypalOrder} from './paypal-orders';
 
 /**
@@ -190,7 +190,7 @@ export async function confirmProviderCheckout(db: PrismaClient, row: ProviderChe
   if (read.outcome === 'refunded') {
     // Paid and already refunded before we heard of it: the booking stays unconfirmed, the refund is recorded.
     await failProviderCheckout(db, row.id);
-    await recordProviderRefund(db, row.id);
+    await recordProviderRefund(db, row.id, row.provider as Provider);
     return 'refunded';
   }
   if (read.outcome === 'failed') {
@@ -206,7 +206,11 @@ export async function failProviderCheckout(db: PrismaClient, id: number): Promis
   await failPaidHold(db, bookingCheckoutId(id));
 }
 
-/** Money went back at the provider (re-read first): recorded on the checkout. The booking is left as it is. */
-export async function recordProviderRefund(db: PrismaClient, id: number): Promise<void> {
+/**
+ * Money went back at the provider (re-read first): recorded on the checkout, and on its booking (no refund owed any
+ * more) only when ALL of it went back. Ezypay's kit answers the same for a part of it, so there staff mark it.
+ */
+export async function recordProviderRefund(db: PrismaClient, id: number, provider: Provider): Promise<void> {
   await db.providerCheckout.updateMany({where: {id, status: {in: ['paid', 'failed']}}, data: {status: 'refunded', refundedAt: new Date()}});
+  if (provider !== 'ezypay') await markBookingRefunded(db, bookingCheckoutId(id));
 }

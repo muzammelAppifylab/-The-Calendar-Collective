@@ -1,9 +1,11 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 
+import {BOOKING_LIMITS as L, type BookingSettings as Settings, normalizePhone} from '../../lib/booking';
+import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery} from '../queries';
 import {useMe} from '../shared';
-import {Button, Card, EmptyState, ErrorNote, LoadingBlock, PageHeader, ReadOnlyBadge, Switch, useToast} from '../ui';
+import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, ReadOnlyBadge, Switch, useForm, useToast} from '../ui';
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
@@ -61,6 +63,52 @@ export function BookingSettings() {
           </div>
         )}
       </Card>
+
+      <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
+        {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">Load the settings above first.</p>}
+      </Card>
     </div>
+  );
+}
+
+/** The business's email and phone, both optional: saved together. */
+function ContactForm({settings, readOnly}: {settings: Settings; readOnly: boolean}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const form = useForm(
+    {contactEmail: settings.contactEmail ?? '', contactPhone: settings.contactPhone ?? ''},
+    {
+      contactEmail: [v => (!v.trim() || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim()) ? null : 'Enter an email address like name@example.com, or leave it empty.')],
+      contactPhone: [v => (!v.trim() || normalizePhone(v) ? null : 'Enter a phone number with its country code, like +44 20 7946 0000, or leave it empty.')],
+    }
+  );
+  const save = useMutation({
+    mutationFn: (body: Pick<Settings, 'contactEmail' | 'contactPhone'>) => bookingApi.saveSettings(body),
+    onSuccess: data => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
+      form.reset({contactEmail: data.settings.contactEmail ?? '', contactPhone: data.settings.contactPhone ?? ''});
+      toast.success(data.settings.contactEmail || data.settings.contactPhone ? 'Clients now see how to reach you.' : 'Your contact details are no longer shown.');
+    },
+    onError: error => {
+      if (error instanceof ApiError) form.setServerErrors(error.fields);
+    },
+  });
+  return (
+    <form className="form-stack" onSubmit={form.submit(v => save.mutate({contactEmail: v.contactEmail.trim() || null, contactPhone: v.contactPhone.trim() || null}))} noValidate>
+      <Field id="f-contactEmail" label="Contact email" optional error={form.error('contactEmail')}>
+        <input {...form.field('contactEmail')} type="email" autoComplete="off" maxLength={L.email} readOnly={readOnly} placeholder="hello@example.com" />
+      </Field>
+      <Field id="f-contactPhone" label="Contact phone" optional error={form.error('contactPhone')} hint="With its country code, like +44 20 7946 0000.">
+        <input {...form.field('contactPhone')} type="tel" autoComplete="off" maxLength={32} readOnly={readOnly} />
+      </Field>
+      {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
+      {!readOnly && (
+        <div>
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+            Save contact details
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }

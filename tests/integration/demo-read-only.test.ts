@@ -198,6 +198,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       '/site-api/site',
       '/site-api/auth/two-factor',
       '/site-api/booking-settings/email',
+      '/site-api/booking-settings/meetings',
       // Appointments (+ the appointment form, Magic Slot embeds, host limits, single-use links)
       '/site-api/appointments/manage',
       '/site-api/appointments/manage?type=MAGIC_SLOT',
@@ -224,6 +225,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       `/site-api/hosts/manage?hostId=${hostId}`,
       // Bookings, Contacts, Analytics
       '/site-api/bookings/admin',
+      '/site-api/bookings/admin/attention',
       `/site-api/bookings/admin/${ids.booking}`,
       `/site-api/bookings/admin/calendar?from=${today()}&to=${calendarTo}&tz=UTC`,
       '/site-api/contacts',
@@ -315,8 +317,17 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['POST', '/site-api/payments/prices', {key: 'demo-1', name: 'Demo', amount: '5', currency: 'USD', requestKey: 'rk-demo-0123456789'}],
       ['POST', '/site-api/payments/prices/1/archive'],
       // Bookings (the screen it already saw)
+      ['POST', '/site-api/bookings/admin', {appointmentId: ids.ownerAppointment, start: slot(15), firstName: 'Demo'}],
+      ['POST', `/site-api/bookings/admin/${ids.booking}/move`, {start: slot(15)}],
+      ['POST', `/site-api/bookings/admin/${ids.booking}/move`, {hostId}],
       ['POST', `/site-api/bookings/admin/${ids.booking}/cancel`, {reason: 'demo'}],
       ['POST', `/site-api/bookings/admin/${ids.booking}/no-show`],
+      ['POST', `/site-api/bookings/admin/${ids.booking}/refunded`],
+      ['POST', `/site-api/bookings/admin/${ids.booking}/resend`],
+      ['PUT', `/site-api/bookings/admin/${ids.booking}/email`, {email: 'demo@example.test'}],
+      ['POST', `/site-api/contacts/g${ids.booking}/erase`],
+      ['POST', '/site-api/bookings/find-links', {email: 'maria@example.test'}],
+      ['POST', `/site-api/bookings/mine/${ids.booking}/reschedule`, {start: slot(15), timezone: 'UTC'}],
       ['POST', `/site-api/bookings/admin/${ids.booking}/meeting/start`],
       ['PUT', `/site-api/bookings/admin/${ids.booking}/note`, {note: 'demo'}],
       ['POST', '/site-api/exports', {kind: 'contacts', filter: {}}],

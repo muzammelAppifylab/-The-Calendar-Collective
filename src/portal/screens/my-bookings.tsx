@@ -1,10 +1,12 @@
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
+import {useState} from 'react';
 
 import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {myBookingsQuery} from '../queries';
 import {Button, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, PageHeader, useConfirm, useToast} from '../ui';
+import {MoveMyBooking} from './move-my-booking';
 
 /** Where, in the booker's words (the dashboard's LOCATION_LABELS are the host's: "you call the guest"). */
 const WHERE: Record<LocationKind, string> = {
@@ -15,12 +17,14 @@ const WHERE: Record<LocationKind, string> = {
   PLATFORM_MEETING: 'Online meeting',
 };
 
-/** Still ahead and holding a time: the person may cancel it (the server checks the appointment's cutoff). */
-const cancellable = (b: MyBooking) => (b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT') && new Date(b.startsAt).getTime() > Date.now();
+/** Still open for changes: a confirmed one until the service's cutoff (the server says), an unpaid one until its start. */
+const cancellable = (b: MyBooking) => b.canChange || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
+/** Confirmed, still ahead, and too late to change here. */
+const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canChange && new Date(b.startsAt).getTime() > Date.now();
 
 /**
  * `/dashboard/my-bookings`: the signed-in person's own bookings (`GET /site-api/bookings/mine`), newest first, a
- * page at a time, each with Cancel while it is still ahead. Moving one is the "Reschedule" link in its email.
+ * page at a time, each with Move and Cancel until the service's cutoff.
  */
 export function MyBookings() {
   const list = useInfiniteQuery(myBookingsQuery);
@@ -32,6 +36,8 @@ export function MyBookings() {
     mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelMyBooking(id, reason),
     onSuccess: () => queryClient.invalidateQueries({queryKey: ['my-bookings']}),
   });
+
+  const [moving, setMoving] = useState<MyBooking | null>(null);
 
   const askCancel = (b: MyBooking) => {
     let reason = '';
@@ -54,7 +60,7 @@ export function MyBookings() {
 
   return (
     <>
-      <PageHeader title="Your bookings" description="The times you booked while signed in. To move one, use the link in its confirmation email." />
+      <PageHeader title="Your bookings" description="The times you booked while signed in." />
       {list.error && !rows ? (
         <ErrorNote error={list.error} />
       ) : !rows ? (
@@ -73,6 +79,12 @@ export function MyBookings() {
                   <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)} · ${WHERE[b.location.kind]}`}</span>
                 </span>
                 <BookingStatusBadge status={b.status} />
+                {closed(b) && <span className="muted">Too late to change online</span>}
+                {b.canChange && (
+                  <Button variant="secondary" size="sm" onClick={() => setMoving(b)} aria-label={`Move ${b.appointment.title}`}>
+                    Move
+                  </Button>
+                )}
                 {cancellable(b) && (
                   <Button variant="secondary" size="sm" onClick={() => askCancel(b)} disabled={cancel.isPending && cancel.variables?.id === b.id}>
                     Cancel
@@ -85,6 +97,7 @@ export function MyBookings() {
       )}
       {list.error && rows && <ErrorNote error={list.error} />}
       <LoadMore query={list} />
+      {moving && <MoveMyBooking key={moving.id} booking={moving} onClose={() => setMoving(null)} />}
     </>
   );
 }

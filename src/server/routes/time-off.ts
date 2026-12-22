@@ -2,9 +2,9 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {BOOKING_LIMITS as L, type TimeOff, type TimeOffPage} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type TimeOff, type TimeOffBookings, type TimeOffPage} from '../../lib/booking';
 import {Prisma} from '../../generated/prisma/client';
-import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
 import {ownerFor, ownerQuery, ownScope} from './schedules';
@@ -18,6 +18,7 @@ import {ownerFor, ownerQuery, ownScope} from './schedules';
  * Holders of `site:schedule:manage` (every host's) or `site:schedule:manage_own` (their own); the GET also
  * `site:setup:read` (every host's, read-only):
  *   GET    /site-api/time-off?hostId=&cursor=   a host's time off still to come (default: mine), by start
+ *   GET    /site-api/time-off/bookings?hostId=&startsAt=&endsAt=   the bookings already in that time
  *   POST   /site-api/time-off                   {hostId?, startsAt, endsAt, note?}
  *   PATCH  /site-api/time-off/:id               any of startsAt, endsAt, note
  *   DELETE /site-api/time-off/:id
@@ -112,7 +113,43 @@ function cursorOf(raw: string): {start: Date; id: bigint} | null {
 
 const notFound = (c: Context) => c.json(problem('not_found', 'No such time off.'), 404);
 
+/** `?hostId=&startsAt=&endsAt=`: the time somebody is about to take off, checked as a create is. */
+const spanQuery = validator('query', (value, c) => {
+  const owner = value.hostId ? idOf(value.hostId) : undefined;
+  if (value.hostId && !owner) return c.json(problem('not_found', 'No such host.'), 404);
+  const {input, fields} = parseTimeOff({startsAt: value.startsAt, endsAt: value.endsAt}, false);
+  if (!Object.keys(fields).length) Object.assign(fields, rangeProblem(input.startsAt!, input.endsAt!, new Date()) ?? {});
+  return Object.keys(fields).length ? c.json(invalid(fields), 422) : {owner, startsAt: input.startsAt!, endsAt: input.endsAt!};
+});
+
 export const timeOffRoutes = new Hono()
+  // Read before saving: what the host still has to move or cancel. Names only for whoever may read those bookings.
+  .get('/bookings', spanQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const {owner: asked, startsAt, endsAt} = c.req.valid('query');
+    const [host, reads] = await Promise.all([ownerFor(c, c.var.db, asked), permissionScope(c, PERMISSIONS.BOOKING_READ)]);
+    if (!host) return c.json(problem('not_found', 'No such host.'), 404);
+    const named = reads === 'all' || (reads === 'own' && host === c.var.viewer.id);
+    // On the hosts' intervals index (`booking_hosts_no_overlap`), then the meeting's own time without its buffers.
+    const rows = await c.var.db.$queryRaw<{id: number; starts_at: Date; ends_at: Date; title: string; name: string}[]>`
+      SELECT b."id", b."starts_at", b."ends_at", a."title", trim(b."first_name" || ' ' || b."last_name") AS name
+      FROM "booking_hosts" h JOIN "bookings" b ON b."id" = h."booking_id" JOIN "appointments" a ON a."id" = b."appointment_id"
+      WHERE h."host_id" = ${host} AND h."active" AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${startsAt}, ${endsAt})
+        AND b."status" = 'CONFIRMED' AND b."starts_at" < ${endsAt} AND b."ends_at" > GREATEST(${startsAt}::timestamptz, now())
+      ORDER BY b."starts_at", b."id" LIMIT 100`;
+    const answer: TimeOffBookings = {
+      total: rows.length,
+      items: rows.slice(0, 10).map(r => ({
+        id: r.id,
+        startsAt: new Date(r.starts_at).toISOString(),
+        endsAt: new Date(r.ends_at).toISOString(),
+        title: r.title,
+        name: named ? r.name || 'A client' : null,
+      })),
+    };
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(answer);
+  })
+
   .get('/', ownerQuery('hostId'), withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const {owner: asked, cursor: rawCursor} = c.req.valid('query');
     const host = await ownerFor(c, c.var.db, asked, true);

@@ -43,6 +43,8 @@ export interface BookingsExportFilter {
   status?: string;
   type?: string;
   appointmentId?: string;
+  hostId?: string;
+  needs?: string;
   search?: string;
 }
 

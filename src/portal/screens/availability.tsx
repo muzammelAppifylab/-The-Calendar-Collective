@@ -17,7 +17,7 @@ import {
   weekOf,
   weeklyPayload,
 } from '../hours-editor';
-import {browserTimeZone, hostsQuery, scheduleQuery, schedulesQuery, timeOffQuery} from '../queries';
+import {browserTimeZone, hostsQuery, scheduleQuery, schedulesQuery, timeOffBookingsQuery, timeOffQuery} from '../queries';
 import {useMe} from '../shared';
 import {
   Badge,
@@ -31,6 +31,7 @@ import {
   Field,
   LoadingBlock,
   LoadMore,
+  Notice,
   Menu,
   type MenuItem,
   PageHeader,
@@ -310,11 +311,16 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
   }, [allDay, v.startDate, v.endDate, v.startsAt, v.endsAt]);
   const rangeError = (field: keyof TimeOffValues) => form.error(field) ?? (tried && 'field' in range && range.field === field ? range.message : undefined);
 
+  // What is already booked then: it stays, so the host sees it before saving.
+  const span = 'field' in range ? null : {hostId, startsAt: range.startsAt.toISOString(), endsAt: range.endsAt.toISOString()};
+  const booked = useQuery({...timeOffBookingsQuery(span ?? {hostId, startsAt: '', endsAt: ''}), enabled: open && span !== null && Date.parse(span.endsAt) > Date.now()});
+  const inTheWay = span ? booked.data : undefined;
+
   const save = useMutation({
     mutationFn: (body: TimeOffPayload) => (editing ? bookingApi.updateTimeOff(editing.id, body) : bookingApi.addTimeOff(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['time-off']});
-      toast.success(editing ? 'Time off saved.' : 'Time off added. Nobody can book you then.');
+      toast.success(editing ? 'Time off saved.' : inTheWay?.total ? 'Time off added. Now move or cancel what is already booked.' : 'Time off added. Nobody can book you then.');
       onClose();
     },
     onError: error => {
@@ -351,7 +357,7 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
       onClose={close}
       dismissible={!save.isPending}
       title={editing ? 'Edit time off' : 'Add time off'}
-      description="Nobody can book any of the host’s appointments during it. Bookings already made then stay: cancel them from Bookings if you need to."
+      description="Nobody can book any of the host’s appointments during it. What is already booked stays, until you move or cancel it."
       onSubmit={event => {
         event.preventDefault();
         setTried(true);
@@ -388,6 +394,18 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
             </Field>
           </div>
         )}
+        {inTheWay && inTheWay.total > 0 && (
+          <Notice tone="warning" title={`${inTheWay.total >= 100 ? '100 or more bookings are' : inTheWay.total === 1 ? '1 booking is' : `${inTheWay.total} bookings are`} already in this time`}>
+            <ul>
+              {inTheWay.items.map(b => (
+                <li key={b.id}>{[dateTimeFormat.format(new Date(b.startsAt)), b.title, b.name].filter(Boolean).join(', ')}</li>
+              ))}
+            </ul>
+            {inTheWay.total > inTheWay.items.length && <p>{`And ${inTheWay.total - inTheWay.items.length} more.`}</p>}
+            <p>Adding time off doesn’t cancel them. Move, hand over or cancel each one in Bookings.</p>
+          </Notice>
+        )}
+        {booked.error && <ErrorNote error={booked.error} title="Couldn’t check what is already booked" />}
         <Field id="f-note" label="Note" optional error={form.error('note')} hint="Only you and staff see it.">
           <input {...form.field('note')} autoComplete="off" placeholder="Holiday" />
         </Field>

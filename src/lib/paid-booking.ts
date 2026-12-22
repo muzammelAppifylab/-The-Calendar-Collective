@@ -1,0 +1,71 @@
+import type {BookingLocation, BookingStatus} from './booking';
+
+/**
+ * The booking a payment was for, as its own buyer sees it on the thanks pages (`/thanks/`,
+ * `/thanks-provider/`; `src/server/paid-booking.ts` makes it, `PaymentOutcome.astro` shows it).
+ */
+export interface PaidBooking {
+  status: BookingStatus;
+  /** `paid_slot_taken`: the time went to someone else while the buyer paid. */
+  cancelReason: string | null;
+  needsRefund: boolean;
+  /** ISO instants (UTC). */
+  startsAt: string;
+  endsAt: string;
+  /** The booking's own time zone (the one it was booked in). */
+  timezone: string;
+  appointment: {title: string; slug: string; tag: number | null};
+  /** As the client may see it: the host's link once confirmed, their own number masked. */
+  location: BookingLocation;
+  /** Google's "add to calendar" link; null unless the booking is confirmed. */
+  googleUrl: string | null;
+}
+
+/** What a payment came to, for the person who paid. */
+export type PaymentState =
+  | 'booked'
+  | 'paid'
+  | 'slot_taken'
+  | 'cancelled'
+  | 'waiting'
+  | 'refunded'
+  | 'failed'
+  | 'missing';
+
+/**
+ * The payment's status and its booking (only its owner gets one) → what the page says. "Booked" needs a
+ * confirmed booking: money that arrived for one still on hold is `waiting`, never a promise. Pure.
+ */
+export function paymentState(checkout: {status: string} | null, booking: Pick<PaidBooking, 'status' | 'cancelReason'> | null): PaymentState {
+  if (!checkout) return 'missing';
+  if (checkout.status === 'open') return 'waiting';
+  if (checkout.status === 'refunded') return 'refunded';
+  if (checkout.status !== 'paid') return 'failed';
+  if (!booking) return 'paid';
+  if (booking.status === 'PENDING_PAYMENT') return 'waiting';
+  if (booking.status === 'CANCELLED') return booking.cancelReason === 'paid_slot_taken' ? 'slot_taken' : 'cancelled';
+  return 'booked';
+}
+
+/** `Thursday 24 December 2026`, `14:00 – 14:45`, `Europe/London`: in the booking's own time zone. */
+export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'>): {date: string; time: string; zone: string} {
+  const start = new Date(b.startsAt);
+  const timeZone = b.timezone;
+  const date = new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone}).format(start).replace(',', '');
+  const time = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone});
+  return {date, time: `${time.format(start)} – ${time.format(new Date(b.endsAt))}`, zone: timeZone.replaceAll('_', ' ')};
+}
+
+/** Where, in words, for the client. */
+export function paidWhere(location: BookingLocation): string {
+  switch (location.kind) {
+    case 'IN_PERSON':
+      return location.value || 'In person: the host will tell you where';
+    case 'PHONE_HOST':
+      return location.value ? `Phone call: call the host on ${location.value}` : 'Phone call: you call the host';
+    case 'PHONE_INVITEE':
+      return `Phone call: the host calls you${location.value ? ` on ${location.value}` : ''}`;
+    default:
+      return 'Online: the joining link is in your confirmation email';
+  }
+}

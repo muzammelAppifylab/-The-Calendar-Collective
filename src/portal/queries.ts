@@ -1,6 +1,7 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
+import type {BookingNeed} from '../lib/booking';
 import type {ExportKind} from '../lib/exports';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
@@ -167,6 +168,8 @@ export const defaultBookingFilter = (): BookingFilter => ({
   type: '',
   status: '',
   tz: browserTimeZone(),
+  hostId: '',
+  needs: '',
 });
 
 /**
@@ -184,6 +187,10 @@ export interface BookingView {
   to: string;
   search: string;
   type: BookingFilter['type'];
+  /** One host's bookings only (their id), '' = everyone's. */
+  hostId: string;
+  /** Only what waits for staff: the tab doesn't apply then. */
+  needs: '' | BookingNeed;
 }
 export const BOOKING_TABS: {value: BookingTab; label: string}[] = [
   {value: 'upcoming', label: 'Upcoming'},
@@ -197,9 +204,10 @@ const TAB_FILTER: Record<BookingTab, {when: BookingFilter['when']; status: Booki
   past: {when: 'past', status: ''},
   cancelled: {when: 'all', status: 'CANCELLED'},
 };
-export const defaultBookingView = (tab: BookingTab = 'upcoming'): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: ''});
+export const defaultBookingView = (tab: BookingTab = 'upcoming', needs: BookingView['needs'] = ''): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: '', hostId: '', needs});
 export const bookingFilterOf = (view: BookingView): BookingFilter => {
-  const base = TAB_FILTER[view.tab];
+  // A refund may be owed on a booking long past; a missing host only matters for one still to come.
+  const base = view.needs ? ({when: 'all', status: ''} as const) : TAB_FILTER[view.tab];
   return {
     ...defaultBookingFilter(),
     status: base.status,
@@ -208,6 +216,8 @@ export const bookingFilterOf = (view: BookingView): BookingFilter => {
     to: view.date === 'range' ? view.to : '',
     search: view.search,
     type: view.type,
+    hostId: view.hostId,
+    needs: view.needs,
   };
 };
 
@@ -230,10 +240,68 @@ export const bookingQuery = (id: number) =>
     queryFn: () => bookingApi.booking(id),
   });
 
+/** The services staff may book for a client. */
+export const staffServicesQuery = queryOptions({
+  queryKey: ['bookings', 'services'],
+  queryFn: () => bookingApi.staffServices(),
+});
+
+/** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones the booking page offers. Always read again: others book meanwhile. */
+export const staffSlotsQuery = (
+  source: {kind: 'service'; id: number; hostId: number | null; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; slug: string; duration: number},
+  days: {from: string; to: string; tz: string}
+) =>
+  queryOptions({
+    queryKey: ['bookings', 'slots', source, days],
+    queryFn: () =>
+      source.kind === 'service'
+        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId)
+        : source.kind === 'booking'
+          ? bookingApi.bookingSlots(source.id, days, source.hostId)
+          : bookingApi.publicSlots(source.slug, days, source.duration),
+    staleTime: 0,
+  });
+
+/** Who a booking may be handed to. */
+export const handoverHostsQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['bookings', 'hosts', id],
+    queryFn: () => bookingApi.handoverHosts(id),
+  });
+
 export const bookingSettingsQuery = queryOptions({
   queryKey: ['booking-settings'],
   queryFn: () => bookingApi.settings(),
 });
+
+/** Whether platform meetings work here (`null`: the platform didn't say). Asked only when a service needs them. */
+export const meetingsReadyQuery = queryOptions({
+  queryKey: ['booking-settings', 'meetings'],
+  queryFn: () => bookingApi.meetingsReady(),
+  staleTime: 60_000,
+});
+
+/** What waits for staff: refunds owed, bookings whose host has left. */
+export const attentionQuery = queryOptions({
+  queryKey: ['bookings', 'attention'],
+  queryFn: () => bookingApi.attention(),
+});
+
+/** What somebody still has here, asked before their account is suspended. */
+export const leavingQuery = (userId: number) =>
+  queryOptions({
+    queryKey: ['bookings', 'leaving', userId],
+    queryFn: () => bookingApi.leaving(userId),
+    staleTime: 0,
+  });
+
+/** The bookings already in a time somebody is about to take off. */
+export const timeOffBookingsQuery = (span: {hostId: number | null; startsAt: string; endsAt: string}) =>
+  queryOptions({
+    queryKey: ['bookings', 'time-off', span],
+    queryFn: () => bookingApi.timeOffBookings(span),
+    staleTime: 0,
+  });
 
 /** Why booking emails can't go out (null: they can), for the overview's notice. Admins only. */
 export const emailProblemQuery = queryOptions({

@@ -6,6 +6,9 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
 import {staffScopeSql} from '../booking-queries';
+import {audit} from '../../platform/auth';
+import {refuseDemo} from '../demo-guard';
+import {bookingsOf, eraseClient} from '../erase';
 import {contactSearchOf, handleOf, listContacts, readContact} from '../contact-queries';
 
 /**
@@ -14,6 +17,7 @@ import {contactSearchOf, handleOf, listContacts, readContact} from '../contact-q
  *
  *   GET /site-api/contacts?search=&cursor=      a page of contacts (25), keyset
  *   GET /site-api/contacts/:id?cursor=          one contact and their bookings (25 a page, newest first)
+ *   POST /site-api/contacts/:id/erase           `site:booking:manage`: they asked to be forgotten (src/server/erase.ts)
  *
  * A contact is `coalesce(user_id, email)`: a signed-in booker by their account (`u<userId>`), a guest by the
  * address they booked with (`g<bookingId>`, the newest booking of that address the viewer may see: an
@@ -64,4 +68,19 @@ export const contactRoutes = new Hono()
     if (!detail) return c.json(problem('not_found', 'No such contact.'), 404);
     c.header('Cache-Control', 'private, no-store');
     return c.json(detail);
+  })
+
+  // Every host's bookings with them, so only `site:booking:manage` itself, never `_own`. There is no undo.
+  .post('/:id/erase', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+    const handle = handleOf(c.req.param('id'));
+    const outcome = handle ? await eraseClient(c.var.db, bookingsOf(handle)) : null;
+    if (!outcome) return c.json(problem('not_found', 'No such contact.'), 404);
+    if ('refused' in outcome) {
+      return outcome.refused === 'upcoming'
+        ? c.json(problem('has_upcoming', 'This client has a booking still to come. Cancel it first.'), 409)
+        : c.json(problem('refund_owed', 'This client is still owed a refund. Refund them and mark it as refunded first.'), 409);
+    }
+    // Who did it and how many bookings; never whose.
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'contact_erased', meta: {bookings: outcome.done}});
+    return c.json({ok: true, bookings: outcome.done});
   });

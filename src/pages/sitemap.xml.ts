@@ -17,7 +17,7 @@ import {backend, read} from '../server/backend';
  */
 export const prerender = false;
 
-const EXCLUDE = new Set(['/404/', '/500/', '/checkout/', '/thanks/']);
+const EXCLUDE = new Set(['/404/', '/500/', '/checkout/', '/thanks/', '/thanks-provider/', '/book/manage/']);
 const PRIVATE = /^\/(account|portal|site-api)(\/|$)/;
 
 /** `./about.astro` → `/about/`, `./blog/index.astro` → `/blog/` (every page URL ends with `/`, like the canonical). */

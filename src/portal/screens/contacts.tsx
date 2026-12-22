@@ -5,6 +5,7 @@ import {CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {contactQuery, contactsQuery} from '../queries';
 import {useMe} from '../shared';
+import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
 import {
   Button,
@@ -27,10 +28,12 @@ import {
 const dateOf = (iso: string | null) => (iso ? <span className="num">{formatWhen(iso)}</span> : <span className="muted">None</span>);
 
 /** One contact: who they are and their bookings, newest first (a page at a time). */
-function ContactDrawer({id, onClose}: {id: string; onClose: () => void}) {
+function ContactDrawer({id, canErase, onClose}: {id: string; canErase: boolean; onClose: () => void}) {
   const detail = useInfiniteQuery(contactQuery(id));
   const contact = detail.data?.pages[0]?.contact;
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
+  const erase = useEraseClient();
+  const askErase = () => contact && erase({id, name: contact.name, account: contact.kind === 'user', onErased: onClose});
   return (
     <Drawer
       open
@@ -38,9 +41,16 @@ function ContactDrawer({id, onClose}: {id: string; onClose: () => void}) {
       title={contact?.name ?? 'Contact'}
       description={contact ? `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see` : undefined}
       footer={
-        <Button variant="secondary" onClick={onClose}>
-          Close
-        </Button>
+        <>
+          {canErase && contact && (
+            <Button variant="danger" icon="trash" onClick={askErase}>
+              Erase details
+            </Button>
+          )}
+          <Button variant="secondary" onClick={onClose}>
+            Close
+          </Button>
+        </>
       }>
       {detail.error && !contact ? (
         <ErrorNote error={detail.error} />
@@ -187,7 +197,7 @@ export function Contacts() {
       </Card>
       {list.error && rows?.length ? <ErrorNote error={list.error} /> : null}
       <LoadMore query={list} />
-      {viewing && <ContactDrawer key={viewing} id={viewing} onClose={() => setViewing(null)} />}
+      {viewing && <ContactDrawer key={viewing} id={viewing} canErase={Boolean(me.data?.abilities.manageBookings)} onClose={() => setViewing(null)} />}
     </div>
   );
 }

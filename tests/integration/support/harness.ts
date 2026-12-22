@@ -46,6 +46,8 @@ export interface SentEmail {
   /** The app's own email (`sendEmail`, kind `app`): its subject and idempotency key. */
   subject?: string;
   key?: string;
+  /** The app's own email: where a reply goes, when not the sender's own address. */
+  replyTo?: string;
   /** The app's own email: its text. */
   text?: string;
   /** The app's own email: its html (a template email: filled in and escaped, as the platform does). */
@@ -230,7 +232,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (!key) throw new Error('email without an idempotency key');
     if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
     const raw = String(init?.body ?? '{}');
-    const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]};
+    const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]; replyTo?: string};
     const seen = appEmailKeys.get(key);
     if (seen !== undefined && seen !== raw) {
       return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
@@ -243,7 +245,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
       const html = values ? fillTemplate(body.html, values, true) : body.html;
       const link = text?.match(/https?:\/\/\S+$/)?.[0];
       for (const to of body.to) {
-        emails.push({kind: 'app', to, subject, key, text, html, ...(values ? {sent: body} : {}), ...(link ? {path: new URL(link).pathname} : {})});
+        emails.push({kind: 'app', to, subject, key, text, html, ...(body.replyTo ? {replyTo: body.replyTo} : {}), ...(values ? {sent: body} : {}), ...(link ? {path: new URL(link).pathname} : {})});
       }
     }
     const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
@@ -375,7 +377,7 @@ export async function resetDatabase() {
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;

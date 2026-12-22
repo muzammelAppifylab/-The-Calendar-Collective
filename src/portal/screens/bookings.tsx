@@ -2,7 +2,7 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, DATE_RE} from '../../lib/booking';
+import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE} from '../../lib/booking';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import {bookingApi} from '../booking-api';
 import {
@@ -27,11 +27,15 @@ import {
   type BookingTab,
   type BookingView,
   defaultBookingView,
+  hostsQuery,
   pricesQuery,
 } from '../queries';
 import {useMe, when} from '../shared';
 import {BookingCalendar} from './booking-calendar';
+import {CorrectEmail} from './booking-email';
+import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
+import {MoveBooking, NewBooking} from './staff-booking';
 import {
   Badge,
   Button,
@@ -65,12 +69,22 @@ const DATE_OPTIONS: {value: BookingDate; label: string}[] = [
   {value: 'range', label: 'Range'},
 ];
 
+const NEEDS_OPTIONS: {value: '' | BookingNeed; label: string}[] = [
+  {value: '', label: 'All bookings'},
+  {value: 'refund', label: 'Refund owed'},
+  {value: 'host', label: 'Host has left'},
+];
+const NEEDS_EMPTY: Record<BookingNeed, {title: string; text: string}> = {
+  refund: {title: 'No refunds owed', text: 'A paid booking that is cancelled shows here until its payment has gone back.'},
+  host: {title: 'Every booking has a host', text: 'Upcoming bookings of a host whose account is suspended show here, to hand over or cancel.'},
+};
+
 const CANCEL_REASONS: Record<string, string> = {
   invitee: 'Cancelled by the guest',
   host: 'Cancelled by the host',
   payment_failed: 'The payment failed',
   payment_timeout: 'The payment was not finished in time',
-  paid_slot_taken: 'Paid after the hold ran out, and the time was taken: refund owed',
+  paid_slot_taken: 'Paid after the hold ran out, and the time was taken',
 };
 
 const EMPTY_TITLES: Record<BookingTab, string> = {
@@ -242,14 +256,20 @@ export function Bookings() {
   // `?view=calendar`: the calendar instead of the list (the status tabs, When and search are list-only).
   const calendar = params.view === 'calendar';
   const pickLayout = (layout: 'list' | 'calendar') =>
-    void navigate({to: '/bookings', search: {...(params.tab ? {tab: params.tab} : {}), ...(layout === 'calendar' ? {view: 'calendar' as const} : {})}, replace: true});
+    void navigate({to: '/bookings', search: {...(params.needs && layout === 'list' ? {needs: params.needs} : {}), ...(params.tab ? {tab: params.tab} : {}), ...(layout === 'calendar' ? {view: 'calendar' as const} : {})}, replace: true});
 
-  const [view, setView] = useState<BookingView>(() => defaultBookingView(tab));
-  // The tab lives in the URL; the rest of the view follows it.
-  if (view.tab !== tab) setView(current => ({...current, tab}));
+  // `?needs=refund`: only what waits for staff, whatever its status (no tabs then).
+  const needs = calendar ? '' : (params.needs ?? '');
+  const [view, setView] = useState<BookingView>(() => defaultBookingView(tab, needs));
+  // The tab and `needs` live in the URL; the rest of the view follows them.
+  if (view.tab !== tab || view.needs !== needs) setView(current => ({...current, tab, needs}));
+  const pickNeeds = (next: '' | BookingNeed) => void navigate({to: '/bookings', search: next ? {needs: next} : {}, replace: true});
   const pickTab = (next: BookingTab) => void navigate({to: '/bookings', search: next === 'upcoming' ? {} : {tab: next}, replace: true});
 
   const filter = bookingFilterOf(view);
+  // Whose bookings: only for people who see everyone's, and may read who the hosts are.
+  const canPickHost = Boolean(abilities?.seeBookings && abilities.manageUsers);
+  const hosts = useQuery({...hostsQuery, enabled: canPickHost && !calendar});
   const [search, setSearch] = useState('');
   const [range, setRange] = useState({from: '', to: ''});
   const [rangeError, setRangeError] = useState<string | null>(null);
@@ -261,18 +281,29 @@ export function Bookings() {
     return price ? formatMoney(price.amountCents, price.currency) : 'Paid';
   };
 
+  /** Staff who book for a client take the money themselves: never shown as if it was paid here. */
+  const paymentOf = (b: Row) => (!b.priceKey ? 'Free' : b.staffMade ? `${priceName(b.priceKey)}, not paid online` : priceName(b.priceKey));
+
   const [viewing, setViewing] = useState<number | null>(null);
   const details = useQuery({...bookingQuery(viewing ?? 0), enabled: viewing !== null});
+
+  const [creating, setCreating] = useState(false);
+  const [movingId, setMovingId] = useState<number | null>(null);
+  const [correcting, setCorrecting] = useState<Row | null>(null);
+
+  const erase = useEraseClient();
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
   const cancel = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelBooking(id, reason), onSuccess: refresh});
   const noShow = useMutation({mutationFn: (id: number) => bookingApi.markNoShow(id), onSuccess: refresh});
+  const refunded = useMutation({mutationFn: (id: number) => bookingApi.markRefunded(id), onSuccess: refresh});
+  const resend = useMutation({mutationFn: (b: Row) => bookingApi.resendLink(b.id), onSuccess: (_answer, b) => toast.success(`Sent ${b.invitee.name} the link to their booking.`)});
   // The host's link into the platform meeting: opened at once, never kept.
   const startMeeting = useMutation({
     mutationFn: (id: number) => bookingApi.startMeeting(id),
     onSuccess: answer => window.location.assign(answer.url),
   });
-  const busyKey = (cancel.isPending && cancel.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || null;
+  const busyKey = (cancel.isPending && cancel.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || (refunded.isPending && refunded.variables) || (resend.isPending && resend.variables?.id) || null;
 
   const askCancel = (b: Row) => {
     // The optional reason (step 2.5): kept on the booking and sent to the guest in their cancelled email.
@@ -282,6 +313,7 @@ export function Bookings() {
       body: (
         <>
           {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the guest is told if cancellation emails are on.`}
+          {b.priceKey && !b.staffMade && !b.refundedAt && ' They paid online, so you will owe them a refund: send it in your payment provider.'}
           <span className="field">
             <label htmlFor="staff-cancel-reason">Reason (optional, the guest sees it)</label>
             <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
@@ -303,6 +335,16 @@ export function Bookings() {
       action: () => noShow.mutateAsync(b.id),
     }).then(ok => ok && toast.success(`Marked ${b.invitee.name} as a no-show.`));
 
+  const askRefunded = (b: Row) =>
+    void confirm({
+      title: `Mark ${b.invitee.name}'s payment as refunded?`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it: send the money back in your payment provider first.`,
+      confirmLabel: 'Mark as refunded',
+      pendingLabel: 'Saving…',
+      tone: 'primary',
+      action: () => refunded.mutateAsync(b.id),
+    }).then(ok => ok && toast.success(`${b.invitee.name}'s refund is recorded.`));
+
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
     setView(current => ({...current, search: search.trim()}));
@@ -321,6 +363,7 @@ export function Bookings() {
     setRange({from: '', to: ''});
     setRangeError(null);
     setView(defaultBookingView(tab));
+    if (needs) pickNeeds('');
   };
 
   // Group the loaded rows by the admin's local day, in order.
@@ -336,8 +379,8 @@ export function Bookings() {
     day.rows.push(row);
   }
 
-  const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.date !== 'any');
-  const rowError = cancel.error ?? noShow.error ?? startMeeting.error;
+  const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.hostId || view.needs || view.date !== 'any');
+  const rowError = startMeeting.error ?? resend.error;
 
   const actionsFor = (b: Row) => {
     if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
@@ -350,9 +393,20 @@ export function Bookings() {
     const items: MenuItem[] = [
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
       ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
+      {label: abilities?.manageBookings ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
+      // A guest's address can be put right (an account's is its own); a link needs an address to go to.
+      ...(b.invitee.email ? [{label: 'Send the link again', icon: 'mail', onSelect: () => resend.mutate(b), disabled: !cancellable} as MenuItem] : []),
+      ...(b.invitee.kind === 'guest'
+        ? [{label: b.invitee.email ? 'Correct the email' : 'Add an email', icon: 'pencil', onSelect: () => setCorrecting(b), disabled: !cancellable} as MenuItem]
+        : []),
+      ...(b.needsRefund ? [{label: 'Mark as refunded', icon: 'credit-card', onSelect: () => askRefunded(b)} as MenuItem] : []),
       {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
       'separator',
       {label: 'Cancel booking', icon: 'x', danger: true, onSelect: () => askCancel(b), disabled: !cancellable},
+      // Everybody else is erased from their contact; without an address they have none.
+      ...(abilities?.manageBookings && b.invitee.kind === 'guest' && !b.invitee.email && !b.erased
+        ? [{label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `g${b.id}`, name: b.invitee.name, only: true}), disabled: cancellable} as MenuItem]
+        : []),
     ];
     return (
       <>
@@ -423,7 +477,18 @@ export function Bookings() {
       </span>
     </div>
   ) : !rows?.length ? (
-    filtered ? (
+    needs && !view.search && !view.type && !view.hostId && view.date === 'any' ? (
+      <EmptyState
+        icon="check-circle"
+        title={NEEDS_EMPTY[needs].title}
+        action={
+          <Button variant="secondary" onClick={() => pickNeeds('')}>
+            Show all bookings
+          </Button>
+        }>
+        {NEEDS_EMPTY[needs].text}
+      </EmptyState>
+    ) : filtered ? (
       <EmptyState
         icon="search"
         title="No bookings match"
@@ -484,7 +549,7 @@ export function Bookings() {
                     {b.answersExcerpt && <p className="bk-excerpt">{b.answersExcerpt}</p>}
                   </div>
                   <div className="bk-end">
-                    <span className={`bk-paid${b.priceKey ? '' : ' is-free'}`}>{b.priceKey ? priceName(b.priceKey) : 'Free'}</span>
+                    {b.needsRefund ? <Badge tone="warning">Refund owed</Badge> : <span className={`bk-paid${b.priceKey ? '' : ' is-free'}`}>{paymentOf(b)}</span>}
                     <div className="bk-actions">{actionsFor(b)}</div>
                   </div>
                 </li>
@@ -499,13 +564,28 @@ export function Bookings() {
   /** The day groups render as their own bordered lists; every other state sits in one card. */
   const showsRows = Boolean(rows?.length) && !list.isPending && !(filter.when === 'range' && !(filter.from && filter.to));
   const d = details.data?.booking;
+  const listPanel = (
+    <div className="bk-panel">
+      {rowError && <ErrorNote error={rowError} />}
+
+      {showsRows ? body : <Card flush>{body}</Card>}
+      <LoadMore query={list} />
+    </div>
+  );
 
   return (
     <div className="app-page app-page-medium screen-bookings density-dense">
       <PageHeader
         title="Bookings"
         description={`${calendar ? 'Every active booking on a calendar' : 'Every booking, by day'}, in your time (${filter.tz.replaceAll('_', ' ')}).`}
-        actions={!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, type: filter.type, search: filter.search}} />}
+        actions={<>
+          {!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, type: filter.type, hostId: filter.hostId, needs: filter.needs, search: filter.search}} />}
+          {canManage && (
+            <Button icon="plus" onClick={() => setCreating(true)}>
+              New booking
+            </Button>
+          )}
+        </>}
       />
 
       {/* Zapier's Zap history: one row of outlined filter fields (icon + label + value), then "Clear all". */}
@@ -545,6 +625,29 @@ export function Bookings() {
               ]}
             />
           </div>
+          {!calendar && canManage && (
+            <div className="bk-filter">
+              <Icon name="bell" size={16} className="bk-filter-icon" />
+              <label className="bk-filter-label" htmlFor="bk-filter-needs">
+                Show
+              </label>
+              <Select id="bk-filter-needs" value={needs} onChange={event => pickNeeds(event.target.value as '' | BookingNeed)} options={NEEDS_OPTIONS} />
+            </div>
+          )}
+          {!calendar && canPickHost && (hosts.data?.users.length ?? 0) > 1 && (
+            <div className="bk-filter">
+              <Icon name="user" size={16} className="bk-filter-icon" />
+              <label className="bk-filter-label" htmlFor="bk-filter-host">
+                Host
+              </label>
+              <Select
+                id="bk-filter-host"
+                value={view.hostId}
+                onChange={event => setView(current => ({...current, hostId: event.target.value}))}
+                options={[{value: '', label: 'Everyone'}, ...(hosts.data?.users ?? []).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}))]}
+              />
+            </div>
+          )}
           {!calendar && (
           <form className="bk-search" role="search" onSubmit={onSearch} noValidate>
             <SearchInput
@@ -603,15 +706,12 @@ export function Bookings() {
 
       {calendar ? (
         <BookingCalendar type={view.type} tz={filter.tz} onOpen={setViewing} />
+      ) : needs ? (
+        listPanel
       ) : (
-      <Tabs label="Booking status" items={BOOKING_TABS} value={tab} onChange={pickTab}>
-        <div className="bk-panel">
-          {rowError && <ErrorNote error={rowError} />}
-
-          {showsRows ? body : <Card flush>{body}</Card>}
-          <LoadMore query={list} />
-        </div>
-      </Tabs>
+        <Tabs label="Booking status" items={BOOKING_TABS} value={tab} onChange={pickTab}>
+          {listPanel}
+        </Tabs>
       )}
 
       <Drawer
@@ -635,7 +735,7 @@ export function Bookings() {
                 {label: 'Guest', value: d.invitee.name},
                 // The full address only reaches holders of `site:booking:emails` (masked otherwise, by the server).
                 ...(d.invitee.email ? [{label: 'Email', value: d.invitee.email}] : []),
-                {label: 'Booked as', value: d.invitee.kind === 'guest' ? 'Guest (no account)' : 'Signed-in account'},
+                {label: 'Booked as', value: d.bookedBy ? `Booked by staff (${d.bookedBy})` : d.invitee.kind === 'guest' ? 'Guest (no account)' : 'Signed-in account'},
                 {label: 'When', value: <span className="num">{`${formatDay(d.startsAt)}, ${formatTimeRange(d.startsAt, d.endsAt)}`}</span>},
                 {label: 'Guest time zone', value: d.timezone.replaceAll('_', ' ')},
                 {
@@ -649,8 +749,9 @@ export function Bookings() {
                 },
                 ...(d.hosts.length ? [{label: d.hosts.length > 1 ? 'Hosts' : 'Host', value: d.hosts.map(h => h.name).join(', ')}] : []),
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
-                {label: 'Payment', value: d.priceKey ? priceName(d.priceKey) : 'Free'},
-                ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: this paid booking was cancelled. Refund it in your payment provider.'}] : []),
+                {label: 'Payment', value: paymentOf(d)},
+                ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: send it in your payment provider, then mark it as refunded.'}] : []),
+                ...(d.refundedAt ? [{label: 'Refunded', value: when(d.refundedAt)}] : []),
                 ...(d.guests.length ? [{label: d.guests.length > 1 ? `Guests (${d.guests.length})` : 'Guest added', value: d.guests.join(', ')}] : []),
                 ...(d.cancelReason ? [{label: 'Why cancelled', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
                 // Plain text, as typed (React escapes it).
@@ -671,6 +772,14 @@ export function Bookings() {
           </div>
         )}
       </Drawer>
+
+      {canManage && (
+        <>
+          <NewBooking open={creating} onClose={() => setCreating(false)} />
+          <MoveBooking id={movingId} canHandOver={Boolean(abilities?.manageBookings)} onClose={() => setMovingId(null)} />
+          {correcting && <CorrectEmail booking={correcting} onClose={() => setCorrecting(null)} />}
+        </>
+      )}
     </div>
   );
 }

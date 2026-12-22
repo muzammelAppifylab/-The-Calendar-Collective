@@ -31,11 +31,12 @@ import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
 import BookingSummary from '../../components/booking/BookingSummary.astro';
+import ContactLine from '../../components/booking/ContactLine.astro';
 import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
-import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeWindowText, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, type BookingSettings, changeWindowText, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -46,11 +47,12 @@ export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
 // In PARALLEL: the appointment does not depend on the visitor.
-const [{site, viewer}, answer] = await Promise.all([
+const [{site, viewer}, answer, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   backend(Astro.request)
     .appointments[':slug'].$get({param: {slug}})
     .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
 const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.resolve(answer)) : null;
 const appointment = found?.appointment ?? null;
@@ -337,7 +339,7 @@ const initials = (name: string) =>
                       <div class="field" id="bk-guests-field" data-guests-field hidden>
                         <label for="bk-guests">Guest emails</label>
                         <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
-                        <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. Each gets the booking’s emails and calendar file; only you can change it.</p>
+                        <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. We don’t email them: your confirmation email has a link for each one to forward. Only you can change the booking.</p>
                       </div>
                     </div>
                   )
@@ -431,6 +433,12 @@ const initials = (name: string) =>
           <p class="confirm-redirect" data-redirect hidden></p>
         </section>
         </div>
+        <div class="bk-help">
+          <p>
+            Already booked? <a href="/book/manage/">Find your booking</a>
+          </p>
+          <ContactLine contact={settings?.settings} />
+        </div>
       </main>
     </Base>
   ) : missing ? (
@@ -465,7 +473,7 @@ const initials = (name: string) =>
   } from '../../lib/booking';
   import {calendarLinks} from '../../lib/booking-calendar';
   import {type CheckoutResult, openCheckout} from '../../lib/checkout-session';
-  import {createPicker, maskEmail, ticketParts, whenText} from '../../lib/booking-picker';
+  import {createPicker, ticketParts, whenText} from '../../lib/booking-picker';
   import {bindForm, postJson, type SubmitResult} from '../../lib/form';
   import {attemptKey, forgetAttempt} from '../../lib/idempotency';
   import {rules, type Rule} from '../../lib/rules';
@@ -936,8 +944,8 @@ const initials = (name: string) =>
       root.hidden = true;
       done.hidden = false;
       const lede = $('[data-confirm-lede]', done);
-      const masked = email ? maskEmail(email) : '';
-      lede.textContent = masked ? `A confirmation is on its way to ${masked}.` : 'A confirmation is on its way to your email.';
+      // In full: a typing mistake is seen here, while the page is still open.
+      lede.textContent = email ? `A confirmation is on its way to ${email}. Not right? Tell us and we’ll correct it.` : 'A confirmation is on its way to your email.';
       const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
       $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
       $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');

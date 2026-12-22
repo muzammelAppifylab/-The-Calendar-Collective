@@ -1,6 +1,7 @@
 import {type Context, Hono} from 'hono';
 
 import {problem, requireAuth, withDb, withViewer} from '../../platform/guards';
+import {paidBookingFor} from '../paid-booking';
 import {checkoutSelect, confirmProviderCheckout} from '../payments/provider-checkout';
 
 /**
@@ -10,7 +11,8 @@ import {checkoutSelect, confirmProviderCheckout} from '../payments/provider-chec
  *   GET /site-api/provider-checkout/:id          THE confirm, for `/thanks-provider/?ref=<id>`: re-reads the
  *                                                payment from the provider (PayPal: captures an approved order)
  *                                                and settles the booking like the built-in checkout. Never the
- *                                                URL alone: only what the provider says.
+ *                                                URL alone: only what the provider says. `booking`: the time,
+ *                                                place and calendar link for the page.
  *   GET /site-api/provider-checkout/:id/status   the stored status only (no provider call), for the booking
  *                                                page while the payment window is open.
  */
@@ -46,21 +48,10 @@ export const providerCheckoutRoutes = new Hono()
       // The payment stands at the provider; the webhook (or the next look) records it.
       console.error(`[provider-checkout] confirm ${id}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300));
     }
-    const booking = await db.booking.findUnique({
-      where: {id: row.bookingId},
-      select: {status: true, cancelReason: true, needsRefund: true, startsAt: true, appointment: {select: {title: true, slug: true}}},
-    });
+    const booking = await paidBookingFor(db, {id: row.bookingId}, c.var.viewer.id!);
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       checkout: {id: row.id, provider: row.provider, mode: row.mode, status, amountCents: row.price.amountMinor, currency: row.price.currency},
-      booking: booking
-        ? {
-            status: booking.status,
-            cancelReason: booking.cancelReason,
-            needsRefund: booking.needsRefund,
-            startsAt: booking.startsAt.toISOString(),
-            appointment: booking.appointment,
-          }
-        : null,
+      booking,
     });
   });

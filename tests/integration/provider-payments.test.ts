@@ -59,7 +59,7 @@ type PpOrder = {id: string; ref: string; amount: {currency_code: string; value: 
 
 const fake = {
   stripeSessions: new Map<string, StripeSession>(),
-  stripeCharges: new Map<string, {refunded: boolean; pi: string}>(),
+  stripeCharges: new Map<string, {refunded: boolean; part?: boolean; pi: string}>(),
   ezPayments: new Map<string, EzPayment>(),
   ezEvents: new Map<string, {type: string; objectId: string}>(),
   ezGateways: [{status: 'active', gateway: {slug: 'stripe', name: 'Stripe'}}] as unknown[],
@@ -104,7 +104,7 @@ function fakeStripe(method: string, path: string, body: string): Response {
   const charge = /^\/charges\/(ch_[A-Za-z0-9]+)$/.exec(path);
   if (method === 'GET' && charge) {
     const c = fake.stripeCharges.get(charge[1]!);
-    return c ? json(200, {id: charge[1], object: 'charge', livemode: false, refunded: c.refunded, amount_refunded: c.refunded ? 5000 : 0, payment_intent: c.pi}) : json(404, {error: {code: 'resource_missing'}});
+    return c ? json(200, {id: charge[1], object: 'charge', livemode: false, refunded: c.refunded, amount_refunded: c.refunded ? 5000 : c.part ? 2000 : 0, payment_intent: c.pi}) : json(404, {error: {code: 'resource_missing'}});
   }
   return json(404, {error: {code: 'not_faked'}});
 }
@@ -557,11 +557,19 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect((await bookingOf(id)).status).toBe('CONFIRMED');
     expect(((await member.get(`/site-api/provider-checkout/${checkout.id}`)).json.checkout as {status: string}).status).toBe('paid');
 
+    // Part of it back: still paid, and cancelling later still owes the rest.
+    fake.stripeCharges.set('ch_fake0000001', {refunded: false, part: true, pi: s.pi});
+    const part = await stripeEvent('charge.refunded', {id: 'ch_fake0000001', refunded: false});
+    expect((await postWebhook('stripe', part.raw, part.headers)).status).toBe(200);
+    expect(await db.providerCheckout.findUniqueOrThrow({where: {id: checkout.id}, select: {status: true}})).toEqual({status: 'paid'});
+    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true}})).refundedAt).toBeNull();
+
     // A refund made in Stripe's dashboard: the charge is re-read, the checkout says refunded.
     fake.stripeCharges.set('ch_fake0000001', {refunded: true, pi: s.pi});
     const refund = await stripeEvent('charge.refunded', {id: 'ch_fake0000001', refunded: true});
     expect((await postWebhook('stripe', refund.raw, refund.headers)).status).toBe(200);
     expect(await db.providerCheckout.findUniqueOrThrow({where: {id: checkout.id}, select: {status: true}})).toEqual({status: 'refunded'});
+    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true}})).refundedAt).not.toBeNull();
     expect(callsTo(STRIPE, 'GET').some(c => c.path === '/charges/ch_fake0000001')).toBe(true);
   });
 
@@ -754,8 +762,13 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(await db.providerEvent.count({where: {provider: 'paypal'}})).toBe(1);
     expect(await bookingOf(id)).toEqual(confirmed);
 
-    // Refunded in PayPal: the capture is re-read, the checkout says refunded.
+    // Part of it back: still paid. All of it: the capture is re-read, the checkout says refunded.
     const order = fake.ppOrders.get(checkout.providerRef!)!;
+    order.captureStatus = 'PARTIALLY_REFUNDED';
+    const part = paypalEvent('PAYMENT.CAPTURE.REFUNDED', {id: 'REFUND000000', links: [{rel: 'up', href: `${PAYPAL}/v2/payments/captures/${order.captureId}`}]});
+    expect((await postWebhook('paypal', part.raw, part.headers)).status).toBe(200);
+    expect((await db.providerCheckout.findUniqueOrThrow({where: {id: checkout.id}, select: {status: true}})).status).toBe('paid');
+    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true}})).refundedAt).toBeNull();
     order.captureStatus = 'REFUNDED';
     const refund = paypalEvent('PAYMENT.CAPTURE.REFUNDED', {id: 'REFUND000001', links: [{rel: 'up', href: `${PAYPAL}/v2/payments/captures/${order.captureId}`}]});
     expect((await postWebhook('paypal', refund.raw, refund.headers)).status).toBe(200);

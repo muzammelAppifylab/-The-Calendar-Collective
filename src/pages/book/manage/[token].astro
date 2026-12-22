@@ -16,9 +16,10 @@
 import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
+import ContactLine from '../../../components/booking/ContactLine.astro';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
-import {BOOKING_LIMITS, type BookingStatus, type BookingView, cutoffText, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, cutoffText, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -28,12 +29,14 @@ export const prerender = false;
 const token = Astro.params.token ?? '';
 const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
 const api = backend(Astro.request);
-const [{site, viewer}, answer] = await Promise.all([
+const [{site, viewer}, answer, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   valid
     ? api.bookings['by-token'][':token'].$get({param: {token}}).catch(() => null)
     : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
+const contact = settings?.settings;
 const booking = answer?.ok ? ((await read<{booking: BookingView}>(Promise.resolve(answer)))?.booking ?? null) : null;
 const missing = !valid || answer?.status === 404;
 // The appointment's public view (calendar limits, host) only when the booking can still move.
@@ -205,7 +208,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                       </dt>
                       <dd>
                         <span>{booking.guests.join(', ')}</span>
-                        <span class="fact-hint">{booking.guests.length === 1 ? 'Your guest gets' : 'Your guests get'} the booking’s emails</span>
+                        <span class="fact-hint">We don’t email {booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link'} in your confirmation email</span>
                       </dd>
                     </div>
                   )}
@@ -266,7 +269,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </>
               ) : booking.status === 'CONFIRMED' ? (
                 <p class="bk-details-foot">
-                  Changes online closed {closes?.text} ({closes?.before}). Contact the host if your plans change.
+                  Changes online closed {closes?.text} ({closes?.before}). {contact?.contactEmail || contact?.contactPhone ? 'Contact us' : 'Contact the host'} if your plans change.
                 </p>
               ) : booking.status === 'PENDING_PAYMENT' ? (
                 <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
@@ -276,6 +279,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </p>
               ) : null}
             </div>
+            <ContactLine contact={contact} />
           </section>
 
           {canChange && appointment && (
@@ -312,12 +316,13 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         <div class="wrap narrow section center">
           <p class="t-label">Your booking</p>
           <h1 class="t-display-m">This link doesn’t work</h1>
-          <p class="lede">It may be old or mistyped. Use the link in your latest booking email.</p>
+          <p class="lede">It may be old or mistyped. We can email you a new one.</p>
           <p>
-            <a class="button" href="/">
-              Home
+            <a class="button" href="/book/manage/">
+              Find my booking
             </a>
           </p>
+          <ContactLine contact={contact} />
         </div>
       ) : (
         <div class="wrap narrow section center">

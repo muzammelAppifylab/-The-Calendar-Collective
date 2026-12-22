@@ -5,6 +5,7 @@ import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink} from './booking-notices';
+import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
@@ -233,8 +234,11 @@ type LoadedNotice = Prisma.BookingNoticeGetPayload<{select: typeof noticeSelect}
 type Person = {email: string; name: string};
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
-async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: LoadedNotice[]; people: Map<number, Person>}> {
-  const notices = await db.bookingNotice.findMany({where: {id: {in: ids}}, select: noticeSelect, take: ids.length});
+async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: LoadedNotice[]; people: Map<number, Person>; replyTo: string | null}> {
+  const [notices, settings] = await Promise.all([
+    db.bookingNotice.findMany({where: {id: {in: ids}}, select: noticeSelect, take: ids.length}),
+    loadBookingSettings(db),
+  ]);
   const userIds = new Set<number>();
   for (const n of notices) {
     const b = n.booking;
@@ -245,7 +249,7 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: Loa
   const users = userIds.size
     ? await db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
     : [];
-  return {notices, people: new Map(users.map(u => [u.id, {email: u.email, name: u.name}]))};
+  return {notices, people: new Map(users.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail};
 }
 
 /** Everyone it is booked with: the booking's own host first, then every other host (collective). */
@@ -304,7 +308,7 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<string, string>, forHost: boolean): Promise<void> {
+async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<string, string>, forHost: boolean, replyTo: string | null): Promise<void> {
   const link = forHost ? siteLink('/dashboard/bookings') : null;
   const text = link ? `${n.rule.body}\n\n${link}` : n.rule.body;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
@@ -317,6 +321,8 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
       template: {ref: `automation-${n.rule.id}`, variables: TEMPLATE_VARIABLES},
       variables,
       tags: ['booking', 'automation'],
+      // A client's reply goes to the business (Booking settings › Contact details).
+      ...(replyTo && !forHost ? {replyTo} : {}),
       idempotencyKey: `booking-${n.booking.id}-notice-${n.rule.id}-v${n.version}-${forHost ? 'hosts' : 'guest'}`,
     });
   } catch (error) {
@@ -335,7 +341,7 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
 }
 
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
-async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts: number, now: number): Promise<Settle | null> {
+async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts: number, now: number, replyTo: string | null): Promise<Settle | null> {
   const verdict = noticeVerdict({trigger: n.rule.trigger as Trigger, active: n.rule.active, armedFor: n.armedFor}, n.booking, now);
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
   if (verdict === 'wait') return attempts >= NOTICE_MAX_ATTEMPTS ? 'cancelled' : null;
@@ -347,7 +353,7 @@ async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts
     : [b.email ?? (b.userId ? people.get(b.userId)?.email : undefined)].filter((e): e is string => Boolean(e));
   if (!to.length) return 'skipped';
   try {
-    await sendRuleEmail(n, to, variablesFor(n, people, forHost), forHost);
+    await sendRuleEmail(n, to, variablesFor(n, people, forHost), forHost, replyTo);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';
@@ -392,14 +398,14 @@ export async function drainNotices(db: PrismaClient, opts: NoticeDrainOptions = 
     started += claimed.length;
     if (!claimed.length) break;
     const attemptsOf = new Map(claimed.map(c => [String(c.id), Number(c.attempts)]));
-    const {notices, people} = await loadBatch(db, claimed.map(c => c.id));
+    const {notices, people, replyTo} = await loadBatch(db, claimed.map(c => c.id));
     const settled: Array<{id: bigint; version: number; status: Settle}> = [];
     let next = 0;
     const worker = async () => {
       while (next < notices.length) {
         const n = notices[next++]!;
         const attempts = attemptsOf.get(String(n.id)) ?? 1;
-        const status = await workNotice(n, people, attempts, now());
+        const status = await workNotice(n, people, attempts, now(), replyTo);
         if (status) settled.push({id: n.id, version: n.version, status});
         if (status === 'sent') out.sent++;
         else if (status) out.settled++;

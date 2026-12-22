@@ -18,6 +18,7 @@ import {
   cutoffText,
   type BookingAdminDetail,
   type BookingAdminRow,
+  type BookingAttention,
   type BookingFilter,
   type BookingsPage,
   type BookingStatus,
@@ -28,6 +29,10 @@ import {
   normalizePhone,
   QUESTION_KINDS,
   type QuestionKind,
+  type HandoverHosts,
+  type HostLeaving,
+  PRICE_KEY_RE,
+  type SlotsAnswer,
   SLUG_RE,
   type AppointmentType,
 } from '../../lib/booking';
@@ -46,12 +51,12 @@ import {ezypayGateways, inCurrentMode} from '../../platform/payment-providers';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {bookingIcs} from '../../domain/ics';
-import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING} from '../booking-notices';
+import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, resendLink, sendMyLinks} from '../booking-notices';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee, isPlatformMeeting, type StoredLocation} from '../locations';
 import {enqueueFrom, kickEffects} from '../effects';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
-import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
+import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, groupByDate, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
 import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
 import {pickedProvider} from '../payments/settings';
@@ -70,7 +75,10 @@ import {
   organizerOf,
   poolMembers,
   slotRulesOf,
+  slotsOf,
+  slotsQuery,
 } from './appointments';
+import {forStaff, hostChoices, moveTarget, onlyHost, staffReach, staffServices} from '../staff-bookings';
 import {loadBookingSettings} from './booking-settings';
 import {type LinkProblem, linkProblem} from './one-off-links';
 
@@ -90,6 +98,17 @@ import {type LinkProblem, linkProblem} from './one-off-links';
  * Staff (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`; own = appointments they host):
  *   GET  /site-api/bookings/admin?when=&from=&to=&tz=&type=&status=&appointmentId=&search=&cursor=
  *   GET  /site-api/bookings/admin/:id
+ *   GET  /site-api/bookings/admin/services                   the services I may book for a client
+ *   GET  /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=   their free times, by staff's rules
+ *   POST /site-api/bookings/admin                            book for a client (confirmed at once, no payment taken)
+ *   GET  /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=   where a booking could move to
+ *   GET  /site-api/bookings/admin/:id/hosts                  who it may be handed to (`site:booking:manage`)
+ *   POST /site-api/bookings/admin/:id/move                   {start?, hostId?}: another time (no cutoff), another host (`site:booking:manage`)
+ *   GET  /site-api/bookings/admin/attention                  refunds owed, bookings whose host has left
+ *   GET  /site-api/bookings/admin/leaving/:userId            what a host leaves behind (`site:booking:manage`)
+ *   PUT  /site-api/bookings/admin/:id/email                  {email}: a mistyped address; the confirmation goes again
+ *   POST /site-api/bookings/admin/:id/resend                 email the client their link again
+ *   POST /site-api/bookings/admin/:id/refunded               the payment went back
  *   POST /site-api/bookings/admin/:id/no-show
  *   POST /site-api/bookings/admin/:id/cancel                  {reason?}: at any time (no cutoff for staff)
  *   PUT  /site-api/bookings/admin/:id/note                    {note}: the hosts' own note (a host of it, or `site:booking:manage`)
@@ -148,9 +167,16 @@ const LIMITS = {
   guestInvite: {max: 3, windowMin: 60},
   /** Guests added from one IP an hour (one row per booking, `weight` = its guests). */
   guests: {max: 20, windowMin: 60},
+  /** Bookings one staff account makes for clients: each may email an address typed by them. */
+  staffBook: {max: 60, windowMin: 10},
+  /** Asking for the links to one's own bookings: from one IP, and for one address (each may send it an email). */
+  findLink: {max: 10, windowMin: 10},
+  findEmail: {max: 3, windowMin: 60},
 } as const;
 /** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
-type Attempt = {kind: keyof typeof LIMITS; key?: string; account?: number; weight?: number};
+/** `repeats`: the service (its slug) being booked; one that allows several bookings per person takes `REPEAT_MAX`. */
+type Attempt = {kind: keyof typeof LIMITS; key?: string; account?: number; weight?: number; repeats?: string};
+const REPEAT_MAX = 10;
 
 async function ipHashOf(c: Context): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
@@ -172,7 +198,7 @@ const limitHash = async (kind: 'booking-account' | 'booking-email', value: strin
  */
 async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): Promise<boolean> {
   const rows = await Promise.all(
-    attempts.map(async ({kind, key, account}) => ({
+    attempts.map(async ({kind, key, account, repeats}) => ({
       kind,
       hash:
         account !== undefined
@@ -181,7 +207,10 @@ async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): 
             ? await ipHashOf(c)
             : await limitHash('booking-email', key),
       since: new Date(Date.now() - LIMITS[kind].windowMin * MINUTE),
-      max: LIMITS[kind].max,
+      // Read in the same statement: no round trip of its own.
+      max: repeats
+        ? Prisma.sql`(CASE WHEN EXISTS (SELECT 1 FROM "appointments" WHERE "slug" = ${repeats} AND "allow_repeat") THEN ${REPEAT_MAX}::int ELSE ${LIMITS[kind].max}::int END)`
+        : Prisma.sql`${LIMITS[kind].max}::int`,
     }))
   );
   const weights = attempts.map(a => Math.max(1, Math.min(100, Math.trunc(a.weight ?? 1))));
@@ -209,6 +238,9 @@ const busy = (c: Context) => {
   c.header('Retry-After', '2');
   return c.json(problem('booking_busy', 'Many people are booking right now. Try again in a moment.'), 503);
 };
+
+/** Someone else changed the booking between reading it and moving it: nothing was moved. */
+const changed = (c: Context) => c.json(problem('booking_changed', 'This booking was just changed. Reload to see it as it is now.'), 409);
 
 /* ---------------------------- seats, atomically ---------------------------- */
 
@@ -245,11 +277,14 @@ interface NewBooking {
   location: StoredLocation;
   /** The guests' addresses (lower-cased, each once, at most 10), in order. */
   guests: string[];
+  /** Staff booked it for the client: who, and the hosts' own note. */
+  staff?: {createdById: number; note: string | null};
 }
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
 class Refused extends Error {
-  constructor(readonly reason: 'slot' | 'limit' | 'already' | 'busy' | LinkProblem) {
+  /** `changed`: the time is free, but the booking was changed (moved, cancelled) meanwhile. */
+  constructor(readonly reason: 'slot' | 'limit' | 'already' | 'busy' | 'changed' | LinkProblem) {
     super(reason);
   }
 }
@@ -275,6 +310,7 @@ async function inTransaction<T>(db: Db, work: (tx: Prisma.TransactionClient) => 
  * (any host's meeting limits, or this appointment's on that host) and `dup`. Read under the calendars'
  * locks, each on its GiST indexes (`host_id = k.host`: that host's rows only), with the limits read fresh
  * from the tables. `guestEmail`: the "one per email" rule for an address that belongs to an account.
+ * `covering`: the host isn't the appointment's own, staff handed them this one booking.
  */
 /** The time a meeting at [start, end) blocks: its buffers included. */
 const spanOf = (a: LiveAppointment, start: Date, end: Date) => ({
@@ -282,7 +318,7 @@ const spanOf = (a: LiveAppointment, start: Date, end: Date) => ({
   hi: new Date(end.getTime() + a.bufferAfterMin * MINUTE),
 });
 
-function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, end: Date, except: number, guestEmail: string | null) {
+function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, end: Date, except: number, guestEmail: string | null, covering = false) {
   const {lo, hi} = spanOf(a, start, end);
   const seat = Prisma.sql`((${a.id}::bigint << 32) | ${Math.floor(start.getTime() / MINUTE)}::bigint)`;
   const live = Prisma.sql`h."host_id" = k."host" AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${except}`;
@@ -317,16 +353,19 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
     )`;
   }
   const dup = guestEmail
-    ? Prisma.sql`EXISTS (
+    ? Prisma.sql`(NOT (SELECT "allow_repeat" FROM ap) AND EXISTS (
         SELECT 1 FROM "users" u JOIN "bookings" x ON x."user_id" = u."id"
         WHERE u."email" = ${guestEmail} AND x."appointment_id" = ${a.id} AND x."ends_at" > now()
-          AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now())))`
+          AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now()))))`
     : Prisma.sql`false`;
   const current = isPooled(a)
     ? Prisma.sql`EXISTS (SELECT 1 FROM "appointment_hosts" m WHERE m."appointment_id" = ${a.id} AND m."user_id" = k."host" AND m."active")`
-    : Prisma.sql`(ap."host_id" IS NOT DISTINCT FROM ${a.hostId}::int)`;
+    : covering
+      ? Prisma.sql`EXISTS (SELECT 1 FROM "users" u WHERE u."id" = k."host" AND u."status" = 'active')`
+      : Prisma.sql`(ap."host_id" IS NOT DISTINCT FROM ${a.hostId}::int
+          AND (ap."host_id" IS NULL OR EXISTS (SELECT 1 FROM "users" u WHERE u."id" = ap."host_id" AND u."status" = 'active')))`;
   const ctes = Prisma.sql`
-    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min", "host_id" FROM "appointments" WHERE "id" = ${a.id}),
+    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min", "host_id", "allow_repeat" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
       SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
@@ -337,7 +376,7 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
           ) AS clash,
         ${overLimitSql} AS over,
         -- Still this appointment's host (or an active pool member), read fresh under the lock: a booking made
-        -- from a cached appointment while its host was being changed never lands on the old host.
+        -- from a cached appointment while its host was being changed, or has left, never lands on the old host.
         ${current} AS current
       FROM unnest(${[...keys]}::int[]) AS k("host") CROSS JOIN ap
     ),
@@ -483,6 +522,7 @@ async function firstFree(
         const bad = viaLink ? linkRefusal(row) : null;
         if (bad) throw bad;
         if (row?.dup) throw new Refused('already');
+        if (!viaLink && row?.has_seat && !row.clash && !row.over_limit) throw new Refused('changed');
         if (row?.over_limit) last = 'limit';
         return null;
       };
@@ -529,7 +569,8 @@ function linkRefusal(row: CheckRow | undefined): Refused | null {
 }
 
 const refusal = (row: CheckRow | undefined, viaLink = false): Refused =>
-  (viaLink ? linkRefusal(row) : null) ?? new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : 'slot');
+  (viaLink ? linkRefusal(row) : null) ??
+  new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : row?.has_seat && !row.clash ? 'changed' : 'slot');
 
 /**
  * Round robin's order for a meeting at `start` (read fresh, ONE query: the pool's intervals and counts):
@@ -582,10 +623,12 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
       ${link.cte}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_at", "updated_at")
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "released_at", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
-          ${b.location.kind}, ${b.location.value}, ${link.id}, ${now}, ${now}
+          ${b.location.kind}, ${b.location.value}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null},
+          -- Several bookings per person allowed: made already released from the "one upcoming" indexes.
+          (SELECT CASE WHEN "allow_repeat" THEN ${now}::timestamptz END FROM ap), ${now}, ${now}
         FROM chk WHERE ${free} ${link.gate}
         RETURNING "id", "version", "status"
       ),
@@ -640,20 +683,40 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
  * Collective: every pool host's lock; the booking's rows follow the pool as it is now. Round robin: its
  * host keeps it when free at the new time, else the next free host by the usual order takes it (the
  * count moves with it: −1 for the old host when it was counted since the reset, +1 for the new one).
+ * Only the version the caller read is moved: of two changes at once, the second is refused (`changed`).
+ * When the host changes, the one before is kept in `handed_from_host_id` until both have been told.
+ * `staff`: they move it at any time until it ends (no cutoff), also to another host at the same time;
+ * `covering`: that host isn't the appointment's own.
  */
-async function moveIfFree(db: PrismaClient, a: LiveAppointment, booking: {id: number; hostId: number | null}, start: Date, end: Date, timezone: string | null): Promise<void> {
+async function moveIfFree(
+  db: PrismaClient,
+  a: LiveAppointment,
+  booking: {id: number; hostId: number | null; version: number},
+  start: Date,
+  end: Date,
+  timezone: string | null,
+  staff: {covering: boolean} | null = null
+): Promise<void> {
   const move = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
-    const {ctes, lo, hi, seat} = seatChecks(a, keys, start, end, booking.id, null);
+    const {ctes, lo, hi, seat} = seatChecks(a, keys, start, end, booking.id, null, staff?.covering);
     const key = keys[0]!;
     const counted = roundRobin ? Prisma.sql`now()` : Prisma.sql`NULL::timestamptz`;
     const sql = Prisma.sql`
       WITH ${ctes},
       m AS (
         UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
-          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "reminder_sent_at" = NULL, "rescheduled_at" = now(), "updated_at" = now()
-        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED'
-          -- The invitee's cutoff, read fresh from the appointment (null = 240 minutes).
-          AND "starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))
+          "handed_from_host_id" = CASE WHEN "host_id" IS DISTINCT FROM ${bookingHost}::int THEN COALESCE("handed_from_host_id", "host_id") ELSE "handed_from_host_id" END,
+          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "updated_at" = now(),
+          -- Handed over at the same time: it wasn't moved.
+          "reminder_sent_at" = CASE WHEN "starts_at" = ${start} THEN "reminder_sent_at" END,
+          "rescheduled_at" = CASE WHEN "starts_at" = ${start} THEN "rescheduled_at" ELSE now() END
+        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED' AND "version" = ${booking.version}
+          AND ${
+            staff
+              ? Prisma.sql`"ends_at" > now()`
+              : // The invitee's cutoff, read fresh from the appointment (null = 240 minutes).
+                Prisma.sql`"starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))`
+          }
           AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
         RETURNING "id", "version"
       ),
@@ -915,6 +978,89 @@ const rescheduleBody = validator('json', (value, c) => {
   return {start, timezone: (v.timezone as string | undefined) ?? null};
 });
 
+/** `?hostId=` of the staff slot routes. */
+const hostParam = (c: Context): number | null => idOf(c.req.query('hostId')) ?? null;
+
+/** Staff book for a client: only a first name is required (someone on the phone may have no email). */
+const staffBookBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const appointmentId = typeof v.appointmentId === 'number' ? idOf(v.appointmentId) : undefined;
+  if (!appointmentId) fields.appointmentId = 'Choose a service.';
+  const start = typeof v.start === 'string' && v.start.length <= 40 ? new Date(v.start) : new Date(NaN);
+  if (Number.isNaN(start.getTime())) fields.start = 'Choose a time.';
+  const timezone = v.timezone === undefined ? 'UTC' : v.timezone;
+  if (!isTimeZone(timezone)) fields.timezone = 'Choose the client’s time zone.';
+  const firstName = name(v.firstName, L.firstName);
+  const lastName = name(v.lastName, L.lastName);
+  if (!firstName) fields.firstName = 'Enter the client’s first name.';
+  else if (firstName.length > L.firstName) fields.firstName = `Use at most ${L.firstName} characters.`;
+  if (lastName.length > L.lastName) fields.lastName = `Use at most ${L.lastName} characters.`;
+  const blank = (x: unknown) => x === undefined || x === null || x === '';
+  const email = blank(v.email) ? null : normalizeEmail(v.email);
+  if (!blank(v.email) && !email) fields.email = 'Enter an email address like name@example.com.';
+  const phone = blank(v.phone) ? null : normalizePhone(v.phone);
+  if (!blank(v.phone) && !phone) fields.phone = 'Enter the phone number with its country code, like +44 20 7946 0000.';
+  let location: number | null = null;
+  if (!blank(v.location)) {
+    if (typeof v.location === 'number' && Number.isSafeInteger(v.location) && v.location >= 0 && v.location < L.locations) location = v.location;
+    else fields.location = 'Choose one of the places offered.';
+  }
+  const duration = blank(v.duration) ? null : typeof v.duration === 'number' ? v.duration : NaN;
+  const hostId = blank(v.hostId) ? null : typeof v.hostId === 'number' ? idOf(v.hostId) : undefined;
+  if (hostId === undefined) fields.hostId = 'Choose one of the hosts.';
+  const priceKey = blank(v.priceKey) ? null : v.priceKey;
+  if (priceKey !== null && (typeof priceKey !== 'string' || !PRICE_KEY_RE.test(priceKey))) fields.priceKey = 'Choose one of the prices.';
+  if (!blank(v.note) && typeof v.note !== 'string') fields.note = 'Write the note as text.';
+  const note = cleanHostNote(typeof v.note === 'string' ? v.note : '');
+  if (note && note.length > CONTACT_LIMITS.hostNote) fields.note = `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`;
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return {
+    appointmentId: appointmentId!,
+    start,
+    timezone: timezone as string,
+    firstName,
+    lastName,
+    email,
+    phone,
+    location,
+    duration,
+    hostId: hostId ?? null,
+    priceKey: priceKey as string | null,
+    note: note || null,
+  };
+});
+
+/** `{email}`: an address, as every booking stores it. */
+const emailBody = (message: string) =>
+  validator('json', (value, c) => {
+    const email = normalizeEmail((value as {email?: unknown} | null)?.email);
+    return email ? {email} : c.json(invalid({email: message}), 422);
+  });
+const findBody = emailBody('Enter the email address you booked with, like name@example.com.');
+const correctBody = emailBody('Enter an email address like name@example.com.');
+
+/** `{start?, hostId?}`: at least one of them. */
+const moveBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const start = v.start === undefined || v.start === null ? null : typeof v.start === 'string' && v.start.length <= 40 ? new Date(v.start) : new Date(NaN);
+  if (start && Number.isNaN(start.getTime())) fields.start = 'Choose a new time.';
+  const hostId = v.hostId === undefined || v.hostId === null ? null : typeof v.hostId === 'number' ? idOf(v.hostId) : undefined;
+  if (hostId === undefined) fields.hostId = 'Choose a host.';
+  if (!start && hostId === null) fields.start = 'Choose a new time or another host.';
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return {start, hostId: hostId ?? null};
+});
+
+/** Why a booking can't be handed to that person, in words. */
+const HANDOVER_REFUSED = {
+  collective: 'Every host attends this meeting, so it can’t be handed to one person.',
+  group: 'A group session keeps one host for everyone in it. Change the host on the service instead.',
+  not_host: 'That person isn’t an active host for this service. Choose somebody else.',
+  host_gone: 'This booking’s host no longer has an active account. Hand it to somebody else.',
+} as const;
+
 const tokenParam = validator('param', (value, c) => {
   const token = typeof value.token === 'string' ? value.token : '';
   if (!MANAGE_TOKEN_RE.test(token)) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
@@ -925,6 +1071,7 @@ const tokenParam = validator('param', (value, c) => {
 
 const viewSelect = {
   id: true,
+  version: true,
   status: true,
   startsAt: true,
   endsAt: true,
@@ -976,7 +1123,7 @@ function toView(row: ViewRow): BookingView {
 }
 
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
-const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
+const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
   b."location_kind" AS "booking_location_kind", b."location_value",
   a."slug", a."title", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min",
   ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
@@ -985,6 +1132,7 @@ const VIEW_COLUMNS = Prisma.sql`b."id", b."status", b."starts_at", b."ends_at", 
 
 type ViewSqlRow = {
   id: number;
+  version: number;
   status: string;
   starts_at: Date;
   ends_at: Date;
@@ -1009,6 +1157,7 @@ type ViewSqlRow = {
 
 const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   id: r.id,
+  version: r.version,
   status: r.changed ? 'CANCELLED' : r.status,
   startsAt: new Date(r.starts_at),
   endsAt: new Date(r.ends_at),
@@ -1108,9 +1257,12 @@ function toAdminRow(
     cancelNote: row.cancelNote,
     guestCount: row.guests.length,
     needsRefund: row.needsRefund,
+    refundedAt: row.refundedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
     hosts: row.hosts.map(h => ({id: h.hostId, name: hostNamesOf.get(h.hostId) ?? `User ${h.hostId}`})),
+    staffMade: row.createdById !== null,
+    erased: row.erasedAt !== null,
   };
 }
 
@@ -1119,6 +1271,70 @@ async function staffWhere(c: Context, codename: string, id: number): Promise<Pri
   const scope = await permissionScope(c, codename);
   return {id, ...(scope === 'all' ? {} : ownBookings((c.var as {viewer: Viewer}).viewer.id!))};
 }
+
+/** The free times of `a` in the asked days (`GET …/slots` for staff): one read of the calendars, then in memory. */
+async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0): Promise<SlotsAnswer> {
+  const now = new Date();
+  const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
+  const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, except), range, now, durationMin);
+  return {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
+}
+
+/** The LIVE service `id` when this person may book it for a client, narrowed to the host asked for (or to them). */
+async function staffService(c: Context, db: PrismaClient, id: number, hostId: number | null): Promise<LiveAppointment | 'not_found' | 'not_host'> {
+  const [scope, found] = await Promise.all([
+    permissionScope(c, PERMISSIONS.BOOKING_MANAGE),
+    db.appointment.findFirst({where: {id, status: 'LIVE'}, select: {slug: true}}),
+  ]);
+  const live = found ? await loadBookableAppointment(db, found.slug) : null;
+  if (!live) return 'not_found';
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  const reach = staffReach(live, scope === 'all', me);
+  if (reach === 'no') return 'not_found';
+  const a = forStaff(live);
+  const host = hostId ?? (reach === 'me' ? me : null);
+  if (host === null) return a;
+  if (reach === 'me' && host !== me) return 'not_host';
+  if (a.assignment !== 'ROUND_ROBIN') return host === a.hostId ? a : 'not_host';
+  return onlyHost(a, host) ?? 'not_host';
+}
+
+/** The invitee moves their own booking (through its link, or signed in), until the appointment's cutoff. */
+async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date, timezone: string | null) {
+  if (row.status !== 'CONFIRMED' || !changeable(row, row.appointment.cancelCutoffMin)) return c.json(tooLate('changed', row.appointment.cancelCutoffMin), 409);
+  const a = await loadBookableAppointment(db, row.appointment.slug);
+  if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
+  // The same length as booked (and the same location: the move leaves both alone).
+  const durationMin = minutesOf(row);
+  if (!onGrid(a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+  const end = new Date(start.getTime() + durationMin * MINUTE);
+  try {
+    // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
+    await moveIfFree(db, a, {id: row.id, hostId: row.hostId, version: row.version}, start, end, timezone);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    if (error.reason === 'busy') return busy(c);
+    if (error.reason === 'changed') return changed(c);
+    const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
+    return c.json(problem('slot_unavailable', message), 409);
+  }
+  background(c, kickEffects(c.req.url));
+  return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
+}
+
+/** What staff move: the booking, when it is one of theirs to manage. */
+const moveSelect = {
+  id: true,
+  version: true,
+  status: true,
+  startsAt: true,
+  endsAt: true,
+  timezone: true,
+  hostId: true,
+  appointmentId: true,
+  appointment: {select: {slug: true}},
+} as const;
 
 /* -------------------------------- routes -------------------------------- */
 
@@ -1135,7 +1351,7 @@ export const bookingRoutes = new Hono()
     // A signed-in booker counts for their account, not the IP: a whole office or campus behind one address
     // isn't 10 bookings in 10 minutes between them. A guest still counts for the IP.
     const attempts: Attempt[] = [signedIn ? {kind: 'book', account: viewer.id!} : {kind: 'book'}];
-    if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase()});
+    if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase(), repeats: input.appointment});
     if (input.guests.length) {
       attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
     }
@@ -1242,7 +1458,7 @@ export const bookingRoutes = new Hono()
       location,
       guests: input.guests,
     };
-    const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking for this appointment. Use the link in its confirmation email to change it.'), 409);
+    const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking for this appointment. Use the link in its confirmation email to change it, or have the link sent again.'), 409);
     try {
       // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
       const done = await idempotent(
@@ -1410,7 +1626,7 @@ export const bookingRoutes = new Hono()
     const [found] = await db.$queryRaw<ViewSqlRow[]>`
       WITH c AS (
         UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancel_note" = ${reason}, "cancelled_at" = now(),
-          "hold_expires_at" = NULL, "needs_refund" = b."needs_refund" OR b."checkout_id" IS NOT NULL, "version" = b."version" + 1, "updated_at" = now()
+          "hold_expires_at" = NULL, "needs_refund" = b."needs_refund" OR (b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
         FROM "appointments" ap
         WHERE b."manage_token_hash" = ${hash} AND b."status" = 'CONFIRMED' AND ap."id" = b."appointment_id"
           AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))
@@ -1442,25 +1658,7 @@ export const bookingRoutes = new Hono()
     const row = await db.booking.findUnique({where: {manageTokenHash: hash}, select: viewSelect});
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
-    if (row.status !== 'CONFIRMED' || !changeable(row, row.appointment.cancelCutoffMin)) return c.json(tooLate('changed', row.appointment.cancelCutoffMin), 409);
-    const a = await loadBookableAppointment(db, row.appointment.slug);
-    if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
-    if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
-    // The same length as booked (and the same location: the move leaves both alone).
-    const durationMin = minutesOf(row);
-    if (!onGrid(a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
-    const end = new Date(start.getTime() + durationMin * MINUTE);
-    try {
-      // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
-      await moveIfFree(db, a, {id: row.id, hostId: row.hostId}, start, end, timezone);
-    } catch (error) {
-      if (!(error instanceof Refused)) throw error;
-      if (error.reason === 'busy') return busy(c);
-      const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
-      return c.json(problem('slot_unavailable', message), 409);
-    }
-    background(c, kickEffects(c.req.url));
-    return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
+    return moveMine(c, db, row, start, timezone);
   })
 
   // ---- the calendar file: always the booking's newest version (SEQUENCE = version) ----
@@ -1564,7 +1762,7 @@ export const bookingRoutes = new Hono()
     const page = rows.slice(0, PAGE_SIZE);
     const items: MyBooking[] = page.map(row => {
       const view = toView(row);
-      return {id: row.id, status: view.status, startsAt: view.startsAt, endsAt: view.endsAt, timezone: view.timezone, appointment: view.appointment, location: view.location};
+      return {id: row.id, status: view.status, startsAt: view.startsAt, endsAt: view.endsAt, timezone: view.timezone, appointment: view.appointment, location: view.location, canChange: view.canChange && view.status === 'CONFIRMED'};
     });
     return c.json({items, nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null});
   })
@@ -1583,7 +1781,7 @@ export const bookingRoutes = new Hono()
         UPDATE "bookings" b SET "status" = 'CANCELLED',
           "cancel_reason" = CASE WHEN b."status" = 'CONFIRMED' THEN 'invitee' ELSE 'payment_timeout' END,
           "cancel_note" = CASE WHEN b."status" = 'CONFIRMED' THEN ${reason} END,
-          "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL),
+          "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL),
           "cancelled_at" = now(), "hold_expires_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
         FROM "appointments" ap
         WHERE b."id" = ${id} AND b."user_id" = ${me} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND ap."id" = b."appointment_id"
@@ -1603,6 +1801,28 @@ export const bookingRoutes = new Hono()
     }
     background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
+  })
+
+  // The same as moving it through the emailed link, for the account that booked it.
+  .post('/mine/:id/reschedule', withViewer, requireAuth, refuseDemo, rescheduleBody, withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    if (await overLimit(c, db, {kind: 'manage', account: c.var.viewer.id!})) return tooMany(c);
+    const {start, timezone} = c.req.valid('json');
+    const row = id ? await db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: viewSelect}) : null;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    return moveMine(c, db, row, start, timezone);
+  })
+
+  // ---- a client lost the email with the link ----
+  // Always the same answer, whoever has or hasn't booked, and the lookup runs after it: nobody learns who booked
+  // here. What is found goes only to the address itself.
+  .post('/find-links', findBody, withViewer, refuseDemo, withDb, async c => {
+    const db = c.var.db;
+    const {email} = c.req.valid('json');
+    if (await overLimit(c, db, {kind: 'findLink'}, {kind: 'findEmail', key: email})) return tooMany(c);
+    background(c, sendMyLinks(db, email));
+    return c.json({ok: true, message: `If ${email} has an upcoming booking here, its link is on the way. Check your spam folder too.`}, 202);
   })
 
   // ---- staff ----
@@ -1680,6 +1900,294 @@ export const bookingRoutes = new Hono()
     return c.json(answer);
   })
 
+  // ---- staff book for a client (before `/admin/:id`) ----
+  .get('/admin/services', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const scope = await permissionScope(c, PERMISSIONS.BOOKING_MANAGE);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffServices(c.var.db, scope === 'all', c.var.viewer.id!));
+  })
+
+  .get('/admin/services/:id/slots', slotsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    const q = c.req.valid('query');
+    const a = id ? await staffService(c, c.var.db, id, hostParam(c)) : 'not_found';
+    if (a === 'not_found') return c.json(problem('not_found', 'No such service.'), 404);
+    if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
+    const durationMin = q.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffSlots(c.var.db, a, q, durationMin));
+  })
+
+  // What waits for staff, each counted to 100 at most: ONE statement, the refunds on their partial index.
+  .get('/admin/attention', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_READ);
+    const [row] = await c.var.db.$queryRaw<{refunds: number; hostless: number}[]>`
+      SELECT
+        (SELECT count(*) FROM (SELECT 1 FROM "bookings" b WHERE b."needs_refund" AND ${scope} LIMIT 100) x)::int AS refunds,
+        (SELECT count(*) FROM (
+          SELECT 1 FROM "bookings" b
+          WHERE b."starts_at" > now() - interval '1 day' AND b."ends_at" > now() AND b."status" = 'CONFIRMED' AND b."host_id" IS NOT NULL AND ${scope}
+            -- Nobody left to meet the client: a team's meeting goes on with the hosts who are still here.
+            AND NOT EXISTS (
+              SELECT 1 FROM "booking_hosts" h JOIN "users" u ON u."id" = h."host_id"
+              WHERE h."booking_id" = b."id" AND h."active" AND u."status" = 'active')
+            AND NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = b."host_id" AND u."status" = 'active')
+          LIMIT 100) x)::int AS hostless`;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0} satisfies BookingAttention);
+  })
+
+  // Before somebody's account is suspended: the bookings and services they leave behind.
+  .get('/admin/leaving/:userId', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+    const userId = idOf(c.req.param('userId'));
+    if (!userId) return c.json(problem('not_found', 'No such person.'), 404);
+    const db = c.var.db;
+    const [rows, services] = await Promise.all([
+      db.booking.findMany({
+        where: {hosts: {some: {hostId: userId, active: true}}, status: 'CONFIRMED', endsAt: {gt: new Date()}},
+        select: {id: true, startsAt: true, firstName: true, lastName: true, appointment: {select: {title: true}}},
+        orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
+        take: 100,
+      }),
+      db.appointment.findMany({where: {hostId: userId, assignment: 'SINGLE', status: 'LIVE'}, select: {id: true, title: true}, orderBy: {title: 'asc'}, take: 100}),
+    ]);
+    c.header('Cache-Control', 'private, no-store');
+    const answer: HostLeaving = {
+      upcoming: rows.length,
+      next: rows.slice(0, 5).map(r => ({id: r.id, startsAt: r.startsAt.toISOString(), name: [r.firstName, r.lastName].filter(Boolean).join(' ') || 'A client', title: r.appointment.title})),
+      services,
+    };
+    return c.json(answer);
+  })
+
+  // Confirmed at once, whatever the service costs: staff take the money themselves (`priceKey` says what is owed).
+  // The questions are the client's to answer: staff write what matters in the note.
+  .post('/admin', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), staffBookBody, withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const me = c.var.viewer.id!;
+    const key = idempotencyKeyOf(c.req.raw);
+    if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each booking attempt.'), 400);
+    const [over, a] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: me}), staffService(c, db, input.appointmentId, input.hostId)]);
+    if (over) return tooMany(c);
+    if (a === 'not_found') return c.json(problem('not_found', 'This service is not taking bookings.'), 404);
+    if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
+
+    const fields: Fields = {};
+    const where = chooseLocation(a.locations, input.location, input.phone);
+    if ('fields' in where) Object.assign(fields, where.fields);
+    const durationMin = input.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
+    const priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
+    if (priceKey ? !a.priceKeys.includes(priceKey) : a.priceKeys.length > 0) fields.priceKey = 'Choose one of the prices.';
+    if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+    const now = new Date();
+    if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+
+    const location = (where as {location: StoredLocation}).location;
+    const draft: NewBooking = {
+      start: input.start,
+      end: new Date(input.start.getTime() + durationMin * MINUTE),
+      userId: null,
+      email: input.email,
+      firstName: input.firstName,
+      lastName: input.lastName,
+      status: 'CONFIRMED',
+      timezone: input.timezone,
+      // Their number, where staff read a booking's answers (the location already holds it when the host calls them).
+      answers: input.phone && location.kind !== 'PHONE_INVITEE' ? [{questionId: 0, label: 'Phone', kind: 'phone', value: input.phone}] : [],
+      priceKey,
+      holdExpiresAt: null,
+      linkHash: null,
+      location,
+      guests: [],
+      staff: {createdById: me, note: input.note},
+    };
+    let done: {value: {id: number}; replayed: boolean};
+    try {
+      done = await idempotent(
+        db,
+        {scope: `staff-booking:${me}`, key, request: {...input, start: input.start.toISOString(), durationMin, priceKey}},
+        async tx => ({id: await insertIfFree(tx, a, draft)})
+      );
+    } catch (error) {
+      const already = () => c.json(problem('already_booked', 'This client already has an upcoming booking for this service. Move that one, or let clients book this service more than once in its settings.'), 409);
+      if (error instanceof Refused) {
+        if (error.reason === 'already') return already();
+        if (error.reason === 'busy') return busy(c);
+        return c.json(problem('slot_unavailable', error.reason === 'limit' ? 'The meeting limit for that period is reached. Choose another time.' : 'That time was just taken. Choose another.'), 409);
+      }
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'This key was already used for a different booking.'), 409);
+      if (isUniqueViolation(error)) return already();
+      throw error;
+    }
+    if (!done.replayed) await audit(db, {actorUserId: me, action: 'booking_made', target: ['booking', done.value.id]});
+    background(c, kickEffects(c.req.url));
+    return c.json({id: done.value.id, startsAt: draft.start.toISOString(), endsAt: draft.end.toISOString()}, 201);
+  })
+
+  // ---- staff move a booking, or hand it to another host ----
+  .get('/admin/:id/hosts', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    const db = c.var.db;
+    const row = id
+      ? await db.booking.findUnique({
+          where: {id},
+          select: {
+            appointment: {
+              select: {assignment: true, capacity: true, pool: {where: {active: true}, select: {userId: true}, orderBy: {userId: 'asc'}, take: L.poolHosts}},
+            },
+          },
+        })
+      : null;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const {assignment, capacity, pool} = row.appointment;
+    c.header('Cache-Control', 'private, no-store');
+    const fixed = assignment === 'COLLECTIVE' ? 'collective' : assignment === 'SINGLE' && capacity > 1 ? 'group' : null;
+    if (fixed) return c.json({hosts: [], fixed} satisfies HandoverHosts);
+    const hosts =
+      assignment === 'ROUND_ROBIN'
+        ? await db.user.findMany({where: {id: {in: pool.map(p => p.userId)}, status: 'active'}, select: {id: true, name: true}, orderBy: {name: 'asc'}, take: L.poolHosts})
+        : await hostChoices(db);
+    return c.json({hosts, fixed: null} satisfies HandoverHosts);
+  })
+
+  .get('/admin/:id/slots', slotsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const hostId = hostParam(c);
+    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const row = await db.booking.findFirst({where, select: moveSelect});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (hostId !== null && hostId !== row.hostId && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    const live = await loadBookableAppointment(db, row.appointment.slug, {evenIfHostGone: true});
+    if (!live) return c.json(problem('not_bookable', 'This service is a draft, so its bookings can’t be moved. Publish it first.'), 409);
+    const target = await moveTarget(db, live, row, hostId);
+    if ('refused' in target) return c.json(invalid({hostId: HANDOVER_REFUSED[target.refused]}), 422);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffSlots(db, target.a, c.req.valid('query'), minutesOf(row), row.id));
+  })
+
+  .post('/admin/:id/move', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), moveBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const input = c.req.valid('json');
+    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const row = await db.booking.findFirst({where, select: moveSelect});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const start = input.start ?? row.startsAt;
+    const moves = start.getTime() !== row.startsAt.getTime();
+    const hands = input.hostId !== null && input.hostId !== row.hostId;
+    // Whose booking it is, is the managers' decision: a host moves their own in time only.
+    if (hands && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) {
+      return c.json(problem('not_allowed', row.status === 'PENDING_PAYMENT' ? 'This booking is waiting for payment. Move it once it is paid.' : 'Only a confirmed booking that isn’t over can be moved.'), 409);
+    }
+    if (!moves && !hands) return c.json({ok: true, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString()});
+    const live = await loadBookableAppointment(db, row.appointment.slug, {evenIfHostGone: true});
+    if (!live || live.id !== row.appointmentId) return c.json(problem('not_bookable', 'This service is a draft, so its bookings can’t be moved. Publish it first.'), 409);
+    const target = await moveTarget(db, live, row, input.hostId);
+    if ('refused' in target) return c.json(invalid({hostId: HANDOVER_REFUSED[target.refused]}), 422);
+    const durationMin = minutesOf(row);
+    // The same time stays allowed whatever the hours are now.
+    if (moves && !onGrid(target.a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    const end = new Date(start.getTime() + durationMin * MINUTE);
+    try {
+      await moveIfFree(db, target.a, row, start, end, null, {covering: target.covering});
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      if (error.reason === 'busy') return busy(c);
+      if (error.reason === 'changed') return changed(c);
+      const message =
+        error.reason === 'limit'
+          ? 'The meeting limit for that period is reached. Choose another time or host.'
+          : hands && !moves
+            ? 'That host isn’t free at this time. Choose another host, or another time.'
+            : 'That time was just taken. Choose another.';
+      return c.json(problem('slot_unavailable', message), 409);
+    }
+    await audit(db, {
+      actorUserId: c.var.viewer.id,
+      action: hands ? 'booking_handed_over' : 'booking_moved',
+      target: ['booking', id],
+      meta: {...(moves ? {from: row.startsAt.toISOString(), to: start.toISOString()} : {}), ...(hands ? {fromHost: row.hostId, toHost: input.hostId} : {})},
+    });
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true, startsAt: start.toISOString(), endsAt: end.toISOString()});
+  })
+
+  // ---- the client's email: correct it, send the link again ----
+  // A mistyped address: the booking takes the right one, the link that went to the wrong one stops working, and the
+  // confirmation goes out again with a new link (the drain sees no confirmation sent). An account's address is its own.
+  .put('/admin/:id/email', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), correctBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {email} = c.req.valid('json');
+    const [over, scope] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE)]);
+    if (over) return tooMany(c);
+    let row: {status: string; user_id: number | null; over: boolean; changed: boolean} | undefined;
+    try {
+      [row] = await db.$queryRaw<(typeof row & object)[]>`
+        WITH e AS (
+          UPDATE "bookings" b SET "email" = ${email}, "manage_token_hash" = NULL, "confirmation_sent_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
+          WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND b."ends_at" > now() AND b."user_id" IS NULL AND b."email" IS DISTINCT FROM ${email} AND ${scope}
+          RETURNING b."id", b."version"
+        ),
+        fx AS (${enqueueFrom(Prisma.sql`e`)})
+        SELECT b."status", b."user_id", b."ends_at" <= now() AS over, EXISTS (SELECT 1 FROM e) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+    } catch (error) {
+      if (isUniqueViolation(error)) return c.json(problem('already_booked', 'That address already has an upcoming booking for this service.'), 409);
+      throw error;
+    }
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (row.user_id !== null) return c.json(problem('account_email', 'This client booked with their account, so they change the address there.'), 409);
+    if (row.status !== 'CONFIRMED' || row.over) return c.json(problem('not_allowed', 'Only a confirmed booking still to come can get a new address.'), 409);
+    if (!row.changed) return c.json(invalid({email: 'That is the address it has now. Use “Send the link again” instead.'}), 422);
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_email_changed', target: ['booking', id]});
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true});
+  })
+
+  .post('/admin/:id/resend', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const [over, where] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
+    if (over) return tooMany(c);
+    const row = await db.booking.findFirst({where, select: {id: true, status: true, endsAt: true}});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) return c.json(problem('not_allowed', 'Only a confirmed booking still to come has a link to send.'), 409);
+    const outcome = await resendLink(db, id);
+    if (outcome === 'no_email') return c.json(problem('no_email', 'There is no email address on this booking. Add one first.'), 409);
+    if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
+    if (outcome === 'queued') background(c, kickEffects(c.req.url));
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_link_resent', target: ['booking', id]});
+    return c.json({ok: true});
+  })
+
+  // The money went back (at the provider: nothing is refunded from here). ONE statement, once.
+  .post('/admin/:id/refunded', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    const [row] = await db.$queryRaw<{refunded: boolean; changed: boolean}[]>`
+      WITH r AS (
+        UPDATE "bookings" b SET "needs_refund" = false, "refunded_at" = now(), "updated_at" = now()
+        WHERE b."id" = ${id} AND b."needs_refund" AND ${scope}
+        RETURNING b."id"
+      )
+      SELECT b."refunded_at" IS NOT NULL AS refunded, EXISTS (SELECT 1 FROM r) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.changed && !row.refunded) return c.json(problem('not_allowed', 'No refund is owed on this booking.'), 409);
+    if (row.changed) await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_refunded', target: ['booking', id]});
+    return c.json({ok: true});
+  })
+
   .get('/admin/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
@@ -1703,7 +2211,7 @@ export const bookingRoutes = new Hono()
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const me = c.var.viewer.id!;
-    const users = await userEmails(db, [row.userId, ...row.hosts.map(h => h.hostId)], fullEmails);
+    const users = await userEmails(db, [row.userId, row.createdById, ...row.hosts.map(h => h.hostId)], fullEmails);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
     // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
     const answers = storedAnswers(row.answers).map(a =>
@@ -1720,6 +2228,7 @@ export const bookingRoutes = new Hono()
       hostNote: row.hostNote,
       // The same rule as the note's save (`noteWriteSql`): staff who manage every booking, or a host of this one.
       canEditNote: manageAll || row.appointment.hostId === me || row.hosts.some(h => h.hostId === me),
+      bookedBy: row.createdById ? (names.get(row.createdById) ?? 'Staff') : null,
     };
     return c.json({booking});
   })
@@ -1784,7 +2293,7 @@ export const bookingRoutes = new Hono()
     const [row] = await db.$queryRaw<{id: number; status: string; starts_at: Date; changed: boolean}[]>`
       WITH c AS (
         UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
-          "needs_refund" = b."needs_refund" OR b."checkout_id" IS NOT NULL, "version" = b."version" + 1, "updated_at" = now()
+          "needs_refund" = b."needs_refund" OR (b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
         WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND ${scope}
         RETURNING b."id", b."version"
       ),

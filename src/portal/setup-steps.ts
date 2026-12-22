@@ -1,0 +1,79 @@
+import {queryOptions, useQuery} from '@tanstack/react-query';
+
+import {bookingApi} from './booking-api';
+import {bookingSettingsQuery, emailProblemQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, paymentsQuery, schedulesQuery} from './queries';
+import type {Me} from './shared';
+import type {IconName} from './ui';
+
+export interface SetupStep {
+  label: string;
+  detail: string;
+  done: boolean | undefined;
+  to?: string;
+  icon: IconName;
+}
+
+/** The first page of live services. */
+const liveServicesQuery = queryOptions({
+  queryKey: ['appointments', 'first', 'live'],
+  queryFn: () => bookingApi.appointments({...NO_APPOINTMENT_FILTER, status: 'LIVE'}),
+});
+
+/**
+ * What it takes to start taking bookings, in the order somebody new does it, each read from the site itself
+ * (nothing is ticked by hand). Only steps this person can do; payments and online meetings only once a live
+ * service needs them. Every read is a first page or one row.
+ */
+export function useBookingSetup(abilities: Me['abilities'] | undefined): SetupStep[] {
+  const services = Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments);
+  const hours = Boolean(abilities?.manageSchedules || abilities?.manageOwnSchedules);
+  const settings = Boolean(abilities?.manageBookingSettings);
+  const live = useQuery({...liveServicesQuery, enabled: services});
+  const schedules = useQuery({...schedulesQuery(null), enabled: hours});
+  const booking = useQuery({...bookingSettingsQuery, enabled: settings});
+  const email = useQuery({...emailProblemQuery, enabled: settings});
+  const items = live.data?.items;
+  const paid = Boolean(items?.some(a => a.priceKeys.length));
+  const payments = useQuery({...paymentsQuery, enabled: paid && Boolean(abilities?.managePayments)});
+  const meetings = useQuery({...meetingsReadyQuery, enabled: settings && Boolean(items?.some(a => a.locationKinds.includes('PLATFORM_MEETING')))});
+
+  const steps: SetupStep[] = [];
+  if (hours) {
+    steps.push({
+      label: 'Set your weekly hours',
+      detail: 'When people can book you.',
+      // A service may carry its own hours instead.
+      done: schedules.data ? schedules.data.items.length > 0 || Boolean(items?.length) : undefined,
+      to: '/availability',
+      icon: 'clock',
+    });
+  }
+  if (services) {
+    steps.push({label: 'Publish your first service', detail: 'What people book, how long it takes and where.', done: items ? items.length > 0 : undefined, to: '/appointments', icon: 'calendar'});
+  }
+  if (settings) {
+    const contact = booking.data?.settings;
+    steps.push({
+      label: 'Say how clients reach you',
+      detail: 'An email or phone number, shown on booking pages and in emails.',
+      done: contact ? Boolean(contact.contactEmail || contact.contactPhone) : undefined,
+      to: '/booking-settings',
+      icon: 'phone',
+    });
+    if (email.data?.problem) steps.push({label: 'Get booking emails going out', detail: email.data.problem.message, done: false, icon: 'mail'});
+  }
+  if (payments.data) {
+    const {provider, providers} = payments.data;
+    const ready = provider === 'platform' || Boolean(providers.find(p => p.provider === provider)?.ready);
+    steps.push({label: 'Set up payments', detail: 'You have a paid service: connect where the money goes.', done: ready, to: '/payments', icon: 'credit-card'});
+  }
+  if (meetings.data) {
+    steps.push({
+      label: 'Turn on online meetings',
+      detail: 'A live service meets online here: add a meeting package in your EzyStudio dashboard, under Plugins.',
+      done: meetings.data.available ?? undefined,
+      icon: 'video',
+    });
+  }
+  return steps;
+}

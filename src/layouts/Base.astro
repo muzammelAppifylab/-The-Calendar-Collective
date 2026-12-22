@@ -198,8 +198,8 @@ const structured = indexable
           <a class="button link small-button" href={`/account/login/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>
             Sign in
           </a>
-          <a class="button small-button header-cta" href={`/account/register/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>
-            Get started
+          <a class="button small-button header-cta" href="/services/" data-guest-only hidden={viewer.state === 'user'}>
+            Book now
           </a>
         </div>
       </div>
@@ -223,14 +223,14 @@ const structured = indexable
       logoSrc={site?.logo || '/logo.svg'}
       heading="Make room for the *time that matters.*"
       subheading={FOOTER.body}
-      cta={viewer.state === 'user' ? {label: 'Open your dashboard', href: '/dashboard'} : {label: 'Get started free', href: `/account/register/?next=${encodeURIComponent('/dashboard')}`}}
+      cta={viewer.state === 'user' ? {label: 'Open your dashboard', href: '/dashboard'} : {label: 'Book an appointment', href: '/services/'}}
       tagline=""
       newsletter={false}
       socials={[]}
       preset="auto"
       height="900px"
       columns={[
-        {title: 'Explore', links: FOOTER.slots.map(slot => ({label: slot.label, href: slot.href}))},
+        {title: 'Explore', links: [...FOOTER.slots.map(slot => ({label: slot.label, href: slot.href})), {label: 'Find your booking', href: '/book/manage/'}]},
         {
           title: 'Account',
           links: viewer.state === 'user'

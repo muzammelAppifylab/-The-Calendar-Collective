@@ -157,6 +157,8 @@ export interface LiveAppointment {
    * Empty for SINGLE. Who is free, and round robin's counts, are read fresh on every request.
    */
   pool?: LivePoolHost[];
+  /** One host, and their account is no longer active: it takes no bookings until somebody else hosts it. */
+  hostGone?: boolean;
 }
 
 export interface LivePoolHost {
@@ -166,8 +168,8 @@ export interface LivePoolHost {
   hostLimits: MeetingLimits | null;
 }
 
-/** `v25`: entries from before step 2.5 had no guests or cutoff; they are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v25:${slug}`;
+/** `v26`: entries from before `hostGone` are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v26:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -176,6 +178,10 @@ const cacheKey = (slug: string) => `appointment:slug:v25:${slug}`;
 export async function clearAppointmentCaches(db: PrismaClient, where: Prisma.AppointmentWhereInput): Promise<void> {
   const rows = await db.appointment.findMany({where, select: {slug: true}, orderBy: {id: 'desc'}, take: 500});
   await Promise.all(rows.map(a => cache.del(cacheKey(a.slug))));
+}
+/** This person's account was suspended or is active again: every service they host, alone or with others, is read again. */
+export async function clearHostCaches(db: PrismaClient, userId: number): Promise<void> {
+  await Promise.all([clearAppointmentCaches(db, {OR: [{hostId: userId}, {pool: {some: {userId}}}]}), clearSitemap()]);
 }
 /** The sitemap lists (LIVE, PUBLIC standard appointments, and the host pages listing them); cleared by every save. */
 const SITEMAP_KEY = 'appointment:sitemap:v2';
@@ -289,6 +295,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
       assignment: row.assignment as Assignment,
       rrMode: row.rrMode as RrMode,
       pool,
+      hostGone: !pooled && row.hostId !== null && !names.has(row.hostId),
     } satisfies LiveAppointment;
   });
 }
@@ -298,8 +305,9 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
  * still taking bookings, is not "harmless while old"): the cached rules, with LIVE and the price keys read fresh from
  * the row beside them (one small query, in parallel). A clear that missed (a failed `del`) can't take a booking
  * on an unpublished appointment, or book a now-paid one free; the stale entry is cleared on the way.
+ * Null too when its host has left (`hostGone`), except for staff giving its bookings to somebody else.
  */
-export async function loadBookableAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
+export async function loadBookableAppointment(db: PrismaClient, slug: string, o: {evenIfHostGone?: boolean} = {}): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
   const [cached, fresh] = await Promise.all([
     loadLiveAppointment(db, slug),
@@ -308,7 +316,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string): P
       select: {id: true, prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys}},
     }),
   ]);
-  if (!cached) return null;
+  if (!cached || (cached.hostGone && !o.evenIfHostGone)) return null;
   if (!fresh || fresh.id !== cached.id) {
     await cache.del(cacheKey(slug));
     return null;
@@ -567,6 +575,7 @@ export interface AppointmentInput {
   notifyCancelled?: boolean;
   notifyNoShow?: boolean;
   allowGuests?: boolean;
+  allowRepeat?: boolean;
   cancelCutoffMin?: number | null;
   reminderMin?: number | null;
   hostReminders?: boolean;
@@ -927,6 +936,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   if (need('notifyNoShow')) input.notifyNoShow = bool('notifyNoShow', true);
   // Guests and the invitee's cutoff (step 2.5): guests on by default (as Calendly); an empty cutoff = 240.
   if (need('allowGuests')) input.allowGuests = bool('allowGuests', true);
+  if (need('allowRepeat')) input.allowRepeat = bool('allowRepeat', false);
   if (has('cancelCutoffMin')) {
     const n = L.cancelCutoffMin;
     input.cancelCutoffMin = optionalInt('cancelCutoffMin', n.min, n.max, `Changes close 0 to ${n.max} minutes (30 days) before the start, or leave it empty for ${L.changeCutoffMin}.`);
@@ -1061,7 +1071,7 @@ const listQuery = validator('query', value => ({
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
 
-const slotsQuery = validator('query', (value, c) => {
+export const slotsQuery = validator('query', (value, c) => {
   const from = typeof value.from === 'string' ? value.from : '';
   const to = typeof value.to === 'string' ? value.to : '';
   const tz = typeof value.tz === 'string' ? value.tz : '';
@@ -1115,6 +1125,7 @@ const adminSelect = {
   notifyCancelled: true,
   notifyNoShow: true,
   allowGuests: true,
+  allowRepeat: true,
   cancelCutoffMin: true,
   maxPerDay: true,
   maxPerWeek: true,
@@ -1221,6 +1232,7 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     notifyCancelled: row.notifyCancelled,
     notifyNoShow: row.notifyNoShow,
     allowGuests: row.allowGuests,
+    allowRepeat: row.allowRepeat,
     cancelCutoffMin: row.cancelCutoffMin,
     maxPerDay: row.maxPerDay,
     maxPerWeek: row.maxPerWeek,
@@ -1468,6 +1480,8 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
       LEFT JOIN "booking_hosts" h ON h."booking_id" = b."id" AND h."host_id" = ${from}
       WHERE b."appointment_id" = ${appointmentId} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
         AND b."starts_at" > now() - interval '1 day' AND b."ends_at" > now()
+        -- One already handed to somebody else stays with them.
+        AND (b."host_id" IS NULL OR b."host_id" = ${from})
     ),
     clash AS (
       SELECT count(*)::int AS "n" FROM up
@@ -1896,7 +1910,7 @@ export const appointmentRoutes = new Hono()
 
   .get('/:slug', withDb, async c => {
     const [appointment, settings] = await Promise.all([loadLiveAppointment(c.var.db, c.req.param('slug')), loadBookingSettings(c.var.db)]);
-    if (!appointment) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!appointment || appointment.hostGone) return c.json(problem('not_found', 'No such appointment.'), 404);
     if (appointment.visibility === 'UNLISTED') {
       // Reachable by its link only: kept out of search, and no shared cache may keep or replay it
       // (Event `routes/events.ts`). Its link still books.
@@ -1909,7 +1923,7 @@ export const appointmentRoutes = new Hono()
   .get('/:slug/slots', slotsQuery, withDb, async c => {
     const {from, to, tz, duration} = c.req.valid('query');
     const appointment = await loadLiveAppointment(c.var.db, c.req.param('slug'));
-    if (!appointment) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!appointment || appointment.hostGone) return c.json(problem('not_found', 'No such appointment.'), 404);
     const durationMin = duration ?? appointment.durationMin;
     if (!appointment.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
     const now = new Date();

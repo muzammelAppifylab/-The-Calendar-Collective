@@ -170,12 +170,26 @@ function describe(event: AuditRow): Line {
       return {who, what: `sent a test to webhook #${id}`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
+    case 'booking_made':
+      return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
+    case 'booking_moved':
+      return {who, what: `moved booking #${id} to another time`, icon: 'calendar'};
+    case 'booking_handed_over':
+      return {who, what: `handed booking #${id} to another host`, icon: 'users'};
     case 'booking_cancelled':
       return {who, what: `cancelled booking #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_no_show':
       return {who, what: `marked booking #${id} as a no-show`, icon: 'user-x', tone: 'warning'};
     case 'booking_note_saved':
       return {who, what: meta.length === 0 ? `cleared the note on booking #${id}` : `wrote a note on booking #${id}`, icon: 'pencil'};
+    case 'booking_refunded':
+      return {who, what: `marked booking #${id} as refunded`, icon: 'credit-card'};
+    case 'booking_email_changed':
+      return {who, what: `changed the client’s email on booking #${id}`, icon: 'mail'};
+    case 'booking_link_resent':
+      return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
+    case 'contact_erased':
+      return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':

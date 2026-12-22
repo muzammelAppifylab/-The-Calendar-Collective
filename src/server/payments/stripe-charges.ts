@@ -12,7 +12,7 @@ const READ_TIMEOUT_MS = 4_000;
 
 export interface StripeChargeState {
   chargeId: string;
-  /** Money went back (all of it or part). */
+  /** All the money went back. A part of it is not a refund here: the rest is still paid. */
   refunded: boolean;
   /** The PaymentIntent it belongs to (`pi_…`): how the site finds its checkout. */
   paymentIntentId: string | null;
@@ -37,7 +37,8 @@ export async function getStripeCharge(chargeId: string): Promise<ProviderResult<
   }
   if (d.id !== chargeId) return {ok: false, status: 502, code: 'bad_response'};
   if (typeof d.livemode === 'boolean' && d.livemode !== (mode === 'live')) return {ok: false, status: 502, code: 'mode_mismatch'};
-  const refunded = d.refunded === true || (typeof d.amount_refunded === 'number' && d.amount_refunded > 0);
+  // Stripe sets `refunded` only once the whole charge went back.
+  const refunded = d.refunded === true;
   const pi = typeof d.payment_intent === 'string' && /^pi_[A-Za-z0-9]{6,200}$/.test(d.payment_intent) ? d.payment_intent : null;
   return {ok: true, data: {chargeId, refunded, paymentIntentId: pi}};
 }

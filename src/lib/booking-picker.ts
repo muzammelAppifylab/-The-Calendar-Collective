@@ -773,9 +773,3 @@ export function createPicker(options: PickerOptions): Picker | null {
     },
   };
 }
-
-/** `s•••@example.com`: enough for the person to recognise their own address. */
-export function maskEmail(email: string): string {
-  const [user = '', domain = ''] = email.trim().split('@');
-  return domain ? `${user.slice(0, 1)}•••@${domain}` : '';
-}
