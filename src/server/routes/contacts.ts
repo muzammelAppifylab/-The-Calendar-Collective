@@ -7,7 +7,9 @@ import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
 import {staffScopeSql} from '../booking-queries';
 import {audit} from '../../platform/auth';
+import {background} from '../../platform/auth/kit';
 import {refuseDemo} from '../demo-guard';
+import {kickEffects} from '../effects';
 import {bookingsOf, eraseClient} from '../erase';
 import {contactSearchOf, handleOf, listContacts, readContact} from '../contact-queries';
 
@@ -80,6 +82,8 @@ export const contactRoutes = new Hono()
         ? c.json(problem('has_upcoming', 'This client has a booking still to come. Cancel it first.'), 409)
         : c.json(problem('refund_owed', 'This client is still owed a refund. Refund them and mark it as refunded first.'), 409);
     }
+    // Their name leaves the hosts' Google calendars too.
+    background(c, kickEffects(c.req.url));
     // Who did it and how many bookings; never whose.
     await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'contact_erased', meta: {bookings: outcome.done}});
     return c.json({ok: true, bookings: outcome.done});

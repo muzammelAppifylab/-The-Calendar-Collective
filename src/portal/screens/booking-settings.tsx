@@ -3,7 +3,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {BOOKING_LIMITS as L, type BookingSettings as Settings, normalizePhone} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {bookingSettingsQuery} from '../queries';
+import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, ReadOnlyBadge, Switch, useForm, useToast} from '../ui';
 
@@ -20,6 +20,7 @@ export function BookingSettings() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const settings = useQuery(bookingSettingsQuery);
+  const owner = useQuery({...ownerSettingsQuery, enabled: Boolean(me.data?.abilities.manageBookingSettings)});
   const save = useMutation({
     mutationFn: (guestBookingEnabled: boolean) => bookingApi.saveSettings({guestBookingEnabled}),
     onSuccess: data => {
@@ -67,7 +68,89 @@ export function BookingSettings() {
       <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
         {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">Load the settings above first.</p>}
       </Card>
+
+      {me.data?.abilities.manageBookingSettings && (
+        <Card title="The site owner’s own bookings" description="The owner signs in through EzyStudio, so their account has no email here. When they host, their booking emails go to this address.">
+          {owner.data ? (
+            <OneSetting
+              name="ownerEmail"
+              label="Owner’s email"
+              type="email"
+              value={owner.data.ownerEmail}
+              hint="Never shown to clients. Empty: the contact email above."
+              check={v => (EMAIL_RE.test(v) ? null : 'Enter an email address like name@example.com, or leave it empty.')}
+              onSaved={() => queryClient.invalidateQueries({queryKey: ownerSettingsQuery.queryKey})}
+            />
+          ) : owner.error ? (
+            <ErrorNote error={owner.error} />
+          ) : (
+            <LoadingBlock rows={1} />
+          )}
+        </Card>
+      )}
+
+      <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
+        {settings.data ? (
+          <OneSetting
+            name="privacyUrl"
+            label="Link to your privacy policy"
+            type="url"
+            value={settings.data.settings.privacyUrl}
+            readOnly={readOnly}
+            hint="Like https://example.com/privacy."
+            check={v => (/^https:\/\/\S+\.\S+$/.test(v) ? null : 'Enter a link that starts with https://, or leave it empty.')}
+            onSaved={() => queryClient.invalidateQueries({queryKey: bookingSettingsQuery.queryKey, exact: true})}
+          />
+        ) : settings.error ? (
+          <p className="muted">Load the settings above first.</p>
+        ) : (
+          <LoadingBlock rows={1} />
+        )}
+      </Card>
     </div>
+  );
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+/** One optional setting with its own Save. */
+function OneSetting(p: {
+  name: 'ownerEmail' | 'privacyUrl';
+  label: string;
+  type: 'email' | 'url';
+  value: string | null;
+  hint: string;
+  readOnly?: boolean;
+  check: (value: string) => string | null;
+  onSaved: () => unknown;
+}) {
+  const toast = useToast();
+  const form = useForm({[p.name]: p.value ?? ''} as Record<string, string>, {[p.name]: [(v: string) => (v.trim() ? p.check(v.trim()) : null)]});
+  const save = useMutation({
+    mutationFn: (value: string | null) => bookingApi.saveSettings({[p.name]: value}),
+    onSuccess: (_data, value) => {
+      form.reset({[p.name]: value ?? ''});
+      toast.success(value ? 'Saved.' : 'Removed.');
+      return p.onSaved();
+    },
+    onError: error => {
+      if (error instanceof ApiError) form.setServerErrors(error.fields);
+    },
+  });
+  return (
+    <form className="form-stack" onSubmit={form.submit(v => save.mutate(v[p.name]!.trim() || null))} noValidate>
+      <Field id={`f-${p.name}`} label={p.label} optional error={form.error(p.name)} hint={p.hint}>
+        <input {...form.field(p.name)} type={p.type} autoComplete="off" maxLength={p.type === 'email' ? L.email : L.url} readOnly={p.readOnly} />
+      </Field>
+      {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
+      {!p.readOnly && (
+        <div>
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+            Save
+          </Button>
+        </div>
+      )}
+    </form>
   );
 }
 

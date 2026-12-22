@@ -133,7 +133,7 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true, ...appointmentLocationSelect}},
+  appointment: {select: {id: true, slug: true, title: true, type: true, capacity: true, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},

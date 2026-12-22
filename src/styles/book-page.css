@@ -28,7 +28,10 @@ body[data-bare] .book-page {
 
 .bare-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-3) var(--space-4) var(--space-6);
 }
 
@@ -55,6 +58,11 @@ body[data-bare] .book-page {
 
 .bare-footer-brand :is(.brand-logo, .brand-monogram) {
   --brand-size: 20px;
+}
+
+.bare-footer > a:not(.bare-footer-brand) {
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 
 /* The same surface behind the header, so its bar floats on the page instead of a white band. */

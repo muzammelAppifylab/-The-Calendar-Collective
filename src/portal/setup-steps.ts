@@ -1,7 +1,7 @@
 import {queryOptions, useQuery} from '@tanstack/react-query';
 
 import {bookingApi} from './booking-api';
-import {bookingSettingsQuery, emailProblemQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, paymentsQuery, schedulesQuery} from './queries';
+import {bookingSettingsQuery, emailProblemQuery, googleCalendarQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, schedulesQuery} from './queries';
 import type {Me} from './shared';
 import type {IconName} from './ui';
 
@@ -24,20 +24,26 @@ const liveServicesQuery = queryOptions({
  * (nothing is ticked by hand). Only steps this person can do; payments and online meetings only once a live
  * service needs them. Every read is a first page or one row.
  */
-export function useBookingSetup(abilities: Me['abilities'] | undefined): SetupStep[] {
+export function useBookingSetup(me: Me | undefined): SetupStep[] {
+  const abilities = me?.abilities;
+  const isOwner = Boolean(me?.viewer.platformOwner);
   const services = Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments);
   const hours = Boolean(abilities?.manageSchedules || abilities?.manageOwnSchedules);
   const settings = Boolean(abilities?.manageBookingSettings);
   const live = useQuery({...liveServicesQuery, enabled: services});
   const schedules = useQuery({...schedulesQuery(null), enabled: hours});
+  const calendar = useQuery({...googleCalendarQuery(null), enabled: hours});
   const booking = useQuery({...bookingSettingsQuery, enabled: settings});
   const email = useQuery({...emailProblemQuery, enabled: settings});
+  const owner = useQuery({...ownerSettingsQuery, enabled: settings && isOwner});
   const items = live.data?.items;
   const paid = Boolean(items?.some(a => a.priceKeys.length));
   const payments = useQuery({...paymentsQuery, enabled: paid && Boolean(abilities?.managePayments)});
   const meetings = useQuery({...meetingsReadyQuery, enabled: settings && Boolean(items?.some(a => a.locationKinds.includes('PLATFORM_MEETING')))});
 
   const steps: SetupStep[] = [];
+  // The owner arrives through the platform as "Site owner", with no address.
+  if (isOwner) steps.push({label: 'Add your name', detail: 'Clients see who they are booked with.', done: me?.viewer.name !== 'Site owner', to: '/account', icon: 'user'});
   if (hours) {
     steps.push({
       label: 'Set your weekly hours',
@@ -47,6 +53,10 @@ export function useBookingSetup(abilities: Me['abilities'] | undefined): SetupSt
       to: '/availability',
       icon: 'clock',
     });
+    // Said only when it stopped working: connecting one is a choice.
+    if (calendar.data?.calendar?.problem) {
+      steps.push({label: 'Reconnect your Google calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', icon: 'calendar'});
+    }
   }
   if (services) {
     steps.push({label: 'Publish your first service', detail: 'What people book, how long it takes and where.', done: items ? items.length > 0 : undefined, to: '/appointments', icon: 'calendar'});
@@ -60,6 +70,15 @@ export function useBookingSetup(abilities: Me['abilities'] | undefined): SetupSt
       to: '/booking-settings',
       icon: 'phone',
     });
+    if (isOwner) {
+      steps.push({
+        label: 'Say where your own booking emails go',
+        detail: 'Your account has no email address here, so new bookings can’t reach you yet.',
+        done: owner.data && contact ? Boolean(owner.data.ownerEmail || contact.contactEmail) : undefined,
+        to: '/booking-settings',
+        icon: 'mail',
+      });
+    }
     if (email.data?.problem) steps.push({label: 'Get booking emails going out', detail: email.data.problem.message, done: false, icon: 'mail'});
   }
   if (payments.data) {

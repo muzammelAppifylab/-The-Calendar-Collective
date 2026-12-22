@@ -3,7 +3,7 @@
 What ordinary people run into when they book, host or run appointments, and what this template does about it.
 
 - **Goal:** a reusable template for many small businesses, with the booking features they need. Not a copy of Calendly.
-- **Where it stands (22 December 2026):** Must items 1 to 15 are built, each with tests. Item 16, Google Calendar sync, is **missing** and waits for the platform team.
+- **Where it stands (22 December 2026):** every Must item, 1 to 16, is built, each with tests. So are the 16 gaps found by walking through it as a user ([USER-JOURNEY-AUDIT.md](USER-JOURNEY-AUDIT.md)). Google Calendar has not been tried on a real calendar yet.
 - **The first check:** commit `dc4aa22` (21 December 2026), by reading the code. Rows marked "Works" without "Item" come from that check, and their line numbers are from that commit.
 - **Need:** Must = a normal business gets stuck or loses trust without it. Nice = helpful later. Skip = leave out.
 - **Today:** Works, Partly or Missing.
@@ -27,12 +27,18 @@ What ordinary people run into when they book, host or run appointments, and what
 | 13 | **Done.** **Time off over existing bookings:** list the bookings affected before saving. | Small | They stay on, and the screen says "Nobody can book you then". |
 | 14 | **Done.** **Erase a client's details** when they ask. | Medium | There is no way to do it. Many countries' privacy laws give people this right. |
 | 15 | **Done.** **Fix the text about added guests.** | Small | The page says guests get the emails. The system never emails them. |
-| 16 | **Missing. Google Calendar sync.** Ask the platform team now, build when they answer. | Large | A host can be booked while busy in their own calendar. The template isn't allowed to store the login keys this needs. |
-
-Until item 16 is built, say clearly that it is missing: a host has to add time off for what is in their own calendar.
+| 16 | **Done, not yet tried on a real calendar.** **Google Calendar sync.** Busy times block bookings, and bookings show in the host's calendar. No login keys are stored: each host shares their calendar with the site. | Large | A host could be booked while busy in their own calendar. |
 
 ### How to turn things on
 
+- **Google Calendar (16)** is off until the owner adds a key, once:
+  1. In [Google Cloud](https://console.cloud.google.com/), make a project, turn on the **Google Calendar API**, create a **service account**, and download a JSON key for it.
+  2. Paste the whole file as the site secret `GOOGLE_CALENDAR_KEY`, on the app's Secrets page.
+  3. Each host opens **Availability**, shares their Google calendar with the address shown there ("Make changes to events"), and types their calendar's address.
+  - Some company Google accounts block such keys, or block sharing outside the company. Their Google admin has to allow it.
+  - Outlook and Apple calendars are not synced. Those hosts add time off, and use the calendar link in their emails.
+- **The owner's own booking emails** need an address: **Booking settings**, "The site owner's own bookings". Until then they go to the contact email, or nowhere when there is none.
+- **Privacy policy:** add its link in **Booking settings**. Until then, the footer's Privacy page lists what the site keeps.
 - **Regular clients (6)** are off by default: edit the service, then "Regular clients".
 - **Contact details (8)** are empty until the owner fills in **Booking settings**. Until then replies don't reach the business.
 - **Refunds (4)** are still sent by hand at the payment provider. When the built-in payments, Stripe or PayPal report that all of it went back, the mark clears by itself. After a partial refund, or with Ezypay, press "Mark as refunded" yourself.
@@ -49,7 +55,7 @@ Until item 16 is built, say clearly that it is missing: a host has to add time o
 | Pays without an account | Nice | Missing | Paid bookings always need an account (`src/server/routes/bookings.ts:1147`). This was a choice, but it adds steps before paying. |
 | Pays while booking | Must | Works | Built-in payments, or the owner's own Ezypay, Stripe or PayPal (`bookings.ts:1327`, `:1361`). |
 | Sees a clear result after paying | Must | Works | Item 10. "You're booked", with the service, the time in their time zone and calendar links (`src/components/booking/PaymentOutcome.astro`). |
-| Leaves without paying | Must | Works | The time is held for 30 minutes (`src/lib/booking.ts:188`), then freed (`src/server/booking-notices.ts:627`). |
+| Leaves without paying | Must | Works | The time is held for 30 minutes, then freed. The same client can book again at once: their old hold is dropped. The checkout shows the service, the time and until when it is held. |
 | Payment fails | Must | Works | The booking is cancelled and the time freed at once (`src/server/payments-hooks.ts:167`). |
 | Pays after the hold ends | Must | Works | Confirmed if the time is still free. If not, client and host are told a refund is owed (`payments-hooks.ts:182`, `booking-notices.ts:565`). |
 | Gets a confirmation email | Must | Works | Sent by a job that tries again on trouble (`booking-notices.ts:381`). |
@@ -65,7 +71,7 @@ Until item 16 is built, say clearly that it is missing: a host has to add time o
 | Books several visits ahead | Must | Works | Item 6. When the owner turns on "Regular clients" for the service. |
 | Brings other people | Must | Works | Item 15. Up to 10 guests, never emailed: the page now says so, and the client forwards their links. |
 | Is owed a refund | Must | Works | Item 4. The cancel email says the payment will be refunded. Staff send it by hand. |
-| Is running late | Nice | Missing | No message button. Item 8 covers most of this. |
+| Is running late | Nice | Partly | No message button, but the business's email and phone are on the page and in every email (item 8). |
 | Books on a phone | Must | Works | The pages have small-screen layouts (`src/styles/book-page.css:1003`). Not tried on a real phone. |
 | Reads another language | Nice | Missing | Pages and emails are in English only (`src/content/site.ts:17`, `booking-notices.ts:208`). |
 
@@ -76,14 +82,17 @@ Until item 16 is built, say clearly that it is missing: a host has to add time o
 | Sets weekly hours, breaks and notice | Must | Works | Shared schedules, special days, gaps and minimum notice (`src/server/slots.ts:206`, `:354`). |
 | Takes a day off | Must | Works | Blocks new bookings on every service they host (`src/server/routes/time-off.ts:135`). |
 | Takes time off when already booked | Must | Works | Item 13. The bookings in that time are listed before saving (`src/portal/screens/availability.tsx`). |
-| Is busy in their own calendar | Must | Missing | Only bookings and time off made here are checked (`bookings.ts:333`). |
-| Sees bookings in their own calendar | Nice | Missing | The "New booking" email has no calendar link (`booking-notices.ts:421`). Adding one is small, and helps until item 16. |
+| Is busy in their own calendar | Must | Works | Item 16. Google only, once the owner has added the key. Read every 15 minutes, and again just before a booking is taken (`src/server/calendar-sync.ts`). |
+| Sees bookings in their own calendar | Must | Works | Written to a connected Google calendar. Others get an "Add to Google Calendar" link in their emails. |
 | Books for a client | Must | Works | "New booking" on the Bookings screen (`src/portal/screens/staff-booking.tsx`). No payment is taken. |
 | Moves a client's booking | Must | Works | "Move" in the booking's menu, at any time until it ends (`src/portal/screens/staff-booking.tsx`). |
-| Hands one booking to a colleague | Must | Works | "Move or hand over", for staff who manage every booking. The client and both hosts are emailed (`src/server/staff-bookings.ts`). |
+| Hands one booking to a colleague | Must | Works | "Move or hand over", with the new host's own link or number. The client and both hosts are emailed (`src/server/staff-bookings.ts`). |
 | Cancels with a reason | Must | Works | Any time, and the client sees the reason (`bookings.ts:1776`, `booking-notices.ts:472`). |
 | Client doesn't come | Must | Works | Mark a no-show, and the client is emailed (`bookings.ts:1751`). |
-| Marks a no-show by mistake | Nice | Missing | It can't be undone (`bookings.ts:1759`). |
+| Marks a no-show by mistake | Must | Works | "Undo the no-show". The client is told it was a mistake, and the reports are put right. |
+| Is ill or late | Must | Works | "Email the client" on the booking. The host never sees the address. Replies go to the contact email. |
+| Has a new address, number or link | Must | Works | Saving a service offers to update its upcoming bookings. One booking can be changed on its own. Clients are emailed. |
+| Cancels a whole class | Must | Works | "Cancel the whole session", with one reason for everyone. |
 | Keeps private notes | Must | Works | Clients never see them (`bookings.ts:1729`). |
 | Starts the online meeting | Must | Works | Only the booking's host can start it (`bookings.ts:1811`). |
 
@@ -91,14 +100,16 @@ Until item 16 is built, say clearly that it is missing: a host has to add time o
 
 | Case | Need | Today | What the code does |
 |---|---|---|---|
-| Sets up for the first time | Must | Works | Item 11. Hours, first service, contact details, payments, email and online meetings (`src/portal/setup-steps.ts`). |
+| Sets up for the first time | Must | Works | Item 11. Their name, their own email, hours, first service, contact details, payments, email and online meetings (`src/portal/setup-steps.ts`). |
 | Forgets to set up online meetings | Must | Works | Item 11. The dashboard warns when a live service needs them. |
 | Adds services | Must | Works | One-to-one, group and team services (`appointments.ts:1618`). |
-| Sets prices | Must | Works | Set in the payments catalogue or on the Payments screen (`src/portal/screens/payments.tsx:262`). |
+| Sets prices | Must | Works | The Payments screen lists them. With the built-in payments they are added in the EzyStudio editor, and the screen says how. |
 | Changes a price | Must | Works | Existing bookings keep the price they were made with. A new amount is a new price (`payments.tsx:134`). |
 | Deletes a service with bookings | Must | Works | Refused, with advice to hide it instead (`appointments.ts:1851`). |
-| Hides a service with bookings | Nice | Partly | Bookings stay on, but clients can no longer reschedule them (`bookings.ts:1447`). |
-| Adds a staff member | Must | Works | Item 12. Invite them, then give them the Host role (`src/server/permissions.ts`). |
+| Hides a service with bookings | Must | Works | Bookings stay on, and staff can still move them. Clients contact the business to move one. |
+| Gives a service to another host | Must | Works | The form says how many bookings go along. The clients and both hosts are emailed. |
+| Is asked for a privacy policy | Must | Works | A link in Booking settings, shown on the booking form and in the footer. |
+| Adds a staff member | Must | Works | Item 12. Invite them (the invitation survives signing in), then give them the Host role (`src/server/permissions.ts`). |
 | Removes a staff member with bookings | Must | Works | Item 3. Their bookings and services are listed first, new bookings stop at once, and the rest are handed over or cancelled. |
 | Refunds a cancelled booking | Must | Works | Item 4. A "Refund owed" list and "Mark as refunded". A full refund at the provider clears it by itself (not with Ezypay). |
 | Refunds automatically | Nice | Missing | No code sends a refund to any provider. |
@@ -150,6 +161,6 @@ These pages were read through search results, not opened in full. Check a page b
 
 - Payments, emails and online meetings were never tried for real: this copy has no Site Key. Tests stand in for them. Try one paid booking on the hosted site.
 - A real phone. The pages were checked in a phone-sized browser window.
-- Whether the platform team can store Google login keys.
+- Google Calendar with a real key and a real calendar. Tests stand in for Google. Google's pages say a calendar can be shared with a service account, but none says plainly that nothing else is needed: try it once before promising it.
 - Whether Calendly clients can pay without an account. No page found says so directly.
 - The exact privacy law in each country. Ask a lawyer before promising anything to owners.

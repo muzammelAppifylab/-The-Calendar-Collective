@@ -270,7 +270,7 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     expect(posts).toHaveLength(1);
 
     answer = () => new Response(null, {status: 204});
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now()`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second'`;
     const result = await drainWebhooks(db);
     expect(result).toMatchObject({delivered: 1, retrying: 0});
     expect(posts).toHaveLength(2);
@@ -296,20 +296,20 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     answer = () => {
       throw Object.assign(new Error('The operation was aborted due to timeout'), {name: 'TimeoutError'});
     };
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now()`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second'`;
     await drainWebhooks(db);
     expect((await deliveries())[0]).toMatchObject({status: 'pending', attempts: 2, lastError: 'timeout', responseCode: null});
 
     // The eighth try fails: given up.
     answer = () => new Response('no', {status: 500});
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now(), "attempts" = 7`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second', "attempts" = 7`;
     await drainWebhooks(db);
     expect((await deliveries())[0]).toMatchObject({status: 'failed', attempts: 8, responseCode: 500});
 
     // Older than 24 hours: given up without a post.
     await book('second@example.test', 15);
     const before = posts.length;
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now(), "created_at" = now() - interval '25 hours', "status" = 'pending' WHERE "status" = 'pending'`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second', "created_at" = now() - interval '25 hours', "status" = 'pending' WHERE "status" = 'pending'`;
     await drainWebhooks(db);
     expect(posts).toHaveLength(before);
     expect((await deliveries()).every(d => d.status === 'failed')).toBe(true);
@@ -343,7 +343,7 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     expect(emails.some(e => e.subject === 'A webhook was turned off')).toBe(false);
     // A day later, still failing.
     await db.$executeRaw`UPDATE "webhook_subscriptions" SET "failing_since" = now() - interval '25 hours'`;
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() WHERE "booking_id" = (SELECT min("booking_id") FROM "webhook_deliveries")`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second' WHERE "booking_id" = (SELECT min("booking_id") FROM "webhook_deliveries")`;
     const result = await drainWebhooks(db);
     expect(result).toMatchObject({disabled: 1});
     expect(await db.webhookSubscription.findUniqueOrThrow({where: {id}, select: {status: true}})).toEqual({status: 'failing'});
@@ -352,7 +352,7 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     expect(notice[0]!.text).toContain('failed for 24 hours');
     expect(notice[0]!.path).toBe('/dashboard/webhooks');
     // Its pending rows: cancelled when reached, never posted.
-    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() WHERE "status" = 'pending'`;
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second' WHERE "status" = 'pending'`;
     await drainWebhooks(db);
     expect(posts).toHaveLength(3);
     expect((await deliveries()).map(d => d.status)).toEqual(['cancelled', 'cancelled']);

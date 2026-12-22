@@ -3,6 +3,7 @@ import {getDb} from '../platform/db';
 import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
+import {askForCalendarSync, runCalendarSync} from './calendar-sync';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 
@@ -30,6 +31,8 @@ import {purgeExports, runExportJob} from './exports';
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
  *                      booking_daily_stats (src/server/analytics.ts); the first run builds the last 90 days,
  *                      in batches, with keyed continuations; a rerun writes nothing new
+ *   calendar-sync      reads the hosts' Google calendars that are due (src/server/calendar-sync.ts); asked for by
+ *                      booking-cleanup, only on a site whose owner added the key and with a calendar connected
  *   booking-exports    one CSV export a person asked for (src/server/exports.ts): reads their list in batches
  *                      of 1,000 and stores the file; sent by POST /site-api/exports, keyed `export-<id>`
  */
@@ -54,9 +57,13 @@ export const background = defineBackground({
     await purgeExports(db);
     // The backstop for a kick or a wake the platform refused: the outbox's next run is asked for again.
     await scheduleNextRun(db, null);
+    await askForCalendarSync(db);
   },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);
+  },
+  'calendar-sync': async data => {
+    await runCalendarSync(database(), data);
   },
   'booking-exports': async (data, job) => {
     await runExportJob(database(), data, job);

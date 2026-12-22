@@ -170,6 +170,10 @@ function describe(event: AuditRow): Line {
       return {who, what: `sent a test to webhook #${id}`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
+    case 'calendar_connected':
+      return {who, what: 'connected a Google calendar', icon: 'calendar'};
+    case 'calendar_disconnected':
+      return {who, what: 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
     case 'booking_made':
       return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
     case 'booking_moved':
@@ -186,6 +190,16 @@ function describe(event: AuditRow): Line {
       return {who, what: `marked booking #${id} as refunded`, icon: 'credit-card'};
     case 'booking_email_changed':
       return {who, what: `changed the client’s email on booking #${id}`, icon: 'mail'};
+    case 'booking_attended':
+      return {who, what: `undid the no-show on booking #${id}`, icon: 'check-circle'};
+    case 'booking_message_sent':
+      return {who, what: `emailed the client of booking #${id}`, icon: 'mail'};
+    case 'booking_place_changed':
+      return {who, what: `changed where booking #${id} meets`, icon: 'pencil'};
+    case 'booking_places_changed':
+      return {who, what: `moved the bookings of service #${id} to its new address, number or link`, icon: 'pencil'};
+    case 'booking_session_cancelled':
+      return {who, what: `cancelled the whole group session of booking #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_link_resent':
       return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
     case 'contact_erased':

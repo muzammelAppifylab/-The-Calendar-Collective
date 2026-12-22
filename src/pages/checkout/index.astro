@@ -16,6 +16,7 @@ import CheckoutAskForm from '../../components/payments/CheckoutAskForm.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
 import {formatMoney} from '../../lib/format';
+import {paidWhen, type PaidBooking} from '../../lib/paid-booking';
 import {allowEmbeddedCheckout, type EmbeddedCheckout as Embedded, type PaymentGateway} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
@@ -32,6 +33,8 @@ type Answer = {
     currency: string;
     embedded: Embedded | null;
   };
+  /** The buyer's own booking this pays for, when it pays for one. */
+  booking: PaidBooking | null;
 };
 
 const q = Astro.url.searchParams;
@@ -46,7 +49,13 @@ const [{site, viewer}, found, ways] = await Promise.all([
 ]);
 const checkout = found?.checkout ?? null;
 if (checkout?.status === 'paid') return Astro.redirect(`/thanks/?checkout=${encodeURIComponent(checkout.id)}`, 303);
-const embedded = checkout?.status === 'open' ? checkout.embedded : null;
+// What it pays for: the service, the time, and until when that time is kept.
+const booking = found?.booking ?? null;
+const when = booking ? paidWhen(booking) : null;
+// Let go (they booked another time, or it ran out): paying for it would only be a refund. Never offered.
+const letGo = booking?.status === 'CANCELLED';
+const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
+const embedded = checkout?.status === 'open' && !letGo ? checkout.embedded : null;
 // The provider's hosts on THIS page only: its form (element) or its popup's script. A payment
 // window is another window, so it needs nothing here.
 if (embedded && embedded.kind !== 'window') allowEmbeddedCheckout(Astro.csp, embedded.gateway);
@@ -87,7 +96,16 @@ const message = error ? (MESSAGES[error.toLowerCase()] ?? 'Checkout did not open
       embedded && checkout ? (
         <>
           <h1>Checkout</h1>
+          {booking && when && (
+            <p class="lede">
+              <strong>{booking.appointment.title}</strong>{booking.host && ` with ${booking.host}`}<br />
+              <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone})
+            </p>
+          )}
           <p class="lede">Total {formatMoney(checkout.amountCents, checkout.currency)}</p>
+          {booking && heldUntil && (
+            <p class="notice">This time is kept for you until {heldUntil}. Pay before then to book it. <a href={`/book/${booking.appointment.slug}/`}>Choose another time</a></p>
+          )}
           <EmbeddedCheckout
             client:only="react"
             price={checkout.price}
@@ -117,6 +135,16 @@ const message = error ? (MESSAGES[error.toLowerCase()] ?? 'Checkout did not open
           )}
           <p>
             <a href={ask.cancelPath.startsWith('/') && !ask.cancelPath.startsWith('//') ? ask.cancelPath : '/'}>Go back</a>
+          </p>
+        </>
+      ) : letGo && booking && when ? (
+        <>
+          <h1>This time is no longer kept for you</h1>
+          <p class="lede">
+            <strong>{booking.appointment.title}</strong>, <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone}). Nothing was charged here. If you booked another time since, it is in your bookings.
+          </p>
+          <p>
+            <a class="button" href={`/book/${booking.appointment.slug}/`}>Choose a time</a> <a href="/dashboard/my-bookings">Your bookings</a>
           </p>
         </>
       ) : (

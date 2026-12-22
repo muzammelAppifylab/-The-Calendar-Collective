@@ -17,6 +17,10 @@ export interface PaidBooking {
   appointment: {title: string; slug: string; tag: number | null};
   /** As the client may see it: the host's link once confirmed, their own number masked. */
   location: BookingLocation;
+  /** Who it is with; null when nobody is named. */
+  host: string | null;
+  /** Unpaid: the time is kept for them until then (ISO); null once it is paid or gone. */
+  heldUntil: string | null;
   /** Google's "add to calendar" link; null unless the booking is confirmed. */
   googleUrl: string | null;
 }

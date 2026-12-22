@@ -17,6 +17,7 @@ export function useEraseClient() {
         <>
           For a client who asks to be forgotten. Their name, email, phone, answers, notes and guests leave {only ? 'this booking' : 'every booking, for every host'}.{' '}
           {only ? 'The booking stays' : 'The bookings stay'}, without a name. This can’t be undone.
+          {' A calendar a host has since disconnected keeps their first name until the host deletes it there.'}
           {account && ' Their account here stays: they can delete it themselves on their account page.'}
           {only && ' They gave no email address, so any other booking of theirs has to be erased on its own.'}
         </>

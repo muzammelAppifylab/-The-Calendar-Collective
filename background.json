@@ -5,6 +5,7 @@
     "booking-reminders": {"retries": 4, "concurrency": 5},
     "booking-cleanup": {"retries": 1, "concurrency": 1},
     "stats-rollup": {"retries": 3, "concurrency": 1},
+    "calendar-sync": {"retries": 0, "concurrency": 1},
     "booking-exports": {"retries": 2, "concurrency": 1}
   },
   "schedules": {

@@ -2,6 +2,7 @@ import {googleCalendarUrl} from '../domain/ics';
 import type {BookingStatus} from '../lib/booking';
 import type {PaidBooking} from '../lib/paid-booking';
 import type {PrismaClient} from '../platform/db';
+import {hostsOfBookings} from './booking-hosts';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee} from './locations';
 
 /**
@@ -13,6 +14,8 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
   const row = await db.booking.findFirst({
     where: {...which, userId: buyerId},
     select: {
+      id: true,
+      holdExpiresAt: true,
       status: true,
       cancelReason: true,
       needsRefund: true,
@@ -26,6 +29,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
   });
   if (!row) return null;
   const confirmed = row.status === 'CONFIRMED';
+  const host = (await hostsOfBookings(db, [row.id])).get(row.id);
   const location = bookingLocationOf(row, row.appointment);
   return {
     status: row.status as BookingStatus,
@@ -36,6 +40,8 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     timezone: row.timezone,
     appointment: {title: row.appointment.title, slug: row.appointment.slug, tag: row.appointment.tag},
     location: forInvitee(location, confirmed),
+    host: host || null,
+    heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,
     googleUrl: confirmed
       ? googleCalendarUrl({
           title: row.appointment.title,

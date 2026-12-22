@@ -20,6 +20,7 @@ import {appointmentRoutes, clearHostCaches} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
+import {calendarRoutes} from './routes/calendars';
 import {contactRoutes} from './routes/contacts';
 import {exportRoutes} from './routes/exports';
 import {hostRoutes} from './routes/hosts';
@@ -55,6 +56,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
+ *   *    /calendars     a host's Google calendar                 routes/calendars.ts
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
  *   GET  /services      what clients can book (/services/)      routes/services.ts
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
@@ -111,6 +113,13 @@ export const app = new Hono()
     return c.json({viewer, roles: access.roles, abilities});
   })
 
+  // A new name: the pages of the services they host show it at once (platform route, our caches).
+  .use('/auth/me', async (c, next) => {
+    await next();
+    if (c.req.method !== 'PATCH' || !c.res.ok) return;
+    const [db, viewer] = [getDb(), await getViewer(c.req.raw)];
+    if (db && viewer.id) await clearHostCaches(db, viewer.id);
+  })
   .route('/auth', authRoutes(authSettings))
   // Suspended or back: the services they host stop or start taking bookings at once (platform route, our caches).
   .use('/admin/users/:id', async (c, next) => {
@@ -131,6 +140,7 @@ export const app = new Hono()
   .route('/booking-settings', bookingSettingsRoutes)
   .route('/schedules', scheduleRoutes)
   .route('/time-off', timeOffRoutes)
+  .route('/calendars', calendarRoutes)
   .route('/hosts', hostRoutes)
   .route('/services', serviceRoutes)
   .route('/automations', automationRoutes)

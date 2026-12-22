@@ -6,8 +6,8 @@ import {type PaymentChoice, type ProviderPriceItem, type ProviderStatus, WEBHOOK
 import {parseAmount, toDecimal} from '../../platform/payment-providers/money';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {copyText} from '../booking-shared';
-import {paymentsQuery} from '../queries';
+import {copyText, formatMoney} from '../booking-shared';
+import {paymentsQuery, pricesQuery} from '../queries';
 import {when} from '../shared';
 import {
   Badge,
@@ -19,6 +19,7 @@ import {
   EmptyState,
   ErrorNote,
   Field,
+  LoadingBlock,
   Notice,
   PageHeader,
   RadioCards,
@@ -160,6 +161,37 @@ function PriceDrawer({open, providerName, onClose}: {open: boolean; providerName
   );
 }
 
+/** The built-in checkout's prices live in the site's own catalogue: listed here, added in the editor. */
+function PlatformPrices() {
+  const prices = useQuery(pricesQuery);
+  return (
+    <>
+      <Card title="Prices" description="One-time prices a service can charge. Tick one under Payment when you edit the service." flush={Boolean(prices.data?.prices.length)}>
+        {prices.error ? (
+          <ErrorNote error={prices.error} />
+        ) : !prices.data ? (
+          <LoadingBlock rows={2} />
+        ) : prices.data.prices.length ? (
+          <DataTable
+            caption="Prices"
+            columns={[
+              {key: 'name', header: 'Name', cell: p => p.name},
+              {key: 'amount', header: 'Amount', width: 'shrink', cell: p => formatMoney(p.amountCents, p.currency)},
+            ]}
+            rows={prices.data.prices}
+            rowKey={p => p.key}
+          />
+        ) : (
+          <EmptyState icon="credit-card" title="No prices yet">
+            Every service is free until you add one.
+          </EmptyState>
+        )}
+      </Card>
+      <Notice title="To add a price">Open this site in the EzyStudio editor and ask for it, for example: “Add a one-time price of 50 USD called Consultation”. It shows here and on every service.</Notice>
+    </>
+  );
+}
+
 export function Payments() {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -237,7 +269,7 @@ export function Payments() {
   ];
 
   return (
-    <>
+    <div className="app-page">
       <PageHeader title="Payments" description="Choose how paid bookings are paid." />
       {!canManage && <Notice tone="info">You can look at this page but not change it.</Notice>}
 
@@ -286,7 +318,9 @@ export function Payments() {
         </Card>
       )}
 
+      {data.provider === 'platform' && <PlatformPrices />}
+
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}
-    </>
+    </div>
   );
 }

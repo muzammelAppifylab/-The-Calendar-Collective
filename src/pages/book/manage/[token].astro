@@ -130,7 +130,7 @@ const closes = (() => {
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
 
-<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare>
+<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare privacyUrl={contact?.privacyUrl}>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {
@@ -183,6 +183,15 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     </dt>
                     <dd>
                       <span class="num">{durationText(booking.appointment.durationMin)}</span>
+                    </dd>
+                  </div>
+                  <div class="fact" data-host-row hidden={!booking.host}>
+                    <dt>
+                      <Icon name="user" size={16} />
+                      <span class="visually-hidden">With</span>
+                    </dt>
+                    <dd>
+                      With <span data-host>{booking.host}</span>
                     </dd>
                   </div>
                   <div class="fact">
@@ -492,6 +501,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         if (whenEl) whenEl.textContent = whenText(booking.startsAt, booking.endsAt, booking.timezone);
         const tzEl = q<HTMLElement>('[data-when-tz]');
         if (tzEl) tzEl.textContent = booking.timezone.replaceAll('_', ' ');
+        // A team booking may have gone to somebody else with the new time.
+        const hostEl = q<HTMLElement>('[data-host]');
+        if (hostEl) hostEl.textContent = booking.host ?? '';
+        const hostRow = q<HTMLElement>('[data-host-row]');
+        if (hostRow) hostRow.hidden = !booking.host;
         const parts = ticketParts(booking.startsAt, booking.endsAt, booking.timezone);
         for (const [name, value] of Object.entries(parts)) {
           const node = q<HTMLElement>(`[data-ticket-${name}]`);

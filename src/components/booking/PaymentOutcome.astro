@@ -86,6 +86,12 @@ const reload = Astro.url.pathname + Astro.url.search;
                   <span class="bk-pass-hint">{when.zone}</span>
                 </dd>
               </div>
+              {(good || waiting) && booking.host && (
+                <div class="bk-pass-wide">
+                  <dt>With</dt>
+                  <dd><span class="bk-pass-strong">{booking.host}</span></dd>
+                </div>
+              )}
               {(good || waiting) && (
                 <div class="bk-pass-wide">
                   <dt>Where</dt>

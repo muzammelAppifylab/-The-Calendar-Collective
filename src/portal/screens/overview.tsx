@@ -69,7 +69,7 @@ export function Overview() {
 
   // The checklist: only steps this person can do, each done from real data; taking bookings first.
   const steps: SetupStep[] = [
-    ...useBookingSetup(abilities),
+    ...useBookingSetup(me.data),
     {
       label: 'Confirm your email',
       detail: 'So you can always get back in.',

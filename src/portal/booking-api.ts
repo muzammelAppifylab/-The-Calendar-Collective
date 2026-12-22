@@ -16,11 +16,14 @@ import type {
   HostProfileAdmin,
   MyBooking,
   OneOffLink,
+  OwnerSettings,
+  PlaceChange,
   QuestionKind,
   ScheduleDetail,
   ScheduleSummary,
   SlotsAnswer,
   StaffService,
+  CalendarConnection,
   TimeOff,
   TimeOffBookings,
   TimeOffPage,
@@ -207,7 +210,9 @@ export interface PriceOption {
 
 export const bookingApi = {
   // ---- my own bookings (any signed-in person) ----
-  myBookings: (before?: string) => read<{items: MyBooking[]; nextBefore: number | null}>(siteFetch(`${BASE}/bookings/mine${qs({before})}`)),
+  myBookings: (when: 'upcoming' | 'past', cursor?: string) => read<{items: MyBooking[]; nextCursor: string | null}>(siteFetch(`${BASE}/bookings/mine${qs({when, cursor})}`)),
+  /** A fresh link into the meeting, made when they press Join. */
+  joinMyBooking: (id: number) => read<{url: string}>(siteFetch(`${BASE}/bookings/mine/${id}/join`)),
   cancelMyBooking: (id: number, reason = '') => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', reason ? {reason} : {}))),
   moveMyBooking: (id: number, body: {start: string; timezone: string}) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/reschedule`, json('POST', body))),
   /** The times the public booking page offers. */
@@ -220,7 +225,11 @@ export const bookingApi = {
   createAppointment: (body: AppointmentPayload) =>
     read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
-    read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
+    read<{appointment: AppointmentAdmin; places: (PlaceChange & {bookings: number})[]}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
+  /** Bookings still to come: a new host takes them all over. */
+  upcomingBookings: (id: number) => read<{bookings: number}>(siteFetch(`${BASE}/appointments/manage/${id}/upcoming`)),
+  /** Brings the bookings still at an old address, number or link to the service's new one. */
+  movePlaces: (id: number, change: Pick<PlaceChange, 'kind' | 'from'>) => read<{changed: number}>(siteFetch(`${BASE}/appointments/manage/${id}/places`, json('POST', change))),
   deleteAppointment: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('DELETE'))),
 
   // ---- bookings (site:booking:read | read_own, site:booking:manage | manage_own) ----
@@ -265,8 +274,16 @@ export const bookingApi = {
   bookingSlots: (id: number, days: SlotDays, hostId: number | null) =>
     read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/${id}/slots${qs({...days, hostId: hostId ? String(hostId) : undefined})}`)),
   handoverHosts: (id: number) => read<HandoverHosts>(siteFetch(`${BASE}/bookings/admin/${id}/hosts`)),
-  moveBooking: (id: number, body: {start?: string; hostId?: number}) =>
+  moveBooking: (id: number, body: {start?: string; hostId?: number; place?: string}) =>
     read<{ok: true; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/move`, json('POST', body))),
+  /** An email to the client of a booking: whoever writes it never sees the address. */
+  messageClient: (id: number, message: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/message`, json('POST', {message}))),
+  /** Another address, number or link for one booking: the client and its hosts are told. */
+  changePlace: (id: number, value: string) => read<{ok: true; value: string}>(siteFetch(`${BASE}/bookings/admin/${id}/place`, json('PUT', {value}))),
+  /** A no-show marked by mistake. */
+  undoNoShow: (id: number) => read<{ok: true; status: 'CONFIRMED'}>(siteFetch(`${BASE}/bookings/admin/${id}/attended`, json('POST', {}))),
+  /** Everyone in this booking's group session. */
+  cancelSession: (id: number, reason: string) => read<{ok: true; cancelled: number}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel-session`, json('POST', reason ? {reason} : {}))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
   startMeeting: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/meeting/start`, json('POST', {}))),
@@ -314,6 +331,11 @@ export const bookingApi = {
     read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off/${id}`, json('PATCH', body))),
   deleteTimeOff: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/time-off/${id}`, json('DELETE'))),
 
+  // ---- a host's Google calendar (the same people as time off) ----
+  googleCalendar: (hostId?: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars${qs({hostId: hostId ? String(hostId) : undefined})}`)),
+  connectCalendar: (body: {calendarId: string; hostId?: number}) => read<CalendarConnection>(siteFetch(`${BASE}/calendars`, json('PUT', body))),
+  disconnectCalendar: (hostId?: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars${qs({hostId: hostId ? String(hostId) : undefined})}`, json('DELETE'))),
+
   // ---- automations (site:appointment:manage for all | manage_own for appointments they host) ----
   /** One scope's rules in order: an appointment's, or (no id) the ones for every appointment. */
   automations: (appointmentId: number | null) =>
@@ -359,7 +381,8 @@ export const bookingApi = {
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
   emailProblem: () => read<{problem: {code: string; message: string; since: string | null} | null}>(siteFetch(`${BASE}/booking-settings/email`)),
   meetingsReady: () => read<{available: boolean | null}>(siteFetch(`${BASE}/booking-settings/meetings`)),
-  saveSettings: (settings: Partial<BookingSettings>) =>
+  ownerSettings: () => read<OwnerSettings>(siteFetch(`${BASE}/booking-settings/owner`)),
+  saveSettings: (settings: Partial<BookingSettings & OwnerSettings>) =>
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
 
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----

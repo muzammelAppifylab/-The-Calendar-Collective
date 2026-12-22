@@ -70,6 +70,8 @@ interface Props {
    * link): only the page itself and a small "Scheduling by <site>" link home under it.
    */
   bare?: boolean;
+  /** A `bare` page's link to the business's own privacy policy (Booking settings), when it has one. */
+  privacyUrl?: string | null;
 }
 
 const {
@@ -88,6 +90,7 @@ const {
   secretInUrl = false,
   jsonLd,
   bare = false,
+  privacyUrl = null,
 } = Astro.props;
 const name = site?.name ?? SITE.name;
 // Backend only: no public pages, so no menu of them, and "home" is the dashboard.
@@ -214,6 +217,7 @@ const structured = indexable
           <BrandMark site={site} />
           <span data-brand-text="Scheduling by {name}">Scheduling by {name}</span>
         </a>
+        {privacyUrl && <a href={privacyUrl} rel="noopener noreferrer" target="_blank">Privacy</a>}
       </footer>
     ) : (
     <MeadowRiseFooter
@@ -238,7 +242,7 @@ const structured = indexable
             : [{label: 'Sign in', href: `/account/login/?next=${back}`}, {label: 'Create account', href: `/account/register/?next=${back}`}, {label: 'Forgot password', href: '/account/forgot/'}],
         },
       ]}
-      legal={[{label: 'Sitemap', href: '/sitemap.xml'}, {label: 'RSS', href: '/rss.xml'}]}
+      legal={[{label: 'Privacy', href: '/privacy/'}, {label: 'Sitemap', href: '/sitemap.xml'}, {label: 'RSS', href: '/rss.xml'}]}
     />
     )}
 

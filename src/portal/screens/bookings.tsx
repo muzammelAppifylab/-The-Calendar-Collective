@@ -32,6 +32,7 @@ import {
 } from '../queries';
 import {useMe, when} from '../shared';
 import {BookingCalendar} from './booking-calendar';
+import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
@@ -290,11 +291,18 @@ export function Bookings() {
   const [creating, setCreating] = useState(false);
   const [movingId, setMovingId] = useState<number | null>(null);
   const [correcting, setCorrecting] = useState<Row | null>(null);
+  const [messaging, setMessaging] = useState<Row | null>(null);
+  const [placing, setPlacing] = useState<Row | null>(null);
 
   const erase = useEraseClient();
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
   const cancel = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelBooking(id, reason), onSuccess: refresh});
+  const cancelSession = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelSession(id, reason), onSuccess: refresh});
+  const attended = useMutation({mutationFn: (b: Row) => bookingApi.undoNoShow(b.id), onSuccess: (_answer, b) => {
+    toast.success(`${b.invitee.name} is no longer marked as a no-show.`);
+    return refresh();
+  }});
   const noShow = useMutation({mutationFn: (id: number) => bookingApi.markNoShow(id), onSuccess: refresh});
   const refunded = useMutation({mutationFn: (id: number) => bookingApi.markRefunded(id), onSuccess: refresh});
   const resend = useMutation({mutationFn: (b: Row) => bookingApi.resendLink(b.id), onSuccess: (_answer, b) => toast.success(`Sent ${b.invitee.name} the link to their booking.`)});
@@ -303,7 +311,7 @@ export function Bookings() {
     mutationFn: (id: number) => bookingApi.startMeeting(id),
     onSuccess: answer => window.location.assign(answer.url),
   });
-  const busyKey = (cancel.isPending && cancel.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || (refunded.isPending && refunded.variables) || (resend.isPending && resend.variables?.id) || null;
+  const busyKey = (cancel.isPending && cancel.variables?.id) || (cancelSession.isPending && cancelSession.variables?.id) || (attended.isPending && attended.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || (refunded.isPending && refunded.variables) || (resend.isPending && resend.variables?.id) || null;
 
   const askCancel = (b: Row) => {
     // The optional reason (step 2.5): kept on the booking and sent to the guest in their cancelled email.
@@ -324,6 +332,29 @@ export function Bookings() {
       pendingLabel: 'Cancelling…',
       action: () => cancel.mutateAsync({id: b.id, reason: reason.trim()}),
     }).then(ok => ok && toast.success(`Cancelled ${b.invitee.name}'s booking.`));
+  };
+
+  const askCancelSession = (b: Row) => {
+    let reason = '';
+    let cancelled = 0;
+    void confirm({
+      title: 'Cancel the whole session?',
+      body: (
+        <>
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled, and told if cancellation emails are on. The time can then be booked again: add time off if nobody is there.`}
+          {b.priceKey && ' Whoever paid online is owed a refund: send it in your payment provider.'}
+          <span className="field">
+            <label htmlFor="session-cancel-reason">Reason (optional, everyone sees it)</label>
+            <textarea id="session-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
+          </span>
+        </>
+      ),
+      confirmLabel: 'Cancel the session',
+      pendingLabel: 'Cancelling…',
+      action: async () => {
+        ({cancelled} = await cancelSession.mutateAsync({id: b.id, reason: reason.trim()}));
+      },
+    }).then(ok => ok && toast.success(`Cancelled ${cancelled} ${cancelled === 1 ? 'booking' : 'bookings'}.`));
   };
 
   const askNoShow = (b: Row) =>
@@ -380,7 +411,7 @@ export function Bookings() {
   }
 
   const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.hostId || view.needs || view.date !== 'any');
-  const rowError = startMeeting.error ?? resend.error;
+  const rowError = startMeeting.error ?? resend.error ?? attended.error;
 
   const actionsFor = (b: Row) => {
     if (busyKey === b.id) return <IconButton icon="more" label={`Working on ${b.invitee.name}'s booking`} size="sm" pending />;
@@ -394,15 +425,20 @@ export function Bookings() {
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
       ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
       {label: abilities?.manageBookings ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
+      ...(cancellable && PLACE_WORDS[b.location.kind] ? [{label: `Change the ${PLACE_WORDS[b.location.kind]!.label}`, icon: 'map-pin', onSelect: () => setPlacing(b)} as MenuItem] : []),
+      ...(b.invitee.email && b.status !== 'PENDING_PAYMENT' ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)} as MenuItem] : []),
       // A guest's address can be put right (an account's is its own); a link needs an address to go to.
       ...(b.invitee.email ? [{label: 'Send the link again', icon: 'mail', onSelect: () => resend.mutate(b), disabled: !cancellable} as MenuItem] : []),
       ...(b.invitee.kind === 'guest'
         ? [{label: b.invitee.email ? 'Correct the email' : 'Add an email', icon: 'pencil', onSelect: () => setCorrecting(b), disabled: !cancellable} as MenuItem]
         : []),
       ...(b.needsRefund ? [{label: 'Mark as refunded', icon: 'credit-card', onSelect: () => askRefunded(b)} as MenuItem] : []),
-      {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
+      b.status === 'NO_SHOW'
+        ? {label: 'Undo the no-show', icon: 'check-circle', onSelect: () => attended.mutate(b)}
+        : {label: 'Mark no-show', icon: 'user-x', onSelect: () => askNoShow(b), disabled: b.status !== 'CONFIRMED' || !started},
       'separator',
       {label: 'Cancel booking', icon: 'x', danger: true, onSelect: () => askCancel(b), disabled: !cancellable},
+      ...(b.appointment.group && cancellable ? [{label: 'Cancel the whole session', icon: 'ban', danger: true, onSelect: () => askCancelSession(b)} as MenuItem] : []),
       // Everybody else is erased from their contact; without an address they have none.
       ...(abilities?.manageBookings && b.invitee.kind === 'guest' && !b.invitee.email && !b.erased
         ? [{label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `g${b.id}`, name: b.invitee.name, only: true}), disabled: cancellable} as MenuItem]
@@ -778,6 +814,8 @@ export function Bookings() {
           <NewBooking open={creating} onClose={() => setCreating(false)} />
           <MoveBooking id={movingId} canHandOver={Boolean(abilities?.manageBookings)} onClose={() => setMovingId(null)} />
           {correcting && <CorrectEmail booking={correcting} onClose={() => setCorrecting(null)} />}
+          {messaging && <MessageClient booking={messaging} onClose={() => setMessaging(null)} />}
+          {placing && <ChangePlace booking={placing} onClose={() => setPlacing(null)} />}
         </>
       )}
     </div>

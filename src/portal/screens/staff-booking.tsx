@@ -254,6 +254,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
   const [date, setDate] = useState(() => (localDateKey(b.startsAt) > today() ? localDateKey(b.startsAt) : today()));
   const [start, setStart] = useState('');
   const [error, setError] = useState<string>();
+  const [place, setPlace] = useState('');
 
   const others = hosts.data?.hosts.filter(h => !b.hosts.some(x => x.id === h.id)) ?? [];
   const newHost = others.find(h => String(h.id) === host);
@@ -261,7 +262,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
   const ownContact = b.location.kind === 'LINK' || b.location.kind === 'PHONE_HOST';
 
   const move = useMutation({
-    mutationFn: () => bookingApi.moveBooking(b.id, {...(moving ? {start} : {}), ...(newHost ? {hostId: newHost.id} : {})}),
+    mutationFn: () => bookingApi.moveBooking(b.id, {...(moving ? {start} : {}), ...(newHost ? {hostId: newHost.id} : {}), ...(newHost && ownContact && place.trim() ? {place: place.trim()} : {})}),
     onSuccess: answer => {
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
@@ -277,6 +278,8 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
       }
     },
   });
+  // The new host's own number or link was refused: said at its field.
+  const placeError = move.error instanceof ApiError ? move.error.fields.place : undefined;
 
   return (
     <Drawer
@@ -324,9 +327,24 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
           <Notice>{hosts.data.fixed === 'collective' ? 'Every host attends this meeting, so only its time can change.' : 'A group session keeps its host, so only this client’s time can change.'}</Notice>
         )}
         {newHost && ownContact && (
-          <Notice tone="warning" title="The meeting details stay the same">
-            {b.location.kind === 'LINK' ? 'The client still has the first host’s meeting link. Give it to the new host.' : 'The client still has the first host’s phone number. Tell them if the new host uses another.'}
-          </Notice>
+          <Field
+            id="move-place"
+            label={b.location.kind === 'LINK' ? 'New host’s meeting link' : 'New host’s phone number'}
+            optional
+            error={placeError}
+            hint={`Empty: the client keeps ${b.location.kind === 'LINK' ? 'the link' : 'the number'} they have now.`}>
+            <input
+              id="move-place"
+              type={b.location.kind === 'LINK' ? 'url' : 'tel'}
+              autoComplete="off"
+              maxLength={L.url}
+              value={place}
+              onChange={event => setPlace(event.target.value)}
+              placeholder={b.location.value ?? undefined}
+              aria-invalid={placeError ? true : undefined}
+              aria-describedby={placeError ? 'move-place-error' : 'move-place-hint'}
+            />
+          </Field>
         )}
         {canHandOver && !hosts.data?.fixed && (
           <Field id="move-when" label="Time">
@@ -365,7 +383,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
           </p>
         )}
         <p className="muted">{b.invitee.email ? 'The client is emailed about the change.' : 'There is no email for this client: tell them yourself.'}</p>
-        {move.error && <ErrorNote error={move.error} />}
+        {move.error && !placeError && <ErrorNote error={move.error} />}
       </div>
     </Drawer>
   );

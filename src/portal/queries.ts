@@ -129,12 +129,13 @@ export const appointmentQuery = (id: number) =>
   });
 
 /** `/dashboard/my-bookings`: the signed-in person's own bookings, newest first, keyset paged. */
-export const myBookingsQuery = infiniteQueryOptions({
-  queryKey: ['my-bookings'],
-  initialPageParam: undefined as string | undefined,
-  queryFn: ({pageParam}) => bookingApi.myBookings(pageParam),
-  getNextPageParam: last => (last.nextBefore === null ? undefined : String(last.nextBefore)),
-});
+export const myBookingsQuery = (when: 'upcoming' | 'past') =>
+  infiniteQueryOptions({
+    queryKey: ['my-bookings', when],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.myBookings(when, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
 
 /** `/dashboard/bookings`: the agenda, keyset paged, filters in the key. */
 export const bookingsQuery = (filter: BookingFilter) =>
@@ -272,6 +273,12 @@ export const handoverHostsQuery = (id: number) =>
 export const bookingSettingsQuery = queryOptions({
   queryKey: ['booking-settings'],
   queryFn: () => bookingApi.settings(),
+});
+
+/** Where the site owner's own booking emails go: only for who may change the settings. */
+export const ownerSettingsQuery = queryOptions({
+  queryKey: ['booking-settings', 'owner'],
+  queryFn: () => bookingApi.ownerSettings(),
 });
 
 /** Whether platform meetings work here (`null`: the platform didn't say). Asked only when a service needs them. */
@@ -447,6 +454,10 @@ export const scheduleQuery = (id: number) =>
     queryKey: ['schedules', 'one', id],
     queryFn: () => bookingApi.schedule(id),
   });
+
+/** A host's Google calendar (`null` = the viewer's own). */
+export const googleCalendarQuery = (hostId: number | null) =>
+  queryOptions({queryKey: ['google-calendar', hostId ?? 'me'], queryFn: () => bookingApi.googleCalendar(hostId ?? undefined)});
 
 /** A host's time off still to come (`null` = the viewer's own), by start, keyset paged. */
 export const timeOffQuery = (hostId: number | null) =>

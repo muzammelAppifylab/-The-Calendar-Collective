@@ -2214,6 +2214,8 @@ legend > .field-label-row {
   display: grid;
   min-width: 200px;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   padding: 0.3rem;
   background: var(--card);
   border: 1px solid var(--line);

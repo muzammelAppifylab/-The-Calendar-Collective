@@ -5,6 +5,7 @@ import type {PrismaClient} from '../platform/db';
 import {cancelMeeting, createMeeting, MAX_MEETING_MINUTES, type MeetingResult} from '../platform/meetings';
 import {drainNotices, NOTICE_BUDGET_MS, type NoticeDrainResult, syncNotices} from './automations';
 import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEETING, sendBookingNotices} from './booking-notices';
+import {calendarStep} from './calendar-sync';
 import {isPlatformMeeting} from './locations';
 import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
 
@@ -41,6 +42,8 @@ import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainR
  *   - webhooks (`webhooks/deliver.ts`, step 2.6): the event this change is, queued once per subscription
  *     that wants it (`webhook_deliveries`), in ONE statement; nothing when no webhook is set up.
  *   - emails (`booking-notices.ts`): what the booking is owed, each once.
+ *   - Google Calendar (`calendar-sync.ts`): its event in the calendar of each host who connected one. Last: Google
+ *     being slow holds no email up.
  * After the outbox, the same run sends the automation emails that are due (`drainNotices`), then posts
  * the webhook deliveries that are due (`drainWebhooks`), each stage within what is left of the run.
  * A row queued for an older version than the booking's is worked at the booking's version: never lost.
@@ -54,7 +57,7 @@ export const FX_BATCH = 25;
 export const FX_CONCURRENCY = 4;
 /** Claims per row before it is let go (the first try and seven retries). */
 export const FX_MAX_ATTEMPTS = 8;
-/** Bookings started per run: ≤ 4 outside calls each keeps a run well inside the Worker's subrequest limit. */
+/** Bookings started per run: ≤ 4 outside calls each (and 1–3 per host with a Google calendar) keeps a run well inside the Worker's subrequest limit. */
 export const FX_MAX_PER_RUN = 100;
 /**
  * Stop starting bookings after this long. A run has 60 s: the outbox, then the due automation emails
@@ -505,6 +508,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
     return;
   }
   if (sync?.status === 'active' && sync.externalId && sync.appliedVersion === b.version) return;
+  // Over already (a no-show that was undone): its meeting has been.
+  if (b.endsAt.getTime() <= Date.now()) return;
   // Made for an earlier time (the booking moved): leave it, then take the one for this time.
   if (sync?.status === 'active' && sync.externalId && sync.externalId !== seat?.shared) await leave(sync.externalId, 'old meeting');
   // A group time whose room is already made: this booking joins it, no new meeting.
@@ -556,6 +561,11 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   const loaded = await loadForEmail(db, bookingId);
   if (!loaded) return null;
   const b = loaded.booking;
+  // Its client was erased (erase.ts): only their name in the hosts' calendars is left to take out. Nobody is told anything.
+  if (b.erasedAt) {
+    await calendarStep(db, loaded);
+    return b.version;
+  }
   // The meeting first (a skipped one changes what the emails say). A platform that isn't answering
   // doesn't hold the emails up: they link to the join page, which finds the meeting once it is made;
   // the row is tried again for the meeting afterwards.
@@ -570,6 +580,7 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   // Its webhook event, queued (database only; the run posts it after the outbox, `drainWebhooks`).
   await webhookStep(db, loaded);
   await sendBookingNotices(db, loaded);
+  await calendarStep(db, loaded);
   if (later) throw later;
   return b.version;
 }

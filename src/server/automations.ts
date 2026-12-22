@@ -9,6 +9,7 @@ import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 
 /**
  * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; rules in
@@ -76,7 +77,8 @@ export function noticePlan(b: NoticeBooking): {applies: Trigger[]; arms: Trigger
   if (b.status === 'CONFIRMED') {
     const startMs = b.startsAt.getTime();
     const fresh = !b.confirmationSentAt;
-    const moved = !fresh && b.lastNotice !== `confirmed:${startMs}` && b.lastNotice !== `rescheduled:${startMs}`;
+    // (`no-show`: it was marked by mistake and put right, at the same time.)
+    const moved = !fresh && !['confirmed', 'rescheduled', 'no-show'].some(kind => b.lastNotice === `${kind}:${startMs}`);
     const arms: Trigger[] = ['before_start', 'at_start', 'ended'];
     if (fresh) arms.push('booked');
     if (moved) arms.push('rescheduled');
@@ -249,7 +251,8 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: Loa
   const users = userIds.size
     ? await db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
     : [];
-  return {notices, people: new Map(users.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail};
+  const reached = await withOwnerAddress(db, users);
+  return {notices, people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail};
 }
 
 /** Everyone it is booked with: the booking's own host first, then every other host (collective). */
@@ -274,9 +277,6 @@ export function noticeVerdict(
   return null;
 }
 
-/** "Ana", "Ana and Ben", "Ana, Ben and Chris". */
-const names = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
-
 /** Each `{{tag}}`'s value for this booking, as one reader (the guest, or the hosts) gets it. */
 export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHost: boolean): Record<VariableName, string> {
   const b = n.booking;
@@ -284,7 +284,7 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
   const account = b.userId ? people.get(b.userId) : undefined;
   const full = [b.firstName, b.lastName].filter(Boolean).join(' ') || account?.name || '';
   const first = b.firstName || full.split(' ')[0] || '';
-  const hosts = hostIdsOf(b).flatMap(id => people.get(id)?.name || []);
+  const hosts = hostIdsOf(b).flatMap(id => people.get(id) ?? []);
   // The location the booking chose; the guest never reads their own number in full (`whereLine`).
   const where = bookingLocationOf(b, a);
   const platform = isPlatformMeeting(where) && b.syncs[0]?.status !== 'skipped';
@@ -295,7 +295,8 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
     when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone),
     duration: `${minutesOf(b)} minutes`,
     location: whereLine(where, {platform}, forHost),
-    host_name: names(hosts),
+    // The owner who hasn't given their name yet is "your host" to a client.
+    host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || (hosts.length ? 'your host' : ''),
     booking_url: siteLink(`/book/${a.slug}/`),
   };
 }

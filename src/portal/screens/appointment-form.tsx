@@ -11,6 +11,7 @@ import {
   LOCATION_KINDS,
   type LocationKind,
   normalizePhone,
+  type PlaceChange,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
@@ -50,6 +51,7 @@ import {
   ReadOnlyFields,
   rules,
   Select,
+  useConfirm,
   useForm,
   useToast,
 } from '../ui';
@@ -364,6 +366,7 @@ export function AppointmentDrawer({
   const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
 
   const form = useForm<Values>(EMPTY, RULES);
   const [step, setStep] = useState<1 | 2 | 3>(canMagic ? 1 : 2);
@@ -451,6 +454,13 @@ export function AppointmentDrawer({
   // Schedules are the host's: the picker lists the chosen host's (all of them for `manageSchedules`,
   // only the viewer's own for `manageOwnSchedules`); the server checks the pair again.
   const hostNumber = v.hostId ? Number(v.hostId) : viewerId;
+  // One host gives way to another: their bookings go along, and everyone is told (the form says so first).
+  const newHost = Boolean(editing && editing.assignment === 'SINGLE' && v.assignment === 'SINGLE' && v.hostId && editing.host?.id !== Number(v.hostId));
+  const upcoming = useQuery({
+    queryKey: ['appointments', 'upcoming', editing?.id ?? 0],
+    queryFn: () => bookingApi.upcomingBookings(editing!.id),
+    enabled: open && newHost,
+  });
   const canPickSchedule = Boolean(readOnly || abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
   const schedules = useQuery({
     ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
@@ -572,10 +582,36 @@ export function AppointmentDrawer({
     };
   };
 
+  const offerPlaces = async (appointment: AppointmentAdmin, places: (PlaceChange & {bookings: number})[]) => {
+    for (const place of places) {
+      const what = place.kind === 'IN_PERSON' ? 'address' : place.kind === 'PHONE_HOST' ? 'phone number' : 'meeting link';
+      const many = `${place.bookings} upcoming ${place.bookings === 1 ? 'booking' : 'bookings'}`;
+      let changed = 0;
+      const ok = await confirm({
+        title: `Update ${many} too?`,
+        body: `${place.bookings === 1 ? 'It still has' : 'They still have'} the old ${what} of “${appointment.title}”. Each client with an email is told the new one: ${place.to}`,
+        confirmLabel: 'Update and email them',
+        cancelLabel: 'Keep the old one',
+        pendingLabel: 'Updating…',
+        tone: 'primary',
+        action: async () => {
+          ({changed} = await bookingApi.movePlaces(appointment.id, {kind: place.kind, from: place.from}));
+        },
+      });
+      if (ok) {
+        void queryClient.invalidateQueries({queryKey: ['bookings']});
+        toast.success(`Updated ${changed} ${changed === 1 ? 'booking' : 'bookings'}.`);
+      }
+    }
+  };
+
   const save = useMutation({
-    mutationFn: (body: AppointmentPayload) => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body)),
-    onSuccess: ({appointment}) => {
+    mutationFn: (body: AppointmentPayload): Promise<{appointment: AppointmentAdmin; places?: (PlaceChange & {bookings: number})[]}> => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body)),
+    onSuccess: answer => {
+      const {appointment} = answer;
       void queryClient.invalidateQueries({queryKey: ['appointments']});
+      // A new host takes the bookings along.
+      if (!isNew) void queryClient.invalidateQueries({queryKey: ['bookings']});
       toast.success(
         isNew
           ? appointment.status === 'LIVE'
@@ -584,6 +620,8 @@ export function AppointmentDrawer({
           : 'Changes saved.'
       );
       onSaved(appointment, isNew);
+      // Bookings keep the place they were made with: offer to bring them along.
+      if (answer.places?.length) void offerPlaces(appointment, answer.places);
     },
     onError: error => {
       if (!(error instanceof ApiError) || !Object.keys(error.fields).length) return;
@@ -1024,6 +1062,11 @@ export function AppointmentDrawer({
             >
               <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
             </Field>
+            {newHost && Boolean(upcoming.data?.bookings) && (
+              <Notice tone="warning" title={`${upcoming.data!.bookings} upcoming ${upcoming.data!.bookings === 1 ? 'booking moves' : 'bookings move'} too`}>
+                Saving gives {upcoming.data!.bookings === 1 ? 'it' : 'them'} to the new host. Clients with an email and both hosts are told.
+              </Notice>
+            )}
             {pooled && v.assignment === 'ROUND_ROBIN' && (
               <RadioCards
                 legend="How meetings are shared"
@@ -1274,7 +1317,16 @@ export function AppointmentDrawer({
             {prices.error.message}
           </Notice>
         ) : oneTimePrices.length === 0 ? (
-          <p className="field-hint">Free. Add a one-time price to the site's payments catalogue to charge for it.</p>
+          <p className="field-hint">
+            Free. To charge for it, add a one-time price first
+            {abilities?.managePayments ? (
+              <>
+                : see <Link to="/payments">Payments</Link>.
+              </>
+            ) : (
+              '. The site owner does that.'
+            )}
+          </p>
         ) : (
           <div className="form-stack">
             {oneTimePrices.map(price => (

@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {type BookingSettings, normalizePhone} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type BookingSettings, normalizePhone, type OwnerSettings} from '../../lib/booking';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
@@ -14,8 +14,9 @@ import {requireReadOr} from '../read-access';
 /**
  * Site-wide booking settings (one row in `platform_settings`).
  *
- *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, contactEmail, contactPhone}}
- *   PUT /site-api/booking-settings     `site:booking:settings`: any of them (one left out stays as it is)
+ *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl}}
+ *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, and `ownerEmail` (one left out stays as it is)
+ *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail}, where the site owner's booking emails go
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
  *                                       why booking emails can't go out (src/server/email-status.ts)
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
@@ -23,11 +24,11 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v2`: with the contact details. */
-const SETTINGS_KEY = 'booking:settings:v2';
+/** `v3`: with the privacy policy. */
+const SETTINGS_KEY = 'booking:settings:v3';
 const WEEK = 7 * 86_400;
-const DEFAULTS: BookingSettings = {guestBookingEnabled: true, contactEmail: null, contactPhone: null};
-const select = {guestBookingEnabled: true, contactEmail: true, contactPhone: true} as const;
+const DEFAULTS: BookingSettings = {guestBookingEnabled: true, contactEmail: null, contactPhone: null, privacyUrl: null};
+const select = {guestBookingEnabled: true, contactEmail: true, contactPhone: true, privacyUrl: true} as const;
 
 /** The settings every visitor sees; the row is created by the migration (defaults if missing). */
 export async function loadBookingSettings(db: PrismaClient): Promise<BookingSettings> {
@@ -36,11 +37,23 @@ export async function loadBookingSettings(db: PrismaClient): Promise<BookingSett
   });
 }
 
+/** An https page, as it is stored; null when it isn't one. */
+function httpsUrl(value: unknown): string | null {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length > L.url) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === 'https:' && !url.username && !url.password && url.href.length <= L.url ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Any of the settings, each checked. The contact details are public: every visitor may read them. */
 const settingsBody = validator('json', (value, c) => {
   const v = (value ?? {}) as Record<string, unknown>;
   const fields: Record<string, string> = {};
-  const input: Partial<BookingSettings> = {};
+  const input: Partial<BookingSettings & OwnerSettings> = {};
   if (v.guestBookingEnabled !== undefined) {
     if (typeof v.guestBookingEnabled === 'boolean') input.guestBookingEnabled = v.guestBookingEnabled;
     else fields.guestBookingEnabled = 'Choose whether guests may book without an account.';
@@ -50,6 +63,16 @@ const settingsBody = validator('json', (value, c) => {
     const email = blank(v.contactEmail) ? null : normalizeEmail(v.contactEmail);
     if (email || blank(v.contactEmail)) input.contactEmail = email;
     else fields.contactEmail = 'Enter an email address like name@example.com, or leave it empty.';
+  }
+  if (v.ownerEmail !== undefined) {
+    const email = blank(v.ownerEmail) ? null : normalizeEmail(v.ownerEmail);
+    if (email || blank(v.ownerEmail)) input.ownerEmail = email;
+    else fields.ownerEmail = 'Enter an email address like name@example.com, or leave it empty.';
+  }
+  if (v.privacyUrl !== undefined) {
+    const url = blank(v.privacyUrl) ? null : httpsUrl(v.privacyUrl);
+    if (url || blank(v.privacyUrl)) input.privacyUrl = url;
+    else fields.privacyUrl = 'Enter a link that starts with https://, or leave it empty.';
   }
   if (v.contactPhone !== undefined) {
     const phone = blank(v.contactPhone) ? null : normalizePhone(v.contactPhone);
@@ -72,6 +95,13 @@ export const bookingSettingsRoutes = new Hono()
     const code = row?.emailProblem ?? null;
     const message = code ? OWNER_EMAIL_PROBLEMS[code] : undefined;
     return c.json({problem: code && message ? {code, message, since: row?.emailProblemAt?.toISOString() ?? null} : null});
+  })
+
+  // Never in the public answer: an address its owner gave for their own emails.
+  .get('/owner', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
+    const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true}});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ownerEmail: row?.ownerEmail ?? null} satisfies OwnerSettings);
   })
 
   // Whether online meetings on the platform can start: asked by the setup guide once a live service uses them.

@@ -188,6 +188,8 @@ export const BOOKING_LIMITS = {
   /** Guests an invitee may add to one booking, and the reason typed when cancelling. */
   guests: 10,
   cancelNote: 500,
+  /** What a host writes to the client of a booking. */
+  clientMessage: 2000,
   /** A PENDING_PAYMENT booking holds its seat this long. */
   paymentHoldMin: 30,
   /** Meeting limits (a day, a week, a month): an empty field = no limit. */
@@ -382,6 +384,8 @@ export interface BookingView {
   guests: string[];
   /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
   platformMeeting: boolean;
+  /** Who it is with ("Ana and Ben"); null when nobody is named. */
+  host: string | null;
 }
 
 export interface AppointmentSummary {
@@ -519,6 +523,8 @@ export interface BookingAdminRow {
     slug: string;
     title: string;
     type: AppointmentType;
+    /** Several clients share one session. */
+    group: boolean;
   };
   /** Where it meets (the invitee's choice), in full: staff see the invitee's number and the host's link. */
   location: BookingLocation;
@@ -625,6 +631,9 @@ export interface MyBooking {
   location: BookingLocation;
   /** Moving and cancelling it online are still open. */
   canChange: boolean;
+  /** Joined through `GET /site-api/bookings/mine/:id/join` (a fresh link per click). */
+  platformMeeting: boolean;
+  host: string | null;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
@@ -679,11 +688,43 @@ export interface TimeOffPage {
   nextCursor: string | null;
 }
 
+/** A host's Google calendar (`GET /site-api/calendars`). */
+export interface CalendarConnection {
+  /** `ready`: the site's key is there, so calendars can be connected; `missing` or `invalid`: the owner adds it first. */
+  state: 'ready' | 'missing' | 'invalid';
+  /** The address a host shares their calendar with. */
+  shareWith: string | null;
+  /** The site secret the owner adds. */
+  secretName: string;
+  calendar: {
+    calendarId: string;
+    /** Bookings are written into it (it is shared to make changes, not only to look). */
+    canWrite: boolean;
+    /** Why it can't be read now; the times read last still block bookings. */
+    problem: 'key' | 'api_off' | 'not_shared' | null;
+    syncedAt: string | null;
+  } | null;
+}
+
 export interface BookingSettings {
   guestBookingEnabled: boolean;
   /** How clients reach the business (they see it; replies to booking emails go to the address); null = not given. */
   contactEmail: string | null;
   contactPhone: string | null;
+  /** The business's own privacy policy (an https page); null = none. */
+  privacyUrl: string | null;
+}
+
+/** Who may change them reads this too: where the site owner's own booking emails go (never public). */
+export interface OwnerSettings {
+  ownerEmail: string | null;
+}
+
+/** An address, number or link a service no longer has, and the one it has instead. */
+export interface PlaceChange {
+  kind: 'IN_PERSON' | 'PHONE_HOST' | 'LINK';
+  from: string[];
+  to: string;
 }
 
 /** What waits for staff (`GET /site-api/bookings/admin/attention`), each counted to 100 at most. */

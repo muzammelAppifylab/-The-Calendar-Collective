@@ -42,6 +42,8 @@ export const ACTIVITY_KINDS = {
     'appointment_type_changed',
     'appointment_deleted',
     'booking_settings_changed',
+    'calendar_connected',
+    'calendar_disconnected',
     'automation_created',
     'automation_on',
     'automation_off',
@@ -49,7 +51,7 @@ export const ACTIVITY_KINDS = {
     'one_off_link_created',
     'one_off_link_revoked',
   ],
-  bookings: ['booking_made', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'contact_erased'],
+  bookings: ['booking_made', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'booking_attended', 'booking_message_sent', 'booking_place_changed', 'booking_places_changed', 'booking_session_cancelled', 'contact_erased'],
   webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
 } as const satisfies Record<string, readonly string[]>;
 

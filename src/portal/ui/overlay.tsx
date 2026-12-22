@@ -142,6 +142,8 @@ type ConfirmOptions = {
   body?: ReactNode;
   /** The confirm button's label: the verb ("Delete job", "Suspend Sam"). */
   confirmLabel: string;
+  /** The other button, when "Cancel" would not say what it does. */
+  cancelLabel?: string;
   /** While `action` runs ("Deleting…"). */
   pendingLabel?: string;
   /** `danger` (default) for destructive actions, `primary` for the rest. */
@@ -212,7 +214,7 @@ export function ConfirmProvider({children}: {children: ReactNode}) {
         footer={
           <>
             <Button variant="secondary" onClick={() => close(false)} disabled={pending}>
-              Cancel
+              {request?.cancelLabel ?? 'Cancel'}
             </Button>
             <Button variant={request?.tone ?? 'danger'} pending={pending} pendingLabel={request?.pendingLabel} onClick={() => void run()}>
               {request?.confirmLabel}
@@ -346,7 +348,8 @@ export function Menu({
       const rect = button.current!.getBoundingClientRect();
       const menu = list.current!;
       const below = window.innerHeight - rect.bottom > menu.offsetHeight + 12;
-      menu.style.top = `${below ? rect.bottom + 6 : rect.top - menu.offsetHeight - 6}px`;
+      // Neither side is tall enough (a phone on its side): from the top, and the menu itself scrolls.
+      menu.style.top = `${below ? rect.bottom + 6 : Math.max(8, rect.top - menu.offsetHeight - 6)}px`;
       const left = align === 'end' ? rect.right - menu.offsetWidth : rect.left;
       menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8))}px`;
     };
@@ -355,7 +358,9 @@ export function Menu({
     const outside = (event: PointerEvent) => {
       if (!list.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node)) close(false);
     };
-    const away = () => close(false);
+    const away = (event: Event) => {
+      if (!(event.target instanceof Node && list.current?.contains(event.target))) close(false);
+    };
     document.addEventListener('pointerdown', outside);
     window.addEventListener('resize', away);
     window.addEventListener('scroll', away, true);

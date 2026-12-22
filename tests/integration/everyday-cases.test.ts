@@ -386,7 +386,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect((await put(admin, {contactEmail: 'Hello@Salon.test', contactPhone: '+44 20 7946 0000'})).status).toBe(200);
       // The switch alone still works, and leaves them.
       expect((await put(admin, {guestBookingEnabled: true})).status).toBe(200);
-      expect((await visitor().get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: true, contactEmail: 'hello@salon.test', contactPhone: '+442079460000'});
+      expect((await visitor().get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: true, contactEmail: 'hello@salon.test', contactPhone: '+442079460000', privacyUrl: null});
       await make();
       await booked();
       const mail = mailTo('maria@example.test', 'Confirmed')[0]!;

@@ -13,7 +13,7 @@ import '../../styles/host-page.css';
 import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
-import {durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
+import {type BookingSettings, durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
@@ -22,11 +22,12 @@ export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
 // In PARALLEL: the host does not depend on the visitor.
-const [{site, viewer}, answer] = await Promise.all([
+const [{site, viewer}, answer, contact] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   backend(Astro.request)
     .hosts[':slug'].$get({param: {slug}})
     .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
 const host = answer?.ok ? ((await read<{host: PublicHost}>(Promise.resolve(answer)))?.host ?? null) : null;
 const missing = !host && answer?.status === 404;
@@ -49,7 +50,7 @@ const description = host
 
 {
   host ? (
-    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare>
+    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">

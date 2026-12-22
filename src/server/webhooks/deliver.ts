@@ -1,6 +1,7 @@
 import type {PrismaClient} from '../../platform/db';
 import {EVENT_BITS, type WebhookEvent} from '../../lib/webhooks';
 import {type Loaded, locationOf, minutesOf, sendNotice} from '../booking-notices';
+import {withOwnerAddress} from '../owner-address';
 import {signWebhook, ulid} from './sign';
 import {webhookUrlProblem} from './url';
 
@@ -131,7 +132,7 @@ export interface WebhookPlan {
  * The event this booking's state is, against what was last announced, or null when there is nothing new.
  * Pure. A reschedule is ONE `booking.rescheduled` with the old and new times (Calendly sends cancelled +
  * created: docs/API.md says why we don't). A booking never announced (made while no webhook wanted it) is
- * `created` when it is confirmed; cancelled or missed, only when a person had been told of it.
+ * `created` when it is confirmed (so is one whose no-show was undone: the same id, a higher version); cancelled or missed, only when a person had been told of it.
  */
 export function planWebhook(b: PlanBooking, mark: WebhookMark | null): WebhookPlan | null {
   const startMs = b.startsAt.getTime();
@@ -338,9 +339,6 @@ async function settleBatch(db: Pick<PrismaClient, '$queryRaw'>, rows: Settled[],
     SELECT * FROM x WHERE "status" <> 'active'`;
 }
 
-/** The platform owner's account has no address (`owner.invalid`): never emailed. */
-const OWNER_DOMAIN = '@owner.invalid';
-
 /**
  * Tells the owner a webhook was turned off: the address saved on it, else its maker's (an active account's).
  * Best effort: a failed email is logged, never retried (the dashboard shows the state and why).
@@ -350,10 +348,10 @@ async function tellOwner(db: PrismaClient, subs: Disabled[]): Promise<void> {
   const users = makers.length
     ? await db.user.findMany({where: {id: {in: makers}, status: 'active'}, select: {id: true, email: true}, take: makers.length})
     : [];
-  const byId = new Map(users.map(u => [u.id, u.email]));
+  const byId = new Map((await withOwnerAddress(db, users)).map(u => [u.id, u.email]));
   for (const sub of subs) {
     const maker = byId.get(sub.created_by);
-    const to = sub.notify_email ?? (maker && !maker.endsWith(OWNER_DOMAIN) ? maker : null);
+    const to = sub.notify_email ?? (maker || null);
     // The host only: a hook URL's path is often its secret.
     let host = 'your receiver';
     try {

@@ -9,8 +9,10 @@ import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changeWindowText, contactLine} from '../lib/booking';
 import {enqueueEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
+import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
@@ -130,7 +132,8 @@ const escapeHtml = (value: string) =>
 export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
   const paragraphs = text
     .split(/\n{2,}/)
-    .map(block => `<p style="margin:0 0 16px;line-height:1.5">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
+    // `{{message}}`: what a person wrote, filled in by the platform; its line breaks are kept.
+    .map(block => `<p style="margin:0 0 16px;line-height:1.5${block.includes('{{message}}') ? ';white-space:pre-line' : ''}">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const extra = links.length
     ? `<p style="margin:0 0 16px;line-height:1.7">${links
@@ -154,6 +157,8 @@ export const siteLink = (path: string) => new URL(path, baseUrl()).href;
  * up, paused, refused). Without a Site Key (a bare local checkout) it logs and counts as sent.
  */
 export async function sendNotice(notice: Notice): Promise<void> {
+  // The site owner hosts and hasn't given an address yet (owner-address.ts): nobody to send it to.
+  if (!notice.to) return;
   const link = notice.path ? siteLink(notice.path) : null;
   const links = notice.links ?? [];
   const body = [notice.text, notice.contact && contactLine(notice.contact)].filter(Boolean).join('\n\n');
@@ -246,6 +251,8 @@ const bookingForEmail = {
   lastNotice: true,
   needsRefund: true,
   handedFromHostId: true,
+  placeChanged: true,
+  erasedAt: true,
   createdById: true,
   locationKind: true,
   locationValue: true,
@@ -288,14 +295,19 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
   const handedOver = booking.handedFromHostId !== null && booking.handedFromHostId !== booking.hostId;
   const previousId = handedOver && !hostIds.includes(booking.handedFromHostId!) ? booking.handedFromHostId : null;
   const ids = [...new Set([booking.userId, previousId, ...hostIds].filter((id): id is number => typeof id === 'number'))];
-  const users = ids.length
-    ? await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length})
-    : [];
-  const byId = new Map(users.map(u => [u.id, u]));
+  const [users, calendars] = ids.length
+    ? await Promise.all([
+        db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length}),
+        // Whose bookings are written to their Google calendar already (calendar-sync.ts): no "add to calendar" for them.
+        hostIds.length ? db.hostCalendar.findMany({where: {hostId: {in: hostIds}, canWrite: true, problem: null}, select: {hostId: true}, take: hostIds.length}) : [],
+      ])
+    : [[], []];
+  const byId = new Map((await withOwnerAddress(db, users)).map(u => [u.id, u]));
+  const synced = new Set(calendarKey().state === 'ready' ? calendars.map(c => c.hostId) : []);
   const invitee = booking.userId ? byId.get(booking.userId) : null;
   const hosts = hostIds.flatMap(id => {
     const u = byId.get(id);
-    return u ? [{id, email: u.email, name: u.name}] : [];
+    return u ? [{id, email: u.email, name: u.name, synced: synced.has(id)}] : [];
   });
   const previous = previousId ? byId.get(previousId) : undefined;
   const contact: Contact = {contactEmail: settings.contactEmail, contactPhone: settings.contactPhone};
@@ -304,12 +316,18 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
     contact,
     handedOver,
     previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name} : null,
-    inviteeEmail: booking.email ?? invitee?.email ?? null,
+    inviteeEmail: booking.email ?? (invitee?.email || null),
     inviteeName: [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || 'there',
     host: hosts[0] ? {email: hosts[0].email, name: hosts[0].name} : null,
     hosts,
   };
 }
+
+/** `With: Ana and Ben`: who the client meets (nothing while the owner hasn't given their name). */
+const withLine = (loaded: Pick<Loaded, 'hosts'>): string[] => {
+  const names = joinNames(loaded.hosts.flatMap(h => hostNameFor(h.name) ?? []));
+  return names ? [`With: ${names}`] : [];
+};
 
 /** A host notice's key: the booking's own host keeps the one-host key; another host's ends in its id. */
 const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
@@ -353,6 +371,27 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
   return links;
 }
 
+/** The hosts' own "add to calendar" link; none for a host whose Google calendar gets the booking by itself. */
+function hostLinks(loaded: Loaded, host: {synced: boolean}, label = 'Add to Google Calendar'): NonNullable<Notice['links']> {
+  if (host.synced) return [];
+  const {booking: b, inviteeName} = loaded;
+  const where = locationOf(b);
+  return [
+    {
+      label,
+      url: googleCalendarUrl({
+        title: `${b.appointment.title}: ${inviteeName}`,
+        startAt: b.startsAt,
+        endAt: b.endsAt,
+        timezone: b.appointment.timezone,
+        // Never the client's own number (it would be in the link).
+        location: where.kind === 'PLATFORM_MEETING' ? null : where.kind === 'PHONE_INVITEE' ? 'Phone call: you call the client' : calendarLocation(where, null),
+        details: `See this booking in your dashboard: ${siteLink('/dashboard/bookings')}`,
+      }),
+    },
+  ];
+}
+
 /**
  * Each guest's own token for this confirmation (only the hashes kept, ONE statement), and the lines the
  * invitee's confirmation lists them with: guests are never emailed (`email.md`), the invitee forwards them.
@@ -383,7 +422,9 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
  *   CONFIRMED, no confirmation yet          the confirmation (+ the host's "New booking")
  *   CONFIRMED, moved since the last notice  "Rescheduled" (+ host)
  *   CONFIRMED, handed to another host       "Your host has changed" (+ the new host, + the one before)
- *   CANCELLED                               "Cancelled" (+ host), when the appointment says so
+ *   CONFIRMED, its place changed            "New address" / number / joining link (+ hosts)
+ *   CONFIRMED, was told "We missed you"     "Our mistake": the no-show was undone
+ *   CANCELLED                               "Cancelled": the hosts always, the client when the appointment says so
  *   NO_SHOW                                 "We missed you", when the appointment says so
  * Each at most once per start (`last_notice`). The invitee's email first: when it must be retried, it
  * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
@@ -422,6 +463,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             `Your booking is confirmed.`,
             `${a.title} (${minutesOf(booking)} minutes)`,
             `When: ${when}`,
+            ...withLine(loaded),
             whereLine(where, {platform, join: siteLink(joinPath(token))}),
             '',
             `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
@@ -445,11 +487,17 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     const told = /^(?:confirmed|rescheduled):(\d+)$/.exec(booking.lastNotice ?? '');
     if (told) {
       const news = [
-        ...(Number(told[1]) === startMs ? (handedOver && hosts[0] ? [handedToYou(loaded, hostWhen)] : []) : movedNotices(loaded, hostWhen)),
+        ...(Number(told[1]) === startMs
+          ? handedOver && hosts[0]
+            ? [handedToYou(loaded, hostWhen)]
+            : booking.placeChanged > 1
+              ? placeNotices(loaded, hostWhen)
+              : []
+          : movedNotices(loaded, hostWhen)),
         ...(handedOver && previousHost ? [handedAway(loaded, previousHost)] : []),
       ];
       await Promise.all(news.map(notice => bestEffort(notice, `host notice ${booking.id}`)));
-      if (handedOver) await clearHandover(db, booking);
+      if (handedOver || booking.placeChanged) await settleChanges(db, booking);
       return;
     }
     // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
@@ -467,24 +515,31 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
               '',
               'See it in your dashboard.',
             ].join('\n'),
+            links: hostLinks(loaded, host),
             path: '/dashboard/bookings',
           },
           `host notice ${booking.id}`
         )
       )
     );
-    // Handed over before anyone heard of it: only its host now was told.
-    if (handedOver) await clearHandover(db, booking);
+    // Handed over, or given another place, before anyone heard of it: the emails above say what it is now.
+    if (handedOver || booking.placeChanged) await settleChanges(db, booking);
     return;
   }
 
   let kind: Exclude<NoticeKind, 'confirmed'>;
   const notices: Notice[] = [];
   if (booking.status === 'CONFIRMED') {
+    // They were told they missed it, and staff put that right.
+    if (booking.lastNotice === `no-show:${startMs}`) {
+      await sendNoShowUndone(db, loaded, when);
+      return;
+    }
     // Moved since the invitee was last told (a change the drain hasn't finished, to another start).
     if (booking.effectsVersion >= booking.version) return;
     if (booking.lastNotice === `confirmed:${startMs}` || booking.lastNotice === `rescheduled:${startMs}`) {
       if (handedOver) await sendHandover(db, loaded, {when, hostWhen});
+      else if (booking.placeChanged) await sendPlaceChanged(db, loaded, {when, hostWhen});
       return;
     }
     kind = 'rescheduled';
@@ -495,7 +550,6 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     return;
   } else if (booking.status === 'CANCELLED') {
     // An unpaid hold that ran out, or was walked away from, was never confirmed to anyone: no email.
-    if (!a.notifyCancelled) return;
     if (!booking.confirmationSentAt && booking.cancelReason !== 'invitee' && booking.cancelReason !== 'host') return;
     kind = 'cancelled';
   } else if (booking.status === 'NO_SHOW') {
@@ -506,7 +560,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   }
   const mark = `${kind}:${startMs}`;
   if (booking.lastNotice === mark) return;
-  const keyBase = `booking-${booking.id}-${kind}-${startMs}`;
+  // A no-show can be undone and marked again: that is a new email, not the first one sent twice.
+  const keyBase = `booking-${booking.id}-${kind}-${startMs}${kind === 'no-show' ? `-v${booking.version}` : ''}`;
   // Guests are never emailed (`email.md`): the invitee tells them; their calendar files follow the booking.
   const tellGuests = booking.guests.length ? ['', "We don't email your guests: please let them know. Their calendar files now show this too."] : [];
   if (kind === 'cancelled') {
@@ -517,7 +572,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
     const refund = booking.needsRefund ? ['Your payment will be refunded.'] : [];
     const refundOwed = booking.needsRefund ? ['', 'It was paid for, so a refund is owed. Refund it in your payment provider, then mark it as refunded in your dashboard.'] : [];
-    if (inviteeEmail) {
+    // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
+    if (inviteeEmail && a.notifyCancelled) {
       notices.push(
         reason && byHost
           ? {
@@ -584,7 +640,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} is now on ${when}.`,
-          ...(handedOver && hosts[0] ? [`Your host is now ${hosts[0].name}.`] : []),
+          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`Your host is now ${hosts[0].name}.`] : withLine(loaded)),
           whereLine(where, {platform}),
           '',
           'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
@@ -612,7 +668,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   }
   // The rest side by side (a booking's few guests and hosts), each best effort.
   await Promise.all(notices.slice(1).map(notice => bestEffort(notice, `${kind} notice ${booking.id}`)));
-  if (kind === 'rescheduled' && handedOver) await clearHandover(db, booking);
+  if (kind === 'rescheduled' && (handedOver || booking.placeChanged)) await settleChanges(db, booking);
 }
 
 /** The emails about a change of host are keyed by the booking's version: each change is told once. */
@@ -626,7 +682,7 @@ function movedNotices(loaded: Loaded, hostWhen: string): Notice[] {
   return hosts.map((host, i) =>
     handedOver && i === 0
       ? handedToYou(loaded, hostWhen)
-      : {to: host.email, key: hostKey(`booking-${booking.id}-rescheduled-${booking.startsAt.getTime()}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text, path: '/dashboard/bookings'}
+      : {to: host.email, key: hostKey(`booking-${booking.id}-rescheduled-${booking.startsAt.getTime()}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text, links: hostLinks(loaded, host, 'Add the new time to Google Calendar'), path: '/dashboard/bookings'}
   );
 }
 
@@ -639,12 +695,13 @@ function handedToYou(loaded: Loaded, hostWhen: string): Notice {
     subject: `Now yours: ${a.title}`,
     key: handoverKey(booking, 'host'),
     text: [
-      `${a.title} (${minutesOf(booking)} minutes) with ${inviteeName} is now yours${previousHost ? `. It was with ${previousHost.name}` : ''}.`,
+      `${a.title} (${minutesOf(booking)} minutes) with ${inviteeName} is now yours${previousHost && hostNameFor(previousHost.name) ? `. It was with ${previousHost.name}` : ''}.`,
       `When: ${hostWhen}`,
       whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true),
       '',
       'See it in your dashboard.',
     ].join('\n'),
+    links: hostLinks(loaded, hosts[0]!),
     path: '/dashboard/bookings',
   };
 }
@@ -657,7 +714,7 @@ function handedAway(loaded: Loaded, previous: NonNullable<Loaded['previousHost']
     to: previous.email,
     subject: `No longer yours: ${a.title}`,
     key: handoverKey(booking, 'previous'),
-    text: `${a.title} with ${inviteeName} is now with ${hosts[0]?.name ?? 'another host'}. You don't need to do anything.`,
+    text: `${a.title} with ${inviteeName} is now with ${hostNameFor(hosts[0]?.name) ?? 'another host'}. You don't need to do anything.`,
     path: '/dashboard/bookings',
   };
 }
@@ -677,7 +734,7 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
         text: [
           `Hi ${inviteeName},`,
           '',
-          `Your booking for ${a.title} on ${at.when} is now with ${host.name}. The time is the same.`,
+          `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? 'another host'}. The time is the same.`,
           whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}),
           '',
           'To change or cancel it, use the link in your confirmation email.',
@@ -688,12 +745,113 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
   }
   const told = [...(host ? [handedToYou(loaded, at.hostWhen)] : []), ...(previousHost ? [handedAway(loaded, previousHost)] : [])];
   await Promise.all(told.map(notice => bestEffort(notice, `handover notice ${booking.id}`)));
-  await clearHandover(db, booking);
+  await settleChanges(db, booking);
 }
 
-/** Everyone was told of the change of host; one made meanwhile (a newer version) keeps its own. */
-async function clearHandover(db: PrismaClient, booking: Loaded['booking']): Promise<void> {
-  await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null}});
+/** Everyone was told of the change of host or place; one made meanwhile (a newer version) keeps its own. */
+async function settleChanges(db: PrismaClient, booking: Loaded['booking']): Promise<void> {
+  await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null, placeChanged: 0}});
+}
+
+/** What a changed place is called in an email. */
+const placeWord = (location: StoredLocation) => (location.kind === 'IN_PERSON' ? 'address' : location.kind === 'PHONE_HOST' ? 'number to call' : 'joining link');
+
+/** To each host: the booking has another address, number or link. */
+function placeNotices(loaded: Loaded, hostWhen: string): Notice[] {
+  const {booking, inviteeName, hosts} = loaded;
+  const a = booking.appointment;
+  const where = locationOf(booking);
+  return hosts.map(host => ({
+    to: host.email,
+    key: `booking-${booking.id}-place-v${booking.version}-h${host.id}`,
+    subject: `New ${placeWord(where)}: ${a.title}`,
+    text: [`${a.title} with ${inviteeName} on ${hostWhen} has a new ${placeWord(where)}. The time is the same.`, whereLine(where, {platform: meetsOnPlatform(loaded)}, true)].join('\n'),
+    path: '/dashboard/bookings',
+  }));
+}
+
+/** Another address, number or link at the same time: the client first (it is tried again when busy), then the hosts. */
+async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName} = loaded;
+  const a = booking.appointment;
+  const where = locationOf(booking);
+  const word = placeWord(where);
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `New ${word}: ${a.title}`,
+        key: `booking-${booking.id}-place-v${booking.version}-invitee`,
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your booking for ${a.title} on ${at.when} has a new ${word}. The time is the same.`,
+          whereLine(where, {platform: meetsOnPlatform(loaded)}),
+          '',
+          'The calendar file in your confirmation email now has it too. To change or cancel the booking, use the link in that email.',
+          ...(booking.guests.length ? ['', "We don't email your guests: please let them know."] : []),
+        ].join('\n'),
+      },
+      `place notice ${booking.id}`
+    );
+  }
+  // Changed on the service for all its bookings (1): the hosts are not sent an email for each.
+  if (booking.placeChanged > 1) await Promise.all(placeNotices(loaded, at.hostWhen).map(notice => bestEffort(notice, `place notice ${booking.id}`)));
+  await settleChanges(db, booking);
+}
+
+/** The client was told they missed it, and that was a mistake. Once: it marks the booking as confirmed again. */
+async function sendNoShowUndone(db: PrismaClient, loaded: Loaded, when: string): Promise<void> {
+  const {booking, inviteeEmail, inviteeName} = loaded;
+  const a = booking.appointment;
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `Our mistake: ${a.title}`,
+        key: `booking-${booking.id}-attended-v${booking.version}`,
+        text: [`Hi ${inviteeName},`, '', `We told you that you missed ${a.title} on ${when}. That was our mistake, and it is put right. You don't need to do anything.`].join('\n'),
+      },
+      `no-show correction ${booking.id}`
+    );
+  }
+  await db.booking.updateMany({where: {id: booking.id, status: 'CONFIRMED'}, data: {lastNotice: `confirmed:${booking.startsAt.getTime()}`}});
+}
+
+/**
+ * A host (or staff) writes to the client of one booking. They never see the address: a reply goes to the business's
+ * contact address, when there is one. What they wrote is a value the platform fills in and escapes, and is not kept.
+ */
+export async function sendClientMessage(db: PrismaClient, bookingId: number, from: string | null | undefined, message: string): Promise<'sent' | 'no_email' | 'not_sent'> {
+  const loaded = await loadForEmail(db, bookingId);
+  if (!loaded?.inviteeEmail) return 'no_email';
+  const {booking, contact} = loaded;
+  try {
+    await sendNotice({
+      to: loaded.inviteeEmail,
+      contact,
+      subject: 'About your booking: {{event}}',
+      // Pressed twice in a minute: one email.
+      key: `booking-${booking.id}-message-${(await sha256Hex(message)).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
+      text: ['Hi {{invitee_name}},', '{{host}} wrote to you about {{event}} on {{when}}:', '{{message}}', ...(contact.contactEmail ? ['You can reply to this email.'] : [])].join('\n\n'),
+      template: {
+        ref: 'booking-message',
+        variables: {
+          invitee_name: loaded.inviteeName,
+          host: hostNameFor(from) ?? 'Your host',
+          event: booking.appointment.title,
+          when: formatWhen(booking.startsAt, booking.timezone),
+          message,
+        },
+      },
+    });
+    return 'sent';
+  } catch (error) {
+    console.warn(`[bookings] message ${booking.id}: ${(error as Error).message}`);
+    return 'not_sent';
+  }
 }
 
 /**
@@ -796,6 +954,7 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
         'Here is the link to your booking again.',
         `${a.title} (${minutesOf(booking)} minutes)`,
         `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
+        ...withLine(loaded),
         whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}),
         '',
         `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
@@ -923,7 +1082,12 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       WHERE b."ends_at" < ${new Date(now.getTime() - 90 * 86_400_000)}
       ORDER BY s."booking_id" LIMIT 5000
     )`;
-  // 8. A host's interval of a booking that is no longer on (cancelled, a released hold) goes 13 months after it
+  // 8. The Google calendar of an account that is gone, and what it blocked (a handful of rows; accounts are the platform's
+  //    to delete, so nothing cascades).
+  await db.$executeRaw`
+    WITH c AS (DELETE FROM "host_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id") RETURNING "host_id")
+    DELETE FROM "busy_blocks" WHERE "kind" = 2 AND "host_id" IN (SELECT "host_id" FROM c)`;
+  // 9. A host's interval of a booking that is no longer on (cancelled, a released hold) goes 13 months after it
   //    ended (the design keeps `booking_hosts` 13 months), 5,000 at a time (partial index
   //    `booking_hosts_blocked_to_inactive_idx`). Active ones stay: they say who a booking is with.
   await db.$executeRaw`

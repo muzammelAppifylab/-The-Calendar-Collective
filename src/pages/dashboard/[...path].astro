@@ -27,6 +27,8 @@ const back = encodeURIComponent(`${Astro.url.pathname}${Astro.url.search}`);
 // shell sends a signed-out visitor to sign in).
 const open = viewer.state === 'user' || config.preview;
 const name = site?.name ?? SITE.name;
+// Somebody opened the invitation they were sent, and isn't signed in yet.
+const invited = /^\/dashboard\/invite\/?$/.test(Astro.url.pathname);
 ---
 
 <App site={site} viewer={viewer} title="Dashboard">
@@ -52,8 +54,12 @@ const name = site?.name ?? SITE.name;
                 <path d="M8 10V7a4 4 0 0 1 8 0v3" />
               </svg>
             </span>
-            <h1>Sign in to continue</h1>
-            <p class="gate-lede">Your dashboard on {name} is for signed-in members. Sign in, or create a free account in a minute.</p>
+            <h1>{invited ? 'You have been invited' : 'Sign in to continue'}</h1>
+            <p class="gate-lede">
+              {invited
+                ? `Join the team on ${name}. Sign in, or create an account with the email address the invitation was sent to, and accept it on the next page.`
+                : `Your dashboard on ${name} is for signed-in members. Sign in, or create a free account in a minute.`}
+            </p>
             <div class="gate-actions">
               <a class="button" href={`/account/login/?next=${back}`}>Sign in</a>
               <a class="button ghost" href={`/account/register/?next=${back}`}>Create an account</a>
@@ -70,3 +76,16 @@ const name = site?.name ?? SITE.name;
     )
   }
 </App>
+
+<script>
+  import {INVITE_KEY} from '../../lib/invite';
+
+  // The invitation's token is after the `#`, which signing in loses: this tab keeps it (src/portal/screens/invite.tsx).
+  if (/^\/dashboard\/invite\/?$/.test(location.pathname) && location.hash.length > 1) {
+    try {
+      sessionStorage.setItem(INVITE_KEY, location.hash.slice(1));
+    } catch {
+      // Storage is off: they open the link again after signing in.
+    }
+  }
+</script>

@@ -138,11 +138,17 @@ export async function confirmPaidBooking(checkout: Checkout): Promise<boolean> {
 export async function settleBookingPayment(db: NonNullable<ReturnType<typeof getDb>>, id: number, checkoutId: string): Promise<boolean> {
   let outcome: 'confirmed' | 'taken' | null;
   try {
-    outcome = await settlePaid(db, id, checkoutId, false);
+    try {
+      outcome = await settlePaid(db, id, checkoutId);
+    } catch (error) {
+      // Letting their own other hold go didn't make this one possible: undone, so that hold stays theirs to pay.
+      if (!(error instanceof StillTaken)) throw error;
+      outcome = await settlePaid(db, id, checkoutId, {keepOwnHolds: true});
+    }
   } catch (error) {
     // The backstop (another path took the time without our lock): settle it as taken, in a new transaction.
     if (!isOverlapError(error)) throw error;
-    outcome = await settlePaid(db, id, checkoutId, true);
+    outcome = await settlePaid(db, id, checkoutId, {forceTaken: true, keepOwnHolds: true});
   }
   if (!outcome) {
     // Paid for a booking that was cancelled another way meanwhile (the host, the invitee, a failed
@@ -188,8 +194,16 @@ export async function markBookingRefunded(db: Pick<NonNullable<ReturnType<typeof
     WHERE "checkout_id" = ${checkoutId} AND "refunded_at" IS NULL`;
 }
 
+/** Rolls `settlePaid` back: the time is gone even without the buyer's own other holds. */
+class StillTaken extends Error {}
+
 /** One transaction: the hosts' locks, the lapsed holds in the way freed, then ONE statement that confirms it or marks the refund. */
-async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number, checkoutId: string, forceTaken: boolean): Promise<'confirmed' | 'taken' | null> {
+async function settlePaid(
+  db: NonNullable<ReturnType<typeof getDb>>,
+  id: number,
+  checkoutId: string,
+  {forceTaken = false, keepOwnHolds = false}: {forceTaken?: boolean; keepOwnHolds?: boolean} = {}
+): Promise<'confirmed' | 'taken' | null> {
   return db.$transaction(async tx => {
     const hosts = await tx.bookingHost.findMany({where: {bookingId: id}, select: {hostId: true}});
     const keys = [...new Set(hosts.map(h => h.hostId))];
@@ -216,6 +230,24 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
       WHERE me."id" = ${id} AND x."appointment_id" = me."appointment_id" AND x."id" <> me."id"
         AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id"))
         AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."released_at" IS NULL AND x."ends_at" <= now()`;
+    // They left this checkout, booked again, and this payment came through after all: it is what they paid for, so the
+    // other hold, unpaid, is let go (never "taken" by themselves). Where a client may book several times, only one at
+    // this same time. Should that one be paid too, it is confirmed when its time is free, else a refund is owed.
+    const [own] = keepOwnHolds
+      ? []
+      : await tx.$queryRaw<{n: number}[]>`
+          WITH mine AS (
+            UPDATE "bookings" x SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout', "cancelled_at" = now(),
+              "hold_expires_at" = NULL, "version" = x."version" + 1, "updated_at" = now()
+            FROM "bookings" me JOIN "appointments" ap ON ap."id" = me."appointment_id"
+            WHERE me."id" = ${id} AND (me."status" = 'PENDING_PAYMENT' OR (me."status" = 'CANCELLED' AND me."cancel_reason" = 'payment_timeout'))
+              AND x."id" <> me."id" AND x."appointment_id" = me."appointment_id" AND x."user_id" = me."user_id" AND x."status" = 'PENDING_PAYMENT'
+              AND (NOT ap."allow_repeat" OR x."starts_at" = me."starts_at")
+            RETURNING x."id"
+          ),
+          ${releaseHosts(Prisma.sql`mine`)},
+          ${linkUsesBack(Prisma.sql`mine`)}
+          SELECT count(*)::int AS n FROM mine`;
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
@@ -279,6 +311,7 @@ async function settlePaid(db: NonNullable<ReturnType<typeof getDb>>, id: number,
       -- Its effects (meeting, confirmation, reminder; or the refund notices) go through the outbox, with it.
       fx AS (${enqueueFrom(Prisma.sql`b`)})
       SELECT (SELECT "id" FROM b) AS id, (SELECT taken FROM g) AS taken`;
+    if (row?.taken && own?.n) throw new StillTaken();
     if (!row?.id) return null;
     // A round-robin booking cancelled when its hold ran out gave its count back: it counts again.
     if (!row.taken) await recountRevived(tx, id);

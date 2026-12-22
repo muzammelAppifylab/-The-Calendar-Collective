@@ -764,3 +764,28 @@
 #f-webhook-url {
   overflow-wrap: anywhere;
 }
+
+/* Google Calendar on Availability (src/portal/screens/google-calendar.tsx). */
+.calendar-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.calendar-steps code,
+.calendar-id,
+#f-calendar-share {
+  overflow-wrap: anywhere;
+}
+
+/* Your bookings (src/portal/screens/my-bookings.tsx): on a phone the status and the buttons go under the text. */
+@media (max-width: 640px) {
+  .my-booking {
+    flex-wrap: wrap;
+  }
+
+  .my-booking .list-row-text {
+    flex-basis: 100%;
+  }
+}

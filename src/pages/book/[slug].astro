@@ -139,7 +139,7 @@ const initials = (name: string) =>
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare>
+    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={settings?.settings.privacyUrl}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge />}
@@ -345,7 +345,10 @@ const initials = (name: string) =>
                   )
                 }
 
-                <p class="guest-form-policy">You can cancel or reschedule {changeWindowText(appointment.cancelCutoffMin)}.</p>
+                <p class="guest-form-policy">
+                  You can cancel or reschedule {changeWindowText(appointment.cancelCutoffMin)}.
+                  {settings?.settings.privacyUrl && <>Your details are used as our <a href={settings.settings.privacyUrl} rel="noopener noreferrer" target="_blank">privacy policy</a> says.</>}
+                </p>
                 <p class="notice" data-form-status hidden></p>
                 <button class="button button-lg" type="submit">{submitLabel}</button>
               </form>
@@ -409,7 +412,7 @@ const initials = (name: string) =>
                   {appointment.host ? initials(appointment.host.name) : <Icon name={locationIcon(places[0]?.kind ?? 'PLATFORM_MEETING')} size={18} />}
                 </span>
                 <div>
-                  {appointment.host && <p class="bk-pass-strong"><span class="visually-hidden">With </span>{appointment.host.name}</p>}
+                  <p class="bk-pass-strong" data-confirm-host hidden={!appointment.host}><span class="visually-hidden">With </span><span data-confirm-host-name>{appointment.host?.name}</span></p>
                   <p class="bk-pass-hint" data-confirm-where>{whereHint(places[0]?.kind, places[0]?.value)}</p>
                 </div>
               </div>
@@ -938,7 +941,7 @@ const initials = (name: string) =>
       gatewaysShown = true;
     }
 
-    type ConfirmedBooking = {startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation};
+    type ConfirmedBooking = {host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation};
 
     function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
       root.hidden = true;
@@ -946,6 +949,11 @@ const initials = (name: string) =>
       const lede = $('[data-confirm-lede]', done);
       // In full: a typing mistake is seen here, while the page is still open.
       lede.textContent = email ? `A confirmation is on its way to ${email}. Not right? Tell us and we’ll correct it.` : 'A confirmation is on its way to your email.';
+      // Whose turn it was, on a service several people share.
+      if (booking.host) {
+        $('[data-confirm-host-name]', done).textContent = booking.host;
+        $('[data-confirm-host]', done).hidden = false;
+      }
       const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
       $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
       $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');

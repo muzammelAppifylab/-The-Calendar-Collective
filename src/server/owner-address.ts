@@ -1,0 +1,28 @@
+import {OWNER_EMAIL_DOMAIN} from '../platform/auth/owner';
+import type {PrismaClient} from '../platform/db';
+
+/**
+ * The site owner signs in through the platform, so their account has a placeholder address nothing can reach
+ * (`owner-…@owner.invalid`) and, until they change it, the name "Site owner". When they host, their booking emails go
+ * to the address they gave in Booking settings (`owner_email`), else to the business's contact address.
+ */
+const isPlaceholder = (email: string) => email.endsWith(`@${OWNER_EMAIL_DOMAIN}`);
+
+const PLACEHOLDER_NAME = 'Site owner';
+
+/** A host's name as a client may read it: null while the owner hasn't given theirs. */
+export const hostNameFor = (name: string | null | undefined): string | null => (name && name !== PLACEHOLDER_NAME ? name : null);
+
+/** "Ana", "Ana and Ben", "Ana, Ben and Chris". */
+export const joinNames = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+
+/**
+ * These people, with the owner's placeholder address replaced by one that reaches them; `''` when there is none yet
+ * (an email to nobody is skipped). One small read, and only when the owner is among them.
+ */
+export async function withOwnerAddress<T extends {email: string}>(db: Pick<PrismaClient, 'platformSetting'>, people: T[]): Promise<T[]> {
+  if (!people.some(p => isPlaceholder(p.email))) return people;
+  const row = await db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, contactEmail: true}});
+  const email = row?.ownerEmail ?? row?.contactEmail ?? '';
+  return people.map(p => (isPlaceholder(p.email) ? {...p, email} : p));
+}

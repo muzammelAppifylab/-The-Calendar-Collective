@@ -22,6 +22,7 @@ import {
   type LegacyLocationKind,
   type LocationKind,
   LOCATION_HAS_VALUE,
+  type PlaceChange,
   isLocationKind,
   minutesToTime,
   normalizePhone,
@@ -74,6 +75,7 @@ import {loadBookingSettings} from './booking-settings';
 import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredLocation} from '../locations';
 import {enqueueFrom, kickEffects} from '../effects';
 import {lockCalendars} from '../host-locks';
+import {hostNameFor} from '../owner-address';
 
 /**
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
@@ -197,107 +199,110 @@ export const clearSitemap = () => cache.del(SITEMAP_KEY);
  */
 export async function loadLiveAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
-  return cache.getOrSet(cacheKey(slug), DAY_SECONDS, async () => {
-    const since = new Date(Date.now() - 2 * DAY_SECONDS * 1000);
-    const row = await db.appointment.findFirst({
-      where: {slug, status: 'LIVE'},
-      select: {
-        id: true,
-        tag: true,
-        slug: true,
-        type: true,
-        title: true,
-        description: true,
-        durationMin: true,
-        durationOptions: true,
-        slotStepMin: true,
-        ...legacySelect,
-        locations: locationsSelect,
-        hostId: true,
-        visibility: true,
-        bufferBeforeMin: true,
-        bufferAfterMin: true,
-        timezone: true,
-        bookingWindowDays: true,
-        minNoticeMin: true,
-        capacity: true,
-        confirmationRedirectUrl: true,
-        allowGuests: true,
-        cancelCutoffMin: true,
-        maxPerDay: true,
-        maxPerWeek: true,
-        maxPerMonth: true,
-        scheduleId: true,
-        assignment: true,
-        rrMode: true,
-        pool: {where: {active: true}, select: {userId: true, priority: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
-        weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
-        dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
-        schedule: {
-          select: {
-            timezone: true,
-            weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
-            dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
-          },
+  return cache.getOrSet(cacheKey(slug), DAY_SECONDS, () => readAppointment(db, slug, ['LIVE']));
+}
+
+/** The read behind `loadLiveAppointment`, never cached itself. */
+async function readAppointment(db: PrismaClient, slug: string, statuses: AppointmentStatus[]): Promise<LiveAppointment | null> {
+  const since = new Date(Date.now() - 2 * DAY_SECONDS * 1000);
+  const row = await db.appointment.findFirst({
+    where: {slug, status: {in: statuses}},
+    select: {
+      id: true,
+      tag: true,
+      slug: true,
+      type: true,
+      title: true,
+      description: true,
+      durationMin: true,
+      durationOptions: true,
+      slotStepMin: true,
+      ...legacySelect,
+      locations: locationsSelect,
+      hostId: true,
+      visibility: true,
+      bufferBeforeMin: true,
+      bufferAfterMin: true,
+      timezone: true,
+      bookingWindowDays: true,
+      minNoticeMin: true,
+      capacity: true,
+      confirmationRedirectUrl: true,
+      allowGuests: true,
+      cancelCutoffMin: true,
+      maxPerDay: true,
+      maxPerWeek: true,
+      maxPerMonth: true,
+      scheduleId: true,
+      assignment: true,
+      rrMode: true,
+      pool: {where: {active: true}, select: {userId: true, priority: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
+      weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
+      dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
+      schedule: {
+        select: {
+          timezone: true,
+          weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
+          dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
         },
-        questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
-        prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
       },
-    });
-    if (!row) return null;
-    const hours = row.schedule ?? row;
-    const pooled = row.assignment !== 'SINGLE';
-    // The host's (and, pooled, every pool host's) name and limits: two reads, together.
-    const ids = [...new Set([row.hostId, ...(pooled ? row.pool.map(p => p.userId) : [])].filter((id): id is number => typeof id === 'number'))];
-    const [users, profiles] = ids.length
-      ? await Promise.all([
-          db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length}),
-          db.hostProfile.findMany({where: {userId: {in: ids}}, select: {userId: true, maxPerDay: true, maxPerWeek: true, maxPerMonth: true}, take: ids.length}),
-        ])
-      : [[], []];
-    const names = new Map(users.map(u => [u.id, u.name]));
-    const limitsBy = new Map(profiles.map(p => [p.userId, limitsOf(p)]));
-    const profile = row.hostId ? limitsBy.get(row.hostId) : undefined;
-    // A host who is no longer an active user is left out of the pool (never booked, never required).
-    const pool: LivePoolHost[] = pooled
-      ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null}))
-      : [];
-    return {
-      id: row.id,
-      tag: row.tag,
-      slug: row.slug,
-      type: row.type as AppointmentType,
-      title: row.title,
-      description: row.description,
-      durationMin: row.durationMin,
-      durationOptions: durationsOf(row),
-      slotStepMin: row.slotStepMin,
-      locations: locationsOf(row),
-      hostId: row.hostId,
-      hostName: row.hostId ? (names.get(row.hostId) ?? null) : null,
-      visibility: row.visibility as AppointmentVisibility,
-      bufferBeforeMin: row.bufferBeforeMin,
-      bufferAfterMin: row.bufferAfterMin,
-      timezone: row.schedule?.timezone ?? row.timezone,
-      bookingWindowDays: row.bookingWindowDays,
-      minNoticeMin: row.minNoticeMin,
-      capacity: row.capacity,
-      confirmationRedirectUrl: row.confirmationRedirectUrl,
-      allowGuests: row.allowGuests,
-      cancelCutoffMin: row.cancelCutoffMin,
-      scheduleId: row.scheduleId,
-      weekly: hours.weeklyHours,
-      overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
-      questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
-      priceKeys: row.prices.map(p => p.priceKey),
-      limits: limitsOf(row),
-      hostLimits: profile ?? null,
-      assignment: row.assignment as Assignment,
-      rrMode: row.rrMode as RrMode,
-      pool,
-      hostGone: !pooled && row.hostId !== null && !names.has(row.hostId),
-    } satisfies LiveAppointment;
+      questions: {select: {id: true, label: true, kind: true, required: true, choices: true}, orderBy: {position: 'asc'}, take: L.questions},
+      prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
+    },
   });
+  if (!row) return null;
+  const hours = row.schedule ?? row;
+  const pooled = row.assignment !== 'SINGLE';
+  // The host's (and, pooled, every pool host's) name and limits: two reads, together.
+  const ids = [...new Set([row.hostId, ...(pooled ? row.pool.map(p => p.userId) : [])].filter((id): id is number => typeof id === 'number'))];
+  const [users, profiles] = ids.length
+    ? await Promise.all([
+        db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length}),
+        db.hostProfile.findMany({where: {userId: {in: ids}}, select: {userId: true, maxPerDay: true, maxPerWeek: true, maxPerMonth: true}, take: ids.length}),
+      ])
+    : [[], []];
+  const names = new Map(users.map(u => [u.id, u.name]));
+  const limitsBy = new Map(profiles.map(p => [p.userId, limitsOf(p)]));
+  const profile = row.hostId ? limitsBy.get(row.hostId) : undefined;
+  // A host who is no longer an active user is left out of the pool (never booked, never required).
+  const pool: LivePoolHost[] = pooled
+    ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null}))
+    : [];
+  return {
+    id: row.id,
+    tag: row.tag,
+    slug: row.slug,
+    type: row.type as AppointmentType,
+    title: row.title,
+    description: row.description,
+    durationMin: row.durationMin,
+    durationOptions: durationsOf(row),
+    slotStepMin: row.slotStepMin,
+    locations: locationsOf(row),
+    hostId: row.hostId,
+    hostName: row.hostId ? (names.get(row.hostId) ?? null) : null,
+    visibility: row.visibility as AppointmentVisibility,
+    bufferBeforeMin: row.bufferBeforeMin,
+    bufferAfterMin: row.bufferAfterMin,
+    timezone: row.schedule?.timezone ?? row.timezone,
+    bookingWindowDays: row.bookingWindowDays,
+    minNoticeMin: row.minNoticeMin,
+    capacity: row.capacity,
+    confirmationRedirectUrl: row.confirmationRedirectUrl,
+    allowGuests: row.allowGuests,
+    cancelCutoffMin: row.cancelCutoffMin,
+    scheduleId: row.scheduleId,
+    weekly: hours.weeklyHours,
+    overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
+    questions: row.questions.map(q => ({id: q.id, label: q.label, kind: q.kind as QuestionKind, required: q.required, options: choicesOf(q.choices)})),
+    priceKeys: row.prices.map(p => p.priceKey),
+    limits: limitsOf(row),
+    hostLimits: profile ?? null,
+    assignment: row.assignment as Assignment,
+    rrMode: row.rrMode as RrMode,
+    pool,
+    hostGone: !pooled && row.hostId !== null && !names.has(row.hostId),
+  } satisfies LiveAppointment;
 }
 
 /**
@@ -305,9 +310,10 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
  * still taking bookings, is not "harmless while old"): the cached rules, with LIVE and the price keys read fresh from
  * the row beside them (one small query, in parallel). A clear that missed (a failed `del`) can't take a booking
  * on an unpublished appointment, or book a now-paid one free; the stale entry is cleared on the way.
- * Null too when its host has left (`hostGone`), except for staff giving its bookings to somebody else.
+ * Null too when its host has left (`hostGone`). `forStaff`: moving a booking it already has, so neither a host who left nor
+ * a service that takes no new bookings (a draft) stands in the way.
  */
-export async function loadBookableAppointment(db: PrismaClient, slug: string, o: {evenIfHostGone?: boolean} = {}): Promise<LiveAppointment | null> {
+export async function loadBookableAppointment(db: PrismaClient, slug: string, o: {forStaff?: boolean} = {}): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
   const [cached, fresh] = await Promise.all([
     loadLiveAppointment(db, slug),
@@ -316,11 +322,11 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
       select: {id: true, prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys}},
     }),
   ]);
-  if (!cached || (cached.hostGone && !o.evenIfHostGone)) return null;
-  if (!fresh || fresh.id !== cached.id) {
-    await cache.del(cacheKey(slug));
-    return null;
+  if (!cached || !fresh || fresh.id !== cached.id) {
+    if (cached) await cache.del(cacheKey(slug));
+    return !fresh && o.forStaff ? readAppointment(db, slug, ['DRAFT']) : null;
   }
+  if (cached.hostGone && !o.forStaff) return null;
   return {...cached, priceKeys: fresh.prices.map(p => p.priceKey)};
 }
 
@@ -477,10 +483,13 @@ export function slotsOf(a: LiveAppointment, loaded: LoadedIntervals, range: {sta
 
 /** Who the booking page names as the host: round robin none (picked per booking); collective its organizer. */
 function hostOnPage(a: LiveAppointment): {name: string} | null {
-  if (!isPooled(a)) return a.hostName ? {name: a.hostName} : null;
+  if (!isPooled(a)) {
+    const own = hostNameFor(a.hostName);
+    return own ? {name: own} : null;
+  }
   if (a.assignment === 'ROUND_ROBIN') return null;
   const organizer = organizerOf(a);
-  const name = a.pool.find(p => p.userId === organizer)?.name;
+  const name = hostNameFor(a.pool.find(p => p.userId === organizer)?.name);
   return name ? {name} : null;
 }
 
@@ -1468,8 +1477,8 @@ class EditRefused extends Error {
  * The old and new calendars' advisory locks first, ascending, as every booking takes them, so nothing is
  * booked on either meanwhile. Then ONE statement moves them only when none falls on time the new host has
  * taken (their bookings and holds, time off, outside calendars; buffers included), gives each a new
- * version and queues its effects (its platform meeting is made again for the new host; the start is the
- * same, so nobody is told it moved). False, and nothing moved, on a clash.
+ * version and queues its effects (its platform meeting is made again for the new host; the client and both
+ * hosts are told who has it now). False, and nothing moved, on a clash.
  */
 async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: number, from: number, to: number): Promise<boolean> {
   await tx.$executeRaw(lockCalendars([from, to]));
@@ -1493,7 +1502,9 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
           WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span")
     ),
     moved AS (
-      UPDATE "bookings" b SET "host_id" = ${to}, "version" = b."version" + 1, "updated_at" = now()
+      -- Who had it, until everyone was told (booking-notices.ts).
+      UPDATE "bookings" b SET "host_id" = ${to}, "handed_from_host_id" = COALESCE(b."handed_from_host_id", NULLIF(${from}::int, 0)),
+        "version" = b."version" + 1, "updated_at" = now()
       FROM up WHERE b."id" = up."id" AND (SELECT "n" FROM clash) = 0
       RETURNING b."id", b."version", b."status"
     ),
@@ -1506,6 +1517,43 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
     SELECT (SELECT "n" FROM clash) AS "clashes", (SELECT count(*) FROM h)::int AS "intervals"`;
   return row?.clashes === 0;
 }
+
+/** The kinds whose value is the host's own: an address, a number, a link. */
+const PLACE_KINDS = ['IN_PERSON', 'PHONE_HOST', 'LINK'] as const;
+
+/**
+ * What an edit of the locations left behind: for each kind whose old address, number or link is gone and that has ONE
+ * now, the old values and the new one. (With two addresses nobody can say which one a booking should get.) Pure.
+ */
+export function movedPlaces(before: readonly {kind: string; value: string | null}[], after: readonly {kind: string; value: string | null}[]): PlaceChange[] {
+  return PLACE_KINDS.flatMap(kind => {
+    const now = after.flatMap(l => (l.kind === kind && l.value ? [l.value] : []));
+    const from = before.flatMap(l => (l.kind === kind && l.value && !now.includes(l.value) ? [l.value] : []));
+    return from.length && now.length === 1 ? [{kind, from, to: now[0]!}] : [];
+  });
+}
+
+/** This service's bookings still to come that meet at one of `from`. */
+const stillAt = (appointmentId: number, change: Pick<PlaceChange, 'kind' | 'from'>) => ({
+  appointmentId,
+  // One still at the checkout too: its confirmation must give the new place.
+  status: {in: ['CONFIRMED', 'PENDING_PAYMENT']},
+  endsAt: {gt: new Date()},
+  locationKind: change.kind,
+  locationValue: {in: change.from},
+});
+
+/** `{kind, from}`: which bookings to bring to the service's address, number or link of that kind. */
+const placesBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const kind = PLACE_KINDS.find(k => k === v.kind);
+  const from = Array.isArray(v.from) ? v.from.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= L.url).slice(0, L.locations) : [];
+  if (!kind || !from.length) return c.json(invalid({from: 'Choose what to change.'}), 422);
+  return {kind, from};
+});
+
+/** Bookings brought to a new place in one go. */
+const PLACES_MAX = 2000;
 
 /* ------------------------------ host limits ------------------------------ */
 
@@ -1847,7 +1895,64 @@ export const appointmentRoutes = new Hono()
           })
         : null,
     ]);
-    return c.json({appointment: toAdmin(row, hosts)});
+    // Bookings keep the place they were made with: say how many are still at one that is gone.
+    const moved = locations === undefined ? [] : movedPlaces(before.locations, row.locations);
+    const counts = await Promise.all(moved.map(m => db.booking.count({where: stillAt(row.id, m), take: PLACES_MAX})));
+    const places = moved.flatMap((m, i) => (counts[i] ? [{...m, bookings: counts[i]}] : []));
+    return c.json({appointment: toAdmin(row, hosts), places});
+  })
+
+  // How many bookings are still to come: asked before a new host takes them all over.
+  .get('/manage/:id/upcoming', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const found = id ? await db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!})}, select: {id: true, hostId: true}}) : null;
+    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    // The ones `takeOverBookings` moves: one already handed to somebody else stays with them.
+    const bookings = await db.booking.count({
+      where: {appointmentId: found.id, status: 'CONFIRMED', endsAt: {gt: new Date()}, OR: [{hostId: null}, {hostId: found.hostId}]},
+      take: 1000,
+    });
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({bookings});
+  })
+
+  // The service moved: its bookings still at the old address, number or link get the new one, and each client is told.
+  .post('/manage/:id/places', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), placesBody, withDb, async c => {
+    const db = c.var.db;
+    const me = c.var.viewer.id!;
+    const id = idOf(c.req.param('id'));
+    const {kind, from} = c.req.valid('json');
+    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const found = id
+      ? await db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: me})}, select: {id: true, locations: {where: {kind}, select: {value: true}, take: L.locations}}})
+      : null;
+    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    const to = found.locations[0]?.value;
+    if (found.locations.length !== 1 || !to) return c.json(problem('not_allowed', 'This service has no single place of that kind now. Change each booking on its own instead.'), 409);
+    const [row] = await db.$queryRaw<{changed: number}[]>`
+      WITH p AS (
+        UPDATE "bookings" b SET "location_value" = ${to}, "updated_at" = now(),
+          -- Unpaid: nobody was told the old place yet.
+          "place_changed" = CASE WHEN b."status" = 'CONFIRMED' THEN GREATEST(b."place_changed", 1) ELSE b."place_changed" END,
+          "version" = b."version" + CASE WHEN b."status" = 'CONFIRMED' THEN 1 ELSE 0 END
+        WHERE b."id" IN (
+          SELECT x."id" FROM "bookings" x
+          WHERE x."appointment_id" = ${found.id} AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."ends_at" > now()
+            AND x."location_kind" = ${kind} AND x."location_value" = ANY(${from}::text[]) AND x."location_value" <> ${to}
+          ORDER BY x."starts_at" LIMIT ${PLACES_MAX}
+        ) AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+        RETURNING b."id", b."version", b."status"
+      ),
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM p WHERE "status" = 'CONFIRMED')`)})
+      SELECT (SELECT count(*) FROM p)::int AS changed`;
+    const changed = row?.changed ?? 0;
+    if (changed) {
+      await audit(db, {actorUserId: me, action: 'booking_places_changed', target: ['appointment', found.id], meta: {kind, bookings: changed}});
+      background(c, kickEffects(c.req.url));
+    }
+    return c.json({changed});
   })
 
   .delete('/manage/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {

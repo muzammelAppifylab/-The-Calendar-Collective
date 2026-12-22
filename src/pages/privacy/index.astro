@@ -1,0 +1,39 @@
+---
+/**
+ * `/privacy/`: the footer's link. Goes to the business's own policy when it gave one (Booking settings); until then,
+ * the plain facts of what this site keeps when somebody books. Rendered on request, so a new link counts at once.
+ */
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const [{site, viewer}, found] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const settings = found?.settings;
+if (settings?.privacyUrl) return Astro.redirect(settings.privacyUrl, 302);
+---
+
+<Base site={site} viewer={viewer} title="Privacy" description="What this site keeps when you book, and how to have it removed." noindex>
+  <main id="main" tabindex="-1" class="wrap narrow section">
+    <h1>Privacy</h1>
+    <p class="lede">What this site keeps when you book.</p>
+    <ul>
+      <li>Your name and email address, and your phone number and answers when the booking form asks for them.</li>
+      <li>The service, the time and the place you booked, and the email addresses of guests you add.</li>
+      <li>They are used to hold your booking and to email you about it. The people you book with see your name, phone number and answers.</li>
+      <li>If the person you book with connected their Google Calendar, your first name, the service and the time are written into it.</li>
+      <li>The business may pass bookings on to other tools it uses.</li>
+      <li>Payments are taken by a payment provider: your card details never reach this site.</li>
+    </ul>
+    <p>To see what is kept about you, or to have it removed, get in touch with the business you booked with.</p>
+    <ContactLine contact={settings} />
+  </main>
+</Base>

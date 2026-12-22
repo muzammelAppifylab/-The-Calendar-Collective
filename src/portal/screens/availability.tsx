@@ -17,6 +17,7 @@ import {
   weekOf,
   weeklyPayload,
 } from '../hours-editor';
+import {GoogleCalendarCard} from './google-calendar';
 import {browserTimeZone, hostsQuery, scheduleQuery, schedulesQuery, timeOffBookingsQuery, timeOffQuery} from '../queries';
 import {useMe} from '../shared';
 import {
@@ -47,7 +48,7 @@ import {
 
 /**
  * `/dashboard/availability`: a host's reusable schedules and their time off (`/site-api/schedules`,
- * `/site-api/time-off`). Appointments LINK to a schedule (picked in the appointment form), so editing
+ * `/site-api/time-off`), and their Google calendar (google-calendar.tsx). Appointments LINK to a schedule (picked in the appointment form), so editing
  * one here changes every appointment that uses it. Time off blocks every appointment the host has.
  * Holders of `manageSchedules` + `manageUsers` can pick another host; the server checks again. A viewer with
  * only `seeSetup` (the store demo) sees every host's, read-only: nothing to create, edit or delete.
@@ -623,6 +624,7 @@ export function Availability() {
         />
       </Card>
       <LoadMore query={timeOff} />
+      <GoogleCalendarCard key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
       <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
       <TimeOffDrawer open={timeOffDrawer !== null} editing={typeof timeOffDrawer === 'object' ? timeOffDrawer : null} hostId={hostId} onClose={() => setTimeOffDrawer(null)} />
     </div>

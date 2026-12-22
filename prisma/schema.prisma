@@ -728,6 +728,9 @@ model Booking {
   hostId             Int?      @map("host_id")
   /// The host it was with before it changed hands, until the emails about it have gone (`users.id`, no foreign key).
   handedFromHostId   Int?      @map("handed_from_host_id")
+  /// Its address, number or link was changed after it was booked, and who still has to hear of it:
+  /// 0 nobody, 1 the client, 2 the client and the hosts.
+  placeChanged       Int       @default(0) @map("place_changed") @db.SmallInt
   /// The staff member who booked it for the client (`users.id`, no foreign key); null = the client did.
   createdById        Int?      @map("created_by_id")
   /// The location the invitee chose (an `appointment_locations` kind), kept as it was then; `locationValue`
@@ -827,15 +830,16 @@ model BookingFxQueue {
   @@map("booking_fx_queue")
 }
 
-/// One row per external write a booking made: for now its platform meeting (`target` =
-/// `platform_meeting`, `external_id` = the meeting's id). `google_event` / `ms_event`, `calendar_id`,
-/// `ext_key`, `join_url` and `conference_id` are for calendar sync (design steps 1.5 / 1.6, not built).
+/// One row per external write a booking made: its platform meeting (`target` = `platform_meeting`, `external_id` = the
+/// meeting's id) and its event in each host's Google calendar (`google_event`, the event's id: src/server/calendar-sync.ts;
+/// looked up by it on the partial index `booking_syncs_google_event_idx`). `ms_event`, `calendar_id`, `ext_key`,
+/// `join_url` and `conference_id` are for later (design step 1.6, not built).
 /// Never a platform join link in `join_url` (`meetings.md`). `host_id` is the key `booking_hosts` uses.
 model BookingSync {
   id             BigInt   @id @default(autoincrement())
   bookingId      Int      @map("booking_id")
   hostId         Int      @map("host_id")
-  /// `platform_meeting` (later `google_event`, `ms_event`), or `webhooks` (step 2.6: host 0, `external_id` =
+  /// `platform_meeting`, `google_event` (later `ms_event`), or `webhooks` (step 2.6: host 0, `external_id` =
   /// what the webhooks last announced, `<event>:<startMs>:<endMs>`, src/server/webhooks/deliver.ts).
   target         String   @db.VarChar(16)
   calendarId     Int?     @map("calendar_id")
@@ -880,7 +884,7 @@ model HostProfile {
   @@map("host_profiles")
 }
 
-/// Time a host can't be booked: for now their time off (`kind` 1; 2 and 3 are kept for outside calendars).
+/// Time a host can't be booked: their time off (`kind` 1) and what is in their Google calendar (2; 3 is kept for another).
 /// `host_id` is the key `booking_hosts` uses (the host's `users.id`, or minus the appointment's id when it
 /// has no host). The slot read and the booking check subtract these, read on the GiST index
 /// `busy_blocks_host_range_idx` (host, tstzrange(starts_at, ends_at)) in the migration; Prisma's schema
@@ -899,12 +903,32 @@ model BusyBlock {
   @@map("busy_blocks")
 }
 
+/// The one Google calendar a host connected (`users.id`, no foreign key): its busy times are `busy_blocks` of kind 2, and
+/// with `can_write` their bookings are written into it (`booking_syncs`, `google_event`). No token is kept: the site uses
+/// the owner's own key, a site secret (src/server/google-calendar.ts).
+model HostCalendar {
+  hostId     Int       @id @map("host_id")
+  /// As the host typed it: their Google address, or a calendar's own id. Shown to them and to who manages schedules only.
+  calendarId String    @unique @map("calendar_id") @db.VarChar(254)
+  canWrite   Boolean   @default(false) @map("can_write")
+  /// Why it can't be read now: `key`, `api_off` or `not_shared` (CHECK in the migration); null = fine.
+  problem    String?   @db.VarChar(16)
+  checkedAt  DateTime  @default(now()) @map("checked_at") @db.Timestamptz(3)
+  /// The last time its busy times were read.
+  syncedAt   DateTime? @map("synced_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([checkedAt])
+  @@map("host_calendars")
+}
+
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.
 model BookingAttempt {
   id        BigInt   @id @default(autoincrement())
   /// `book`, `manage`, `guestEmail` (a guest booker's address, hashed, in `ipHash`), `guestInvite` (an
   /// added guest's address, hashed), `guests` (the IP's guest budget: `weight` guests in one row), `staffBook`
-  /// (one staff account), `findLink` (an IP asking for its links) or `findEmail` (the address, hashed).
+  /// (one staff account), `findLink` (an IP asking for its links), `findEmail` (the address, hashed), `calendar`
+  /// (one account connecting a calendar) or `message` (one staff account writing to clients).
   kind      String   @db.VarChar(16)
   ipHash    String   @map("ip_hash") @db.Char(64)
   /// How many sends this attempt stands for (1–100; CHECK in the migration).
@@ -927,6 +951,11 @@ model PlatformSetting {
   /// How clients reach the business: shown to them, and where replies to booking emails go; null = not given.
   contactEmail        String?   @map("contact_email") @db.VarChar(254)
   contactPhone        String?   @map("contact_phone") @db.VarChar(32)
+  /// Where the site owner's own booking emails go (their account has a placeholder address); null = `contactEmail`.
+  /// Never public (src/server/owner-address.ts).
+  ownerEmail          String?   @map("owner_email") @db.VarChar(254)
+  /// The business's own privacy policy (https), linked from the booking form and the footer; null = none.
+  privacyUrl          String?   @map("privacy_url") @db.VarChar(500)
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)

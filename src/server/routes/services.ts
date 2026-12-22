@@ -5,6 +5,7 @@ import {type ServiceListItem, SERVICES_MAX} from '../../lib/services';
 import type {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
 import {legacyLocation} from '../locations';
+import {hostNameFor} from '../owner-address';
 import {durationsOf} from './appointments';
 
 /**
@@ -75,7 +76,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
         : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
       capacity: a.capacity,
       assignment: a.assignment,
-      hosts: a.hosts ?? [],
+      hosts: (a.hosts ?? []).filter(name => hostNameFor(name)),
       priceKeys,
       free: priceKeys.length === 0,
     };

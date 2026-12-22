@@ -1,10 +1,12 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
+import {enqueueFrom} from './effects';
 
 /**
  * A client asked to be forgotten (docs/EVERYDAY-BOOKING-CASES.md, job 14). Their name, address, phone, answers,
  * notes and reasons leave every booking they made, their guests' addresses with them; their address leaves the
- * bookings they were somebody's guest of, the orders of these bookings and the webhook deliveries kept for them.
+ * bookings they were somebody's guest of, their first name the hosts' Google calendars (the outbox takes those events
+ * out), the orders of these bookings and the webhook deliveries kept for them.
  * The bookings themselves stay (time, service, host, status, what was paid) so the numbers still add up.
  *
  * Refused while they have a booking still to come or a refund owed: both need the person. Their ACCOUNT, if they
@@ -34,6 +36,11 @@ export async function eraseClient(db: PrismaClient, who: Prisma.Sql): Promise<Er
         DELETE FROM "webhook_deliveries"
         WHERE "subscription_id" IN (SELECT "id" FROM "webhook_subscriptions") AND "booking_id" = ANY(${ids}::int[])
       ),
+      -- Only bookings of a host who connected one: an erased booking's run does that and nothing else (effects.ts).
+      fx AS (${enqueueFrom(Prisma.sql`(
+        SELECT b."id", b."version" FROM "bookings" b
+        WHERE b."id" IN (SELECT h."booking_id" FROM "booking_hosts" h JOIN "host_calendars" c ON c."host_id" = h."host_id" WHERE h."booking_id" = ANY(${ids}::int[]))
+      )`)}),
       o AS (UPDATE "orders" SET "email" = NULL, "user_id" = NULL, "updated_at" = now() WHERE "checkout_id" = ANY(${checkouts}::text[]))
       UPDATE "bookings" SET
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,
