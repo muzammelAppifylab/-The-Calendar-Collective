@@ -32,6 +32,7 @@ import {
   Stat,
 } from '../ui';
 import {PopularTimesCard} from './popular-times';
+import {RatingsCard} from './ratings';
 
 /**
  * `/analytics`: what happened to bookings over a range of days (docs/CALENDLY-PARITY-DESIGN.md step 2.7):
@@ -316,6 +317,7 @@ export function Analytics() {
       </Card>
 
       <PopularTimesCard filter={filter} filtered={filtered} />
+      <RatingsCard filter={filter} filtered={filtered} />
 
       <div className="analytics-tables">
         <Card title="By appointment" description="Most booked first." flush>

@@ -45,6 +45,7 @@ import type {
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
 import type {PopularTimes} from '../lib/popular-times';
+import type {RatingReport} from '../lib/ratings';
 import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
@@ -472,6 +473,10 @@ export const bookingApi = {
       siteFetch(`${BASE}/analytics${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
     ),
   /** When meetings take place, for the same days and filters. */
+  ratings: (f: AnalyticsFilter) =>
+    read<{ratings: RatingReport}>(
+      siteFetch(`${BASE}/analytics/ratings${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
+    ),
   popularTimes: (f: AnalyticsFilter) =>
     read<{popular: PopularTimes}>(
       siteFetch(`${BASE}/analytics/popular-times${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)

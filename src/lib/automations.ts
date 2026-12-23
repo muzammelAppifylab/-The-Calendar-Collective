@@ -104,6 +104,8 @@ export interface AutomationRule {
   active: boolean;
   /** A client's "before it starts" email with a "Yes, I'm coming" button. */
   askAttending: boolean;
+  /** The site's rating email (Booking settings › Ratings): a "Rate your visit" button. Never set from here. */
+  askRating: boolean;
   position: number;
   updatedAt: string;
 }

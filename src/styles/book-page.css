@@ -1568,3 +1568,10 @@ body:has(.book-page) {
     width: 100%;
   }
 }
+
+/* "How was your visit?": the page is centred, its form reads from the start. */
+.rate-form {
+  max-width: 28rem;
+  margin: var(--space-5) auto 0;
+  text-align: start;
+}

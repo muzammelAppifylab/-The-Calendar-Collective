@@ -178,7 +178,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | [ ] | C43 | Own fields, lists and reminders on a contact | Partly | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C46 | Opportunities pipeline | Missing | L | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C55 | Popular times in the reports | Partly | S | Built on `feat/calendar-views`, not merged or tried on a real site yet |
-| [ ] | K52 | Client rates the visit | Missing | M |  |
+| [ ] | K52 | Client rates the visit | Missing | M | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
 | [ ] | K53 | Import contacts, group them by company | Missing | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 
 ### B10. API and AI assistants (3)

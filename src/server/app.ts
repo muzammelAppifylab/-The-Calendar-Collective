@@ -17,6 +17,7 @@ import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
 import {packageRoutes} from './routes/packages';
 import {payLinkRoutes, payRoutes} from './routes/pay-links';
+import {ratingRoutes} from './routes/ratings';
 import {providerAdminRoutes} from './routes/provider-admin';
 import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
@@ -172,6 +173,7 @@ export const app = new Hono()
   .route('/pay', payRoutes)
   .route('/pay-links', payLinkRoutes)
   .route('/packages', packageRoutes)
+  .route('/ratings', ratingRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
   .route('/bookings', bookingToolRoutes)

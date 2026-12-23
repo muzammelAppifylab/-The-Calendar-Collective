@@ -230,6 +230,8 @@ const BOOKING_HEADER = [
   'To pay at the location',
   'Paid at the location',
   'Paid with a package',
+  'Rating',
+  'What the client said',
 ];
 
 /** Then the owner's own fields, by name. The importer reads the names back (`src/lib/contact-import.ts`). */
@@ -238,7 +240,7 @@ const BOOKED_AS = {user: 'Account', guest: 'Guest', saved: 'Not booked yet'} as 
 
 type Batch = CsvCell[][];
 
-const exportSelect = {...adminSelect, hostNote: true, utm: true, hostNoShowAt: true, guests: {select: {email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: 10}} as const;
+const exportSelect = {...adminSelect, hostNote: true, utm: true, hostNoShowAt: true, rating: {select: {stars: true, comment: true}}, guests: {select: {email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: 10}} as const;
 type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
 
 /**
@@ -300,6 +302,8 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Se
         dueText(b) ?? '',
         b.duePaidHow ? PAID_HOW_LABELS[b.duePaidHow as PaidHow] : '',
         b.clientPackageId ? 'Yes' : '',
+        b.rating?.stars ?? '',
+        b.rating?.comment ?? '',
       ];
     });
     left -= rows.length;

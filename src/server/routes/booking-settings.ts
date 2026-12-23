@@ -1,6 +1,7 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
+import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
@@ -9,13 +10,14 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {meetingUsage} from '../../platform/meetings';
 import {OWNER_EMAIL_PROBLEMS} from '../email-status';
 import {PERMISSIONS} from '../permissions';
+import {setRatingEmail} from '../ratings';
 import {requireReadOr} from '../read-access';
 
 /**
  * Site-wide booking settings (one row in `platform_settings`).
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
- *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn}}
+ *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
@@ -26,8 +28,8 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v6`: with the first day of the week. */
-const SETTINGS_KEY = 'booking:settings:v6';
+/** `v7`: with the ratings. */
+const SETTINGS_KEY = 'booking:settings:v7';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -40,6 +42,8 @@ const DEFAULTS: BookingSettings = {
   wordGuest: null,
   wordEvent: null,
   weekStartsOn: 1,
+  ratingsEnabled: false,
+  ratingsPublic: false,
 };
 const select = {
   guestBookingEnabled: true,
@@ -52,6 +56,8 @@ const select = {
   wordGuest: true,
   wordEvent: true,
   weekStartsOn: true,
+  ratingsEnabled: true,
+  ratingsPublic: true,
 } as const;
 
 /** A row as the site reads it (`booking_theme` is checked by the database). */
@@ -88,6 +94,11 @@ const settingsBody = validator('json', (value, c) => {
   if (v.tellNoTimes !== undefined) {
     if (typeof v.tellNoTimes === 'boolean') input.tellNoTimes = v.tellNoTimes;
     else fields.tellNoTimes = 'Choose yes or no.';
+  }
+  for (const key of ['ratingsEnabled', 'ratingsPublic'] as const) {
+    if (v[key] === undefined) continue;
+    if (typeof v[key] === 'boolean') input[key] = v[key];
+    else fields[key] = 'Choose yes or no.';
   }
   if (v.guestBookingEnabled !== undefined) {
     if (typeof v.guestBookingEnabled === 'boolean') input.guestBookingEnabled = v.guestBookingEnabled;
@@ -168,7 +179,19 @@ export const bookingSettingsRoutes = new Hono()
 
   .put('/', settingsBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
     const input = c.req.valid('json');
-    const settings = settingsOf(await c.var.db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...input}, update: input, select}));
+    const save = (tx: Pick<PrismaClient, 'platformSetting'>) => tx.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...input}, update: input, select});
+    let row: Awaited<ReturnType<typeof save>> | null;
+    if (input.ratingsEnabled === undefined) row = await save(c.var.db);
+    else {
+      // The switch and its email change together, or not at all.
+      const on = input.ratingsEnabled;
+      row = await c.var.db.$transaction(async tx => ((await setRatingEmail(tx, on, AUTOMATION_LIMITS.globalRules)) ? save(tx) : null));
+    }
+    if (!row) {
+      const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} automations for every appointment already. Delete one first: this email is one more.`};
+      return c.json({...problem('invalid_input', fields.ratingsEnabled), fields}, 422);
+    }
+    const settings = settingsOf(row);
     await cache.del(SETTINGS_KEY);
     await audit(c.var.db, {
       actorUserId: c.var.viewer.id,

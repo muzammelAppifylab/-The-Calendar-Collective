@@ -6,6 +6,7 @@
  */
 import type {ApprovalRule} from './approval';
 import type {LengthPrice, PaidHow, PayWhere} from './prices';
+import type {BookingRating, PublicRating} from './ratings';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -436,6 +437,8 @@ export interface PublicAppointment {
   holdMin: number;
   /** How its times are laid out. */
   bookingLayout: BookingLayout;
+  /** What its clients gave it, on its own page only: null while the owner doesn't show it, or too few rated. */
+  rating?: PublicRating | null;
 }
 
 export interface Slot {
@@ -801,6 +804,8 @@ export interface BookingAdminDetail extends BookingAdminRow {
   paidBy: string | null;
   /** Staff marked that the host didn't come. */
   hostNoShowAt: string | null;
+  /** What the client said after the visit; null = nothing. */
+  rating: BookingRating | null;
   /** The viewer may say so: staff who manage every booking. */
   canMarkHost: boolean;
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
@@ -1105,6 +1110,10 @@ export interface BookingSettings {
   wordEvent: string | null;
   /** The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. */
   weekStartsOn: number;
+  /** Clients are asked how a visit was, by email after it. */
+  ratingsEnabled: boolean;
+  /** A service with enough ratings shows its average on its booking page (only while `ratingsEnabled`). */
+  ratingsPublic: boolean;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */

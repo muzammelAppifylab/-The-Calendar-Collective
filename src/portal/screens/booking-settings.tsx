@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
+import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
@@ -112,6 +113,8 @@ export function BookingSettings() {
           {owner.data ? <TellNoTimes on={owner.data.tellNoTimes} reachable={Boolean(owner.data.ownerEmail || settings.data?.settings.contactEmail)} /> : owner.error ? <ErrorNote error={owner.error} /> : <LoadingBlock rows={1} />}
         </Card>
       )}
+
+      <RatingSettings settings={settings.data?.settings} loading={settings.isPending} readOnly={readOnly} />
 
       <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
         {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}

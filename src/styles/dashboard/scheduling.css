@@ -814,6 +814,12 @@
   }
 }
 
+/* What a client wrote after a visit: their own lines, and a long word never widens the drawer. */
+.rating-comment {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 /* Analytics, "Popular times": weekdays across, hours down; the fuller the cell, the more meetings (its number says it too). */
 .popular-times {
   display: grid;

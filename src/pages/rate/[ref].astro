@@ -1,0 +1,142 @@
+---
+/**
+ * `/rate/<id>.<token>/`: "How was your visit?", from the link in the email after it (src/server/ratings.ts). Rendered on
+ * request, `noindex`, no Referer, never cached. Opening it changes nothing: only the button does.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {RATING_LIMITS, type RatePage, STARS, starsText} from '../../lib/ratings';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const ref = Astro.params.ref ?? '';
+const valid = /^\d{1,10}\.[A-Za-z0-9_-]{43}$/.test(ref);
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  valid ? api.ratings[':ref'].$get({param: {ref}}).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const page = answer?.ok ? await read<RatePage>(Promise.resolve(answer)) : null;
+const missing = !valid || answer?.status === 404;
+if (!page) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const day = (at: string, timeZone: string) => {
+  try {
+    return new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone}).format(new Date(at));
+  } catch {
+    return at.slice(0, 10);
+  }
+};
+const said = page?.rating ?? null;
+const open = page?.state === 'open';
+const title = !page ? (missing ? 'This visit can’t be rated' : 'Not available right now') : open ? 'How was your visit?' : said ? 'Thank you for telling us' : 'It is too late to rate this visit';
+---
+
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">Your visit</p>
+      <h1 class="t-display-m" data-rate-title tabindex="-1">{title}</h1>
+      {
+        page ? (
+          <p class="lede">
+            {page.title}
+            <br />
+            {day(page.startsAt, page.timezone)}
+          </p>
+        ) : (
+          <p class="lede">{missing ? 'The link may have been cut off, or the visit was cancelled. Contact us to tell us how it was.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+        )
+      }
+      {!open && said && <p>You gave {starsText(said.stars)}.</p>}
+      {
+        page && open && (
+          <form class="form rate-form" data-rate data-ref={ref} novalidate>
+            <fieldset class="field bk-choices bk-options" aria-describedby="rate-error">
+              <legend class="visually-hidden">How was it?</legend>
+              {STARS.map(s => (
+                <label class="bk-choice">
+                  <input type="radio" name="stars" value={s.value} checked={said?.stars === s.value} />
+                  <span class="num">{s.value} of 5</span>
+                  <span>{s.label}</span>
+                </label>
+              ))}
+            </fieldset>
+            <div class="field">
+              <label for="rate-comment">
+                Anything to add? <span class="muted">(optional)</span>
+              </label>
+              <textarea id="rate-comment" name="comment" rows="4" maxlength={RATING_LIMITS.comment} aria-describedby="rate-hint">{said?.comment ?? ''}</textarea>
+              <p class="field-hint" id="rate-hint">Only the team reads this. It is never shown on the website.</p>
+            </div>
+            <p class="field-error" id="rate-error" role="alert" data-rate-error hidden />
+            <button class="button button-lg" type="submit">
+              {said ? 'Save changes' : 'Send'}
+            </button>
+            {said && <p class="muted">You can change this until {day(said.changeUntil, page.timezone)}.</p>}
+          </form>
+        )
+      }
+      <ContactLine contact={contact} />
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {postJson} from '../../lib/form';
+  import {siteFetch} from '../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const form = document.querySelector<HTMLFormElement>('[data-rate]');
+    const error = form?.querySelector<HTMLElement>('[data-rate-error]');
+    const button = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
+    if (!form || !error || !button) return;
+    const words = button.textContent;
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (button.disabled) return;
+      const data = new FormData(form);
+      const stars = Number(data.get('stars'));
+      const fail = (message: string) => {
+        error.textContent = message;
+        error.hidden = false;
+      };
+      error.hidden = true;
+      if (!stars) {
+        fail('Choose how it was.');
+        form.querySelector<HTMLInputElement>('input[name="stars"]')?.focus();
+        return;
+      }
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Sending…';
+      const {res, result} = await postJson(siteFetch, `/site-api/ratings/${encodeURIComponent(form.dataset.ref ?? '')}`, {stars, comment: String(data.get('comment') ?? '')});
+      if (res?.ok) {
+        form.remove();
+        const title = document.querySelector<HTMLElement>('[data-rate-title]');
+        if (title) {
+          title.textContent = 'Thank you for telling us';
+          title.focus();
+        }
+        return;
+      }
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = words;
+      fail((!result.ok && result.message) || 'That did not work. Try again in a moment.');
+    });
+  });
+</script>

@@ -9,6 +9,7 @@ import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, sit
 import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {comingPath} from './attending';
+import {ratePath} from './ratings';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
@@ -210,7 +211,7 @@ const noticeSelect = {
   id: true,
   version: true,
   armedFor: true,
-  rule: {select: {id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true}},
+  rule: {select: {id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true, askRating: true}},
   booking: {
     select: {
       id: true,
@@ -239,7 +240,7 @@ type LoadedNotice = Prisma.BookingNoticeGetPayload<{select: typeof noticeSelect}
 type Person = {email: string; name: string};
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
-async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: LoadedNotice[]; people: Map<number, Person>; replyTo: string | null; say: (text: string) => string}> {
+async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: LoadedNotice[]; people: Map<number, Person>; replyTo: string | null; ratings: boolean; say: (text: string) => string}> {
   const [notices, settings] = await Promise.all([
     db.bookingNotice.findMany({where: {id: {in: ids}}, select: noticeSelect, take: ids.length}),
     loadBookingSettings(db),
@@ -255,7 +256,7 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: Loa
     ? await db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
     : [];
   const reached = await withOwnerAddress(db, users);
-  return {notices, people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail, say: sayWith(settings)};
+  return {notices, people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail, ratings: settings.ratingsEnabled, say: sayWith(settings)};
 }
 
 /** Everyone it is booked with: the booking's own host first, then every other host (collective). */
@@ -306,6 +307,8 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
 
 /** The button of a reminder that asks. */
 const COMING = 'Yes, I’m coming';
+/** The button of the email after a visit (Booking settings › Ratings). */
+const RATE = 'Rate your visit';
 
 /** The template every automation email declares: every variable (values always sent, empty or not). */
 const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
@@ -316,21 +319,24 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
 async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<string, string>, forHost: boolean, replyTo: string | null): Promise<void> {
-  // "Yes, I'm coming": a client's reminder that asks, until they have said so. The link is each booking's own: a value.
+  // A client's button: "Yes, I'm coming" on a reminder that asks (until they said so), "Rate your visit" after one. The link is
+  // each booking's own: a value.
   const coming = !forHost && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
-  const link = forHost ? siteLink('/dashboard/bookings') : coming ? '{{coming_url}}' : null;
-  const text = !link ? n.rule.body : `${n.rule.body}\n\n${coming ? `${COMING}: ` : ''}${link}`;
+  const rate = !forHost && n.rule.askRating ? await ratePath(n.booking.id) : null;
+  const ask = coming ? {name: 'coming', label: COMING, path: coming} : rate ? {name: 'rating', label: RATE, path: rate} : null;
+  const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
+  const text = !link ? n.rule.body : `${n.rule.body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
       to,
       subject: n.rule.subject,
       text,
-      html: noticeHtml(n.rule.body, [], link, coming ? COMING : undefined),
-      template: coming
-        ? {ref: `automation-${n.rule.id}-coming`, variables: [...TEMPLATE_VARIABLES, {name: 'coming_url', url: true}]}
+      html: noticeHtml(n.rule.body, [], link, ask?.label),
+      template: ask
+        ? {ref: `automation-${n.rule.id}-${ask.name}`, variables: [...TEMPLATE_VARIABLES, {name: `${ask.name}_url`, url: true}]}
         : {ref: `automation-${n.rule.id}`, variables: TEMPLATE_VARIABLES},
-      variables: coming ? {...variables, coming_url: siteLink(coming)} : variables,
+      variables: ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables,
       tags: ['booking', 'automation'],
       // A client's reply goes to the business (Booking settings › Contact details).
       ...(replyTo && !forHost ? {replyTo} : {}),
@@ -352,11 +358,13 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
 }
 
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
-async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts: number, now: number, replyTo: string | null, say: (text: string) => string): Promise<Settle | null> {
+async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts: number, now: number, {replyTo, ratings, say}: {replyTo: string | null; ratings: boolean; say: (text: string) => string}): Promise<Settle | null> {
   const verdict = noticeVerdict({trigger: n.rule.trigger as Trigger, active: n.rule.active, armedFor: n.armedFor}, n.booking, now);
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
   if (verdict === 'wait') return attempts >= NOTICE_MAX_ATTEMPTS ? 'cancelled' : null;
   if (verdict) return verdict;
+  // Its page answers nobody while ratings are off.
+  if (n.rule.askRating && !ratings) return 'cancelled';
   const forHost = n.rule.recipient === 'host';
   const b = n.booking;
   const to = forHost
@@ -409,14 +417,14 @@ export async function drainNotices(db: PrismaClient, opts: NoticeDrainOptions = 
     started += claimed.length;
     if (!claimed.length) break;
     const attemptsOf = new Map(claimed.map(c => [String(c.id), Number(c.attempts)]));
-    const {notices, people, replyTo, say} = await loadBatch(db, claimed.map(c => c.id));
+    const {notices, people, ...how} = await loadBatch(db, claimed.map(c => c.id));
     const settled: Array<{id: bigint; version: number; status: Settle}> = [];
     let next = 0;
     const worker = async () => {
       while (next < notices.length) {
         const n = notices[next++]!;
         const attempts = attemptsOf.get(String(n.id)) ?? 1;
-        const status = await workNotice(n, people, attempts, now(), replyTo, say);
+        const status = await workNotice(n, people, attempts, now(), how);
         if (status) settled.push({id: n.id, version: n.version, status});
         if (status === 'sent') out.sent++;
         else if (status) out.settled++;

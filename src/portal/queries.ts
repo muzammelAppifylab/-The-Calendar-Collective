@@ -423,6 +423,13 @@ export const popularTimesQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.popularTimes(f).then(r => r.popular),
   });
 
+/** What clients gave the visits of the same range and filters. */
+export const ratingsQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', 'ratings', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.ratings(f).then(r => r.ratings),
+  });
+
 /** `/dashboard/contacts`: the people who booked or were added, keyset paged, the filter in the key. */
 export const contactsQuery = (filter: ContactFilter) =>
   infiniteQueryOptions({

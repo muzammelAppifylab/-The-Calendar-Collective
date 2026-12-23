@@ -423,9 +423,9 @@ location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`
 
 | Method + path | Auth | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl, bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn}}` (`bookingTheme` LIGHT, DARK or AUTO; `weekStartsOn` 0 = Sunday … 6 = Saturday, 1 until set: the booking pages, the staff calendar and "This week", never the meeting limits; the rest null until set; public: the booking pages show them) |
+| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl, bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic}}` (`ratingsEnabled`, `ratingsPublic`: off until the owner turns them on, see Ratings; `bookingTheme` LIGHT, DARK or AUTO; `weekStartsOn` 0 = Sunday … 6 = Saturday, 1 until set: the booking pages, the staff calendar and "This week", never the meeting limits; the rest null until set; public: the booking pages show them) |
 | `GET /site-api/booking-settings/owner` | `site:booking:settings` | — | `{ownerEmail, tellNoTimes}`: where the site owner's own booking emails go (null: the contact email), and whether they are told when visitors find no free time (off). Never in the public answer |
-| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{tellNoTimes: boolean, guestBookingEnabled: boolean, guestPayEnabled: boolean (guests may pay without an account, where guest booking is on), contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, bookingTheme: "LIGHT" \| "DARK" \| "AUTO", wordHost / wordGuest / wordEvent: string \| null (one of each, letters, ≤ 30: "Coach"), weekStartsOn: 0–6, ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
+| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{tellNoTimes: boolean, ratingsEnabled: boolean, ratingsPublic: boolean, guestBookingEnabled: boolean, guestPayEnabled: boolean (guests may pay without an account, where guest booking is on), contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, bookingTheme: "LIGHT" \| "DARK" \| "AUTO", wordHost / wordGuest / wordEvent: string \| null (one of each, letters, ≤ 30: "Coach"), weekStartsOn: 0–6, ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
@@ -589,6 +589,8 @@ cancelled, no-show) stay as they are; automations are added to them.
 | `no_show` | when marked as a no-show (once) | minutes after |
 
 `askAttending` (only `before_start` to the `guest`, else 422): the email ends with a "Yes, I'm coming" button until they pressed it.
+`askRating` (read only): the site's own rating email (Ratings, below): its words, offset and place can change; `recipient: "host"` is 422,
+`active: true` while ratings are off is 409 `ratings_off`, deleting it while they are on is 409 `ratings_on`.
 
 Variables, in the subject or the body as `{{name}}` (an unknown one or a lone `{{` is 422):
 `invitee_name`, `invitee_first_name`, `event` (the title), `when` (in the reader's zone: the guest's,
@@ -829,7 +831,7 @@ with `site:booking:emails`); `cursor`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}, canMove, emailed}], truncated}` (names only: no addresses, no answers; `canMove`: confirmed, not over, and the viewer may move it (`…/move` decides again); `emailed`: a move is emailed to the client; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`; a request: `offers`, the starts to choose from, and `answerBy`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`, `rating`: `{stars, comment, at}` or null; a request: `offers`, the starts to choose from, and `answerBy`); 404 |
 | `POST /site-api/bookings/admin/:id/approve` | body `{start?}` (required when several times are offered: one of them) → `{ok: true, startsAt, endsAt}`: the request is booked, its time, seats, limits and the host's calendar checked again in one locked statement. Repeating it answers the same. 409 `slot_unavailable` / `already_booked` / `not_bookable` / `not_allowed` (answered, taken back or too late) / `booking_changed`; 422 `fields.start`; 404; audited `booking_approved` |
 | `POST /site-api/bookings/admin/:id/decline` | body `{reason?}` (≤ 500, in the client's email) → `{ok: true, status: 'CANCELLED'}`; 409 `not_allowed`; 404; audited `booking_declined` |
 | `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
@@ -1012,7 +1014,7 @@ carriage return gets a leading `'` (so a spreadsheet never runs it as a formula)
 (`+` then only digits, spaces, dashes, parentheses and dots, as `+44 20 7946 0000`), which can't run anything.
 Times are UTC. Bookings columns: Booking ID, Status, Starts, Ends, Guest time zone, Appointment, Hosts, Name,
 Email, Booked as, Where, Where (details), Guests, Price, Cancelled by, Cancel reason, Host note, Answers, Booked
-at, Campaign (`source=google; campaign=spring`), Guests who didn’t come, Host didn’t come, To pay at the location, Paid at the location. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next
+at, Campaign (`source=google; campaign=spring`), Guests who didn’t come, Host didn’t come, To pay at the location, Paid at the location, Paid with a package, Rating, What the client said. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next
 booking, Company, Lists, then the own fields (the names an import knows, so the file can be read back in).
 
 The job reads 1,000 rows a statement on the list's own keyset (bookings: the page and its hosts, 2 statements;
@@ -1103,6 +1105,24 @@ refunded package give nothing back.
 | `GET /site-api/packages/admin/:id/bought?before=` | `{items, nextBefore}`: who bought it, 20 at a time; addresses in full only with `site:booking:emails` |
 | `GET /site-api/packages/admin/bought/:id` | `{bought, entries, payment}`: its lines (the newest 200) |
 | `POST /site-api/packages/admin/bought/:id/correct` | `{visits: -100..100, reason, expiresAt?}` → the same; never below none left (409); audited `package_corrected` without the reason |
+
+## Ratings: how was your visit?
+
+Off until `ratingsEnabled` (Booking settings). On, the site has one more automation for every appointment (`askRating`, an hour after the
+end, to the client; 422 on the switch when there are 20 already): bookings made or changed from then on are asked once. Its button
+links to `/rate/<id>.<token>/`, made from the booking's id with the site's secret: nothing is stored for it, and it can only rate that visit.
+Off again: the emails still to go are cancelled and every link is a 404.
+
+| Request | Who | Body | Answer |
+| --- | --- | --- | --- |
+| `GET /site-api/ratings/:ref` | the link | — | `{title, startsAt, timezone, state: "open" \| "over", rating: {stars, comment, changeUntil} \| null}`, nothing about the client. Changes nothing. 404: ratings are off, or the visit is not over, was cancelled, missed or erased |
+| `POST /site-api/ratings/:ref` | the link | `{stars: 1–5, comment?: ≤ 1,000}` | `{ok: true}`; one rating per visit, given up to 60 days after it and changeable for 7 days, then 409 `rating_over`; 404 as above; 422; 429 |
+| `GET /site-api/analytics/ratings` | `site:booking:read` / `_own` | the query of `GET /site-api/analytics` | `{ratings: {from, to, average, count, low, services: [{id, name, average, count}], hosts: [...]}}`: of the visits that took place in these days, 50 rows a list, most rated first; `_own`: their own visits, and only themselves among the hosts |
+
+1 or 2 stars: the visit's hosts get one email about it (else the owner's or the contact address), without the comment; one that could not go is
+tried again by the 15-minute cleanup. Staff read the comment on the booking and in the CSV. With `ratingsPublic`, `GET /site-api/appointments/:slug`
+has `rating: {average, count}` from 5 ratings on (else null); a comment is never public. A visit marked as missed or cancelled afterwards stops
+counting. Erasing a client clears the comment and closes the link; the number stays.
 
 ## Also served (each file's header has its requests and answers)
 

@@ -103,6 +103,7 @@ import {lockCalendars} from '../host-locks';
 import {hostNameFor} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
 import {mayOpen} from '../one-off-access';
+import {publicRating} from '../ratings';
 
 /**
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
@@ -2507,7 +2508,8 @@ export const appointmentRoutes = new Hono()
       c.header('X-Robots-Tag', 'noindex');
       c.header('Cache-Control', 'private, no-store');
     }
-    return c.json({appointment: publicAppointment(appointment, settings)});
+    const rating = settings.ratingsEnabled && settings.ratingsPublic ? await publicRating(c.var.db, appointment.id) : null;
+    return c.json({appointment: {...publicAppointment(appointment, settings), rating}});
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {

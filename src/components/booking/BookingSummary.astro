@@ -9,6 +9,7 @@
  */
 import {durationsText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment} from '../../lib/booking';
 import {initials} from '../../lib/format';
+import {averageText} from '../../lib/ratings';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -99,6 +100,19 @@ const paragraphs = a.description
       <dt><Icon name="card" size={16} /><span class="visually-hidden">Price</span></dt>
       <dd><span class="fact-price num" data-price-text>{priceText}</span>{a.packages && <> · <a href="/packages/">Buy several visits</a></>}</dd>
     </div>
+    {
+      a.rating && (
+        <div class="fact">
+          <dt>
+            <Icon name="star" size={16} />
+            <span class="visually-hidden">Rating</span>
+          </dt>
+          <dd>
+            <span class="num">{averageText(a.rating.average)}</span> of 5<span class="fact-hint">from {a.rating.count} people who came</span>
+          </dd>
+        </div>
+      )
+    }
     {
       a.capacity > 1 && (
         <div class="fact">

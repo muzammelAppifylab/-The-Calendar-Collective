@@ -21,6 +21,7 @@ import type {Viewer} from '../../platform/types';
 import {noticeHtml, siteLink} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
+import {loadBookingSettings} from './booking-settings';
 
 /**
  * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; docs/API.md has every
@@ -143,6 +144,7 @@ const ruleSelect = {
   body: true,
   active: true,
   askAttending: true,
+  askRating: true,
   position: true,
   updatedAt: true,
 } satisfies Prisma.NotificationRuleSelect;
@@ -159,6 +161,7 @@ const toRule = (row: RuleRow): AutomationRule => ({
   body: row.body,
   active: row.active,
   askAttending: row.askAttending,
+  askRating: row.askRating,
   position: row.position,
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -307,8 +310,11 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true, recipient: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true, recipient: true, askRating: true}}) : null;
     if (!found) return notFound(c);
+    // The rating email: its words and its moment are staff's, who gets it and whether it runs at all are not.
+    if (found.askRating && input.recipient === 'host') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
+    if (found.askRating && input.active && !(await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_off', 'Turn on ratings in Booking settings first.'), 409);
     const trigger = found.trigger as Trigger;
     if (input.offsetMin !== undefined) {
       const wrongOffset = offsetProblem(trigger, input.offsetMin);
@@ -349,6 +355,8 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
+    const asks = id && (await db.notificationRule.findFirst({where: {AND: [ruleWhere(id, scope), {askRating: true}]}, select: {id: true}}));
+    if (asks && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Booking settings instead.'), 409);
     // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
     const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
     if (!count) return notFound(c);

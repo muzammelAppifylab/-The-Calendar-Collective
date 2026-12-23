@@ -17,6 +17,7 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatfo
 import {linkUsesBack} from './link-uses';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
+import {tellLowRatings} from './ratings';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
 
@@ -1357,4 +1358,6 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     )`;
   // 10. Services visitors found no free time for: the site is told, when it asked to be.
   await tellEmptySearches(db, now);
+  // 11. Low ratings the hosts could not be told of at the time.
+  await tellLowRatings(db);
 }

@@ -40,6 +40,7 @@ import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
 import {PayAtLocation, paymentText, refundNote} from './booking-pay';
 import {BookingGuests, HostAbsence} from './booking-guests';
+import {BookingRatingCard} from './ratings';
 import {BulkBar, useBulk} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
@@ -898,6 +899,7 @@ export function Bookings() {
               ]}
             />
             <PayAtLocation key={`pay-${d.id}`} booking={d} canManage={canManage} />
+            <BookingRatingCard booking={d} />
             <HostAbsence booking={d} />
             <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />
             <HostNote key={`note-${d.id}`} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />
