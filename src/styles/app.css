@@ -512,6 +512,13 @@ main.app-gate {
 
 /* ------------------------------------------------------------- page -- */
 
+/* Several cards in one tab: spaced as on a page. */
+.tab-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
 .app-page {
   display: grid;
   /* One column that may shrink below its content, so tab strips and toolbars scroll, not the page. */

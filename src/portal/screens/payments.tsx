@@ -273,7 +273,7 @@ export function Payments() {
   ];
 
   const setup = (
-    <>
+    <div className="tab-stack">
       <Card
         title="Payment provider"
         description="New paid bookings use the provider picked here. Bookings already paid stay with the provider they were paid with."
@@ -320,7 +320,7 @@ export function Payments() {
       )}
 
       {data.provider === 'platform' && <PlatformPrices />}
-    </>
+    </div>
   );
 
   return (
