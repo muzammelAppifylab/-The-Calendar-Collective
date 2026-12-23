@@ -1627,7 +1627,8 @@ legend > .field-label-row {
 }
 
 /* A select outside a Field (a toolbar filter). */
-.toolbar .select select {
+.toolbar .select select,
+.analytics-filter .select select {
   min-height: 40px;
   padding: 0.5rem 2.25rem 0.5rem 0.75rem;
   border: 1px solid var(--field-border);
@@ -1665,7 +1666,8 @@ legend > .field-label-row {
 }
 
 .search-input input:focus-visible,
-.toolbar .select select:focus-visible {
+.toolbar .select select:focus-visible,
+.analytics-filter .select select:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
