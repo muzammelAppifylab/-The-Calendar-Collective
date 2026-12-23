@@ -1145,7 +1145,7 @@ counting. Erasing a client clears the comment and closes the link; the number st
 
 ## Meeting polls, talk now, the waiting list and rooms
 
-### Meeting polls (`site:booking:manage`, or `_own` for polls of their own)
+### Meeting polls (`site:appointment:manage`, or `_own` for polls of their own; choosing: `site:booking:manage` or `_own`)
 Staff propose times, people tick the ones that suit them, staff choose one, which is then an ordinary booking (`src/server/polls.ts`,
 `src/server/routes/polls.ts`: every request and answer is in its header). The page is `/poll/<id>.<token>/`; each person changes
 only their own answer, with a link of their own after `#`. Everybody else sees counts, and names only with `showNames`; never an
@@ -1183,7 +1183,7 @@ booked within `waitMin` it goes to the next one; after three offers a person is 
 
 ### Rooms without a booking (`site:booking:manage` or `_own`, each their own)
 `POST /site-api/rooms` starts an online meeting now and answers with a link to share, `/room-invite/<id>.<token>/`. Whoever opens it gives a
-name and gets a joining link of their own, while the room is open (`src/server/routes/rooms.ts`). At most 4 open per person; the
+name and gets a joining link of their own, while the room is open (`src/server/routes/rooms.ts`). At most 3 open per person; the
 minutes are the owner's meetings package's.
 
 ## Also served (each file's header has its requests and answers)
