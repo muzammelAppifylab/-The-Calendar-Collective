@@ -585,6 +585,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       return {ok: true};
     }
     const code = typeof data?.error === 'string' ? data.error : '';
+    // Signed in, the name and email fields aren't on the page: what is wrong with them is said above the button.
+    if (!result.ok && result.fields && as === 'user') {
+      const {firstName: _first, lastName: _last, email: _email, ...rest} = result.fields;
+      result.fields = Object.keys(rest).length ? rest : undefined;
+    }
     // Our own sentences; a field's can hold what somebody typed.
     if (!result.ok && result.message && !result.fields) result.message = say(result.message);
     // A guest's own error (`guests.2`) lands on the one guests field.
