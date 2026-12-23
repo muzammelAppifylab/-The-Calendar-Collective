@@ -9,6 +9,7 @@ import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 import {sendMonthly} from './monthly';
+import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 
 /**
@@ -68,8 +69,8 @@ export const background = defineBackground({
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns]) {
-      await step(db).catch((error: Error) => console.warn(`[news] ${step.name}: ${error.message}`.slice(0, 200)));
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup]) {
+      await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
   },
   'stats-rollup': async data => {

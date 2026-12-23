@@ -35,6 +35,7 @@ import {HostLimitsDrawer} from './host-limits';
 import {EmailTimesDrawer} from './email-times';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
+import {PollsDrawer} from './polls';
 
 type Row = AppointmentSummary;
 
@@ -84,6 +85,7 @@ export function Appointments() {
   const [linksFor, setLinksFor] = useState<Row | null>(null);
   const [timesFor, setTimesFor] = useState<Row | null>(null);
   const [oneOffOpen, setOneOffOpen] = useState(false);
+  const [pollsOpen, setPollsOpen] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
 
@@ -361,18 +363,18 @@ export function Appointments() {
         actions={
           <>
             {readOnly && <ReadOnlyBadge />}
-            <Button variant="secondary" icon="clock" onClick={() => setLimitsOpen(true)}>
-              Meeting limits
-            </Button>
+            <Menu
+              label="More: polls, one-off meetings and limits"
+              items={[
+                {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
+                ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
+                {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
+              ]}
+            />
             {!readOnly && (
-              <>
-                <Button variant="secondary" icon="link" onClick={() => setOneOffOpen(true)}>
-                  One-off meeting
-                </Button>
-                <Button icon="plus" onClick={() => setDrawer('new')}>
-                  New appointment
-                </Button>
-              </>
+              <Button icon="plus" onClick={() => setDrawer('new')}>
+                New appointment
+              </Button>
             )}
           </>
         }
@@ -436,6 +438,7 @@ export function Appointments() {
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
       <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
+      <PollsDrawer open={pollsOpen} readOnly={readOnly} onClose={() => setPollsOpen(false)} />
       {!readOnly && <OneOffMeetingDrawer open={oneOffOpen} onClose={() => setOneOffOpen(false)} />}
     </div>
   );

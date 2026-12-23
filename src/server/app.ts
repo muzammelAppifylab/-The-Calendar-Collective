@@ -18,6 +18,7 @@ import {activityRoutes} from './routes/activity';
 import {packageRoutes} from './routes/packages';
 import {payLinkRoutes, payRoutes} from './routes/pay-links';
 import {ratingRoutes} from './routes/ratings';
+import {pollRoutes} from './routes/polls';
 import {providerAdminRoutes} from './routes/provider-admin';
 import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
@@ -109,7 +110,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming|confirm|pay|rate)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|pay|poll|rate)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -202,6 +203,7 @@ export const app = new Hono()
   .route('/unfinished-bookings', unfinishedRoutes)
   .route('/one-off-links', oneOffLinkRoutes)
   .route('/one-off-meetings', oneOffMeetingRoutes)
+  .route('/polls', pollRoutes)
   .route('/webhooks', webhookRoutes)
   .route('/api-keys', apiKeyRoutes)
   .route('/analytics', analyticsRoutes)

@@ -2109,7 +2109,8 @@ export const appointmentRoutes = new Hono()
         ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!}),
         ...(cursor ? {id: {lt: cursor}} : {}),
         ...(status ? {status} : {}),
-        oneOff: type === ONE_OFF,
+        // A meeting poll's own service is seen in the poll.
+        ...(type === ONE_OFF ? {oneOff: true, poll: {is: null}} : {oneOff: false}),
         ...(type && type !== ONE_OFF ? {type} : {}),
         ...(search ? {title: {contains: search, mode: 'insensitive' as const}} : {}),
       },

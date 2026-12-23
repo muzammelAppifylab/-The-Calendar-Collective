@@ -305,7 +305,7 @@ const isUniqueViolation = (error: unknown) => {
   );
 };
 
-interface NewBooking {
+export interface NewBooking {
   start: Date;
   end: Date;
   userId: number | null;
@@ -340,7 +340,7 @@ interface NewBooking {
 }
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
-class Refused extends Error {
+export class Refused extends Error {
   /** `changed`: the time is free, but the booking was changed (moved, cancelled) meanwhile. `many`: the client has as many upcoming bookings of it as they may. */
   constructor(readonly reason: 'slot' | 'limit' | 'already' | 'many' | 'busy' | 'changed' | 'package' | LinkProblem) {
     super(reason);
@@ -380,7 +380,7 @@ const spanOf = (a: LiveAppointment, start: Date, end: Date) => ({
  * Before the seat of `a` at [start, end) is taken: what is in its hosts' Google calendars for that time right now
  * (calendar-sync.ts). Outside the locks; free where no key is set up.
  */
-const checkCalendars = (db: PrismaClient, a: LiveAppointment, start: Date, end: Date) => {
+export const checkCalendars = (db: PrismaClient, a: LiveAppointment, start: Date, end: Date) => {
   const {lo, hi} = spanOf(a, start, end);
   return freshenBusy(db, calendarKeysOf(a), lo, hi);
 };
@@ -761,7 +761,7 @@ async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, end: Dat
  * that checks them all and writes a `booking_hosts` row per host. Round robin: `firstFree`, and the
  * winner's count (+1, `last_assigned_at`) in the same statement.
  */
-async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointment, b: NewBooking): Promise<number> {
+export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointment, b: NewBooking): Promise<number> {
   const who: Booker = {userId: b.userId, email: b.email, start: b.start, claimed: b.claimed};
   await lockClient(db, a, who);
   const request = b.status === 'PENDING_APPROVAL';
@@ -996,7 +996,7 @@ async function moveIfFree(
  * notice, window). From the rules alone, no database; except where start times fit around other meetings (`FIT`), which
  * reads them once. `except`: a booking being moved, whose own time may or may not have been in the way when it was chosen.
  */
-async function isOffered(db: PrismaClient, a: LiveAppointment, starts: readonly Date[], now: Date, durationMin: number, except = 0): Promise<boolean> {
+export async function isOffered(db: PrismaClient, a: LiveAppointment, starts: readonly Date[], now: Date, durationMin: number, except = 0): Promise<boolean> {
   const rules = slotRulesOf(a, durationMin);
   if (a.startTimes !== 'FIT') return starts.every(s => isStart(rules, [], s, now));
   const at = starts.map(s => s.getTime());
@@ -1691,7 +1691,7 @@ export async function staffWhere(c: Context, codename: string, id: number): Prom
 }
 
 /** The free times of `a` in the asked days (`GET …/slots` for staff): one read of the calendars, then in memory. */
-async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0): Promise<SlotsAnswer> {
+export async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0): Promise<SlotsAnswer> {
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
   const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, except), range, now, durationMin);
@@ -2172,6 +2172,25 @@ export const holdBody = validator('json', (value, c) => {
   };
 });
 
+/** Keeps one time on these calendars (`slot_holds`) until `until`, under their locks as a booking is. False: it isn't free. */
+export async function holdSeat(db: Db, a: LiveAppointment, on: readonly number[], {start, end, hash, until}: {start: Date; end: Date; hash: string; until: Date}): Promise<boolean> {
+  const {ctes, lo, hi, seat} = seatChecks(a, on, start, end, 0, {holds: {mine: hash}});
+  const row = await underLocks(db, a, on, freeHolds(a, on, lo, hi, null, LOCKED), Prisma.sql`
+    WITH ${ctes},
+    old AS (DELETE FROM "slot_holds" WHERE "token_hash" = ${hash} AND NOT ("host_id" = ANY(${[...on]}::int[])) RETURNING 1),
+    ins AS (
+      INSERT INTO "slot_holds" ("token_hash", "appointment_id", "host_id", "blocked_from", "blocked_to", "seat_key", "expires_at")
+      SELECT ${hash}, ${a.id}, k."host", ${lo}, ${hi}, ${seat}, ${until}
+      FROM unnest(${[...on]}::int[]) AS k("host") CROSS JOIN chk
+      WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit
+      ON CONFLICT ("token_hash", "host_id") DO UPDATE SET "appointment_id" = EXCLUDED."appointment_id", "blocked_from" = EXCLUDED."blocked_from",
+        "blocked_to" = EXCLUDED."blocked_to", "seat_key" = EXCLUDED."seat_key", "expires_at" = EXCLUDED."expires_at"
+      RETURNING 1
+    )
+    SELECT (SELECT count(*) FROM ins)::int AS id, chk.has_seat, chk.clash, chk.over_limit, false AS dup FROM chk`);
+  return Boolean(row?.id);
+}
+
 /**
  * Keeps a time for a browser while its visitor fills the form in (`appointments.hold_min`), or lets it go. Under the
  * hosts' locks, like a booking: of two people choosing the last seat at once, one gets it. One browser keeps one time.
@@ -2198,26 +2217,9 @@ export async function keepTime(c: Context, db: PrismaClient, input: {appointment
   const until = new Date(Date.now() + a.holdMin * MINUTE);
   // Round robin: one host of those free then, as the booking would choose; the others stay open to other people.
   const keys = a.assignment === 'ROUND_ROBIN' ? (await roundRobinOrder(db, a, start, end, new Date())).slice(0, ROUND_ROBIN_TRIES) : calendarKeysOf(a);
-  const hold = (on: readonly number[]) => {
-    const {ctes, lo, hi, seat} = seatChecks(a, on, start, end, 0, {holds: {mine: hash}});
-    return underLocks(db, a, on, freeHolds(a, on, lo, hi, null, LOCKED), Prisma.sql`
-      WITH ${ctes},
-      old AS (DELETE FROM "slot_holds" WHERE "token_hash" = ${hash} AND NOT ("host_id" = ANY(${[...on]}::int[])) RETURNING 1),
-      ins AS (
-        INSERT INTO "slot_holds" ("token_hash", "appointment_id", "host_id", "blocked_from", "blocked_to", "seat_key", "expires_at")
-        SELECT ${hash}, ${a.id}, k."host", ${lo}, ${hi}, ${seat}, ${until}
-        FROM unnest(${[...on]}::int[]) AS k("host") CROSS JOIN chk
-        WHERE chk.has_seat AND NOT chk.clash AND NOT chk.over_limit
-        ON CONFLICT ("token_hash", "host_id") DO UPDATE SET "appointment_id" = EXCLUDED."appointment_id", "blocked_from" = EXCLUDED."blocked_from",
-          "blocked_to" = EXCLUDED."blocked_to", "seat_key" = EXCLUDED."seat_key", "expires_at" = EXCLUDED."expires_at"
-        RETURNING 1
-      )
-      SELECT (SELECT count(*) FROM ins)::int AS id, chk.has_seat, chk.clash, chk.over_limit, false AS dup FROM chk`);
-  };
   try {
     for (const on of a.assignment === 'ROUND_ROBIN' ? keys.map(k => [k]) : keys.length ? [keys] : []) {
-      const row = await hold(on);
-      if (row?.id) return c.json({hold: token, until: until.toISOString()});
+      if (await holdSeat(db, a, on, {start, end, hash, until})) return c.json({hold: token, until: until.toISOString()});
     }
   } catch (error) {
     if (!(error instanceof Refused)) throw error;

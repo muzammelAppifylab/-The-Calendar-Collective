@@ -53,6 +53,7 @@ import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
+import type {PollDetail, PollSummary} from '../lib/polls';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
@@ -254,6 +255,19 @@ export interface OneOffMeetingPayload {
   lastDay: string;
 }
 
+export interface PollPayload {
+  title: string;
+  durationMin: number;
+  location: AppointmentLocationInput;
+  hostId?: number;
+  timezone: string;
+  times: string[];
+  /** The end of the last day to answer, as an instant. */
+  closesOn: string | null;
+  showNames: boolean;
+  keepFree: boolean;
+}
+
 type SlotDays = {from: string; to: string; tz: string};
 
 export interface AppointmentFilter {
@@ -313,6 +327,18 @@ export const bookingApi = {
     const init = json('POST', body);
     return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
+  // ---- meeting polls ----
+  polls: (before?: string) => read<{items: PollSummary[]; nextBefore: number | null}>(siteFetch(`${BASE}/polls${qs({before})}`)),
+  poll: (id: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}`)),
+  pollFree: (days: SlotDays, durationMin: number, hostId: number | null) => read<SlotsAnswer>(siteFetch(`${BASE}/polls/free${qs({...days, durationMin: String(durationMin), hostId: hostId ? String(hostId) : undefined})}`)),
+  makePoll: (body: PollPayload, key: string) => {
+    const init = json('POST', body);
+    return read<{poll: PollDetail}>(siteFetch(`${BASE}/polls`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  choosePollTime: (id: number, timeId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/choose`, json('POST', {timeId}))),
+  closePoll: (id: number, closed: boolean) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed}))),
+  removePollAnswer: (id: number, voteId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/votes/${voteId}`, json('DELETE'))),
+  deletePoll: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/polls/${id}`, json('DELETE'))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
     read<{appointment: AppointmentAdmin; places: (PlaceChange & {bookings: number})[]}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
   // ---- a service's picture: ask, send it to the storage (`putFile`), have it checked ----

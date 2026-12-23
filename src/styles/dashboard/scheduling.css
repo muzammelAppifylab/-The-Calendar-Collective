@@ -936,3 +936,67 @@
     flex: 1 1 auto;
   }
 }
+
+/* ======================================================= Meeting polls == */
+
+.poll-picked-title {
+  margin: 0 0 var(--space-2);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.poll-picked,
+.poll-grid {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.poll-picked li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+}
+
+.poll-grid li + li {
+  border-top: 1px solid var(--line);
+}
+
+.poll-grid-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 48px;
+  padding-block: var(--space-2);
+}
+
+.poll-grid-row:has(input:not(:disabled)) {
+  cursor: pointer;
+}
+
+.poll-grid-row input {
+  flex: none;
+  accent-color: var(--accent);
+}
+
+.poll-grid-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.poll-grid-when {
+  font-weight: 600;
+}
+
+.poll-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

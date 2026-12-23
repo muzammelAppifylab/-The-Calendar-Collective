@@ -388,6 +388,17 @@ export const oneOffLinksQuery = (appointmentId: number) =>
     queryFn: () => bookingApi.oneOffLinks(appointmentId),
   });
 
+/** Meeting polls, one of them, and the free times of whoever hosts a new one. */
+export const pollsQuery = infiniteQueryOptions({
+  queryKey: ['polls', 'list'],
+  initialPageParam: undefined as string | undefined,
+  queryFn: ({pageParam}) => bookingApi.polls(pageParam),
+  getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
+});
+export const pollQuery = (id: number) => queryOptions({queryKey: ['polls', 'one', id], queryFn: () => bookingApi.poll(id)});
+export const pollFreeQuery = (days: {from: string; to: string; tz: string}, durationMin: number, hostId: number | null) =>
+  queryOptions({queryKey: ['polls', 'free', days, durationMin, hostId], queryFn: () => bookingApi.pollFree(days, durationMin, hostId), staleTime: 0});
+
 /** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
 export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};
 

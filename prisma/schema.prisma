@@ -588,6 +588,7 @@ model Appointment {
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
   slotHolds     SlotHold[]
+  poll                MeetingPoll?
   extraHours    ExtraHours[]
   limitGroups   LimitGroupService[]
   calendarSkips CalendarSkip[]
@@ -2060,4 +2061,75 @@ model BookingRating {
   @@index([appointmentId, createdAt])
   @@index([createdAt])
   @@map("booking_ratings")
+}
+
+/// A meeting poll (`/poll/<id>.<token>/`, src/server/polls.ts): people tick the times that suit them and staff choose one, which
+/// is booked on the poll's own one-off service. Its address is signed from the id, never stored.
+model MeetingPoll {
+  id            Int       @id @default(autoincrement())
+  appointmentId Int       @unique @map("appointment_id")
+  durationMin   Int       @map("duration_min")
+  /// The end of the last day to answer; null = until it is chosen.
+  closesAt      DateTime? @map("closes_at") @db.Timestamptz(3)
+  /// People who answer see who else can come, not only how many.
+  showNames     Boolean   @default(false) @map("show_names")
+  /// The proposed times are kept (`slot_holds`) so nobody books them meanwhile.
+  keepFree      Boolean   @default(false) @map("keep_free")
+  /// Staff closed it without a meeting.
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  /// The meeting it became (`bookings.id`, no foreign key).
+  bookingId     Int?      @map("booking_id")
+  /// Who made it (`users.id`, no foreign key).
+  createdById   Int       @map("created_by_id")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  times       PollTime[]
+  votes       PollVote[]
+
+  @@map("meeting_polls")
+}
+
+model PollTime {
+  id       Int      @id @default(autoincrement())
+  pollId   Int      @map("poll_id")
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+
+  poll  MeetingPoll    @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes PollVoteTime[]
+
+  @@unique([pollId, startsAt])
+  @@map("poll_times")
+}
+
+/// One person's answer. Whoever has its own signed link changes it; the address is for staff only.
+model PollVote {
+  id        Int      @id @default(autoincrement())
+  pollId    Int      @map("poll_id")
+  name      String   @db.VarChar(160)
+  email     String   @db.VarChar(254)
+  timezone  String   @db.VarChar(64)
+  /// Which booking and time they were last emailed about (`<booking>:<start ms>`, `<booking>:x` = cancelled).
+  told      String?  @db.VarChar(40)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  poll  MeetingPoll    @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  times PollVoteTime[]
+
+  @@unique([pollId, email])
+  @@index([email])
+  @@map("poll_votes")
+}
+
+model PollVoteTime {
+  voteId Int @map("vote_id")
+  timeId Int @map("time_id")
+
+  vote PollVote @relation(fields: [voteId], references: [id], onDelete: Cascade)
+  time PollTime @relation(fields: [timeId], references: [id], onDelete: Cascade)
+
+  @@id([voteId, timeId])
+  @@index([timeId])
+  @@map("poll_vote_times")
 }

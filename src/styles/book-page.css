@@ -1593,3 +1593,38 @@ body:has(.book-page) {
 section + section > .bk-step-title {
   margin-top: var(--space-5);
 }
+
+/* "Which times suit you?" (/poll/…): the times by day, two across where there is room. */
+.poll-form {
+  margin-top: var(--space-5);
+}
+
+.poll-day + .poll-day {
+  margin-top: var(--space-4);
+}
+
+.poll-date {
+  margin: 0 0 var(--space-2);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.poll-day .bk-choices {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+
+.poll-time,
+.poll-none {
+  font-weight: 400;
+}
+
+.poll-none {
+  margin-top: var(--space-4);
+}
+
+.poll-count {
+  margin-inline-start: auto;
+  font-size: 0.8125rem;
+  text-align: end;
+  overflow-wrap: anywhere;
+}

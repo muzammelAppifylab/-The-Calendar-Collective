@@ -7,6 +7,7 @@ import {drainNotices, NOTICE_BUDGET_MS, type NoticeDrainResult, syncNotices} fro
 import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEETING, sendBookingNotices} from './booking-notices';
 import {calendarStep} from './calendar-sync';
 import {isPlatformMeeting} from './locations';
+import {tellVoters} from './polls';
 import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
 
 /**
@@ -581,6 +582,8 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   await webhookStep(db, loaded);
   await sendBookingNotices(db, loaded);
   await calendarStep(db, loaded);
+  // Chosen in a meeting poll: the people who answered it are its guests, whom no booking email reaches (polls.ts).
+  if (b.appointment.oneOff) await tellVoters(db, b.id);
   if (later) throw later;
   return b.version;
 }
