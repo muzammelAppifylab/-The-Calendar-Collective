@@ -5,12 +5,14 @@ import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
 import {askForCalendarSync, runCalendarSync} from './calendar-sync';
 import {purgeCampaigns, runCampaign, startAutoMessages, wakeCampaigns} from './campaigns';
+import {connectCleanup} from './connect';
 import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 import {sendMonthly} from './monthly';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
+import {waitlistCleanup} from './waitlist';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
@@ -69,7 +71,7 @@ export const background = defineBackground({
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup]) {
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
   },

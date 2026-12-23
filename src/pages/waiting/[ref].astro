@@ -1,0 +1,111 @@
+---
+/**
+ * `/waiting/<id>.<token>/`: one person's place on a waiting list (src/server/waitlist.ts): the time kept for them now, or
+ * that we are still looking, and the way off the list. Rendered on request, `noindex`, no Referer, never cached.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import type {WaitingPage} from '../../lib/instant';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const ref = Astro.params.ref ?? '';
+const valid = /^\d{1,10}\.[A-Za-z0-9_-]{43}$/.test(ref);
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  valid ? api['waiting-list']['by-link'][':ref'].$get({param: {ref}}).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const page = answer?.ok ? await read<WaitingPage>(Promise.resolve(answer)) : null;
+const missing = !valid || answer?.status === 404;
+if (!page) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
+const title = page ? (page.offer ? 'A time opened for you' : 'You are on the waiting list') : missing ? 'You are not on the list' : 'Not available right now';
+const lede = page
+  ? page.offer
+    ? 'Book it now: after that it goes to the next person.'
+    : `We email you when a time opens between ${day(page.from)} and ${day(page.until)}, and keep it for you for a while.`
+  : missing
+    ? 'You booked already, left the list, or its days have passed.'
+    : 'Something went wrong on our side. Try again in a minute.';
+---
+
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center" data-waitlist={page ? ref : undefined}>
+      <p class="t-label">{page ? page.title : 'Waiting list'}</p>
+      <h1 class="t-display-m" tabindex="-1" data-title>{title}</h1>
+      <p class="lede" role="status" data-lede>{lede}</p>
+      {
+        page?.offer && (
+          <>
+            <p class="notice">
+              <strong><time datetime={page.offer.start} data-when>{page.offer.start}</time></strong>
+              <br />
+              Kept for you until <time datetime={page.offer.until} data-until>{page.offer.until}</time>.
+            </p>
+            <p><a class="button button-lg" href={page.offer.path}>Book this time</a></p>
+          </>
+        )
+      }
+      {
+        page && (
+          <>
+            <p class="notice notice-error" role="alert" data-leave-error hidden />
+            <p><button class="button button-secondary" type="button" data-leave>Leave the waiting list</button></p>
+          </>
+        )
+      }
+      <ContactLine contact={contact} />
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {timeOf} from '../../lib/booking-picker';
+  import {postJson} from '../../lib/form';
+  import {pollWhen} from '../../lib/polls';
+  import {siteFetch} from '../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const root = document.querySelector<HTMLElement>('[data-waitlist]');
+    if (!root) return;
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+    const when = root.querySelector<HTMLTimeElement>('[data-when]');
+    const until = root.querySelector<HTMLTimeElement>('[data-until]');
+    if (when) when.textContent = pollWhen(when.dateTime, zone);
+    if (until) until.textContent = timeOf(until.dateTime, zone);
+    const button = root.querySelector<HTMLButtonElement>('[data-leave]');
+    button?.addEventListener('click', async () => {
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      const {res, result} = await postJson(siteFetch, `/site-api/waiting-list/by-link/${root.dataset.waitlist}/leave`, {});
+      if (res?.ok || res?.status === 404) {
+        for (const el of root.querySelectorAll('.notice, .button')) el.remove();
+        root.querySelector('[data-title]')!.textContent = 'You left the waiting list';
+        root.querySelector('[data-lede]')!.textContent = 'We won’t email you about it any more.';
+        root.querySelector<HTMLElement>('[data-title]')!.focus();
+        return;
+      }
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      const error = root.querySelector<HTMLElement>('[data-leave-error]')!;
+      error.textContent = (!result.ok && result.message) || 'That did not work. Try again in a moment.';
+      error.hidden = false;
+    });
+  });
+</script>

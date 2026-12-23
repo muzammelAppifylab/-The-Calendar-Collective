@@ -214,6 +214,8 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     approvalNoticeMin: 0,
     offerTimes: 0,
     holdMin: 0,
+    connectNow: false,
+    waitMin: 0,
     bookingLayout: 'MONTH',
     payWhere: 'ONLINE',
     oneOff: true,

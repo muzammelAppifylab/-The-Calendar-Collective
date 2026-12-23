@@ -545,6 +545,10 @@ model Appointment {
   offerTimes              Int       @default(0) @map("offer_times") @db.SmallInt
   /// Minutes a time is kept for somebody filling in the form (`slot_holds`); 0 = off.
   holdMin                 Int       @default(0) @map("hold_min") @db.SmallInt
+  /// Clients may ask to talk to whoever is free right now (src/server/connect.ts).
+  connectNow              Boolean   @default(false) @map("connect_now")
+  /// Minutes a time that opens is kept for the first on the waiting list (0 = no list; src/server/waitlist.ts).
+  waitMin                 Int       @default(0) @map("wait_min") @db.SmallInt
   /// How its times are laid out on the booking page: `MONTH`, `WEEK` or `COLUMN`. CHECK in the migration.
   bookingLayout           String    @default("MONTH") @map("booking_layout") @db.VarChar(8)
   /// Where a priced service is paid: `ONLINE`, `LOCATION` (booked at once, paid there) or `CHOICE` (the client chooses).
@@ -588,6 +592,8 @@ model Appointment {
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
   slotHolds     SlotHold[]
+  connectRequests ConnectRequest[]
+  waitlist        WaitlistEntry[]
   poll                MeetingPoll?
   extraHours    ExtraHours[]
   limitGroups   LimitGroupService[]
@@ -2149,4 +2155,60 @@ model QuickRoom {
 
   @@index([hostId, endsAt])
   @@map("quick_rooms")
+}
+
+/// "I'm available now", until then or until their dashboard is gone (`seen_at`). No foreign key: `users.id`.
+model HostPresence {
+  hostId Int      @id @map("host_id")
+  until  DateTime @db.Timestamptz(3)
+  seenAt DateTime @map("seen_at") @db.Timestamptz(3)
+
+  @@map("host_presence")
+}
+
+/// A client who asks to talk now (src/server/connect.ts). Waiting: one per address (a partial unique index).
+model ConnectRequest {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int      @map("appointment_id")
+  name          String   @db.VarChar(80)
+  email         String   @db.VarChar(254)
+  timezone      String   @db.VarChar(64)
+  /// `waiting`, `taken`, `left`.
+  status        String   @default("waiting") @db.VarChar(10)
+  /// The booking it became (`bookings.id`, no foreign key).
+  bookingId     Int?     @map("booking_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  /// Their page last asked; one that is gone is not answered.
+  seenAt        DateTime @default(now()) @map("seen_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, createdAt])
+  @@map("connect_requests")
+}
+
+/// Somebody who waits for a time of a full service (src/server/waitlist.ts), once per address and service.
+model WaitlistEntry {
+  id            Int       @id @default(autoincrement())
+  appointmentId Int       @map("appointment_id")
+  name          String    @db.VarChar(80)
+  email         String    @db.VarChar(254)
+  timezone      String    @db.VarChar(64)
+  /// The days that suit them, in the service's zone.
+  fromDate      DateTime  @map("from_date") @db.Date
+  untilDate     DateTime  @map("until_date") @db.Date
+  /// Times offered so far; the one offered now, kept for them until then.
+  offers        Int       @default(0) @db.SmallInt
+  offerStart    DateTime? @map("offer_start") @db.Timestamptz(3)
+  offerUntil    DateTime? @map("offer_until") @db.Timestamptz(3)
+  /// The email about the offer went.
+  told          Boolean   @default(true)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@unique([appointmentId, email])
+  @@index([email])
+  @@index([untilDate])
+  @@map("waitlist_entries")
 }

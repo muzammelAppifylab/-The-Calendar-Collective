@@ -1,5 +1,6 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
+import {CONNECT_LIMITS} from '../lib/instant';
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
 import type {ContactFilter} from '../lib/contacts';
@@ -401,6 +402,16 @@ export const pollFreeQuery = (days: {from: string; to: string; tz: string}, dura
 
 /** The rooms I have open now, without a booking. */
 export const roomsQuery = queryOptions({queryKey: ['rooms'], queryFn: () => bookingApi.rooms(), staleTime: 0});
+
+/** Whether this person is available now, and who asks. Asked again and again only while they are (it also says they are there). */
+export const connectQuery = queryOptions({
+  queryKey: ['connect'],
+  queryFn: () => bookingApi.connect(),
+  staleTime: 60_000,
+  refetchInterval: q => (q.state.data?.until ? CONNECT_LIMITS.askSec * 1000 : false),
+  refetchIntervalInBackground: true,
+});
+export const waitingQuery = (appointmentId: number) => queryOptions({queryKey: ['waiting', appointmentId], queryFn: () => bookingApi.waiting(appointmentId), staleTime: 0});
 
 /** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
 export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};

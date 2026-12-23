@@ -8,6 +8,7 @@ import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEET
 import {calendarStep} from './calendar-sync';
 import {isPlatformMeeting} from './locations';
 import {tellVoters} from './polls';
+import {waitlistStep} from './waitlist';
 import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
 
 /**
@@ -584,6 +585,8 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   await calendarStep(db, loaded);
   // Chosen in a meeting poll: the people who answered it are its guests, whom no booking email reaches (polls.ts).
   if (b.appointment.oneOff) await tellVoters(db, b.id);
+  // Its time may be free now, or somebody who waited has their time (waitlist.ts).
+  if (b.appointment.waitMin) await waitlistStep(db, b);
   if (later) throw later;
   return b.version;
 }

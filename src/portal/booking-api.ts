@@ -53,6 +53,7 @@ import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
+import type {ConnectMine, WaitingRow} from '../lib/instant';
 import type {QuickRoom} from '../lib/rooms';
 import type {PollDetail, PollSummary} from '../lib/polls';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
@@ -160,6 +161,8 @@ export interface AppointmentPayload extends LimitFields {
   offerTimes?: number;
   /** Minutes; 0 = not kept. */
   holdMin?: number;
+  connectNow?: boolean;
+  waitMin?: number;
   bookingLayout?: BookingLayout;
   calendarTitle?: string;
   calendarText?: string;
@@ -336,6 +339,13 @@ export const bookingApi = {
   },
   openRoom: (id: number) => read<{url: string}>(siteFetch(`${BASE}/rooms/${id}/open`, json('POST', {}))),
   endRoom: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/rooms/${id}/end`, json('POST', {}))),
+  // ---- "I'm available now" ----
+  connect: () => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`)),
+  setConnect: (on: boolean) => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`, json('POST', {on}))),
+  acceptConnect: (id: number) => read<{bookingId: number}>(siteFetch(`${BASE}/connect/requests/${id}/accept`, json('POST', {}))),
+  // ---- waiting list ----
+  waiting: (appointmentId: number) => read<{items: WaitingRow[]}>(siteFetch(`${BASE}/waiting-list${qs({appointmentId: String(appointmentId)})}`)),
+  removeWaiting: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/waiting-list/${id}`, json('DELETE', {}))),
   // ---- meeting polls ----
   polls: (before?: string) => read<{items: PollSummary[]; nextBefore: number | null}>(siteFetch(`${BASE}/polls${qs({before})}`)),
   poll: (id: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}`)),

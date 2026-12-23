@@ -519,6 +519,13 @@ main.app-gate {
   gap: 1.25rem;
 }
 
+/* "I'm available now": over every screen, only while it is on. */
+.connect-bar {
+  display: grid;
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
 .app-page {
   display: grid;
   /* One column that may shrink below its content, so tab strips and toolbars scroll, not the page. */

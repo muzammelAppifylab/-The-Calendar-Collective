@@ -44,10 +44,12 @@ import '../../styles/book-page.css';
 import BookingDone from '../../components/booking/BookingDone.astro';
 import BookingForm from '../../components/booking/BookingForm.astro';
 import BookingSummary from '../../components/booking/BookingSummary.astro';
+import ConnectNow from '../../components/booking/ConnectNow.astro';
 import ContactLine from '../../components/booking/ContactLine.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
+import WaitingList from '../../components/booking/WaitingList.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
@@ -147,6 +149,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
+              {appointment.connectNow && !viaLink && <ConnectNow />}
               <PickNotes appointment={appointment} costs={costs} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
@@ -156,6 +159,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </div>
                 <div class="bk-col-times" data-slots aria-live="polite"></div>
               </div>
+              {appointment.waitMin > 0 && !viaLink && <WaitingList />}
             </section>
 
             <!-- Step 2: your details (or sign in) -->
@@ -205,12 +209,16 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 }
 
 <script>
+  import {startExtras} from '../../lib/booking-extras';
   import {startBooking} from '../../lib/booking-flow';
   import {openLinkGate} from '../../lib/one-off-gate';
 
   document.addEventListener('astro:page-load', () => {
     const root = document.querySelector<HTMLElement>('[data-booking]');
-    if (root) startBooking(root);
+    if (root) {
+      startBooking(root);
+      startExtras(root);
+    }
     const gate = document.querySelector<HTMLElement>('[data-link-gate]');
     if (gate) void openLinkGate(gate);
   });

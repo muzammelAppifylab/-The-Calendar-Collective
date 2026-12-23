@@ -73,6 +73,8 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
       )`)}),
       -- What they answered in a meeting poll; the name a poll's booking has is erased with the booking.
       pv AS (DELETE FROM "poll_votes" WHERE "email" = ANY(${emails}::text[])),
+      wl AS (DELETE FROM "waitlist_entries" WHERE "email" = ANY(${emails}::text[])),
+      cq AS (DELETE FROM "connect_requests" WHERE "email" = ANY(${emails}::text[])),
       -- Their yeses, what they didn't finish, and the emails sent to them.
       ec AS (DELETE FROM "email_consents" WHERE "email" = ANY(${emails}::text[])),
       ub AS (DELETE FROM "unfinished_bookings" WHERE "email" = ANY(${emails}::text[])),

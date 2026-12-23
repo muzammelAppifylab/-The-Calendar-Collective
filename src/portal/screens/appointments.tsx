@@ -36,6 +36,7 @@ import {EmailTimesDrawer} from './email-times';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
 import {PollsDrawer} from './polls';
+import {WaitingListDrawer} from './waiting-list';
 
 type Row = AppointmentSummary;
 
@@ -112,6 +113,7 @@ export function Appointments() {
     mutationFn: (id: number) => bookingApi.deleteAppointment(id),
     onSuccess: refresh,
   });
+  const [waitingFor, setWaitingFor] = useState<Row | null>(null);
   const [copiedId, setCopiedId] = useState<number | null>(null);
 
   const busyKey = (setStatus.isPending && setStatus.variables?.id) || (remove.isPending && remove.variables) || null;
@@ -170,6 +172,7 @@ export function Appointments() {
       {label: 'Single-use links', icon: 'link', onSelect: () => setLinksFor(a), disabled: locked},
       // A one-off meeting's times open only through its link: they are copied where the link is made.
       ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a), disabled: locked} as MenuItem] : []),
+      ...(a.waitMin > 0 ? [{label: 'Waiting list', icon: 'clock', onSelect: () => setWaitingFor(a)} as MenuItem] : []),
       ...(a.type === 'MAGIC_SLOT' && canOpenMagic
         ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
         : []),
@@ -438,6 +441,7 @@ export function Appointments() {
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
       <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
+      <WaitingListDrawer service={waitingFor} readOnly={readOnly} onClose={() => setWaitingFor(null)} />
       <PollsDrawer open={pollsOpen} readOnly={readOnly} onClose={() => setPollsOpen(false)} />
       {!readOnly && <OneOffMeetingDrawer open={oneOffOpen} onClose={() => setOneOffOpen(false)} />}
     </div>

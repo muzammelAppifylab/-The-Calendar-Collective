@@ -290,6 +290,7 @@ const bookingForEmail = {
       allowCancel: true,
       allowMove: true,
       oneOff: true,
+      waitMin: true,
       capacity: true,
       calendarTitle: true,
       calendarText: true,
@@ -1160,7 +1161,7 @@ const LINK_TRIES = 30;
  * the versions. One that can't be found (the site's secret changed, a local run) is replaced: the new link
  * works, the old one stops. Null when the booking changed meanwhile.
  */
-async function manageLinkToken(db: PrismaClient, booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
+export async function manageLinkToken(db: PrismaClient, booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
   if (booking.manageTokenHash) {
     for (let v = booking.version; v >= 1 && v > booking.version - LINK_TRIES; v--) {
       const {token, hash} = await confirmationManageToken(booking.id, v);

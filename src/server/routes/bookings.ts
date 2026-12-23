@@ -2191,6 +2191,13 @@ export async function holdSeat(db: Db, a: LiveAppointment, on: readonly number[]
   return Boolean(row?.id);
 }
 
+/** `holdSeat` on whoever would be booked. Round robin: one host of those free then, as the booking would choose; the others stay open to other people. */
+export async function keepSeat(db: PrismaClient, a: LiveAppointment, seat: {start: Date; end: Date; hash: string; until: Date}): Promise<boolean> {
+  const keys = a.assignment === 'ROUND_ROBIN' ? (await roundRobinOrder(db, a, seat.start, seat.end, new Date())).slice(0, ROUND_ROBIN_TRIES) : calendarKeysOf(a);
+  for (const on of a.assignment === 'ROUND_ROBIN' ? keys.map(k => [k]) : keys.length ? [keys] : []) if (await holdSeat(db, a, on, seat)) return true;
+  return false;
+}
+
 /**
  * Keeps a time for a browser while its visitor fills the form in (`appointments.hold_min`), or lets it go. Under the
  * hosts' locks, like a booking: of two people choosing the last seat at once, one gets it. One browser keeps one time.
@@ -2215,12 +2222,8 @@ export async function keepTime(c: Context, db: PrismaClient, input: {appointment
   const end = new Date(start.getTime() + durationMin * MINUTE);
   const {token, hash} = input.hold ? {token: input.hold, hash: await sha256Hex(input.hold)} : await newManageToken();
   const until = new Date(Date.now() + a.holdMin * MINUTE);
-  // Round robin: one host of those free then, as the booking would choose; the others stay open to other people.
-  const keys = a.assignment === 'ROUND_ROBIN' ? (await roundRobinOrder(db, a, start, end, new Date())).slice(0, ROUND_ROBIN_TRIES) : calendarKeysOf(a);
   try {
-    for (const on of a.assignment === 'ROUND_ROBIN' ? keys.map(k => [k]) : keys.length ? [keys] : []) {
-      if (await holdSeat(db, a, on, {start, end, hash, until})) return c.json({hold: token, until: until.toISOString()});
-    }
+    if (await keepSeat(db, a, {start, end, hash, until})) return c.json({hold: token, until: until.toISOString()});
   } catch (error) {
     if (!(error instanceof Refused)) throw error;
     if (error.reason === 'busy') return busy(c);

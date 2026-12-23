@@ -5,8 +5,12 @@
 -- `poll_times`: what is proposed. `poll_votes`: who answered, once per address; `told`: which booking and time they were last
 --   emailed about.
 -- `quick_rooms`: a meeting somebody starts now, without a booking; people come in with a link signed from its id.
+-- `appointments.connect_now`: clients may ask to talk to whoever is free right now. `host_presence`: who said "I'm available"
+--   (`seen_at`: their dashboard is open). `connect_requests`: who is waiting for an answer; one at a time per address.
+-- `appointments.wait_min`: minutes a time that opens is kept for the first person on the waiting list (0 = no list).
+--   `waitlist_entries`: who waits for which days, and the time offered to them now.
 --
--- Locks: new tables only.
+-- Locks: new tables, and two columns with a constant default (no rewrite).
 BEGIN;
 
 CREATE TABLE "meeting_polls" (
@@ -71,5 +75,56 @@ CREATE TABLE "quick_rooms" (
   CONSTRAINT "quick_rooms_pkey" PRIMARY KEY ("id")
 );
 CREATE INDEX "quick_rooms_host_id_ends_at_idx" ON "quick_rooms" ("host_id", "ends_at");
+
+ALTER TABLE "appointments"
+  ADD COLUMN "connect_now" BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN "wait_min" SMALLINT NOT NULL DEFAULT 0;
+
+CREATE TABLE "host_presence" (
+  "host_id" INTEGER NOT NULL,
+  "until" TIMESTAMPTZ(3) NOT NULL,
+  "seen_at" TIMESTAMPTZ(3) NOT NULL,
+  CONSTRAINT "host_presence_pkey" PRIMARY KEY ("host_id")
+);
+
+CREATE TABLE "connect_requests" (
+  "id" SERIAL NOT NULL,
+  "appointment_id" INTEGER NOT NULL,
+  "name" VARCHAR(80) NOT NULL,
+  "email" VARCHAR(254) NOT NULL,
+  "timezone" VARCHAR(64) NOT NULL,
+  "status" VARCHAR(10) NOT NULL DEFAULT 'waiting',
+  "booking_id" INTEGER,
+  "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  "seen_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "connect_requests_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "connect_requests_status_check" CHECK ("status" IN ('waiting', 'taken', 'left')),
+  CONSTRAINT "connect_requests_email_check" CHECK ("email" = lower("email")),
+  CONSTRAINT "connect_requests_appointment_id_fkey" FOREIGN KEY ("appointment_id") REFERENCES "appointments" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "connect_requests_waiting_key" ON "connect_requests" ("email") WHERE "status" = 'waiting';
+CREATE INDEX "connect_requests_appointment_id_created_at_idx" ON "connect_requests" ("appointment_id", "created_at");
+
+CREATE TABLE "waitlist_entries" (
+  "id" SERIAL NOT NULL,
+  "appointment_id" INTEGER NOT NULL,
+  "name" VARCHAR(80) NOT NULL,
+  "email" VARCHAR(254) NOT NULL,
+  "timezone" VARCHAR(64) NOT NULL,
+  "from_date" DATE NOT NULL,
+  "until_date" DATE NOT NULL,
+  "offers" SMALLINT NOT NULL DEFAULT 0,
+  "offer_start" TIMESTAMPTZ(3),
+  "offer_until" TIMESTAMPTZ(3),
+  "told" BOOLEAN NOT NULL DEFAULT true,
+  "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "waitlist_entries_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "waitlist_entries_dates_check" CHECK ("until_date" >= "from_date"),
+  CONSTRAINT "waitlist_entries_email_check" CHECK ("email" = lower("email")),
+  CONSTRAINT "waitlist_entries_appointment_id_fkey" FOREIGN KEY ("appointment_id") REFERENCES "appointments" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+CREATE UNIQUE INDEX "waitlist_entries_appointment_id_email_key" ON "waitlist_entries" ("appointment_id", "email");
+CREATE INDEX "waitlist_entries_email_idx" ON "waitlist_entries" ("email");
+CREATE INDEX "waitlist_entries_until_date_idx" ON "waitlist_entries" ("until_date");
 
 COMMIT;
