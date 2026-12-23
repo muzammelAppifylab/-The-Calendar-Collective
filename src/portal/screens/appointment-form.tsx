@@ -40,6 +40,7 @@ import {
   weekOf,
   weeklyPayload,
 } from '../hours-editor';
+import {checkExtras, type Extra, ExtraHoursEditor, extrasOf, extrasPayload, LimitInputs, LIMIT_KEYS, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, limitValuesOf} from '../hours-extras';
 import {browserTimeZone, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
@@ -210,9 +211,8 @@ const EMPTY = {
   reminderMin: '60',
   hostReminders: false,
   confirmationRedirectUrl: '',
-  maxPerDay: '',
-  maxPerWeek: '',
-  maxPerMonth: '',
+  ...LIMITS_EMPTY,
+  startTimes: 'STEP',
   visibility: 'PUBLIC',
   position: '0',
   assignment: 'SINGLE',
@@ -251,9 +251,7 @@ const RULES = {
   capacity: [intIn(L.capacity.min, L.capacity.max, `Seats per slot are ${L.capacity.min} to ${L.capacity.max}.`)],
   reminderMin: [intIn(L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`)],
   confirmationRedirectUrl: [rules.maxLength(L.url), httpsUrl('The redirect must be an https:// link.')],
-  maxPerDay: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a day, or leave it empty.`)],
-  maxPerWeek: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a week, or leave it empty.`)],
-  maxPerMonth: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a month, or leave it empty.`)],
+  ...LIMIT_RULES,
   policyText: [rules.maxLength(L.policyText)],
   calendarTitle: [rules.maxLength(L.calendarTitle)],
   calendarText: [rules.maxLength(L.calendarText)],
@@ -288,6 +286,7 @@ const STEP2_FIELDS = new Set([
   'scheduleId',
   'weeklyHours',
   'dateOverrides',
+  'extraHours',
 ]);
 /** Server field → form field. */
 const SERVER_FIELD: Record<string, string> = {bannerFileId: 'banner', durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
@@ -393,9 +392,8 @@ function fromAppointment(a: AppointmentAdmin) {
       reminderMin: '60',
       hostReminders: false,
       confirmationRedirectUrl: a.confirmationRedirectUrl ?? '',
-      maxPerDay: a.maxPerDay === null ? '' : String(a.maxPerDay),
-      maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
-      maxPerMonth: a.maxPerMonth === null ? '' : String(a.maxPerMonth),
+      ...limitValuesOf(a),
+      startTimes: a.startTimes,
       visibility: a.visibility,
       position: String(a.position),
       assignment: a.assignment,
@@ -404,6 +402,7 @@ function fromAppointment(a: AppointmentAdmin) {
     pool: a.hosts.map(h => ({userId: h.userId, name: h.name, priority: h.priority, active: h.active})),
     week: weekOf(a.weeklyHours),
     overrides: overridesOf(a.dateOverrides),
+    extras: extrasOf(a.extraHours),
     scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
     questions: a.questions.map(
       (q, i): Question => ({
@@ -504,6 +503,7 @@ export function AppointmentDrawer({
   const [tried, setTried] = useState(false);
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [overrides, setOverrides] = useState<Override[]>([]);
+  const [extras, setExtras] = useState<Extra[]>([]);
   // The availability schedule its hours come from ('' = its own hours, edited below). A new
   // appointment starts on its host's default schedule until the person picks something.
   const [scheduleId, setScheduleIdState] = useState('');
@@ -556,6 +556,7 @@ export function AppointmentDrawer({
       form.reset(state.values);
       setWeek(state.week);
       setOverrides(state.overrides);
+      setExtras(state.extras);
       setScheduleIdState(state.scheduleId);
       schedulePicked.current = true;
       setQuestions(state.questions);
@@ -571,6 +572,7 @@ export function AppointmentDrawer({
       form.reset({...EMPTY, timezone: browserTimeZone(), hostId: viewerId ? String(viewerId) : ''});
       setWeek(DEFAULT_WEEK());
       setOverrides([]);
+      setExtras([]);
       setScheduleIdState('');
       schedulePicked.current = false;
       setQuestions([]);
@@ -650,11 +652,13 @@ export function AppointmentDrawer({
     if (weekError) errors.weeklyHours = weekError;
     const overrideError = scheduleId ? null : checkOverrides(overrides);
     if (overrideError) errors.dateOverrides = overrideError;
+    const extrasError = pooled ? checkExtras(extras) : null;
+    if (extrasError) errors.extraHours = extrasError;
     const questionError = checkQuestions(questions);
     if (questionError) errors.questions = questionError;
     if (priceKeys.length > L.priceKeys) errors.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     return errors;
-  }, [v, week, overrides, questions, places, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
+  }, [v, week, overrides, extras, questions, places, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
 
   /** `form.field` plus the cross-field errors: aria-invalid / -describedby follow what is shown. */
   const fld = (name: keyof Values & string) => {
@@ -735,9 +739,9 @@ export function AppointmentDrawer({
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
       ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
-      maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
-      maxPerWeek: String(v.maxPerWeek).trim() ? Number(v.maxPerWeek) : null,
-      maxPerMonth: String(v.maxPerMonth).trim() ? Number(v.maxPerMonth) : null,
+      ...limitsPayload(v),
+      startTimes: v.startTimes === 'FIT' ? 'FIT' : 'STEP',
+      ...(pooled ? {extraHours: extrasPayload(extras)} : {}),
       ...(canPickSchedule ? {scheduleId: scheduleId ? Number(scheduleId) : null} : {}),
       ...(scheduleId ? {} : {weeklyHours: weeklyPayload(week), dateOverrides: overridesPayload(overrides)}),
       questions: questions.map(q => ({
@@ -799,7 +803,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions', 'banner'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'extraHours', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions', 'banner'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -1151,7 +1155,7 @@ export function AppointmentDrawer({
               />
             </>
           )}
-
+          {pooled && <ExtraHoursEditor extras={extras} setExtras={setExtras} error={err('extraHours')} />}
         </div>
       </fieldset>
 
@@ -1423,10 +1427,11 @@ export function AppointmentDrawer({
           v.windowKind === 'DATES' ? `${shortDay(v.bookingFrom)} to ${shortDay(v.bookingUntil)}` : `Up to ${v.bookingWindowDays} days ahead`,
           Number(v.minNotice) > 0 ? `${amount(v.minNotice, v.minNoticeUnit)} notice` : 'no notice needed',
           (Number(v.bufferBeforeMin) > 0 || Number(v.bufferAfterMin) > 0) && 'gaps',
-          Boolean(v.maxPerDay || v.maxPerWeek || v.maxPerMonth) && 'limits',
+          v.startTimes === 'FIT' && 'close to other meetings',
+          LIMIT_KEYS.some(k => v[k]) && 'limits',
           Boolean(v.lockTimezone) && 'fixed time zone',
         ])}
-        invalid={invalid('bookingWindowDays', 'bookingFrom', 'bookingUntil', 'slotStepMin', 'minNotice', 'bufferBeforeMin', 'bufferAfterMin', 'maxPerDay', 'maxPerWeek', 'maxPerMonth')}>
+        invalid={invalid('bookingWindowDays', 'bookingFrom', 'bookingUntil', 'slotStepMin', 'minNotice', 'bufferBeforeMin', 'bufferAfterMin', ...LIMIT_KEYS)}>
         <div className="form-grid">
           <Field id="f-windowKind" label="When people can book">
             <Select
@@ -1486,7 +1491,16 @@ export function AppointmentDrawer({
               </p>
             )}
           </div>
-          <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
+          <Field id="f-startTimes" label="Start times" info="Close to other meetings: on a day that already has a meeting, only the times right before and after it, and at the start and end of your hours. No short gaps are left. An empty day shows every time.">
+            <Select
+              {...fld('startTimes')}
+              options={[
+                {value: 'STEP', label: 'Every so many minutes'},
+                {value: 'FIT', label: 'Close to other meetings'},
+              ]}
+            />
+          </Field>
+          <Field id="f-slotStepMin" label={v.startTimes === 'FIT' ? 'On an empty day, every' : 'Time-slot interval'} error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
             <Select
               {...fld('slotStepMin')}
               options={[
@@ -1512,16 +1526,8 @@ export function AppointmentDrawer({
               </InfoTip>
             </span>
           </legend>
-          <div className="form-grid">
-            <Field id="f-maxPerDay" label="A day" optional error={err('maxPerDay')}>
-              <input {...fld('maxPerDay')} inputMode="numeric" placeholder="No limit" />
-            </Field>
-            <Field id="f-maxPerWeek" label="A week" optional error={err('maxPerWeek')}>
-              <input {...fld('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
-            </Field>
-            <Field id="f-maxPerMonth" label="A month" optional error={err('maxPerMonth')}>
-              <input {...fld('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
-            </Field>
+          <div className="form-stack">
+            <LimitInputs field={fld} error={err} values={v} />
           </div>
         </fieldset>
         <Checkbox

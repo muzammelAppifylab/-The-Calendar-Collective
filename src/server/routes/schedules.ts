@@ -10,8 +10,8 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
-import {isTimeZone} from '../slots';
-import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, parseWeeklyHours, type OverrideRow, type WeeklyRow} from './appointments';
+import {daysBetween, isCalendarDate, isTimeZone, type Trip} from '../slots';
+import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, parseWeeklyHours, tripOf, tripSelect, type OverrideRow, type WeeklyRow} from './appointments';
 
 /**
  * Availability schedules: a host's named weekly hours + date overrides in one time zone. Appointments
@@ -23,7 +23,7 @@ import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, pars
  * `site:setup:read` (every host's, read-only):
  *   GET    /site-api/schedules?ownerId=     a host's schedules (default: mine), the default first
  *   GET    /site-api/schedules/:id
- *   POST   /site-api/schedules              {ownerId?, name, timezone, isDefault?, weeklyHours, dateOverrides}
+ *   POST   /site-api/schedules              {ownerId?, name, timezone, isDefault?, weeklyHours, dateOverrides, trips?}
  *   PATCH  /site-api/schedules/:id          any of those but ownerId; hours given = replaced
  *   DELETE /site-api/schedules/:id          409 `schedule_in_use` while an appointment links it
  * Another host's schedule (without `manage`) is a 404, never a 403: no oracle.
@@ -80,7 +80,30 @@ interface ScheduleInput {
   isDefault?: boolean;
   weeklyHours?: WeeklyRow[];
   dateOverrides?: OverrideRow[];
+  trips?: Trip[];
 }
+
+/** Trips as sent (`[{from, until, timezone}]`): real dates in order, a real zone, and never two on one day. */
+function parseTrips(raw: unknown, fields: Fields): Trip[] | undefined {
+  if (!Array.isArray(raw) || raw.length > L.trips) {
+    fields.trips = `Add at most ${L.trips} trips.`;
+    return undefined;
+  }
+  const out: Trip[] = [];
+  for (const t of raw as (Partial<Trip> | null)[]) {
+    if (!isCalendarDate(t?.from) || !isCalendarDate(t.until) || t.until < t.from || daysBetween(t.from, t.until) > 366) fields.trips = 'Each trip needs a first day, and a last day that is not before it.';
+    else if (!isTimeZone(t.timezone)) fields.trips = 'Choose the time zone of each trip.';
+    else out.push({from: t.from, until: t.until, timezone: t.timezone});
+    if (fields.trips) return undefined;
+  }
+  out.sort((a, b) => (a.from < b.from ? -1 : 1));
+  if (out.some((t, i) => i > 0 && t.from <= out[i - 1]!.until)) {
+    fields.trips = 'Two trips can’t be on the same day.';
+    return undefined;
+  }
+  return out;
+}
+const tripData = (trips: Trip[]) => trips.map(t => ({fromDate: new Date(`${t.from}T00:00:00Z`), untilDate: new Date(`${t.until}T00:00:00Z`), timezone: t.timezone}));
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
 export function parseSchedule(raw: unknown, partial: boolean): {input: ScheduleInput; fields: Fields} {
@@ -116,6 +139,10 @@ export function parseSchedule(raw: unknown, partial: boolean): {input: ScheduleI
     const out = parseDateOverrides(v.dateOverrides, fields);
     if (out) input.dateOverrides = out;
   }
+  if (has('trips')) {
+    const out = parseTrips(v.trips, fields);
+    if (out) input.trips = out;
+  }
   return {input, fields};
 }
 
@@ -141,6 +168,7 @@ const detailSelect = {
   ...summarySelect,
   weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
   dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
+  trips: {select: tripSelect, orderBy: {fromDate: 'asc' as const}, take: L.trips},
 } satisfies Prisma.AvailabilityScheduleSelect;
 
 type SummaryRow = Prisma.AvailabilityScheduleGetPayload<{select: typeof summarySelect}>;
@@ -156,7 +184,7 @@ const toSummary = (row: SummaryRow): ScheduleSummary => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
-const toDetail = (row: DetailRow): ScheduleDetail => ({...toSummary(row), ...hoursOut(row)});
+const toDetail = (row: DetailRow): ScheduleDetail => ({...toSummary(row), ...hoursOut(row), trips: row.trips.map(tripOf)});
 
 const notFound = (c: Context) => c.json(problem('not_found', 'No such schedule.'), 404);
 
@@ -205,6 +233,7 @@ export const scheduleRoutes = new Hono()
         isDefault,
         weeklyHours: {create: input.weeklyHours ?? []},
         dateOverrides: {create: overrideData(input.dateOverrides ?? [])},
+        trips: {create: tripData(input.trips ?? [])},
       },
       select: detailSelect,
     });
@@ -241,6 +270,7 @@ export const scheduleRoutes = new Hono()
         ...(input.isDefault ? {isDefault: true} : {}),
         ...(input.weeklyHours ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}} : {}),
         ...(input.dateOverrides ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}} : {}),
+        ...(input.trips ? {trips: {deleteMany: {}, create: tripData(input.trips)}} : {}),
       },
       select: detailSelect,
     });

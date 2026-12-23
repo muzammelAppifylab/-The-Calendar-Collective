@@ -3585,3 +3585,112 @@ legend > .field-label-row {
   align-items: center;
   gap: var(--space-2);
 }
+
+/* ---- Availability: public holidays ---- */
+.holiday-years {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.holiday-years legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+.holiday-all {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.holiday-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* ---- Trips, limits over several services, time off with a colleague ---- */
+.trip-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+
+.trip-row .trip-zone {
+  grid-column: 1 / 3;
+}
+
+.limit-services {
+  display: grid;
+  gap: var(--space-2);
+  max-height: 16rem;
+  overflow-y: auto;
+}
+
+.limit-group {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.limit-group-actions {
+  display: flex;
+  flex: none;
+}
+
+.time-off-cover {
+  display: block;
+}
+
+/* ---- Why can't people book this time? ---- */
+.why-list {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.why-list ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}
+
+.why-fix {
+  margin-top: var(--space-1);
+}
+
+/* ---- Availability: a host's calendars ---- */
+.calendar-list {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calendar-item {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.calendar-item-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.calendar-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

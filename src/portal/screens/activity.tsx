@@ -172,9 +172,19 @@ function describe(event: AuditRow): Line {
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
     case 'calendar_connected':
-      return {who, what: 'connected a Google calendar', icon: 'calendar'};
+      return {who, what: meta.kind === 'LINK' ? 'connected a calendar link' : 'connected a Google calendar', icon: 'calendar'};
     case 'calendar_disconnected':
-      return {who, what: 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
+      return {who, what: meta.kind === 'LINK' ? 'disconnected a calendar link' : 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
+    case 'calendar_changed':
+      return {who, what: 'changed how a calendar is used', icon: 'calendar'};
+    case 'calendar_cancel_stopped':
+      return {who, what: 'had many calendar entries disappear at once', icon: 'calendar', tone: 'warning', detail: `${Number(meta.missing ?? 0)} entries. No booking was cancelled.`};
+    case 'schedule_holidays_added':
+      return {who, what: `added public holidays to schedule #${id}`, icon: 'calendar', detail: `${Number(meta.added ?? 0)} days off`};
+    case 'limit_group_created':
+    case 'limit_group_changed':
+    case 'limit_group_deleted':
+      return {who, what: `${event.action === 'limit_group_created' ? 'added' : event.action === 'limit_group_changed' ? 'changed' : 'removed'} a limit over several services`, icon: 'clock'};
     case 'booking_made':
       return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
     case 'booking_approved':

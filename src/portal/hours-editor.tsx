@@ -89,7 +89,7 @@ const clockLabel = (value: string) => {
 };
 
 /** One end of a range: a dropdown of quarter hours; a saved time off that grid (09:10) stays in the list. */
-function TimeSelect({id, label, value, end, onChange}: {id: string; label: string; value: string; end?: boolean; onChange: (value: string) => void}) {
+export function TimeSelect({id, label, value, end, onChange}: {id: string; label: string; value: string; end?: boolean; onChange: (value: string) => void}) {
   const grid = end ? QUARTERS.slice(1) : QUARTERS.slice(0, -1);
   const values = !value || grid.includes(value) ? grid : [...grid, value].sort();
   return (

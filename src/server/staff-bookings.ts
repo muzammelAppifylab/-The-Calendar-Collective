@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {type Assignment, BOOKING_LIMITS as L, type StaffService} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
-import {durationsOf, isPooled, type LiveAppointment} from './routes/appointments';
+import {durationsOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment} from './routes/appointments';
 import {dateIn, timeIn, weekdayOf} from './slots';
 
 /**
@@ -122,14 +122,15 @@ export async function hostChoices(db: PrismaClient): Promise<{id: number; name: 
 
 /**
  * A one-host appointment as another host takes one of its bookings: that host's calendar and meeting limits,
- * the appointment's own hours. Null when they aren't an active host here. One read.
+ * the appointment's own hours. Null when they aren't an active host here. Three small reads, together.
  */
 export async function coveredBy(db: PrismaClient, a: LiveAppointment, hostId: number): Promise<LiveAppointment | null> {
-  const [row] = await db.$queryRaw<{name: string; day: number | null; week: number | null; month: number | null}[]>`
-    SELECT u."name", p."max_per_day" AS "day", p."max_per_week" AS "week", p."max_per_month" AS "month"
-    FROM "users" u LEFT JOIN "host_profiles" p ON p."user_id" = u."id"
-    WHERE u."id" = ${hostId} AND ${HOSTS_HERE}`;
-  return row ? {...a, hostId, hostName: row.name, hostGone: false, hostLimits: {day: row.day, week: row.week, month: row.month}} : null;
+  const [[user], profile, groups] = await Promise.all([
+    db.$queryRaw<{name: string}[]>`SELECT u."name" FROM "users" u WHERE u."id" = ${hostId} AND ${HOSTS_HERE}`,
+    db.hostProfile.findUnique({where: {userId: hostId}, select: limitSelect}),
+    groupsOf(db, a.id, [hostId]),
+  ]);
+  return user ? {...a, hostId, hostName: user.name, hostGone: false, hostLimits: profile && limitsOf(profile), groups: groups.get(hostId) ?? []} : null;
 }
 
 /** Whose calendar a booking moves on: the appointment to check against, and whether that host only covers it. */

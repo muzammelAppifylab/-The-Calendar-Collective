@@ -16,6 +16,10 @@ import type {
   CalendarBookings,
   DateOverrideInput,
   EmailRule,
+  ExtraHoursInput,
+  LimitFields,
+  StartTimes,
+  TripInput,
   HandoverHosts,
   HostLeaving,
   HostLimits,
@@ -59,16 +63,16 @@ import {read} from './api';
  * `api` client; shapes come from `src/lib/booking.ts`.
  */
 
-const BASE = '/site-api';
+export const BASE = '/site-api';
 
-const qs = (params: Record<string, string | undefined>) => {
+export const qs = (params: Record<string, string | undefined>) => {
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) if (value) search.set(key, value);
   const text = search.toString();
   return text ? `?${text}` : '';
 };
 
-const json = (method: string, body?: unknown): RequestInit => ({
+export const json = (method: string, body?: unknown): RequestInit => ({
   method,
   headers: body === undefined ? undefined : {'content-type': 'application/json'},
   body: body === undefined ? undefined : JSON.stringify(body),
@@ -93,7 +97,7 @@ export interface AutomationPayload {
 }
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
-export interface AppointmentPayload {
+export interface AppointmentPayload extends LimitFields {
   type: 'STANDARD' | 'MAGIC_SLOT';
   status: 'DRAFT' | 'LIVE';
   /** PUBLIC: on the host page and in search. UNLISTED: only people with the link. */
@@ -168,10 +172,9 @@ export interface AppointmentPayload {
   /** Create only: the reminder it starts with (its first automations); an edit refuses them (422). */
   reminderMin?: number | null;
   hostReminders?: boolean;
-  /** Meeting limits; null = none. */
-  maxPerDay: number | null;
-  maxPerWeek: number | null;
-  maxPerMonth: number | null;
+  startTimes: StartTimes;
+  /** A team service's own windows. */
+  extraHours?: ExtraHoursInput[];
   /** A schedule of the host (its hours and zone apply); null = the hours below. */
   scheduleId?: number | null;
   /** Its own hours: left out while a schedule is linked (the stored ones are kept). */
@@ -190,6 +193,7 @@ export interface SchedulePayload {
   isDefault?: boolean;
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
+  trips?: TripInput[];
 }
 
 /** What the dashboard sends to add or edit time off: instants with their zone (ISO 8601). */
@@ -198,6 +202,7 @@ export interface TimeOffPayload {
   startsAt: string;
   endsAt: string;
   note: string | null;
+  coverId?: number | null;
 }
 
 /** What staff send to book for a client (`staffBookBody` on the server). */
