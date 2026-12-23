@@ -84,16 +84,16 @@ function ConditionValue({id, value: c, choices, onChange}: {id: string; value: C
     case 'place':
       return <Ticks legend="Places" options={LOCATION_KINDS.map(k => ({value: k, label: LOCATION_LABELS[k]}))} picked={c.places} onChange={places => onChange({...c, places})} />;
     case 'price':
-      return <Select aria-label="Paid or free" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'paid' | 'free'})} options={[{value: 'paid', label: 'It has a price'}, {value: 'free', label: 'It is free'}]} />;
+      return <div className="field"><Select aria-label="Paid or free" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'paid' | 'free'})} options={[{value: 'paid', label: 'It has a price'}, {value: 'free', label: 'It is free'}]} /></div>;
     case 'visit':
-      return <Select aria-label="First visit or not" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'first' | 'again'})} options={[{value: 'first', label: 'It is their first visit'}, {value: 'again', label: 'They came before'}]} />;
+      return <div className="field"><Select aria-label="First visit or not" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'first' | 'again'})} options={[{value: 'first', label: 'It is their first visit'}, {value: 'again', label: 'They came before'}]} /></div>;
     case 'booked_by':
-      return <Select aria-label="Who booked it" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'client' | 'staff'})} options={[{value: 'client', label: 'The client booked it'}, {value: 'staff', label: 'Staff booked it'}]} />;
+      return <div className="field"><Select aria-label="Who booked it" value={c.is} onChange={e => onChange({...c, is: e.target.value as 'client' | 'staff'})} options={[{value: 'client', label: 'The client booked it'}, {value: 'staff', label: 'Staff booked it'}]} /></div>;
     case 'answer': {
       const question = choices.questions.find(q => q.id === c.questionId);
       const options = question?.kind === 'checkbox' ? ['Yes', 'No'] : (question?.options ?? []);
       return (
-        <>
+        <div className="field">
           <Select aria-label="Question" value={String(c.questionId)} onChange={e => onChange({...c, questionId: Number(e.target.value), value: ''})} options={choices.questions.map(q => ({value: String(q.id), label: q.label}))} />
           <Select aria-label="Is or is not" value={c.is ? 'is' : 'not'} onChange={e => onChange({...c, is: e.target.value === 'is'})} options={[{value: 'is', label: 'is'}, {value: 'not', label: 'is not'}]} />
           {options.length ? (
@@ -101,7 +101,7 @@ function ConditionValue({id, value: c, choices, onChange}: {id: string; value: C
           ) : (
             <input aria-label="Answer" value={c.value} maxLength={L.conditionText} placeholder="The answer to look for" autoComplete="off" onChange={e => onChange({...c, value: e.target.value})} />
           )}
-        </>
+        </div>
       );
     }
     default:
@@ -118,7 +118,7 @@ export function OnlyIf({value, onChange, choices, error}: {value: Condition[]; o
       <div className="form-stack">
         {value.map((c, i) => (
           <div key={`${i}-${c.kind}`} className="automation-condition">
-            <div className="automation-condition-head">
+            <div className="field automation-condition-head">
               <Select
                 aria-label={`Condition ${i + 1}`}
                 value={c.kind}
