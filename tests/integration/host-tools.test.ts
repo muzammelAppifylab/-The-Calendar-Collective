@@ -129,6 +129,8 @@ describe.skipIf(!DATABASE_URL)('host tools (integration, real Postgres)', () => 
       // Its own client can still move it, without the link.
       const mine = manageToken('maria@example.test');
       const times = (await visitor().get(`/site-api/bookings/by-token/${mine}/slots?from=${day()}&to=${day(8)}&tz=UTC`)).json.days as {slots: {start: string}[]}[];
+      // The time it has now isn't a new one.
+      expect(times.flatMap(d => d.slots).map(slot => slot.start)).not.toContain(start);
       expect((await visitor().post(`/site-api/bookings/by-token/${mine}/reschedule`, {start: times.flatMap(d => d.slots)[3]!.start, timezone: 'UTC'})).status).toBe(200);
       // Never made public.
       expect((await sara.request('PATCH', `/site-api/appointments/manage/${made.id}`, {visibility: 'PUBLIC'})).status).toBe(422);

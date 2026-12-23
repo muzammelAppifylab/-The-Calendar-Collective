@@ -553,7 +553,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           nextLabel: 'Choose',
           onSelect(slot, tz) {
             zone = tz;
-            if (!slot && moveBox) moveBox.hidden = true;
+            // The question is about the time chosen before: another one is asked again.
+            if (moveBox && slot?.start !== chosen?.start) moveBox.hidden = true;
           },
           onNext(slot, tz) {
             chosen = slot;

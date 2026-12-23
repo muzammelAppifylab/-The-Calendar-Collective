@@ -93,7 +93,7 @@ const bulkBody = validator('json', (value, c) => {
   return {ids: ids.sort((a, b) => a - b), action: v.action as BulkAction, reason: reason || null};
 });
 
-/** The free times this client's own booking may move to: its own time isn't in its way, and it needs no public page. */
+/** The free times this client's own booking may move to: its own time isn't in its way (nor offered: it has it), and it needs no public page. */
 async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: string; to: string; tz: string}) {
   c.header('Cache-Control', 'private, no-store');
   if (!changesOf(row, row.appointment).canMove) return noMove(c, row);
@@ -101,7 +101,7 @@ async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: st
   if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
-  const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row));
+  const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
   const answer: SlotsAnswer = {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
   return c.json(answer);
 }
