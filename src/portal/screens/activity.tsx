@@ -212,6 +212,28 @@ function describe(event: AuditRow): Line {
       return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
     case 'contact_erased':
       return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
+    case 'contact_added':
+      return {who, what: `added contact #${id}`, icon: 'user-plus'};
+    case 'contact_edited':
+      return {who, what: `edited contact #${id}`, icon: 'pencil'};
+    case 'contact_listed':
+      return {who, what: `${meta.on ? 'put' : 'took'} contact #${id} ${meta.on ? 'on' : 'off'} a list`, icon: 'list'};
+    case 'contact_note_added':
+      return {who, what: `wrote a note about contact #${id}`, icon: 'pencil'};
+    case 'contact_note_deleted':
+      return {who, what: `deleted a note about contact #${id}`, icon: 'trash'};
+    case 'contacts_imported':
+      return {who, what: 'imported contacts', icon: 'download', detail: `${Number(meta.added ?? 0)} new, ${Number(meta.updated ?? 0)} updated`};
+    case 'contact_setup_changed':
+      return {who, what: meta.part === 'deals' ? `turned deals ${meta.on ? 'on' : 'off'}` : `changed the contact ${meta.part === 'fields' ? 'fields' : meta.part === 'lists' ? 'lists' : 'deal stages'}`, icon: 'settings'};
+    case 'deal_added':
+      return {who, what: `added deal #${id}`, icon: 'briefcase'};
+    case 'deal_edited':
+      return {who, what: `edited deal #${id}`, icon: 'pencil'};
+    case 'deal_moved':
+      return {who, what: `moved deal #${id} to another stage`, icon: 'briefcase'};
+    case 'deal_deleted':
+      return {who, what: `deleted deal #${id}`, icon: 'trash'};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':
@@ -257,6 +279,7 @@ const KIND_BADGE: Record<ActivityKind, {label: string; tone: 'neutral' | 'info' 
   roles: {label: 'Access', tone: 'info'},
   appointments: {label: 'Appointment', tone: 'neutral'},
   bookings: {label: 'Booking', tone: 'neutral'},
+  contacts: {label: 'Contact', tone: 'neutral'},
   webhooks: {label: 'Webhook', tone: 'info'},
 };
 

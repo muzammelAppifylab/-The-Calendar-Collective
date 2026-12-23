@@ -1072,6 +1072,8 @@ model PlatformSetting {
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
+  /// The Contacts screen's Deals tab. Staff only: never in the public settings answer.
+  dealsEnabled        Boolean  @default(false) @map("deals_enabled")
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1365,4 +1367,168 @@ model ProviderEvent {
 
   @@id([provider, eventId])
   @@map("provider_events")
+}
+
+/// What staff keep about a person (src/server/contact-store.ts). The Contacts list still comes from the bookings;
+/// a row here is made when staff first save something about somebody, add them by hand or import them.
+/// Tied to an account (`users.id`, no foreign key; its address is never copied here) or to an address (lower-cased),
+/// both when somebody added by address turns out to have an account. One row per person: both are unique, and rows
+/// are made under one lock. Name, phone and company are what STAFF wrote; null = what the bookings say.
+model Contact {
+  id          Int      @id @default(autoincrement())
+  userId      Int?     @unique @map("user_id")
+  email       String?  @unique @db.VarChar(254)
+  firstName   String?  @map("first_name") @db.VarChar(60)
+  lastName    String?  @map("last_name") @db.VarChar(60)
+  phone       String?  @db.VarChar(16)
+  company     String?  @db.VarChar(120)
+  /// `booking` (they booked first), `manual` or `import`. CHECK in the migration.
+  source      String   @db.VarChar(8)
+  createdById Int?     @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  values     ContactValue[]
+  lists      ContactListMember[]
+  notes      ContactNote[]
+  reminders  ContactReminder[]
+  favourites ContactFavourite[]
+  deals      Deal[]
+
+  @@map("contacts")
+}
+
+/// The owner's own fields on a contact. `kind`: `text`, `number`, `date` or `choice` (`options`: a JSON array of
+/// strings), fixed once made. The unique index on `lower(name)` is in the migration.
+model ContactField {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(60)
+  kind      String   @db.VarChar(6)
+  options   Json     @default("[]") @db.JsonB
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  values ContactValue[]
+
+  @@map("contact_fields")
+}
+
+/// One contact's answer to one field, as text (a number plain, a date YYYY-MM-DD); no row = empty.
+model ContactValue {
+  contactId Int    @map("contact_id")
+  fieldId   Int    @map("field_id")
+  value     String @db.VarChar(500)
+
+  contact Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  field   ContactField @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, fieldId])
+  @@index([fieldId])
+  @@map("contact_values")
+}
+
+/// A list (a tag) contacts are put in. The unique index on `lower(name)` is in the migration.
+model ContactList {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(60)
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  members ContactListMember[]
+
+  @@map("contact_lists")
+}
+
+model ContactListMember {
+  contactId Int @map("contact_id")
+  listId    Int @map("list_id")
+
+  contact Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  list    ContactList @relation(fields: [listId], references: [id], onDelete: Cascade)
+
+  @@id([contactId, listId])
+  @@index([listId, contactId])
+  @@map("contact_list_members")
+}
+
+/// What staff wrote about a person (`author_id`: `users.id`, no foreign key).
+model ContactNote {
+  id        Int      @id @default(autoincrement())
+  contactId Int      @map("contact_id")
+  authorId  Int      @map("author_id")
+  body      String   @db.VarChar(2000)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId, id])
+  @@map("contact_notes")
+}
+
+/// A staff member's reminder to themselves about a person ("call back on Tuesday"). Only they see it.
+/// `by_email`: also emailed to their own account when due (`emailed_at`).
+model ContactReminder {
+  id        Int       @id @default(autoincrement())
+  contactId Int       @map("contact_id")
+  userId    Int       @map("user_id")
+  body      String    @db.VarChar(300)
+  dueAt     DateTime  @map("due_at") @db.Timestamptz(3)
+  byEmail   Boolean   @default(false) @map("by_email")
+  emailedAt DateTime? @map("emailed_at") @db.Timestamptz(3)
+  doneAt    DateTime? @map("done_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@index([contactId, userId])
+  @@index([userId, dueAt, id])
+  @@map("contact_reminders")
+}
+
+/// A staff member's own favourites.
+model ContactFavourite {
+  userId    Int @map("user_id")
+  contactId Int @map("contact_id")
+
+  contact Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@id([userId, contactId])
+  @@index([contactId])
+  @@map("contact_favourites")
+}
+
+/// The steps a deal goes through, in the owner's order.
+model DealStage {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(40)
+  position  Int
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  deals Deal[]
+
+  @@map("deal_stages")
+}
+
+/// Work that may come from a person. `owner_id`: the staff member who looks after it (`users.id`, no foreign key).
+/// `version`: two people changing it at once; the second is told.
+model Deal {
+  id          Int       @id @default(autoincrement())
+  contactId   Int       @map("contact_id")
+  stageId     Int       @map("stage_id")
+  title       String    @db.VarChar(120)
+  amountMinor Int?      @map("amount_minor")
+  currency    String?   @db.Char(3)
+  expectedOn  DateTime? @map("expected_on") @db.Date
+  ownerId     Int?      @map("owner_id")
+  version     Int       @default(1)
+  createdById Int       @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  contact Contact   @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  stage   DealStage @relation(fields: [stageId], references: [id], onDelete: Restrict)
+
+  @@index([stageId, id])
+  @@index([contactId, id])
+  @@map("deals")
 }

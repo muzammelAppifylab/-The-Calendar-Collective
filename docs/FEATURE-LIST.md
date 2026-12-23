@@ -93,7 +93,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | [ ] | C7 | One-off meeting with its own length and place | Partly | S | Today a link needs an existing service |
 | [ ] | C11 | Staff book outside working hours | Partly | S | Staff booking works, inside the hours only |
 | [ ] | C15 | Offer times inside an email | Missing | S |  |
-| [ ] | C44 | Book straight from a contact | Missing | S |  |
+| [ ] | C44 | Book straight from a contact | Missing | S | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | K10 | Limit how many upcoming bookings one client has | Partly | S | Today: one, or no limit |
 | [ ] | K24 | Tell the owner when visitors find no free time | Missing | S |  |
 | [ ] | K31 | Ask the client to choose a new time | Missing | S |  |
@@ -175,11 +175,11 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C43 | Own fields, lists and reminders on a contact | Partly | M | Notes on a booking exist |
-| [ ] | C46 | Opportunities pipeline | Missing | L |  |
+| [ ] | C43 | Own fields, lists and reminders on a contact | Partly | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
+| [ ] | C46 | Opportunities pipeline | Missing | L | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C55 | Popular times in the reports | Partly | S | Reports by day, service and host exist |
 | [ ] | K52 | Client rates the visit | Missing | M |  |
-| [ ] | K53 | Import contacts, group them by company | Missing | M |  |
+| [ ] | K53 | Import contacts, group them by company | Missing | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 
 ### B10. API and AI assistants (3)
 

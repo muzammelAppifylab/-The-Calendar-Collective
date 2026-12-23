@@ -336,6 +336,19 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     expect(one.trips - me.trips).toBeLessThanOrEqual(2);
     expect(note.trips - me.trips).toBeLessThanOrEqual(2);
     expect(same.trips - me.trips).toBeLessThanOrEqual(1);
+    // What staff keep about them: the first save makes their row, the next ones don't.
+    const notes = `/site-api/contacts/g${id}/notes`;
+    const first = await trips(() => admin.post(notes, {body: 'First'}));
+    const second = await trips(() => admin.post(notes, {body: 'Second'}));
+    const card = await trips(() => admin.get(`/site-api/contacts/g${id}/card`));
+    const rows = Array.from({length: 200}, (_, i) => ({line: i + 2, cells: [`i${i}@example.test`, `Name ${i}`]}));
+    const run = await trips(() => admin.post('/site-api/contacts/import', {header: ['Email', 'Name'], rows}));
+    expect([first.value.status, second.value.status, card.value.status, run.value.json.added]).toEqual([201, 201, 200, 200]);
+    for (const [name, t] of Object.entries({'first note': first, 'next note': second, card, 'import of 200 lines': run})) report(`contact ${name}: ${t.trips} trips (${t.trips - me.trips} beyond); rows: ${t.rows || 'none'}`);
+    expect(second.trips - me.trips).toBeLessThanOrEqual(3);
+    // Who it is, then the row, the notes and the deals side by side.
+    expect(card.trips - me.trips).toBeLessThanOrEqual(4);
+    expect(run.trips - me.trips).toBeLessThanOrEqual(8);
   }, 90_000);
 
   it('CSV export (step 2.9): the request, the download link, and the job per batch of 1,000', async () => {

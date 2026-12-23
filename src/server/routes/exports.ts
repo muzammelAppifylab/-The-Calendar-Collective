@@ -2,7 +2,6 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {CONTACT_LIMITS} from '../../lib/contacts';
 import {EXPORT_KINDS, type ExportKind, type ExportStatus} from '../../lib/exports';
 import {audit} from '../../platform/auth';
 import {sendJob} from '../../platform/background';
@@ -23,7 +22,7 @@ import {
 } from '../exports';
 import {PERMISSIONS} from '../permissions';
 import {parseAdminFilter} from '../booking-queries';
-import {contactSearchOf} from '../contact-queries';
+import {parseContactFilter} from '../contact-queries';
 
 /**
  * CSV exports of the Bookings and Contacts lists (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md; the job:
@@ -70,9 +69,10 @@ const startBody = validator('json', (value, c) => {
   if (!kind) return c.json(invalid({kind: 'Choose bookings or contacts.'}), 422);
   const raw = asStrings(v.filter);
   if (kind === 'contacts') {
-    const search = contactSearchOf(raw.search);
-    if (search.length > CONTACT_LIMITS.search) return c.json(invalid({search: `Search with at most ${CONTACT_LIMITS.search} characters.`}), 422);
-    return {kind, filter: search ? {search} : {}};
+    const f = parseContactFilter(raw);
+    if ('fields' in f) return c.json(invalid(f.fields), 422);
+    const filter: Record<string, string> = {...(f.search ? {search: f.search} : {}), ...(f.listId ? {list: String(f.listId)} : {}), ...(f.company ? {company: f.company} : {}), ...(f.favourites ? {favourites: '1'} : {})};
+    return {kind, filter};
   }
   const parsed = parseAdminFilter(raw);
   if ('fields' in parsed) return c.json(invalid(parsed.fields), 422);

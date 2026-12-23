@@ -69,7 +69,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
  *   GET  /analytics     booking numbers per day, appointment, host routes/analytics.ts
- *   GET  /contacts/...  the people who booked, and their bookings  routes/contacts.ts
+ *   *    /contacts/...  the people who booked or were added, what staff keep about them  routes/contacts.ts, contact-*.ts
  *   *    /exports/...   CSV exports of bookings and contacts       routes/exports.ts
  *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *

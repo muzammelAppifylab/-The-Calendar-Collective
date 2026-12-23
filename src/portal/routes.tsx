@@ -58,6 +58,7 @@ import {
   usersQuery,
   webhooksQuery,
 } from './queries';
+import {contactSetupQuery} from './contact-api';
 import {visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
 import {
@@ -573,7 +574,11 @@ const contactsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/contacts',
   staticData: {title: 'Contacts'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(contactsQuery(''))),
+  validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals'} => {
+    const tab = (['companies', 'todo', 'deals'] as const).find(item => item === search.tab);
+    return tab ? {tab} : {};
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(contactSetupQuery), queryClient.ensureInfiniteQueryData(contactsQuery({}))),
   component: lazyRouteComponent(() => import('./screens/contacts'), 'Contacts'),
 });
 const analyticsRoute = createRoute({

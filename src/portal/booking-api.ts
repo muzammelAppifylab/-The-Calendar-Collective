@@ -34,7 +34,7 @@ import type {
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
 import type {ApprovalRule} from '../lib/approval';
-import type {ContactDetail, ContactsPage} from '../lib/contacts';
+import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
@@ -202,6 +202,8 @@ export interface StaffBookingPayload {
   hostId: number | null;
   priceKey: string | null;
   note: string | null;
+  /** Booked from a contact whose address or number is hidden from this person: the server takes them from it. */
+  contact?: {id: string; email: boolean; phone: boolean};
 }
 
 type SlotDays = {from: string; to: string; tz: string};
@@ -332,7 +334,7 @@ export const bookingApi = {
     read<{ok: true; hostNote: string | null}>(siteFetch(`${BASE}/bookings/admin/${id}/note`, json('PUT', {note}))),
 
   // ---- contacts (site:booking:read | read_own) ----
-  contacts: (search: string, cursor?: string) => read<ContactsPage>(siteFetch(`${BASE}/contacts${qs({search, cursor})}`)),
+  contacts: (filter: ContactFilter, cursor?: string) => read<ContactsPage>(siteFetch(`${BASE}/contacts${qs({...filter, cursor})}`)),
   contact: (id: string, cursor?: string) => read<ContactDetail>(siteFetch(`${BASE}/contacts/${encodeURIComponent(id)}${qs({cursor})}`)),
 
   /** They asked to be forgotten: their details leave every booking. No undo. */

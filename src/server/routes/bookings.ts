@@ -92,6 +92,8 @@ import {
   slotsOf,
   slotsQuery,
 } from './appointments';
+import {handleOf} from '../contact-queries';
+import {contactScope, detailsOf} from '../contact-store';
 import {forStaff, hostChoices, moveTarget, onlyHost, staffReach, staffServices} from '../staff-bookings';
 import {loadBookingSettings} from './booking-settings';
 import {type LinkProblem, linkProblem} from './one-off-links';
@@ -1156,8 +1158,12 @@ const staffBookBody = validator('json', (value, c) => {
   if (!blank(v.note) && typeof v.note !== 'string') fields.note = 'Write the note as text.';
   const note = cleanHostNote(typeof v.note === 'string' ? v.note : '');
   if (note && note.length > CONTACT_LIMITS.hostNote) fields.note = `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`;
+  // Booked from a contact whose address or number this person only sees partly: which of them to take from it.
+  const from = (v.contact && typeof v.contact === 'object' ? v.contact : null) as {id?: unknown; email?: unknown; phone?: unknown} | null;
+  const contact = from && typeof from.id === 'string' ? {id: from.id.slice(0, 12), email: from.email === true && !email, phone: from.phone === true && !phone} : null;
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
+    contact,
     appointmentId: appointmentId!,
     start,
     timezone: timezone as string,
@@ -2386,6 +2392,14 @@ export const bookingRoutes = new Hono()
     if (over) return tooMany(c);
     if (a === 'not_found') return c.json(problem('not_found', 'This service is not taking bookings.'), 404);
     if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
+
+    if (input.contact) {
+      const handle = handleOf(input.contact.id);
+      const known = handle && (await detailsOf(db, handle, await contactScope(c, PERMISSIONS.BOOKING_MANAGE)));
+      if (!known) return c.json(problem('not_found', 'No such contact.'), 404);
+      if (input.contact.email) input.email = known.email;
+      if (input.contact.phone) input.phone = known.phone;
+    }
 
     const fields: Fields = {};
     const where = chooseLocation(a.locations, input.location, input.phone);

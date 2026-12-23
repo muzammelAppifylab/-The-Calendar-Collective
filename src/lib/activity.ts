@@ -52,6 +52,7 @@ export const ACTIVITY_KINDS = {
     'one_off_link_revoked',
   ],
   bookings: ['booking_made', 'booking_approved', 'booking_declined', 'client_blocked', 'client_unblocked', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'booking_attended', 'booking_message_sent', 'booking_place_changed', 'booking_places_changed', 'booking_session_cancelled', 'contact_erased'],
+  contacts: ['contact_added', 'contact_edited', 'contact_listed', 'contact_note_added', 'contact_note_deleted', 'contacts_imported', 'contact_setup_changed', 'deal_added', 'deal_edited', 'deal_moved', 'deal_deleted'],
   webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
 } as const satisfies Record<string, readonly string[]>;
 
@@ -64,6 +65,7 @@ export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] 
   {value: 'roles', label: 'Roles and access'},
   {value: 'appointments', label: 'Appointments'},
   {value: 'bookings', label: 'Bookings'},
+  {value: 'contacts', label: 'Contacts'},
   {value: 'webhooks', label: 'Webhooks'},
 ];
 
