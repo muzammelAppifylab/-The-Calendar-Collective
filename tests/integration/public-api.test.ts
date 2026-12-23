@@ -117,7 +117,7 @@ describe.skipIf(!DATABASE_URL)('the public API (integration, real Postgres)', ()
   it('read, times, book, move, cancel: the dashboard’s rules, one email, and the log names the key', async () => {
     const {secret} = await keyOf(owner, 'book');
     const services = await call(secret, 'GET', `${V}/services`);
-    expect(services.json).toMatchObject({more: false, items: [{id: service, title: 'Intro call', durations: [60], places: [{position: 0, kind: 'LINK', value: 'https://meet.example.test/room'}], prices: []}]});
+    expect(services.json).toMatchObject({more: false, items: [{id: service, title: 'Intro call', durations: [60], places: [{position: 0, kind: 'LINK', value: 'https://meet.example.test/room'}], prices: [], lengthPrices: []}]});
     expect((await call(secret, 'GET', `${V}/services/${service}`)).json.service.id).toBe(service);
     expect((await call(secret, 'GET', `${V}/services/999`)).status).toBe(404);
 
