@@ -170,8 +170,9 @@ describe.skipIf(!DATABASE_URL)('meeting polls (integration, real Postgres)', () 
     const poll = await make();
     await answer(poll, 'Maria Lopez', [poll.timeList[0]!.id]);
     await answer(poll, 'Ben Ode', [poll.timeList[0]!.id]);
+    // Before it is chosen: its emails start going at once.
+    appEmailMode.current = 'E_EMAIL_DAILY_LIMIT';
     await choose(poll, 0);
-    appEmailMode.current = 'try_later';
     await runEffectsJob(db, {}).catch(() => {});
     appEmailMode.current = 'ok';
     expect(emails.filter(e => e.subject?.startsWith('The time is set'))).toHaveLength(0);

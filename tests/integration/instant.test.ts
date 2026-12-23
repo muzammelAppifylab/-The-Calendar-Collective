@@ -208,7 +208,7 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
     it('an email that fails is sent by the next run; past days are deleted; staff see and remove their own', async () => {
       const id = await full();
       await join('Maria');
-      appEmailMode.current = 'down';
+      appEmailMode.current = 'E_EMAIL_DAILY_LIMIT';
       await cancel('one@example.test').catch(() => {});
       appEmailMode.current = 'ok';
       expect(told()).toEqual([]);
