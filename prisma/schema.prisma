@@ -1571,3 +1571,23 @@ model Deal {
   @@index([contactId, id])
   @@map("deals")
 }
+
+/// A key for the public API and AI assistants (src/server/public-api/). It acts as the person who made it
+/// (`users.id`, no foreign key: every use joins an active user). Only its SHA-256 is kept.
+model ApiKey {
+  id          Int       @id @default(autoincrement())
+  userId      Int       @map("user_id")
+  name        String    @db.VarChar(60)
+  tokenHash   String    @unique @map("token_hash") @db.Char(64)
+  /// The key's last 4 characters.
+  hint        String    @db.VarChar(4)
+  /// `read`, `book` or `all`.
+  reach       String    @db.VarChar(8)
+  expiresAt   DateTime? @map("expires_at") @db.Timestamptz(3)
+  lastUsedAt  DateTime? @map("last_used_at") @db.Timestamptz(3)
+  windowStart DateTime? @map("window_start") @db.Timestamptz(3)
+  windowCount Int       @default(0) @map("window_count")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("api_keys")
+}

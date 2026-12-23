@@ -168,7 +168,7 @@ const NAV_ITEMS: NavItem[] = [
   {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: ['manageMagicSlots', 'seeSetup']},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: ['manageBookingSettings', 'seeSetup']},
-  {to: '/webhooks', label: 'Webhooks', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks']},
+  {to: '/webhooks', label: 'Webhooks and API', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks', 'manageApiKeys']},
   {to: '/payments', label: 'Payments', icon: 'credit-card', ability: ['managePayments', 'seePayments']},
   {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
   {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
@@ -532,8 +532,10 @@ const automationsRoute = createRoute({
 const webhooksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/webhooks',
-  staticData: {title: 'Webhooks'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(webhooksQuery)),
+  staticData: {title: 'Webhooks and API'},
+  // `?tab=keys`: the API keys.
+  validateSearch: (search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {}),
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(webhooksQuery)),
   component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
 });
 const paymentsRoute = createRoute({

@@ -185,9 +185,9 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C63 | Public API with keys | Missing | L |  |
-| [ ] | C64 | AI assistants can book (MCP) | Missing | M | After C63 |
-| [ ] | C75 | Delete a client's data by API | Missing | S | After C63 |
+| [ ] | C63 | Public API with keys | Missing | L | Built on `feat/public-api`, not merged or tried on a real site yet |
+| [ ] | C64 | AI assistants can book (MCP) | Missing | M | Built on `feat/public-api`, not merged or tried on a real site yet |
+| [ ] | C75 | Delete a client's data by API | Missing | S | Built on `feat/public-api`, not merged or tried on a real site yet |
 
 ### B11. Languages and views (2)
 

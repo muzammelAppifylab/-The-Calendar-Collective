@@ -1,5 +1,6 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useEffect, useState} from 'react';
+import {useNavigate, useSearch} from '@tanstack/react-router';
+import {type ReactNode, useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
 import {
@@ -17,6 +18,7 @@ import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
 import {webhookDeliveriesQuery, webhooksQuery} from '../queries';
 import {useMe, when} from '../shared';
+import {ApiKeys} from './api-keys';
 import {
   Badge,
   Button,
@@ -28,12 +30,14 @@ import {
   EmptyState,
   ErrorNote,
   Field,
+  LoadingBlock,
   LoadMore,
   Menu,
   Notice,
   PageHeader,
   ReadOnlyBadge,
   StatusBadge,
+  Tabs,
   type Tone,
   useConfirm,
   useForm,
@@ -45,7 +49,7 @@ import {
  * sent to other services (`/site-api/webhooks`, docs/API.md). Add a receiver (its signing secret is shown
  * ONCE), choose its events, send a test, make a new secret, turn it off or on, delete it, and see its
  * recent deliveries. A receiver that answers 410, or fails for 24 hours, is turned off by the site.
- * `seeWebhooks` alone (the store demo): the receivers and their deliveries, read-only (never a secret).
+ * Its second tab is API keys (`api-keys.tsx`). `seeWebhooks` alone (the store demo): the receivers and their deliveries, read-only (never a secret).
  */
 
 const STATUS: Record<SubscriptionStatus, {label: string; tone: Tone}> = {
@@ -302,9 +306,32 @@ function DeliveriesDrawer({webhook, onClose}: {webhook: WebhookSubscription | nu
   );
 }
 
+const TABS = [
+  {value: 'webhooks', label: 'Webhooks'},
+  {value: 'keys', label: 'API keys'},
+] as const;
+
+/** Both ways booking data leaves the site. Tabs only for whoever may see both; else the one they may. */
 export function Webhooks() {
   const me = useMe();
-  const readOnly = Boolean(me.data && !me.data.abilities.manageWebhooks);
+  const search = useSearch({from: '/webhooks'});
+  const navigate = useNavigate();
+  const abilities = me.data?.abilities;
+  if (!abilities) return <div className="app-page">{me.error ? <ErrorNote error={me.error} /> : <LoadingBlock />}</div>;
+  const hooks = abilities.manageWebhooks || abilities.seeWebhooks;
+  const tab = abilities.manageApiKeys && (search.tab === 'keys' || !hooks) ? 'keys' : 'webhooks';
+  const frame = (children: ReactNode) =>
+    hooks && abilities.manageApiKeys ? (
+      <Tabs label="Webhooks and API" items={[...TABS]} value={tab} onChange={next => void navigate({to: '/webhooks', search: next === 'keys' ? {tab: next} : {}, replace: true})}>
+        {children}
+      </Tabs>
+    ) : (
+      children
+    );
+  return <div className="app-page screen-webhooks">{tab === 'keys' ? <ApiKeys frame={frame} /> : <WebhooksPanel readOnly={!abilities.manageWebhooks} frame={frame} />}</div>;
+}
+
+function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: ReactNode) => ReactNode}) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -426,9 +453,9 @@ export function Webhooks() {
   const busy = (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (rotate.isPending && rotate.variables?.id) || null;
 
   return (
-    <div className="app-page screen-webhooks">
+    <>
       <PageHeader
-        title="Webhooks"
+        title="Webhooks and API"
         description="Send booking events to your other tools (a CRM, Zapier, your own app) the moment they happen."
         actions={
           readOnly ? (
@@ -440,42 +467,46 @@ export function Webhooks() {
           )
         }
       />
-      {rotated && (
-        <Notice tone="warning" title="Your new secret" action={<Button variant="secondary" size="sm" onClick={() => setRotated(null)}>Done</Button>}>
-          <SecretBox secret={rotated.secret} />
-        </Notice>
+      {frame(
+        <>
+          {rotated && (
+            <Notice tone="warning" title="Your new secret" action={<Button variant="secondary" size="sm" onClick={() => setRotated(null)}>Done</Button>}>
+              <SecretBox secret={rotated.secret} />
+            </Notice>
+          )}
+          {rotate.error && <ErrorNote error={rotate.error} title="No new secret made" />}
+          <Card
+            flush
+            title="Receivers"
+            description={full ? `At most ${max} webhooks. Delete one to add another.` : 'Each request carries webhook-id, webhook-timestamp and webhook-signature headers. docs/API.md shows how to check them.'}>
+            <DataTable
+              caption="Webhooks"
+              columns={columns}
+              rows={items}
+              rowKey={w => w.id}
+              loading={list.isPending}
+              error={list.error}
+              busyKey={busy}
+              empty={
+                <EmptyState
+                  icon="code"
+                  title="No webhooks yet"
+                  action={
+                    readOnly ? undefined : (
+                      <Button icon="plus" onClick={() => setDrawer('new')}>
+                        New webhook
+                      </Button>
+                    )
+                  }>
+                  Add a receiver to hear about new, moved, cancelled and missed bookings.
+                </EmptyState>
+              }
+            />
+          </Card>
+        </>
       )}
-      {rotate.error && <ErrorNote error={rotate.error} title="No new secret made" />}
-      <Card
-        flush
-        title="Receivers"
-        description={full ? `At most ${max} webhooks. Delete one to add another.` : 'Each request carries webhook-id, webhook-timestamp and webhook-signature headers. docs/API.md shows how to check them.'}>
-        <DataTable
-          caption="Webhooks"
-          columns={columns}
-          rows={items}
-          rowKey={w => w.id}
-          loading={list.isPending}
-          error={list.error}
-          busyKey={busy}
-          empty={
-            <EmptyState
-              icon="code"
-              title="No webhooks yet"
-              action={
-                readOnly ? undefined : (
-                  <Button icon="plus" onClick={() => setDrawer('new')}>
-                    New webhook
-                  </Button>
-                )
-              }>
-              Add a receiver to hear about new, moved, cancelled and missed bookings.
-            </EmptyState>
-          }
-        />
-      </Card>
       <WebhookDrawer open={drawer !== null} editing={typeof drawer === 'object' ? drawer : null} onClose={() => setDrawer(null)} />
       <DeliveriesDrawer webhook={log} onClose={() => setLog(null)} />
-    </div>
+    </>
   );
 }

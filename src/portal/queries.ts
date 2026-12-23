@@ -455,6 +455,12 @@ export const paymentsQuery = queryOptions({
   queryFn: () => bookingApi.payments(),
 });
 
+/** Every API key (at most 20: one page). */
+export const apiKeysQuery = queryOptions({
+  queryKey: ['api-keys'],
+  queryFn: () => bookingApi.apiKeys(),
+});
+
 /** Every outgoing webhook (at most 20: one page). */
 export const webhooksQuery = queryOptions({
   queryKey: ['webhooks'],
