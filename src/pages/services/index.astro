@@ -13,21 +13,20 @@ import '../../styles/host-page.css';
 import Icon from '../../components/home/Icon.astro';
 import Base from '../../layouts/Base.astro';
 import {durationsText, locationIcon, locationsText} from '../../lib/booking';
-import {formatMoney} from '../../lib/format';
+import {priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
-import {listPrices, type Price} from '../../platform/payments';
+import {listPrices} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
 
 const api = backend(Astro.request);
-type Shown = Pick<Price, 'key' | 'amountCents' | 'currency'>;
 // In PARALLEL: none depends on the visitor, or on each other. `selling`: the owner's own provider's prices.
 const [{site, viewer}, found, selling] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   read<{services: ServiceListItem[]}>(api.services.$get()).catch(() => null),
-  read<{provider: string; prices: Shown[]}>(api.payments.selling.$get()).catch(() => null),
+  read<{provider: string; prices: ShownPrice[]}>(api.payments.selling.$get()).catch(() => null),
 ]);
 const services = found?.services ?? null;
 if (!services) {
@@ -35,7 +34,7 @@ if (!services) {
   Astro.response.headers.set('Retry-After', '60');
 }
 
-let prices: Shown[] = [];
+let prices: ShownPrice[] = [];
 if (services?.some(s => !s.free)) {
   prices =
     selling && selling.provider !== 'platform'
@@ -45,14 +44,6 @@ if (services?.some(s => !s.free)) {
           .catch(() => []);
 }
 const byKey = new Map(prices.map(p => [p.key, p]));
-/** "Free", "£45.00", "From £30.00", or "Paid" when the price can't be read right now. */
-function priceText(service: ServiceListItem): string {
-  if (service.free) return 'Free';
-  const own = service.priceKeys.map(key => byKey.get(key)).filter((p): p is Shown => Boolean(p));
-  const cheapest = own.sort((x, y) => x.amountCents - y.amountCents)[0];
-  if (!cheapest) return 'Paid';
-  return `${own.length > 1 ? 'From ' : ''}${formatMoney(cheapest.amountCents, cheapest.currency, 'en-GB')}`;
-}
 const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
 ---
 
@@ -85,7 +76,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
                           <span><Icon name="user" size={14} /> <span class="visually-hidden">With </span>{serviceHosts(s)}</span>
                           <span><Icon name="clock" size={14} /> {durationsText(s.durationOptions)}</span>
                           <span><Icon name={s.locationKinds.length === 1 ? locationIcon(s.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(s.locationKinds)}</span>
-                          <span><Icon name="card" size={14} /> {priceText(s)}</span>
+                          <span><Icon name="card" size={14} /> {priceText(s, s.durationOptions, byKey)}</span>
                         </span>
                         {s.description && <span class="host-item-desc">{s.description}</span>}
                       </a>

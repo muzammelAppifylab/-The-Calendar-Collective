@@ -69,6 +69,7 @@ import {comingBooking} from '../attending';
 import {isBlocked} from '../blocked';
 import {claimCookie, claimedBooking} from '../claims';
 import {needsApproval} from '../../lib/approval';
+import {isPriced, pricesOf} from '../../lib/prices';
 import {addDays, bookingSpan, daysBetween, dateIn, freeHostsAt, groupByDate, hasLimit, hasMinuteLimit, isCalendarDate, isStart, isTimeZone, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
 import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
@@ -1783,9 +1784,12 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   if (over) return tooMany(c);
   // A one-off meeting without its link answers like an address nobody has.
   if (!a || (a.oneOff && !(await isLinkOf(db, a.id, input.link, {any: true})))) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
-  const paid = a.priceKeys.length > 0;
+  const durationMin = input.duration ?? a.durationMin;
+  // What THIS length costs: its own price, or one of the service's (src/lib/prices.ts).
+  const priceKeys = pricesOf(a, durationMin);
+  const paid = priceKeys.length > 0;
   // Inside another website's frame nobody can sign in, and the claim to an unpaid booking couldn't be kept.
-  if (framed && (paid || !guestMayBook(a, settings))) return c.json(problem('open_site', 'Open the booking page in a new tab to book this.'), 409);
+  if (framed && (isPriced(a) || !guestMayBook(a, settings))) return c.json(problem('open_site', 'Open the booking page in a new tab to book this.'), 409);
   if (!signedIn && !guestMayBook(a, settings)) {
     return c.json(problem('sign_in_required', paid ? 'Sign in or create an account to book a paid appointment.' : 'Sign in or create an account to book.'), 401);
   }
@@ -1810,7 +1814,6 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   Object.assign(fields, parsed.fields);
   const where = chooseLocation(a.locations, input.location, input.phone);
   if ('fields' in where) Object.assign(fields, where.fields);
-  const durationMin = input.duration ?? a.durationMin;
   if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
   if (input.guests.length) {
     const booker = (signedIn ? viewer.email : input.email)?.trim().toLowerCase() ?? null;
@@ -1819,8 +1822,8 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   }
   let priceKey: string | null = null;
   if (paid) {
-    priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
-    if (!priceKey || !a.priceKeys.includes(priceKey)) fields.priceKey = 'Choose a price.';
+    priceKey = input.priceKey ?? (priceKeys.length === 1 ? priceKeys[0]! : null);
+    if (!priceKey || !priceKeys.includes(priceKey)) fields.priceKey = 'Choose a price.';
   }
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
 
@@ -1833,7 +1836,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   const bookerEmail = signedIn ? viewer.email : email;
   // The same answer whatever the reason, and only once the form is right: it tells nobody who is on the list.
   if (await isBlocked(db, bookerEmail)) return c.json(problem('not_allowed', 'You can’t book this online. Please contact us instead.'), 403);
-  const request = needsApproval({approval: a.approval, approvalNoticeMin: a.approvalNoticeMin, paid}, {start: input.start, now, email: bookerEmail, offers: offers.length});
+  const request = needsApproval({approval: a.approval, approvalNoticeMin: a.approvalNoticeMin, paid: isPriced(a)}, {start: input.start, now, email: bookerEmail, offers: offers.length});
   const claimed = signedIn || framed ? null : await claimedBooking(c);
 
   // Who takes the money is the owner's pick (src/server/payments/settings.ts): the built-in payments, or
@@ -2661,8 +2664,9 @@ export const bookingRoutes = new Hono()
     if ('fields' in where) Object.assign(fields, where.fields);
     const durationMin = input.duration ?? a.durationMin;
     if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
-    const priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
-    if (priceKey ? !a.priceKeys.includes(priceKey) : a.priceKeys.length > 0) fields.priceKey = 'Choose one of the prices.';
+    const priceKeys = pricesOf(a, durationMin);
+    const priceKey = input.priceKey ?? (priceKeys.length === 1 ? priceKeys[0]! : null);
+    if (priceKey ? !priceKeys.includes(priceKey) : priceKeys.length > 0) fields.priceKey = 'Choose one of the prices.';
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
     const now = new Date();
     if (!(await isOffered(db, a, [input.start], now, durationMin))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);

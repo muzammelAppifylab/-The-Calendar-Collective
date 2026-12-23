@@ -42,7 +42,8 @@ export type ProviderPriceRow = {
 
 export type ProviderCheckoutRow = {
   id: number;
-  bookingId: number;
+  /** Null: it pays for something else than a booking. */
+  bookingId: number | null;
   /** Null: a guest paid. */
   userId: number | null;
   provider: string;
@@ -184,7 +185,7 @@ export async function confirmProviderCheckout(db: PrismaClient, row: ProviderChe
   if (row.status !== 'open') return row.status as 'paid' | 'failed' | 'refunded';
   const read = await readFromProvider(row);
   if (read.outcome === 'paid') {
-    await settleBookingPayment(db, row.bookingId, bookingCheckoutId(row.id));
+    if (row.bookingId !== null) await settleBookingPayment(db, row.bookingId, bookingCheckoutId(row.id));
     await db.providerCheckout.updateMany({where: {id: row.id, status: 'open'}, data: {status: 'paid', paidAt: new Date(), providerPaymentId: read.paymentId}});
     return 'paid';
   }

@@ -52,8 +52,8 @@ import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
-import {formatMoney} from '../../lib/format';
-import {listPrices, type Price} from '../../platform/payments';
+import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
+import {listPrices} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
 import {SITE} from '../../content/site';
@@ -90,33 +90,25 @@ if (viaLink) Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 
 // Prices come from the payments catalogue by KEY (never an amount in code): the platform's, or the prices
 // at the owner's own provider when they picked one on the Payments screen (`GET /site-api/payments/selling`).
-type Shown = Pick<Price, 'key' | 'name' | 'amountCents' | 'currency'>;
-let prices: Shown[] = [];
+const byKey = new Map<string, ShownPrice>();
 if (appointment && !appointment.free) {
-  const selling = await read<{provider: string; prices: Shown[]}>(backend(Astro.request).payments.selling.$get()).catch(() => null);
+  const selling = await read<{provider: string; prices: ShownPrice[]}>(backend(Astro.request).payments.selling.$get()).catch(() => null);
   const catalogue =
     selling && selling.provider !== 'platform'
       ? selling.prices
       : await listPrices(Astro.url, {ttlSeconds: 60})
           .then(c => (c.ok ? c.data.prices : []))
           .catch(() => []);
-  const byKey = new Map<string, Shown>(catalogue.map(p => [p.key, p]));
-  prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Shown => Boolean(p));
+  for (const p of catalogue) byKey.set(p.key, p);
 }
-const money = (p: Shown) => formatMoney(p.amountCents, p.currency, 'en-GB');
-const priceText = !appointment || appointment.free
-  ? 'Free'
-  : prices.length === 1
-    ? money(prices[0]!)
-    : prices.length > 1
-      ? `From ${money([...prices].sort((x, y) => x.amountCents - y.amountCents)[0]!)}`
-      : 'Paid';
 const paid = Boolean(appointment && !appointment.free);
 const signedIn = viewer.state === 'user';
 const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
 const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
+const priceText = appointment ? priceTextOf(appointment, durations, byKey) : '';
+const costs = appointment ? lengthCosts(appointment, durations, byKey) : [];
 const places = appointment?.locations ?? [];
 const description = appointment
   ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durations.map(durationText).join(' or ')}, ${locationsText(places.map(p => p.kind)).toLowerCase()}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
@@ -153,7 +145,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
-              <PickNotes appointment={appointment} />
+              <PickNotes appointment={appointment} costs={costs} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
                   <noscript>
@@ -165,7 +157,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             </section>
 
             <!-- Step 2: your details (or sign in) -->
-            <BookingForm appointment={appointment} prices={prices} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} />
+            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} />
           </div>
         </div>
 

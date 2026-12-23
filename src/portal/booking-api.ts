@@ -50,6 +50,7 @@ import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
+import type {LengthPrice} from '../lib/prices';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
@@ -183,6 +184,8 @@ export interface AppointmentPayload extends LimitFields {
   dateOverrides?: DateOverrideInput[];
   questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf?: ShowIf | null}[];
   priceKeys: string[];
+  /** Lengths with a price of their own; the others keep `priceKeys`. */
+  lengthPrices?: LengthPrice[];
 }
 
 /** What the dashboard sends to create or edit a schedule (`parseSchedule` on the server). */

@@ -1,4 +1,5 @@
 import type {Assignment, LocationKind} from './booking';
+import type {LengthPrice} from './prices';
 
 /** The most services `/services/` lists (one page, one query; a business has a handful). */
 export const SERVICES_MAX = 200;
@@ -20,6 +21,8 @@ export interface ServiceListItem {
   hosts: string[];
   /** Price keys of the payments catalogue, in order; empty = free. */
   priceKeys: string[];
+  /** Lengths with a price of their own. */
+  lengthPrices: LengthPrice[];
   free: boolean;
 }
 

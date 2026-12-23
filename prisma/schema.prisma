@@ -545,6 +545,8 @@ model Appointment {
   holdMin                 Int       @default(0) @map("hold_min") @db.SmallInt
   /// How its times are laid out on the booking page: `MONTH`, `WEEK` or `COLUMN`. CHECK in the migration.
   bookingLayout           String    @default("MONTH") @map("booking_layout") @db.VarChar(8)
+  /// Where a priced service is paid: `ONLINE`, `LOCATION` (booked at once, paid there) or `CHOICE` (the client chooses).
+  payWhere                String    @default("ONLINE") @map("pay_where") @db.VarChar(8)
   /// The picture above its booking page: a public file of the site's storage (`banner_files`) and its link.
   bannerFileId            String?   @unique @map("banner_file_id") @db.VarChar(64)
   bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
@@ -574,6 +576,8 @@ model Appointment {
   dateOverrides DateOverride[]
   questions     InviteeQuestion[]
   prices        AppointmentPrice[]
+  lengthPrices  AppointmentLengthPrice[]
+  packages      PackageService[]
   bookings      Booking[]
   pool          AppointmentHost[]
   automations   NotificationRule[]
@@ -739,6 +743,19 @@ model AppointmentPrice {
   @@map("appointment_prices")
 }
 
+/// The one price of a length (`duration_min` is one of the service's lengths): a booking of that length costs this. A length
+/// without one keeps the service's own prices (`appointment_prices`). Read through src/lib/prices.ts.
+model AppointmentLengthPrice {
+  appointmentId Int    @map("appointment_id")
+  durationMin   Int    @map("duration_min")
+  priceKey      String @map("price_key") @db.VarChar(63)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, durationMin])
+  @@map("appointment_length_prices")
+}
+
 /// A place or way an appointment can meet (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.4), in the host's
 /// order (`position` 0..4, at most 5): the invitee picks one when booking. `kind`: `IN_PERSON` (`value` =
 /// the address), `PHONE_INVITEE` (the invitee gives a number; no value), `PHONE_HOST` (`value` = the
@@ -821,6 +838,15 @@ model Booking {
   needsRefund        Boolean   @default(false) @map("needs_refund")
   /// Its payment went back: the provider said so, or staff marked it. Never owed again after that.
   refundedAt         DateTime? @map("refunded_at") @db.Timestamptz(3)
+  /// What is paid at the location (minor units), as it was when it was booked; null = nothing is (free, or paid online).
+  dueMinor           Int?      @map("due_minor")
+  dueCurrency        String?   @map("due_currency") @db.Char(3)
+  /// Staff marked it paid: when, how (`cash`, `card`, `other`) and who (`users.id`, no foreign key). CHECK in the migration.
+  duePaidAt          DateTime? @map("due_paid_at") @db.Timestamptz(3)
+  duePaidHow         String?   @map("due_paid_how") @db.VarChar(5)
+  duePaidById        Int?      @map("due_paid_by_id")
+  /// The prepaid package a visit was taken from (`client_packages.id`, no foreign key); null = not from one.
+  clientPackageId    Int?      @map("client_package_id")
   /// The client's details were erased when they asked (src/server/erase.ts); the booking stays for the numbers.
   erasedAt           DateTime? @map("erased_at") @db.Timestamptz(3)
   /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
@@ -871,8 +897,9 @@ model Booking {
   notices     BookingNotice[]
   guests      BookingGuest[]
   offers      BookingOffer[]
+  rating      BookingRating?
 
-  /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); one live booking per person per appointment
+  /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); `bookings_to_pay_idx` (partial: to pay at the location); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
   /// PENDING_PAYMENT) and the search's trigram indexes on `first_name`, `last_name`, `email`.
   @@index([appointmentId, startsAt])
@@ -1220,6 +1247,9 @@ model PlatformSetting {
   weekStartsOn        Int       @default(1) @map("week_starts_on") @db.SmallInt
   /// Email the site when visitors find no free time (`empty_searches`).
   tellNoTimes         Boolean   @default(false) @map("tell_no_times")
+  /// Clients rate a visit by email after it (`booking_ratings`), and a service's average is on its booking page from 5 on.
+  ratingsEnabled      Boolean   @default(false) @map("ratings_enabled")
+  ratingsPublic       Boolean   @default(false) @map("ratings_public")
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
@@ -1285,6 +1315,9 @@ model NotificationRule {
   active        Boolean  @default(true)
   /// A client's reminder with a "Yes, I'm coming" button (`before_start` only).
   askAttending  Boolean  @default(false) @map("ask_attending")
+  /// The site's rating email (`ended`, to the client): one row at most, a partial unique index in the migration. Sent only
+  /// while `platform_settings.ratings_enabled`.
+  askRating     Boolean  @default(false) @map("ask_rating")
   /// Its place in the list, lowest first (0–9999).
   position      Int      @default(0) @db.SmallInt
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1502,7 +1535,9 @@ model ProviderPrice {
 /// `provider_payment_id`: what a refund event names (Stripe `pi_…`, Ezypay `pay_…`, PayPal capture id).
 model ProviderCheckout {
   id                Int       @id @default(autoincrement())
-  bookingId         Int       @map("booking_id")
+  /// What it pays for: a booking, or a sale (a payment link or a package). Exactly one, CHECK in the migration.
+  bookingId         Int?      @map("booking_id")
+  saleId            Int?      @map("sale_id")
   /// The buyer (`users.id`, no foreign key: a payment outlives the account); null = they paid without an account.
   userId            Int?      @map("user_id")
   priceId           Int       @map("price_id")
@@ -1517,10 +1552,12 @@ model ProviderCheckout {
   updatedAt         DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   price   ProviderPrice @relation(fields: [priceId], references: [id], onDelete: Restrict)
-  booking Booking       @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  booking Booking?      @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  sale    Sale?         @relation(fields: [saleId], references: [id], onDelete: Cascade)
 
   @@unique([provider, providerRef])
   @@index([bookingId])
+  @@index([saleId])
   @@index([priceId])
   @@index([provider, providerPaymentId])
   @@map("provider_checkouts")
@@ -1718,4 +1755,166 @@ model ApiKey {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   @@map("api_keys")
+}
+
+/// A payment link (`/pay/<token>/`, src/server/pay-links.ts): asks for one of the prices, once or many times. Its token is
+/// signed from the id, never stored. `email`: who it is for, staff only.
+model PayLink {
+  id          Int       @id @default(autoincrement())
+  /// What it is for, shown on its page.
+  title       String    @db.VarChar(120)
+  priceKey    String    @map("price_key") @db.VarChar(63)
+  email       String?   @db.VarChar(254)
+  reusable    Boolean   @default(false)
+  validUntil  DateTime? @map("valid_until") @db.Timestamptz(3)
+  /// Staff stopped it.
+  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
+  /// When staff last emailed it to `email`.
+  sentAt      DateTime? @map("sent_at") @db.Timestamptz(3)
+  /// Who made it (`users.id`, no foreign key).
+  createdById Int       @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  sales Sale[]
+
+  @@index([email])
+  @@map("pay_links")
+}
+
+/// A package of prepaid visits as it is sold (`/packages/`, src/server/packages.ts).
+model Package {
+  id          Int      @id @default(autoincrement())
+  name        String   @db.VarChar(120)
+  description String   @default("") @db.VarChar(500)
+  visits      Int      @db.SmallInt
+  priceKey    String   @map("price_key") @db.VarChar(63)
+  /// Good for this many `DAYS` or `MONTHS` from the day it is paid.
+  validFor    Int      @map("valid_for") @db.SmallInt
+  validUnit   String   @map("valid_unit") @db.VarChar(6)
+  onSale      Boolean  @default(false) @map("on_sale")
+  createdById Int      @map("created_by_id")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  services PackageService[]
+  sales    Sale[]
+  bought   ClientPackage[]
+
+  @@map("packages")
+}
+
+model PackageService {
+  packageId     Int @map("package_id")
+  appointmentId Int @map("appointment_id")
+
+  package     Package     @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([packageId, appointmentId])
+  @@index([appointmentId])
+  @@map("package_services")
+}
+
+/// One payment for a link or a package (src/server/sales.ts). Made when the buyer starts to pay, `PAID` only from the
+/// provider's word. A second payment of a single link is kept and owed back (`needs_refund`). Erasing a client clears
+/// `user_id` and `email`. Partial index in the migration: `sales_needs_refund_idx`.
+model Sale {
+  id          Int       @id @default(autoincrement())
+  /// `LINK` or `PACKAGE`: exactly one of the two ids below. CHECK in the migration.
+  kind        String    @db.VarChar(7)
+  payLinkId   Int?      @map("pay_link_id")
+  packageId   Int?      @map("package_id")
+  /// The buyer's account (`users.id`, no foreign key); null = they paid without one.
+  userId      Int?      @map("user_id")
+  email       String?   @db.VarChar(254)
+  title       String    @db.VarChar(120)
+  priceKey    String    @map("price_key") @db.VarChar(63)
+  amountMinor Int       @map("amount_minor")
+  currency    String    @db.Char(3)
+  /// The way to pay the buyer chose, where there are several.
+  gateway     String?   @db.VarChar(40)
+  /// `OPEN`, `PAID`, `FAILED` or `REFUNDED`.
+  status      String    @default("OPEN") @db.VarChar(8)
+  checkoutId  String?   @unique @map("checkout_id") @db.VarChar(80)
+  paidAt      DateTime? @map("paid_at") @db.Timestamptz(3)
+  needsRefund Boolean   @default(false) @map("needs_refund")
+  refundedAt  DateTime? @map("refunded_at") @db.Timestamptz(3)
+  erasedAt    DateTime? @map("erased_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payLink           PayLink?           @relation(fields: [payLinkId], references: [id], onDelete: Restrict)
+  package           Package?           @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  clientPackage     ClientPackage?
+  providerCheckouts ProviderCheckout[]
+
+  @@index([payLinkId, id])
+  @@index([packageId, id])
+  @@index([userId, id])
+  @@index([email])
+  @@map("sales")
+}
+
+/// A package somebody bought: its name, services and visits as they were then. `visits_left` changes only in the statement
+/// that writes the `package_entries` line, which adds up to it; the CHECK keeps it from going below 0.
+model ClientPackage {
+  id             Int       @id @default(autoincrement())
+  packageId      Int       @map("package_id")
+  saleId         Int       @unique @map("sale_id")
+  /// Whose it is (`users.id`, no foreign key); null once they were erased.
+  userId         Int?      @map("user_id")
+  name           String    @db.VarChar(120)
+  appointmentIds Int[]     @map("appointment_ids")
+  visits         Int       @db.SmallInt
+  visitsLeft     Int       @map("visits_left") @db.SmallInt
+  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// Its payment went back: what is left can't be used.
+  refundedAt     DateTime? @map("refunded_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  package Package        @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  sale    Sale           @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  entries PackageEntry[]
+
+  @@index([userId, expiresAt])
+  @@index([packageId, id])
+  @@map("client_packages")
+}
+
+/// The ledger of a bought package: `BOUGHT`, `VISIT` (a booking took one), `BACK` (it was cancelled), `STAFF` (added or
+/// corrected, with a reason) and `REFUNDED`. One `VISIT` and one `BACK` per booking (partial unique index in the migration).
+model PackageEntry {
+  id              Int      @id @default(autoincrement())
+  clientPackageId Int      @map("client_package_id")
+  kind            String   @db.VarChar(8)
+  delta           Int      @db.SmallInt
+  bookingId       Int?     @map("booking_id")
+  note            String?  @db.VarChar(200)
+  byId            Int?     @map("by_id")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  clientPackage ClientPackage @relation(fields: [clientPackageId], references: [id], onDelete: Cascade)
+
+  @@index([clientPackageId, id])
+  @@map("package_entries")
+}
+
+/// What a client thought of a visit (`/rate/<token>/`, src/server/ratings.ts). The comment is for staff only, and cleared when
+/// the client is erased. `told_at`: the hosts heard of a low one.
+model BookingRating {
+  bookingId     Int       @id @map("booking_id")
+  appointmentId Int       @map("appointment_id")
+  stars         Int       @db.SmallInt
+  comment       String    @default("") @db.VarChar(1000)
+  toldAt        DateTime? @map("told_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, createdAt])
+  @@index([createdAt])
+  @@map("booking_ratings")
 }

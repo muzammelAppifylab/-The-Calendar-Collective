@@ -3,6 +3,7 @@ import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import type {AppointmentAdmin, AppointmentSummary} from '../../lib/booking';
+import {allPrices, isPriced} from '../../lib/prices';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
 import {appointmentQuery, appointmentsQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
@@ -74,7 +75,7 @@ export function Appointments() {
   const [search, setSearch] = useState('');
   const list = useInfiniteQuery(appointmentsQuery(filter));
   const rows = list.data?.pages.flatMap(page => page.items);
-  const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(row => row.priceKeys.length))});
+  const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(isPriced))});
 
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
@@ -148,10 +149,11 @@ export function Appointments() {
   };
 
   const priceChip = (a: Row) => {
-    if (!a.priceKeys.length) return <Chip icon="credit-card">Free</Chip>;
-    const price = prices.data?.prices.find(p => p.key === a.priceKeys[0]);
+    if (!isPriced(a)) return <Chip icon="credit-card">Free</Chip>;
+    const keys = allPrices(a, a.durationOptions);
+    const price = prices.data?.prices.filter(p => keys.includes(p.key)).sort((x, y) => x.amountCents - y.amountCents)[0];
     const amount = price ? formatMoney(price.amountCents, price.currency) : 'Paid';
-    return <Chip icon="credit-card">{a.priceKeys.length > 1 ? `From ${amount}` : amount}</Chip>;
+    return <Chip icon="credit-card">{keys.length > 1 ? `From ${amount}` : amount}</Chip>;
   };
 
   const row = (a: Row) => {

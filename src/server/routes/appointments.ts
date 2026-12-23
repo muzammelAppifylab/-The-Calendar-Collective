@@ -56,6 +56,7 @@ import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
+import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
 import {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
@@ -195,6 +196,15 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   movePastDays: row.movePastDays,
 });
 
+/** Its prices: the service's own, in order, and those of its lengths. */
+const priceSelect = {
+  prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
+  lengthPrices: {select: {durationMin: true, priceKey: true}, orderBy: {durationMin: 'asc'}, take: L.durationOptions},
+} as const;
+
+const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
+  row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
+
 const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
 
 const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
@@ -269,6 +279,8 @@ export interface LiveAppointment {
   overrides: {date: string; startMin: number | null; endMin: number | null}[];
   questions: InviteeQuestion[];
   priceKeys: string[];
+  /** Lengths with a price of their own (src/lib/prices.ts). */
+  lengthPrices: LengthPrice[];
   /** This appointment's meeting limits. */
   limits: MeetingLimits;
   /** The host's meeting limits across all their appointments (`host_profiles`); null = none. */
@@ -300,8 +312,8 @@ export interface LivePoolHost {
   groups: LimitGroupRule[];
 }
 
-/** `v31`: entries from before trips, extra hours and the later limits are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v31:${slug}`;
+/** `v32`: entries from before a length could have a price of its own are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v32:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -380,7 +392,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
         },
       },
       questions: {select: questionSelect, orderBy: {position: 'asc'}, take: L.questions},
-      prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
+      ...priceSelect,
     },
   });
   if (!row) return null;
@@ -432,6 +444,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
     questions: row.questions.map(questionOf),
     priceKeys: row.prices.map(p => p.priceKey),
+    lengthPrices: lengthPricesOf(row),
     limits: limitsOf(row),
     hostLimits: profile ?? null,
     assignment: row.assignment as Assignment,
@@ -475,7 +488,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     loadLiveAppointment(db, slug),
     db.appointment.findFirst({
       where: {slug, status: 'LIVE'},
-      select: {id: true, prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys}},
+      select: {id: true, ...priceSelect},
     }),
   ]);
   if (!cached || !fresh || fresh.id !== cached.id) {
@@ -483,7 +496,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     return !fresh && o.forStaff ? readAppointment(db, slug, ['DRAFT']) : null;
   }
   if (cached.hostGone && !o.forStaff) return null;
-  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey)};
+  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh)};
 }
 
 /** A row's limits (a service's, or a host's) as the slot rules take them. */
@@ -742,7 +755,8 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     visibility: a.visibility ?? 'PUBLIC',
     questions: a.questions,
     priceKeys: a.priceKeys,
-    free: a.priceKeys.length === 0,
+    lengthPrices: a.lengthPrices,
+    free: !isPriced(a),
     guestBookingAllowed: guestMayBook(a, settings),
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
@@ -753,7 +767,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     lockTimezone: a.lockTimezone,
     policyText: a.policyText,
     bannerUrl: a.bannerUrl,
-    approval: a.priceKeys.length ? 'OFF' : a.approval,
+    approval: isPriced(a) ? 'OFF' : a.approval,
     approvalNoticeMin: a.approvalNoticeMin,
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
@@ -762,11 +776,11 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
 }
 
 /** Somebody without an account may book it: the site and the service allow it, and, when it costs money, paying as a guest too. */
-export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
-  s.guestBookingEnabled && !a.requireAccount && (a.priceKeys.length === 0 || s.guestPayEnabled);
+export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
+  s.guestBookingEnabled && !a.requireAccount && (!isPriced(a) || s.guestPayEnabled);
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
-export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'capacity'>) => (a.priceKeys.length || a.capacity > 1 ? 0 : a.offerTimes);
+export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
 
 /** Guests may be added: the appointment allows them and is one-to-one (a group slot's seats are its guests). */
 export const guestsAllowed = (a: Pick<LiveAppointment, 'allowGuests' | 'capacity'>) => a.allowGuests && a.capacity === 1;
@@ -880,6 +894,7 @@ export interface AppointmentInput {
   /** `id`: the stored question this one is (an edit keeps it); none = matched by label, then by place. */
   questions?: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf: ShowIf | null}[];
   priceKeys?: string[];
+  lengthPrices?: LengthPrice[];
 }
 
 /**
@@ -1425,6 +1440,17 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
       fields.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     } else input.priceKeys = list as string[];
   }
+  if (need('lengthPrices')) {
+    const list = v.lengthPrices === undefined || v.lengthPrices === null ? [] : v.lengthPrices;
+    const d = L.durationMin;
+    const ok = (p: unknown): p is LengthPrice => {
+      const x = (p ?? {}) as Partial<Record<keyof LengthPrice, unknown>>;
+      return typeof x.minutes === 'number' && Number.isInteger(x.minutes) && x.minutes >= d.min && x.minutes <= d.max && typeof x.priceKey === 'string' && PRICE_KEY_RE.test(x.priceKey);
+    };
+    if (!Array.isArray(list) || list.length > L.durationOptions || !list.every(ok) || new Set(list.map(p => p.minutes)).size !== list.length) {
+      fields.lengthPrices = 'Choose one price for each length, or none.';
+    } else input.lengthPrices = list.map(({minutes, priceKey}) => ({minutes, priceKey}));
+  }
 
   return {input, fields};
 }
@@ -1523,7 +1549,7 @@ const adminSelect = {
   weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, orderBy: [{weekday: 'asc' as const}, {startMin: 'asc' as const}], take: L.weeklyHours},
   dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
   questions: {select: questionSelect, orderBy: {position: 'asc' as const}, take: L.questions},
-  prices: {select: {priceKey: true}, orderBy: {position: 'asc' as const}, take: L.priceKeys},
+  ...priceSelect,
 } satisfies Prisma.AppointmentSelect;
 
 const summarySelect = {
@@ -1545,7 +1571,7 @@ const summarySelect = {
   updatedAt: true,
   oneOff: true,
   // The payment plans, in the same query (a join).
-  prices: {select: {priceKey: true}, orderBy: {position: 'asc' as const}, take: L.priceKeys},
+  ...priceSelect,
 } satisfies Prisma.AppointmentSelect;
 
 type SummaryRow = {
@@ -1569,6 +1595,7 @@ type SummaryRow = {
   updatedAt: Date;
   oneOff: boolean;
   prices: {priceKey: string}[];
+  lengthPrices: {durationMin: number; priceKey: string}[];
 };
 
 const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSummary => ({
@@ -1589,6 +1616,7 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   updatedAt: row.updatedAt.toISOString(),
   oneOff: row.oneOff,
   priceKeys: row.prices.map(p => p.priceKey),
+  lengthPrices: lengthPricesOf(row),
 });
 
 async function hostNames(db: PrismaClient, ids: Array<number | null>): Promise<Map<number, string>> {
@@ -1645,13 +1673,18 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
  * Unknown or recurring price keys → a field message; null when every key is a one-time price in the catalogue
  * the owner picked (the built-in payments', or their own provider's in the mode its keys are in now).
  */
-async function checkPrices(db: PrismaClient, requestUrl: string, keys: string[] | undefined): Promise<{fields?: Fields; unavailable?: string} | null> {
-  if (!keys?.length) return null;
+async function checkPrices(db: PrismaClient, requestUrl: string, sent: {priceKeys?: string[]; lengthPrices?: LengthPrice[]}): Promise<{fields?: Fields; unavailable?: string} | null> {
+  const lengths = (sent.lengthPrices ?? []).map(p => p.priceKey);
+  if (!sent.priceKeys?.length && !lengths.length) return null;
   const catalogue = await sellingCatalogue(db, requestUrl);
   if (!catalogue.ok) return {unavailable: catalogue.message};
   const byKey = new Map(catalogue.prices.map(p => [p.key, p]));
-  const bad = keys.find(k => byKey.get(k)?.interval !== 'one_time');
-  return bad ? {fields: {priceKeys: `"${bad}" is not a one-time price in the catalogue.`}} : null;
+  const unknown = (keys: readonly string[] = []) => keys.find(k => byKey.get(k)?.interval !== 'one_time');
+  const fields: Fields = {};
+  for (const [name, bad] of [['priceKeys', unknown(sent.priceKeys)], ['lengthPrices', unknown(lengths)]] as const) {
+    if (bad) fields[name] = `"${bad}" is not a one-time price in the catalogue.`;
+  }
+  return Object.keys(fields).length ? {fields} : null;
 }
 
 /** A question as stored: its choices in the `choices` JSON column (never the old `options` array). */
@@ -1731,6 +1764,12 @@ const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? j
 
 type ExtraRow = {date: Date; startMin: number; endMin: number};
 
+const lengthPriceRows = (list: readonly LengthPrice[]) => list.map(p => ({durationMin: p.minutes, priceKey: p.priceKey}));
+
+/** Prices sent for lengths the service doesn't offer: said, never dropped quietly. */
+const lengthPriceProblem = (sent: readonly LengthPrice[] | undefined, lengths: readonly number[]): Fields | null =>
+  sent && keepOffered(sent, lengths).length !== sent.length ? {lengthPrices: 'A price for a length needs that length among several.'} : null;
+
 export const childData = (input: AppointmentInput) => ({
   ...(input.hosts?.length && input.assignment && input.assignment !== 'SINGLE' ? {pool: {create: input.hosts}} : {}),
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
@@ -1738,6 +1777,7 @@ export const childData = (input: AppointmentInput) => ({
   ...(input.extraHours?.length && input.assignment && input.assignment !== 'SINGLE' ? {extraHours: {create: overrideData(input.extraHours) as ExtraRow[]}} : {}),
   ...(input.questions ? {questions: {create: input.questions.map(questionRow)}} : {}),
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
+  ...(input.lengthPrices ? {lengthPrices: {create: lengthPriceRows(input.lengthPrices)}} : {}),
   ...(input.locations ? {locations: {create: locationRows(input.locations)}} : {}),
 });
 
@@ -1766,6 +1806,7 @@ export function scalarData(input: AppointmentInput) {
     extraHours: _e,
     questions: _q,
     priceKeys: _p,
+    lengthPrices: _lp,
     hosts: _h,
     reminderMin: _r,
     hostReminders: _hr,
@@ -1849,6 +1890,7 @@ const editSelect = {
     take: L.questions,
   },
   prices: adminSelect.prices,
+  lengthPrices: adminSelect.lengthPrices,
   locations: locationsSelect,
   bannerFileId: true,
 } satisfies Prisma.AppointmentSelect;
@@ -2081,9 +2123,11 @@ export const appointmentRoutes = new Hono()
     if (Object.keys(pooling).length) return c.json(invalid(pooling), 422);
     const durations = durationPlan(input, {durationMin: input.durationMin!, options: []}, input.capacity!);
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
+    const wrongLengths = lengthPriceProblem(input.lengthPrices, durationsOf(durations));
+    if (wrongLengths) return c.json(invalid(wrongLengths), 422);
     const [host, prices, scheduleOk, people, banner] = await Promise.all([
       hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(db, c.req.url, input.priceKeys),
+      checkPrices(db, c.req.url, input),
       scheduleOf(db, hostId, input.scheduleId),
       input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], scope, me) : null,
       bannerFor(db, input.bannerFileId, me, null),
@@ -2150,6 +2194,7 @@ export const appointmentRoutes = new Hono()
             capacity: true,
             pool: editSelect.pool,
             prices: adminSelect.prices,
+            lengthPrices: adminSelect.lengthPrices,
             bannerFileId: true,
             oneOff: true,
           },
@@ -2176,6 +2221,9 @@ export const appointmentRoutes = new Hono()
     const storedOptions = Array.isArray(found.durationOptions) && found.durationOptions.length ? durationsOf(found) : [];
     const durations = durationPlan(input, {durationMin: found.durationMin, options: storedOptions}, input.capacity ?? found.capacity);
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
+    const lengths = durationsOf(durations);
+    const wrongLengths = lengthPriceProblem(input.lengthPrices, lengths);
+    if (wrongLengths) return c.json(invalid(wrongLengths), 422);
 
     const planned = poolPlan(input, found);
     const pooling = poolProblems(planned.assignment, input.capacity ?? found.capacity, planned.pool, input.hosts !== undefined);
@@ -2190,7 +2238,10 @@ export const appointmentRoutes = new Hono()
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
-      checkPrices(db, c.req.url, newPrices ? input.priceKeys : undefined),
+      checkPrices(db, c.req.url, {
+        priceKeys: newPrices ? input.priceKeys : undefined,
+        lengthPrices: input.lengthPrices?.filter(p => !found.lengthPrices.some(s => s.durationMin === p.minutes && s.priceKey === p.priceKey)),
+      }),
       checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
       input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
       bannerFor(db, input.bannerFileId, me, found.bannerFileId),
@@ -2257,6 +2308,10 @@ export const appointmentRoutes = new Hono()
           ...(questions ? {questions} : {}),
           ...(input.priceKeys !== undefined && !sameRows(fresh.prices.map(p => p.priceKey), input.priceKeys, k => [k], true)
             ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}}
+            : {}),
+          // Not sent: the prices of lengths this edit takes away go with them.
+          ...(!sameRows(lengthPricesOf(fresh), keepOffered(input.lengthPrices ?? lengthPricesOf(fresh), lengths), p => [p.minutes, p.priceKey])
+            ? {lengthPrices: {deleteMany: {}, create: lengthPriceRows(keepOffered(input.lengthPrices ?? lengthPricesOf(fresh), lengths))}}
             : {}),
           ...(locations !== undefined && !sameRows(fresh.locations, locationRows(locations), l => [l.kind, l.value ?? null], true)
             ? {locations: {deleteMany: {}, create: locationRows(locations)}}

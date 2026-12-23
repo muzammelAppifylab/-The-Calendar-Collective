@@ -5,13 +5,15 @@
  */
 import {ANSWER_LINE_MAX, BOOKING_LIMITS, changesAllowed, changeWindowText, LOCATION_LABELS, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
-import type {Price} from '../../platform/payments';
+import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
 import Icon from '../home/Icon.astro';
 
 interface Props {
   appointment: PublicAppointment;
-  /** What it costs, one per price key; empty when it is free. */
-  prices: Pick<Price, 'key' | 'name' | 'amountCents' | 'currency'>[];
+  /** The catalogue by price key; left out where nothing is paid. */
+  prices?: ReadonlyMap<string, ShownPrice>;
+  /** What each length costs, the default first. */
+  costs?: LengthCost[];
   /** Our own sentences in the owner's words (`sayWith`). */
   say: (text: string) => string;
   privacyUrl: string | null;
@@ -20,13 +22,15 @@ interface Props {
   registerHref?: string;
 }
 
-const {appointment, prices, say, privacyUrl, loginHref, registerHref} = Astro.props;
+const {appointment, prices: byKey = new Map(), costs = [], say, privacyUrl, loginHref, registerHref} = Astro.props;
 const L = BOOKING_LIMITS;
-const money = (p: Props['prices'][number]) => formatMoney(p.amountCents, p.currency, 'en-GB');
+const money = (p: ShownPrice) => formatMoney(p.amountCents, p.currency, 'en-GB');
+/** The service's own prices: picked from here, for a length that has no price of its own. */
+const prices = appointment.priceKeys.flatMap(key => byKey.get(key) ?? []);
+const first = costs[0] ?? {text: 'Free', keys: []};
 const paid = !appointment.free;
 /** What they may do to it later by themselves; null = nothing, and nothing is promised. */
 const changes = changesAllowed(appointment);
-const submitLabel = paid ? (prices.length === 1 ? `Continue to payment · ${money(prices[0]!)}` : 'Continue to payment') : 'Confirm booking';
 const places = appointment.locations ?? [];
 // "The host calls you" is the only place: its number field shows from the start.
 const askPhone = places.length === 1 && places[0]!.kind === 'PHONE_INVITEE';
@@ -49,7 +53,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
   <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
   <p class="bk-kept" data-hold-note role="status" hidden></p>
 
-  <form class="guest-form" data-book-form novalidate hidden>
+  <form class="guest-form" data-book-form data-costs={paid ? JSON.stringify(costs) : undefined} novalidate hidden>
     {
       loginHref && (
         <p class="guest-form-signin" data-bk-guest>
@@ -171,7 +175,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
 
     {
       prices.length > 1 && (
-        <fieldset class="bk-choices">
+        <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>
           <legend>Choose an option</legend>
           {prices.map((p, i) => (
             <label class="bk-choice">
@@ -231,7 +235,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       )
     }
     <p class="notice" data-form-status hidden></p>
-    <button class="button button-lg" type="submit">{submitLabel}</button>
+    <button class="button button-lg" type="submit">{payLabel(first)}</button>
   </form>
 
   {

@@ -59,10 +59,10 @@ describe.skipIf(!DATABASE_URL)('the services list (integration, real Postgres)',
 
     const services = await list();
     expect(services).toEqual([
-      {slug: 'coaching', title: 'coaching', tag: 3, description: 'x'.repeat(200), durationOptions: [45, 60], locationKinds: ['IN_PERSON'], capacity: 1, assignment: 'SINGLE', hosts: ['Maya Okafor'], priceKeys: [], free: true},
-      {slug: 'consultation', title: 'consultation', tag: null, description: '', durationOptions: [45, 60], locationKinds: ['LINK'], capacity: 1, assignment: 'SINGLE', hosts: ['Maya Okafor'], priceKeys: ['consult-50'], free: false},
+      {slug: 'coaching', title: 'coaching', tag: 3, description: 'x'.repeat(200), durationOptions: [45, 60], locationKinds: ['IN_PERSON'], capacity: 1, assignment: 'SINGLE', hosts: ['Maya Okafor'], priceKeys: [], lengthPrices: [], free: true},
+      {slug: 'consultation', title: 'consultation', tag: null, description: '', durationOptions: [45, 60], locationKinds: ['LINK'], capacity: 1, assignment: 'SINGLE', hosts: ['Maya Okafor'], priceKeys: ['consult-50'], lengthPrices: [], free: false},
       // No host was set: it still books, so it is listed.
-      {slug: 'nobody', title: 'nobody', tag: null, description: '', durationOptions: [45, 60], locationKinds: ['PLATFORM_MEETING'], capacity: 1, assignment: 'SINGLE', hosts: [], priceKeys: [], free: true},
+      {slug: 'nobody', title: 'nobody', tag: null, description: '', durationOptions: [45, 60], locationKinds: ['PLATFORM_MEETING'], capacity: 1, assignment: 'SINGLE', hosts: [], priceKeys: [], lengthPrices: [], free: true},
     ]);
     expect(JSON.stringify(services)).not.toContain('meet.example.test');
   });

@@ -23,6 +23,7 @@ import {openPicker} from './booking-picker-views';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
+import {type LengthCost, payLabel} from './prices';
 import {rules, type Rule} from './rules';
 import {siteFetch} from '../platform/browser';
 
@@ -149,6 +150,18 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const value = Number(durationInputs.find(input => input.checked)?.value);
     return Number.isInteger(value) && value > 0 ? value : null;
   };
+  // What the chosen length costs (nothing here for a free service): the page's price, the prices to pick from, the button.
+  const costs = JSON.parse(form.dataset.costs ?? '[]') as LengthCost[];
+  const cost = () => costs.find(c => c.minutes === chosenDuration()) ?? costs[0];
+  const priceChoice = form.querySelector<HTMLElement>('[data-price-choice]');
+  const showCost = () => {
+    const now = cost();
+    if (!now) return;
+    // Until a length is chosen by hand the page keeps "From …".
+    if (durationInputs.length) for (const el of document.querySelectorAll('[data-price-text]')) el.textContent = now.text;
+    if (priceChoice) priceChoice.hidden = now.keys.length < 2;
+    if (!submit.disabled) submit.textContent = payLabel(now);
+  };
   // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
   const placeCount = Number(root.dataset.places) || 1;
   const phoneField = root.querySelector<HTMLElement>('[data-phone-field]');
@@ -193,6 +206,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     }
   };
   prefillForm(form, linked);
+  if (initialChoice) showCost();
   showQuestions();
   form.addEventListener('change', showQuestions);
 
@@ -270,6 +284,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       // The times offered were for the other length.
       others = [];
       setAdding(false);
+      showCost();
       picker?.reload();
       setLinks();
     });
@@ -491,7 +506,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
     bindForm(form, {
       rules: fieldRules,
-      pendingLabel: paid ? 'Opening checkout…' : 'Booking…',
+      pendingLabel: () => (cost()?.keys.length ? 'Opening checkout…' : 'Booking…'),
       submit: () => book(as),
     });
   }
@@ -513,7 +528,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const guests = guestsField && !guestsField.hidden ? guestList(value('guests')) : [];
     const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
     const phone = phoneNeeded() ? value('phone') : '';
-    const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
+    const priceKey = priceChoice && !priceChoice.hidden ? form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value : undefined;
     const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
     if (gatewaysShown && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
     const body = {

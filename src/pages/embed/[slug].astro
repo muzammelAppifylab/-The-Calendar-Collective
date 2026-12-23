@@ -150,7 +150,7 @@ const meta = appointment
                     <div data-slots aria-live="polite" />
                   </div>
                 </section>
-                {here && <BookingForm appointment={appointment} prices={[]} say={say} privacyUrl={own?.privacyUrl ?? null} />}
+                {here && <BookingForm appointment={appointment} say={say} privacyUrl={own?.privacyUrl ?? null} />}
                 {here && <BookingDone appointment={appointment} priceText="Free" say={say} />}
                 <p class="ms-embed-foot">
                   Booked with{' '}

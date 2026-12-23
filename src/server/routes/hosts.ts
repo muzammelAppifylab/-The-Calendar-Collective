@@ -192,7 +192,8 @@ export const hostRoutes = new Hono()
               a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity",
               (SELECT array_agg(l."kind" ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
               a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
-              EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "paid"
+              (EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id")
+                OR EXISTS (SELECT 1 FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id")) AS "paid"
             FROM "appointments" a
             -- Theirs, and the round-robin and collective ones they are an active host of.
             WHERE a."id" IN (

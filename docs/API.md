@@ -87,7 +87,8 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "visibility": "PUBLIC",                        // or "UNLISTED"
   "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"],
                  "showIf": null}],               // or {"position": 0, "answer": "A"}: asked only when that earlier question has that answer
-  "priceKeys": ["consult-50"],                   // [] = free
+  "priceKeys": ["consult-50"],                   // [] = free, but for the lengths below
+  "lengthPrices": [{"minutes": 60, "priceKey": "consult-80"}], // that length costs this instead of `priceKeys` (src/lib/prices.ts); [] = none
   "free": false,
   "guestBookingAllowed": false,                  // no account needed: guest booking on (paid: `guestPayEnabled`), and not a service that wants an account
   "allowGuests": true,                           // the invitee may add up to 10 guests (one-to-one appointments that allow it)
@@ -106,7 +107,7 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
 // 404 not_found
 ```
 Show prices with the payments catalogue (`PriceList` / `listPrices()`, `docs/agent/payments.md`)
-using `priceKeys`; never type an amount.
+using `priceKeys` and `lengthPrices`; never type an amount.
 
 ### `GET /site-api/appointments/:slug/slots?from=YYYY-MM-DD&to=YYYY-MM-DD&tz=<IANA>&duration=<minutes>`
 Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days),
@@ -149,7 +150,7 @@ the GiST index, plus the pool's counts.
 
 ### `GET /site-api/services`
 Every service of the business, for `/services/`: `{services: [{slug, title, tag, description, durationOptions, locationKinds,
-capacity, assignment, hosts, priceKeys, free}]}`. LIVE, PUBLIC, STANDARD appointments whose host is an active user (pooled:
+capacity, assignment, hosts, priceKeys, lengthPrices, free}]}`. LIVE, PUBLIC, STANDARD appointments whose host is an active user (pooled:
 at least one active host) or that have no host, in `position` order, at most 200. `description`: its first 200 characters.
 `hosts` is empty for round robin. One query, not cached.
 
@@ -198,7 +199,7 @@ the same key again is a fresh try (the reschedule route answers the same).
   "firstName": "Maria", "lastName": "Lopez", // required for guests (≤ 80); optional signed in (defaults to the account name)
   "email": "maria@example.com",              // guests only (ignored when signed in: the account's address is used)
   "answers": {"7": "B", "9": true, "11": ["Yoga", "Running"]}, // by question id; checkbox = true/false; checkboxes = the ticked options; date = YYYY-MM-DD
-  "priceKey": "consult-50",                  // paid only, when the appointment has several prices
+  "priceKey": "consult-50",                  // paid only, when the chosen length has several prices (checked against that length)
   "gateway": "stripe",                       // paid only, after a 409 choose_gateway
   "link": "<43 base64url characters>",       // optional: a single-use link's token (see "Single-use links")
   "location": 1,                             // where: a position in `locations`, or a kind ("PHONE_INVITEE"); required when several are offered
@@ -518,7 +519,8 @@ Body (create; every field optional on PATCH):
   "questions": [{"label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]},
                 {"label": "Which one?", "kind": "text", "showIf": {"position": 0, "answer": "A"}}], // an EARLIER select, radio, checkboxes or checkbox ("Yes" / "No")
                // kind: text | long_text | email | phone | number | date | url | select, radio, checkboxes (2–20 different options) | checkbox; ≤ 20 questions
-  "priceKeys": ["consult-50"]         // ≤ 5 one-time catalogue prices; [] = free
+  "priceKeys": ["consult-50"],        // ≤ 5 one-time catalogue prices; [] = free
+  "lengthPrices": [{"minutes": 60, "priceKey": "consult-80"}] // one price for a length, among several `durationOptions`; a length without one costs `priceKeys`. An edit that takes a length away takes its price along
 }
 ```
 `AppointmentAdmin` returns the same fields but `reminderMin` / `hostReminders` (automations now: `GET
@@ -849,7 +851,7 @@ upcoming booking per person" (unless `allowRepeat`) still hold, decided in the s
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
+| `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys, lengthPrices`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
 | `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; 404 not one of mine or not LIVE; 422 |
 | `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, priceKey?, note?, contact?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
 | `GET /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=` | where this booking could move to, at its own length (its own time counts as free), on its host's calendar or `hostId`'s; 403 another host without `site:booking:manage`; 409 `not_bookable` (a draft); 422 (also when its host has left: name another); 404 |

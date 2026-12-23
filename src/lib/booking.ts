@@ -5,6 +5,7 @@
  * `docs/API.md`.
  */
 import type {ApprovalRule} from './approval';
+import type {LengthPrice} from './prices';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -397,8 +398,11 @@ export interface PublicAppointment {
   /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
   visibility: AppointmentVisibility;
   questions: InviteeQuestion[];
-  /** Price keys of the payments catalogue; empty = free. */
+  /** Price keys of the payments catalogue; empty = free, but for the lengths below. */
   priceKeys: string[];
+  /** Lengths with a price of their own, instead of `priceKeys` (src/lib/prices.ts). */
+  lengthPrices: LengthPrice[];
+  /** Nothing about it costs money, whatever the length. */
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
@@ -548,8 +552,10 @@ export interface AppointmentSummary {
   updatedAt: string;
   /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
   oneOff: boolean;
-  /** Payment plans (catalogue price keys); [] = free. */
+  /** Payment plans (catalogue price keys); [] = free, but for the lengths below. */
   priceKeys: string[];
+  /** Lengths with a price of their own. */
+  lengthPrices: LengthPrice[];
 }
 
 /** One host of a pooled appointment (`AppointmentAdmin.hosts`). */
@@ -761,6 +767,7 @@ export interface StaffService {
   /** Round robin: leave the host to the usual order (false: only with yourself). */
   anyHost: boolean;
   priceKeys: string[];
+  lengthPrices: LengthPrice[];
 }
 
 /** Who a booking may be handed to (`GET /site-api/bookings/admin/:id/hosts`). */
