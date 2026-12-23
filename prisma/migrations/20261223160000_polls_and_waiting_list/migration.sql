@@ -1,4 +1,4 @@
--- More ways to book: meeting polls, a waiting list, "Connect now", a room without a booking, and events.
+-- More ways to book: meeting polls, a waiting list, "Connect now", and a room without a booking.
 --
 -- `meeting_polls`: people tick the times that suit them, staff choose one. Each poll has its own one-off service
 --   (`appointments.one_off`), so the chosen time is booked like any other. Its page's address is signed from the id.

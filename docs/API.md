@@ -1143,6 +1143,49 @@ tried again by the 15-minute cleanup. Staff read the comment on the booking and 
 has `rating: {average, count}` from 5 ratings on (else null); a comment is never public. A visit marked as missed or cancelled afterwards stops
 counting. Erasing a client clears the comment and closes the link; the number stays.
 
+## Meeting polls, talk now, the waiting list and rooms
+
+### Meeting polls (`site:booking:manage`, or `_own` for polls of their own)
+Staff propose times, people tick the ones that suit them, staff choose one, which is then an ordinary booking (`src/server/polls.ts`,
+`src/server/routes/polls.ts`: every request and answer is in its header). The page is `/poll/<id>.<token>/`; each person changes
+only their own answer, with a link of their own after `#`. Everybody else sees counts, and names only with `showNames`; never an
+address. Choosing goes through the staff booking rules: a clash or a full limit is refused in plain words. Everybody who answered
+gets an email when a time is chosen; those who come also when it moves or is cancelled. Answers are deleted 90 days after the last time.
+
+### Talk now (`connectNow` of a service; off to begin with)
+For a free, one-to-one service in the site's own room that needs no account. The booking page shows it only while somebody is there: a
+host who pressed "I'm available now" (two hours at most, while their dashboard is open, and not while they are in a meeting).
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/connect/available?appointment=<slug>` | PUBLIC: `{available}` |
+| `POST /site-api/connect/requests` | `{appointment, name, email, timezone}` → 201 `{path}`, the page to wait on (`/connect/<id>.<token>/`); one waiting request per address; 409 `nobody_free`; 403 `not_allowed` (a blocked person); 404; 422; 429 |
+| `GET /site-api/connect/by-link/:ref` | `{title, slug, state: waiting \| taken \| nobody, joinPath, until}`; asked every 4 seconds, which keeps the request alive; it waits 3 minutes at most |
+| `POST /site-api/connect/by-link/:ref/leave` | stops waiting |
+| `GET /site-api/connect/mine` | hosts: `{services, until, requests}`: only for the services they host, without addresses; asking also says they are there |
+| `POST /site-api/connect/mine` | `{on}` → the same |
+| `POST /site-api/connect/requests/:id/accept` | the first host gets it → 201 `{bookingId}`, a confirmed booking that starts now; 409 `gone` / `slot_unavailable` / `already_booked`; audited `connect_answered` |
+
+### The waiting list (`waitMin` of a service: 0 = none, or 15, 30, 60 or 120 minutes)
+When a time opens (a cancel, a move, new hours), it is kept for the first person whose days it is in, and they get one email. Not
+booked within `waitMin` it goes to the next one; after three offers a person is taken off. Nobody else can book a kept time
+(`slot_holds`). Offers go out when a booking changes and with the 15-minute cleanup.
+
+| Method + path | Answer |
+| --- | --- |
+| `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`); joining again changes the days; 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
+| `GET /site-api/waiting-list/by-link/:ref` | `{title, from, until, offer: {start, until, path} \| null}`; 404 once booked, left or over |
+| `POST /site-api/waiting-list/by-link/:ref/leave` | off the list; a time kept for them goes to the next one |
+| `GET /site-api/waiting-list?appointmentId=` | staff (`site:booking:read`, or a host for their own service): `{items}` in the order they are asked; addresses in full only with `site:booking:emails` |
+| `DELETE /site-api/waiting-list/:id` | staff who manage it; the person isn't told; audited `waiting_removed` |
+
+`offer.path` opens the booking page at the kept time; its token is after `#` and goes out only as `hold` in the booking's body.
+
+### Rooms without a booking (`site:booking:manage` or `_own`, each their own)
+`POST /site-api/rooms` starts an online meeting now and answers with a link to share, `/room-invite/<id>.<token>/`. Whoever opens it gives a
+name and gets a joining link of their own, while the room is open (`src/server/routes/rooms.ts`). At most 4 open per person; the
+minutes are the owner's meetings package's.
+
 ## Also served (each file's header has its requests and answers)
 
 - `/site-api/checkout`: the template's payments routes (`src/server/routes/checkout.ts`, `docs/agent/payments.md`).
