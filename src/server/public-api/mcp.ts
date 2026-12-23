@@ -2,7 +2,8 @@ import {type Context, Hono} from 'hono';
 
 import type {ApiReach} from '../../lib/api-keys';
 import {reaches} from '../../lib/api-keys';
-import {BOOKING_FILTERS, BOOKING_LIMITS as L, BOOKING_STATUSES} from '../../lib/booking';
+import {BOOKING_FILTERS, BOOKING_LIMITS as L, BOOKING_STATUSES, type LocationKind} from '../../lib/booking';
+import {chooseLocation} from '../routes/bookings';
 import {isTimeZone} from '../slots';
 import {fromUtf8, sha256Hex} from '../../platform/auth/encoding';
 import {problem} from '../../platform/guards';
@@ -63,6 +64,14 @@ const inWords = (instant: string, timeZone: string) => {
   return `${date} at ${at.toLocaleTimeString('en-GB', {timeZone, hour: '2-digit', minute: '2-digit'})} (${timeZone})`;
 };
 
+const PLACES: Record<LocationKind, string> = {
+  IN_PERSON: 'in person',
+  PHONE_INVITEE: 'by phone, the host calls the client',
+  PHONE_HOST: 'by phone, the client calls',
+  LINK: 'online, by link',
+  PLATFORM_MEETING: 'online, a meeting made for the booking',
+};
+
 async function book(call: Call, args: Json): Promise<Answer> {
   // An assistant always says who it is for: the API itself lets staff leave the address out.
   if (!word(args.email)?.trim()) return refuse('email', 'Ask for the client’s email address: the confirmation goes there.');
@@ -74,13 +83,20 @@ async function book(call: Call, args: Json): Promise<Answer> {
     const got = await operations.getService.run(call, args.serviceId);
     if (got.status !== 200) return got;
     const service = got.body.service as ApiService;
+    // What the booking itself would refuse is asked for now: a preview must not promise what can't be done.
+    const where = chooseLocation(service.places, typeof args.place === 'number' ? args.place : null, word(args.phone) ?? null);
+    if ('fields' in where) {
+      return where.fields.phone
+        ? refuse('phone', 'The host calls the client here: ask for their phone number, with its country code.')
+        : refuse('place', `Ask where to meet, and send its number as place: ${service.places.map(p => `${p.position} = ${PLACES[p.kind]}${p.value ? ` (${p.value})` : ''}`).join(', ')}.`);
+    }
     const day = start.toISOString().slice(0, 10);
     const free = await operations.listTimes.run(call, service.id, {from: day, to: day, duration: word(args.duration), hostId: word(args.hostId)});
     if (free.status !== 200) return free;
     const time = (free.body.times as {start: string; end: string}[]).find(t => t.start === start.toISOString());
     if (!time) return {status: 409, body: problem('slot_unavailable', 'That time is not free. Choose another with find_times.')};
     const name = [word(args.firstName), word(args.lastName)].filter(Boolean).join(' ');
-    return preview(`Book ${service.title} for ${name || 'the client'} (${word(args.email)}) on ${inWords(time.start, args.timezone as string)}. The confirmation is emailed to them.`, {start: time.start, end: time.end, service: {id: service.id, title: service.title}});
+    return preview(`Book ${service.title} for ${name || 'the client'} (${word(args.email)}) on ${inWords(time.start, args.timezone as string)}, ${PLACES[where.location.kind]}${where.location.value ? ` (${where.location.value})` : ''}. The confirmation is emailed to them.`, {start: time.start, end: time.end, service: {id: service.id, title: service.title}});
   }
   // The same booking asked for twice in a few minutes is a retry, not a second booking. One since cancelled is a new wish.
   const wish = JSON.stringify([call.caller.key.id, Math.floor(Date.now() / 600_000), Object.keys(details).sort().map(k => [k, details[k]])]);

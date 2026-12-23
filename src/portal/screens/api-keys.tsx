@@ -34,14 +34,14 @@ function CopyField({id, label, value, hint, primary = false}: {id: string; label
     } else toast.danger('Copy did not work. Select the text and copy it.');
   };
   return (
-    <div className="webhook-secret">
-      <Field id={id} label={label} hint={hint}>
+    <Field id={id} label={label} hint={hint}>
+      <div className="copy-line">
         <input id={id} value={value} readOnly onFocus={event => event.currentTarget.select()} aria-describedby={hint ? `${id}-hint` : undefined} />
-      </Field>
-      <Button size="sm" variant={primary && !copied ? 'primary' : 'secondary'} icon={copied ? 'check' : 'copy'} onClick={() => void copy()}>
-        {copied ? 'Copied' : 'Copy'}
-      </Button>
-    </div>
+        <Button variant={primary && !copied ? 'primary' : 'secondary'} icon={copied ? 'check' : 'copy'} onClick={() => void copy()} aria-label={`Copy: ${label}`}>
+          {copied ? 'Copied' : 'Copy'}
+        </Button>
+      </div>
+    </Field>
   );
 }
 
@@ -96,7 +96,9 @@ function KeyDrawer({open, onClose}: {open: boolean; onClose: () => void}) {
       }}
       footer={
         secret ? (
-          <Button type="submit">Done</Button>
+          <Button type="submit" variant="secondary">
+            Done
+          </Button>
         ) : (
           <>
             <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
@@ -207,7 +209,7 @@ export function ApiKeys({frame}: {frame: (children: ReactNode) => ReactNode}) {
       header: 'Works until',
       width: 'shrink',
       hideOnMobile: true,
-      cell: k => (expired(k) ? <StatusBadge tone="danger">Expired</StatusBadge> : k.expiresAt ? when(k.expiresAt) : 'Removed'),
+      cell: k => (expired(k) ? <StatusBadge tone="danger">Expired</StatusBadge> : k.expiresAt ? when(k.expiresAt) : 'No end date'),
     },
     {
       key: 'actions',

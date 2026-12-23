@@ -341,6 +341,13 @@ describe.skipIf(!DATABASE_URL)('the public API (integration, real Postgres)', ()
       const plan = await tool(secret, 'book', args);
       expect(plan).toMatchObject({error: false, data: {done: false, start: slot()}});
       expect(plan.data.would).toContain('Intro call');
+      // Two places: the preview asks which, instead of promising a booking that would be refused.
+      const first = await db.appointmentLocation.findFirstOrThrow({where: {appointmentId: service}});
+      const second = await db.appointmentLocation.create({data: {appointmentId: service, position: first.position + 1, kind: 'PHONE_INVITEE'}});
+      expect((await tool(secret, 'book', args)).data.message).toContain(`${second.position} = by phone`);
+      expect((await tool(secret, 'book', {...args, place: second.position})).data.message).toContain('phone number');
+      expect((await tool(secret, 'book', {...args, place: second.position, phone: '+44 20 7946 0000'})).data.would).toContain('+442079460000');
+      await db.appointmentLocation.deleteMany({where: {appointmentId: service, position: second.position}});
       expect(await db.booking.count()).toBe(0);
       expect(emails.filter(e => e.to === 'maria@example.test')).toHaveLength(0);
 
