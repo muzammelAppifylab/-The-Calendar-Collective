@@ -213,6 +213,9 @@ export const BOOKING_LIMITS = {
   minutesPerMonth: {min: 5, max: 44640},
   /** Limits over several of a host's services together, a host; and the services in one. */
   limitGroups: 10,
+  /** Calendars a host may connect, links too. */
+  calendars: 5,
+  calendarLabel: 60,
   limitGroupServices: 100,
   /** Availability schedules: a name's length, and most schedules one host keeps. */
   scheduleName: 60,
@@ -1020,7 +1023,36 @@ export interface TimeOffPage {
   nextCursor: string | null;
 }
 
-/** A host's Google calendar (`GET /site-api/calendars`). */
+/** One calendar of a host: a Google one shared with the site, or a link that is only read. */
+export interface HostCalendar {
+  id: number;
+  kind: 'GOOGLE' | 'LINK';
+  /** Its address in Google (masked for who only looks); a link's is never sent. */
+  calendarId: string | null;
+  /** The name the host gave it, or `''`. */
+  label: string;
+  /** Where a link is from. */
+  provider: 'google' | 'icloud' | 'outlook' | 'fastmail' | 'proton' | null;
+  /** What is in it blocks bookings. */
+  blocks: boolean;
+  /** Services it doesn't block (`appointments.id`). */
+  skips: number[];
+  /** Bookings are added to it (one calendar a host). */
+  addsBookings: boolean;
+  /** Deleting a booking's entry in it cancels the booking. */
+  cancelOnDelete: boolean;
+  /** So many entries disappeared at once that nothing was cancelled and `cancelOnDelete` was turned off. */
+  vanished: number | null;
+  /** Bookings can be written into it (it is shared to make changes, not only to look). */
+  canWrite: boolean;
+  /** Why it can't be read now; the times read last still block bookings. */
+  problem: 'key' | 'api_off' | 'not_shared' | 'link_gone' | 'link_bad' | 'link_big' | null;
+  /** Events in a link that couldn't be understood, so they don't block. */
+  unread: number;
+  syncedAt: string | null;
+}
+
+/** A host's calendars (`GET /site-api/calendars`). */
 export interface CalendarConnection {
   /** `ready`: the site's key is there, so Google calendars can be connected; `missing` or `invalid`: the owner adds it first. Links work without. */
   state: 'ready' | 'missing' | 'invalid';
@@ -1028,14 +1060,10 @@ export interface CalendarConnection {
   shareWith: string | null;
   /** The site secret the owner adds. */
   secretName: string;
-  calendar: {
-    calendarId: string;
-    /** Bookings are written into it (it is shared to make changes, not only to look). */
-    canWrite: boolean;
-    /** Why it can't be read now; the times read last still block bookings. */
-    problem: 'key' | 'api_off' | 'not_shared' | null;
-    syncedAt: string | null;
-  } | null;
+  /** At most `BOOKING_LIMITS.calendars`, oldest first. */
+  calendars: HostCalendar[];
+  /** The services a calendar may skip: the host's own, and team services they are in. */
+  services: {id: number; title: string}[];
 }
 
 export interface BookingSettings {

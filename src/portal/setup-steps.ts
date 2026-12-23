@@ -1,7 +1,7 @@
 import {queryOptions, useQuery} from '@tanstack/react-query';
 
 import {bookingApi} from './booking-api';
-import {bookingSettingsQuery, emailProblemQuery, googleCalendarQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, schedulesQuery} from './queries';
+import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, schedulesQuery} from './queries';
 import type {Me} from './shared';
 import type {IconName} from './ui';
 
@@ -32,7 +32,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
   const settings = Boolean(abilities?.manageBookingSettings);
   const live = useQuery({...liveServicesQuery, enabled: services});
   const schedules = useQuery({...schedulesQuery(null), enabled: hours});
-  const calendar = useQuery({...googleCalendarQuery(null), enabled: hours});
+  const calendar = useQuery({...hostCalendarsQuery(null), enabled: hours});
   const booking = useQuery({...bookingSettingsQuery, enabled: settings});
   const email = useQuery({...emailProblemQuery, enabled: settings});
   const owner = useQuery({...ownerSettingsQuery, enabled: settings && isOwner});
@@ -54,8 +54,11 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       icon: 'clock',
     });
     // Said only when it stopped working: connecting one is a choice.
-    if (calendar.data?.calendar?.problem) {
-      steps.push({label: 'Reconnect your Google calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', icon: 'calendar'});
+    if (calendar.data?.calendars.some(c => c.vanished)) {
+      steps.push({label: 'Look at your calendar settings', detail: 'Many bookings’ entries disappeared from your calendar at once. No booking was cancelled.', done: false, to: '/availability', icon: 'calendar'});
+    }
+    if (calendar.data?.calendars.some(c => c.problem)) {
+      steps.push({label: 'Reconnect your calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', icon: 'calendar'});
     }
   }
   if (services) {

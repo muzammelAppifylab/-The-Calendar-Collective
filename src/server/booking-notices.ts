@@ -312,7 +312,7 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
     ? await Promise.all([
         db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length}),
         // Whose bookings are written to their Google calendar already (calendar-sync.ts): no "add to calendar" for them.
-        hostIds.length ? db.hostCalendar.findMany({where: {hostId: {in: hostIds}, canWrite: true, problem: null}, select: {hostId: true}, take: hostIds.length}) : [],
+        hostIds.length ? db.connectedCalendar.findMany({where: {hostId: {in: hostIds}, addsBookings: true, canWrite: true, problem: null}, select: {hostId: true}, take: hostIds.length}) : [],
       ])
     : [[], []];
   const byId = new Map((await withOwnerAddress(db, users)).map(u => [u.id, u]));
@@ -1329,10 +1329,12 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       WHERE b."ends_at" < ${new Date(now.getTime() - 90 * 86_400_000)}
       ORDER BY s."booking_id" LIMIT 5000
     )`;
-  // 8. The Google calendar of an account that is gone, and what it blocked (a handful of rows; accounts are the platform's
-  //    to delete, so nothing cascades).
+  // 8. The calendars of an account that is gone (their links too), what they blocked, and its limits over several services (a
+  //    handful of rows; accounts are the platform's to delete, so nothing cascades).
   await db.$executeRaw`
-    WITH c AS (DELETE FROM "host_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id") RETURNING "host_id")
+    WITH c AS (DELETE FROM "connected_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id") RETURNING "host_id"),
+    old AS (DELETE FROM "host_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id")),
+    g AS (DELETE FROM "limit_groups" g WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = g."host_id"))
     DELETE FROM "busy_blocks" WHERE "kind" = 2 AND "host_id" IN (SELECT "host_id" FROM c)`;
   //    Their API keys too: they stopped working with the account (every use joins an active one).
   await db.$executeRaw`DELETE FROM "api_keys" k WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = k."user_id")`;

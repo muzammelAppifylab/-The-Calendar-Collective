@@ -108,18 +108,18 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C22 | Holiday list per country | Partly | S | Today days off are typed by hand |
-| [ ] | C25 | Several calendars per host | Missing | M | Today one. After the live Google test |
-| [ ] | C26 | Deleting the calendar entry cancels the booking | Missing | M | After the live Google test |
-| [ ] | K17 | Time off sends clients to a colleague | Partly | S | Time off exists, the colleague part doesn't |
-| [ ] | K18 | Travel schedule: another time zone for a trip | Missing | S |  |
-| [ ] | K19 | Extra time window for a team service | Missing | S |  |
-| [ ] | K20 | Start times that fit around busy gaps | Missing | S |  |
-| [ ] | K21 | Limit total minutes, and limits per year | Partly | S | Today: number of bookings per day, week, month |
-| [ ] | K22 | Limit per host for a chosen set of services | Partly | M | Today one limit over all services |
-| [ ] | K23 | "Why can't people book this time?" tool | Missing | M |  |
-| [ ] | K25 | Read busy times from a calendar link (ICS) | Missing | M | Only from a fixed list of calendar companies: rules forbid reading any typed address |
-| [ ] | K27 | Choose which calendars block which service | Missing | S | After C25 |
+| [ ] | C22 | Holiday list per country | Partly | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | C25 | Several calendars per host | Missing | M | Built on `feat/time-and-calendars`, not merged or tried on a real site yet; not tried on a real Google calendar |
+| [ ] | C26 | Deleting the calendar entry cancels the booking | Missing | M | Built on `feat/time-and-calendars`, not merged or tried on a real site yet; not tried on a real Google calendar |
+| [ ] | K17 | Time off sends clients to a colleague | Partly | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K18 | Travel schedule: another time zone for a trip | Missing | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K19 | Extra time window for a team service | Missing | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K20 | Start times that fit around busy gaps | Missing | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K21 | Limit total minutes, and limits per year | Partly | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K22 | Limit per host for a chosen set of services | Partly | M | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K23 | "Why can't people book this time?" tool | Missing | M | Built on `feat/time-and-calendars`, not merged or tried on a real site yet |
+| [ ] | K25 | Read busy times from a calendar link (ICS) | Missing | M | Built on `feat/time-and-calendars`, not merged or tried on a real site yet; tested with files in each company's format, not with a real link |
+| [ ] | K27 | Choose which calendars block which service | Missing | S | Built on `feat/time-and-calendars`, not merged or tried on a real site yet; not tried on a real Google calendar |
 
 ### B5. New ways to book (11)
 

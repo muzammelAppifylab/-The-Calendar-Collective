@@ -45,7 +45,7 @@ import {
   NO_APPOINTMENT_FILTER,
   firstUsersQuery,
   healthQuery,
-  googleCalendarQuery,
+  hostCalendarsQuery,
   hostProfileQuery,
   meQuery,
   paymentsQuery,
@@ -518,7 +518,7 @@ const availabilityRoute = createRoute({
   path: '/availability',
   staticData: {title: 'Availability'},
   loader: ({context: {queryClient}}) =>
-    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(googleCalendarQuery(null)), queryClient.ensureQueryData(meQuery)),
+    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(hostCalendarsQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
 });
 const automationsRoute = createRoute({

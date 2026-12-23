@@ -483,9 +483,9 @@ export const scheduleQuery = (id: number) =>
     queryFn: () => bookingApi.schedule(id),
   });
 
-/** A host's Google calendar (`null` = the viewer's own). */
-export const googleCalendarQuery = (hostId: number | null) =>
-  queryOptions({queryKey: ['google-calendar', hostId ?? 'me'], queryFn: () => bookingApi.googleCalendar(hostId ?? undefined)});
+/** A host's calendars (`null` = the viewer's own). */
+export const hostCalendarsQuery = (hostId: number | null) =>
+  queryOptions({queryKey: ['calendars', hostId ?? 'me'], queryFn: () => bookingApi.calendars(hostId ?? undefined)});
 
 /** A host's time off still to come (`null` = the viewer's own), by start, keyset paged. */
 export const timeOffQuery = (hostId: number | null) =>

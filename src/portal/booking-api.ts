@@ -37,6 +37,7 @@ import type {
   SlotsAnswer,
   StaffService,
   CalendarConnection,
+  HostCalendar,
   TimeOff,
   TimeOffBookings,
   TimeOffPage,
@@ -426,10 +427,15 @@ export const bookingApi = {
     read<{timeOff: TimeOff}>(siteFetch(`${BASE}/time-off/${id}`, json('PATCH', body))),
   deleteTimeOff: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/time-off/${id}`, json('DELETE'))),
 
-  // ---- a host's Google calendar (the same people as time off) ----
-  googleCalendar: (hostId?: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars${qs({hostId: hostId ? String(hostId) : undefined})}`)),
+  // ---- a host's calendars (the same people as time off) ----
+  calendars: (hostId?: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars${qs({hostId: hostId ? String(hostId) : undefined})}`)),
+  /** Connects a Google calendar, or reads one that is connected again. */
   connectCalendar: (body: {calendarId: string; hostId?: number}) => read<CalendarConnection>(siteFetch(`${BASE}/calendars`, json('PUT', body))),
-  disconnectCalendar: (hostId?: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars${qs({hostId: hostId ? String(hostId) : undefined})}`, json('DELETE'))),
+  connectCalendarLink: (body: {link: string; label: string; hostId?: number}) => read<CalendarConnection>(siteFetch(`${BASE}/calendars/links`, json('POST', body))),
+  readCalendar: (id: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars/${id}/read`, json('POST'))),
+  updateCalendar: ({id, ...body}: {id: number} & Partial<Pick<HostCalendar, 'label' | 'blocks' | 'addsBookings' | 'cancelOnDelete' | 'skips'>>) =>
+    read<CalendarConnection>(siteFetch(`${BASE}/calendars/${id}`, json('PATCH', body))),
+  disconnectCalendar: (id: number) => read<CalendarConnection>(siteFetch(`${BASE}/calendars/${id}`, json('DELETE'))),
 
   // ---- automations (site:appointment:manage for all | manage_own for appointments they host) ----
   /** One scope's rules in order: an appointment's, or (no id) the ones for every appointment. */
