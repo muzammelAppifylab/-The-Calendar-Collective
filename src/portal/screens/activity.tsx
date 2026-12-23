@@ -207,6 +207,26 @@ function describe(event: AuditRow): Line {
       return {who, what: meta.length === 0 ? `cleared the note on booking #${id}` : `wrote a note on booking #${id}`, icon: 'pencil'};
     case 'booking_refunded':
       return {who, what: `marked booking #${id} as refunded`, icon: 'credit-card'};
+    case 'booking_paid':
+      return {who, what: `marked booking #${id} as paid at the location`, icon: 'credit-card'};
+    case 'booking_not_paid':
+      return {who, what: `took back that booking #${id} was paid`, icon: 'credit-card'};
+    case 'pay_link_created':
+      return {who, what: `made payment link #${id}`, icon: 'link'};
+    case 'pay_link_stopped':
+      return {who, what: `stopped payment link #${id}`, icon: 'x', tone: 'warning'};
+    case 'pay_link_opened':
+      return {who, what: `turned payment link #${id} on again`, icon: 'link'};
+    case 'pay_link_sent':
+      return {who, what: `emailed payment link #${id} to its client`, icon: 'mail'};
+    case 'package_created':
+      return {who, what: `made package #${id}`, icon: 'plus'};
+    case 'package_edited':
+      return {who, what: `changed package #${id}`, icon: 'pencil'};
+    case 'package_corrected':
+      return {who, what: `corrected the visits of a client’s package (#${id})`, icon: 'pencil'};
+    case 'sale_refunded':
+      return {who, what: `marked payment #${id} as refunded`, icon: 'credit-card'};
     case 'booking_email_changed':
       return {who, what: `changed the client’s email on booking #${id}`, icon: 'mail'};
     case 'booking_attended':
@@ -310,6 +330,7 @@ const KIND_BADGE: Record<ActivityKind, {label: string; tone: 'neutral' | 'info' 
   roles: {label: 'Access', tone: 'info'},
   appointments: {label: 'Appointment', tone: 'neutral'},
   bookings: {label: 'Booking', tone: 'neutral'},
+  payments: {label: 'Payment', tone: 'neutral'},
   contacts: {label: 'Contact', tone: 'neutral'},
   webhooks: {label: 'Webhook', tone: 'info'},
 };

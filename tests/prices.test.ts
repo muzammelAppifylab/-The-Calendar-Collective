@@ -37,7 +37,7 @@ describe('prices', () => {
   it('the button names the amount when there is one, and never asks for money for a free length', () => {
     const costs = lengthCosts(service([], [{minutes: 60, priceKey: 'b'}]), [30, 60], byKey);
     expect(costs).toEqual([{minutes: 30, text: 'Free', keys: []}, {minutes: 60, text: '£50.00', keys: ['b']}]);
-    expect(costs.map(payLabel)).toEqual(['Confirm booking', 'Continue to payment · £50.00']);
+    expect(costs.map(cost => payLabel(cost))).toEqual(['Confirm booking', 'Continue to payment · £50.00']);
     expect(payLabel(lengthCosts(service(['a', 'b']), [30], byKey)[0]!)).toBe('Continue to payment');
     expect(payLabel(lengthCosts(service(['a']), [30], new Map())[0]!)).toBe('Continue to payment');
   });

@@ -53,7 +53,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
   <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
   <p class="bk-kept" data-hold-note role="status" hidden></p>
 
-  <form class="guest-form" data-book-form data-costs={paid ? JSON.stringify(costs) : undefined} novalidate hidden>
+  <form class="guest-form" data-book-form data-costs={paid ? JSON.stringify(costs) : undefined} data-pay={paid ? appointment.payWhere : undefined} novalidate hidden>
     {
       loginHref && (
         <p class="guest-form-signin" data-bk-guest>
@@ -174,6 +174,14 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     }
 
     {
+      paid && loginHref && (
+        <fieldset class="bk-choices" data-packages hidden>
+          <legend>You have prepaid visits</legend>
+          <div class="bk-choices" data-package-list></div>
+        </fieldset>
+      )
+    }
+    {
       prices.length > 1 && (
         <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>
           <legend>Choose an option</legend>
@@ -185,6 +193,28 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             </label>
           ))}
         </fieldset>
+      )
+    }
+    {
+      paid && appointment.payWhere === 'CHOICE' && (
+        <fieldset class="bk-choices" data-pay-choice hidden={!first.keys.length}>
+          <legend>When would you like to pay?</legend>
+          <label class="bk-choice">
+            <input type="radio" name="payAt" value="ONLINE" checked />
+            <span>Now, online</span>
+          </label>
+          <label class="bk-choice">
+            <input type="radio" name="payAt" value="LOCATION" />
+            <span>At the location</span>
+          </label>
+        </fieldset>
+      )
+    }
+    {
+      paid && appointment.payWhere === 'LOCATION' && (
+        <p class="notice" data-pay-note hidden={!first.keys.length}>
+          Nothing to pay now: you pay at the location.
+        </p>
       )
     }
     <fieldset class="bk-choices" data-gateways hidden>
@@ -235,7 +265,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       )
     }
     <p class="notice" data-form-status hidden></p>
-    <button class="button button-lg" type="submit">{payLabel(first)}</button>
+    <button class="button button-lg" type="submit">{payLabel(first, appointment.payWhere === 'LOCATION')}</button>
   </form>
 
   {

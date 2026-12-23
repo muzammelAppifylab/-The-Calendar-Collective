@@ -15,6 +15,8 @@ import {apiKeyRoutes} from './routes/api-keys';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
+import {packageRoutes} from './routes/packages';
+import {payLinkRoutes, payRoutes} from './routes/pay-links';
 import {providerAdminRoutes} from './routes/provider-admin';
 import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
@@ -24,6 +26,7 @@ import {automationRoutes} from './routes/automations';
 import {blockedClientRoutes} from './routes/blocked-clients';
 import {bannerRoutes} from './routes/banners';
 import {bookingSettingsRoutes} from './routes/booking-settings';
+import {bookingMoneyRoutes} from './routes/booking-money';
 import {bookingToolRoutes} from './routes/booking-tools';
 import {bookingRoutes} from './routes/bookings';
 import {calendarRoutes} from './routes/calendars';
@@ -72,6 +75,9 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
  *   *    /bookings/...  own times, guests, many at once          routes/booking-tools.ts
+ *   *    /bookings/...  paid at the location                     routes/booking-money.ts
+ *   *    /packages/...          prepaid visits                       routes/packages.ts
+ *   *    /pay/..., /pay-links/...  payment links                 routes/pay-links.ts
  *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
  *   *    /blocked-clients who may not book online                routes/blocked-clients.ts
  *   POST /banners/...   the picture above a service's booking page routes/banners.ts
@@ -96,7 +102,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming|pay|rate)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -163,9 +169,13 @@ export const app = new Hono()
   .route('/memberships', membershipRoutes)
   .route('/payments', providerAdminRoutes)
   .route('/provider-checkout', providerCheckoutRoutes)
+  .route('/pay', payRoutes)
+  .route('/pay-links', payLinkRoutes)
+  .route('/packages', packageRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
   .route('/bookings', bookingToolRoutes)
+  .route('/bookings', bookingMoneyRoutes)
   .route('/blocked-clients', blockedClientRoutes)
   .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)

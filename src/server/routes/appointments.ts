@@ -56,7 +56,7 @@ import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
-import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
+import {isPriced, keepOffered, type LengthPrice, PAY_WHERE, type PayWhere} from '../../lib/prices';
 import {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
@@ -155,6 +155,7 @@ const pageSelect = {
   offerTimes: true,
   holdMin: true,
   bookingLayout: true,
+  payWhere: true,
   oneOff: true,
   maxUpcoming: true,
   allowCancel: true,
@@ -189,6 +190,7 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   offerTimes: row.offerTimes,
   holdMin: row.holdMin,
   bookingLayout: row.bookingLayout as BookingLayout,
+  payWhere: row.payWhere as PayWhere,
   oneOff: row.oneOff,
   maxUpcoming: row.maxUpcoming,
   allowCancel: row.allowCancel,
@@ -264,6 +266,7 @@ export interface LiveAppointment {
   offerTimes: number;
   holdMin: number;
   bookingLayout: BookingLayout;
+  payWhere: PayWhere;
   /** Made for one meeting: books only through a working single-use link (`one-off-access.ts`). */
   oneOff: boolean;
   /** Upcoming bookings one client may have, where they may have several; null = no limit. */
@@ -293,6 +296,8 @@ export interface LiveAppointment {
    * Empty for SINGLE. Who is free, and round robin's counts, are read fresh on every request.
    */
   pool?: LivePoolHost[];
+  /** A package that covers it is on sale (`/packages/`; a save of the package clears this entry). */
+  packages: boolean;
   /** One host, and their account is no longer active: it takes no bookings until somebody else hosts it. */
   hostGone?: boolean;
   /** Days its schedule's hours are read in another zone. */
@@ -392,6 +397,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
         },
       },
       questions: {select: questionSelect, orderBy: {position: 'asc'}, take: L.questions},
+      packages: {where: {package: {onSale: true}}, select: {packageId: true}, take: 1},
       ...priceSelect,
     },
   });
@@ -445,6 +451,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     questions: row.questions.map(questionOf),
     priceKeys: row.prices.map(p => p.priceKey),
     lengthPrices: lengthPricesOf(row),
+    packages: row.packages.length > 0,
     limits: limitsOf(row),
     hostLimits: profile ?? null,
     assignment: row.assignment as Assignment,
@@ -488,7 +495,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     loadLiveAppointment(db, slug),
     db.appointment.findFirst({
       where: {slug, status: 'LIVE'},
-      select: {id: true, ...priceSelect},
+      select: {id: true, payWhere: true, ...priceSelect},
     }),
   ]);
   if (!cached || !fresh || fresh.id !== cached.id) {
@@ -496,7 +503,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     return !fresh && o.forStaff ? readAppointment(db, slug, ['DRAFT']) : null;
   }
   if (cached.hostGone && !o.forStaff) return null;
-  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh)};
+  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh), payWhere: fresh.payWhere as PayWhere};
 }
 
 /** A row's limits (a service's, or a host's) as the slot rules take them. */
@@ -756,7 +763,9 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     questions: a.questions,
     priceKeys: a.priceKeys,
     lengthPrices: a.lengthPrices,
+    payWhere: a.payWhere,
     free: !isPriced(a),
+    packages: isPriced(a) && a.packages,
     guestBookingAllowed: guestMayBook(a, settings),
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
@@ -775,9 +784,9 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
   };
 }
 
-/** Somebody without an account may book it: the site and the service allow it, and, when it costs money, paying as a guest too. */
-export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
-  s.guestBookingEnabled && !a.requireAccount && (!isPriced(a) || s.guestPayEnabled);
+/** Somebody without an account may book it: the site and the service allow it, and, when it is paid online, paying as a guest too. */
+export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
+  s.guestBookingEnabled && !a.requireAccount && (!isPriced(a) || a.payWhere === 'LOCATION' || s.guestPayEnabled);
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
 export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
@@ -866,6 +875,7 @@ export interface AppointmentInput {
   offerTimes?: number;
   holdMin?: number;
   bookingLayout?: BookingLayout;
+  payWhere?: PayWhere;
   /** An uploaded banner (`/site-api/banners`), null = none. */
   bannerFileId?: string | null;
   reminderMin?: number | null;
@@ -1296,6 +1306,10 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   if (has('bookingLayout')) {
     if ((BOOKING_LAYOUTS as readonly unknown[]).includes(v.bookingLayout)) input.bookingLayout = v.bookingLayout as BookingLayout;
     else fields.bookingLayout = 'Choose how the times are laid out.';
+  }
+  if (has('payWhere')) {
+    if ((PAY_WHERE as readonly unknown[]).includes(v.payWhere)) input.payWhere = v.payWhere as PayWhere;
+    else fields.payWhere = 'Choose where clients pay.';
   }
   for (const [key, what] of [['policyText', 'A policy'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
     if (has(key)) input[key] = v[key] === null ? '' : text(key, L[key], 0, `${what} needs at most ${L[key]} characters.`);

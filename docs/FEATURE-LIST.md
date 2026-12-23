@@ -155,10 +155,10 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C38 | Payment links for other work | Missing | S | Studio checkout |
-| [ ] | C39 | Packages of prepaid sessions | Missing | M |  |
+| [ ] | C38 | Payment links for other work | Missing | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
+| [ ] | C39 | Packages of prepaid sessions | Missing | M | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
 | [ ] | K49 | A price for each length | Partly | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
-| [ ] | K51 | "Pay at the location" | Missing | S |  |
+| [ ] | K51 | "Pay at the location" | Missing | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
 
 ### B8. Teams and routing (6)
 

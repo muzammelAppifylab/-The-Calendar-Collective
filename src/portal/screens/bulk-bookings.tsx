@@ -6,6 +6,7 @@ import {bulkChoices} from '../../lib/bulk-bookings';
 import {bookingApi} from '../booking-api';
 import {formatWhen} from '../booking-shared';
 import {Button, Notice, useConfirm, useToast} from '../ui';
+import {refundNote} from './booking-pay';
 
 const many = (n: number) => `${n} ${n === 1 ? 'booking' : 'bookings'}`;
 const DONE: Record<BulkAction, string> = {cancel: 'Cancelled', no_show: 'Marked', approve: 'Approved', decline: 'Declined'};
@@ -57,9 +58,9 @@ export function BulkBar({bulk, now}: {bulk: Bulk; now: number}) {
     const rows = picked;
     let reason = '';
     let answer: BulkAnswer | null = null;
-    const paid = action === 'cancel' && rows.some(b => b.priceKey && !b.staffMade && !b.refundedAt);
+    const paid = action === 'cancel' && rows.some(b => refundNote(b));
     const text: Record<BulkAction, {title: string; body: string; label: string}> = {
-      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${told}, if their service sends cancellation emails.${paid ? ' Whoever paid online is owed a refund: send it in your payment provider.' : ''}`, label: `Cancel ${many(rows.length)}`},
+      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${told}, if their service sends cancellation emails.${paid ? ' Whoever has paid is owed a refund: send it back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
       no_show: {title: `Mark ${many(rows.length)} as “didn’t come”?`, body: `${told}, if their service sends no-show emails.`, label: 'Mark them'},
       approve: {title: `Approve ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `They are booked. ${told}.`, label: 'Approve'},
       decline: {title: `Decline ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `Their times are free again. ${told}.`, label: 'Decline'},

@@ -12,6 +12,7 @@ import {
   type StoredPrice,
 } from '../../platform/payment-providers';
 import {failPaidHold, markBookingRefunded, settleBookingPayment} from '../payments-hooks';
+import {failSale, refundSale, settleSale} from '../sales';
 import {capturePaypalOrder, createPaypalOrder, getPaypalOrder} from './paypal-orders';
 
 /**
@@ -44,6 +45,8 @@ export type ProviderCheckoutRow = {
   id: number;
   /** Null: it pays for something else than a booking. */
   bookingId: number | null;
+  /** The `sales` row it pays for instead (sales.ts). */
+  saleId: number | null;
   /** Null: a guest paid. */
   userId: number | null;
   provider: string;
@@ -56,6 +59,7 @@ export type ProviderCheckoutRow = {
 export const checkoutSelect = {
   id: true,
   bookingId: true,
+  saleId: true,
   userId: true,
   provider: true,
   mode: true,
@@ -108,36 +112,49 @@ export async function startProviderCheckout(
     return row;
   });
   if (!checkout) return {ok: false, status: 409, code: 'not_pending'};
-  const ref = String(checkout.id);
-  const key = `checkout:${checkout.id}`;
-  // `checkout=` makes the page loaded in the payment window tell this tab and close (notifyPaymentOpener).
-  const successUrl = `${input.origin}/thanks-provider/?ref=${checkout.id}&checkout=${bookingCheckoutId(checkout.id)}`;
-  // Cancelled at the provider: back to the booking page, which closes the payment window the same way.
-  const cancelUrl = `${input.origin}${input.cancelPath}${input.cancelPath.includes('?') ? '&' : '?'}checkout=${bookingCheckoutId(checkout.id)}`;
-  const stored = storedOf(input.price);
+  return openAtProvider(db, {
+    checkoutId: checkout.id,
+    price: input.price,
+    gateway: input.gateway,
+    // `checkout=` makes the page loaded in the payment window tell this tab and close (notifyPaymentOpener).
+    successUrl: `${input.origin}/thanks-provider/?ref=${checkout.id}&checkout=${bookingCheckoutId(checkout.id)}`,
+    // Cancelled at the provider: back to the booking page, which closes the payment window the same way.
+    cancelUrl: `${input.origin}${input.cancelPath}${input.cancelPath.includes('?') ? '&' : '?'}checkout=${bookingCheckoutId(checkout.id)}`,
+  });
+}
+
+/** Opens a `provider_checkouts` row at its provider, for the STORED price. Asked again, the provider answers with the same checkout. */
+export async function openAtProvider(
+  db: Pick<PrismaClient, 'providerCheckout'>,
+  {checkoutId, price, gateway, successUrl, cancelUrl}: {checkoutId: number; price: ProviderPriceRow; gateway?: string | null; successUrl: string; cancelUrl: string}
+): Promise<Started> {
+  const provider = price.provider as Provider;
+  const ref = String(checkoutId);
+  const key = `checkout:${checkoutId}`;
+  const stored = storedOf(price);
   let started: {ok: true; providerRef: string | null; step: CheckoutStep} | {ok: false; status: number; code: string};
   if (provider === 'stripe') {
     const res = await createStripeCheckout({price: stored, ref, idempotencyKey: key, successUrl, cancelUrl});
     started = res.ok ? {ok: true, providerRef: res.data.sessionId, step: res.data.step} : res;
   } else if (provider === 'ezypay') {
-    const res = await startEzypayCheckout({price: stored, ref, idempotencyKey: key, successUrl, cancelUrl, gateway: input.gateway ?? null});
+    const res = await startEzypayCheckout({price: stored, ref, idempotencyKey: key, successUrl, cancelUrl, gateway: gateway ?? null});
     started = res.ok ? {ok: true, providerRef: res.data.paymentId, step: res.data.step} : res;
   } else {
-    const res = await createPaypalOrder({price: input.price, ref, idempotencyKey: key, returnUrl: successUrl, cancelUrl});
+    const res = await createPaypalOrder({price, ref, idempotencyKey: key, returnUrl: successUrl, cancelUrl});
     started = res.ok ? {ok: true, providerRef: res.data.orderId, step: res.data.step} : res;
   }
   if (!started.ok) {
-    await db.providerCheckout.updateMany({where: {id: checkout.id, status: 'open'}, data: {status: 'failed'}});
+    await db.providerCheckout.updateMany({where: {id: checkoutId, status: 'open'}, data: {status: 'failed'}});
     return started;
   }
   if (started.providerRef) {
     await db.providerCheckout.update({
-      where: {id: checkout.id},
+      where: {id: checkoutId},
       data: {providerRef: started.providerRef, ...(provider === 'ezypay' ? {providerPaymentId: started.providerRef} : {})},
       select: {id: true},
     });
   }
-  return {ok: true, checkoutId: checkout.id, step: started.step};
+  return {ok: true, checkoutId, step: started.step};
 }
 
 type Read = {outcome: 'paid'; paymentId: string | null} | {outcome: 'failed'} | {outcome: 'refunded'} | {outcome: 'open'};
@@ -186,6 +203,7 @@ export async function confirmProviderCheckout(db: PrismaClient, row: ProviderChe
   const read = await readFromProvider(row);
   if (read.outcome === 'paid') {
     if (row.bookingId !== null) await settleBookingPayment(db, row.bookingId, bookingCheckoutId(row.id));
+    else await settleSale(db, {checkoutId: bookingCheckoutId(row.id), saleId: row.saleId, amountMinor: row.price.amountMinor, currency: row.price.currency});
     await db.providerCheckout.updateMany({where: {id: row.id, status: 'open'}, data: {status: 'paid', paidAt: new Date(), providerPaymentId: read.paymentId}});
     return 'paid';
   }
@@ -206,6 +224,7 @@ export async function confirmProviderCheckout(db: PrismaClient, row: ProviderChe
 export async function failProviderCheckout(db: PrismaClient, id: number): Promise<void> {
   await db.providerCheckout.updateMany({where: {id, status: 'open'}, data: {status: 'failed'}});
   await failPaidHold(db, bookingCheckoutId(id));
+  await failSale(db, bookingCheckoutId(id));
 }
 
 /**
@@ -214,5 +233,7 @@ export async function failProviderCheckout(db: PrismaClient, id: number): Promis
  */
 export async function recordProviderRefund(db: PrismaClient, id: number, provider: Provider): Promise<void> {
   await db.providerCheckout.updateMany({where: {id, status: {in: ['paid', 'failed']}}, data: {status: 'refunded', refundedAt: new Date()}});
-  if (provider !== 'ezypay') await markBookingRefunded(db, bookingCheckoutId(id));
+  if (provider === 'ezypay') return;
+  await markBookingRefunded(db, bookingCheckoutId(id));
+  await refundSale(db, {checkoutId: bookingCheckoutId(id)});
 }

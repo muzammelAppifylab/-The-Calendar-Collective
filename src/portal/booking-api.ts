@@ -50,7 +50,8 @@ import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
-import type {LengthPrice} from '../lib/prices';
+import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
+import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
@@ -186,6 +187,8 @@ export interface AppointmentPayload extends LimitFields {
   priceKeys: string[];
   /** Lengths with a price of their own; the others keep `priceKeys`. */
   lengthPrices?: LengthPrice[];
+  /** Where clients pay. */
+  payWhere?: PayWhere;
 }
 
 /** What the dashboard sends to create or edit a schedule (`parseSchedule` on the server). */
@@ -352,6 +355,8 @@ export const bookingApi = {
   correctEmail: (id: number, email: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/email`, json('PUT', {email}))),
   resendLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/resend`, json('POST', {}))),
   markRefunded: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/refunded`, json('POST', {}))),
+  /** Paid at the location; null = it wasn't after all. */
+  markPaid: (id: number, how: PaidHow | null) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/paid`, json('POST', {how}))),
   // ---- staff book for a client, move a booking, hand it over (site:booking:manage | manage_own) ----
   staffServices: () => read<{items: StaffService[]; truncated: boolean}>(siteFetch(`${BASE}/bookings/admin/services`)),
   serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null) =>
@@ -508,5 +513,24 @@ export const bookingApi = {
   payments: () => read<PaymentsSettings>(siteFetch(`${BASE}/payments`)),
   pickProvider: (provider: PaymentChoice) => read<{provider: PaymentChoice}>(siteFetch(`${BASE}/payments`, json('PUT', {provider}))),
   createProviderPrice: (body: NewProviderPrice) => read<{price: ProviderPriceItem}>(siteFetch(`${BASE}/payments/prices`, json('POST', body))),
+  payLinks: (show: string, before?: string) => read<{items: PayLinkRow[]; nextBefore: number | null}>(siteFetch(`${BASE}/pay-links?${new URLSearchParams({...(show ? {show} : {}), ...(before ? {before} : {})})}`)),
+  salePrices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/pay-links/prices`)),
+  payLink: (id: number) => read<{link: PayLinkRow; payments: SaleItem[]}>(siteFetch(`${BASE}/pay-links/${id}`)),
+  createPayLink: (body: {title: string; priceKey: string; email: string | null; contactId: string | null; reusable: boolean; validUntil: string | null}, key: string) => {
+    const init = json('POST', body);
+    return read<{link: PayLinkRow}>(siteFetch(`${BASE}/pay-links`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  stopPayLink: (id: number, stopped: boolean) => read<{link: PayLinkRow}>(siteFetch(`${BASE}/pay-links/${id}/stop`, json('POST', {stopped}))),
+  sendPayLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/pay-links/${id}/send`, json('POST'))),
+  /** One payment of a link or a package went back. */
+  saleRefunded: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/pay-links/sales/${id}/refunded`, json('POST'))),
+  packages: () => read<{items: PackageAdmin[]}>(siteFetch(`${BASE}/packages/admin`)),
+  packageServices: () => read<{items: {id: number; title: string}[]}>(siteFetch(`${BASE}/packages/admin/services`)),
+  savePackage: (id: number | null, body: PackageInput) => read<{package: PackageAdmin}>(siteFetch(`${BASE}/packages/admin${id ? `/${id}` : ''}`, json('POST', body))),
+  packageBuyers: (id: number, before?: string) => read<{items: BoughtPackage[]; nextBefore: number | null}>(siteFetch(`${BASE}/packages/admin/${id}/bought${before ? `?before=${before}` : ''}`)),
+  boughtPackage: (id: number) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}`)),
+  correctPackage: (id: number, body: {visits: number; reason: string; expiresAt: string | null}) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}/correct`, json('POST', body))),
+  /** The viewer's own. */
+  myPackages: () => read<{items: MyPackage[]}>(siteFetch(`${BASE}/packages/mine`)),
   archiveProviderPrice: (id: number) => read<{price: ProviderPriceItem}>(siteFetch(`${BASE}/payments/prices/${id}/archive`, json('POST'))),
 };

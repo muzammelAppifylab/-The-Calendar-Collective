@@ -12,10 +12,12 @@ import {enqueueFrom} from './effects';
  * is deleted, for somebody who never booked too.
  * The bookings themselves stay (time, service, host, status, what was paid) so the numbers still add up.
  *
- * Refused while they have a booking still to come or a refund owed: both need the person. Their ACCOUNT, if they
+ * What they paid for links and packages (`sales`) keeps its amount and loses the person; what they wrote about a visit goes.
+ *
+ * Refused while they have a booking still to come, a refund owed or prepaid visits left: all three need the person. Their ACCOUNT, if they
  * have one, is not ours to delete from here: they delete it themselves in `/account`.
  */
-export type EraseOutcome = {done: number} | {refused: 'upcoming' | 'refund_owed'} | null;
+export type EraseOutcome = {done: number} | {refused: 'upcoming' | 'refund_owed' | 'prepaid'} | null;
 
 /** Null when there is no such contact. */
 export async function eraseClient(db: PrismaClient, handle: Handle): Promise<EraseOutcome> {
@@ -37,13 +39,28 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
     const ids = rows.map(r => r.id);
     const emails = [...new Set([...rows, ...(saved ? [saved] : [])].flatMap(r => (r.email ? [r.email.toLowerCase()] : [])))];
     const accounts = [...new Set([...rows.map(r => r.user_id), saved?.userId ?? null])].filter((id): id is number => id !== null);
-    const checkouts = rows.flatMap(r => (r.checkout_id ? [r.checkout_id] : []));
+    // Locked too: a payment that arrives in this moment is for somebody who is gone (a refund is owed: sales.ts).
+    const sales = await tx.$queryRaw<{id: number; checkout_id: string | null; needs_refund: boolean}[]>`
+      SELECT "id", "checkout_id", "needs_refund" FROM "sales" WHERE "user_id" = ANY(${accounts}::int[]) OR "email" = ANY(${emails}::text[]) ORDER BY "id" FOR UPDATE`;
+    if (sales.some(s => s.needs_refund)) return {refused: 'refund_owed'};
+    const bought = await tx.$queryRaw<{id: number; prepaid: boolean}[]>`
+      SELECT "id", ("visits_left" > 0 AND "expires_at" > now() AND "refunded_at" IS NULL) AS prepaid FROM "client_packages" WHERE "user_id" = ANY(${accounts}::int[]) ORDER BY "id" FOR UPDATE`;
+    if (bought.some(p => p.prepaid)) return {refused: 'prepaid'};
+    const saleIds = sales.map(s => s.id);
+    const packages = bought.map(p => p.id);
+    const checkouts = [...rows, ...sales].flatMap(r => (r.checkout_id ? [r.checkout_id] : []));
     // A phone number the client gave is emptied, not removed: that kind of place always has a value (CHECK).
     await tx.$executeRaw`
       WITH ct AS (
         DELETE FROM "contacts" WHERE "user_id" = ANY(${accounts}::int[]) OR "email" = ANY(${emails}::text[])
           OR "user_id" IN (SELECT "id" FROM "users" WHERE "email" = ANY(${emails}::text[]))
       ),
+      sl AS (UPDATE "sales" SET "email" = NULL, "user_id" = NULL, "erased_at" = now(), "updated_at" = now() WHERE "id" = ANY(${saleIds}::int[])),
+      pl AS (UPDATE "pay_links" SET "email" = NULL, "updated_at" = now() WHERE "email" = ANY(${emails}::text[])),
+      pc AS (UPDATE "provider_checkouts" SET "user_id" = NULL WHERE "sale_id" = ANY(${saleIds}::int[])),
+      cp AS (UPDATE "client_packages" SET "user_id" = NULL, "updated_at" = now() WHERE "id" = ANY(${packages}::int[])),
+      pe AS (UPDATE "package_entries" SET "note" = NULL WHERE "client_package_id" = ANY(${packages}::int[]) AND "note" IS NOT NULL),
+      rt AS (UPDATE "booking_ratings" SET "comment" = '', "updated_at" = now() WHERE "booking_id" = ANY(${ids}::int[])),
       g AS (DELETE FROM "booking_guests" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
       d AS (
         DELETE FROM "webhook_deliveries"

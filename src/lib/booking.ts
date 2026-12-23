@@ -5,7 +5,7 @@
  * `docs/API.md`.
  */
 import type {ApprovalRule} from './approval';
-import type {LengthPrice} from './prices';
+import type {LengthPrice, PaidHow, PayWhere} from './prices';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -149,8 +149,8 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 
-/** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, or answer a request. */
-export const BOOKING_NEEDS = ['refund', 'host', 'answer'] as const;
+/** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, answer a request, or take a payment at the location. */
+export const BOOKING_NEEDS = ['refund', 'host', 'answer', 'payment'] as const;
 export type BookingNeed = (typeof BOOKING_NEEDS)[number];
 
 /** Which email addresses may book: any, only those at the domains listed, or any but those. */
@@ -402,7 +402,11 @@ export interface PublicAppointment {
   priceKeys: string[];
   /** Lengths with a price of their own, instead of `priceKeys` (src/lib/prices.ts). */
   lengthPrices: LengthPrice[];
+  /** Where it is paid: here, at the visit, or as the client picks. */
+  payWhere: PayWhere;
   /** Nothing about it costs money, whatever the length. */
+  /** A package that covers it is on sale (`/packages/`). */
+  packages: boolean;
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
@@ -516,6 +520,10 @@ export interface BookingView {
   platformMeeting: boolean;
   /** Who it is with ("Ana and Ben"); null when nobody is named. */
   host: string | null;
+  /** What they still pay at the location ("£45.00"); null = nothing. */
+  toPay: string | null;
+  /** A visit of a package they bought paid for it. */
+  fromPackage: boolean;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
   /** Its calendar entry's title and text, as the owner wrote them; `text` null = nothing of their own. */
@@ -627,6 +635,7 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   offerTimes: number;
   holdMin: number;
   bookingLayout: BookingLayout;
+  payWhere: PayWhere;
   calendarTitle: string;
   calendarText: string;
   banner: {fileId: string; url: string} | null;
@@ -727,6 +736,10 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
+  /** Paid at the location, not online: what it costs, and when and how staff took it (`paidAt` null = still to pay). */
+  /** Paid with a visit of a package the client bought. */
+  fromPackage: boolean;
+  due: {amountMinor: number; currency: string; paidAt: string | null; how: PaidHow | null} | null;
   /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed); of a request: `declined`, `withdrawn` (by the client) or `not_answered`. */
   cancelReason: string | null;
   /** The reason typed when cancelling (plain text: shown as text, never as markup). */
@@ -784,6 +797,8 @@ export interface BookingAdminDetail extends BookingAdminRow {
   guestList: {position: number; email: string; noShow: boolean}[];
   /** Guests may be added or removed now (the service allows them, and it isn't over). */
   canEditGuests: boolean;
+  /** Who marked the payment at the location as made. */
+  paidBy: string | null;
   /** Staff marked that the host didn't come. */
   hostNoShowAt: string | null;
   /** The viewer may say so: staff who manage every booking. */

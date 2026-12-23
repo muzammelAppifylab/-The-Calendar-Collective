@@ -22,7 +22,7 @@ import {
 } from '../../lib/booking';
 import type {ApprovalRule} from '../../lib/approval';
 import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
-import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
+import {isPriced, keepOffered, type LengthPrice, type PayWhere} from '../../lib/prices';
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
@@ -187,6 +187,7 @@ const EMPTY = {
   /** '0' = one time only. */
   offerTimes: '0',
   holdMin: '0',
+  payWhere: 'ONLINE',
   bookingLayout: 'MONTH',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
@@ -271,6 +272,11 @@ const withSaved = (list: readonly number[], saved: string) => (list.includes(Num
 const SOON_MINUTES = [120, 240, 720, 1440, 2880, 4320, 10080] as const;
 /** How many upcoming bookings one client may have (`maxUpcoming`). */
 const MAX_UPCOMING = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50];
+const PAY_WHERE_OPTIONS: {value: PayWhere; label: string}[] = [
+  {value: 'ONLINE', label: 'Online, when they book'},
+  {value: 'LOCATION', label: 'At the location'},
+  {value: 'CHOICE', label: 'The client chooses'},
+];
 const HOLD_MINUTES = [0, 5, 10, 15] as const;
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -371,6 +377,7 @@ function fromAppointment(a: AppointmentAdmin) {
       approvalNoticeMin: String(a.approvalNoticeMin),
       offerTimes: String(a.offerTimes),
       holdMin: String(a.holdMin),
+      payWhere: a.payWhere,
       bookingLayout: a.bookingLayout,
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
@@ -739,6 +746,7 @@ export function AppointmentDrawer({
       approvalNoticeMin: Number(v.approvalNoticeMin),
       offerTimes: Number(v.offerTimes),
       holdMin: Number(v.holdMin),
+      payWhere: v.payWhere as PayWhere,
       bookingLayout: v.bookingLayout as BookingLayout,
       bannerFileId: banner?.fileId ?? null,
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
@@ -1566,7 +1574,8 @@ export function AppointmentDrawer({
       <FormGroup title="Payment" summary={words([
           priceKeys.length ? `${priceKeys.length} ${priceKeys.length === 1 ? 'price' : 'prices'}` : paid ? '' : 'Free',
           keepOffered(lengthPrices, lengths).length > 0 && 'a price for each length',
-        ])} invalid={invalid('priceKeys', 'lengthPrices')}>
+          paid && v.payWhere !== 'ONLINE' && (v.payWhere === 'LOCATION' ? 'paid at the location' : 'paid online or at the location'),
+        ])} invalid={invalid('priceKeys', 'lengthPrices', 'payWhere')}>
         {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
         {prices.isPending ? (
           <LoadingBlock rows={1} />
@@ -1606,6 +1615,15 @@ export function AppointmentDrawer({
         )}
         {lengths.length > 1 && (oneTimePrices.length > 0 || lengthPrices.length > 0) && (
           <LengthPrices lengths={lengths} prices={oneTimePrices} value={lengthPrices} onChange={setLengthPrices} error={err('lengthPrices')} />
+        )}
+        {paid && (
+          <Field
+            id="f-payWhere"
+            label="Where clients pay"
+            error={err('payWhere')}
+            hint={v.payWhere === 'ONLINE' ? undefined : 'Paid at the location, it is booked at once. Mark it as paid in the booking.'}>
+            <Select {...fld('payWhere')} options={PAY_WHERE_OPTIONS} />
+          </Field>
         )}
       </FormGroup>
 

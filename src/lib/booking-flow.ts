@@ -154,13 +154,69 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const costs = JSON.parse(form.dataset.costs ?? '[]') as LengthCost[];
   const cost = () => costs.find(c => c.minutes === chosenDuration()) ?? costs[0];
   const priceChoice = form.querySelector<HTMLElement>('[data-price-choice]');
+  // Paid at the visit: always, or as the client ticks. Null: nothing to pay for this length.
+  const payChoice = form.querySelector<HTMLElement>('[data-pay-choice]');
+  const payNote = form.querySelector<HTMLElement>('[data-pay-note]');
+  // Prepaid visits of the signed-in client that can pay for this (`GET /site-api/packages/mine`); one is ticked to start with.
+  const packageBox = form.querySelector<HTMLElement>('[data-packages]');
+  let packages: {id: number; name: string; left: number; expiresAt: string}[] = [];
+  const usable = () => (cost()?.keys.length ? packages.filter(p => !chosen || p.expiresAt > chosen.start) : []);
+  const usedPackage = (): number | null => {
+    const id = Number(packageBox?.querySelector<HTMLInputElement>('input:checked')?.value);
+    return usable().some(p => p.id === id) ? id : null;
+  };
+  const payAt = (): 'ONLINE' | 'LOCATION' | null => {
+    if (!cost()?.keys.length || usedPackage()) return null;
+    if (form.dataset.pay === 'CHOICE') return payChoice?.querySelector<HTMLInputElement>('input:checked')?.value === 'LOCATION' ? 'LOCATION' : 'ONLINE';
+    return form.dataset.pay === 'LOCATION' ? 'LOCATION' : 'ONLINE';
+  };
   const showCost = () => {
     const now = cost();
     if (!now) return;
     // Until a length is chosen by hand the page keeps "From …".
     if (durationInputs.length) for (const el of document.querySelectorAll('[data-price-text]')) el.textContent = now.text;
-    if (priceChoice) priceChoice.hidden = now.keys.length < 2;
-    if (!submit.disabled) submit.textContent = payLabel(now);
+    showPay();
+  };
+  /** The button, and the ways to pay online, follow where they pay. */
+  const showPay = () => {
+    const now = cost();
+    const visit = usedPackage() !== null;
+    if (priceChoice) priceChoice.hidden = visit || (now?.keys.length ?? 0) < 2;
+    for (const el of [payChoice, payNote]) if (el) el.hidden = visit || !now?.keys.length;
+    if (now && !submit.disabled) submit.textContent = payLabel(now, payAt() !== 'ONLINE');
+    $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
+  };
+  payChoice?.addEventListener('change', showPay);
+  packageBox?.addEventListener('change', showPay);
+  /** The packages good for the chosen time, the first one ticked, and paying as usual after them. */
+  const showPackages = () => {
+    if (!packageBox) return;
+    const before = packageBox.querySelector<HTMLInputElement>('input:checked')?.value;
+    const list = usable();
+    packageBox.hidden = !list.length;
+    const options = list.map(p => ({value: String(p.id), text: `Use my package “${p.name}” (${p.left} left)`}));
+    packageBox.querySelector('[data-package-list]')!.replaceChildren(
+      ...(options.length ? [...options, {value: '', text: 'Pay for this visit'}] : []).map((o, i, all) => {
+        const label = document.createElement('label');
+        label.className = 'bk-choice';
+        const input = document.createElement('input');
+        Object.assign(input, {type: 'radio', name: 'package', value: o.value, checked: all.some(x => x.value === before) ? o.value === before : i === 0});
+        const text = document.createElement('span');
+        text.textContent = o.text;
+        label.append(input, text);
+        return label;
+      })
+    );
+    showPay();
+  };
+  let packagesAsked = false;
+  const askPackages = async () => {
+    if (!packageBox || packagesAsked) return showPackages();
+    packagesAsked = true;
+    const res = await siteFetch(`/site-api/packages/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
+    const body = res?.ok ? ((await res.json().catch(() => null)) as {usable?: typeof packages} | null) : null;
+    packages = Array.isArray(body?.usable) ? body.usable : [];
+    showPackages();
   };
   // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
   const placeCount = Number(root.dataset.places) || 1;
@@ -425,6 +481,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (mode && !bound) bind(mode);
     showOffers();
     showLabel();
+    if (mode === 'user') void askPackages();
     if (chosen) keepTime(chosen);
     $('#details-title', root).focus();
   }
@@ -506,7 +563,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
     bindForm(form, {
       rules: fieldRules,
-      pendingLabel: () => (cost()?.keys.length ? 'Opening checkout…' : 'Booking…'),
+      pendingLabel: () => (payAt() === 'ONLINE' ? 'Opening checkout…' : 'Booking…'),
       submit: () => book(as),
     });
   }
@@ -518,7 +575,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       showStep(pick);
       return {ok: false, message: 'Choose a time first.'};
     }
-    if (providerCheckout && providerCheckout.start === chosen.start) return payAtProvider(providerCheckout);
+    if (providerCheckout && providerCheckout.start === chosen.start && !usedPackage()) return payAtProvider(providerCheckout);
     providerCheckout = null;
     const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
     const answers: Record<string, string | boolean | string[]> = {};
@@ -529,8 +586,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
     const phone = phoneNeeded() ? value('phone') : '';
     const priceKey = priceChoice && !priceChoice.hidden ? form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value : undefined;
-    const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
-    if (gatewaysShown && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
+    const pay = payAt();
+    const visit = usedPackage();
+    const gateway = pay === 'ONLINE' ? form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value : undefined;
+    if (gatewaysShown && pay === 'ONLINE' && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
     const body = {
       appointment: slug,
       start: chosen.start,
@@ -541,6 +600,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(phone ? {phone} : {}),
       ...(duration ? {duration} : {}),
       ...(priceKey ? {priceKey} : {}),
+      ...(pay && payChoice ? {payAt: pay} : {}),
+      ...(visit ? {package: visit} : {}),
       ...(gateway ? {gateway} : {}),
       ...(linkToken ? {link: linkToken} : {}),
       ...(guests.length ? {guests} : {}),
@@ -557,6 +618,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       chosen.start,
       priceKey ?? '',
       gateway ?? '',
+      ...(payChoice ? [pay ?? ''] : []),
+      ...(visit ? [`package-${visit}`] : []),
       as === 'guest' ? value('email') : '',
       linkToken ? 'link' : '',
       String(duration ?? ''),
@@ -692,7 +755,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     gatewaysShown = true;
   }
 
-  type ConfirmedBooking = {status: BookingStatus; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords};
+  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords};
 
   function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
     // The ticket stands beside the panel on the booking page, in it in an embed.
@@ -713,6 +776,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     lede.textContent = request
       ? say(`It is not booked yet: the host ${others.length ? 'picks one of your times and ' : ''}answers by email`) + `${email ? ` at ${email}` : ''}.`
       : email ? `A confirmation is on its way to ${email}. Not right? Tell us and we’ll correct it.` : 'A confirmation is on its way to your email.';
+    if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = 'Paid with your package';
+    if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = `${booking.toPay}, to pay at the location`;
     // Whose turn it was, on a service several people share.
     if (booking.host) {
       $('[data-confirm-host-name]', done).textContent = booking.host;

@@ -71,6 +71,9 @@ function platform(method: string, path: string, headers: Headers, body: string):
   return null;
 }
 
+/** The charge behind a session's payment. */
+export const chargeOf = (s: {pi: string}) => `ch_${s.pi.replace('pi_', '')}`;
+
 function stripe(method: string, path: string, headers: Headers, body: string): Response {
   if (method === 'POST' && path === '/checkout/sessions') {
     if (money.down) return json(500, {error: {code: 'down'}});
@@ -89,8 +92,8 @@ function stripe(method: string, path: string, headers: Headers, body: string): R
   if (method === 'GET' && s) {
     return json(200, {id: s.id, object: 'checkout.session', livemode: false, mode: 'payment', status: s.status, payment_status: s.paid ? 'paid' : 'unpaid', client_reference_id: s.ref, metadata: {ref: s.ref}, payment_intent: s.pi, customer: null});
   }
-  const charge = /^\/charges\/(ch_[A-Za-z0-9_]+)$/.exec(path);
-  const paid = charge ? [...money.sessions.values()].find(x => `ch_${x.pi}` === charge[1]) : undefined;
+  const charge = /^\/charges\/(ch_[A-Za-z0-9]+)$/.exec(path);
+  const paid = charge ? [...money.sessions.values()].find(x => chargeOf(x) === charge[1]) : undefined;
   if (method === 'GET' && paid) return json(200, {id: charge![1], object: 'charge', livemode: false, refunded: true, amount_refunded: 1, payment_intent: paid.pi});
   return json(404, {error: {code: 'not_faked'}});
 }

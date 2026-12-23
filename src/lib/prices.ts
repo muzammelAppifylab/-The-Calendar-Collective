@@ -72,6 +72,18 @@ export const lengthCosts = (a: Priced, lengths: readonly number[], byKey: Readon
     return {minutes, text: fromText(keys, byKey) ?? 'Paid', keys};
   });
 
-/** The booking form's button for a price: it says the amount when there is only one. */
-export const payLabel = (cost: Pick<LengthCost, 'text' | 'keys'>): string =>
-  !cost.keys.length ? 'Confirm booking' : cost.keys.length === 1 && cost.text !== 'Paid' ? `Continue to payment · ${cost.text}` : 'Continue to payment';
+/** The booking form's button for a price: it says the amount when there is only one. `later`: they pay at the location. */
+export const payLabel = (cost: Pick<LengthCost, 'text' | 'keys'>, later = false): string =>
+  !cost.keys.length || later ? 'Confirm booking' : cost.keys.length === 1 && cost.text !== 'Paid' ? `Continue to payment · ${cost.text}` : 'Continue to payment';
+
+/** Where a priced service is paid: on the site when booking, at the visit, or as the client picks (`appointments.pay_where`). */
+export const PAY_WHERE = ['ONLINE', 'LOCATION', 'CHOICE'] as const;
+export type PayWhere = (typeof PAY_WHERE)[number];
+
+/** How a payment at the location was made. */
+export const PAID_HOW = ['cash', 'card', 'other'] as const;
+export type PaidHow = (typeof PAID_HOW)[number];
+export const PAID_HOW_LABELS: Record<PaidHow, string> = {cash: 'Cash', card: 'Card', other: 'Another way'};
+
+/** "Always the same words": the page, the emails and the dashboard say it alike. */
+export const toPayText = (amount: string) => `To pay at the location: ${amount}`;
