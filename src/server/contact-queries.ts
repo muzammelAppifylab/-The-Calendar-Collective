@@ -142,8 +142,8 @@ export async function listContacts(
     // index); an account's read through the accounts with a booking in scope (`users` is the template's table:
     // no index of ours on it, so never a scan of it).
     const mail = full ? search.toLowerCase() : null;
-    // What staff wrote: the name, and the company.
-    const written = Prisma.sql`(ct."first_name" ILIKE ${p} OR ct."last_name" ILIKE ${p} OR concat_ws(' ', ct."first_name", ct."last_name") ILIKE ${p} OR ct."company" ILIKE ${p})`;
+    // What staff wrote: the name, and the company (trigram indexes on each, migration 20261223110000).
+    const written = Prisma.sql`(ct."first_name" ILIKE ${p} OR ct."last_name" ILIKE ${p} OR (ct."first_name" ILIKE ${firstWord} AND concat_ws(' ', ct."first_name", ct."last_name") ILIKE ${p}) OR ct."company" ILIKE ${p})`;
     savedMatch = mail ? Prisma.sql`(${written} OR ct."email" LIKE ${prefix(mail)})` : written;
     userMatch = Prisma.sql`b."user_id" IN (
       SELECT b."user_id" FROM "bookings" b WHERE b."user_id" IS NOT NULL AND ${scope} AND ${name}
@@ -191,7 +191,8 @@ export async function listContacts(
     -- join over the bookings.
     sp AS (
       SELECT ct."id" FROM "contacts" ct
-      WHERE ${o.all} AND ct."id" > ${cursor?.kind === 'c' ? cursor.id : 0} AND ${savedMatch}
+      -- Only read when the people who booked don't fill the page.
+      WHERE ${o.all} AND (SELECT count(*) FROM up) + (SELECT count(*) FROM gp) < ${take} AND ct."id" > ${cursor?.kind === 'c' ? cursor.id : 0} AND ${savedMatch}
         AND (SELECT b."id" FROM "bookings" b WHERE b."user_id" = ct."user_id" LIMIT 1) IS NULL
         AND (SELECT b."id" FROM "bookings" b WHERE b."user_id" IS NULL AND b."email" = ct."email" LIMIT 1) IS NULL
         AND (SELECT b."id" FROM "users" su JOIN "bookings" b ON b."user_id" = su."id" WHERE su."email" = ct."email" LIMIT 1) IS NULL

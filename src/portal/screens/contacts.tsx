@@ -107,7 +107,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
-          {rights.manage && contact && (
+          {card?.canEdit && contact && (
             <Button icon="calendar" onClick={book}>
               Book
             </Button>
@@ -419,7 +419,7 @@ export function Contacts() {
             />
           )}
           {tab === 'todo' && <Todo onOpen={setViewing} />}
-          {tab === 'deals' && <DealsBoard canEdit={rights.manage} onOpen={setViewing} />}
+          {tab === 'deals' && <DealsBoard onOpen={setViewing} />}
         </div>
       </Tabs>
       {viewing && (

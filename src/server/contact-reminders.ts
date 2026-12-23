@@ -1,6 +1,7 @@
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendNotice} from './booking-notices';
+import {tieAccounts} from './contact-store';
 import {withOwnerAddress} from './owner-address';
 
 /** Emails sent at once, and per run (every 15 minutes). */
@@ -51,6 +52,7 @@ export async function sendContactReminders(db: PrismaClient): Promise<number> {
 
 /** The personal things of an account that is gone (accounts are the platform's to delete, so nothing cascades). */
 export async function purgeContactLeftovers(db: PrismaClient): Promise<void> {
+  await tieAccounts(db);
   await db.$executeRaw`
     WITH f AS (DELETE FROM "contact_favourites" f WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = f."user_id"))
     DELETE FROM "contact_reminders" r WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = r."user_id")

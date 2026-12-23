@@ -11,7 +11,11 @@ import {Badge, Button, Card, Checkbox, EmptyState, ErrorNote, Field, IconButton,
 
 const useSaved = () => {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({queryKey: ['contacts']});
+  return () => {
+    // Older notes are only read when asked for, so nothing would read them again: start them over.
+    queryClient.removeQueries({queryKey: ['contacts', 'notes']});
+    return queryClient.invalidateQueries({queryKey: ['contacts']});
+  };
 };
 
 /** The lists they are on: a tick saves at once. */

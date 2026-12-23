@@ -85,7 +85,7 @@ describe('checking the lines on the server', () => {
       ['x'.repeat(61), 'n@x.test', '', '', '', ''],
       ['Owner', 'owner-1@owner.invalid', '', '', '', '']
     );
-    expect(rows).toEqual([{line: 2, email: 'ana@x.test', first: 'Ana', last: 'Lopez', phone: '+442079460000', company: 'Acme', values: {1: '12', 2: 'Gold'}}]);
+    expect(rows).toEqual([{line: 2, email: 'ana@x.test', whole: 'Ana Lopez', first: 'Ana', last: 'Lopez', phone: '+442079460000', company: 'Acme', values: {1: '12', 2: 'Gold'}}]);
     expect(skipped.map(s => s.line)).toEqual([3, 4, 5, 6, 7, 8, 9, 10]);
     expect(skipped.map(s => s.reason).join(' ')).not.toContain('@');
   });
@@ -129,5 +129,21 @@ describe('own fields, days and amounts', () => {
   it('handles', () => {
     for (const ok of ['u1', 'g12', 'c999999999']) expect(CONTACT_ID_RE.test(ok)).toBe(true);
     for (const bad of ['x1', 'c0', 'c9999999999', 'c', '1']) expect(CONTACT_ID_RE.test(bad)).toBe(false);
+  });
+
+  it('an amount with a decimal comma is refused, never read as a hundred times more', () => {
+    expect(parseDealAmount('1,400', 'EUR')).toEqual({minor: 140_000});
+    expect(parseDealAmount('1,234,567.50', 'EUR')).toEqual({minor: 123_456_750});
+    expect(parseDealAmount('1400,50', 'EUR')).toHaveProperty('error');
+    expect(parseDealAmount('14,00', 'EUR')).toHaveProperty('error');
+  });
+
+  it('our own export read again: a name in one column isn’t split another way, "Unknown" is no name', () => {
+    const part = {header: ['Email', 'Name'], rows: [{line: 2, cells: ['a@x.test', 'Mary Ann Smith']}, {line: 3, cells: ['b@x.test', 'Unknown']}]};
+    const read = readRows(part, []);
+    if ('error' in read) throw new Error(read.error);
+    const saved = {id: 1, email: 'a@x.test', booked: false, first_name: 'Mary Ann', last_name: 'Smith', phone: null, company: null, values: null, listed: false};
+    const nameless = {...saved, id: 2, email: 'b@x.test', first_name: null, last_name: null};
+    expect(planRows(read.rows, [saved, nameless], null)).toMatchObject({added: [], updated: [], same: 2});
   });
 });

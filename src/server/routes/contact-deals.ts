@@ -7,11 +7,12 @@ import {Prisma} from '../../generated/prisma/client';
 import {cleanLine, CONTACT_LIMITS as L, type DealBoard, type DealChoices, isDay} from '../../lib/contacts';
 import {audit} from '../../platform/auth';
 import {getDb, type PrismaClient} from '../../platform/db';
-import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {cleanCurrency} from '../../platform/payment-providers/money';
+import {scopeSql} from '../booking-queries';
 import {readDeals, readStageDeals} from '../contact-cards';
 import {handleOf} from '../contact-queries';
-import {contactScope, ensureContact, findPerson, seenSql} from '../contact-store';
+import {contactScope, ensureContact, findPerson, isContactGone, seenSql} from '../contact-store';
 import {PERMISSIONS} from '../permissions';
 import {hostChoices} from '../staff-bookings';
 import {dealsOn} from './contact-setup';
@@ -93,6 +94,8 @@ export const contactDealRoutes = new Hono()
   .get('/deals', ...read, async c => {
     const db = c.var.db;
     const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
+    const manages = await permissionScope(c, PERMISSIONS.BOOKING_MANAGE);
+    const mayEdit = manages === 'all' ? Prisma.sql`true` : manages === 'own' ? seenSql({scope: scopeSql(false, reach.me), all: false}) : Prisma.sql`false`;
     const mine = c.req.query('mine') === '1' ? Prisma.sql`AND d."owner_id" = ${reach.me}` : Prisma.empty;
     const where = Prisma.sql`${seenSql(reach)} ${mine}`;
     c.header('Cache-Control', 'private, no-store');
@@ -100,7 +103,7 @@ export const contactDealRoutes = new Hono()
     if (stage !== undefined) {
       const cursor = c.req.query('cursor');
       if (!idOf(stage) || (cursor && !idOf(cursor))) return c.json(invalid({cursor: 'Start from the first page again.'}), 422);
-      const rows = await readDeals(db, Prisma.sql`d."stage_id" = ${idOf(stage)} ${cursor ? Prisma.sql`AND d."id" < ${idOf(cursor)}` : Prisma.empty} AND ${where}`, L.dealsPage + 1);
+      const rows = await readDeals(db, Prisma.sql`d."stage_id" = ${idOf(stage)} ${cursor ? Prisma.sql`AND d."id" < ${idOf(cursor)}` : Prisma.empty} AND ${where}`, L.dealsPage + 1, mayEdit);
       return c.json({items: rows.slice(0, L.dealsPage), nextCursor: rows.length > L.dealsPage ? String(rows[L.dealsPage - 1]!.id) : null});
     }
     const [stages, sums, items] = await Promise.all([
@@ -108,7 +111,7 @@ export const contactDealRoutes = new Hono()
       db.$queryRaw<{stage_id: number; currency: string | null; n: number; total: number | null}[]>`
         SELECT d."stage_id", d."currency", count(*)::int AS n, sum(d."amount_minor")::float8 AS total
         FROM "deals" d JOIN "contacts" ct ON ct."id" = d."contact_id" WHERE ${where} GROUP BY 1, 2 ORDER BY 1, 2`,
-      readStageDeals(db, where, L.dealsPage + 1),
+      readStageDeals(db, where, L.dealsPage + 1, mayEdit),
     ]);
     return c.json({
       stages: stages.map(s => {
@@ -163,6 +166,7 @@ export const contactDealRoutes = new Hono()
         )
         SELECT (SELECT "id" FROM made) AS id, EXISTS (SELECT 1 FROM "contacts" WHERE "id" = ${contactId}) AS there, EXISTS (SELECT 1 FROM st) AS stage`;
     } catch (error) {
+      if (isContactGone(error)) return c.json(problem('not_found', 'No such contact.'), 404);
       if (isStageGone(error)) return goneStage(c);
       throw error;
     }

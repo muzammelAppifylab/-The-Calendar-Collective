@@ -33,6 +33,12 @@ CREATE UNIQUE INDEX "contacts_user_id_key" ON "contacts" ("user_id");
 CREATE UNIQUE INDEX "contacts_email_key" ON "contacts" ("email");
 -- The companies list and its filter. An expression index: Prisma's schema can't hold it, never let a later migration drop it.
 CREATE INDEX "contacts_company_lower_idx" ON "contacts" (lower("company")) WHERE "company" IS NOT NULL;
+-- The search, as on `bookings` (20261218160000 made the extension). Prisma's schema can't hold them, never let a later
+-- migration drop them. The table is new, so no CONCURRENTLY.
+CREATE INDEX "contacts_first_name_trgm_idx" ON "contacts" USING gin ("first_name" gin_trgm_ops);
+CREATE INDEX "contacts_last_name_trgm_idx" ON "contacts" USING gin ("last_name" gin_trgm_ops);
+CREATE INDEX "contacts_company_trgm_idx" ON "contacts" USING gin ("company" gin_trgm_ops);
+CREATE INDEX "contacts_email_trgm_idx" ON "contacts" USING gin ("email" gin_trgm_ops);
 
 CREATE TABLE "contact_fields" (
   "id" SERIAL NOT NULL,

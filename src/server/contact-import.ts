@@ -18,6 +18,8 @@ import {contactOfSql, lockContacts} from './contact-store';
 interface ImportRow {
   line: number;
   email: string;
+  /** The name as one column had it (split into `first` and `last` by a guess). */
+  whole: string | null;
   first: string | null;
   last: string | null;
   phone: string | null;
@@ -36,7 +38,9 @@ export function readRows(part: ImportPart, fields: ContactFieldDef[]): {rows: Im
     const cell = (at: number | undefined) => (at === undefined ? '' : importCell(cells[at]));
     const typed = cell(columns.email);
     const email = normalizeEmail(typed);
-    const full = splitName(cell(columns.name));
+    const named = cell(columns.name);
+    // "Unknown" is what our own export calls somebody without a name.
+    const full = splitName(named === 'Unknown' ? '' : named);
     const first = cell(columns.firstName) || full.firstName;
     const last = cell(columns.lastName) || (cell(columns.firstName) ? '' : full.lastName);
     const phoneText = cell(columns.phone);
@@ -62,7 +66,7 @@ export function readRows(part: ImportPart, fields: ContactFieldDef[]): {rows: Im
       if (wrong) skip(wrong);
       else {
         seen.add(email);
-        rows.push({line, email, first: first || null, last: last || null, phone, company: company || null, values});
+        rows.push({line, email, whole: cell(columns.firstName) || cell(columns.lastName) ? null : named || null, first: first || null, last: last || null, phone, company: company || null, values});
       }
     }
   }
@@ -88,8 +92,11 @@ export function planRows(rows: ImportRow[], known: Known[], listId: number | nul
   const added: ImportRow[] = [];
   const updated: (ImportRow & {id: number | null})[] = [];
   let same = 0;
-  for (const row of rows) {
-    const k = by.get(row.email);
+  for (const read of rows) {
+    const k = by.get(read.email);
+    // The name they have, whole in one column (our own export): not split again another way.
+    const sameName = read.whole !== null && read.whole === [k?.first_name, k?.last_name].filter(Boolean).join(' ');
+    const row = sameName ? {...read, first: null, last: null} : read;
     if (!k || (k.id === null && !k.booked)) added.push(row);
     else if (
       k.id !== null &&

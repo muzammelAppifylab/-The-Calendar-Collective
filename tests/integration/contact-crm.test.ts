@@ -511,4 +511,39 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     expect((await erase(admin, ben)).json).toMatchObject({bookings: 1});
     expect(await db.contact.count()).toBe(1);
   });
+
+  it('what was saved follows a corrected address, and an account that changes its own; an erase then finds it all', async () => {
+    const typo = await booking({appointmentId: mine, at: 48, email: 'ana@typo.test', firstName: 'Ana'});
+    expect((await admin.post(`/site-api/contacts/g${typo}/notes`, {body: 'Prefers mornings'})).status).toBe(201);
+    expect((await admin.request('PUT', `/site-api/bookings/admin/${typo}/email`, {email: 'ana@right.test'})).status).toBe(200);
+    expect((await card(admin, `g${typo}`)).notes.items.map(n => n.body)).toEqual(['Prefers mornings']);
+    expect(await db.contact.findMany({select: {email: true}})).toEqual([{email: 'ana@right.test'}]);
+
+    // Somebody else still books with the old address: what is saved stays with it.
+    const shared = await booking({appointmentId: mine, at: 72, email: 'desk@acme.test'});
+    await booking({appointmentId: theirs, at: 72, email: 'desk@acme.test'});
+    expect((await admin.post(`/site-api/contacts/g${shared}/notes`, {body: 'Front desk'})).status).toBe(201);
+    expect((await admin.request('PUT', `/site-api/bookings/admin/${shared}/email`, {email: 'new@acme.test'})).status).toBe(200);
+    expect(await db.contact.count({where: {email: 'desk@acme.test'}})).toBe(1);
+
+    // Imported by address, then an account with it, which changes its address.
+    await db.contact.create({data: {email: 'member@example.test', phone: '+442079460000', source: 'import'}});
+    const account = await userId('member@example.test');
+    await purgeContactLeftovers(db);
+    await booking({appointmentId: mine, userId: account});
+    await db.user.update({where: {id: account}, data: {email: 'moved@example.test'}});
+    expect((await card(owner, `u${account}`)).phone).toBe('+442079460000');
+    expect((await owner.post(`/site-api/contacts/u${account}/erase`, {})).status).toBe(200);
+    expect(await db.contact.count({where: {OR: [{userId: account}, {email: 'member@example.test'}]}})).toBe(0);
+  });
+
+  it('erasing a guest takes the bookings of the account with that address too, and waits for them', async () => {
+    const account = await userId('member@example.test');
+    const guest = await booking({appointmentId: mine, email: 'member@example.test'});
+    const signed = await booking({appointmentId: theirs, at: 24, userId: account, firstName: 'Mem'});
+    expect((await owner.post(`/site-api/contacts/g${guest}/erase`, {})).status).toBe(409);
+    await db.booking.update({where: {id: signed}, data: {status: 'CANCELLED'}});
+    expect((await owner.post(`/site-api/contacts/g${guest}/erase`, {})).status).toBe(200);
+    expect(await db.booking.findUnique({where: {id: signed}, select: {firstName: true, userId: true}})).toEqual({firstName: 'Erased', userId: null});
+  });
 });

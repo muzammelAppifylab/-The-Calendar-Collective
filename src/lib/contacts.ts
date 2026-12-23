@@ -175,6 +175,8 @@ export interface Deal {
   /** Send it back when changing the deal: somebody else's change in between is a 409. */
   version: number;
   contact: {id: string; name: string};
+  /** The viewer may change, move and delete it. */
+  canEdit: boolean;
 }
 
 export interface ContactCard {
@@ -258,7 +260,9 @@ export function cleanFieldValue(field: Pick<ContactFieldDef, 'kind' | 'options'>
 /** "1,400", "1400.50" → minor units, or what is wrong. Pure. */
 export function parseDealAmount(input: string, currency: string): {minor: number} | {error: string} {
   const decimals = decimalsOf(currency);
-  const match = /^(\d{1,10})(?:\.(\d+))?$/.exec(input.trim().replace(/,/g, ''));
+  // A comma only between thousands: "1400,50" is refused, never read as 140,050.
+  const text = input.trim();
+  const match = /^(\d{1,10})(?:\.(\d+))?$/.exec(/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(text) ? text.replace(/,/g, '') : text);
   if (!match || (match[2] ?? '').length > decimals) return {error: decimals ? 'Enter an amount like 1400 or 1400.50.' : 'Enter a whole amount like 1400.'};
   const minor = Number(match[1]) * 10 ** decimals + Number((match[2] ?? '').padEnd(decimals, '0') || '0');
   return minor > CONTACT_LIMITS.dealAmount ? {error: 'That amount is too large.'} : {minor};

@@ -177,11 +177,12 @@ export function DealsCard({id, card}: {id: string; card: ContactCard}) {
 }
 
 /** One stage of the board: what is in it, and a place to drop a deal. */
-function StageColumn({stage, stages, mine, canEdit, dragging, onDrag, onOpen, onEdit}: {
+function StageColumn({stage, stages, mine, readAt, dragging, onDrag, onOpen, onEdit}: {
   stage: {id: number; name: string; count: number; totals: {currency: string; amountMinor: number}[]; items: Deal[]; nextCursor: string | null};
   stages: NamedItem[];
   mine: boolean;
-  canEdit: boolean;
+  /** When the board was last read. */
+  readAt: number;
   dragging: Deal | null;
   onDrag: (deal: Deal | null) => void;
   onOpen: (id: string) => void;
@@ -195,7 +196,7 @@ function StageColumn({stage, stages, mine, canEdit, dragging, onDrag, onOpen, on
     onSuccess: page => setOlder(now => ({items: [...(now?.items ?? []), ...page.items], nextCursor: page.nextCursor})),
   });
   // A change starts the older pages over: they come from before it.
-  useEffect(() => setOlder(null), [stage.items]);
+  useEffect(() => setOlder(null), [readAt]);
   const takes = dragging !== null && dragging.stageId !== stage.id;
   const next = older ? older.nextCursor : stage.nextCursor;
   const items = [...stage.items, ...(older?.items.filter(d => !stage.items.some(x => x.id === d.id)) ?? [])];
@@ -228,7 +229,7 @@ function StageColumn({stage, stages, mine, canEdit, dragging, onDrag, onOpen, on
             <li
               key={d.id}
               className="deal"
-              draggable={canEdit}
+              draggable={d.canEdit}
               onDragStart={event => {
                 event.dataTransfer.effectAllowed = 'move';
                 event.dataTransfer.setData('text/plain', d.title);
@@ -242,7 +243,7 @@ function StageColumn({stage, stages, mine, canEdit, dragging, onDrag, onOpen, on
                 </button>
                 {dealFacts(d) && <p className="deal-facts muted">{dealFacts(d)}</p>}
               </div>
-              {canEdit && <DealMenu deal={d} stages={stages} onEdit={() => onEdit(d)} />}
+              {d.canEdit && <DealMenu deal={d} stages={stages} onEdit={() => onEdit(d)} />}
             </li>
           ))}
         </ul>
@@ -260,7 +261,7 @@ function StageColumn({stage, stages, mine, canEdit, dragging, onDrag, onOpen, on
 }
 
 /** The Deals tab: a column per stage; on a phone, the stages under each other. Drag a deal, or use its menu. */
-export function DealsBoard({canEdit, onOpen}: {canEdit: boolean; onOpen: (id: string) => void}) {
+export function DealsBoard({onOpen}: {onOpen: (id: string) => void}) {
   const [mine, setMine] = useState(false);
   const [dragging, setDragging] = useState<Deal | null>(null);
   const [editing, setEditing] = useState<Deal | null>(null);
@@ -292,7 +293,7 @@ export function DealsBoard({canEdit, onOpen}: {canEdit: boolean; onOpen: (id: st
       ) : (
         <div className="deal-board" tabIndex={0} role="group" aria-label="Deals by stage">
           {stages.map(s => (
-            <StageColumn key={`${s.id}-${mine}`} stage={s} stages={stages} mine={mine} canEdit={canEdit} dragging={dragging} onDrag={setDragging} onOpen={onOpen} onEdit={setEditing} />
+            <StageColumn key={`${s.id}-${mine}`} stage={s} stages={stages} mine={mine} readAt={board.dataUpdatedAt} dragging={dragging} onDrag={setDragging} onOpen={onOpen} onEdit={setEditing} />
           ))}
         </div>
       )}

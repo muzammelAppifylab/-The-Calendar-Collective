@@ -67,7 +67,8 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
 
 /**
  * The bookings of a contact handle, every host's. `u<userId>`: the account's, and the ones made with its address
- * without signing in (staff book that way). `g<bookingId>`: that booking and every guest booking with its address; a
+ * without signing in (staff book that way). `g<bookingId>`: that booking, every guest booking with its address, and those
+ * of the account that has this address; a
  * client staff booked without an address is that one booking. `c<contactId>`: every booking of that person's account
  * or address (none, usually).
  */
@@ -77,4 +78,5 @@ const bookingsOf = (handle: Handle): Prisma.Sql =>
         OR (b."user_id" IS NULL AND b."email" IN (SELECT COALESCE(ct."email", u."email") FROM "contacts" ct LEFT JOIN "users" u ON u."id" = ct."user_id" WHERE ct."id" = ${handle.id})))`
     : handle.kind === 'u'
     ? Prisma.sql`(b."user_id" = ${handle.id} OR (b."user_id" IS NULL AND b."email" = (SELECT lower(u."email") FROM "users" u WHERE u."id" = ${handle.id})))`
-    : Prisma.sql`b."user_id" IS NULL AND b."erased_at" IS NULL AND (b."id" = ${handle.id} OR b."email" = (SELECT x."email" FROM "bookings" x WHERE x."id" = ${handle.id} AND x."user_id" IS NULL))`;
+    : Prisma.sql`((b."user_id" IS NULL AND b."erased_at" IS NULL AND (b."id" = ${handle.id} OR b."email" = (SELECT x."email" FROM "bookings" x WHERE x."id" = ${handle.id} AND x."user_id" IS NULL)))
+        OR b."user_id" = (SELECT u."id" FROM "bookings" x JOIN "users" u ON u."email" = x."email" WHERE x."id" = ${handle.id} AND x."user_id" IS NULL AND x."erased_at" IS NULL))`;

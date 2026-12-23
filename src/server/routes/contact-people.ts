@@ -12,7 +12,7 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import {can} from '../can';
 import {readCard, readNotes, readTodo, timeCursor} from '../contact-cards';
 import {contactSearchOf, handleOf} from '../contact-queries';
-import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, lockContacts, type PersonRef, seenSql} from '../contact-store';
+import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, isContactGone, lockContacts, type PersonRef, seenSql} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {loadFields} from './contact-setup';
@@ -126,6 +126,11 @@ async function editOf(c: Context, db: PrismaClient): Promise<{canEdit: boolean; 
 }
 
 export const contactPeopleRoutes = new Hono()
+  // They were erased while this was being saved.
+  .onError((error, c) => {
+    if (isContactGone(error)) return noContact(c);
+    throw error;
+  })
   .post('/', addBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
     const p = c.req.valid('json');
     const db = c.var.db;

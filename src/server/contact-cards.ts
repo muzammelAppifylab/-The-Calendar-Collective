@@ -43,9 +43,11 @@ type DealRow = {
   version: number;
   contact_id: number;
   contact: string;
+  can_edit: boolean;
 };
 
-const DEAL_COLUMNS = Prisma.sql`d."id", d."title", d."stage_id", d."amount_minor", d."currency", d."expected_on", d."owner_id", o."name" AS owner, d."version", d."contact_id", ${contactNameSql} AS contact`;
+/** `mayEdit`: SQL on `ct`, may the viewer change this person's deals. */
+const dealColumns = (mayEdit: Prisma.Sql) => Prisma.sql`d."id", d."title", d."stage_id", d."amount_minor", d."currency", d."expected_on", d."owner_id", o."name" AS owner, d."version", d."contact_id", ${contactNameSql} AS contact, ${mayEdit} AS can_edit`;
 
 const toDeal = (d: DealRow): Deal => ({
   id: d.id,
@@ -57,22 +59,23 @@ const toDeal = (d: DealRow): Deal => ({
   owner: d.owner_id !== null ? {id: d.owner_id, name: d.owner} : null,
   version: d.version,
   contact: {id: `c${d.contact_id}`, name: d.contact},
+  canEdit: d.can_edit,
 });
 
 /** Deals matching `where` (SQL on the deal `d` and its contact `ct`), newest first. One statement. */
-export async function readDeals(db: Pick<PrismaClient, '$queryRaw'>, where: Prisma.Sql, take: number): Promise<Deal[]> {
+export async function readDeals(db: Pick<PrismaClient, '$queryRaw'>, where: Prisma.Sql, take: number, mayEdit: Prisma.Sql): Promise<Deal[]> {
   const rows = await db.$queryRaw<DealRow[]>`
-    SELECT ${DEAL_COLUMNS}
+    SELECT ${dealColumns(mayEdit)}
     FROM "deals" d JOIN "contacts" ct ON ct."id" = d."contact_id" LEFT JOIN "users" o ON o."id" = d."owner_id"
     WHERE ${where} ORDER BY d."id" DESC LIMIT ${take}`;
   return rows.map(toDeal);
 }
 
 /** The first deals of every stage, `take` each. One statement, each stage walked on its own index. */
-export async function readStageDeals(db: PrismaClient, where: Prisma.Sql, take: number): Promise<Deal[]> {
+export async function readStageDeals(db: PrismaClient, where: Prisma.Sql, take: number, mayEdit: Prisma.Sql): Promise<Deal[]> {
   const rows = await db.$queryRaw<DealRow[]>`
     SELECT x.* FROM "deal_stages" s CROSS JOIN LATERAL (
-      SELECT ${DEAL_COLUMNS}
+      SELECT ${dealColumns(mayEdit)}
       FROM "deals" d JOIN "contacts" ct ON ct."id" = d."contact_id" LEFT JOIN "users" o ON o."id" = d."owner_id"
       WHERE d."stage_id" = s."id" AND ${where} ORDER BY d."id" DESC LIMIT ${take}
     ) x`;
@@ -117,7 +120,7 @@ export async function readCard(
     }),
     readNotes(db, contactId, null, o.me, o),
     // None while deals are off.
-    readDeals(db, Prisma.sql`d."contact_id" = ${contactId} AND EXISTS (SELECT 1 FROM "platform_settings" ps WHERE ps."id" = 1 AND ps."deals_enabled")`, L.deals),
+    readDeals(db, Prisma.sql`d."contact_id" = ${contactId} AND EXISTS (SELECT 1 FROM "platform_settings" ps WHERE ps."id" = 1 AND ps."deals_enabled")`, L.deals, Prisma.sql`${o.canEdit}::boolean`),
   ]);
   if (!row) return empty;
   return {

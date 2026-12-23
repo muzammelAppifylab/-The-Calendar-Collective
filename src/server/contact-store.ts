@@ -12,8 +12,10 @@ import {scopeSql} from './booking-queries';
  *
  * WHO A ROW IS. A `contacts` row belongs to a person by account (`user_id`) or by address (`email`). The same
  * person is found either way: an account's row, or the row of the address that account has. So somebody added by
- * hand or imported who books later, as a guest or signed in, keeps their one row, and the list shows them once
- * (from their bookings) with what was saved about them. The booking routes never touch these tables.
+ * hand or imported who books later, as a guest or signed in, keeps their one row, and the list shows them from their
+ * bookings with what was saved about them (twice, with the same card, when they booked both as a guest and signed in).
+ * A row made by address is tied to the account once there is one (`tieAccounts`). The booking routes touch these tables
+ * only when staff correct a guest's address (`followAddress`).
  *
  * ONE ROW EACH. Rows are only made under `lockContacts` (and both columns are unique), so two staff adding one
  * address, an import running meanwhile and a first note can't make two.
@@ -136,11 +138,47 @@ export async function detailsOf(db: PrismaClient, id: Handle, reach: Pick<Contac
 }
 
 /**
+ * A row made by address gets the account that address belongs to, so it stays with the person when they change their
+ * address or delete the account. When something is saved about them (`only`), and for everybody every 15 minutes
+ * (contact-reminders.ts). An account that has a row already keeps that one.
+ */
+export async function tieAccounts(db: PrismaClient, only: number | null = null): Promise<void> {
+  const tie = db.$executeRaw`
+    UPDATE "contacts" ct SET "user_id" = u."id" FROM "users" u
+    WHERE ct."user_id" IS NULL AND u."email" = ct."email" AND (${only}::int IS NULL OR ct."id" = ${only}::int)
+      AND NOT EXISTS (SELECT 1 FROM "contacts" x WHERE x."user_id" = u."id")`;
+  // Under the lock rows are made under, so the account can't get a row of its own in between.
+  await db.$transaction([lockContacts(db), tie]);
+}
+
+/**
+ * Staff corrected a guest's address (in the caller's transaction, after `lockContacts`): what was saved about them goes
+ * with it, unless another booking still has the old address (somebody else's) or the new one has a row of its own.
+ */
+export async function followAddress(tx: Pick<PrismaClient, '$executeRaw'>, from: string, to: string): Promise<void> {
+  await tx.$executeRaw`
+    UPDATE "contacts" ct SET "email" = ${to}, "updated_at" = now()
+    WHERE ct."email" = ${from} AND ct."user_id" IS NULL
+      AND NOT EXISTS (SELECT 1 FROM "bookings" b WHERE b."user_id" IS NULL AND b."email" = ${from})
+      AND NOT EXISTS (SELECT 1 FROM "contacts" x WHERE x."email" = ${to} OR x."user_id" = (SELECT u."id" FROM "users" u WHERE u."email" = ${to}))`;
+}
+
+/** The person was erased in the same moment: the row this one belongs to is gone (its foreign key). */
+export const isContactGone = (error: unknown): boolean => {
+  const e = error as {code?: unknown; meta?: {code?: unknown; field_name?: unknown; driverAdapterError?: {cause?: unknown}}; message?: unknown} | null;
+  const text = `${String(e?.message ?? '')} ${JSON.stringify(e?.meta ?? {})}`;
+  return (e?.code === 'P2003' || /23503|foreign key/i.test(text)) && /contact_id/.test(text);
+};
+
+/**
  * The person's `contacts` row, made now if there is none (`null`: they were erased meanwhile). Under the lock their
  * booking is read again, so an erase in the same moment never leaves a row behind it.
  */
 export async function ensureContact(db: PrismaClient, person: PersonRef, me: number): Promise<number | null> {
-  if (person.contactId !== null) return person.contactId;
+  if (person.contactId !== null) {
+    if (person.userId !== null) await tieAccounts(db, person.contactId);
+    return person.contactId;
+  }
   const {kind, id} = person.handle;
   const booking = kind === 'u' ? Prisma.sql`b."user_id" = ${id}` : Prisma.sql`b."id" = ${id} AND b."user_id" IS NULL AND b."email" IS NOT NULL`;
   return db.$transaction(async tx => {
