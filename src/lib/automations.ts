@@ -9,10 +9,27 @@
  * server never builds html per person.
  */
 
-export const TRIGGERS = ['booked', 'before_start', 'at_start', 'rescheduled', 'ended', 'cancelled', 'no_show'] as const;
+import {LOCATION_KINDS, LOCATION_LABELS, type LocationKind} from './booking';
+
+export const TRIGGERS = [
+  'booked',
+  'before_start',
+  'at_start',
+  'ended',
+  'rescheduled',
+  'cancelled',
+  'no_show',
+  'requested',
+  'approved',
+  'declined',
+  'paid',
+  'refund_owed',
+  'guests_changed',
+] as const;
 export type Trigger = (typeof TRIGGERS)[number];
 
-export const RECIPIENTS = ['guest', 'host'] as const;
+/** `address`: a fixed one, like the front desk, that confirmed by a link first (`notice_addresses`). */
+export const RECIPIENTS = ['guest', 'host', 'address'] as const;
 export type Recipient = (typeof RECIPIENTS)[number];
 
 /** Triggers timed from the meeting (they move when it is rescheduled). */
@@ -26,6 +43,12 @@ export const TRIGGER_LABELS: Record<Trigger, string> = {
   ended: 'After it ends',
   cancelled: 'When it is cancelled',
   no_show: 'When marked as a no-show',
+  requested: 'When a request comes in',
+  approved: 'When a request is approved',
+  declined: 'When a request is declined',
+  paid: 'When it is paid online',
+  refund_owed: 'When a refund is owed',
+  guests_changed: 'When the guest list changes',
 };
 
 /** What the offset means for each trigger (`at_start` has none). */
@@ -37,19 +60,34 @@ export const OFFSET_LABELS: Record<Trigger, string | null> = {
   ended: 'Minutes after the end',
   cancelled: 'Minutes after the cancellation',
   no_show: 'Minutes after it is marked',
+  requested: 'Minutes after the request',
+  approved: 'Minutes after the approval',
+  declined: 'Minutes after the answer',
+  paid: 'Minutes after the payment',
+  refund_owed: 'Minutes after the cancellation',
+  guests_changed: 'Minutes after the change',
 };
 
 /** Limits, the same in the validator, the CHECK constraints and the form. */
 export const AUTOMATION_LIMITS = {
   subject: 150,
   body: 4000,
-  /** 7 days, as the old reminder. `before_start` starts at 5 minutes; `at_start` is always 0. */
-  offsetMin: {min: 0, max: 10080},
+  /** 30 days. `before_start` starts at 5 minutes; `at_start` is always 0. */
+  offsetMin: {min: 0, max: 43_200},
   beforeStartMin: 5,
   /** Rules for every appointment, and per appointment. */
   globalRules: 20,
   perAppointment: 10,
   position: {min: 0, max: 9999},
+  /** "Only if": all must be true. */
+  conditions: 3,
+  /** Services, hosts or lengths one condition may name. */
+  conditionValues: 20,
+  conditionText: 200,
+  answerFallback: 80,
+  /** Fixed addresses a site keeps. */
+  addresses: 10,
+  addressLabel: 60,
 } as const;
 
 /** The `{{tags}}` a subject or body may hold, with what each becomes (the dashboard's help list). */
@@ -66,21 +104,227 @@ export const VARIABLES = [
 export type VariableName = (typeof VARIABLES)[number]['name'];
 const VARIABLE_NAMES: ReadonlySet<string> = new Set(VARIABLES.map(v => v.name));
 
+/** A booking's answer to one question of the service: `{{answer_12}}`. */
+export const answerTag = (questionId: number) => `answer_${questionId}`;
+const ANSWER_TAG = /^answer_([1-9]\d{0,9})$/;
+
+/** The questions a text asks the answers of. */
+export function answersIn(text: string): number[] {
+  const ids = [...text.matchAll(/\{\{\s*answer_([1-9]\d{0,9})\s*\}\}/g)].map(m => Number(m[1]));
+  return [...new Set(ids)];
+}
+
 /**
  * What is wrong with a subject or body's tags, or null. Every `{{` must open a known tag
  * (`{{ name }}`, spaces allowed): an unknown one would reach the reader as it is, and a lone `{{` is
- * refused by the platform.
+ * refused by the platform. `questions`: the service's own, whose answers may be used (`{{answer_<id>}}`).
  */
-export function templateProblem(text: string): string | null {
-  const rest = text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, name: string) => (VARIABLE_NAMES.has(name) ? '' : whole));
+export function templateProblem(text: string, questions: ReadonlySet<number> | null = null): string | null {
+  const known = (name: string) => VARIABLE_NAMES.has(name) || Boolean(questions?.has(Number(ANSWER_TAG.exec(name)?.[1])));
+  const rest = text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, name: string) => (known(name) ? '' : whole));
   const unknown = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/.exec(rest);
+  if (unknown && ANSWER_TAG.test(unknown[1]!)) return `{{${unknown[1]}}} is not a question of this service. Pick one from the list.`;
   if (unknown) return `{{${unknown[1]}}} is not a variable. Use one from the list.`;
   if (rest.includes('{{') || rest.includes('}}')) return 'Write a variable as {{name}}, from the list.';
   return null;
 }
 
+/* ------------------------------ only if ------------------------------ */
+
+/** What must be true when the email is sent. `answer`, for a rule of one service only; `service`, for one of every service. */
+export type Condition =
+  | {kind: 'service'; ids: number[]}
+  | {kind: 'host'; ids: number[]}
+  | {kind: 'length'; minutes: number[]}
+  | {kind: 'place'; places: LocationKind[]}
+  | {kind: 'price'; is: 'paid' | 'free'}
+  | {kind: 'visit'; is: 'first' | 'again'}
+  | {kind: 'booked_by'; is: 'client' | 'staff'}
+  | {kind: 'answer'; questionId: number; is: boolean; value: string}
+  /** They haven't pressed "Yes, I'm coming". */
+  | {kind: 'not_coming'}
+  /** They have no later booking. */
+  | {kind: 'not_rebooked'};
+export type ConditionKind = Condition['kind'];
+
+export const CONDITION_LABELS: Record<ConditionKind, string> = {
+  service: 'It is one of these services',
+  host: 'It is with one of these hosts',
+  length: 'It is this long',
+  place: 'They meet here',
+  price: 'It is paid or free',
+  visit: 'First visit, or came before',
+  booked_by: 'Who booked it',
+  answer: 'Their answer to a question',
+  not_coming: 'They haven’t said they are coming',
+  not_rebooked: 'They haven’t booked again',
+};
+
+const either = <T extends string>(value: unknown, of: readonly T[]) => ((of as readonly unknown[]).includes(value) ? (value as T) : null);
+
+/** The conditions as they are stored, or what is wrong. `one`: the rule belongs to one service. Pure. */
+export function parseConditions(raw: unknown, one: boolean): {conditions: Condition[]} | {error: string} {
+  const L = AUTOMATION_LIMITS;
+  if (!Array.isArray(raw)) return {error: 'Send the conditions as a list.'};
+  if (raw.length > L.conditions) return {error: `At most ${L.conditions} conditions.`};
+  const ids = (value: unknown, max = 2_147_483_647) =>
+    Array.isArray(value) && value.length > 0 && value.length <= L.conditionValues && value.every(n => typeof n === 'number' && Number.isSafeInteger(n) && n > 0 && n <= max)
+      ? [...new Set(value as number[])]
+      : null;
+  const conditions: Condition[] = [];
+  for (const item of raw) {
+    const v = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+    let made: Condition | null = null;
+    switch (v.kind) {
+      case 'service': {
+        const list = ids(v.ids);
+        if (one) return {error: 'This automation is for one service already.'};
+        if (!list) return {error: 'Choose at least one service.'};
+        made = {kind: 'service', ids: list};
+        break;
+      }
+      case 'host': {
+        const list = ids(v.ids);
+        if (!list) return {error: 'Choose at least one host.'};
+        made = {kind: 'host', ids: list};
+        break;
+      }
+      case 'length': {
+        const list = ids(v.minutes, 1440);
+        if (!list) return {error: 'Give the length in minutes, like 30.'};
+        made = {kind: 'length', minutes: list};
+        break;
+      }
+      case 'place': {
+        const list = Array.isArray(v.places) ? [...new Set(v.places)] : [];
+        if (!list.length || list.some(p => !either(p, LOCATION_KINDS))) return {error: 'Choose at least one place.'};
+        made = {kind: 'place', places: list as LocationKind[]};
+        break;
+      }
+      case 'price':
+        made = either(v.is, ['paid', 'free']) && {kind: 'price', is: v.is as 'paid' | 'free'};
+        break;
+      case 'visit':
+        made = either(v.is, ['first', 'again']) && {kind: 'visit', is: v.is as 'first' | 'again'};
+        break;
+      case 'booked_by':
+        made = either(v.is, ['client', 'staff']) && {kind: 'booked_by', is: v.is as 'client' | 'staff'};
+        break;
+      case 'answer': {
+        const id = ids([v.questionId]);
+        const value = typeof v.value === 'string' ? v.value.trim() : '';
+        if (!one) return {error: 'Answers can be checked in an automation of one service only.'};
+        if (!id) return {error: 'Choose a question.'};
+        if (!value || value.length > L.conditionText) return {error: `Write the answer to look for, at most ${L.conditionText} characters.`};
+        made = {kind: 'answer', questionId: id[0]!, is: v.is !== false, value};
+        break;
+      }
+      case 'not_coming':
+      case 'not_rebooked':
+        made = {kind: v.kind};
+        break;
+    }
+    if (!made) return {error: 'Choose what must be true.'};
+    if (made.kind !== 'answer' && conditions.some(c => c.kind === made!.kind)) return {error: 'Use each condition once.'};
+    conditions.push(made);
+  }
+  return {conditions};
+}
+
+/** What a booking is, for its conditions. `came` and `again`: read only when a condition asks. */
+export interface ConditionFacts {
+  appointmentId: number;
+  hostIds: readonly number[];
+  minutes: number;
+  place: LocationKind;
+  paid: boolean;
+  byStaff: boolean;
+  coming: boolean;
+  /** They came before this one. */
+  came: boolean;
+  /** They have a later one. */
+  again: boolean;
+  answers: readonly {questionId?: number | null; value?: string | null; values?: readonly string[] | null}[];
+}
+
+const same = (a: string, b: string) => a.trim().toLocaleLowerCase() === b.trim().toLocaleLowerCase();
+
+/** Whether every condition is true. Pure. */
+export function conditionsMet(conditions: readonly Condition[], f: ConditionFacts): boolean {
+  return conditions.every(c => {
+    switch (c.kind) {
+      case 'service':
+        return c.ids.includes(f.appointmentId);
+      case 'host':
+        return f.hostIds.some(id => c.ids.includes(id));
+      case 'length':
+        return c.minutes.includes(f.minutes);
+      case 'place':
+        return c.places.includes(f.place);
+      case 'price':
+        return f.paid === (c.is === 'paid');
+      case 'visit':
+        return f.came === (c.is === 'again');
+      case 'booked_by':
+        return f.byStaff === (c.is === 'staff');
+      case 'answer': {
+        const said = f.answers.find(a => a.questionId === c.questionId);
+        const has = Boolean(said && (said.values?.some(v => same(v, c.value)) || same(said.value ?? '', c.value)));
+        return has === c.is;
+      }
+      case 'not_coming':
+        return !f.coming;
+      case 'not_rebooked':
+        return !f.again;
+      // One a newer version wrote: never sent on a guess.
+      default:
+        return false;
+    }
+  });
+}
+
+/** Names for a sentence: `a service`, or the ones known. */
+export interface ConditionNames {
+  service: (id: number) => string | undefined;
+  host: (id: number) => string | undefined;
+  question: (id: number) => string | undefined;
+}
+
+const orList = (items: string[]) => (items.length < 2 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} or ${items.at(-1)}`);
+
+/** `only if it is their first visit and it is with Ana`; empty without conditions. */
+export function describeConditions(conditions: readonly Condition[], names: ConditionNames): string {
+  if (!conditions.length) return '';
+  const say = (c: Condition): string => {
+    switch (c.kind) {
+      case 'service':
+        return `it is ${orList(c.ids.map(id => names.service(id) ?? 'a chosen service'))}`;
+      case 'host':
+        return `it is with ${orList(c.ids.map(id => names.host(id) ?? 'a chosen host'))}`;
+      case 'length':
+        return `it is ${orList(c.minutes.map(String))} minutes long`;
+      case 'place':
+        return `the place is “${orList(c.places.map(p => LOCATION_LABELS[p]))}”`;
+      case 'price':
+        return c.is === 'paid' ? 'it has a price' : 'it is free';
+      case 'visit':
+        return c.is === 'first' ? 'it is their first visit' : 'they came before';
+      case 'booked_by':
+        return c.is === 'staff' ? 'staff booked it' : 'the client booked it';
+      case 'answer':
+        return `“${names.question(c.questionId) ?? 'a question'}” ${c.is ? 'is' : 'is not'} “${c.value}”`;
+      case 'not_coming':
+        return 'they haven’t said they are coming';
+      default:
+        return 'they haven’t booked again';
+    }
+  };
+  const parts = conditions.map(say);
+  return `only if ${parts.length < 2 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`}`;
+}
+
 /** The old reminder's words (before 2.2), for the default rules: the migration writes the same text. */
-export const DEFAULT_TEXTS: Record<Recipient, {subject: string; body: string}> = {
+export const DEFAULT_TEXTS: Record<'guest' | 'host', {subject: string; body: string}> = {
   guest: {
     subject: 'Reminder: {{event}}',
     body: 'Hi {{invitee_name}},\n\nA reminder of your booking: {{event}}.\nWhen: {{when}}\n{{location}}',
@@ -106,8 +350,25 @@ export interface AutomationRule {
   askAttending: boolean;
   /** The site's rating email (Booking settings › Ratings): a "Rate your visit" button. Never set from here. */
   askRating: boolean;
+  /** Recipient `address` only. */
+  addressId: number | null;
+  conditions: Condition[];
+  /** Written where a question has no answer. */
+  answerFallback: string;
   position: number;
   updatedAt: string;
+}
+
+/** A fixed address emails may go to. */
+export interface NoticeAddressItem {
+  id: number;
+  label: string;
+  /** Whole only for holders of `site:booking:emails`; masked otherwise. */
+  email: string;
+  confirmed: boolean;
+  askedAt: string;
+  /** Automations that use it. */
+  used: number;
 }
 
 /** `Before it starts · 60 minutes` */

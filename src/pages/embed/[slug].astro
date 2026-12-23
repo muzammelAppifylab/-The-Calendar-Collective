@@ -31,6 +31,7 @@ import {SITE} from '../../content/site';
 import {type BookingSettings, durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, sayWith} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
+import {DEFAULT_WORDING} from '../../lib/news';
 import {absoluteUrl} from '../../lib/seo';
 import {backend, read} from '../../server/backend';
 
@@ -150,7 +151,7 @@ const meta = appointment
                     <div data-slots aria-live="polite" />
                   </div>
                 </section>
-                {here && <BookingForm appointment={appointment} say={say} privacyUrl={own?.privacyUrl ?? null} />}
+                {here && <BookingForm appointment={appointment} say={say} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? own.newsText || DEFAULT_WORDING : null} />}
                 {here && <BookingDone appointment={appointment} priceText="Free" say={say} />}
                 <p class="ms-embed-foot">
                   Booked with{' '}

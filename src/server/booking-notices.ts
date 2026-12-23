@@ -9,12 +9,14 @@ import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changesAllowed, changeWindowText, contactLine, entryNote} from '../lib/booking';
 import {calendarWords, sayWith} from '../lib/booking-page';
 import {moneyLine} from './booking-money';
+import type {NoticeTopic} from '../lib/notice-choices';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {tellEmptySearches} from './empty-searches';
 import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
+import {wantsNotice} from './notice-choices';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
@@ -109,7 +111,12 @@ export const baseUrl = () => config.siteUrl ?? 'http://localhost/';
 
 /* ------------------------------- sending ------------------------------- */
 
-export type Contact = Pick<BookingSettings, 'contactEmail' | 'contactPhone'>;
+export type Contact = Pick<BookingSettings, 'contactEmail' | 'contactPhone'> & {
+  /** Where a reply goes instead of `contactEmail`: the service's own address. */
+  replyTo?: string | null;
+};
+/** Where a client's reply goes; null: the sender's own reply address (the platform's). */
+const replyOf = (contact: Contact | undefined) => contact?.replyTo ?? contact?.contactEmail ?? null;
 
 interface Notice {
   to: string;
@@ -175,7 +182,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
       subject: notice.subject.slice(0, 150),
       text,
       html: noticeHtml(body, links, link),
-      ...(notice.contact?.contactEmail ? {replyTo: notice.contact.contactEmail} : {}),
+      ...(replyOf(notice.contact) ? {replyTo: replyOf(notice.contact)!} : {}),
       ...(notice.template
         ? {template: {ref: notice.template.ref, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
         : {}),
@@ -263,6 +270,9 @@ const bookingForEmail = {
   dueCurrency: true,
   handedFromHostId: true,
   placeChanged: true,
+  approvedAt: true,
+  priceKey: true,
+  guestsChanged: true,
   erasedAt: true,
   createdById: true,
   locationKind: true,
@@ -283,6 +293,7 @@ const bookingForEmail = {
       capacity: true,
       calendarTitle: true,
       calendarText: true,
+      replyTo: true,
     },
   },
   // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
@@ -314,29 +325,31 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
   const handedOver = booking.handedFromHostId !== null && booking.handedFromHostId !== booking.hostId;
   const previousId = handedOver && !hostIds.includes(booking.handedFromHostId!) ? booking.handedFromHostId : null;
   const ids = [...new Set([booking.userId, previousId, ...hostIds].filter((id): id is number => typeof id === 'number'))];
-  const [users, calendars] = ids.length
+  const [users, calendars, wants] = ids.length
     ? await Promise.all([
         db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length}),
         // Whose bookings are written to their Google calendar already (calendar-sync.ts): no "add to calendar" for them.
         hostIds.length ? db.connectedCalendar.findMany({where: {hostId: {in: hostIds}, addsBookings: true, canWrite: true, problem: null}, select: {hostId: true}, take: hostIds.length}) : [],
+        wantsNotice(db, [previousId, ...hostIds].filter((id): id is number => id !== null)),
       ])
-    : [[], []];
+    : [[], [], () => true];
   const byId = new Map((await withOwnerAddress(db, users)).map(u => [u.id, u]));
   const synced = new Set(calendarKey().state === 'ready' ? calendars.map(c => c.hostId) : []);
   const invitee = booking.userId ? byId.get(booking.userId) : null;
   const hosts = hostIds.flatMap(id => {
     const u = byId.get(id);
-    return u ? [{id, email: u.email, name: u.name, synced: synced.has(id)}] : [];
+    // `wants`: what they chose to hear of (Your account › Emails).
+    return u ? [{id, email: u.email, name: u.name, synced: synced.has(id), wants: (topic: NoticeTopic) => wants(id, topic)}] : [];
   });
   const previous = previousId ? byId.get(previousId) : undefined;
-  const contact: Contact = {contactEmail: settings.contactEmail, contactPhone: settings.contactPhone};
+  const contact: Contact = {contactEmail: settings.contactEmail, contactPhone: settings.contactPhone, replyTo: booking.appointment.replyTo};
   return {
     booking,
     contact,
     /** Our own sentences in the owner's words, for the client's emails (never for what a person typed). */
     say: sayWith(settings),
     handedOver,
-    previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name} : null,
+    previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name, wants: (topic: NoticeTopic) => wants(previous.id, topic)} : null,
     inviteeEmail: booking.email ?? (invitee?.email || null),
     inviteeName: [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || 'there',
     host: hosts[0] ? {email: hosts[0].email, name: hosts[0].name} : null,
@@ -543,7 +556,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
     await Promise.all(
       hosts.map((host, i) =>
-        bestEffort(
+        host.wants('booked') && bestEffort(
           {
             to: host.email,
             subject: `New booking: ${a.title}`,
@@ -655,6 +668,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     }
     // Handed over just before: the host who had it hasn't heard, and still expects it.
     for (const [i, host] of [...hosts, ...(previousHost ? [previousHost] : [])].entries()) {
+      // A refund that is owed is told whatever they chose.
+      if (!booking.needsRefund && !host.wants('cancelled')) continue;
       notices.push({
         to: host.email,
         key: hostKey(`${keyBase}-host`, i, host.id),
@@ -764,7 +779,7 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
   const answerBy = booking.holdExpiresAt ? formatWhen(booking.holdExpiresAt, a.timezone) : null;
   await Promise.all(
     hosts.map(host =>
-      bestEffort(
+      host.wants('request') && bestEffort(
         {
           to: host.email,
           subject: `New request: ${a.title}`,
@@ -823,7 +838,7 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
   if (end === 'declined' || !hostsKnow) return;
   await Promise.all(
     hosts.map(host =>
-      bestEffort(
+      host.wants('request') && bestEffort(
         {
           to: host.email,
           subject: end === 'withdrawn' ? `Request taken back: ${a.title}` : `Request not answered: ${a.title}`,
@@ -848,9 +863,11 @@ function movedNotices(loaded: Loaded, hostWhen: string): Notice[] {
   const {booking, inviteeName, hosts, handedOver} = loaded;
   const a = booking.appointment;
   const text = `${a.title} with ${inviteeName} is now on ${hostWhen}.\n${whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true)}`;
-  return hosts.map((host, i) =>
+  return hosts.flatMap((host, i) =>
     handedOver && i === 0
       ? handedToYou(loaded, hostWhen)
+      : !host.wants('moved')
+      ? []
       : {to: host.email, key: hostKey(`booking-${booking.id}-rescheduled-${booking.startsAt.getTime()}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text, links: hostLinks(loaded, host, 'Add the new time to Google Calendar'), path: '/dashboard/bookings'}
   );
 }
@@ -1020,7 +1037,7 @@ export async function sendClientMessage(db: PrismaClient, bookingId: number, fro
       subject: 'About your booking: {{event}}',
       // Pressed twice in a minute: one email.
       key: `booking-${booking.id}-message-${(await sha256Hex(message)).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
-      text: ['Hi {{invitee_name}},', '{{host}} wrote to you about {{event}} on {{when}}:', '{{message}}', ...(contact.contactEmail ? ['You can reply to this email.'] : [])].join('\n\n'),
+      text: ['Hi {{invitee_name}},', '{{host}} wrote to you about {{event}} on {{when}}:', '{{message}}', ...(replyOf(contact) ? ['You can reply to this email.'] : [])].join('\n\n'),
       template: {
         ref: 'booking-message',
         variables: {

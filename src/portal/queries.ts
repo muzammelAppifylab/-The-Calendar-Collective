@@ -368,6 +368,12 @@ export const schedulesQuery = (ownerId: number | null) =>
     queryFn: () => bookingApi.schedules(ownerId ?? undefined),
   });
 
+/** Which emails I get about my bookings. */
+export const noticeChoicesQuery = queryOptions({queryKey: ['notice-choices'], queryFn: () => bookingApi.noticeChoices()});
+
+/** The fixed addresses automations may go to (at most 10). */
+export const noticeAddressesQuery = queryOptions({queryKey: ['notice-addresses'], queryFn: () => bookingApi.noticeAddresses()});
+
 /** One scope's automations (an appointment's, or null: every appointment's), in order. */
 export const automationsQuery = (appointmentId: number | null) =>
   queryOptions({

@@ -641,6 +641,8 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   payWhere: PayWhere;
   calendarTitle: string;
   calendarText: string;
+  /** Where a client’s reply to its emails goes; null: the site’s contact address. */
+  replyTo: string | null;
   banner: {fileId: string; url: string} | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
@@ -1114,6 +1116,12 @@ export interface BookingSettings {
   ratingsEnabled: boolean;
   /** A service with enough ratings shows its average on its booking page (only while `ratingsEnabled`). */
   ratingsPublic: boolean;
+  /** A tick box on the booking form asks for a yes to news emails, in the owner's words (empty = ours). */
+  newsEnabled: boolean;
+  newsText: string;
+  /** The form offers one email to somebody who doesn't finish booking, this many hours later. */
+  unfinishedEnabled: boolean;
+  unfinishedHours: number;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */

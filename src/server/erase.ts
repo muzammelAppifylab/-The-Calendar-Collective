@@ -71,6 +71,13 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
         SELECT b."id", b."version" FROM "bookings" b
         WHERE b."id" IN (SELECT h."booking_id" FROM "booking_hosts" h JOIN "connected_calendars" c ON c."host_id" = h."host_id" AND c."kind" = 'GOOGLE' WHERE h."booking_id" = ANY(${ids}::int[]))
       )`)}),
+      -- Their yeses, what they didn't finish, and the emails sent to them.
+      ec AS (DELETE FROM "email_consents" WHERE "email" = ANY(${emails}::text[])),
+      ub AS (DELETE FROM "unfinished_bookings" WHERE "email" = ANY(${emails}::text[])),
+      cr AS (
+        UPDATE "campaign_recipients" SET "email" = NULL, "first_name" = '', "status" = CASE WHEN "status" = 'waiting' THEN 'left_out' ELSE "status" END
+        WHERE "email" = ANY(${emails}::text[])
+      ),
       o AS (UPDATE "orders" SET "email" = NULL, "user_id" = NULL, "updated_at" = now() WHERE "checkout_id" = ANY(${checkouts}::text[]))
       UPDATE "bookings" SET
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,

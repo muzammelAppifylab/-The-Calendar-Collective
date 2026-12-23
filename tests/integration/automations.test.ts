@@ -352,7 +352,7 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect((await admin.request('PUT', '/site-api/automations/order', {appointmentId, ids: reversed.slice(1)})).status).toBe(409);
     expect((await admin.post('/site-api/automations', rule({trigger: 'at_start', offsetMin: 10}))).status).toBe(422);
     expect((await admin.post('/site-api/automations', rule({trigger: 'before_start', offsetMin: 2}))).status).toBe(422);
-    expect((await admin.post('/site-api/automations', rule({offsetMin: 20_000}))).status).toBe(422);
+    expect((await admin.post('/site-api/automations', rule({offsetMin: 50_000}))).status).toBe(422);
     expect((await admin.post('/site-api/automations', rule({body: 'x'.repeat(4001)}))).status).toBe(422);
     const preview = await admin.post('/site-api/automations/preview', {subject: 'Hi {{invitee_first_name}}', body: 'See you {{when}}', recipient: 'guest'});
     expect(preview.status).toBe(200);

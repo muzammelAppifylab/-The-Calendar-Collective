@@ -3,6 +3,7 @@ import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
+import {NEWS_LIMITS} from '../../lib/news';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
@@ -17,7 +18,8 @@ import {requireReadOr} from '../read-access';
  * Site-wide booking settings (one row in `platform_settings`).
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
- *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic}}
+ *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic,
+ *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
@@ -28,8 +30,8 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v7`: with the ratings. */
-const SETTINGS_KEY = 'booking:settings:v7';
+/** `v8`: with the ratings, the yes to news emails and the email about an unfinished booking. */
+const SETTINGS_KEY = 'booking:settings:v8';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -44,6 +46,10 @@ const DEFAULTS: BookingSettings = {
   weekStartsOn: 1,
   ratingsEnabled: false,
   ratingsPublic: false,
+  newsEnabled: false,
+  newsText: '',
+  unfinishedEnabled: false,
+  unfinishedHours: 24,
 };
 const select = {
   guestBookingEnabled: true,
@@ -58,6 +64,10 @@ const select = {
   weekStartsOn: true,
   ratingsEnabled: true,
   ratingsPublic: true,
+  newsEnabled: true,
+  newsText: true,
+  unfinishedEnabled: true,
+  unfinishedHours: true,
 } as const;
 
 /** A row as the site reads it (`booking_theme` is checked by the database). */
@@ -99,6 +109,21 @@ const settingsBody = validator('json', (value, c) => {
     if (v[key] === undefined) continue;
     if (typeof v[key] === 'boolean') input[key] = v[key];
     else fields[key] = 'Choose yes or no.';
+  }
+  for (const key of ['newsEnabled', 'unfinishedEnabled'] as const) {
+    if (v[key] === undefined) continue;
+    if (typeof v[key] === 'boolean') input[key] = v[key];
+    else fields[key] = 'Choose on or off.';
+  }
+  if (v.newsText !== undefined) {
+    const words = typeof v.newsText === 'string' ? v.newsText.trim().replace(/\s+/g, ' ') : null;
+    if (words !== null && words.length <= NEWS_LIMITS.wording) input.newsText = words;
+    else fields.newsText = `Use at most ${NEWS_LIMITS.wording} characters.`;
+  }
+  if (v.unfinishedHours !== undefined) {
+    const {min, max} = NEWS_LIMITS.unfinishedHours;
+    if (typeof v.unfinishedHours === 'number' && Number.isInteger(v.unfinishedHours) && v.unfinishedHours >= min && v.unfinishedHours <= max) input.unfinishedHours = v.unfinishedHours;
+    else fields.unfinishedHours = `Give ${min} to ${max} hours.`;
   }
   if (v.guestBookingEnabled !== undefined) {
     if (typeof v.guestBookingEnabled === 'boolean') input.guestBookingEnabled = v.guestBookingEnabled;

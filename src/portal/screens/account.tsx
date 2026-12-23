@@ -7,8 +7,9 @@ import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
 import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
-import {type DeviceSession, sessionsQuery, twoFactorQuery} from '../queries';
+import {type DeviceSession, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
+import {EmailChoices} from './account-emails';
 import {
   Avatar,
   Badge,
@@ -33,12 +34,13 @@ const TABS = [
   {value: 'profile', label: 'Profile'},
   {value: 'security', label: 'Security'},
   {value: 'devices', label: 'Devices'},
+  {value: 'emails', label: 'Emails'},
   {value: 'danger', label: 'Danger zone'},
 ] as const;
 type TabKey = (typeof TABS)[number]['value'];
 
 /** Zapier's settings nav: each section with its icon (a vertical nav on wide screens, tabs on phones). */
-const TAB_ICONS = {profile: 'user', security: 'shield', devices: 'laptop', danger: 'trash'} as const;
+const TAB_ICONS = {profile: 'user', security: 'shield', devices: 'laptop', emails: 'mail', danger: 'trash'} as const;
 const TAB_ITEMS = TABS.map(item => ({
   value: item.value,
   label: (
@@ -61,9 +63,12 @@ const formError = (error: Error | null) =>
 export function Account() {
   const me = useMe();
   const viewer = me.data?.viewer;
+  // Only somebody with emails to choose from: about bookings, or the site's news.
+  const notices = useQuery({...noticeChoicesQuery, enabled: Boolean(me.data?.viewer.id)});
+  const hears = Boolean(notices.data?.choices || notices.data?.news);
   const search = useSearch({from: '/account'});
   const navigate = useNavigate();
-  const tab: TabKey = TABS.find(item => item.value === search.tab)?.value ?? 'profile';
+  const tab: TabKey = TABS.find(item => item.value === search.tab && (item.value !== 'emails' || hears))?.value ?? 'profile';
   const pick = (next: TabKey) =>
     void navigate({to: '/account', search: next === 'profile' ? {} : {tab: next}, replace: true});
   // Held here, not in the tab: switching tabs never loses codes the visitor has not saved yet.
@@ -84,13 +89,14 @@ export function Account() {
         viewer.platformOwner ? (
           <>
             <ProfileSection viewer={viewer} />
+            {hears && <EmailChoices />}
             <Card
               title="You're the site owner"
               description="Your access comes from the dashboard. Open this admin from there, with View as admin. There's no separate password, email or two-step sign-in here."
             />
           </>
         ) : (
-        <Tabs label="Account sections" items={TAB_ITEMS} value={tab} onChange={pick}>
+        <Tabs label="Account sections" items={TAB_ITEMS.filter(item => item.value !== 'emails' || hears)} value={tab} onChange={pick}>
           <div className="account-panel">
             {tab === 'profile' && (
               <>
@@ -105,6 +111,7 @@ export function Account() {
               </>
             )}
             {tab === 'devices' && <DevicesSection />}
+            {tab === 'emails' && <EmailChoices />}
             {tab === 'danger' && <DeleteSection />}
           </div>
         </Tabs>

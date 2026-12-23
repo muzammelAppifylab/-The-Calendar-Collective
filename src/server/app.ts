@@ -36,6 +36,9 @@ import {exportRoutes} from './routes/exports';
 import {embedBookingRoutes} from './routes/embed-bookings';
 import {hostRoutes} from './routes/hosts';
 import {limitGroupRoutes} from './routes/limit-groups';
+import {unfinishedRoutes} from './routes/unfinished';
+import {noticeChoiceRoutes} from './routes/notice-choices';
+import {noticeAddressRoutes} from './routes/notice-addresses';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {oneOffMeetingRoutes} from './routes/one-off-meetings';
 import {roleAccessRoutes} from './routes/role-access';
@@ -85,6 +88,9 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
  *   GET  /services      what clients can book (/services/)      routes/services.ts
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
+ *   *    /unfinished-bookings  one email to who doesn't finish     routes/unfinished.ts
+ *   *    /notice-choices which emails I get about bookings       routes/notice-choices.ts
+ *   *    /notice-addresses/... fixed addresses automations go to  routes/notice-addresses.ts
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
  *   *    /api-keys/...  keys for the public API                   routes/api-keys.ts
@@ -103,7 +109,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming|pay|rate)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming|confirm|pay|rate)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -191,6 +197,9 @@ export const app = new Hono()
   .route('/hosts', hostRoutes)
   .route('/services', serviceRoutes)
   .route('/automations', automationRoutes)
+  .route('/notice-addresses', noticeAddressRoutes)
+  .route('/notice-choices', noticeChoiceRoutes)
+  .route('/unfinished-bookings', unfinishedRoutes)
   .route('/one-off-links', oneOffLinkRoutes)
   .route('/one-off-meetings', oneOffMeetingRoutes)
   .route('/webhooks', webhookRoutes)

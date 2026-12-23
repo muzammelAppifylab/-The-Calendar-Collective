@@ -58,7 +58,7 @@ import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
 import {isPriced, keepOffered, type LengthPrice, PAY_WHERE, type PayWhere} from '../../lib/prices';
 import {Prisma} from '../../generated/prisma/client';
-import {audit} from '../../platform/auth';
+import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
@@ -149,6 +149,7 @@ const pageSelect = {
   hideAddress: true,
   calendarTitle: true,
   calendarText: true,
+  replyTo: true,
   redirectDetails: true,
   requireAccount: true,
   approval: true,
@@ -184,6 +185,7 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   hideAddress: row.hideAddress,
   calendarTitle: row.calendarTitle,
   calendarText: row.calendarText,
+  replyTo: row.replyTo,
   redirectDetails: row.redirectDetails,
   requireAccount: row.requireAccount,
   approval: row.approval as ApprovalRule,
@@ -260,6 +262,8 @@ export interface LiveAppointment {
   hideAddress: boolean;
   calendarTitle: string;
   calendarText: string;
+  /** Where a client’s reply to its emails goes; never public. Null: the site’s contact address. */
+  replyTo: string | null;
   redirectDetails: boolean;
   requireAccount: boolean;
   approval: ApprovalRule;
@@ -869,6 +873,7 @@ export interface AppointmentInput {
   hideAddress?: boolean;
   calendarTitle?: string;
   calendarText?: string;
+  replyTo?: string | null;
   redirectDetails?: boolean;
   requireAccount?: boolean;
   approval?: ApprovalRule;
@@ -1314,6 +1319,12 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   }
   for (const [key, what] of [['policyText', 'A policy'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
     if (has(key)) input[key] = v[key] === null ? '' : text(key, L[key], 0, `${what} needs at most ${L[key]} characters.`);
+  }
+  if (has('replyTo')) {
+    const blank = v.replyTo === null || (typeof v.replyTo === 'string' && !v.replyTo.trim());
+    const email = blank ? null : normalizeEmail(v.replyTo);
+    if (email || blank) input.replyTo = email;
+    else fields.replyTo = 'Enter an email address like name@example.com, or leave it empty.';
   }
   // The rule and its domains go together: a rule with no domains would let nobody, or everybody, in.
   if (has('emailRule')) {

@@ -3,11 +3,16 @@ import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useEffect, useMemo, useState} from 'react';
 
 import {
+  answersIn,
+  answerTag,
   AUTOMATION_LIMITS as L,
   type AutomationRule,
+  type Condition,
   DEFAULT_TEXTS,
+  describeConditions,
   describeWhen,
   OFFSET_LABELS,
+  parseConditions,
   type Recipient,
   templateProblem,
   TRIGGER_LABELS,
@@ -17,8 +22,10 @@ import {
 } from '../../lib/automations';
 import {ApiError} from '../api';
 import {type AutomationPayload, bookingApi} from '../booking-api';
-import {appointmentsQuery, automationsQuery, NO_APPOINTMENT_FILTER} from '../queries';
+import {appointmentQuery, appointmentsQuery, automationsQuery, hostsQuery, NO_APPOINTMENT_FILTER} from '../queries';
 import {useMe} from '../shared';
+import {type Choices, namesFrom, OnlyIf} from './automation-conditions';
+import {AddressPicker} from './notice-addresses';
 import {
   Badge,
   Button,
@@ -54,23 +61,36 @@ import {
  * demo) sees every scope's rules, read-only.
  */
 
-const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The guest', host: 'The host (every host of a group meeting)'};
+const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The guest', host: 'The host (every host of a group meeting)', address: 'A fixed address (the front desk)'};
+const TO: Record<Recipient, string> = {guest: 'Guest', host: 'Host', address: 'Fixed address'};
 
-type Values = {trigger: string; offsetMin: string; recipient: string; subject: string; body: string};
-const EMPTY: Values = {trigger: 'before_start', offsetMin: '60', recipient: 'guest', subject: DEFAULT_TEXTS.guest.subject, body: DEFAULT_TEXTS.guest.body};
+type Values = {trigger: string; offsetMin: string; recipient: string; subject: string; body: string; answerFallback: string};
+const EMPTY: Values = {answerFallback: '', trigger: 'before_start', offsetMin: '60', recipient: 'guest', subject: DEFAULT_TEXTS.guest.subject, body: DEFAULT_TEXTS.guest.body};
 
-const tags = (value: string) => templateProblem(value);
+// Answers are checked against the service's questions on saving (`questionProblem`).
+const tags = (value: string) => templateProblem(value, new Set(answersIn(value)));
+
+/** What a new automation starts from: nothing, or the one it follows up. */
+type Start = Pick<AutomationRule, 'trigger' | 'offsetMin' | 'recipient' | 'conditions'> | null;
+
+/** The second email of two: to who hasn't answered the first, or hasn't come back. */
+function followUp(rule: AutomationRule): Start {
+  if (rule.trigger === 'before_start') {
+    return {trigger: 'before_start', offsetMin: Math.max(L.beforeStartMin, Math.min(180, Math.floor(rule.offsetMin / 2))), recipient: 'guest', conditions: [{kind: 'not_coming'}]};
+  }
+  return rule.trigger === 'ended' ? {trigger: 'ended', offsetMin: Math.min(L.offsetMin.max, rule.offsetMin + 14 * 1440), recipient: 'guest', conditions: [{kind: 'not_rebooked'}]} : null;
+}
 const RULES = {
   subject: [rules.required('Write a subject.'), rules.maxLength(L.subject, `At most ${L.subject} characters.`), tags],
   body: [rules.required('Write the email.'), rules.maxLength(L.body, `At most ${L.body} characters.`), tags],
-  offsetMin: [rules.wholeNumber(`Give 0 to ${L.offsetMin.max} minutes (7 days).`)],
+  offsetMin: [rules.wholeNumber(`Give 0 to ${L.offsetMin.max} minutes (30 days).`)],
 };
 
 /** The offset's own check (it depends on the trigger). */
 function offsetError(trigger: Trigger, raw: string): string | undefined {
   if (trigger === 'at_start') return undefined;
   const n = Number(raw);
-  if (!/^\d+$/.test(raw.trim()) || n > L.offsetMin.max) return `Give 0 to ${L.offsetMin.max} minutes (7 days).`;
+  if (!/^\d+$/.test(raw.trim()) || n > L.offsetMin.max) return `Give 0 to ${L.offsetMin.max} minutes (30 days).`;
   if (trigger === 'before_start' && n < L.beforeStartMin) return `Send it at least ${L.beforeStartMin} minutes before the start.`;
   return undefined;
 }
@@ -78,13 +98,20 @@ function offsetError(trigger: Trigger, raw: string): string | undefined {
 function RuleDrawer({
   open,
   editing,
+  start,
   appointmentId,
+  choices,
+  mayUseAddress,
   onClose,
   readOnly,
 }: {
   open: boolean;
   editing: AutomationRule | null;
+  start: Start;
   appointmentId: number | null;
+  choices: Choices;
+  /** A fixed address: only somebody who manages every service. */
+  mayUseAddress: boolean;
   onClose: () => void;
   /** Shown, never saved or previewed (`seeSetup` only). */
   readOnly: boolean;
@@ -95,6 +122,8 @@ function RuleDrawer({
   const [active, setActive] = useState(true);
   const [ask, setAsk] = useState(false);
   const [tried, setTried] = useState(false);
+  const [conditions, setConditions] = useState<Condition[]>([]);
+  const [addressId, setAddressId] = useState<number | null>(null);
   const v = form.values;
   const trigger = v.trigger as Trigger;
 
@@ -104,16 +133,27 @@ function RuleDrawer({
     save.reset();
     preview.reset();
     if (editing) {
-      form.reset({trigger: editing.trigger, offsetMin: String(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body});
+      form.reset({trigger: editing.trigger, offsetMin: String(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body, answerFallback: editing.answerFallback});
       setActive(editing.active);
       setAsk(editing.askAttending);
+      setConditions(editing.conditions);
+      setAddressId(editing.addressId);
     } else {
-      form.reset(EMPTY);
+      form.reset(start ? {...EMPTY, trigger: start.trigger, offsetMin: String(start.offsetMin), recipient: start.recipient} : EMPTY);
+      setConditions(start?.conditions ?? []);
+      setAddressId(null);
       setActive(true);
       setAsk(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
+
+  const parsed = parseConditions(conditions, appointmentId !== null);
+  const conditionError = form.error('conditions' as never) ?? (tried && 'error' in parsed ? parsed.error : undefined);
+  const toAddress = v.recipient === 'address';
+  const addressError = form.error('addressId' as never) ?? (tried && toAddress && addressId === null ? 'Choose an address.' : undefined);
+  const asked = answersIn(`${v.subject}\n${v.body}`);
+  const insert = (tag: string) => form.set('body', `${v.body}${/\s$/.test(v.body) || !v.body ? '' : ' '}{{${tag}}}`);
 
   /** Only a client's email before the start can ask. */
   const canAsk = trigger === 'before_start' && v.recipient === 'guest';
@@ -130,12 +170,12 @@ function RuleDrawer({
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
   const preview = useMutation({
-    mutationFn: () => bookingApi.previewAutomation({subject: v.subject.trim(), body: v.body.trim(), recipient: v.recipient as Recipient}),
+    mutationFn: () => bookingApi.previewAutomation({subject: v.subject.trim(), body: v.body.trim(), recipient: v.recipient as Recipient, answerFallback: v.answerFallback.trim()}),
   });
 
   const submit = form.submit(values => {
     setTried(true);
-    if (offsetError(trigger, values.offsetMin)) return;
+    if (offsetError(trigger, values.offsetMin) || 'error' in parsed || (toAddress && addressId === null)) return;
     save.mutate({
       offsetMin: trigger === 'at_start' ? 0 : Number(values.offsetMin),
       recipient: values.recipient as Recipient,
@@ -143,6 +183,9 @@ function RuleDrawer({
       body: values.body.trim(),
       active,
       askAttending: canAsk && ask,
+      addressId: toAddress ? addressId : null,
+      conditions: parsed.conditions,
+      answerFallback: values.answerFallback.trim(),
     });
   });
 
@@ -195,7 +238,7 @@ function RuleDrawer({
             />
           </Field>
           {offsetLabel && (
-            <Field id="f-offsetMin" label={offsetLabel} error={offsetMessage} hint={`0 to ${L.offsetMin.max} (7 days). 60 = an hour, 1440 = a day.`}>
+            <Field id="f-offsetMin" label={offsetLabel} error={offsetMessage} hint={`0 to ${L.offsetMin.max} (30 days). 60 = an hour, 1440 = a day.`}>
               <input {...form.field('offsetMin')} inputMode="numeric" />
             </Field>
           )}
@@ -203,9 +246,15 @@ function RuleDrawer({
             <Select
               {...form.field('recipient')}
               disabled={editing?.askRating}
-              options={(['guest', 'host'] as const).map(r => ({value: r, label: RECIPIENT_LABELS[r]}))}
+              options={(['guest', 'host', ...(mayUseAddress || toAddress ? (['address'] as const) : [])] as const).map(r => ({value: r, label: RECIPIENT_LABELS[r]}))}
             />
           </Field>
+          {toAddress && <AddressPicker value={addressId} onChange={setAddressId} error={addressError} readOnly={readOnly} />}
+          <p className="field-hint automation-sentence">
+            Sent {(offsetError(trigger, v.offsetMin) ? TRIGGER_LABELS[trigger] : describeWhen({trigger, offsetMin: Number(v.offsetMin)})).replace(/^./, ch => ch.toLowerCase())}
+            {'error' in parsed || !parsed.conditions.length ? '' : `, ${describeConditions(parsed.conditions, namesFrom(choices))}`}.
+          </p>
+          <OnlyIf value={conditions} onChange={setConditions} choices={choices} error={conditionError} />
           <Field id="f-subject" label="Subject" error={form.error('subject')}>
             <input {...form.field('subject')} autoComplete="off" />
           </Field>
@@ -227,8 +276,23 @@ function RuleDrawer({
                   <code>{`{{${variable.name}}}`}</code> <span className="muted">{variable.help}</span>
                 </li>
               ))}
+              {choices.questions.map(q => (
+                <li key={q.id}>
+                  <code>{`{{${answerTag(q.id)}}}`}</code> <span className="muted">Their answer to “{q.label}”</span>{' '}
+                  {!readOnly && (
+                    <Button variant="link" size="sm" onClick={() => insert(answerTag(q.id))} aria-label={`Add the answer to “${q.label}”`}>
+                      Add
+                    </Button>
+                  )}
+                </li>
+              ))}
             </ul>
           </Card>
+          {asked.length > 0 && (
+            <Field id="f-answerFallback" label="When they didn’t answer" optional error={form.error('answerFallback')} hint="Written in place of the missing answer. Empty: nothing.">
+              <input {...form.field('answerFallback')} maxLength={L.answerFallback} placeholder="not given" autoComplete="off" />
+            </Field>
+          )}
           <Switch label="On" description="Off: nothing more is sent for it, and emails it had planned are cancelled." checked={active} onChange={setActive} />
           {!readOnly && (
             <div>
@@ -270,7 +334,19 @@ export function Automations() {
   const list = useQuery({...automationsQuery(scope), enabled: Boolean(me.data) && (scope !== null || canAll)});
   const items = list.data?.items;
 
-  const [drawer, setDrawer] = useState<'new' | AutomationRule | null>(null);
+  const [drawer, setDrawer] = useState<'new' | AutomationRule | {follow: AutomationRule} | null>(null);
+  const following = drawer !== null && typeof drawer === 'object' && 'follow' in drawer ? drawer.follow : null;
+  const editing = drawer !== null && typeof drawer === 'object' && !('follow' in drawer) ? drawer : null;
+  // The service's questions (their answers may be used), and the hosts, for "only if".
+  const service = useQuery({...appointmentQuery(scope ?? 0), enabled: scope !== null && Boolean(me.data)});
+  const people = useQuery({...hostsQuery, enabled: Boolean(abilities?.manageUsers)});
+  const viewer = me.data?.viewer;
+  const choices: Choices = {
+    one: scope !== null,
+    services: loaded.map(a => ({id: a.id, title: a.title})),
+    hosts: people.data?.users.map(u => ({id: u.id, name: u.name || `User ${u.id}`})) ?? (viewer?.id ? [{id: viewer.id, name: viewer.name ?? 'You'}] : []),
+    questions: service.data?.appointment.questions ?? [],
+  };
 
   const options = useMemo(() => {
     const list = loaded.map(a => ({value: String(a.id), label: a.title}));
@@ -299,6 +375,9 @@ export function Automations() {
   });
   const remove = useMutation({mutationFn: (id: number) => bookingApi.deleteAutomation(id), onSuccess: refresh});
 
+  const cap = scope === null ? L.globalRules : L.perAppointment;
+  const full = (items?.length ?? 0) >= cap;
+
   const menu = (rule: AutomationRule, index: number) =>
     readOnly ? (
       <Menu label={`Actions for ${rule.subject}`} items={[{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}]} />
@@ -307,6 +386,7 @@ export function Automations() {
         label={`Actions for ${rule.subject}`}
         items={[
           {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(rule)},
+          ...(followUp(rule) && !full ? [{label: 'Add a follow-up', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
           {label: rule.active ? 'Turn off' : 'Turn on', icon: rule.active ? 'ban' : 'check', onSelect: () => toggle.mutate(rule)},
           {label: 'Move up', icon: 'arrow-up', disabled: index === 0, onSelect: () => move.mutate({rule, by: -1})},
           {label: 'Move down', icon: 'arrow-down', disabled: index === (items?.length ?? 0) - 1, onSelect: () => move.mutate({rule, by: 1})},
@@ -352,16 +432,15 @@ export function Automations() {
       cell: rule => (
         <span className="cell-title">
           {describeWhen(rule)} {rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {!rule.active && <Badge>Off</Badge>}
+          {rule.conditions.length > 0 && <span className="automation-if">{describeConditions(rule.conditions, namesFrom(choices))}</span>}
         </span>
       ),
     },
-    {key: 'to', header: 'To', width: 'shrink', cell: rule => (rule.recipient === 'guest' ? 'Guest' : 'Host')},
+    {key: 'to', header: 'To', width: 'shrink', cell: rule => TO[rule.recipient]},
     {key: 'subject', header: 'Subject', hideOnMobile: true, cell: rule => rule.subject},
     {key: 'actions', header: 'Actions', actions: true, cell: rule => menu(rule, items?.indexOf(rule) ?? 0)},
   ];
 
-  const cap = scope === null ? L.globalRules : L.perAppointment;
-  const full = (items?.length ?? 0) >= cap;
   const busy = (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (move.isPending && move.variables?.rule.id) || null;
 
   return (
@@ -432,7 +511,7 @@ export function Automations() {
           />
         </Card>
       )}
-      <RuleDrawer open={drawer !== null} editing={typeof drawer === 'object' ? drawer : null} appointmentId={scope} onClose={() => setDrawer(null)} readOnly={readOnly} />
+      <RuleDrawer open={drawer !== null} editing={editing} start={following && followUp(following)} appointmentId={scope} choices={choices} mayUseAddress={Boolean(abilities?.manageAppointments)} onClose={() => setDrawer(null)} readOnly={readOnly} />
     </div>
   );
 }

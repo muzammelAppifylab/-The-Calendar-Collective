@@ -10,6 +10,7 @@ import {contactQuery, contactsQuery} from '../queries';
 import {useMe} from '../shared';
 import {ListsCard, NotesCard, RemindersCard, Todo} from './contact-card';
 import {DealsBoard, DealsCard} from './contact-deals';
+import {ComposeNews, NewsEmails, NewsYes} from './contact-emails';
 import {AddContact, EditContact} from './contact-form';
 import {ImportContacts} from './contact-import';
 import {ContactSetupDrawer} from './contact-setup';
@@ -149,6 +150,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
                 ...(contact.phone ? [{label: 'Phone', value: <span className="num">{contact.phone}</span>}] : []),
                 ...(contact.company ? [{label: 'Company', value: contact.company}] : []),
                 ...(setup.data?.fields.flatMap(f => (card?.values[f.id] ? [{label: f.name, value: card.values[f.id]}] : [])) ?? []),
+                {label: 'News emails', value: <NewsYes id={id} canStop={Boolean(card?.canEdit)} />},
                 {label: 'Booked as', value: BOOKED_AS[contact.kind]},
                 ...(contact.kind === 'saved' ? [] : [{label: 'Last booking', value: dateOf(contact.lastAt)}, {label: 'Next booking', value: dateOf(contact.nextAt)}]),
               ]}
@@ -369,12 +371,12 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
   );
 }
 
-type Tab = 'people' | 'companies' | 'todo' | 'deals';
+type Tab = 'people' | 'companies' | 'todo' | 'deals' | 'emails';
 
 /**
  * `/dashboard/contacts`: everyone who booked (an account, or a guest's address), and for staff who see every booking
  * the people they added or imported. Tabs: the people, their companies, the viewer's own reminders, and deals once
- * the owner turned them on. A row opens the person: their details, notes, reminders, lists, deals and bookings.
+ * the owner turned them on, and emails to those who said yes (for staff who manage every booking and see addresses). A row opens the person: their details, notes, reminders, lists, deals and bookings.
  */
 export function Contacts() {
   const me = useMe();
@@ -390,11 +392,12 @@ export function Contacts() {
   const search = useSearch({from: '/contacts'});
   const setup = useQuery(contactSetupQuery);
   const dealsOn = Boolean(setup.data?.deals.on);
-  const tab: Tab = search.tab === 'deals' && !dealsOn ? 'people' : (search.tab ?? 'people');
+  const emailing = rights.manageAll && rights.emails;
+  const tab: Tab = (search.tab === 'deals' && !dealsOn) || (search.tab === 'emails' && !emailing) ? 'people' : (search.tab ?? 'people');
   const pick = (next: Tab) => void navigate({to: '/contacts', search: next === 'people' ? {} : {tab: next}, replace: true});
   const [company, setCompany] = useState('');
   const [viewing, setViewing] = useState<string | null>(null);
-  const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(null);
+  const [open, setOpen] = useState<'add' | 'import' | 'setup' | 'email' | null>(null);
   const [booking, setBooking] = useState<BookFor | null>(null);
   const more = [
     ...(rights.manageAll ? [{label: 'Import from a file', icon: 'file' as const, onSelect: () => setOpen('import')}] : []),
@@ -409,7 +412,11 @@ export function Contacts() {
         actions={
           <>
             {more.length > 0 && <Menu label="More for contacts" items={more} />}
-            {rights.manageAll && (
+            {tab === 'emails' ? (
+              <Button icon="mail" onClick={() => setOpen('email')}>
+                Write an email
+              </Button>
+            ) : rights.manageAll && (
               <Button icon="user-plus" onClick={() => setOpen('add')}>
                 Add contact
               </Button>
@@ -426,6 +433,7 @@ export function Contacts() {
           {value: 'companies', label: 'Companies'},
           {value: 'todo', label: 'To do'},
           ...(dealsOn ? [{value: 'deals' as const, label: 'Deals'}] : []),
+          ...(emailing ? [{value: 'emails' as const, label: 'Emails'}] : []),
         ]}>
         <div className="contacts-tab">
           {tab === 'people' && <People rights={rights} company={company} onCompany={setCompany} onOpen={setViewing} />}
@@ -439,6 +447,7 @@ export function Contacts() {
           )}
           {tab === 'todo' && <Todo onOpen={setViewing} />}
           {tab === 'deals' && <DealsBoard onOpen={setViewing} />}
+          {tab === 'emails' && <NewsEmails canSetUp={rights.setup} />}
         </div>
       </Tabs>
       {viewing && (
@@ -462,6 +471,7 @@ export function Contacts() {
           }}
         />
       )}
+      {open === 'email' && <ComposeNews onClose={() => setOpen(null)} />}
       {open === 'import' && <ImportContacts onClose={() => setOpen(null)} />}
       {open === 'setup' && <ContactSetupDrawer readOnly={!rights.setup} onClose={() => setOpen(null)} />}
       {booking && <NewBooking open person={booking} onClose={() => setBooking(null)} />}

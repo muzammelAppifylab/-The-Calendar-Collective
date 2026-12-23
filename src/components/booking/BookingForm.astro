@@ -5,6 +5,7 @@
  */
 import {ANSWER_LINE_MAX, BOOKING_LIMITS, changesAllowed, changeWindowText, LOCATION_LABELS, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
+import {UNFINISHED_WORDING} from '../../lib/news';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
 import Icon from '../home/Icon.astro';
 
@@ -20,9 +21,13 @@ interface Props {
   /** None inside another website: nobody can sign in there. */
   loginHref?: string;
   registerHref?: string;
+  /** The words of the yes to news emails; null: not asked. */
+  news?: string | null;
+  /** Offers one email to somebody who doesn't finish. */
+  unfinished?: boolean;
 }
 
-const {appointment, prices: byKey = new Map(), costs = [], say, privacyUrl, loginHref, registerHref} = Astro.props;
+const {appointment, prices: byKey = new Map(), costs = [], say, privacyUrl, loginHref, registerHref, news = null, unfinished = false} = Astro.props;
 const L = BOOKING_LIMITS;
 const money = (p: ShownPrice) => formatMoney(p.amountCents, p.currency, 'en-GB');
 /** The service's own prices: picked from here, for a length that has no price of its own. */
@@ -83,6 +88,16 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       <Icon name="user" size={18} />
       <span>Booking as <strong data-user-name>your account</strong></span>
     </p>
+    {
+      unfinished && (
+        <div class="field">
+          <label class="bk-check" for="bk-unfinished">
+            <input id="bk-unfinished" name="unfinished" type="checkbox" value="true" data-unfinished />
+            <span>{UNFINISHED_WORDING}</span>
+          </label>
+        </div>
+      )
+    }
 
     {
       places.length > 1 && (
@@ -255,6 +270,16 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         <p>{appointment.policyText}</p>
       </div>
     )}
+    {
+      news && (
+        <div class="field">
+          <label class="bk-check" for="bk-news">
+            <input id="bk-news" name="news" type="checkbox" value="true" />
+            <span>{news}</span>
+          </label>
+        </div>
+      )
+    }
     <p class="notice" data-request-note hidden>{say('The host answers by email. It is booked once they say yes.')}</p>
     {
       (changes || privacyUrl) && (

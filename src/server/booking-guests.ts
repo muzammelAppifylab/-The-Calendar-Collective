@@ -35,7 +35,7 @@ export async function saveGuests(db: PrismaClient, b: GuestBooking, remove: read
   const keepsRoom = b.startsAt.getTime() <= Date.now() || add.length <= remove.length;
   const rows = await db.$queryRaw<{id: number}[]>`
     WITH b AS (
-      UPDATE "bookings" b SET "version" = b."version" + 1, "updated_at" = now()
+      UPDATE "bookings" b SET "version" = b."version" + 1, "guests_changed" = true, "updated_at" = now()
       FROM "appointments" ap
       WHERE b."id" = ${b.id} AND b."version" = ${b.version} AND b."status" = 'CONFIRMED' AND b."erased_at" IS NULL
         AND ap."id" = b."appointment_id" AND ap."allow_guests" AND ap."capacity" = 1 AND ${rule}

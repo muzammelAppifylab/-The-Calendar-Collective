@@ -68,6 +68,8 @@ import {PERMISSIONS} from '../permissions';
 import {comingBooking} from '../attending';
 import {isBlocked} from '../blocked';
 import {claimCookie, claimedBooking} from '../claims';
+import {sayYes} from '../consents';
+import {DEFAULT_WORDING} from '../../lib/news';
 import {needsApproval} from '../../lib/approval';
 import {formatMoney} from '../../lib/format';
 import {isPriced, type PaidHow, pricesOf} from '../../lib/prices';
@@ -214,6 +216,8 @@ const LIMITS = {
   message: {max: 30, windowMin: 60},
   /** Times kept while a form is filled in, from one IP (each new time chosen is one). */
   hold: {max: 30, windowMin: 10},
+  /** Ticking "Email me if I don't finish", or opening the link of that email. */
+  unfinished: {max: 30, windowMin: 10},
 } as const;
 /** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
 /** `repeats`: the service (its slug) being booked; one that allows several bookings per person takes `REPEAT_MAX`. */
@@ -1209,6 +1213,8 @@ export const readBooking = (value: unknown, c: Context) => {
   const usePackage = v.package === undefined || v.package === null ? null : typeof v.package === 'number' ? idOf(v.package) : undefined;
   if (usePackage === undefined) fields.package = 'Choose the package again.';
   const hold = typeof v.hold === 'string' && LINK_TOKEN_RE.test(v.hold) ? v.hold : null;
+  // Only a tick is a yes; anything else is none.
+  const news = v.news === true;
   const guestList = parseGuests(v.guests);
   if ('fields' in guestList) Object.assign(fields, guestList.fields);
   // A single-use link's token (from the page's address fragment); anything else is a link that doesn't work.
@@ -1219,6 +1225,7 @@ export const readBooking = (value: unknown, c: Context) => {
     link: link as string | null,
     offers,
     hold,
+    news,
     location,
     phone,
     duration,
@@ -1983,7 +1990,12 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
           ...(offers.length > 1 ? {offers: offers.map(o => o.toISOString())} : {}),
         },
       },
-      async tx => ({id: await insertIfFree(tx, a, draft)})
+      async tx => {
+        const made = {id: await insertIfFree(tx, a, draft)};
+        // The words are the owner's as they are now, not what the page says it showed.
+        if (input.news && settings.newsEnabled && bookerEmail) await sayYes(tx, {email: bookerEmail, kind: 'news', wording: settings.newsText || DEFAULT_WORDING, source: 'booking'});
+        return made;
+      }
     );
     id = done.value.id;
   } catch (error) {

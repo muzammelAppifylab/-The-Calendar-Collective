@@ -11,6 +11,7 @@ import {kickEffects} from '../effects';
 import {eraseClient} from '../erase';
 import {type ContactFilterValues, handleOf, listContacts, parseContactFilter, readContact} from '../contact-queries';
 import {contactScope} from '../contact-store';
+import {contactEmailRoutes} from './contact-emails';
 import {contactDealRoutes} from './contact-deals';
 import {contactImportRoutes} from './contact-import';
 import {contactPeopleRoutes} from './contact-people';
@@ -25,7 +26,8 @@ import {contactSetupRoutes} from './contact-setup';
  *   POST /site-api/contacts/:id/erase           `site:booking:manage`: they asked to be forgotten (src/server/erase.ts)
  *
  *   the card (own fields, notes, lists, reminders, favourites), adding somebody, companies: contact-people.ts
- *   the owner's fields, lists and stages: contact-setup.ts; CSV import: contact-import.ts; deals: contact-deals.ts
+ *   the owner's fields, lists and stages: contact-setup.ts; CSV import: contact-import.ts; deals: contact-deals.ts;
+ *   emails to those who said yes: contact-emails.ts
  *
  * A contact is `coalesce(user_id, email)`: a signed-in booker by their account (`u<userId>`), a guest by the
  * address they booked with (`g<bookingId>`, the newest booking of that address the viewer may see: an
@@ -66,6 +68,7 @@ export const contactRoutes = new Hono()
   .route('/', contactSetupRoutes)
   .route('/', contactImportRoutes)
   .route('/', contactDealRoutes)
+  .route('/', contactEmailRoutes)
   .route('/', contactPeopleRoutes)
   .get('/', listQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');

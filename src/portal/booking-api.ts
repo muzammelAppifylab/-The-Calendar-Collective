@@ -49,7 +49,8 @@ import type {RatingReport} from '../lib/ratings';
 import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
-import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
+import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
+import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
@@ -98,6 +99,10 @@ export interface AutomationPayload {
   body: string;
   active: boolean;
   askAttending: boolean;
+  /** Recipient `address` only. */
+  addressId: number | null;
+  conditions: Condition[];
+  answerFallback: string;
 }
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
@@ -156,6 +161,7 @@ export interface AppointmentPayload extends LimitFields {
   bookingLayout?: BookingLayout;
   calendarTitle?: string;
   calendarText?: string;
+  replyTo?: string | null;
   /** An uploaded picture (`startBanner`, `completeBanner`); null = none. */
   bannerFileId?: string | null;
   notifyCancelled: boolean;
@@ -448,6 +454,12 @@ export const bookingApi = {
 
   // ---- automations (site:appointment:manage for all | manage_own for appointments they host) ----
   /** One scope's rules in order: an appointment's, or (no id) the ones for every appointment. */
+  noticeChoices: () => read<NoticeChoicesAnswer>(siteFetch(`${BASE}/notice-choices`)),
+  saveNoticeChoices: (body: Partial<NoticeChoices> & {news?: boolean}) => read<NoticeChoicesAnswer>(siteFetch(`${BASE}/notice-choices`, json('PUT', body))),
+  noticeAddresses: () => read<{items: NoticeAddressItem[]; max: number}>(siteFetch(`${BASE}/notice-addresses`)),
+  addNoticeAddress: (body: {label: string; email: string}) => read<{item: NoticeAddressItem; asked: 'sent' | 'not_sent'}>(siteFetch(`${BASE}/notice-addresses`, json('POST', body))),
+  askNoticeAddress: (id: number) => read<{item: NoticeAddressItem; asked: 'sent' | 'not_sent'}>(siteFetch(`${BASE}/notice-addresses/${id}/ask`, json('POST', {}))),
+  removeNoticeAddress: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/notice-addresses/${id}`, json('DELETE'))),
   automations: (appointmentId: number | null) =>
     read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations${qs({appointmentId: appointmentId ? String(appointmentId) : undefined})}`)),
   createAutomation: (body: AutomationPayload & {appointmentId: number | null; trigger: Trigger}) =>
@@ -456,7 +468,7 @@ export const bookingApi = {
   deleteAutomation: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/automations/${id}`, json('DELETE'))),
   orderAutomations: (appointmentId: number | null, ids: number[]) =>
     read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations/order`, json('PUT', {appointmentId, ids}))),
-  previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient'>) =>
+  previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient' | 'answerFallback'>) =>
     read<{preview: {subject: string; text: string | null}}>(siteFetch(`${BASE}/automations/preview`, json('POST', body))),
 
   // ---- single-use links (site:appointment:manage for all | manage_own for appointments they host) ----
