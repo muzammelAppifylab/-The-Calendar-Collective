@@ -234,14 +234,16 @@ function SettingsDrawer({calendar, services, mayCancel, onClose, onDone}: {calen
         </Field>
         <Checkbox label="Block my times" description="Nobody can book you while something is in this calendar." checked={blocks} onChange={setBlocks} />
         {blocks && services.length > 1 && (
-          <fieldset className="form-section">
-            <legend>Services it blocks</legend>
-            <div className="limit-services">
-              {services.map(s => (
-                <Checkbox key={s.id} label={s.title} checked={!skips.includes(s.id)} onChange={on => setSkips(current => (on ? current.filter(id => id !== s.id) : [...current, s.id]))} />
-              ))}
-            </div>
-          </fieldset>
+          <div className="appt-form">
+            <fieldset className="form-section">
+              <legend>Services it blocks</legend>
+              <div className="limit-services">
+                {services.map(s => (
+                  <Checkbox key={s.id} label={s.title} checked={!skips.includes(s.id)} onChange={on => setSkips(current => (on ? current.filter(id => id !== s.id) : [...current, s.id]))} />
+                ))}
+              </div>
+            </fieldset>
+          </div>
         )}
         {google && (
           <Checkbox
@@ -317,7 +319,7 @@ function CalendarItem({calendar, data, readOnly, onOpen, onDone}: {calendar: Hos
   return (
     <li className="calendar-item">
       <div className="calendar-item-head">
-        <div>
+        <div className="calendar-item-text">
           <strong className="calendar-id">{title}</strong> {calendar.problem ? <Badge tone="warning">Needs attention</Badge> : <Badge tone="success">Connected</Badge>}
           <br />
           <span className="muted">
@@ -340,9 +342,11 @@ function CalendarItem({calendar, data, readOnly, onOpen, onDone}: {calendar: Hos
         <Notice tone="warning" title={`${calendar.vanished} bookings’ entries disappeared at once`}>
           <p>That looks like an accident, so no booking was cancelled, and deleting an entry no longer cancels one. Cancel here what you did mean to. To use it again, turn it on in this calendar’s settings: the entries are then written again.</p>
           {!readOnly && (
-            <Button size="sm" variant="secondary" pending={seen.isPending} pendingLabel="Saving…" onClick={() => seen.mutate()}>
-              OK, I have seen it
-            </Button>
+            <div className="calendar-item-actions">
+              <Button size="sm" variant="secondary" pending={seen.isPending} pendingLabel="Saving…" onClick={() => seen.mutate()}>
+                OK, I have seen it
+              </Button>
+            </div>
           )}
         </Notice>
       )}

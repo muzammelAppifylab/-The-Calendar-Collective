@@ -100,7 +100,8 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
   const {items, services} = groups.data;
   if (services.length < 2 && !items.length) return null;
   return (
-    <div className="overrides-editor">
+    // `appt-form`: the look of the lists and parts in the appointment form.
+    <div className="appt-form overrides-editor">
       <div className="editor-head">
         <p className="editor-title">Several services together</p>
         {!readOnly && open === null && (

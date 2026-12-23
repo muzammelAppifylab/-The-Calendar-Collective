@@ -275,10 +275,11 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
             <Field id="f-why-day" label="Day">
               <input id="f-why-day" type="date" value={day} onChange={event => setDay(event.target.value)} />
             </Field>
-            <Field id="f-why-time" label="Time" hint={`In your time zone (${browserTimeZone().replaceAll('_', ' ')}).`}>
-              <input id="f-why-time" type="time" value={time} onChange={event => setTime(event.target.value)} aria-describedby="f-why-time-hint" />
+            <Field id="f-why-time" label="Time">
+              <input id="f-why-time" type="time" value={time} onChange={event => setTime(event.target.value)} aria-describedby="f-why-zone" />
             </Field>
           </div>
+          <p className="field-hint why-zone" id="f-why-zone">{`In your time zone (${browserTimeZone().replaceAll('_', ' ')}).`}</p>
           <div aria-live="polite">
             {answer.error ? <ErrorNote error={answer.error} title="This time could not be checked" /> : asked && answer.data ? <Answer answer={answer.data} onClose={onClose} onSchedule={onSchedule} /> : null}
           </div>

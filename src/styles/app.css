@@ -3667,6 +3667,14 @@ legend > .field-label-row {
   margin-top: var(--space-1);
 }
 
+.why-fix .link-button {
+  text-decoration: underline;
+}
+
+.why-zone {
+  margin: 0;
+}
+
 /* ---- Availability: a host's calendars ---- */
 .calendar-list {
   display: grid;
@@ -3689,8 +3697,24 @@ legend > .field-label-row {
   gap: var(--space-2) var(--space-3);
 }
 
+.calendar-item-text {
+  flex: 1 1 18rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.calendar-item p {
+  margin: 0;
+}
+
 .calendar-item-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+.calendar-item p + .calendar-item-actions,
+.limit-group + li,
+.overrides-editor > .overrides-list + .form-section {
+  margin-top: var(--space-3);
 }
