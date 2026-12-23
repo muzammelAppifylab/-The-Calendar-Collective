@@ -4,6 +4,7 @@
 --   (`appointments.one_off`), so the chosen time is booked like any other. Its page's address is signed from the id.
 -- `poll_times`: what is proposed. `poll_votes`: who answered, once per address; `told`: which booking and time they were last
 --   emailed about.
+-- `quick_rooms`: a meeting somebody starts now, without a booking; people come in with a link signed from its id.
 --
 -- Locks: new tables only.
 BEGIN;
@@ -57,5 +58,18 @@ CREATE TABLE "poll_vote_times" (
   CONSTRAINT "poll_vote_times_time_id_fkey" FOREIGN KEY ("time_id") REFERENCES "poll_times" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 CREATE INDEX "poll_vote_times_time_id_idx" ON "poll_vote_times" ("time_id");
+
+CREATE TABLE "quick_rooms" (
+  "id" SERIAL NOT NULL,
+  "title" VARCHAR(120) NOT NULL,
+  "host_id" INTEGER NOT NULL,
+  "duration_min" INTEGER NOT NULL,
+  "meeting_id" VARCHAR(40),
+  "ends_at" TIMESTAMPTZ(3) NOT NULL,
+  "ended_at" TIMESTAMPTZ(3),
+  "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT "quick_rooms_pkey" PRIMARY KEY ("id")
+);
+CREATE INDEX "quick_rooms_host_id_ends_at_idx" ON "quick_rooms" ("host_id", "ends_at");
 
 COMMIT;

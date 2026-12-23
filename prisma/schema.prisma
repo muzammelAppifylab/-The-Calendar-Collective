@@ -2133,3 +2133,20 @@ model PollVoteTime {
   @@index([timeId])
   @@map("poll_vote_times")
 }
+
+/// A meeting started now, without a booking (src/server/routes/rooms.ts). `/room-invite/<id>.<token>/` lets people in while it runs.
+model QuickRoom {
+  id          Int       @id @default(autoincrement())
+  title       String    @db.VarChar(120)
+  /// Who started it (`users.id`, no foreign key).
+  hostId      Int       @map("host_id")
+  durationMin Int       @map("duration_min")
+  /// The platform's meeting; null = it could not be made.
+  meetingId   String?   @map("meeting_id") @db.VarChar(40)
+  endsAt      DateTime  @map("ends_at") @db.Timestamptz(3)
+  endedAt     DateTime? @map("ended_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([hostId, endsAt])
+  @@map("quick_rooms")
+}

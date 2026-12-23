@@ -53,6 +53,7 @@ import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
+import type {QuickRoom} from '../lib/rooms';
 import type {PollDetail, PollSummary} from '../lib/polls';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
@@ -327,6 +328,14 @@ export const bookingApi = {
     const init = json('POST', body);
     return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
+  // ---- rooms without a booking ----
+  rooms: () => read<{rooms: QuickRoom[]}>(siteFetch(`${BASE}/rooms`)),
+  startRoom: (body: {title: string; durationMin: number}, key: string) => {
+    const init = json('POST', body);
+    return read<{room: QuickRoom}>(siteFetch(`${BASE}/rooms`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  openRoom: (id: number) => read<{url: string}>(siteFetch(`${BASE}/rooms/${id}/open`, json('POST', {}))),
+  endRoom: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/rooms/${id}/end`, json('POST', {}))),
   // ---- meeting polls ----
   polls: (before?: string) => read<{items: PollSummary[]; nextBefore: number | null}>(siteFetch(`${BASE}/polls${qs({before})}`)),
   poll: (id: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}`)),

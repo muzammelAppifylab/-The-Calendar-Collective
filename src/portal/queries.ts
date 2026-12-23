@@ -399,6 +399,9 @@ export const pollQuery = (id: number) => queryOptions({queryKey: ['polls', 'one'
 export const pollFreeQuery = (days: {from: string; to: string; tz: string}, durationMin: number, hostId: number | null) =>
   queryOptions({queryKey: ['polls', 'free', days, durationMin, hostId], queryFn: () => bookingApi.pollFree(days, durationMin, hostId), staleTime: 0});
 
+/** The rooms I have open now, without a booking. */
+export const roomsQuery = queryOptions({queryKey: ['rooms'], queryFn: () => bookingApi.rooms(), staleTime: 0});
+
 /** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
 export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};
 

@@ -338,7 +338,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
   return sent;
 }
 
-/** What was missed, then the answers of polls whose times are all long past: names and addresses are not kept for nothing. */
+/** What was missed, then the answers of polls whose times are all long past (names and addresses are not kept for nothing) and old rooms. */
 export async function pollCleanup(db: PrismaClient): Promise<void> {
   await tellVoters(db);
   await db.$executeRaw`
@@ -347,4 +347,5 @@ export async function pollCleanup(db: PrismaClient): Promise<void> {
         AND NOT EXISTS (SELECT 1 FROM "poll_times" t WHERE t."poll_id" = v."poll_id" AND t."starts_at" > now() - make_interval(days => ${P.keepDays}::int))
         AND NOT EXISTS (SELECT 1 FROM "meeting_polls" p JOIN "bookings" b ON b."id" = p."booking_id" WHERE p."id" = v."poll_id" AND b."starts_at" > now() - make_interval(days => ${P.keepDays}::int))
       LIMIT 1000)`;
+  await db.quickRoom.deleteMany({where: {endsAt: {lt: new Date(Date.now() - P.keepDays * 86_400_000)}}});
 }

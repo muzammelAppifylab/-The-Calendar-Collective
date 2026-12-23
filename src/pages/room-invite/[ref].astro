@@ -1,0 +1,85 @@
+---
+/**
+ * `/room-invite/<id>.<token>/`: the way into a room without a booking (src/server/routes/rooms.ts). Asks for a name, then the
+ * Site API gives this person a fresh link of their own. Rendered on request, `noindex`, no Referer, never cached.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {ROOM_LIMITS, type RoomPage} from '../../lib/rooms';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const ref = Astro.params.ref ?? '';
+const valid = /^\d{1,10}\.[A-Za-z0-9_-]{43}$/.test(ref);
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  valid ? api.rooms['by-link'][':ref'].$get({param: {ref}}).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const room = answer?.ok ? await read<RoomPage>(Promise.resolve(answer)) : null;
+const missing = !valid || answer?.status === 404;
+if (!room) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+} else if (!room.open) Astro.response.status = 410;
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const title = !room ? (missing ? 'This link doesn’t work' : 'Not available right now') : room.title;
+const lede = !room
+  ? missing ? 'It may have been cut off. Ask for the link again.' : 'Something went wrong on our side. Try again in a minute.'
+  : !room.open ? 'This room has ended.'
+  : room.host ? `${room.host} invites you to an online meeting.` : 'You are invited to an online meeting.';
+---
+
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">Online meeting</p>
+      <h1 class="t-display-m">{title}</h1>
+      <p class="lede">{lede}</p>
+      {
+        room?.open && (
+          <form class="form rate-form" data-room={ref} novalidate>
+            <div class="field">
+              <label for="room-name">Your name</label>
+              <input id="room-name" name="name" type="text" autocomplete="name" maxlength={ROOM_LIMITS.name} required />
+            </div>
+            <p class="notice notice-error" data-form-status role="alert" hidden />
+            <button class="button button-lg" type="submit">
+              Join
+            </button>
+          </form>
+        )
+      }
+      <ContactLine contact={contact} />
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {bindForm, postJson} from '../../lib/form';
+  import {rules} from '../../lib/rules';
+  import {siteFetch} from '../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const form = document.querySelector<HTMLFormElement>('[data-room]');
+    if (!form) return;
+    bindForm(form, {
+      rules: {name: [rules.required('Enter your name.')]},
+      pendingLabel: 'Joining…',
+      submit: async ({name}) => {
+        const {data, result} = await postJson(siteFetch, `/site-api/rooms/by-link/${form.dataset.room}/join`, {name});
+        return result.ok && typeof data?.url === 'string' && /^https?:\/\//.test(data.url) ? {ok: true, redirect: data.url} : result.ok ? {ok: false} : result;
+      },
+    });
+  });
+</script>
