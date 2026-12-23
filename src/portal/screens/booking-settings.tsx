@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
+import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
@@ -108,6 +109,10 @@ export function BookingSettings() {
 
       <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
         {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
+      </Card>
+
+      <Card title="First day of the week" description="In the calendar clients book from, in your own calendar and in “This week”.">
+        {settings.data ? <WeekStartSetting value={settings.data.settings.weekStartsOn} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
       </Card>
 
       <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">

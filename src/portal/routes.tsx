@@ -25,6 +25,7 @@ import {
   type ActivityFilter,
   analyticsFilterOf,
   analyticsQuery,
+  popularTimesQuery,
   type AnalyticsSearch,
   appointmentsQuery,
   bookingCalendarQuery,
@@ -565,7 +566,11 @@ const bookingsRoute = createRoute({
   loader: ({context: {queryClient}, deps}) =>
     warm(
       deps.calendar
-        ? queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date()), tz: browserTimeZone(), type: ''}))
+        ? queryClient
+            .ensureQueryData(bookingSettingsQuery)
+            .then(s => s.settings.weekStartsOn)
+            .catch(() => 1)
+            .then(first => queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date(), first), tz: browserTimeZone(), type: ''})))
         : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab, deps.needs))))
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
@@ -599,7 +604,10 @@ const analyticsRoute = createRoute({
     return {...(from && to ? {from, to} : {}), ...(appointment ? {appointment} : {}), ...(host ? {host} : {})};
   },
   loaderDeps: ({search}) => search,
-  loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureQueryData(analyticsQuery(analyticsFilterOf(deps)))),
+  loader: ({context: {queryClient}, deps}) => {
+    const filter = analyticsFilterOf(deps);
+    return warm(queryClient.ensureQueryData(analyticsQuery(filter)), queryClient.ensureQueryData(popularTimesQuery(filter)), queryClient.ensureQueryData(bookingSettingsQuery));
+  },
   component: lazyRouteComponent(() => import('./screens/analytics'), 'Analytics'),
 });
 const embedsRoute = createRoute({

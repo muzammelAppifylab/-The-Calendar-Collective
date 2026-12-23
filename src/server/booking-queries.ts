@@ -13,12 +13,14 @@ import {
   QUESTION_KINDS,
   type QuestionKind,
 } from '../lib/booking';
+import {weekStartOf} from '../lib/week';
 import type {PrismaClient} from '../platform/db';
 import {permissionScope} from '../platform/guards';
 import type {Viewer} from '../platform/types';
 import {PLATFORM_MEETING} from './booking-notices';
 import {appointmentLocationSelect} from './locations';
-import {addDays, dateIn, daysBetween, isCalendarDate, isTimeZone, weekdayOf, zonedToUtc} from './slots';
+import {loadBookingSettings} from './routes/booking-settings';
+import {addDays, dateIn, daysBetween, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
 
 /**
  * The staff bookings list's queries, shared by its route (`routes/bookings.ts`), the Contacts route and the CSV
@@ -84,7 +86,7 @@ export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | 
 }
 
 /** The [start, end) of a filter in the admin's zone, and its order. Pure. */
-export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = ''): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
+export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = '', weekStartsOn = 1): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
   const today = dateIn(now, tz);
   const day = (date: string) => zonedToUtc(date, 0, tz);
   switch (when) {
@@ -95,9 +97,8 @@ export function filterWindow(when: BookingFilter, tz: string, now: Date, from = 
     case 'today':
       return {start: day(today), end: day(addDays(today, 1)), order: 'asc'};
     case 'week': {
-      // Weeks start on Monday.
-      const monday = addDays(today, -((weekdayOf(today) + 6) % 7));
-      return {start: day(monday), end: day(addDays(monday, 7)), order: 'asc'};
+      const first = weekStartOf(today, weekStartsOn);
+      return {start: day(first), end: day(addDays(first, 7)), order: 'asc'};
     }
     case 'month': {
       const first = `${today.slice(0, 7)}-01`;
@@ -211,7 +212,8 @@ export async function adminBookingsWhere(
   q: AdminFilter,
   o: {all: boolean; me: number; fullEmails: boolean; now: Date}
 ): Promise<{where: Prisma.BookingWhereInput; order: 'asc' | 'desc'}> {
-  const window = filterWindow(q.when, q.tz, o.now, q.from, q.to);
+  // Weeks start on the owner's day (Booking settings, cached).
+  const window = filterWindow(q.when, q.tz, o.now, q.from, q.to, q.when === 'week' ? (await loadBookingSettings(db)).weekStartsOn : undefined);
   let searchWhere: Prisma.BookingWhereInput | undefined;
   if (q.search) {
     // Names: any part of them, on the `bookings_{first,last}_name_trgm_idx` GIN indexes (performance.md "Search").

@@ -322,7 +322,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     expect((await member.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(403);
     expect((await admin.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(200);
-    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false, guestPayEnabled: false, contactEmail: null, contactPhone: null, privacyUrl: null, bookingTheme: 'LIGHT', wordHost: null, wordGuest: null, wordEvent: null});
+    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false, guestPayEnabled: false, contactEmail: null, contactPhone: null, privacyUrl: null, bookingTheme: 'LIGHT', wordHost: null, wordGuest: null, wordEvent: null, weekStartsOn: 1});
     const refused = await new Browser(app, '198.51.100.9').post('/site-api/bookings', guest());
     expect(refused.status).toBe(401);
     expect(refused.json.error).toBe('sign_in_required');

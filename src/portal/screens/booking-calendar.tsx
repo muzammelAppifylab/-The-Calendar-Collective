@@ -1,11 +1,12 @@
 import {keepPreviousData, useQuery} from '@tanstack/react-query';
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
 import type {CalendarBooking} from '../../lib/booking';
 import {BOOKING_STATUS, formatTime, formatTimeRange, localDateKey, tagClass} from '../booking-shared';
 import {CALENDAR_MODES, type CalendarMode, calendarTitle, stepAnchor, visibleDays, visibleRange} from '../calendar-dates';
-import {bookingCalendarQuery, type BookingView} from '../queries';
+import {bookingCalendarQuery, bookingSettingsQuery, type BookingView} from '../queries';
 import {Button, ErrorNote, IconButton, LoadingBlock, Notice, SegmentedControl} from '../ui';
+import {useBookingDrag} from './calendar-drag';
 
 const MODE_LABELS: Record<CalendarMode, string> = {
   month: 'Month',
@@ -52,15 +53,20 @@ function useNow() {
 /**
  * The bookings calendar (`/dashboard/bookings?view=calendar`): Month, Week and Day, in the
  * admin's zone. Cancelled bookings are left out. A booking opens the same details drawer as the
- * list (`onOpen`). One request per visible range, at most 42 days and 500 bookings.
+ * list (`onOpen`). One request per visible range, at most 42 days and 500 bookings. In Week and Day a
+ * booking can be dragged to another time (calendar-drag.tsx).
  */
 export function BookingCalendar({type, tz, onOpen}: {type: BookingView['type']; tz: string; onOpen: (id: number) => void}) {
   const [mode, setMode] = useState<CalendarMode>('month');
   const [anchor, setAnchor] = useState(() => new Date());
   const now = useNow();
-  const range = visibleRange(mode, anchor);
+  const settings = useQuery(bookingSettingsQuery);
+  const weekStartsOn = settings.data?.settings.weekStartsOn ?? 1;
+  const range = visibleRange(mode, anchor, weekStartsOn);
   const query = useQuery({
     ...bookingCalendarQuery({...range, tz, type}),
+    // The first day of the week decides which days to ask for.
+    enabled: !settings.isPending,
     placeholderData: keepPreviousData,
   });
   const items = query.data?.items ?? [];
@@ -73,7 +79,7 @@ export function BookingCalendar({type, tz, onOpen}: {type: BookingView['type']; 
     else byDay.set(key, [b]);
   }
 
-  const days = visibleDays(mode, anchor);
+  const days = visibleDays(mode, anchor, weekStartsOn);
   const todayKey = localDateKey(now);
   const openDay = (day: Date) => {
     setAnchor(day);
@@ -91,7 +97,7 @@ export function BookingCalendar({type, tz, onOpen}: {type: BookingView['type']; 
           <IconButton icon="chevron-left" size="sm" label={`Previous ${STEP_LABELS[mode]}`} onClick={() => setAnchor(a => stepAnchor(mode, a, -1))} />
           <IconButton icon="chevron-right" size="sm" label={`Next ${STEP_LABELS[mode]}`} onClick={() => setAnchor(a => stepAnchor(mode, a, 1))} />
           <h3 className="cal-title" aria-live="polite">
-            {calendarTitle(mode, anchor)}
+            {calendarTitle(mode, anchor, weekStartsOn)}
           </h3>
           {query.data && (
             <span className="cal-count">
@@ -124,7 +130,10 @@ export function BookingCalendar({type, tz, onOpen}: {type: BookingView['type']; 
       ) : mode === 'month' ? (
         <MonthGrid days={days} anchor={anchor} todayKey={todayKey} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} />
       ) : (
-        <TimeGrid days={days} todayKey={todayKey} now={now} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} single={mode === 'day'} />
+        <>
+          <TimeGrid days={days} todayKey={todayKey} now={now} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} single={mode === 'day'} range={{...range, tz}} />
+          {items.some(b => b.canMove) && <p className="cal-hint">Drag a booking to move it (on a touch screen, hold it first), or open it and choose Move.</p>}
+        </>
       )}
       {query.error && query.data && <ErrorNote error={query.error} />}
     </section>
@@ -282,6 +291,7 @@ function TimeGrid({
   onOpen,
   onOpenDay,
   single,
+  range,
 }: {
   days: Date[];
   todayKey: string;
@@ -290,6 +300,7 @@ function TimeGrid({
   onOpen: (id: number) => void;
   onOpenDay: (day: Date) => void;
   single: boolean;
+  range: {from: string; to: string; tz: string};
 }) {
   // 8:00–18:00 by default, widened to fit every booking in view.
   let startHour = 8;
@@ -304,6 +315,8 @@ function TimeGrid({
   }
   const hours = Array.from({length: endHour - startHour}, (_, i) => startHour + i);
   const nowHours = now.getHours() + now.getMinutes() / 60;
+  const body = useRef<HTMLDivElement | null>(null);
+  const {dragged, onPointerDown} = useBookingDrag({body, startHour, endHour, range});
 
   return (
     <div className="cal-time" data-days={days.length}>
@@ -332,7 +345,13 @@ function TimeGrid({
           );
         })}
       </div>
-      <div className="cal-time-body" ref={place({hours: hours.length})}>
+      <div
+        className="cal-time-body"
+        data-dragging={(dragged && !dragged.dropped) || undefined}
+        ref={el => {
+          body.current = el;
+          place({hours: hours.length})(el);
+        }}>
         <div className="cal-gutter" aria-hidden="true">
           {hours.map(h => (
             <span key={h} className="cal-hour">
@@ -345,7 +364,7 @@ function TimeGrid({
           const laid = layDay(byDay.get(key) ?? [], day, startHour, endHour);
           const isToday = key === todayKey;
           return (
-            <div key={key} className="cal-col" data-today={isToday || undefined}>
+            <div key={key} className="cal-col" data-day={key} data-today={isToday || undefined}>
               <ul className="cal-events" aria-label={dayLong.format(day)}>
                 {laid.map(({b, top, len, lane, lanes}) => {
                   const compact = len * 60 < COMPACT_MIN;
@@ -356,6 +375,9 @@ function TimeGrid({
                         className={`cal-event ${tagClass(b.appointment)}`}
                         data-status={BOOKING_STATUS[b.status]?.data}
                         data-compact={compact || undefined}
+                        data-movable={b.canMove || undefined}
+                        data-lifted={dragged?.booking.id === b.id || undefined}
+                        onPointerDown={event => onPointerDown(event, b)}
                         aria-label={describe(b)}
                         title={describe(b)}
                         onClick={() => onOpen(b.id)}>
@@ -371,6 +393,15 @@ function TimeGrid({
                   );
                 })}
               </ul>
+              {dragged?.at.day === key && (
+                <div
+                  className={`cal-drop ${tagClass(dragged.booking.appointment)}`}
+                  data-state={dragged.at.state}
+                  ref={place({top: dragged.at.minute / 60 - startHour, len: Math.min(endHour - dragged.at.minute / 60, Math.max(0.25, (Date.parse(dragged.booking.endsAt) - Date.parse(dragged.booking.startsAt)) / 3_600_000))})}>
+                  <strong className="num">{formatTime(dragged.at.start)}</strong>
+                  <span>{dragged.at.state === 'taken' ? 'Not free' : dragged.booking.invitee.name}</span>
+                </div>
+              )}
               {isToday && nowHours >= startHour && nowHours < endHour && (
                 <span className="cal-now" aria-hidden="true" ref={place({top: nowHours - startHour})} />
               )}

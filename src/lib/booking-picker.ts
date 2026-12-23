@@ -24,6 +24,8 @@ export interface PickerOptions {
   slug: string;
   /** Seats per time (1 = one-to-one): group times show the seat meter. */
   capacity: number;
+  /** The day a week starts on, 0 = Sunday … 6 = Saturday (Booking settings). Default Monday. */
+  weekStartsOn?: number;
   /** Days ahead people may book (the calendar stops there). */
   windowDays: number;
   /**
@@ -89,8 +91,8 @@ export function timeZones(current: string): string[] {
   return list;
 }
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
+export const pad = (n: number) => String(n).padStart(2, '0');
+export const toDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const toIso = (d: Date) => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 export const addDays = (iso: string, days: number) => {
   const d = toDate(iso);
@@ -107,8 +109,8 @@ const addMonths = (month: string, n: number) => {
   const d = new Date(Date.UTC(y!, m! - 1 + n, 1));
   return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}`;
 };
-/** Monday = 0 … Sunday = 6. */
-const weekdayMon = (iso: string) => (toDate(iso).getUTCDay() + 6) % 7;
+/** How far into its week a day is: 0 = the first day of the week … 6. */
+const weekdayOf = (iso: string, weekStartsOn: number) => (toDate(iso).getUTCDay() - weekStartsOn + 7) % 7;
 
 /** Today's date in a zone, `YYYY-MM-DD`. */
 export function todayIn(timeZone: string): string {
@@ -128,7 +130,7 @@ export function dateIn(instant: string | Date, timeZone: string): string {
   }
 }
 
-const fmt = (options: Intl.DateTimeFormatOptions) => {
+export const fmt = (options: Intl.DateTimeFormatOptions) => {
   try {
     return new Intl.DateTimeFormat(undefined, options);
   } catch {
@@ -204,19 +206,19 @@ const columnDate = (iso: string) => {
   return `${fmt({weekday: 'short', timeZone: 'UTC'}).format(d)} ${pad(d.getUTCDate())}`;
 };
 const monthTitle = (month: string) => fmt({month: 'long', year: 'numeric', timeZone: 'UTC'}).format(toDate(`${month}-01`));
-const weekdayNames = () => {
+const weekdayNames = (weekStartsOn: number) => {
   const long = fmt({weekday: 'long', timeZone: 'UTC'});
   const short = fmt({weekday: 'short', timeZone: 'UTC'});
-  // 2024-01-01 was a Monday.
+  // 2024-01-07 was a Sunday.
   return Array.from({length: 7}, (_, i) => {
-    const d = toDate(addDays('2024-01-01', i));
+    const d = toDate(addDays('2024-01-07', weekStartsOn + i));
     return {long: long.format(d), short: short.format(d)};
   });
 };
 
 /* ------------------------------------------------------------------- DOM -- */
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
+export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') => {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text) node.textContent = text;
@@ -225,7 +227,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 
 const SVG = 'http://www.w3.org/2000/svg';
 /** A 16px stroke chevron (decorative). */
-function chevron(dir: 'left' | 'right') {
+export function chevron(dir: 'left' | 'right') {
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('width', '18');
   svg.setAttribute('height', '18');
@@ -242,10 +244,148 @@ function chevron(dir: 'left' | 'right') {
   return svg;
 }
 
-/* ---------------------------------------------------------------- picker -- */
-
 /** As far ahead as anything is bookable (`BOOKING_LIMITS.bookingWindowDays.max`). */
 const MAX_AHEAD_DAYS = 365;
+
+/* ---------------------------------------- parts shared with the week views -- */
+
+/** Today, and the first and last day shown, in the zone the times are in. */
+export function bookableDays(options: PickerOptions, tz: string): {today: string; firstDay: string; lastDay: string} {
+  const today = todayIn(tz);
+  const margin = options.fixedZone ? 0 : 1;
+  const from = options.firstDay && options.lastDay ? addDays(options.firstDay, -margin) : today;
+  const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : addDays(today, Math.max(0, options.windowDays));
+  return {today, firstDay: from > today ? from : today, lastDay: until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until};
+}
+
+/** The days with open times in a range (at most `BOOKING_LIMITS.slotRangeDays`), for the duration chosen; null = it failed. */
+export async function readSlots(options: PickerOptions, range: {from: string; to: string; tz: string}): Promise<SlotDay[] | null> {
+  try {
+    const qs = new URLSearchParams(range);
+    const duration = options.duration?.() ?? null;
+    if (duration) qs.set('duration', String(duration));
+    const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(options.slug)}/slots?${qs}`, {headers: {accept: 'application/json'}});
+    if (!res.ok) return null;
+    const answer = (await res.json()) as SlotsAnswer;
+    applyTag(options.root, answer.tag);
+    return answer.days.filter(day => day.slots.length > 0);
+  } catch {
+    return null;
+  }
+}
+
+/** The type's colour (`.tag-N`, booking.css) on the picker's root, unless it has one. */
+function applyTag(root: HTMLElement, tag: number | null | undefined) {
+  if (typeof tag !== 'number' || !Number.isInteger(tag) || tag < 1 || tag > 6) return;
+  if ([...root.classList].some(c => /^tag-[1-6]$/.test(c))) return;
+  root.classList.add(`tag-${tag}`);
+}
+
+/** The 12h / 24h toggle. The choice is saved before `onChange`. */
+export function hourToggle(onChange: (value: boolean) => void): HTMLElement {
+  const seg = el('div', 'bk-seg');
+  seg.setAttribute('role', 'group');
+  seg.setAttribute('aria-label', 'Time format');
+  for (const [label, value] of [
+    ['12h', true],
+    ['24h', false],
+  ] as const) {
+    const b = el('button', 'bk-seg-option', label);
+    b.type = 'button';
+    b.dataset.hour12 = String(value);
+    b.setAttribute('aria-pressed', String(hour12() === value));
+    b.addEventListener('click', () => {
+      if (hour12() === value) return;
+      setHour12(value);
+      onChange(value);
+    });
+    seg.append(b);
+  }
+  return seg;
+}
+
+/** One open time: its mark, the time and, in a group session, the seats left. `day`: said before the time ("Tuesday 3 March"). */
+export function slotButton(slot: Slot, tz: string, seats: number, selected: boolean, day = ''): HTMLButtonElement {
+  const button = el('button', 'slot');
+  button.type = 'button';
+  button.dataset.start = slot.start;
+  button.setAttribute('aria-pressed', String(selected));
+  const dot = el('i', 'type-dot slot-dot');
+  dot.setAttribute('aria-hidden', 'true');
+  const time = el('span', 'slot-time', timeOf(slot.start, tz));
+  button.append(dot, time);
+  const capacity = Math.max(1, seats);
+  let label = `${day ? `${day}, ` : ''}${timeOf(slot.start, tz)} to ${timeOf(slot.end, tz)}`;
+  if (capacity > 1) {
+    const meta = el('span', 'slot-meta');
+    if (capacity <= 10) {
+      const meter = el('span', 'seat-meter');
+      meter.setAttribute('role', 'img');
+      meter.setAttribute('aria-label', `${slot.remaining} of ${capacity} seats left`);
+      for (let i = 0; i < capacity; i++) meter.append(el('span', `seat${i < capacity - slot.remaining ? ' is-taken' : ''}`));
+      meta.append(meter);
+    }
+    if (slot.remaining <= 3 || capacity > 10) {
+      meta.append(el('span', `seat-chip${slot.remaining === 1 ? ' is-last' : ''}`, slot.remaining === 1 ? 'Last seat' : `${slot.remaining} left`));
+    }
+    label += `, ${slot.remaining} of ${capacity} seats left`;
+    button.append(meta);
+  }
+  button.setAttribute('aria-label', label);
+  return button;
+}
+
+/** The time zone's own controls: put into `tzHost` when there is one, else returned to go under the calendar. */
+export function zoneControls(options: PickerOptions, uid: string, tz: string, onChange: (zone: string) => void): Node[] {
+  const tzHost = options.tzHost ?? null;
+  const nameOf = (zone: string) => zone.replaceAll('_', ' ');
+  if (options.fixedZone) {
+    // Its own zone, said once: nothing to choose.
+    const line = el('span', '', `Times in ${nameOf(tz)}`);
+    if (tzHost) {
+      tzHost.replaceChildren(line);
+      return [];
+    }
+    const p = el('p', 'cal-tz');
+    p.append(line);
+    return [p];
+  }
+  const tzLine = el('p', 'cal-tz');
+  const tzName = el('span', 'bk-tz-name', nameOf(tz));
+  const tzButton = el('button', 'button link', 'change');
+  tzButton.type = 'button';
+  tzButton.setAttribute('aria-expanded', 'false');
+  tzLine.append('Times in ', tzName, ' · ', tzButton);
+  const tzField = el('div', tzHost ? 'bk-tz-field is-inline' : 'field bk-tz-field');
+  tzField.hidden = !tzHost;
+  const tzLabel = el('label', tzHost ? 'bk-tz-label' : '', tzHost ? 'Time zone' : 'Your time zone');
+  tzLabel.htmlFor = `${uid}-tz`;
+  const tzSelect = el('select', tzHost ? 'bk-tz-select' : '');
+  tzSelect.id = `${uid}-tz`;
+  tzField.append(tzLabel, tzSelect);
+  tzButton.setAttribute('aria-controls', tzSelect.id);
+  for (const zone of timeZones(tz)) {
+    const option = el('option', '', nameOf(zone));
+    option.value = zone;
+    tzSelect.append(option);
+  }
+  tzSelect.value = tz;
+  tzButton.addEventListener('click', () => {
+    tzField.hidden = !tzField.hidden;
+    tzButton.setAttribute('aria-expanded', String(!tzField.hidden));
+    if (!tzField.hidden) tzSelect.focus();
+  });
+  tzSelect.addEventListener('change', () => {
+    tzName.textContent = nameOf(tzSelect.value);
+    onChange(tzSelect.value);
+  });
+  if (!tzHost) return [tzLine, tzField];
+  // The details column's globe row: the select is always there, no "change" step.
+  tzHost.replaceChildren(tzField);
+  return [];
+}
+
+/* ---------------------------------------------------------------- picker -- */
 
 export function createPicker(options: PickerOptions): Picker | null {
   const calHost = options.root.querySelector<HTMLElement>('[data-cal]');
@@ -258,12 +398,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   let lastDay = '';
   /** Today, and the first and last day shown, in the zone the times are in. */
   const setDays = () => {
-    today = todayIn(tz);
-    const margin = options.fixedZone ? 0 : 1;
-    const from = options.firstDay && options.lastDay ? addDays(options.firstDay, -margin) : today;
-    const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : addDays(today, Math.max(0, options.windowDays));
-    firstDay = from > today ? from : today;
-    lastDay = until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until;
+    ({today, firstDay, lastDay} = bookableDays(options, tz));
   };
   setDays();
   /** Its last day has gone by: nothing will open again. */
@@ -279,7 +414,8 @@ export function createPicker(options: PickerOptions): Picker | null {
   const cache = new Map<string, Map<string, Slot[]> | 'error'>();
   const durationNow = () => options.duration?.() ?? null;
   const key = (m: string) => `${tz}|${m}|${durationNow() ?? ''}`;
-  const names = weekdayNames();
+  const firstWeekday = options.weekStartsOn ?? 1;
+  const names = weekdayNames(firstWeekday);
   const uid = `cal-${Math.random().toString(36).slice(2, 8)}`;
 
   /* ---- static shell ---- */
@@ -316,74 +452,27 @@ export function createPicker(options: PickerOptions): Picker | null {
   const tbody = el('tbody');
   grid.append(thead, tbody);
 
-  const tzLine = el('p', 'cal-tz');
-  const tzName = el('span', 'bk-tz-name');
-  const tzButton = el('button', 'button link', 'change');
-  tzButton.type = 'button';
-  tzButton.setAttribute('aria-expanded', 'false');
-  tzLine.append('Times in ', tzName, ' · ', tzButton);
-  const tzHost = options.tzHost ?? null;
-  const tzField = el('div', tzHost ? 'bk-tz-field is-inline' : 'field bk-tz-field');
-  tzField.hidden = !tzHost;
-  const tzLabel = el('label', tzHost ? 'bk-tz-label' : '', tzHost ? 'Time zone' : 'Your time zone');
-  tzLabel.htmlFor = `${uid}-tz`;
-  const tzSelect = el('select', tzHost ? 'bk-tz-select' : '');
-  tzSelect.id = `${uid}-tz`;
-  tzField.append(tzLabel, tzSelect);
-  tzButton.setAttribute('aria-controls', tzSelect.id);
-
   const status = el('p', 'bk-cal-status');
   status.setAttribute('role', 'status');
   status.hidden = true;
 
-  if (options.fixedZone) {
-    // Its own zone, said once: nothing to choose.
-    const line = el('span', '', `Times in ${tz.replaceAll('_', ' ')}`);
-    section.append(head, grid, status);
-    if (tzHost) tzHost.replaceChildren(line);
-    else {
-      const p = el('p', 'cal-tz');
-      p.append(line);
-      section.append(p);
-    }
-  } else if (tzHost) {
-    // The details column's globe row: the select is always there, no "change" step.
-    section.append(head, grid, status);
-    tzHost.replaceChildren(tzField);
-  } else {
-    section.append(head, grid, status, tzLine, tzField);
-  }
+  section.append(
+    head,
+    grid,
+    status,
+    ...zoneControls(options, uid, tz, zone => {
+      tz = zone;
+      setDays();
+      // Keep the chosen instant, if any, and show it in the new zone.
+      pendingStart = selectedSlot?.start ?? null;
+      selectedSlot = null;
+      selectedDate = null;
+      options.onSelect?.(null, tz);
+      if (monthOf(firstDay) > month) month = monthOf(firstDay);
+      void load();
+    })
+  );
   calHost.replaceChildren(section);
-
-  /* ---- time zone ---- */
-  const fillZones = () => {
-    tzName.textContent = tz.replaceAll('_', ' ');
-    if (tzSelect.options.length) return;
-    for (const zone of timeZones(tz)) {
-      const option = el('option', '', zone.replaceAll('_', ' '));
-      option.value = zone;
-      tzSelect.append(option);
-    }
-  };
-  tzButton.addEventListener('click', () => {
-    fillZones();
-    tzSelect.value = tz;
-    tzField.hidden = !tzField.hidden;
-    tzButton.setAttribute('aria-expanded', String(!tzField.hidden));
-    if (!tzField.hidden) tzSelect.focus();
-  });
-  tzSelect.addEventListener('change', () => {
-    tz = tzSelect.value;
-    setDays();
-    tzName.textContent = tz.replaceAll('_', ' ');
-    // Keep the chosen instant, if any, and show it in the new zone.
-    pendingStart = selectedSlot?.start ?? null;
-    selectedSlot = null;
-    selectedDate = null;
-    options.onSelect?.(null, tz);
-    if (monthOf(firstDay) > month) month = monthOf(firstDay);
-    void load();
-  });
 
   /* ---- data ---- */
   async function fetchMonth(m: string): Promise<Map<string, Slot[]> | 'error'> {
@@ -398,28 +487,12 @@ export function createPicker(options: PickerOptions): Picker | null {
       cache.set(key(m), days);
       return days;
     }
-    try {
-      const qs = new URLSearchParams({from, to, tz});
-      const duration = durationNow();
-      if (duration) qs.set('duration', String(duration));
-      const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(options.slug)}/slots?${qs}`, {headers: {accept: 'application/json'}});
-      if (!res.ok) return 'error';
-      const answer = (await res.json()) as SlotsAnswer;
-      applyTag(answer.tag);
-      for (const day of answer.days as SlotDay[]) if (day.slots.length) days.set(day.date, day.slots);
-      cache.set(key(m), days);
-      return days;
-    } catch {
-      return 'error';
-    }
-  }
-
-  /** The type's colour (`.tag-N`, booking.css) on the picker's root, unless it has one. */
-  function applyTag(tag: number | null | undefined) {
-    if (typeof tag !== 'number' || !Number.isInteger(tag) || tag < 1 || tag > 6) return;
-    const root = options.root;
-    if ([...root.classList].some(c => /^tag-[1-6]$/.test(c))) return;
-    root.classList.add(`tag-${tag}`);
+    const asked = key(m);
+    const answer = await readSlots(options, {from, to, tz});
+    if (!answer) return 'error';
+    for (const day of answer) days.set(day.date, day.slots);
+    cache.set(asked, days);
+    return days;
   }
 
   const monthDays = () => {
@@ -435,7 +508,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     const days = monthDays();
     const first = `${month}-01`;
     const count = daysInMonth(month);
-    const lead = weekdayMon(first);
+    const lead = weekdayOf(first, firstWeekday);
     // The one tabbable day: focus target, else selected, else today, else first available.
     const inMonth = (d: string | null) => (d && monthOf(d) === month ? d : null);
     const available = days ? [...days.keys()].sort() : [];
@@ -499,26 +572,11 @@ export function createPicker(options: PickerOptions): Picker | null {
     } else {
       h.textContent = 'Times';
     }
-    const seg = el('div', 'bk-seg');
-    seg.setAttribute('role', 'group');
-    seg.setAttribute('aria-label', 'Time format');
-    for (const [label, value] of [
-      ['12h', true],
-      ['24h', false],
-    ] as const) {
-      const b = el('button', 'bk-seg-option', label);
-      b.type = 'button';
-      b.dataset.hour12 = String(value);
-      b.setAttribute('aria-pressed', String(hour12() === value));
-      b.addEventListener('click', () => {
-        if (hour12() === value) return;
-        setHour12(value);
-        options.onSelect?.(selectedSlot, tz);
-        renderSlots('ready');
-        slotsHost!.querySelector<HTMLButtonElement>(`.bk-seg-option[data-hour12="${value}"]`)?.focus();
-      });
-      seg.append(b);
-    }
+    const seg = hourToggle(value => {
+      options.onSelect?.(selectedSlot, tz);
+      renderSlots('ready');
+      slotsHost!.querySelector<HTMLButtonElement>(`.bk-seg-option[data-hour12="${value}"]`)?.focus();
+    });
     head.append(h, seg);
     return head;
   }
@@ -586,32 +644,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   function slotRow(slot: Slot) {
     const selected = selectedSlot?.start === slot.start;
     const li = el('li', `slot-row${selected ? ' is-selected' : ''}`);
-    const button = el('button', 'slot');
-    button.type = 'button';
-    button.dataset.start = slot.start;
-    button.setAttribute('aria-pressed', String(selected));
-    const dot = el('i', 'type-dot slot-dot');
-    dot.setAttribute('aria-hidden', 'true');
-    const time = el('span', 'slot-time', timeOf(slot.start, tz));
-    button.append(dot, time);
-    const capacity = Math.max(1, options.capacity);
-    let label = `${timeOf(slot.start, tz)} to ${timeOf(slot.end, tz)}`;
-    if (capacity > 1) {
-      const meta = el('span', 'slot-meta');
-      if (capacity <= 10) {
-        const meter = el('span', 'seat-meter');
-        meter.setAttribute('role', 'img');
-        meter.setAttribute('aria-label', `${slot.remaining} of ${capacity} seats left`);
-        for (let i = 0; i < capacity; i++) meter.append(el('span', `seat${i < capacity - slot.remaining ? ' is-taken' : ''}`));
-        meta.append(meter);
-      }
-      if (slot.remaining <= 3 || capacity > 10) {
-        meta.append(el('span', `seat-chip${slot.remaining === 1 ? ' is-last' : ''}`, slot.remaining === 1 ? 'Last seat' : `${slot.remaining} left`));
-      }
-      label += `, ${slot.remaining} of ${capacity} seats left`;
-      button.append(meta);
-    }
-    button.setAttribute('aria-label', label);
+    const button = slotButton(slot, tz, options.capacity, selected);
     button.addEventListener('click', () => {
       selectedSlot = selected ? null : slot;
       options.onSelect?.(selectedSlot, tz);
@@ -743,10 +776,10 @@ export function createPicker(options: PickerOptions): Picker | null {
         target = addDays(current, 7);
         break;
       case 'Home':
-        target = addDays(current, -weekdayMon(current));
+        target = addDays(current, -weekdayOf(current, firstWeekday));
         break;
       case 'End':
-        target = addDays(current, 6 - weekdayMon(current));
+        target = addDays(current, 6 - weekdayOf(current, firstWeekday));
         break;
       case 'PageUp':
       case 'PageDown': {
@@ -780,10 +813,6 @@ export function createPicker(options: PickerOptions): Picker | null {
     tbody.querySelector<HTMLButtonElement>(`[data-date="${target}"]`)?.focus();
   });
 
-  if (!options.fixedZone) {
-    fillZones();
-    tzSelect.value = tz;
-  }
   void load();
 
   return {

@@ -8,6 +8,8 @@ import {
   APPOINTMENT_STATUSES,
   APPOINTMENT_TYPES,
   APPOINTMENT_VISIBILITIES,
+  BOOKING_LAYOUTS,
+  type BookingLayout,
   type AppointmentVisibility,
   type AppointmentAdmin,
   type AppointmentsPage,
@@ -136,6 +138,7 @@ const pageSelect = {
   approvalNoticeMin: true,
   offerTimes: true,
   holdMin: true,
+  bookingLayout: true,
 } as const;
 
 const dayOf = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
@@ -156,6 +159,7 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   approvalNoticeMin: row.approvalNoticeMin,
   offerTimes: row.offerTimes,
   holdMin: row.holdMin,
+  bookingLayout: row.bookingLayout as BookingLayout,
 });
 
 const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
@@ -216,6 +220,7 @@ export interface LiveAppointment {
   approvalNoticeMin: number;
   offerTimes: number;
   holdMin: number;
+  bookingLayout: BookingLayout;
   bannerUrl: string | null;
   /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
   scheduleId?: number | null;
@@ -246,8 +251,8 @@ export interface LivePoolHost {
   hostLimits: MeetingLimits | null;
 }
 
-/** `v28`: entries from before requests and held times are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v28:${slug}`;
+/** `v29`: entries from before the layouts are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v29:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -621,6 +626,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     approvalNoticeMin: a.approvalNoticeMin,
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
+    bookingLayout: a.bookingLayout,
   };
 }
 
@@ -710,6 +716,7 @@ export interface AppointmentInput {
   approvalNoticeMin?: number;
   offerTimes?: number;
   holdMin?: number;
+  bookingLayout?: BookingLayout;
   /** An uploaded banner (`/site-api/banners`), null = none. */
   bannerFileId?: string | null;
   reminderMin?: number | null;
@@ -1100,6 +1107,10 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     input.offerTimes = v.offerTimes === 0 ? 0 : int('offerTimes', n.min, n.max, `Clients may offer ${n.min} to ${n.max} times.`, 0);
   }
   if (has('holdMin')) input.holdMin = int('holdMin', L.holdMin.min, L.holdMin.max, `Keep a time for at most ${L.holdMin.max} minutes.`, 0);
+  if (has('bookingLayout')) {
+    if ((BOOKING_LAYOUTS as readonly unknown[]).includes(v.bookingLayout)) input.bookingLayout = v.bookingLayout as BookingLayout;
+    else fields.bookingLayout = 'Choose how the times are laid out.';
+  }
   for (const [key, what] of [['policyText', 'A policy'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
     if (has(key)) input[key] = v[key] === null ? '' : text(key, L[key], 0, `${what} needs at most ${L[key]} characters.`);
   }

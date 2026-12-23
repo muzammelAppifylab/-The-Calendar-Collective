@@ -1,10 +1,13 @@
+import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {ANALYTICS_LIMITS as L} from '../../lib/analytics';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {rangeLength, readAnalytics, statsToday} from '../analytics';
+import type {Viewer} from '../../platform/types';
+import {type AnalyticsScope, rangeLength, readAnalytics, statsToday} from '../analytics';
 import {PERMISSIONS} from '../permissions';
+import {readPopularTimes} from '../popular-times';
 import {addDays, isCalendarDate} from '../slots';
 
 /**
@@ -14,6 +17,9 @@ import {addDays, isCalendarDate} from '../slots';
  *   GET /site-api/analytics?from=&to=&appointmentId=&hostId=
  *       totals, one row per day, by appointment and by host, for the days `from`..`to` (`YYYY-MM-DD` in the
  *       analytics zone, both included; default: the last 30 days to today; at most 366 days, never after today)
+ *
+ *   GET /site-api/analytics/popular-times   the same query: when meetings take place, by weekday and hour
+ *       (src/server/popular-times.ts)
  *
  * Holders of `site:booking:read` see every booking; `site:booking:read_own` only the bookings of appointments
  * they host or were booked with (as the bookings list), and only themselves in the per-host table. With
@@ -58,20 +64,29 @@ const analyticsQuery = validator('query', (value, c) => {
   return parsed;
 });
 
-export const analyticsRoutes = new Hono().get(
-  '/',
-  analyticsQuery,
-  withViewer,
-  requireAuth,
-  requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}),
-  withDb,
-  async c => {
+/** What the viewer may count: every booking, or their own; null: they asked for another host's. */
+async function scopeOf(c: Context, hostId: number | null): Promise<AnalyticsScope | null> {
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  if ((await permissionScope(c, PERMISSIONS.BOOKING_READ)) === 'all') return {all: true};
+  return hostId === null || hostId === me ? {all: false, me} : null;
+}
+const noHost = (c: Context) => c.json(problem('not_found', 'No such host.'), 404);
+
+export const analyticsRoutes = new Hono()
+  .get('/', analyticsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');
-    const me = c.var.viewer.id!;
-    const all = (await permissionScope(c, PERMISSIONS.BOOKING_READ)) === 'all';
-    if (!all && q.hostId !== null && q.hostId !== me) return c.json(problem('not_found', 'No such host.'), 404);
-    const report = await readAnalytics(c.var.db, {...q, today: statsToday(), scope: all ? {all: true} : {all: false, me}});
+    const scope = await scopeOf(c, q.hostId);
+    if (!scope) return noHost(c);
+    const report = await readAnalytics(c.var.db, {...q, today: statsToday(), scope});
     c.header('Cache-Control', 'private, no-store');
     return c.json({report});
-  }
-);
+  })
+
+  .get('/popular-times', analyticsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const q = c.req.valid('query');
+    const scope = await scopeOf(c, q.hostId);
+    if (!scope) return noHost(c);
+    const popular = await readPopularTimes(c.var.db, {...q, scope});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({popular});
+  });

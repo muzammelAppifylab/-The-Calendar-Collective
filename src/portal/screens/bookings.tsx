@@ -819,9 +819,23 @@ export function Bookings() {
         title="Booking"
         description={d ? `${d.appointment.title} · ${formatWhen(d.startsAt)}` : undefined}
         footer={
-          <Button variant="secondary" onClick={() => setViewing(null)}>
-            Close
-          </Button>
+          <>
+            <Button variant="secondary" onClick={() => setViewing(null)}>
+              Close
+            </Button>
+            {/* The way to move a booking without dragging it on the calendar. */}
+            {d && canManage && d.canEditNote && d.status === 'CONFIRMED' && Date.parse(d.endsAt) > Date.now() && (
+              <Button
+                variant="secondary"
+                icon="calendar"
+                onClick={() => {
+                  setViewing(null);
+                  setMovingId(d.id);
+                }}>
+                Move
+              </Button>
+            )}
+          </>
         }>
         {details.error ? (
           <ErrorNote error={details.error} />

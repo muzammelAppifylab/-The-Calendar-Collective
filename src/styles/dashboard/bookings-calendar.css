@@ -433,3 +433,55 @@ span.cal-col-head {
     min-width: 44rem;
   }
 }
+
+/* ---- Dragging a booking (Week / Day): the booking stays, faded; a dashed copy shows where it would land ---- */
+.cal-event[data-movable] {
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cal-event[data-lifted] {
+  opacity: 0.45;
+}
+
+.cal-time-body[data-dragging],
+.cal-time-body[data-dragging] .cal-event {
+  cursor: grabbing;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.cal-drop {
+  position: absolute;
+  top: calc(var(--top) * var(--hour));
+  inset-inline: 2px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0 0.4rem;
+  height: calc(var(--len) * var(--hour));
+  overflow: hidden;
+  padding: 0.15rem 0.4rem;
+  border: 2px dashed var(--t, var(--accent));
+  border-radius: var(--radius-xs);
+  background: var(--card);
+  box-shadow: var(--shadow-md);
+  color: var(--ink);
+  font-size: 0.75rem;
+  line-height: 1.25;
+  pointer-events: none;
+}
+
+.cal-drop[data-state='taken'] {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.cal-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}

@@ -337,6 +337,10 @@ export interface BookingAnswer {
   values?: string[];
 }
 
+/** How a service's times are laid out: a month and one day's times, a week hour by hour, or a week with one list a day. */
+export const BOOKING_LAYOUTS = ['MONTH', 'WEEK', 'COLUMN'] as const;
+export type BookingLayout = (typeof BOOKING_LAYOUTS)[number];
+
 /** The public view of a LIVE appointment (`GET /site-api/appointments/:slug`). Never the meeting link. */
 export interface PublicAppointment {
   slug: string;
@@ -389,6 +393,8 @@ export interface PublicAppointment {
   offerTimes: number;
   /** Minutes a chosen time is kept while the form is filled in (0 = not kept). */
   holdMin: number;
+  /** How its times are laid out. */
+  bookingLayout: BookingLayout;
 }
 
 export interface Slot {
@@ -528,6 +534,7 @@ export interface AppointmentAdmin extends AppointmentSummary {
   approvalNoticeMin: number;
   offerTimes: number;
   holdMin: number;
+  bookingLayout: BookingLayout;
   calendarTitle: string;
   calendarText: string;
   banner: {fileId: string; url: string} | null;
@@ -711,6 +718,10 @@ export interface CalendarBooking {
   endsAt: string;
   appointment: {id: number; title: string; tag: number | null; type: AppointmentType};
   invitee: {name: string};
+  /** The viewer may move it: confirmed, not over, and theirs to manage. */
+  canMove: boolean;
+  /** Its client gets emails about it (never their address). */
+  emailed: boolean;
 }
 
 export interface CalendarBookings {
@@ -819,6 +830,8 @@ export interface BookingSettings {
   wordHost: string | null;
   wordGuest: string | null;
   wordEvent: string | null;
+  /** The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. */
+  weekStartsOn: number;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */
