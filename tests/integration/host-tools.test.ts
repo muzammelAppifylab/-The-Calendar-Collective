@@ -167,6 +167,10 @@ describe.skipIf(!DATABASE_URL)('host tools (integration, real Postgres)', () => 
     expect((await row(id)).startsAt.toISOString()).toBe(late);
     // A client can't ask for it.
     expect((await book({start: night, outside: true})).status).toBe(409);
+    // Start times that fit around other meetings are for clients: the chosen time is the staff's own.
+    expect((await sara.request('PATCH', `/site-api/appointments/manage/${a.id}`, {startTimes: 'FIT'})).status).toBe(200);
+    expect((await staffBook(sara, {appointmentId: a.id, start: `${day(4)}T21:10:00.000Z`, outside: true, email: 'three@example.test'})).status).toBe(201);
+    expect((await staffBook(sara, {appointmentId: a.id, start: `${day(4)}T18:25:00.000Z`, outside: true, email: 'four@example.test'})).status).toBe(201);
   });
 
   /* ------------------------------ K10 ------------------------------ */

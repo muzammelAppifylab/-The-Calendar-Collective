@@ -27,7 +27,9 @@ export function outsideHours(a: LiveAppointment, start: Date): LiveAppointment {
   const [h, m] = timeIn(start, a.timezone).split(':').map(Number);
   const startMin = h! * 60 + m!;
   // To the end of the longest meeting, past midnight too: only `start` itself is ever asked for.
-  return {...a, weekly: [{weekday: weekdayOf(dateIn(start, a.timezone)), startMin, endMin: startMin + 2 * L.durationMin.max}], overrides: []};
+  // A trip's zone, extra hours and start times that fit around meetings say nothing about a time staff chose themselves.
+  const weekly = [{weekday: weekdayOf(dateIn(start, a.timezone)), startMin, endMin: startMin + 2 * L.durationMin.max}];
+  return {...a, weekly, overrides: [], trips: [], extra: [], startTimes: 'STEP'};
 }
 
 /** Round robin narrowed to one of its hosts; null when they aren't in its pool now. Pure. */
