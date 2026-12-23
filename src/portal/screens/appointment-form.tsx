@@ -18,6 +18,7 @@ import {
   type QuestionKind,
   SLUG_RE,
 } from '../../lib/booking';
+import type {ApprovalRule} from '../../lib/approval';
 import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
@@ -175,6 +176,12 @@ const EMPTY = {
   calendarTitle: '',
   calendarText: '',
   redirectDetails: false,
+  requireAccount: false,
+  approval: 'OFF',
+  approvalNoticeMin: String(L.approvalNoticeMin.default),
+  /** '0' = one time only. */
+  offerTimes: '0',
+  holdMin: '0',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
   minNotice: '4',
@@ -245,6 +252,17 @@ const RULES = {
   calendarText: [rules.maxLength(L.calendarText)],
   position: [rules.required('Enter 0 to put it first.'), intIn(L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`)],
 };
+
+const APPROVAL_OPTIONS: {value: ApprovalRule; label: string}[] = [
+  {value: 'OFF', label: 'Never: it is booked at once'},
+  {value: 'ALWAYS', label: 'Every booking'},
+  {value: 'SHORT_NOTICE', label: 'Only when it starts soon'},
+  {value: 'FREE_EMAIL', label: 'Only with a free email address (Gmail, Yahoo…)'},
+];
+/** Choices in a list, with the saved one when it is another. */
+const withSaved = (list: readonly number[], saved: string) => (list.includes(Number(saved)) ? list : [...list, Number(saved)].sort((a, b) => a - b));
+const SOON_MINUTES = [120, 240, 720, 1440, 2880, 4320, 10080] as const;
+const HOLD_MINUTES = [0, 5, 10, 15] as const;
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
 const STEP2_FIELDS = new Set([
@@ -338,6 +356,11 @@ function fromAppointment(a: AppointmentAdmin) {
       calendarTitle: a.calendarTitle,
       calendarText: a.calendarText,
       redirectDetails: a.redirectDetails,
+      requireAccount: a.requireAccount,
+      approval: a.approval,
+      approvalNoticeMin: String(a.approvalNoticeMin),
+      offerTimes: String(a.offerTimes),
+      holdMin: String(a.holdMin),
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
       hostId: a.host ? String(a.host.id) : '',
@@ -684,6 +707,11 @@ export function AppointmentDrawer({
       calendarTitle: String(v.calendarTitle).trim(),
       calendarText: String(v.calendarText).trim(),
       redirectDetails: Boolean(v.redirectDetails) && Boolean(String(v.confirmationRedirectUrl).trim()),
+      requireAccount: Boolean(v.requireAccount),
+      approval: v.approval as ApprovalRule,
+      approvalNoticeMin: Number(v.approvalNoticeMin),
+      offerTimes: Number(v.offerTimes),
+      holdMin: Number(v.holdMin),
       bannerFileId: banner?.fileId ?? null,
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
@@ -1190,6 +1218,8 @@ export function AppointmentDrawer({
 
   const words = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
   const amount = (value: unknown, unit: unknown) => cutoffText(Number(value) * NOTICE_UNITS[unit as NoticeUnit]);
+  /** Never on a paid service or a group session (the server's rule: `offersAllowed`). */
+  const offersPossible = !priceKeys.length && !(v.group && !pooled);
   const cutoffMin = String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : L.changeCutoffMin;
   const domains = parseDomains(String(v.emailDomains)).domains;
   const invalid = (...names: string[]) => names.some(name => Boolean(err(name)));
@@ -1519,6 +1549,50 @@ export function AppointmentDrawer({
             {err('priceKeys')}
           </p>
         )}
+      </FormGroup>
+
+      <FormGroup
+        title="Before it is booked"
+        summary={words([
+          !priceKeys.length && v.approval !== 'OFF' ? (v.approval === 'ALWAYS' ? 'You approve every booking' : v.approval === 'SHORT_NOTICE' ? 'You approve last-minute bookings' : 'You approve free email addresses') : 'Booked at once',
+          offersPossible && v.offerTimes !== '0' && `clients may offer ${v.offerTimes} times`,
+          v.requireAccount && 'clients sign in',
+          v.holdMin !== '0' && `times kept ${v.holdMin} minutes`,
+        ])}
+        invalid={invalid('approval', 'approvalNoticeMin', 'offerTimes', 'holdMin')}>
+        <div className="form-stack">
+          {priceKeys.length > 0 ? (
+            <p className="field-hint">Paying books it, so nobody waits for your approval while it has a price.</p>
+          ) : (
+            <>
+              <Field id="f-approval" label="Ask me to approve" error={err('approval')} hint={v.approval === 'OFF' ? undefined : offersPossible && v.offerTimes !== '0' ? 'You approve or decline each one.' : 'You approve or decline each one. The time is kept for them until you answer.'}>
+                <Select {...fld('approval')} options={APPROVAL_OPTIONS} />
+              </Field>
+              {v.approval === 'SHORT_NOTICE' && (
+                <Field id="f-approvalNoticeMin" label="Soon means in less than" error={err('approvalNoticeMin')}>
+                  <Select {...fld('approvalNoticeMin')} options={withSaved(SOON_MINUTES, v.approvalNoticeMin).map(n => ({value: String(n), label: cutoffText(n)}))} />
+                </Field>
+              )}
+            </>
+          )}
+          {offersPossible && (
+            <Field id="f-offerTimes" label="Let clients offer several times" error={err('offerTimes')} hint={v.offerTimes === '0' ? undefined : 'You pick one when you approve. None of the times is kept for them until then.'}>
+              <Select
+                {...fld('offerTimes')}
+                options={[{value: '0', label: 'No, one time'}, ...Array.from({length: L.offerTimes.max - L.offerTimes.min + 1}, (_, i) => ({value: String(L.offerTimes.min + i), label: `Up to ${L.offerTimes.min + i} times`}))]}
+              />
+            </Field>
+          )}
+          <Checkbox
+            label="Clients sign in to book"
+            description="They sign in or create an account first, with an email address that was checked by a code."
+            checked={Boolean(v.requireAccount)}
+            onChange={on => form.set('requireAccount', on)}
+          />
+          <Field id="f-holdMin" label="Keep the time while they fill in the form" error={err('holdMin')} hint={v.holdMin === '0' ? undefined : 'Nobody else can choose that time meanwhile.'}>
+            <Select {...fld('holdMin')} options={withSaved(HOLD_MINUTES, v.holdMin).map(n => ({value: String(n), label: n ? `${n} minutes` : 'No'}))} />
+          </Field>
+        </div>
       </FormGroup>
 
       <FormGroup

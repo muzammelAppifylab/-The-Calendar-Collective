@@ -1,0 +1,248 @@
+---
+/**
+ * Step 2 of booking (`/book/<slug>/` and, inside another website, `/embed/<slug>/`): the client's details with the host's
+ * questions, or "sign in to book". Shown and sent by `src/lib/booking-flow.ts`; needs `booking.css` + `book-page.css`.
+ */
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeWindowText, LOCATION_LABELS, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
+import {formatMoney} from '../../lib/format';
+import type {Price} from '../../platform/payments';
+import Icon from '../home/Icon.astro';
+
+interface Props {
+  appointment: PublicAppointment;
+  /** What it costs, one per price key; empty when it is free. */
+  prices: Pick<Price, 'key' | 'name' | 'amountCents' | 'currency'>[];
+  /** Our own sentences in the owner's words (`sayWith`). */
+  say: (text: string) => string;
+  privacyUrl: string | null;
+  /** None inside another website: nobody can sign in there. */
+  loginHref?: string;
+  registerHref?: string;
+}
+
+const {appointment, prices, say, privacyUrl, loginHref, registerHref} = Astro.props;
+const L = BOOKING_LIMITS;
+const money = (p: Props['prices'][number]) => formatMoney(p.amountCents, p.currency, 'en-GB');
+const paid = !appointment.free;
+const submitLabel = paid ? (prices.length === 1 ? `Continue to payment · ${money(prices[0]!)}` : 'Continue to payment') : 'Confirm booking';
+const places = appointment.locations ?? [];
+// "The host calls you" is the only place: its number field shows from the start.
+const askPhone = places.length === 1 && places[0]!.kind === 'PHONE_INVITEE';
+// One-line answers: the input each kind of question gets (the server checks the same formats).
+const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>> = {
+  text: {type: 'text', autocomplete: 'off', maxlength: ANSWER_LINE_MAX},
+  email: {type: 'email', autocomplete: 'off', inputmode: 'email', maxlength: BOOKING_LIMITS.email, placeholder: 'name@example.com'},
+  phone: {type: 'tel', autocomplete: 'tel', inputmode: 'tel', maxlength: 32, placeholder: '+44 20 7946 0000'},
+  number: {type: 'text', autocomplete: 'off', inputmode: 'decimal', maxlength: 24, placeholder: '12'},
+  date: {type: 'date', autocomplete: 'off'},
+  url: {type: 'url', autocomplete: 'url', inputmode: 'url', maxlength: BOOKING_LIMITS.url, placeholder: 'https://example.com'},
+};
+---
+
+<section class="booking-step" data-step="details" aria-labelledby="details-title" hidden>
+  <button class="button link bk-back" type="button" data-back>
+    <Icon name="arrow-left" size={16} />
+    Change time
+  </button>
+  <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
+  <p class="bk-kept" data-hold-note role="status" hidden></p>
+
+  <form class="guest-form" data-book-form novalidate hidden>
+    {
+      loginHref && (
+        <p class="guest-form-signin" data-bk-guest>
+          Have an account?{' '}
+          <a href={loginHref} data-signin-link>
+            Sign in
+          </a>
+        </p>
+      )
+    }
+    <div class="bk-name-row" data-bk-guest>
+      <div class="field">
+        <label for="bk-first">First name <span class="bk-required">(required)</span></label>
+        <input id="bk-first" name="firstName" type="text" autocomplete="given-name" maxlength={L.firstName} />
+      </div>
+      <div class="field">
+        <label for="bk-last">Last name <span class="bk-required">(required)</span></label>
+        <input id="bk-last" name="lastName" type="text" autocomplete="family-name" maxlength={L.lastName} />
+      </div>
+    </div>
+    <div class="field" data-bk-guest>
+      <label for="bk-email">Email <span class="bk-required">(required)</span></label>
+      <input id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength={L.email} placeholder="name@example.com" />
+      <p class="field-hint" id="bk-email-hint">We send your confirmation and a link to change it here.</p>
+    </div>
+    <p class="bk-identity" data-bk-user hidden>
+      <Icon name="user" size={18} />
+      <span>Booking as <strong data-user-name>your account</strong></span>
+    </p>
+
+    {
+      places.length > 1 && (
+        <fieldset class="field bk-choices bk-options" id="bk-location" data-group data-places-field>
+          <legend>
+            Where would you like to meet? <span class="bk-required">(required)</span>
+          </legend>
+          {places.map(place => (
+            <label class="bk-choice" for={`bk-location-${place.position}`}>
+              <input id={`bk-location-${place.position}`} name="location" type="radio" value={place.position} data-kind={place.kind} />
+              <Icon name={locationIcon(place.kind)} size={16} />
+              <span>
+                {say(LOCATION_LABELS[place.kind])}
+                {place.kind === 'IN_PERSON' && (place.value || place.later) && <small class="bk-choice-hint">{place.value ?? 'You’ll get the address after booking'}</small>}
+              </span>
+            </label>
+          ))}
+        </fieldset>
+      )
+    }
+    {
+      places.some(p => p.kind === 'PHONE_INVITEE') && (
+        <div class="field" data-phone-field hidden={!askPhone}>
+          <label for="bk-phone">Your phone number <span class="bk-required">(required)</span></label>
+          <input id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 20 7946 0000" aria-describedby="bk-phone-hint" />
+          <p class="field-hint" id="bk-phone-hint">{say('With your country code. Only the host sees it, to call you.')}</p>
+        </div>
+      )
+    }
+
+    {
+      appointment.questions.map(q =>
+        q.kind === 'checkbox' ? (
+          <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
+            <label class="bk-check" for={`bk-q-${q.id}`}>
+              <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} type="checkbox" value="true" />
+              <span>
+                {q.label} {q.required && <span class="bk-required">(required)</span>}
+              </span>
+            </label>
+          </div>
+        ) : q.kind === 'radio' || q.kind === 'checkboxes' ? (
+          <fieldset
+            class="field bk-choices bk-options"
+            id={`bk-q-${q.id}`}
+            data-group
+            data-question={q.id}
+            data-kind={q.kind}
+            data-required={q.required ? '1' : '0'}
+            data-if={q.showIf?.position}
+            data-if-answer={q.showIf?.answer}
+            hidden={Boolean(q.showIf)}
+            aria-describedby={q.kind === 'checkboxes' ? `bk-q-${q.id}-hint` : undefined}>
+            <legend>
+              {q.label} {q.required && <span class="bk-required">(required)</span>}
+            </legend>
+            {q.kind === 'checkboxes' && (
+              <p class="field-hint" id={`bk-q-${q.id}-hint`}>
+                Choose all that apply.
+              </p>
+            )}
+            {q.options.map((option, i) => (
+              <label class="bk-choice" for={`bk-q-${q.id}-${i}`}>
+                <input id={`bk-q-${q.id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
+                <span>{option}</span>
+              </label>
+            ))}
+          </fieldset>
+        ) : (
+          <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
+            <label for={`bk-q-${q.id}`}>
+              {q.label} {q.required && <span class="bk-required">(required)</span>}
+            </label>
+            {q.kind === 'long_text' ? (
+              <textarea id={`bk-q-${q.id}`} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
+            ) : q.kind === 'select' ? (
+              <select id={`bk-q-${q.id}`} name={`answers.${q.id}`}>
+                <option value="">Choose…</option>
+                {q.options.map(option => (
+                  <option value={option}>{option}</option>
+                ))}
+              </select>
+            ) : (
+              <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} {...INPUT_ATTRS[q.kind]} />
+            )}
+          </div>
+        )
+      )
+    }
+
+    {
+      prices.length > 1 && (
+        <fieldset class="bk-choices">
+          <legend>Choose an option</legend>
+          {prices.map((p, i) => (
+            <label class="bk-choice">
+              <input type="radio" name="priceKey" value={p.key} checked={i === 0} />
+              <span>{p.name}</span>
+              <span class="bk-choice-price">{money(p)}</span>
+            </label>
+          ))}
+        </fieldset>
+      )
+    }
+    <fieldset class="bk-choices" data-gateways hidden>
+      <legend>How would you like to pay?</legend>
+      <div class="bk-choices" data-gateway-list></div>
+    </fieldset>
+
+    {
+      appointment.allowGuests && (
+        <div class="bk-guests" data-guests>
+          <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
+            {say('Add guests')}
+          </button>
+          <div class="field" id="bk-guests-field" data-guests-field hidden>
+            <label for="bk-guests">{say('Guest emails')}</label>
+            <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
+            <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. We don’t email them: your confirmation email has a link for each one to forward. Only you can change the booking.</p>
+          </div>
+        </div>
+      )
+    }
+
+    {
+      appointment.offerTimes >= L.offerTimes.min && (
+        <div class="bk-offers" data-offers>
+          <p class="bk-offers-title">Do other times suit you too?</p>
+          <ul class="bk-offer-list" data-offer-list hidden />
+          <button class="button link bk-add-guests" type="button" data-offer-add>
+            Offer another time
+          </button>
+          <p class="field-hint">{say(`Up to ${appointment.offerTimes} times in all: the host picks one.`)}</p>
+        </div>
+      )
+    }
+    {appointment.policyText && (
+      <div class="bk-policy">
+        <h3 class="bk-policy-title">Cancellation policy</h3>
+        <p>{appointment.policyText}</p>
+      </div>
+    )}
+    <p class="notice" data-request-note hidden>{say('The host answers by email. It is booked once they say yes.')}</p>
+    <p class="guest-form-policy">
+      You can cancel or reschedule {changeWindowText(appointment.cancelCutoffMin)}.
+      {privacyUrl && <>Your details are used as our <a href={privacyUrl} rel="noopener noreferrer" target="_blank">privacy policy</a> says.</>}
+    </p>
+    <p class="notice" data-form-status hidden></p>
+    <button class="button button-lg" type="submit">{submitLabel}</button>
+  </form>
+
+  {
+    loginHref && (
+      <div class="bk-signin" data-signin hidden>
+        <p>
+          {paid ? 'Sign in or create an account to book and pay for this time.' : 'Sign in or create an account to book this time.'} We’ll bring you straight back here with your time still chosen.
+        </p>
+        <div class="bk-actions">
+          <a class="button button-lg" href={loginHref} data-signin-link>
+            Sign in
+          </a>
+          <a class="button ghost button-lg" href={registerHref} data-register-link>
+            Create an account
+          </a>
+        </div>
+      </div>
+    )
+  }
+</section>

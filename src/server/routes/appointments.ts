@@ -17,6 +17,7 @@ import {
   BOOKING_LIMITS as L,
   type HostLimits,
   type DateOverrideInput,
+  type BookingSettings,
   EMAIL_RULES,
   type EmailRule,
   type InviteeQuestion,
@@ -43,6 +44,7 @@ import {
   timeToMinutes,
   type WeeklyHoursInput,
 } from '../../lib/booking';
+import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
@@ -113,7 +115,7 @@ const PAGE_SIZE = 20;
 
 /** `can` for a route context (its variables are wider than the guard expects). */
 const DAY_SECONDS = 86_400;
-const RESERVED_SLUGS = new Set(['manage', 'prices', 'sitemap', 'by-token', 'mine', 'admin', 'thanks', 'embed', 'host-limits']);
+const RESERVED_SLUGS = new Set(['manage', 'coming', 'prices', 'sitemap', 'by-token', 'mine', 'admin', 'thanks', 'embed', 'host-limits']);
 
 /* ------------------------------ public loader ------------------------------ */
 
@@ -129,6 +131,11 @@ const pageSelect = {
   calendarTitle: true,
   calendarText: true,
   redirectDetails: true,
+  requireAccount: true,
+  approval: true,
+  approvalNoticeMin: true,
+  offerTimes: true,
+  holdMin: true,
 } as const;
 
 const dayOf = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
@@ -144,6 +151,11 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   calendarTitle: row.calendarTitle,
   calendarText: row.calendarText,
   redirectDetails: row.redirectDetails,
+  requireAccount: row.requireAccount,
+  approval: row.approval as ApprovalRule,
+  approvalNoticeMin: row.approvalNoticeMin,
+  offerTimes: row.offerTimes,
+  holdMin: row.holdMin,
 });
 
 const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
@@ -199,6 +211,11 @@ export interface LiveAppointment {
   calendarTitle: string;
   calendarText: string;
   redirectDetails: boolean;
+  requireAccount: boolean;
+  approval: ApprovalRule;
+  approvalNoticeMin: number;
+  offerTimes: number;
+  holdMin: number;
   bannerUrl: string | null;
   /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
   scheduleId?: number | null;
@@ -229,8 +246,8 @@ export interface LivePoolHost {
   hostLimits: MeetingLimits | null;
 }
 
-/** `v27`: entries from before the booking page's own settings are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v27:${slug}`;
+/** `v28`: entries from before requests and held times are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v28:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -492,7 +509,7 @@ export interface LoadedIntervals {
  * `busy_blocks_host_range_idx`, `host_id = k.host`), so it reads those hosts' rows only, however many
  * bookings the site has. `except`: a booking being moved.
  */
-export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0): Promise<LoadedIntervals> {
+export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0, withHolds = false): Promise<LoadedIntervals> {
   const window = intervalWindow(slotRulesOf(a), range);
   const keys = calendarKeysOf(a);
   const counts = a.assignment === 'ROUND_ROBIN'
@@ -500,6 +517,14 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       UNION ALL
       SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int
       FROM "appointment_hosts" WHERE "appointment_id" = ${a.id} AND "active"`
+    : Prisma.empty;
+  // What clients see: a time somebody is filling the form in for is not offered to others (a group keeps its other seats).
+  const held = withHolds
+    ? Prisma.sql`
+      UNION ALL
+      SELECT "host_id", 'b', ("seat_key" >> 32)::int, ("seat_key" & 4294967295)::int, "blocked_from", "blocked_to", NULL, NULL
+      FROM "slot_holds" WHERE "host_id" = ANY(${keys}::int[]) AND "expires_at" > now()
+        AND "blocked_from" < ${window.end}::timestamptz AND "blocked_to" > ${window.start}::timestamptz`
     : Prisma.empty;
   const rows = await db.$queryRaw<IntervalRow[]>`
     SELECT k."host" AS host_id, 'b' AS kind, i."appointment_id", i."start_min", i."blocked_from", i."blocked_to", NULL::int AS rr_count, NULL::int AS priority
@@ -520,6 +545,7 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       WHERE "host_id" = k."host" AND tstzrange("starts_at", "ends_at") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
       LIMIT 5000
     ) x
+    ${held}
     ${counts}`;
   const intervals = new Map<number, Interval[]>(keys.map(k => [k, []]));
   const standings: RrStanding[] = [];
@@ -559,7 +585,7 @@ function hostOnPage(a: LiveAppointment): {name: string} | null {
 }
 
 /** The public view: never the meeting link, the host's id or the redirect. */
-export function publicAppointment(a: LiveAppointment, guestBookingEnabled: boolean): PublicAppointment {
+export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>): PublicAppointment {
   return {
     slug: a.slug,
     tag: a.tag ?? null,
@@ -583,7 +609,7 @@ export function publicAppointment(a: LiveAppointment, guestBookingEnabled: boole
     questions: a.questions,
     priceKeys: a.priceKeys,
     free: a.priceKeys.length === 0,
-    guestBookingAllowed: guestBookingEnabled && a.priceKeys.length === 0,
+    guestBookingAllowed: guestMayBook(a, settings),
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
     bookingFrom: a.bookingFrom,
@@ -591,8 +617,19 @@ export function publicAppointment(a: LiveAppointment, guestBookingEnabled: boole
     lockTimezone: a.lockTimezone,
     policyText: a.policyText,
     bannerUrl: a.bannerUrl,
+    approval: a.priceKeys.length ? 'OFF' : a.approval,
+    approvalNoticeMin: a.approvalNoticeMin,
+    offerTimes: offersAllowed(a),
+    holdMin: a.holdMin,
   };
 }
+
+/** Somebody without an account may book it: the site and the service allow it, and, when it costs money, paying as a guest too. */
+export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
+  s.guestBookingEnabled && !a.requireAccount && (a.priceKeys.length === 0 || s.guestPayEnabled);
+
+/** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
+export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'capacity'>) => (a.priceKeys.length || a.capacity > 1 ? 0 : a.offerTimes);
 
 /** Guests may be added: the appointment allows them and is one-to-one (a group slot's seats are its guests). */
 export const guestsAllowed = (a: Pick<LiveAppointment, 'allowGuests' | 'capacity'>) => a.allowGuests && a.capacity === 1;
@@ -668,6 +705,11 @@ export interface AppointmentInput {
   calendarTitle?: string;
   calendarText?: string;
   redirectDetails?: boolean;
+  requireAccount?: boolean;
+  approval?: ApprovalRule;
+  approvalNoticeMin?: number;
+  offerTimes?: number;
+  holdMin?: number;
   /** An uploaded banner (`/site-api/banners`), null = none. */
   bannerFileId?: string | null;
   reminderMin?: number | null;
@@ -1044,7 +1086,20 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     else if (daysBetween(from, until) >= L.bookingRangeDays) fields.bookingUntil = 'Choose dates at most a year apart.';
     else input.bookingDates = {from, until};
   }
-  for (const key of ['lockTimezone', 'hideAddress', 'redirectDetails'] as const) if (has(key)) input[key] = bool(key, false);
+  for (const key of ['lockTimezone', 'hideAddress', 'redirectDetails', 'requireAccount'] as const) if (has(key)) input[key] = bool(key, false);
+  if (has('approval')) {
+    if ((APPROVAL_RULES as readonly unknown[]).includes(v.approval)) input.approval = v.approval as ApprovalRule;
+    else fields.approval = 'Choose when you approve bookings.';
+  }
+  if (has('approvalNoticeMin')) {
+    const n = L.approvalNoticeMin;
+    input.approvalNoticeMin = int('approvalNoticeMin', n.min, n.max, 'Choose between 1 hour and 30 days.', n.default);
+  }
+  if (has('offerTimes')) {
+    const n = L.offerTimes;
+    input.offerTimes = v.offerTimes === 0 ? 0 : int('offerTimes', n.min, n.max, `Clients may offer ${n.min} to ${n.max} times.`, 0);
+  }
+  if (has('holdMin')) input.holdMin = int('holdMin', L.holdMin.min, L.holdMin.max, `Keep a time for at most ${L.holdMin.max} minutes.`, 0);
   for (const [key, what] of [['policyText', 'A policy'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
     if (has(key)) input[key] = v[key] === null ? '' : text(key, L[key], 0, `${what} needs at most ${L[key]} characters.`);
   }
@@ -1623,22 +1678,24 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
   await tx.$executeRaw(lockCalendars([from, to]));
   const [row] = await tx.$queryRaw<{clashes: number}[]>`
     WITH up AS (
-      SELECT b."id", tstzrange(COALESCE(h."blocked_from", b."starts_at"), COALESCE(h."blocked_to", b."ends_at")) AS "span"
+      SELECT b."id", tstzrange(COALESCE(h."blocked_from", b."starts_at"), COALESCE(h."blocked_to", b."ends_at")) AS "span",
+        -- A request that offers several times keeps none of them.
+        (b."status" <> 'PENDING_APPROVAL' OR COALESCE(h."active", true)) AS "kept"
       FROM "bookings" b
       LEFT JOIN "booking_hosts" h ON h."booking_id" = b."id" AND h."host_id" = ${from}
-      WHERE b."appointment_id" = ${appointmentId} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+      WHERE b."appointment_id" = ${appointmentId} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL')
         AND b."starts_at" > now() - interval '1 day' AND b."ends_at" > now()
         -- One already handed to somebody else stays with them.
         AND (b."host_id" IS NULL OR b."host_id" = ${from})
     ),
     clash AS (
       SELECT count(*)::int AS "n" FROM up
-      WHERE EXISTS (
+      WHERE up."kept" AND (EXISTS (
           SELECT 1 FROM "booking_hosts" x
           WHERE x."host_id" = ${to} AND x."active" AND tstzrange(x."blocked_from", x."blocked_to") && up."span")
         OR EXISTS (
           SELECT 1 FROM "busy_blocks" y
-          WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span")
+          WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span"))
     ),
     moved AS (
       -- Who had it, until everyone was told (booking-notices.ts).
@@ -1652,7 +1709,7 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
       WHERE "booking_id" IN (SELECT "id" FROM moved) AND "host_id" = ${from}
       RETURNING "booking_id"
     ),
-    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM moved WHERE "status" = 'CONFIRMED')`)})
+    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM moved WHERE "status" IN ('CONFIRMED', 'PENDING_APPROVAL'))`)})
     SELECT (SELECT "n" FROM clash) AS "clashes", (SELECT count(*) FROM h)::int AS "intervals"`;
   return row?.clashes === 0;
 }
@@ -1676,7 +1733,7 @@ export function movedPlaces(before: readonly {kind: string; value: string | null
 const stillAt = (appointmentId: number, change: Pick<PlaceChange, 'kind' | 'from'>) => ({
   appointmentId,
   // One still at the checkout too: its confirmation must give the new place.
-  status: {in: ['CONFIRMED', 'PENDING_PAYMENT']},
+  status: {in: ['CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL']},
   endsAt: {gt: new Date()},
   locationKind: change.kind,
   locationValue: {in: change.from},
@@ -2087,10 +2144,10 @@ export const appointmentRoutes = new Hono()
           "version" = b."version" + CASE WHEN b."status" = 'CONFIRMED' THEN 1 ELSE 0 END
         WHERE b."id" IN (
           SELECT x."id" FROM "bookings" x
-          WHERE x."appointment_id" = ${found.id} AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."ends_at" > now()
+          WHERE x."appointment_id" = ${found.id} AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL') AND x."ends_at" > now()
             AND x."location_kind" = ${kind} AND x."location_value" = ANY(${from}::text[]) AND x."location_value" <> ${to}
           ORDER BY x."starts_at" LIMIT ${PLACES_MAX}
-        ) AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')
+        ) AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL')
         RETURNING b."id", b."version", b."status"
       ),
       fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM p WHERE "status" = 'CONFIRMED')`)})
@@ -2171,7 +2228,7 @@ export const appointmentRoutes = new Hono()
       c.header('X-Robots-Tag', 'noindex');
       c.header('Cache-Control', 'private, no-store');
     }
-    return c.json({appointment: publicAppointment(appointment, settings.guestBookingEnabled)});
+    return c.json({appointment: publicAppointment(appointment, settings)});
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
@@ -2184,7 +2241,7 @@ export const appointmentRoutes = new Hono()
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
     const {opens, closes} = bookingSpan(slotRulesOf(appointment), now);
     // Wholly outside notice + window: no database read. Otherwise ONE query, then the in-memory sweep.
-    const loaded = range.end.getTime() <= opens || range.start.getTime() >= closes ? null : await loadIntervals(c.var.db, appointment, range);
+    const loaded = range.end.getTime() <= opens || range.start.getTime() >= closes ? null : await loadIntervals(c.var.db, appointment, range, 0, true);
     const slots = loaded ? slotsOf(appointment, loaded, range, now, durationMin) : [];
     c.header('Cache-Control', 'no-store');
     const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz)};

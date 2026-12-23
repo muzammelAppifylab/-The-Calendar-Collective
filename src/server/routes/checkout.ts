@@ -19,6 +19,7 @@ import {
   type PaymentEventInfo,
 } from '../../platform/payments';
 import {refuseDemo} from '../demo-guard';
+import {claimedBooking} from '../claims';
 import {paidBookingFor} from '../paid-booking';
 import {paymentHooks, recordMembership} from '../payments-hooks';
 
@@ -36,7 +37,8 @@ import {paymentHooks, recordMembership} from '../payments-hooks';
  *   GET  /site-api/checkout/:id      what happened, for the thanks page; records a paid checkout
  *                                    through the hooks (the Preview gets no events). Anyone with the
  *                                    address reads the payment's status; `booking` is the booking it
- *                                    paid for, for the signed-in buyer who made it only (else null).
+ *                                    paid for, for the buyer who made it only: signed in, or a guest
+ *                                    in the browser that booked (claims.ts); else null.
  *   GET  /site-api/memberships       the signed-in member's memberships
  *   POST /site-api/memberships/:id/cancel   {atPeriodEnd?} cancel one of them
  *
@@ -97,7 +99,10 @@ const checkoutBody = createMiddleware<{Variables: {input: CheckoutForm; form: bo
     const pairs = raw.metadata && typeof raw.metadata === 'object' ? Object.entries(raw.metadata) : null;
     if (!pairs || pairs.length > 20 || pairs.some(([k, v]) => typeof v !== 'string' || k.length > 40 || v.length > 500)) {
       fields.metadata = 'Notes are up to 20 short text pairs.';
-    } else metadata = Object.fromEntries(pairs) as Record<string, string>;
+    } else {
+      // Which booking a payment is for is written by the booking route only (payments-hooks.ts trusts it).
+      metadata = Object.fromEntries(pairs.filter(([key]) => key !== 'bookingId')) as Record<string, string>;
+    }
   }
   if (Object.keys(fields).length) {
     return c.json({...problem('invalid_input', Object.values(fields)[0]!), fields}, 422);
@@ -245,8 +250,9 @@ export const checkoutRoutes = new Hono()
     // Read AFTER the confirm, so a booking confirmed just now says so. Someone else's booking, or a payment
     // that was for none (a membership), is null: the answer never tells the two apart.
     const {viewer} = c.var;
-    const db = viewer.state === 'user' && viewer.id ? getDb() : null;
-    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, {id: viewer.id!, email: viewer.email}) : null;
+    const buyer = {id: viewer.state === 'user' ? viewer.id : null, email: viewer.email, claimed: await claimedBooking(c)};
+    const db = buyer.id || buyer.claimed ? getDb() : null;
+    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, buyer) : null;
     c.header('Cache-Control', 'private, no-store');
     return c.json({checkout: publicCheckout(checkout), booking});
   });

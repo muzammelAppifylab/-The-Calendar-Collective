@@ -76,15 +76,15 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C13 | Client proves their email with a code | Missing | S | Ask Studio first: see Open questions, 1 |
-| [ ] | C14 | Block a person from booking | Missing | S | Today only speed limits |
-| [ ] | C33 | "Yes, I'm coming" button | Missing | S |  |
-| [ ] | C37 | Pay without making an account | Partly | S | Paying works in code, but needs an account |
-| [ ] | C59 | Finish the booking inside the embed | Partly | M | Today it opens a new tab |
-| [ ] | K2 | Host must approve a booking | Missing | M |  |
-| [ ] | K3 | Host approves each seat in a group | Missing | S | After K2 |
-| [ ] | K4 | Client offers several times, host picks one | Missing | M |  |
-| [ ] | K14 | Hold a time while the client fills in the form | Partly | S | Today only while they pay |
+| [ ] | C13 | Client proves their email with a code | Missing | S | Built on `feat/safer-booking`, not merged or tried on a real site yet. As "Clients sign in to book" (an account's email is checked by a code); a code to an unknown address: Open questions, 1 |
+| [ ] | C14 | Block a person from booking | Missing | S | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | C33 | "Yes, I'm coming" button | Missing | S | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | C37 | Pay without making an account | Partly | S | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | C59 | Finish the booking inside the embed | Partly | M | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | K2 | Host must approve a booking | Missing | M | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | K3 | Host approves each seat in a group | Missing | S | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | K4 | Client offers several times, host picks one | Missing | M | Built on `feat/safer-booking`, not merged or tried on a real site yet |
+| [ ] | K14 | Hold a time while the client fills in the form | Partly | S | Built on `feat/safer-booking`, not merged or tried on a real site yet |
 
 ### B3. Host and staff tools (13)
 

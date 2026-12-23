@@ -39,7 +39,8 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
   form.noValidate = true;
   const status = form.querySelector<HTMLElement>('[data-form-status]');
   const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-  const idle = button?.innerHTML ?? '';
+  /** The button's label as it is when pressed: a page may change it ("Send request"). */
+  let idle = '';
   const touched = new Set<string>();
   const serverErrors = new Map<string, string>();
   let submitted = false;
@@ -187,6 +188,7 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
     if (!button) return;
     button.disabled = pending;
     if (pending) {
+      idle = button.innerHTML;
       button.setAttribute('aria-busy', 'true');
       button.replaceChildren();
       const spinner = document.createElement('span');

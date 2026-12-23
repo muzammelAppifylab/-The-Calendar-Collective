@@ -128,6 +128,7 @@ export const adminSelect = {
   needsRefund: true,
   refundedAt: true,
   erasedAt: true,
+  attendingAt: true,
   createdAt: true,
   answers: true,
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
@@ -238,12 +239,14 @@ export async function adminBookingsWhere(
       q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},
       q.needs === 'refund' ? {needsRefund: true} : {},
       q.needs === 'host' ? {status: 'CONFIRMED', endsAt: {gt: o.now}, hostId: {in: goneHosts}, hosts: {none: {active: true, hostId: {notIn: goneHosts}}}} : {},
+      // Asked now, whatever the window: the first of several offered times may be behind us.
+      q.needs === 'answer' ? {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: o.now}} : {},
       o.all ? {} : ownBookings(o.me),
       searchWhere ?? {},
     ],
   };
   // A booking whose host has left: the soonest is the most urgent, whatever the window.
-  return {where, order: q.needs === 'host' ? 'asc' : window.order};
+  return {where, order: q.needs === 'host' || q.needs === 'answer' ? 'asc' : window.order};
 }
 
 /**

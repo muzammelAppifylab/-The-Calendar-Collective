@@ -43,7 +43,8 @@ export type ProviderPriceRow = {
 export type ProviderCheckoutRow = {
   id: number;
   bookingId: number;
-  userId: number;
+  /** Null: a guest paid. */
+  userId: number | null;
   provider: string;
   mode: string;
   providerRef: string | null;
@@ -79,7 +80,7 @@ export type Started = {ok: true; checkoutId: number; step: CheckoutStep} | {ok: 
  */
 export async function startProviderCheckout(
   db: PrismaClient,
-  input: {bookingId: number; userId: number; price: ProviderPriceRow; origin: string; cancelPath: string; gateway?: string | null}
+  input: {bookingId: number; userId: number | null; price: ProviderPriceRow; origin: string; cancelPath: string; gateway?: string | null}
 ): Promise<Started> {
   const provider = input.price.provider as Provider;
   const mode = providerMode(provider);

@@ -3,6 +3,7 @@ import type {
   AppointmentLocationInput,
   AppointmentsPage,
   BookingAdminDetail,
+  BlockedClient,
   BookingAttention,
   BookingNeed,
   BookingSettings,
@@ -32,6 +33,7 @@ import type {
   WeeklyHoursInput,
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
+import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
@@ -79,6 +81,7 @@ export interface AutomationPayload {
   subject: string;
   body: string;
   active: boolean;
+  askAttending: boolean;
 }
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
@@ -126,6 +129,14 @@ export interface AppointmentPayload {
   emailRule?: EmailRule;
   emailDomains?: string[];
   hideAddress?: boolean;
+  /** Clients sign in to book. */
+  requireAccount?: boolean;
+  approval?: ApprovalRule;
+  approvalNoticeMin?: number;
+  /** 0 = one time only. */
+  offerTimes?: number;
+  /** Minutes; 0 = not kept. */
+  holdMin?: number;
   calendarTitle?: string;
   calendarText?: string;
   /** An uploaded picture (`startBanner`, `completeBanner`); null = none. */
@@ -276,7 +287,15 @@ export const bookingApi = {
     read<CalendarBookings>(siteFetch(`${BASE}/bookings/admin/calendar${qs(range)}`)),
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number, reason = '') => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', reason ? {reason} : {}))),
-  /** Refunds owed and bookings whose host has left, each counted to 100 at most. */
+  /** A request becomes a booking (`start`: which of the times offered). */
+  approveRequest: (id: number, start: string | null) =>
+    read<{ok: true; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/approve`, json('POST', start ? {start} : {}))),
+  declineRequest: (id: number, reason: string) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/decline`, json('POST', reason ? {reason} : {}))),
+  /** Who may not book online. */
+  blockedClients: () => read<{items: BlockedClient[]}>(siteFetch(`${BASE}/blocked-clients`)),
+  blockClient: (who: {value: string} | {bookingId: number}) => read<{ok: true; added: boolean}>(siteFetch(`${BASE}/blocked-clients`, json('POST', who))),
+  unblockClient: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/blocked-clients/${id}`, {method: 'DELETE'})),
+  /** Refunds owed, requests to answer and bookings whose host has left, each counted to 100 at most. */
   attention: () => read<BookingAttention>(siteFetch(`${BASE}/bookings/admin/attention`)),
   leaving: (userId: number) => read<HostLeaving>(siteFetch(`${BASE}/bookings/admin/leaving/${userId}`)),
   /** The client's right address: the confirmation goes there, with a new link. */

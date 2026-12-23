@@ -10,20 +10,26 @@
  *   `/embed.js`, which draws the pill on their own page and opens this page inline).
  * - `accent=1…6` (or `tag-1…6`): one of the six accent presets, never a free colour.
  * - `theme=light|dark` forces a theme; anything else follows the visitor.
- * - `utm_…`, `name=`, `email=`, `a1=` …: handed on to the booking page (src/lib/booking-page.ts `linkValues`).
+ * - `utm_…`, `name=`, `email=`, `a1=` …: fill the form in, here or on the booking page (src/lib/booking-page.ts `linkValues`).
  * - `text=`: the pill's words (trimmed, at most 40 characters; default "Book a time").
  *
  * FRAMING: every other path sends `X-Frame-Options: DENY` (src/platform/headers.ts). This page
  * alone sends `Content-Security-Policy: frame-ancestors *`, which browsers apply INSTEAD of
- * X-Frame-Options, so any site may show it. Nothing here reads the visitor: the frame shows only
- * public times, and "Book" opens the full booking page (which can't be framed) in a new tab.
+ * X-Frame-Options, so any site may show it. Nothing here reads the visitor.
+ *
+ * The booking is finished right here, as a guest (`src/lib/booking-flow.ts`, `POST /site-api/embed-bookings`). A paid
+ * service, or one that wants an account, opens the full booking page (which can't be framed) in a new tab instead.
  */
 import '../../styles/global.css';
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
+import BookingDone from '../../components/booking/BookingDone.astro';
+import BookingForm from '../../components/booking/BookingForm.astro';
+import PickNotes from '../../components/booking/PickNotes.astro';
 import {SITE} from '../../content/site';
-import {durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
+import {type BookingSettings, durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
+import {bookingData, sayWith} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {absoluteUrl} from '../../lib/seo';
 import {backend, read} from '../../server/backend';
@@ -32,16 +38,21 @@ export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
 // The appointment and the site's name (the brand under the calendar), side by side; no visitor is read.
-const [answer, siteAnswer] = await Promise.all([
+const [answer, siteAnswer, settings] = await Promise.all([
   backend(Astro.request)
     .appointments[':slug'].$get({param: {slug}})
     .catch(() => null),
   backend(Astro.request)
     .site.$get()
     .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
+const own = settings?.settings;
+const say = sayWith(own);
 const siteName = (siteAnswer?.ok ? (await read<{site: {name: string} | null}>(Promise.resolve(siteAnswer)))?.site?.name : null) || SITE.name;
 const appointment = answer?.ok ? ((await read<{appointment: PublicAppointment}>(Promise.resolve(answer)))?.appointment ?? null) : null;
+/** Booked here from start to finish; else the calendar only, and the booking page in a new tab. */
+const here = Boolean(appointment?.free && appointment.guestBookingAllowed);
 const missing = !appointment && answer?.status === 404;
 if (!appointment) Astro.response.status = missing ? 404 : 503;
 // The same for everyone (no visitor is read): a short cache keeps it cheap. An UNLISTED one is reached by
@@ -100,7 +111,7 @@ const meta = appointment
               </button>
             )}
             <Wrap class={pill ? 'ms-dialog' : undefined} data-dialog={pill ? '' : undefined} aria-label={pill ? `Book ${appointment.title}` : undefined}>
-              <div class:list={['ms-embed', accent, tag]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays} data-from={appointment.bookingFrom ?? undefined} data-until={appointment.bookingUntil ?? undefined} data-zone={appointment.lockTimezone ? appointment.timezone : undefined}>
+              <div class:list={['ms-embed', accent, tag]} data-embed data-here={here ? '1' : '0'} {...bookingData(appointment, own)}>
                 <div class="ms-embed-head">
                   <span class="bk-avatar is-sm" aria-hidden="true">
                     {initials(appointment.host?.name ?? siteName)}
@@ -111,6 +122,9 @@ const meta = appointment
                       {appointment.host ? `${appointment.host.name} · ` : ''}
                       {meta}
                     </p>
+                    <p class="ms-embed-when" data-when hidden aria-live="polite">
+                      <span data-when-text /> <small data-when-tz />
+                    </p>
                   </div>
                   {pill && (
                     <button class="ms-close" type="button" data-close aria-label="Close">
@@ -120,19 +134,24 @@ const meta = appointment
                     </button>
                   )}
                 </div>
-                <div class="ms-embed-body">
-                  <div data-cal>
-                    <noscript>
-                      <p>
-                        <a href={bookPath} target="_blank" rel="noopener noreferrer">
-                          Open the booking page
-                        </a>{' '}
-                        to see the open times.
-                      </p>
-                    </noscript>
+                <section class="booking-step" data-step="pick" aria-label="Choose a day and time">
+                  <PickNotes appointment={appointment} />
+                  <div class="ms-embed-body">
+                    <div data-cal>
+                      <noscript>
+                        <p>
+                          <a href={bookPath} target="_blank" rel="noopener noreferrer">
+                            Open the booking page
+                          </a>{' '}
+                          to see the open times.
+                        </p>
+                      </noscript>
+                    </div>
+                    <div data-slots aria-live="polite" />
                   </div>
-                  <div data-slots aria-live="polite" />
-                </div>
+                </section>
+                {here && <BookingForm appointment={appointment} prices={[]} say={say} privacyUrl={own?.privacyUrl ?? null} />}
+                {here && <BookingDone appointment={appointment} priceText="Free" say={say} />}
                 <p class="ms-embed-foot">
                   Booked with{' '}
                   <a href="/" target="_blank" rel="noopener noreferrer">
@@ -157,6 +176,7 @@ const meta = appointment
     </main>
 
     <script>
+      import {startBooking} from '../../lib/booking-flow';
       import {createPicker} from '../../lib/booking-picker';
       import {linkValues} from '../../lib/booking-page';
 
@@ -174,8 +194,14 @@ const meta = appointment
       function start() {
         if (!root || started) return;
         started = true;
+        if (framed && root.dataset.here === '1') {
+          startBooking(root, {framed});
+          return;
+        }
+        const durations = [...root.querySelectorAll<HTMLInputElement>('input[name="duration"]')];
+        const duration = () => Number(durations.find(input => input.checked)?.value) || null;
         const slug = root.dataset.slug ?? '';
-        createPicker({
+        const picker = createPicker({
           root,
           slug,
           capacity: Number(root.dataset.capacity) || 1,
@@ -185,14 +211,16 @@ const meta = appointment
           fixedZone: root.dataset.zone,
           twoColumns: true,
           nextLabel: 'Book',
+          duration,
           onNext(slot) {
-            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start});
+            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {})});
             const url = `/book/${encodeURIComponent(slug)}/?${query}`;
             // The booking page can't be shown in a frame: inside one, open it in a new tab.
             if (framed) window.open(url, '_blank', 'noopener,noreferrer');
             else window.location.assign(url);
           },
         });
+        for (const input of durations) input.addEventListener('change', () => picker?.reload());
       }
 
       const dialog = document.querySelector<HTMLDialogElement>('[data-dialog]');

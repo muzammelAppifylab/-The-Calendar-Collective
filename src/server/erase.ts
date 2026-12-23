@@ -19,7 +19,7 @@ export async function eraseClient(db: PrismaClient, who: Prisma.Sql): Promise<Er
   return db.$transaction(async tx => {
     // Locked: a cancel, a move or a payment of one of them waits, then sees an erased booking.
     const rows = await tx.$queryRaw<{id: number; upcoming: boolean; needs_refund: boolean; checkout_id: string | null; email: string | null}[]>`
-      SELECT b."id", (b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND b."ends_at" > now()) AS upcoming, b."needs_refund", b."checkout_id",
+      SELECT b."id", ((b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND b."ends_at" > now()) OR b."status" = 'PENDING_APPROVAL') AS upcoming, b."needs_refund", b."checkout_id",
         COALESCE(b."email", (SELECT u."email" FROM "users" u WHERE u."id" = b."user_id")) AS email
       FROM "bookings" b WHERE ${who}
       ORDER BY b."id" FOR UPDATE OF b`;
@@ -46,7 +46,7 @@ export async function eraseClient(db: PrismaClient, who: Prisma.Sql): Promise<Er
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,
         "utm" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
         "location_value" = CASE WHEN "location_kind" = 'PHONE_INVITEE' THEN '' ELSE "location_value" END,
-        "erased_at" = now(), "updated_at" = now()
+        "attending_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "id" = ANY(${ids}::int[])`;
     return {done: ids.length};
   });

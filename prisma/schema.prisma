@@ -516,6 +516,16 @@ model Appointment {
   calendarText            String    @default("") @map("calendar_text") @db.VarChar(1000)
   /// `confirmationRedirectUrl` gets the booking's details (service, time, name, email, campaign tags).
   redirectDetails         Boolean   @default(false) @map("redirect_details")
+  /// Clients sign in to book it (the platform's own code checked their address).
+  requireAccount          Boolean   @default(false) @map("require_account")
+  /// A booking waits for its host's yes: `OFF`, `ALWAYS`, `SHORT_NOTICE` (it starts in less than `approvalNoticeMin`)
+  /// or `FREE_EMAIL`. Never a paid one (src/lib/approval.ts).
+  approval                String    @default("OFF") @db.VarChar(12)
+  approvalNoticeMin       Int       @default(1440) @map("approval_notice_min")
+  /// Times a client may offer for the host to pick from: 0 (off) or 2 to 10.
+  offerTimes              Int       @default(0) @map("offer_times") @db.SmallInt
+  /// Minutes a time is kept for somebody filling in the form (`slot_holds`); 0 = off.
+  holdMin                 Int       @default(0) @map("hold_min") @db.SmallInt
   /// The picture above its booking page: a public file of the site's storage (`banner_files`) and its link.
   bannerFileId            String?   @unique @map("banner_file_id") @db.VarChar(64)
   bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
@@ -550,6 +560,7 @@ model Appointment {
   automations   NotificationRule[]
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
+  slotHolds     SlotHold[]
 
   @@index([status, id])
   @@index([type, id])
@@ -730,7 +741,7 @@ model Booking {
   email              String?   @db.VarChar(254)
   firstName          String    @default("") @map("first_name") @db.VarChar(80)
   lastName           String    @default("") @map("last_name") @db.VarChar(80)
-  /// `CONFIRMED`, `PENDING_PAYMENT`, `CANCELLED` or `NO_SHOW`.
+  /// `CONFIRMED`, `PENDING_PAYMENT`, `PENDING_APPROVAL` (its host hasn't answered yet), `CANCELLED` or `NO_SHOW`.
   status             String    @db.VarChar(16)
   /// The booker's IANA zone (emails, the manage page).
   timezone           String    @default("UTC") @db.VarChar(64)
@@ -742,10 +753,10 @@ model Booking {
   utm                Json?     @db.JsonB
   priceKey           String?   @map("price_key") @db.VarChar(63)
   checkoutId         String?   @unique @map("checkout_id") @db.VarChar(80)
-  /// A PENDING_PAYMENT booking holds its seat until then.
+  /// A PENDING_PAYMENT or PENDING_APPROVAL booking holds its seat until then (a request: until it would start).
   holdExpiresAt      DateTime? @map("hold_expires_at") @db.Timestamptz(3)
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
-  /// `invitee`, `host`, `payment_failed` or `payment_timeout`.
+  /// `invitee`, `host`, `payment_failed`, `payment_timeout`, `paid_slot_taken`; of a request: `declined`, `withdrawn`, `not_answered`.
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
   /// The reason typed when cancelling (the invitee's or the host's), shown to hosts and staff.
   cancelNote         String?   @map("cancel_note") @db.VarChar(500)
@@ -760,6 +771,11 @@ model Booking {
   /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
   oneOffLinkId       Int?      @map("one_off_link_id")
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
+  /// The client pressed "Yes, I'm coming" for this time (a move clears it).
+  attendingAt        DateTime? @map("attending_at") @db.Timestamptz(3)
+  /// A request: when its host said yes. Analytics counts it as booked then (partial index, migration
+  /// `20261223100002_bookings_approved_at_idx`).
+  approvedAt         DateTime? @map("approved_at") @db.Timestamptz(3)
   /// When it was last moved (the reschedule statement sets it); null = never moved, or moved before step 2.7.
   /// Analytics counts moves by it (src/server/analytics.ts).
   rescheduledAt      DateTime? @map("rescheduled_at") @db.Timestamptz(3)
@@ -795,6 +811,7 @@ model Booking {
   providerCheckouts ProviderCheckout[]
   notices     BookingNotice[]
   guests      BookingGuest[]
+  offers      BookingOffer[]
 
   /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
@@ -965,6 +982,51 @@ model HostCalendar {
   @@map("host_calendars")
 }
 
+/// The times a client offered for the host to pick from, in their order (the booking itself is at the first).
+model BookingOffer {
+  bookingId Int      @map("booking_id")
+  position  Int      @db.SmallInt
+  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@id([bookingId, position])
+  @@map("booking_offers")
+}
+
+/// A time kept for somebody filling in the booking form, one row per host it would take; gone when it is booked, let go or
+/// run out. Soft: a booking asks for it under the hosts' locks (`seatChecks`), the exclusion constraint knows nothing of it.
+model SlotHold {
+  tokenHash     String   @map("token_hash") @db.Char(64)
+  appointmentId Int      @map("appointment_id")
+  /// As `booking_hosts.host_id` (< 0: an appointment without a host).
+  hostId        Int      @map("host_id")
+  blockedFrom   DateTime @map("blocked_from") @db.Timestamptz(3)
+  blockedTo     DateTime @map("blocked_to") @db.Timestamptz(3)
+  seatKey       BigInt   @map("seat_key")
+  expiresAt     DateTime @map("expires_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([tokenHash, hostId])
+  @@index([hostId, expiresAt])
+  @@index([expiresAt])
+  @@index([appointmentId])
+  @@map("slot_holds")
+}
+
+/// Who may not book online: an address (`ana@example.com`) or a whole domain (`example.com`), lower-cased.
+model BlockedClient {
+  id        Int      @id @default(autoincrement())
+  value     String   @unique @db.VarChar(254)
+  note      String   @default("") @db.VarChar(200)
+  /// The staff member (`users.id`, no foreign key).
+  createdBy Int      @map("created_by")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("blocked_clients")
+}
+
 /// Public booking writes per (keyed hash of the) IP, for the rate limit. Swept after a day.
 model BookingAttempt {
   id        BigInt   @id @default(autoincrement())
@@ -987,6 +1049,8 @@ model BookingAttempt {
 model PlatformSetting {
   id                  Int      @id @default(1)
   guestBookingEnabled Boolean  @default(true) @map("guest_booking_enabled")
+  /// People without an account may also book and pay for a paid service.
+  guestPayEnabled     Boolean  @default(false) @map("guest_pay_enabled")
   /// Analytics (src/server/analytics.ts): the first and the last day `booking_daily_stats` is built for (days
   /// in `STATS_TIMEZONE`); null = the rollup never ran. Written only by the `stats-rollup` schedule.
   statsFrom           DateTime? @map("stats_from") @db.Date
@@ -1050,6 +1114,8 @@ model NotificationRule {
   subject       String   @db.VarChar(150)
   body          String   @db.VarChar(4000)
   active        Boolean  @default(true)
+  /// A client's reminder with a "Yes, I'm coming" button (`before_start` only).
+  askAttending  Boolean  @default(false) @map("ask_attending")
   /// Its place in the list, lowest first (0–9999).
   position      Int      @default(0) @db.SmallInt
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1268,8 +1334,8 @@ model ProviderPrice {
 model ProviderCheckout {
   id                Int       @id @default(autoincrement())
   bookingId         Int       @map("booking_id")
-  /// The buyer (`users.id`, no foreign key: a payment outlives the account).
-  userId            Int       @map("user_id")
+  /// The buyer (`users.id`, no foreign key: a payment outlives the account); null = they paid without an account.
+  userId            Int?      @map("user_id")
   priceId           Int       @map("price_id")
   provider          String    @db.VarChar(10)
   mode              String    @db.VarChar(4)

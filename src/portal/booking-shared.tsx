@@ -55,6 +55,7 @@ export function TypeTile({appointment, small}: {appointment: {id: number; type: 
 export const BOOKING_STATUS: Record<BookingStatus, {label: string; tone: Tone; data: string; icon: IconName}> = {
   CONFIRMED: {label: 'Confirmed', tone: 'success', data: 'confirmed', icon: 'check'},
   PENDING_PAYMENT: {label: 'Pending payment', tone: 'warning', data: 'pending', icon: 'clock'},
+  PENDING_APPROVAL: {label: 'Request', tone: 'warning', data: 'pending', icon: 'clock'},
   CANCELLED: {label: 'Cancelled', tone: 'neutral', data: 'cancelled', icon: 'x'},
   NO_SHOW: {label: 'No-show', tone: 'danger', data: 'no-show', icon: 'user-x'},
 };

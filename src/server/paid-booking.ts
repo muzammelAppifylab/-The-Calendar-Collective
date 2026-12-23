@@ -9,12 +9,13 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvit
 
 /**
  * The booking a payment was for, for the thanks pages. The buyer is part of the WHERE: a payment's address
- * can be shared, so anyone else (signed out, or another account) gets null, the same as for a payment that
- * was for no booking. One query (`bookings.checkout_id` is unique, `id` the key).
+ * can be shared, so anyone else (another account, or a browser without the guest's claim, claims.ts) gets null, the
+ * same as for a payment that was for no booking. One query (`bookings.checkout_id` is unique, `id` the key).
  */
-export async function paidBookingFor(db: PrismaClient, which: {id: number} | {checkoutId: string}, buyer: {id: number; email: string | null}): Promise<PaidBooking | null> {
+export async function paidBookingFor(db: PrismaClient, which: {id: number} | {checkoutId: string}, buyer: {id: number | null; email: string | null; claimed: number | null}): Promise<PaidBooking | null> {
+  if (!buyer.id && !buyer.claimed) return null;
   const [row, settings] = await Promise.all([db.booking.findFirst({
-    where: {...which, userId: buyer.id},
+    where: {AND: [which, {OR: [...(buyer.id ? [{userId: buyer.id}] : []), ...(buyer.claimed ? [{id: buyer.claimed, userId: null}] : [])]}]},
     select: {
       id: true,
       holdExpiresAt: true,

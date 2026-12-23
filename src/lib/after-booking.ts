@@ -1,8 +1,8 @@
 /**
  * BROWSER: on to the owner's own thank-you page after a booking (`confirmationRedirectUrl`): says where, counts 3 seconds,
- * goes. With "reduce motion" on, or `wait: false`, it only gives the link.
+ * goes. With "reduce motion" on, or `wait: false`, it only gives the link (`target: '_top'`: out of a frame).
  */
-export function startRedirect(line: HTMLElement, raw: string, {wait = true}: {wait?: boolean} = {}): void {
+export function startRedirect(line: HTMLElement, raw: string, {wait = true, target}: {wait?: boolean; target?: '_top'} = {}): void {
   let url: URL;
   try {
     url = new URL(raw);
@@ -13,6 +13,7 @@ export function startRedirect(line: HTMLElement, raw: string, {wait = true}: {wa
   const go = document.createElement('a');
   go.href = url.href;
   go.textContent = 'Go now';
+  if (target) go.target = target;
   const text = document.createElement('span');
   line.replaceChildren(text, ' · ', go);
   line.hidden = false;

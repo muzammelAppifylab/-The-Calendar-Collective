@@ -53,7 +53,7 @@ if (!booking) {
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 const zoneLabel = (tz: string) => tz.replaceAll('_', ' ');
-const when = (b: BookingView) => {
+const when = (b: Pick<BookingView, 'startsAt' | 'endsAt' | 'timezone'>) => {
   try {
     const day = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: b.timezone}).format(new Date(b.startsAt));
     const time = new Intl.DateTimeFormat('en-GB', {hour: 'numeric', minute: '2-digit', timeZone: b.timezone});
@@ -64,11 +64,13 @@ const when = (b: BookingView) => {
 };
 const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' | 'clock' | 'x' | 'user-x'}> = {
   CONFIRMED: {key: 'confirmed', label: 'Confirmed', icon: 'check'},
+  PENDING_APPROVAL: {key: 'pending', label: 'Waiting for an answer', icon: 'clock'},
   PENDING_PAYMENT: {key: 'pending', label: 'Pending payment', icon: 'clock'},
   CANCELLED: {key: 'cancelled', label: 'Cancelled', icon: 'x'},
   NO_SHOW: {key: 'no-show', label: 'No-show', icon: 'user-x'},
 };
 const status = booking ? STATUS[booking.status] : null;
+const request = booking?.status === 'PENDING_APPROVAL';
 const canChange = Boolean(booking && booking.status === 'CONFIRMED' && booking.canChange);
 const place = booking?.location ?? null;
 const meeting = booking?.platformMeeting
@@ -86,6 +88,12 @@ const placeText = !place
       : place.kind === 'PHONE_INVITEE'
         ? `${say('Phone call: the host calls you')}${place.value ? ` on ${place.value}` : ''}`
         : 'Online';
+/** The other times a request offered, in words. */
+const alsoOffered =
+  booking?.offers?.slice(1).map(start => {
+    const length = new Date(booking.endsAt).getTime() - new Date(booking.startsAt).getTime();
+    return when({startsAt: start, endsAt: new Date(new Date(start).getTime() + length).toISOString(), timezone: booking.timezone});
+  }) ?? [];
 // The picker reads times for this booking's own length, when the appointment still offers it.
 const keepDuration = booking && appointment?.durationOptions?.includes(booking.appointment.durationMin) ? booking.appointment.durationMin : null;
 // "Add to calendar": our file (always the newest version of this booking) and Google's add link (no token in it).
@@ -146,10 +154,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-from={appointment?.bookingFrom ?? undefined}
           data-until={appointment?.bookingUntil ?? undefined}
           data-zone={appointment?.lockTimezone ? appointment.timezone : undefined}
+          data-request={request ? '1' : undefined}
           data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
-              <p class="t-label">Your booking</p>
+              <p class="t-label">{request ? 'Your request' : 'Your booking'}</p>
               <span class="booking-status" data-status={status.key} data-status-badge>
                 <span class="booking-status-dot" aria-hidden="true"></span>
                 <Icon name={status.icon} size={14} class="booking-status-icon" />
@@ -178,6 +187,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     </dt>
                     <dd>
                       <span data-when>{when(booking)}</span>
+                      {alsoOffered.map(text => (
+                        <span class="fact-more">or {text}</span>
+                      ))}
                       <span class="fact-hint" data-when-tz>{zoneLabel(booking.timezone)}</span>
                     </dd>
                   </div>
@@ -252,24 +264,26 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </div>
               )}
 
-              {canChange ? (
+              {canChange || request ? (
                 <>
                   <div class="bk-details-add" data-manage-actions>
-                    <span class="bk-details-label">Need to change it?</span>
+                    <span class="bk-details-label">{request ? 'Changed your mind?' : 'Need to change it?'}</span>
                     <div class="bk-add-buttons">
-                      <button class="button ghost small-button" type="button" data-reschedule-open>
-                        Pick a new time
-                      </button>
+                      {canChange && (
+                        <button class="button ghost small-button" type="button" data-reschedule-open>
+                          Pick a new time
+                        </button>
+                      )}
                       <button class="button danger small-button" type="button" data-cancel-open>
-                        Cancel booking
+                        {request ? 'Take back the request' : 'Cancel booking'}
                       </button>
                     </div>
                   </div>
                   <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
                     <p id="cancel-q">
-                      <strong>Cancel this booking?</strong> {say('The host is told and the time goes back on the calendar. This can’t be undone.')}
+                      <strong>{request ? 'Take back this request?' : 'Cancel this booking?'}</strong> {say('The host is told and the time goes back on the calendar. This can’t be undone.')}
                     </p>
-                    <div class="field">
+                    <div class="field" hidden={request}>
                       <label for="bk-cancel-reason">Reason for cancelling (optional)</label>
                       <textarea id="bk-cancel-reason" rows="2" maxlength={BOOKING_LIMITS.cancelNote} data-cancel-reason aria-describedby="bk-cancel-reason-hint"></textarea>
                       <p class="field-hint" id="bk-cancel-reason-hint">{say('The host sees it.')}</p>
@@ -277,15 +291,15 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     <p class="field-error" data-cancel-error role="alert" hidden></p>
                     <div class="bk-actions">
                       <button class="button danger" type="button" data-cancel-yes>
-                        Yes, cancel booking
+                        {request ? 'Yes, take it back' : 'Yes, cancel booking'}
                       </button>
                       <button class="button ghost" type="button" data-cancel-no>
-                        Keep my booking
+                        {request ? 'Keep my request' : 'Keep my booking'}
                       </button>
                     </div>
                   </div>
                   <p class="bk-details-foot" data-manage-policy>
-                    You can cancel or reschedule until {closes?.text} ({closes?.before}).
+                    {request ? say('It isn’t booked yet. You get an email as soon as the host answers.') : `You can cancel or reschedule until ${closes?.text} (${closes?.before}).`}
                   </p>
                 </>
               ) : booking.status === 'CONFIRMED' ? (
@@ -427,7 +441,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     cancelYes?.addEventListener('click', async () => {
       const error = q<HTMLElement>('[data-cancel-error]');
       if (error) error.hidden = true;
-      const reset = busy(cancelYes, 'Cancelling…', cancelNo ? [cancelNo] : []);
+      const reset = busy(cancelYes, root.dataset.request ? 'Taking it back…' : 'Cancelling…', cancelNo ? [cancelNo] : []);
       const reason = q<HTMLTextAreaElement>('[data-cancel-reason]')?.value.trim() ?? '';
       const {ok, data} = await post(`${base}/cancel`, reason ? {reason} : {});
       if (!ok) {
@@ -443,9 +457,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       if (badge) {
         badge.dataset.status = 'cancelled';
         const text = badge.querySelector('[data-status-text]');
-        if (text) text.textContent = 'Cancelled';
+        if (text) text.textContent = root.dataset.request ? 'Taken back' : 'Cancelled';
       }
-      say('Your booking is cancelled. We’ve emailed you a confirmation.');
+      say(root.dataset.request ? 'Your request is taken back.' : 'Your booking is cancelled. We’ve emailed you a confirmation.');
       statusLine.tabIndex = -1;
       statusLine.focus();
     });

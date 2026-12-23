@@ -6,6 +6,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
+import {BlockedPeople} from './blocked-people';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
@@ -23,19 +24,20 @@ export function BookingSettings() {
   const settings = useQuery(bookingSettingsQuery);
   const owner = useQuery({...ownerSettingsQuery, enabled: Boolean(me.data?.abilities.manageBookingSettings)});
   const save = useMutation({
-    mutationFn: (guestBookingEnabled: boolean) => bookingApi.saveSettings({guestBookingEnabled}),
-    onSuccess: data => {
+    mutationFn: (body: Partial<Pick<Settings, 'guestBookingEnabled' | 'guestPayEnabled'>>) => bookingApi.saveSettings(body),
+    onSuccess: (data, body) => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
-      toast.success(data.settings.guestBookingEnabled ? 'Guests can book without an account.' : 'Guests now need an account to book.');
+      if (body.guestPayEnabled !== undefined) toast.success(body.guestPayEnabled ? 'People can pay without an account.' : 'People now need an account to pay.');
+      else toast.success(body.guestBookingEnabled ? 'Guests can book without an account.' : 'Guests now need an account to book.');
     },
   });
-  const guest = save.isPending ? save.variables : settings.data?.settings.guestBookingEnabled;
+  const saved = {...settings.data?.settings, ...(save.isPending ? save.variables : {})};
 
   return (
     <div className="app-page app-page-narrow screen-booking-settings">
       <PageHeader title="Booking settings" description="Rules for every appointment on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
 
-      <Card title="Who can book" description="Paid appointments always need an account, so the payment has an owner.">
+      <Card title="Who can book" description="A service can still ask its own clients to sign in: under Before it is booked, when you edit it.">
         {settings.error ? (
           <EmptyState
             icon="alert"
@@ -55,16 +57,30 @@ export function BookingSettings() {
               <Switch
                 label="Allow guest booking"
                 description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
-                checked={Boolean(guest)}
-                pending={save.isPending}
-                disabled={readOnly}
-                onChange={on => save.mutate(on)}
+                checked={Boolean(saved.guestBookingEnabled)}
+                pending={save.isPending && save.variables.guestBookingEnabled !== undefined}
+                disabled={readOnly || save.isPending}
+                onChange={on => save.mutate({guestBookingEnabled: on})}
               />
             </div>
+            {saved.guestBookingEnabled && (
+              <div className="bs-row">
+                <Switch
+                  label="Allow paying without an account"
+                  description="On: people can book and pay for paid appointments as a guest too. Off: they sign in or create an account to pay."
+                  checked={Boolean(saved.guestPayEnabled)}
+                  pending={save.isPending && save.variables.guestPayEnabled !== undefined}
+                  disabled={readOnly || save.isPending}
+                  onChange={on => save.mutate({guestPayEnabled: on})}
+                />
+              </div>
+            )}
             {save.error && <ErrorNote error={save.error} title="Not saved" />}
           </div>
         )}
       </Card>
+
+      {me.data?.abilities.manageBookings && <BlockedPeople />}
 
       <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
         {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">Load the settings above first.</p>}

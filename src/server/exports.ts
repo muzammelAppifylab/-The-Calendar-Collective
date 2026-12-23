@@ -91,7 +91,7 @@ const LOCATION_WORDS: Record<LocationKind, string> = {
   PLATFORM_MEETING: 'Online meeting',
 };
 
-const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed'};
+const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed', declined: 'Host declined', withdrawn: 'Guest took it back', not_answered: 'Not answered'};
 
 /** The file's name: the list and today (UTC). */
 export const exportFileName = (kind: ExportKind, now: Date) => `${kind} ${now.toISOString().slice(0, 10)}.csv`;

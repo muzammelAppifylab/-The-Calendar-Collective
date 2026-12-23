@@ -115,7 +115,7 @@ What ordinary people run into when they book, host or run appointments, and what
 | Refunds automatically | Nice | Missing | No code sends a refund to any provider. |
 | Changes email wording | Nice | Partly | Reminders and follow-ups can be edited. The confirmation can't (`booking-notices.ts:397`). |
 | Learns that emails aren't going out | Must | Works | The dashboard shows a warning (`src/server/email-status.ts:13`). |
-| Puts booking on another website | Nice | Partly | The calendar shows there, but booking finishes in a new tab (`src/pages/embed/[slug].astro:186`). |
+| Puts booking on another website | Nice | Works | Booked there from start to finish; a paid service, or one that wants an account, opens in a new tab (`src/pages/embed/[slug].astro`). |
 | Links with the name filled in, or campaign tags | Nice | Missing | The page reads only the time, length and private-link settings (`src/pages/book/[slug].astro:564`). |
 | Shows staff photos | Nice | Missing | The page shows initials. A database field exists but nothing uses it (`prisma/schema.prisma:859`). |
 | Sees reports and downloads data | Must | Works | Reports by day, service and host, plus CSV files (`src/server/analytics.ts:16`, `src/server/exports.ts`). |
@@ -128,7 +128,7 @@ What ordinary people run into when they book, host or run appointments, and what
 | Two people take the same time | Must | Works | One wins and the other is asked to choose again. The database also refuses overlaps (`bookings.ts:97`). |
 | Client clicks twice | Must | Works | Both clicks give the same booking (`bookings.ts:1219`). |
 | Clocks change | Must | Works | 9:00 stays 9:00 local time (`src/server/slots.ts:158`). The tests cover it (`tests/slots.test.ts:319`), but were not run for this check. |
-| Spam bookings | Nice | Partly | 10 tries in 10 minutes per connection, 3 an hour per email (`bookings.ts:143`). The owner can also require an account. No robot check, no block list. |
+| Spam bookings | Nice | Partly | 10 tries in 10 minutes per connection, 3 an hour per email (`bookings.ts:143`). The owner can require an account (for the site or one service), approve bookings first, and block an address or a whole domain. No robot check. |
 
 ## Not in the template yet
 

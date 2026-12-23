@@ -30,7 +30,7 @@ const whereOf = (b: MyBooking) => {
 const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeeting || (b.location.kind === 'LINK' && Boolean(b.location.value))) && new Date(b.endsAt).getTime() > Date.now();
 
 /** Still open for changes: a confirmed one until the service's cutoff (the server says), an unpaid one until its start. */
-const cancellable = (b: MyBooking) => b.canChange || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
+const cancellable = (b: MyBooking) => b.status === 'PENDING_APPROVAL' || b.canChange || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
 /** Confirmed, still ahead, and too late to change here. */
 const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canChange && new Date(b.startsAt).getTime() > Date.now();
 
@@ -65,6 +65,16 @@ export function MyBookings() {
         pendingLabel: 'Letting go…',
         action: () => cancel.mutateAsync({id: b.id, reason: ''}),
       }).then(ok => ok && toast.success(`${b.appointment.title} is let go.`));
+      return;
+    }
+    if (b.status === 'PENDING_APPROVAL') {
+      void confirm({
+        title: `Take back your request for ${b.appointment.title}?`,
+        body: `${formatWhen(b.startsAt)}. The host is told, and doesn’t have to answer any more.`,
+        confirmLabel: 'Take it back',
+        pendingLabel: 'Taking it back…',
+        action: () => cancel.mutateAsync({id: b.id, reason: ''}),
+      }).then(ok => ok && toast.success(`Your request for ${b.appointment.title} is taken back.`));
       return;
     }
     let reason = '';
@@ -137,7 +147,7 @@ export function MyBookings() {
                 )}
                 {cancellable(b) && (
                   <Button variant="secondary" size="sm" onClick={() => askCancel(b)} disabled={cancel.isPending && cancel.variables?.id === b.id}>
-                    Cancel
+                    {b.status === 'PENDING_APPROVAL' ? 'Take back' : 'Cancel'}
                   </Button>
                 )}
               </li>

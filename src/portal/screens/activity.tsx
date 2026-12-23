@@ -176,6 +176,14 @@ function describe(event: AuditRow): Line {
       return {who, what: 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
     case 'booking_made':
       return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
+    case 'booking_approved':
+      return {who, what: `approved request #${id}`, icon: 'check-circle'};
+    case 'booking_declined':
+      return {who, what: `declined request #${id}`, icon: 'x', tone: 'warning'};
+    case 'client_blocked':
+      return {who, what: id ? `blocked the client of booking #${id}` : 'blocked somebody from booking', icon: 'ban', tone: 'warning'};
+    case 'client_unblocked':
+      return {who, what: 'let a blocked person book again', icon: 'check-circle'};
     case 'booking_moved':
       return {who, what: `moved booking #${id} to another time`, icon: 'calendar'};
     case 'booking_handed_over':

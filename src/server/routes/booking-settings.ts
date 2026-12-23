@@ -14,7 +14,7 @@ import {requireReadOr} from '../read-access';
 /**
  * Site-wide booking settings (one row in `platform_settings`).
  *
- *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl,
+ *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
  *                                       bookingTheme, wordHost, wordGuest, wordEvent}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, and `ownerEmail` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail}, where the site owner's booking emails go
@@ -25,11 +25,12 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v4`: with the look of the booking pages and the owner's own words. */
-const SETTINGS_KEY = 'booking:settings:v4';
+/** `v5`: with paying as a guest. */
+const SETTINGS_KEY = 'booking:settings:v5';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
+  guestPayEnabled: false,
   contactEmail: null,
   contactPhone: null,
   privacyUrl: null,
@@ -40,6 +41,7 @@ const DEFAULTS: BookingSettings = {
 };
 const select = {
   guestBookingEnabled: true,
+  guestPayEnabled: true,
   contactEmail: true,
   contactPhone: true,
   privacyUrl: true,
@@ -83,6 +85,10 @@ const settingsBody = validator('json', (value, c) => {
   if (v.guestBookingEnabled !== undefined) {
     if (typeof v.guestBookingEnabled === 'boolean') input.guestBookingEnabled = v.guestBookingEnabled;
     else fields.guestBookingEnabled = 'Choose whether guests may book without an account.';
+  }
+  if (v.guestPayEnabled !== undefined) {
+    if (typeof v.guestPayEnabled === 'boolean') input.guestPayEnabled = v.guestPayEnabled;
+    else fields.guestPayEnabled = 'Choose whether people may pay without an account.';
   }
   const blank = (x: unknown) => x === null || (typeof x === 'string' && !x.trim());
   if (v.contactEmail !== undefined) {

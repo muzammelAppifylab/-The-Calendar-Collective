@@ -8,7 +8,7 @@ import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changeWindowText, contactLine} from '../lib/booking';
 import {calendarWords, sayWith} from '../lib/booking-page';
-import {enqueueEffects} from './effects';
+import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
@@ -29,7 +29,7 @@ export {whereLine};
  * it is owed (confirmation, rescheduled, cancelled, no-show), each guarded by a column
  * (`confirmation_sent_at`, `last_notice` = `<kind>:<startMs>`), so a drain that runs twice sends nothing
  * new. Lists (handlers in `src/server/background.ts`):
- *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
+ *   booking-cleanup    (schedule)             expire unpaid holds and requests nobody answered, sweep the rate-limit ledger, queue
  *                                             confirmations that never went out again, purge single-use
  *                                             links 30 days after they expire, purge done
  *                                             automation notices and webhook deliveries after 30 days,
@@ -80,13 +80,14 @@ export async function newManageToken(): Promise<{token: string; hash: string}> {
  * version (confirmed again after a cancel) gets a new token. No secret (a local run): a random one.
  */
 export async function confirmationManageToken(bookingId: number, version: number): Promise<{token: string; hash: string}> {
-  return derivedToken(`${bookingId}:${version}`);
+  return signedToken(`${bookingId}:${version}`);
 }
 
 /** A guest's own token for this confirmation (calendar file and join only), the same on every retry. */
-export const guestConfirmationToken = (bookingId: number, version: number, position: number) => derivedToken(`${bookingId}:${version}:guest:${position}`);
+export const guestConfirmationToken = (bookingId: number, version: number, position: number) => signedToken(`${bookingId}:${version}:guest:${position}`);
 
-async function derivedToken(message: string): Promise<{token: string; hash: string}> {
+/** A token only this site can make for `message`, the same every time (random without the site's secret). */
+export async function signedToken(message: string): Promise<{token: string; hash: string}> {
   const secret = config.jwtSecret;
   if (!secret) return newManageToken();
   const subtle = crypto.subtle;
@@ -130,7 +131,7 @@ const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
 /** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
-export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open'): string {
   const paragraphs = text
     .split(/\n{2,}/)
     // `{{message}}`: what a person wrote, filled in by the platform; its line breaks are kept.
@@ -142,7 +143,7 @@ export function noticeHtml(text: string, links: NonNullable<Notice['links']>, li
         .join('<br>')}</p>`
     : '';
   const button = link
-    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">Open</a></p>`
+    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">${escapeHtml(label)}</a></p>`
     : '';
   return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
 }
@@ -250,6 +251,8 @@ const bookingForEmail = {
   noShowAt: true,
   confirmationSentAt: true,
   lastNotice: true,
+  manageTokenHash: true,
+  holdExpiresAt: true,
   needsRefund: true,
   handedFromHostId: true,
   placeChanged: true,
@@ -274,6 +277,8 @@ const bookingForEmail = {
   },
   // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
+  // A request: the times the client offered, in order (none: only its own).
+  offers: {select: {startsAt: true}, orderBy: {position: 'asc'}, take: BOOKING_LIMITS.offerTimes.max},
   // The guests the invitee added (step 2.5), in order.
   guests: {select: {position: true, email: true}, orderBy: {position: 'asc'}, take: 10},
   // Its platform meeting, if one was made (one row per booking, host and target).
@@ -435,12 +440,14 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
 
 /**
  * The emails this booking is owed now, from its state (called by the outbox drain, `effects.ts`):
+ *   PENDING_APPROVAL                        "Request sent" (+ the hosts' "New request")
  *   CONFIRMED, no confirmation yet          the confirmation (+ the host's "New booking")
  *   CONFIRMED, moved since the last notice  "Rescheduled" (+ host)
  *   CONFIRMED, handed to another host       "Your host has changed" (+ the new host, + the one before)
  *   CONFIRMED, its place changed            "New address" / number / joining link (+ hosts)
  *   CONFIRMED, was told "We missed you"     "Our mistake": the no-show was undone
  *   CANCELLED                               "Cancelled": the hosts always, the client when the appointment says so
+ *   CANCELLED, a request nobody said yes to  the client: "declined" or "not answered"; the hosts: taken back, or not answered
  *   NO_SHOW                                 "We missed you", when the appointment says so
  * Each at most once per start (`last_notice`). The invitee's email first: when it must be retried, it
  * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
@@ -455,10 +462,15 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   const hostWhen = formatWhen(booking.startsAt, a.timezone);
   const {handedOver, previousHost} = loaded;
 
+  if (booking.status === 'PENDING_APPROVAL') return sendRequestSent(db, loaded, {when, hostWhen});
+  if (booking.status === 'CANCELLED' && isRequestEnd(booking.cancelReason)) return sendRequestEnded(db, loaded, booking.cancelReason, {when, hostWhen});
+
   if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
     if (inviteeEmail) {
-      // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once).
-      const {token, hash} = await confirmationManageToken(booking.id, booking.version);
+      // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once). An approved request
+      // keeps the link its client has already (gone when staff corrected the address: that link went to somebody else).
+      const requested = await requestToken(booking.id);
+      const {token, hash} = booking.manageTokenHash === requested.hash ? requested : await confirmationManageToken(booking.id, booking.version);
       const {count} = await db.booking.updateMany({
         // Still this address: staff may correct it while this runs, and the right one then gets its own link.
         where: {id: booking.id, status: 'CONFIRMED', confirmationSentAt: null, email: booking.email},
@@ -685,6 +697,136 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   // The rest side by side (a booking's few guests and hosts), each best effort.
   await Promise.all(notices.slice(1).map(notice => bestEffort(notice, `${kind} notice ${booking.id}`)));
   if (kind === 'rescheduled' && (handedOver || booking.placeChanged)) await settleChanges(db, booking);
+}
+
+/* ------------------------------ requests ------------------------------ */
+
+/** The manage link of a request: the same from "Request sent" to the confirmation, so the first email keeps working. */
+const requestToken = (bookingId: number) => signedToken(`${bookingId}:request`);
+
+/** How a request ended without a booking. */
+type RequestEnd = 'declined' | 'withdrawn' | 'not_answered';
+/** A request that never became a booking. */
+export const isRequestEnd = (reason: string | null): reason is RequestEnd => reason === 'declined' || reason === 'withdrawn' || reason === 'not_answered';
+
+/** `When: …`, or the several times the client offered, one a line. */
+const timesLines = (booking: Loaded['booking'], timeZone: string, offered: string): string[] =>
+  booking.offers.length > 1 ? [offered, ...booking.offers.map(o => `- ${formatWhen(o.startsAt, timeZone)}`)] : [`When: ${formatWhen(booking.startsAt, timeZone)}`];
+
+/** A request came in: the client hears it isn't booked yet (with their link), the hosts that they have to answer. Once. */
+async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts, contact, handedOver} = loaded;
+  const a = booking.appointment;
+  const told = booking.lastNotice?.startsWith('requested:') ?? false;
+  if (!told) {
+    if (inviteeEmail) {
+      const {token, hash} = await requestToken(booking.id);
+      const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'PENDING_APPROVAL'}, data: {manageTokenHash: hash}});
+      if (!count) return;
+      await trySend(
+        {
+          to: inviteeEmail,
+          contact,
+          subject: `Request sent: ${a.title}`,
+          key: `booking-${booking.id}-requested-invitee`,
+          text: [
+            `Hi ${inviteeName},`,
+            '',
+            loaded.say('Your request is with the host. It is not booked yet: you get an email as soon as they answer.'),
+            `${a.title} (${minutesOf(booking)} minutes)`,
+            ...timesLines(booking, booking.timezone, 'Times you offered:'),
+            ...withLine(loaded),
+            '',
+            'Changed your mind? Take the request back with the link in this email.',
+          ].join('\n'),
+          path: managePath(token),
+        },
+        `request ${booking.id}`
+      );
+    }
+    const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'PENDING_APPROVAL'}, data: {lastNotice: `requested:${booking.startsAt.getTime()}`}});
+    // Answered or taken back while that went out: the hosts have nothing left to answer.
+    if (!count) return;
+  }
+  // The service changed hands meanwhile: its new host has to answer now.
+  if (told && !handedOver) return;
+  const answerBy = booking.holdExpiresAt ? formatWhen(booking.holdExpiresAt, a.timezone) : null;
+  await Promise.all(
+    hosts.map(host =>
+      bestEffort(
+        {
+          to: host.email,
+          subject: `New request: ${a.title}`,
+          key: `booking-${booking.id}-requested-h${host.id}`,
+          text: [
+            `${inviteeName} asks for ${a.title} (${minutesOf(booking)} minutes).`,
+            ...timesLines(booking, a.timezone, 'Times they offered:'),
+            whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true),
+            '',
+            `Approve or decline it in your dashboard.${answerBy ? ` Without an answer it is refused by itself on ${answerBy}.` : ''}`,
+          ].join('\n'),
+          path: '/dashboard/bookings',
+        },
+        `request ${booking.id}`
+      )
+    )
+  );
+  if (handedOver) await settleChanges(db, booking);
+}
+
+/** A request that didn't become a booking: whoever didn't do it is told, once. */
+async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEnd, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts, contact} = loaded;
+  const a = booking.appointment;
+  const startMs = booking.startsAt.getTime();
+  const mark = `${end}:${startMs}`;
+  if (booking.lastNotice === mark) return;
+  /** The hosts heard of it (one taken back at once may never have reached them). */
+  const hostsKnow = booking.lastNotice?.startsWith('requested:') ?? false;
+  const keyBase = `booking-${booking.id}-${end}`;
+  const many = booking.offers.length > 1;
+  if (inviteeEmail && end !== 'withdrawn') {
+    const reason = end === 'declined' ? booking.cancelNote?.trim() || null : null;
+    // A template: what the host typed, and the names, are values the platform fills in and escapes.
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact,
+        subject: 'Not booked: {{event}}',
+        key: `${keyBase}-invitee`,
+        text: [
+          'Hi {{invitee_name}},',
+          '',
+          loaded.say(end === 'declined' ? 'The host can’t take your request for {{event}}' : 'The host didn’t answer your request for {{event}} in time') + (many ? '.' : ' on {{when}}.'),
+          ...(reason ? ['Their reason: {{reason}}'] : []),
+          '',
+          'It is not booked. You are welcome to choose another time.',
+        ].join('\n'),
+        path: `/book/${a.slug}/`,
+        template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: a.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
+      },
+      `${end} notice ${booking.id}`
+    );
+  }
+  await db.booking.updateMany({where: {id: booking.id, status: 'CANCELLED'}, data: {lastNotice: mark}});
+  if (end === 'declined' || !hostsKnow) return;
+  await Promise.all(
+    hosts.map(host =>
+      bestEffort(
+        {
+          to: host.email,
+          subject: end === 'withdrawn' ? `Request taken back: ${a.title}` : `Request not answered: ${a.title}`,
+          key: `${keyBase}-h${host.id}`,
+          text:
+            end === 'withdrawn'
+              ? `${inviteeName} took back their request for ${a.title}${many ? '' : ` on ${at.hostWhen}`}. You don't need to do anything.`
+              : `Nobody answered ${inviteeName}'s request for ${a.title}${many ? '' : ` on ${at.hostWhen}`} in time, so it was refused by itself. They were told.`,
+          path: '/dashboard/bookings',
+        },
+        `${end} notice ${booking.id}`
+      )
+    )
+  );
 }
 
 /** The emails about a change of host are keyed by the booking's version: each change is told once. */
@@ -939,6 +1081,8 @@ async function manageLinkToken(db: PrismaClient, booking: {id: number; version: 
       const {token, hash} = await confirmationManageToken(booking.id, v);
       if (hash === booking.manageTokenHash) return token;
     }
+    const requested = await requestToken(booking.id);
+    if (requested.hash === booking.manageTokenHash) return requested.token;
   }
   const {token, hash} = await confirmationManageToken(booking.id, booking.version);
   const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'CONFIRMED', manageTokenHash: booking.manageTokenHash}, data: {manageTokenHash: hash}});
@@ -990,7 +1134,12 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
   const account = await db.user.findFirst({where: {email, status: 'active'}, select: {id: true}});
   const [rows, settings] = await Promise.all([
     db.booking.findMany({
-      where: {status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}, OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
+      where: {
+        AND: [
+          {OR: [{status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}}, {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: new Date()}, manageTokenHash: {not: null}}]},
+          {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
+        ],
+      },
       select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, appointment: {select: {title: true}}},
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
       take: 10,
@@ -1050,6 +1199,26 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     -- A hold made through a single-use link gives the link its use back.
     ${linkUsesBack(Prisma.sql`c`)}
     SELECT count(*) FROM h`;
+  // 1b. Requests nobody answered by the time they would start: refused, their time free, their client told.
+  await db.$executeRaw`
+    WITH c AS (
+      UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'not_answered',
+        "cancelled_at" = ${now}, "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = ${now}
+      WHERE "id" IN (
+        SELECT "id" FROM "bookings"
+        WHERE "status" = 'PENDING_APPROVAL' AND "hold_expires_at" < ${now}
+        ORDER BY "hold_expires_at" LIMIT 200
+      )
+        -- Again on the row itself: one approved meanwhile stays confirmed.
+        AND "status" = 'PENDING_APPROVAL' AND "hold_expires_at" < ${now}
+      RETURNING "id", "version"
+    ),
+    ${releaseHosts(Prisma.sql`c`)},
+    ${linkUsesBack(Prisma.sql`c`)},
+    fx AS (${enqueueFrom(Prisma.sql`c`)})
+    SELECT count(*) FROM h`;
+  // 1c. Times kept for a form nobody finished: they stopped counting when they ran out.
+  await db.$executeRaw`DELETE FROM "slot_holds" WHERE "expires_at" < ${new Date(now.getTime() - 3_600_000)}`;
   // 2. The rate-limit ledger keeps a day. Up to 50,000 rows a run (200,000 an hour at one run per 15 minutes),
   //    so it keeps up with the booking routes at their busiest, in ONE statement on `booking_attempts_created_at_idx`.
   //    Only rows a day old are touched, and nothing else locks them: no booking waits on it.
@@ -1068,8 +1237,11 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   const missed = await db.$queryRaw<{id: number}[]>`
     SELECT b."id" FROM "bookings" b
     WHERE b."status" = 'CONFIRMED' AND b."confirmation_sent_at" IS NULL AND b."starts_at" > ${now}
-      AND b."created_at" < ${new Date(now.getTime() - 10 * 60_000)} AND b."created_at" > ${new Date(now.getTime() - 3 * 86_400_000)}
-      AND b."created_at" > CASE WHEN b."effects_version" >= b."version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
+      AND b."created_at" < ${new Date(now.getTime() - 10 * 60_000)}
+      -- Booked when it was made, or when its host said yes.
+      AND (b."created_at" > ${new Date(now.getTime() - 3 * 86_400_000)} OR b."approved_at" > ${new Date(now.getTime() - 3 * 86_400_000)})
+      AND COALESCE(b."approved_at", b."created_at") < ${new Date(now.getTime() - 10 * 60_000)}
+      AND COALESCE(b."approved_at", b."created_at") > CASE WHEN b."effects_version" >= b."version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
                                 ELSE ${new Date(now.getTime() - 23 * 3_600_000)}::timestamptz END
       AND NOT EXISTS (SELECT 1 FROM "booking_fx_queue" q WHERE q."booking_id" = b."id")
     ORDER BY b."created_at" LIMIT 100`;
