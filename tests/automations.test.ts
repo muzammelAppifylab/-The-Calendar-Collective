@@ -45,6 +45,17 @@ describe('noticePlan', () => {
   });
 });
 
+describe('"paid online"', () => {
+  it('is said of an online payment only, when it is booked', () => {
+    const b = {id: 1, status: 'CONFIRMED', startsAt: new Date('2027-01-04T10:00:00Z'), confirmationSentAt: null, cancelReason: null, lastNotice: null};
+    expect(noticePlan({...b, checkoutId: 'pcs_1'}).arms).toContain('paid');
+    // Free, with a package, or to pay at the location: no checkout.
+    expect(noticePlan({...b, checkoutId: null}).arms).not.toContain('paid');
+    // Not again when it moves.
+    expect(noticePlan({...b, checkoutId: 'pcs_1', confirmationSentAt: new Date()}).arms).not.toContain('paid');
+  });
+});
+
 describe('noticeVerdict', () => {
   const at = start.getTime();
   it('sends a due notice for the start it was armed for; waits when the booking moved; settles the rest', () => {

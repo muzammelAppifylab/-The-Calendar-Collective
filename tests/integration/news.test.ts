@@ -48,6 +48,9 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
     const perms = await db.permission.findMany({where: {codename: {in: ['site:appointment:manage_own', 'site:booking:read_own', 'site:booking:manage_own']}}, select: {id: true}});
     await db.rolePermission.createMany({data: perms.map(p => ({roleId: role.id, permissionId: p.id}))});
     await db.userRole.create({data: {userId: await userId('host@example.test'), roleId: role.id}});
+    // Seeing addresses is a permission of its own, which the admin role doesn't start with.
+    const [adminRole, addresses] = await Promise.all([db.role.findUniqueOrThrow({where: {slug: 'admin'}, select: {id: true}}), db.permission.findUniqueOrThrow({where: {codename: 'site:booking:emails'}, select: {id: true}})]);
+    await db.rolePermission.create({data: {roleId: adminRole.id, permissionId: addresses.id}});
     const made = await host.post('/site-api/appointments/manage', {title: 'Intro call', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: allWeek, questions: []});
     expect(made.status, JSON.stringify(made.json)).toBe(201);
     emails.length = 0;
@@ -219,6 +222,13 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
         expect((await who.post(`${BASE}/emails/test`, text)).status).toBe(403);
       }
       expect((await visitor().get(`${BASE}/emails`)).status).toBe(401);
+      // An admin who may not see addresses doesn't write to them either.
+      const clerk = await signedIn(app, 'clerk@example.test', undefined, '203.0.113.9');
+      const role = await db.role.create({data: {slug: 'clerk', name: 'Clerk'}, select: {id: true}});
+      const all = await db.permission.findUniqueOrThrow({where: {codename: 'site:booking:manage'}, select: {id: true}});
+      await db.rolePermission.create({data: {roleId: role.id, permissionId: all.id}});
+      await db.userRole.create({data: {userId: await userId('clerk@example.test'), roleId: role.id}});
+      expect((await clerk.post(`${BASE}/emails`, {...text, audience: {to: 'all'}})).status).toBe(403);
       expect(((await admin.post(`${BASE}/emails/preview`, text)).json as Json).preview.subject).toBe('Try Maria');
       expect(emails).toHaveLength(0);
       expect((await admin.post(`${BASE}/emails/test`, text)).json).toEqual({to: 'admin@example.test'});
