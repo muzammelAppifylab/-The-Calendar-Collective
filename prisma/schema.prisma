@@ -498,6 +498,27 @@ model Appointment {
   /// Minutes before the start the invitee's own cancel and reschedule close (0–43200, CHECK in the
   /// migration); null = 240. Staff cancel at any time.
   cancelCutoffMin         Int?     @map("cancel_cutoff_min")
+  /// The first and last day clients may book, in the zone its hours are in: both or neither (CHECK). Set,
+  /// they replace `bookingWindowDays`.
+  bookingFrom             DateTime? @map("booking_from") @db.Date
+  bookingUntil            DateTime? @map("booking_until") @db.Date
+  /// Clients see its times in its own zone and can't change it (something people come to in person).
+  lockTimezone            Boolean   @default(false) @map("lock_timezone")
+  /// The owner's own cancellation policy (plain text), above the Book button and on the booking's page; '' = none.
+  policyText              String    @default("") @map("policy_text") @db.VarChar(1000)
+  /// `ANY`, only (`ALLOW`) or never (`BLOCK`) an address at one of `emailDomains` (a JSON array of strings).
+  emailRule               String    @default("ANY") @map("email_rule") @db.VarChar(5)
+  emailDomains            Json      @default("[]") @map("email_domains")
+  /// An in-person address is shown only once the booking is confirmed.
+  hideAddress             Boolean   @default(false) @map("hide_address")
+  /// Its calendar entries' title and text, with `{service}`, `{client}`, `{host}` filled in; '' = the usual ones.
+  calendarTitle           String    @default("") @map("calendar_title") @db.VarChar(120)
+  calendarText            String    @default("") @map("calendar_text") @db.VarChar(1000)
+  /// `confirmationRedirectUrl` gets the booking's details (service, time, name, email, campaign tags).
+  redirectDetails         Boolean   @default(false) @map("redirect_details")
+  /// The picture above its booking page: a public file of the site's storage (`banner_files`) and its link.
+  bannerFileId            String?   @unique @map("banner_file_id") @db.VarChar(64)
+  bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String   @default("DRAFT") @db.VarChar(8)
   /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
@@ -519,6 +540,7 @@ model Appointment {
   updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   schedule      AvailabilitySchedule? @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  banner        BannerFile?           @relation(fields: [bannerFileId], references: [fileId], onDelete: Restrict)
   weeklyHours   WeeklyHours[]
   dateOverrides DateOverride[]
   questions     InviteeQuestion[]
@@ -534,6 +556,21 @@ model Appointment {
   @@index([hostId, id])
   @@index([scheduleId])
   @@map("appointments")
+}
+
+/// A banner somebody uploaded for a service (src/server/routes/banners.ts). Only a file listed here is ever put on a
+/// service, or deleted from the storage. `url` = its lasting public link, once the upload is complete.
+model BannerFile {
+  fileId     String   @id @map("file_id") @db.VarChar(64)
+  /// `users.id`, no foreign key.
+  uploadedBy Int      @map("uploaded_by")
+  url        String?  @db.VarChar(1000)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment?
+
+  @@index([uploadedBy, createdAt])
+  @@map("banner_files")
 }
 
 /// A host's reusable availability: weekly hours and date overrides in one time zone. Appointments link
@@ -610,6 +647,10 @@ model InviteeQuestion {
   /// `select`, `radio` and `checkboxes` only: the choices, a JSON array of strings.
   choices       Json     @default("[]")
   position      Int      @default(0)
+  /// Shown only when the earlier question at this `position` has this answer (a choice, or `Yes` / `No` for a
+  /// tick box); both null = always.
+  showIfPosition Int?     @map("show_if_position") @db.SmallInt
+  showIfAnswer   String?  @map("show_if_answer") @db.VarChar(100)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -697,6 +738,8 @@ model Booking {
   manageTokenHash    String?   @unique @map("manage_token_hash") @db.Char(64)
   /// Snapshot of the form: [{questionId, label, kind, value, values?}] (`values`: ticked checkboxes). Never filtered on.
   answers            Json      @default("[]") @db.JsonB
+  /// The campaign tags of the link it was booked through (`{source, medium, campaign, term, content}`); null = none.
+  utm                Json?     @db.JsonB
   priceKey           String?   @map("price_key") @db.VarChar(63)
   checkoutId         String?   @unique @map("checkout_id") @db.VarChar(80)
   /// A PENDING_PAYMENT booking holds its seat until then.
@@ -956,6 +999,12 @@ model PlatformSetting {
   ownerEmail          String?   @map("owner_email") @db.VarChar(254)
   /// The business's own privacy policy (https), linked from the booking form and the footer; null = none.
   privacyUrl          String?   @map("privacy_url") @db.VarChar(500)
+  /// How the booking pages look: `LIGHT`, `DARK` or `AUTO` (the visitor's own setting). CHECK in the migration.
+  bookingTheme        String    @default("LIGHT") @map("booking_theme") @db.VarChar(5)
+  /// The owner's own words for "host", "guest" and "appointment" wherever clients read them; null = ours.
+  wordHost            String?   @map("word_host") @db.VarChar(30)
+  wordGuest           String?   @map("word_guest") @db.VarChar(30)
+  wordEvent           String?   @map("word_event") @db.VarChar(30)
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)

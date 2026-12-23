@@ -10,6 +10,7 @@ import '../../../styles/book-page.css';
 import ContactLine from '../../../components/booking/ContactLine.astro';
 import Base from '../../../layouts/Base.astro';
 import type {BookingSettings} from '../../../lib/booking';
+import {themeAttr} from '../../../lib/booking-page';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
 
@@ -21,7 +22,7 @@ const [{site, viewer}, found] = await Promise.all([
 ]);
 ---
 
-<Base site={site} viewer={viewer} noindex title="Find your booking">
+<Base site={site} viewer={viewer} noindex title="Find your booking" theme={themeAttr(found?.settings.bookingTheme)}>
   <main id="main" tabindex="-1" class="wrap auth-wrap section">
     <div class="card auth-card">
       <h1>Find your booking</h1>

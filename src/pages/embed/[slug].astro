@@ -10,6 +10,7 @@
  *   `/embed.js`, which draws the pill on their own page and opens this page inline).
  * - `accent=1…6` (or `tag-1…6`): one of the six accent presets, never a free colour.
  * - `theme=light|dark` forces a theme; anything else follows the visitor.
+ * - `utm_…`, `name=`, `email=`, `a1=` …: handed on to the booking page (src/lib/booking-page.ts `linkValues`).
  * - `text=`: the pill's words (trimmed, at most 40 characters; default "Book a time").
  *
  * FRAMING: every other path sends `X-Frame-Options: DENY` (src/platform/headers.ts). This page
@@ -99,7 +100,7 @@ const meta = appointment
               </button>
             )}
             <Wrap class={pill ? 'ms-dialog' : undefined} data-dialog={pill ? '' : undefined} aria-label={pill ? `Book ${appointment.title}` : undefined}>
-              <div class:list={['ms-embed', accent, tag]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays}>
+              <div class:list={['ms-embed', accent, tag]} data-embed data-slug={appointment.slug} data-capacity={appointment.capacity} data-window={appointment.bookingWindowDays} data-from={appointment.bookingFrom ?? undefined} data-until={appointment.bookingUntil ?? undefined} data-zone={appointment.lockTimezone ? appointment.timezone : undefined}>
                 <div class="ms-embed-head">
                   <span class="bk-avatar is-sm" aria-hidden="true">
                     {initials(appointment.host?.name ?? siteName)}
@@ -157,6 +158,7 @@ const meta = appointment
 
     <script>
       import {createPicker} from '../../lib/booking-picker';
+      import {linkValues} from '../../lib/booking-page';
 
       // No client router on this bare page: the script runs once, on load.
       const root = document.querySelector<HTMLElement>('[data-embed]');
@@ -178,10 +180,14 @@ const meta = appointment
           slug,
           capacity: Number(root.dataset.capacity) || 1,
           windowDays: Number(root.dataset.window) || 60,
+          firstDay: root.dataset.from,
+          lastDay: root.dataset.until,
+          fixedZone: root.dataset.zone,
           twoColumns: true,
           nextLabel: 'Book',
           onNext(slot) {
-            const url = `/book/${encodeURIComponent(slug)}/?start=${encodeURIComponent(slot.start)}`;
+            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start});
+            const url = `/book/${encodeURIComponent(slug)}/?${query}`;
             // The booking page can't be shown in a frame: inside one, open it in a new tab.
             if (framed) window.open(url, '_blank', 'noopener,noreferrer');
             else window.location.assign(url);

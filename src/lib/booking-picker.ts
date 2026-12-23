@@ -26,6 +26,14 @@ export interface PickerOptions {
   capacity: number;
   /** Days ahead people may book (the calendar stops there). */
   windowDays: number;
+  /**
+   * The service's own first and last bookable day (`YYYY-MM-DD`, in ITS zone): both set, they replace `windowDays`. A
+   * visitor elsewhere may see a time of theirs a day off, so the calendar reaches one day further each way.
+   */
+  firstDay?: string | null;
+  lastDay?: string | null;
+  /** The one zone its times are shown in, whatever the visitor's own: no select. */
+  fixedZone?: string | null;
   /** Two-column time list (embed). */
   twoColumns?: boolean;
   /** Label of the in-row button on the selected time. */
@@ -236,15 +244,31 @@ function chevron(dir: 'left' | 'right') {
 
 /* ---------------------------------------------------------------- picker -- */
 
+/** As far ahead as anything is bookable (`BOOKING_LIMITS.bookingWindowDays.max`). */
+const MAX_AHEAD_DAYS = 365;
+
 export function createPicker(options: PickerOptions): Picker | null {
   const calHost = options.root.querySelector<HTMLElement>('[data-cal]');
   const slotsHost = options.root.querySelector<HTMLElement>('[data-slots]');
   if (!calHost || !slotsHost) return null;
 
-  let tz = detectTimeZone();
-  let today = todayIn(tz);
-  let lastDay = addDays(today, Math.max(0, options.windowDays));
-  let month = monthOf(today);
+  let tz = options.fixedZone || detectTimeZone();
+  let today = '';
+  let firstDay = '';
+  let lastDay = '';
+  /** Today, and the first and last day shown, in the zone the times are in. */
+  const setDays = () => {
+    today = todayIn(tz);
+    const margin = options.fixedZone ? 0 : 1;
+    const from = options.firstDay && options.lastDay ? addDays(options.firstDay, -margin) : today;
+    const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : addDays(today, Math.max(0, options.windowDays));
+    firstDay = from > today ? from : today;
+    lastDay = until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until;
+  };
+  setDays();
+  /** Its last day has gone by: nothing will open again. */
+  const over = () => lastDay < today;
+  let month = monthOf(firstDay);
   let selectedDate: string | null = null;
   let selectedSlot: Slot | null = null;
   let focusDate: string | null = null;
@@ -312,7 +336,17 @@ export function createPicker(options: PickerOptions): Picker | null {
   status.setAttribute('role', 'status');
   status.hidden = true;
 
-  if (tzHost) {
+  if (options.fixedZone) {
+    // Its own zone, said once: nothing to choose.
+    const line = el('span', '', `Times in ${tz.replaceAll('_', ' ')}`);
+    section.append(head, grid, status);
+    if (tzHost) tzHost.replaceChildren(line);
+    else {
+      const p = el('p', 'cal-tz');
+      p.append(line);
+      section.append(p);
+    }
+  } else if (tzHost) {
     // The details column's globe row: the select is always there, no "change" step.
     section.append(head, grid, status);
     tzHost.replaceChildren(tzField);
@@ -340,15 +374,14 @@ export function createPicker(options: PickerOptions): Picker | null {
   });
   tzSelect.addEventListener('change', () => {
     tz = tzSelect.value;
-    today = todayIn(tz);
-    lastDay = addDays(today, Math.max(0, options.windowDays));
+    setDays();
     tzName.textContent = tz.replaceAll('_', ' ');
     // Keep the chosen instant, if any, and show it in the new zone.
     pendingStart = selectedSlot?.start ?? null;
     selectedSlot = null;
     selectedDate = null;
     options.onSelect?.(null, tz);
-    if (monthOf(today) > month) month = monthOf(today);
+    if (monthOf(firstDay) > month) month = monthOf(firstDay);
     void load();
   });
 
@@ -358,7 +391,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     if (hit && hit !== 'error') return hit;
     const first = `${m}-01`;
     const last = `${m}-${pad(daysInMonth(m))}`;
-    const from = first < today ? today : first;
+    const from = first < firstDay ? firstDay : first;
     const to = last > lastDay ? lastDay : last;
     const days = new Map<string, Slot[]>();
     if (from > to) {
@@ -397,7 +430,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   /* ---- render: calendar ---- */
   function renderGrid(loading: boolean) {
     title.textContent = monthTitle(month);
-    prev.disabled = month <= monthOf(today);
+    prev.disabled = month <= monthOf(firstDay);
     next.disabled = month >= monthOf(lastDay);
     const days = monthDays();
     const first = `${month}-01`;
@@ -518,7 +551,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     if (!selectedDate) {
       const box = el('div', 'slots-empty');
       const nextOpen = days ? [...days.keys()].sort()[0] : undefined;
-      box.append(el('p', '', nextOpen ? 'Choose a day to see its times.' : 'Nothing open this month.'));
+      box.append(el('p', '', nextOpen ? 'Choose a day to see its times.' : over() ? 'Booking has closed.' : 'Nothing open this month.'));
       if (!nextOpen && !next.disabled) {
         const go = el('button', 'button link', 'See next month');
         go.type = 'button';
@@ -619,7 +652,7 @@ export function createPicker(options: PickerOptions): Picker | null {
 
   function changeMonth(step: number, keepFocus: boolean) {
     const target = addMonths(month, step);
-    if (target < monthOf(today) || target > monthOf(lastDay)) return;
+    if (target < monthOf(firstDay) || target > monthOf(lastDay)) return;
     dir = step > 0 ? 'next' : 'prev';
     month = target;
     if (selectedDate && monthOf(selectedDate) !== month) selectedDate = null;
@@ -644,7 +677,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     let restored = false;
     if (pendingStart) {
       const date = dateIn(pendingStart, tz);
-      if (monthOf(date) !== shown && date >= today && date <= lastDay) {
+      if (monthOf(date) !== shown && date >= firstDay && date <= lastDay) {
         month = monthOf(date);
         void load(moveFocus);
         return;
@@ -732,7 +765,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     }
     event.preventDefault();
     if (!target) return;
-    const firstAllowed = `${monthOf(today)}-01`;
+    const firstAllowed = `${monthOf(firstDay)}-01`;
     const lastAllowed = `${monthOf(lastDay)}-${pad(daysInMonth(monthOf(lastDay)))}`;
     if (target < firstAllowed || target > lastAllowed) return;
     focusDate = target;
@@ -747,8 +780,10 @@ export function createPicker(options: PickerOptions): Picker | null {
     tbody.querySelector<HTMLButtonElement>(`[data-date="${target}"]`)?.focus();
   });
 
-  fillZones();
-  tzSelect.value = tz;
+  if (!options.fixedZone) {
+    fillZones();
+    tzSelect.value = tz;
+  }
   void load();
 
   return {

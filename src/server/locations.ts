@@ -30,7 +30,7 @@ export const locationsSelect = {select: {kind: true, value: true}, orderBy: {pos
 /** Prisma: the old columns, read only when an appointment has no location rows. */
 export const legacySelect = {locationKind: true, locationText: true, meetingUrl: true} as const;
 /** Prisma: what a booking's location needs from its appointment (its first location, the old columns). */
-export const appointmentLocationSelect = {...legacySelect, locations: {...locationsSelect, take: 1}} as const;
+export const appointmentLocationSelect = {...legacySelect, hideAddress: true, locations: {...locationsSelect, take: 1}} as const;
 
 type Legacy = {locationKind: string; locationText: string | null; meetingUrl: string | null};
 
@@ -62,10 +62,12 @@ export const isPlatformMeeting = (location: StoredLocation) => location.kind ===
 /**
  * What the invitee may see of a booking's location: the host's link only once the booking is CONFIRMED
  * (as `meeting_url` before), their own number masked, a platform meeting without a value (joined through
- * `/b/<token>/join`).
+ * `/b/<token>/join`). `hideAddress`: the service gives its address only once the booking is confirmed.
  */
-export function forInvitee(location: StoredLocation, confirmed: boolean): BookingLocation {
+export function forInvitee(location: StoredLocation, confirmed: boolean, hideAddress: boolean): BookingLocation {
   switch (location.kind) {
+    case 'IN_PERSON':
+      return hideAddress && !confirmed ? {kind: 'IN_PERSON', value: null, later: true} : {kind: 'IN_PERSON', value: location.value};
     case 'LINK':
       return {kind: 'LINK', value: confirmed ? location.value : null};
     case 'PHONE_INVITEE':
@@ -80,22 +82,22 @@ export function forInvitee(location: StoredLocation, confirmed: boolean): Bookin
 /**
  * The email line saying where, or how to join. `platform`: the booking has a platform meeting; `join`:
  * the absolute link to our join page (only the confirmation has the token for it). `forHost`: the hosts'
- * own emails (the invitee's number in full).
+ * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email.
  */
-export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false): string {
+export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false, say: (text: string) => string = text => text): string {
   switch (location.kind) {
     case 'IN_PERSON':
-      return location.value ? `Where: ${location.value}` : 'Where: in person (the host will tell you where).';
+      return location.value ? `Where: ${location.value}` : say('Where: in person (the host will tell you where).');
     case 'PHONE_HOST':
-      return forHost ? `Phone: the guest calls you on ${location.value}.` : `Phone: call the host on ${location.value}.`;
+      return forHost ? `Phone: the guest calls you on ${location.value}.` : `${say('Phone: call the host on')} ${location.value}.`;
     case 'PHONE_INVITEE':
       if (forHost) return location.value ? `Phone: call the guest on ${location.value}.` : 'Phone: call the guest.';
-      return location.value ? `Phone: the host calls you on your number ending ${location.value.slice(-4)}.` : 'Phone: the host calls you.';
+      return location.value ? `${say('Phone: the host calls you on your number ending')} ${location.value.slice(-4)}.` : say('Phone: the host calls you.');
     case 'LINK':
       return `Join: ${location.value}`;
     default:
       if (meeting.platform) return meeting.join ? `Join: ${meeting.join}` : 'Join: use the Join link in your confirmation email.';
-      return 'Join: online. The host will send the joining link before the start.';
+      return say('Join: online. The host will send the joining link before the start.');
   }
 }
 
@@ -103,14 +105,14 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
  * The calendar's location field (the invitee's file, Google's add link): the address, the host's number,
  * the host's link, our join page; the invitee's own number never (anyone the file is shared with sees it).
  */
-export function calendarLocation(location: StoredLocation, joinUrl: string | null): string | null {
+export function calendarLocation(location: StoredLocation, joinUrl: string | null, say: (text: string) => string = text => text): string | null {
   switch (location.kind) {
     case 'IN_PERSON':
       return location.value ?? 'In person';
     case 'PHONE_HOST':
       return `Phone: ${location.value}`;
     case 'PHONE_INVITEE':
-      return 'Phone call: the host calls you';
+      return say('Phone call: the host calls you');
     case 'LINK':
       return location.value;
     default:

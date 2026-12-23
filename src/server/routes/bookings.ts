@@ -23,6 +23,7 @@ import {
   type BookingsPage,
   type BookingStatus,
   type BookingView,
+  type Utm,
   isLocationKind,
   LINK_TOKEN_RE,
   type MyBooking,
@@ -57,6 +58,7 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvit
 import {enqueueFrom, kickEffects} from '../effects';
 import {freshenBusy} from '../calendar-sync';
 import {hostsOfBookings} from '../booking-hosts';
+import {afterBookingUrl, calendarWords, cleanUtm, emailRefusal, isAsked} from '../../lib/booking-page';
 import {hostNameFor, joinNames} from '../owner-address';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
@@ -291,6 +293,8 @@ interface NewBooking {
   location: StoredLocation;
   /** The guests' addresses (lower-cased, each once, at most 10), in order. */
   guests: string[];
+  /** The campaign tags of the link it is booked through; null = none. */
+  utm: Utm | null;
   /** Staff booked it for the client: who, and the hosts' own note. */
   staff?: {createdById: number; note: string | null};
 }
@@ -654,10 +658,10 @@ async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<
       ${link.cte}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "released_at", "created_at", "updated_at")
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "utm", "released_at", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
-          ${b.location.kind}, ${b.location.value}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null},
+          ${b.location.kind}, ${b.location.value}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null}, ${b.utm ? JSON.stringify(b.utm) : null}::jsonb,
           -- Several bookings per person allowed: made already released from the "one upcoming" indexes.
           (SELECT CASE WHEN "allow_repeat" THEN ${now}::timestamptz END FROM ap), ${now}, ${now}
         FROM chk WHERE ${free} ${link.gate}
@@ -814,17 +818,26 @@ function onGrid(a: LiveAppointment, start: Date, now: Date, durationMin: number)
 
 type Answers = NewBooking['answers'];
 
-/** The booking form's answers, checked against the appointment's questions. */
+/**
+ * The booking form's answers, checked against the appointment's questions. A follow-on question whose condition isn't met
+ * was never asked: nothing sent for it is kept, or missed.
+ */
 export function parseAnswers(questions: LiveAppointment['questions'], raw: unknown): {answers: Answers; fields: Fields} {
   const given = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
   const answers: Answers = [];
   const fields: Fields = {};
-  for (const q of questions) {
+  /** What each question was answered, by place; null = not asked. */
+  const said: (string[] | null)[] = [];
+  for (const [place, q] of questions.entries()) {
+    said[place] = null;
+    if (!isAsked(q, said)) continue;
+    said[place] = [];
     const key = `answers.${q.id}`;
     const value = given[String(q.id)];
     const base = {questionId: q.id, label: q.label, kind: q.kind};
     if (q.kind === 'checkbox') {
       const checked = value === true || value === 'true';
+      said[place] = [checked ? 'Yes' : 'No'];
       if (q.required && !checked) fields[key] = 'Tick this box to continue.';
       else if (value !== undefined) answers.push({...base, value: checked ? 'Yes' : 'No'});
       continue;
@@ -841,6 +854,7 @@ export function parseAnswers(questions: LiveAppointment['questions'], raw: unkno
         if (q.required) fields[key] = 'Choose at least one option.';
         continue;
       }
+      said[place] = ticked;
       answers.push({...base, value: ticked.join(', '), values: ticked});
       continue;
     }
@@ -867,7 +881,10 @@ export function parseAnswers(questions: LiveAppointment['questions'], raw: unkno
                     ? 'Choose one of the options.'
                     : null;
     if (error) fields[key] = error;
-    else answers.push({...base, value: text});
+    else {
+      said[place] = [text];
+      answers.push({...base, value: text});
+    }
   }
   return {answers, fields};
 }
@@ -1005,6 +1022,8 @@ const bookBody = validator('json', (value, c) => {
     lastName,
     email,
     answers: v.answers ?? {},
+    // Cleaned, never refused: a campaign's bad tag doesn't stop its booking.
+    utm: cleanUtm(v.utm),
     priceKey,
     gateway,
     successPath: successPath as string,
@@ -1148,7 +1167,7 @@ const viewSelect = {
   hostId: true,
   locationKind: true,
   locationValue: true,
-  appointment: {select: {slug: true, title: true, cancelCutoffMin: true, ...appointmentLocationSelect}},
+  appointment: {select: {slug: true, title: true, cancelCutoffMin: true, capacity: true, policyText: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
@@ -1181,12 +1200,14 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
     timezone: row.timezone,
     firstName: row.firstName,
     appointment: {slug: a.slug, title: a.title, durationMin: minutesOf(row)},
-    location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED'),
+    location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED', a.hideAddress),
     canChange: changeable(row, a.cancelCutoffMin),
     changesCloseAt: changesCloseAt(row, a.cancelCutoffMin).toISOString(),
     guests: row.guests.map(g => g.email),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
     host: host || null,
+    policyText: a.policyText,
+    calendar: calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host}),
   };
 }
 
@@ -1194,6 +1215,7 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
 const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
   b."location_kind" AS "booking_location_kind", b."location_value",
   a."slug", a."title", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min",
+  a."capacity", a."policy_text", a."calendar_title", a."calendar_text", a."hide_address",
   ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
   (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
   (SELECT l."value" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_value"`;
@@ -1216,6 +1238,11 @@ type ViewSqlRow = {
   location_text: string | null;
   meeting_url: string | null;
   cancel_cutoff_min: number | null;
+  capacity: number;
+  policy_text: string;
+  calendar_title: string;
+  calendar_text: string;
+  hide_address: boolean;
   guests: string[] | null;
   first_kind: string | null;
   first_value: string | null;
@@ -1239,6 +1266,11 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
     slug: r.slug,
     title: r.title,
     cancelCutoffMin: r.cancel_cutoff_min === null ? null : Number(r.cancel_cutoff_min),
+    capacity: Number(r.capacity),
+    policyText: r.policy_text,
+    calendarTitle: r.calendar_title,
+    calendarText: r.calendar_text,
+    hideAddress: r.hide_address,
     locationKind: r.location_kind,
     locationText: r.location_text,
     meetingUrl: r.meeting_url,
@@ -1488,6 +1520,9 @@ export const bookingRoutes = new Hono()
       if (!lastName) fields.lastName = 'Enter your last name.';
       if (!input.email) fields.email = 'Enter your email address.';
     }
+    // Said on their address, before anything else about it: the server decides, the page only repeats it.
+    const refused = emailRefusal(a.emailRule, a.emailDomains, signedIn ? viewer.email : input.email);
+    if (refused && !fields.email) fields.email = refused;
     const parsed = parseAnswers(a.questions, input.answers);
     Object.assign(fields, parsed.fields);
     const where = chooseLocation(a.locations, input.location, input.phone);
@@ -1573,6 +1608,7 @@ export const bookingRoutes = new Hono()
       linkHash: input.link ? await sha256Hex(input.link) : null,
       location,
       guests: input.guests,
+      utm: input.utm,
     };
     const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking for this appointment. Use the link in its confirmation email to change it, or have the link sent again.'), 409);
     await checkCalendars(db, a, input.start, end);
@@ -1613,6 +1649,11 @@ export const bookingRoutes = new Hono()
       throw error;
     }
 
+    // Known from the service, except whose turn it was in a round robin.
+    const host =
+      a.assignment === 'ROUND_ROBIN'
+        ? ((await hostsOfBookings(db, [id])).get(id) ?? null)
+        : joinNames((isPooled(a) ? a.pool.map(p => p.name) : [a.hostName]).flatMap(n => hostNameFor(n) ?? [])) || null;
     const view: BookingView = {
       status: paid ? 'PENDING_PAYMENT' : 'CONFIRMED',
       startsAt: input.start.toISOString(),
@@ -1621,23 +1662,32 @@ export const bookingRoutes = new Hono()
       firstName,
       appointment: {slug: a.slug, title: a.title, durationMin},
       // The host's link only for a confirmed (free) booking; a paid one gets it once it is paid.
-      location: forInvitee(location, !paid),
+      location: forInvitee(location, !paid, a.hideAddress),
       canChange: changeable({status: 'CONFIRMED', startsAt: input.start}, a.cancelCutoffMin),
       changesCloseAt: changesCloseAt({startsAt: input.start}, a.cancelCutoffMin).toISOString(),
       guests: input.guests,
       // Made by the outbox drain, after this answer.
       platformMeeting: false,
-      // Known from the service, except whose turn it was in a round robin.
-      host:
-        a.assignment === 'ROUND_ROBIN'
-          ? ((await hostsOfBookings(db, [id])).get(id) ?? null)
-          : joinNames((isPooled(a) ? a.pool.map(p => p.name) : [a.hostName]).flatMap(n => hostNameFor(n) ?? [])) || null,
+      host,
+      policyText: a.policyText,
+      calendar: calendarWords(a, {client: a.capacity > 1 ? null : firstName, host}),
     };
 
+    const redirectUrl = afterBookingUrl(a.confirmationRedirectUrl, a.redirectDetails, {
+      service: a.title,
+      startsAt: view.startsAt,
+      endsAt: view.endsAt,
+      timezone: input.timezone,
+      host,
+      firstName,
+      lastName,
+      email: signedIn ? viewer.email : email,
+      utm: input.utm,
+    });
     if (!paid) {
       // The booking's effects are queued with it: ask for a run now (a refused ask loses nothing).
       background(c, kickEffects(c.req.url));
-      return c.json({booking: view, redirectUrl: a.confirmationRedirectUrl, checkout: null}, 201);
+      return c.json({booking: view, redirectUrl, checkout: null}, 201);
     }
 
     // The checkout never started: the hold is cancelled and its time freed, the single-use link gets its use
@@ -1681,7 +1731,7 @@ export const bookingRoutes = new Hono()
       return c.json(
         {
           booking: view,
-          redirectUrl: a.confirmationRedirectUrl,
+          redirectUrl,
           checkout: {
             id: bookingCheckoutId(started.checkoutId),
             ref: started.checkoutId,
@@ -1717,7 +1767,7 @@ export const bookingRoutes = new Hono()
     return c.json(
       {
         booking: view,
-        redirectUrl: a.confirmationRedirectUrl,
+        redirectUrl,
         checkout: {
           id: started.data.id,
           mode: started.data.mode,
@@ -1796,7 +1846,8 @@ export const bookingRoutes = new Hono()
       version: true,
       locationKind: true,
       locationValue: true,
-      appointment: {select: {title: true, ...appointmentLocationSelect}},
+      firstName: true,
+      appointment: {select: {title: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
       guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
     });
@@ -1809,6 +1860,9 @@ export const bookingRoutes = new Hono()
     // Our join page when it meets on the platform (unless meetings aren't set up), else the host's own link.
     const platform = isPlatformMeeting(where) && row.syncs[0]?.status !== 'skipped';
     const joinUrl = platform ? `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
+    // Asked for only when the owner's words name the host.
+    const named = `${a.calendarTitle}${a.calendarText}`.includes('{host}') ? ((await hostsOfBookings(c.var.db, [row.id])).get(row.id) ?? null) : null;
+    const words = calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host: named});
     c.header('Content-Type', 'text/calendar; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="booking.ics"');
     return c.body(
@@ -1819,7 +1873,8 @@ export const bookingRoutes = new Hono()
         endsAt: row.endsAt,
         timezone: row.timezone,
         version: row.version,
-        title: a.title,
+        title: words.title,
+        text: words.text,
         location: calendarLocation(where, joinUrl),
         joinUrl,
         manageUrl: found.guest ? null : `${site}${managePath(token)}`,
@@ -2126,6 +2181,7 @@ export const bookingRoutes = new Hono()
       linkHash: null,
       location,
       guests: [],
+      utm: null,
       staff: {createdById: me, note: input.note},
     };
     await checkCalendars(db, a, draft.start, draft.end);
@@ -2382,6 +2438,7 @@ export const bookingRoutes = new Hono()
         cancelledAt: true,
         noShowAt: true,
         hostNote: true,
+        utm: true,
       },
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
@@ -2404,6 +2461,7 @@ export const bookingRoutes = new Hono()
       // The same rule as the note's save (`noteWriteSql`): staff who manage every booking, or a host of this one.
       canEditNote: manageAll || row.appointment.hostId === me || row.hosts.some(h => h.hostId === me),
       bookedBy: row.createdById ? (names.get(row.createdById) ?? 'Staff') : null,
+      utm: cleanUtm(row.utm),
     };
     return c.json({booking});
   })

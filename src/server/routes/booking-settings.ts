@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {BOOKING_LIMITS as L, type BookingSettings, normalizePhone, type OwnerSettings} from '../../lib/booking';
+import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
@@ -14,7 +14,8 @@ import {requireReadOr} from '../read-access';
 /**
  * Site-wide booking settings (one row in `platform_settings`).
  *
- *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl}}
+ *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl,
+ *                                       bookingTheme, wordHost, wordGuest, wordEvent}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, and `ownerEmail` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail}, where the site owner's booking emails go
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
@@ -24,16 +25,41 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v3`: with the privacy policy. */
-const SETTINGS_KEY = 'booking:settings:v3';
+/** `v4`: with the look of the booking pages and the owner's own words. */
+const SETTINGS_KEY = 'booking:settings:v4';
 const WEEK = 7 * 86_400;
-const DEFAULTS: BookingSettings = {guestBookingEnabled: true, contactEmail: null, contactPhone: null, privacyUrl: null};
-const select = {guestBookingEnabled: true, contactEmail: true, contactPhone: true, privacyUrl: true} as const;
+const DEFAULTS: BookingSettings = {
+  guestBookingEnabled: true,
+  contactEmail: null,
+  contactPhone: null,
+  privacyUrl: null,
+  bookingTheme: 'LIGHT',
+  wordHost: null,
+  wordGuest: null,
+  wordEvent: null,
+};
+const select = {
+  guestBookingEnabled: true,
+  contactEmail: true,
+  contactPhone: true,
+  privacyUrl: true,
+  bookingTheme: true,
+  wordHost: true,
+  wordGuest: true,
+  wordEvent: true,
+} as const;
+
+/** A row as the site reads it (`booking_theme` is checked by the database). */
+const settingsOf = (row: Omit<BookingSettings, 'bookingTheme'> & {bookingTheme: string}): BookingSettings => ({...row, bookingTheme: row.bookingTheme as BookingTheme});
+
+/** One or a few words people read in our sentences: letters, spaces, hyphens and apostrophes. */
+const WORD_RE = /^\p{L}[\p{L}\p{M}'’ -]*$/u;
 
 /** The settings every visitor sees; the row is created by the migration (defaults if missing). */
 export async function loadBookingSettings(db: PrismaClient): Promise<BookingSettings> {
   return cache.getOrSet(SETTINGS_KEY, WEEK, async () => {
-    return (await db.platformSetting.findUnique({where: {id: 1}, select})) ?? DEFAULTS;
+    const row = await db.platformSetting.findUnique({where: {id: 1}, select});
+    return row ? settingsOf(row) : DEFAULTS;
   });
 }
 
@@ -79,6 +105,17 @@ const settingsBody = validator('json', (value, c) => {
     if (phone || blank(v.contactPhone)) input.contactPhone = phone;
     else fields.contactPhone = 'Enter a phone number with its country code, like +44 20 7946 0000, or leave it empty.';
   }
+  if (v.bookingTheme !== undefined) {
+    if ((BOOKING_THEMES as readonly unknown[]).includes(v.bookingTheme)) input.bookingTheme = v.bookingTheme as BookingTheme;
+    else fields.bookingTheme = 'Choose light, dark or automatic.';
+  }
+  for (const key of ['wordHost', 'wordGuest', 'wordEvent'] as const) {
+    if (v[key] === undefined) continue;
+    const word = typeof v[key] === 'string' ? v[key].trim().replace(/\s+/g, ' ') : '';
+    if (blank(v[key])) input[key] = null;
+    else if (WORD_RE.test(word) && word.length <= L.word) input[key] = word;
+    else fields[key] = `Use a word of letters, at most ${L.word} characters.`;
+  }
   if (!Object.keys(fields).length && !Object.keys(input).length) fields.guestBookingEnabled = 'Choose whether guests may book without an account.';
   const first = Object.values(fields)[0];
   return first ? c.json({...problem('invalid_input', first), fields}, 422) : input;
@@ -114,7 +151,7 @@ export const bookingSettingsRoutes = new Hono()
 
   .put('/', settingsBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
     const input = c.req.valid('json');
-    const settings: BookingSettings = await c.var.db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...input}, update: input, select});
+    const settings = settingsOf(await c.var.db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...input}, update: input, select}));
     await cache.del(SETTINGS_KEY);
     await audit(c.var.db, {
       actorUserId: c.var.viewer.id,

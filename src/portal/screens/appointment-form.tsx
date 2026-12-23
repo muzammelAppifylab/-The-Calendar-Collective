@@ -5,7 +5,9 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   type AppointmentAdmin,
   BOOKING_LIMITS as L,
+  cutoffText,
   DURATION_PRESETS,
+  type EmailRule,
   isChoiceKind,
   LOCATION_HAS_VALUE,
   LOCATION_KINDS,
@@ -16,7 +18,9 @@ import {
   type QuestionKind,
   SLUG_RE,
 } from '../../lib/booking';
+import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
 import {ApiError} from '../api';
+import {BannerPicker} from '../banner-picker';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
 import {formatMoney, LOCATION_ICONS, LOCATION_LABELS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {
@@ -41,6 +45,7 @@ import {
   Drawer,
   ErrorNote,
   Field,
+  FormGroup,
   Icon,
   IconButton,
   InfoTip,
@@ -60,7 +65,8 @@ import {
  * The create / edit drawer for an appointment. Create is a wizard:
  *   1. the type (Standard or Magic Slot; Magic Slot only for `manageMagicSlots`),
  *   2. what is required (title, duration, location, availability, host),
- *   3. the optional sections; Save publishes it (LIVE) or keeps it a draft.
+ *   3. the extras: closed groups, each saying in one line what it does now; Save publishes it (LIVE) or keeps it a
+ *      draft. Every extra starts off, or as most services want it.
  * Edit shows steps 2 and 3 together in the same drawer.
  *
  * Every rule mirrors `parseAppointment` in `src/server/routes/appointments.ts`
@@ -92,7 +98,8 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
 };
 
 /** `id`: the saved question's (kept on save, so answers and open booking pages keep pointing at it); none = new. */
-type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string};
+/** `showIf`: asked only after an earlier question (its `key`) has this answer. */
+type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string; showIf: {key: number; answer: string} | null};
 /** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
 type Place = {key: number; kind: LocationKind; value: string};
 
@@ -102,7 +109,7 @@ const LOCATION_HINTS: Record<LocationKind, string> = {
   LINK: 'Your own https link (Zoom, Google Meet, Teams…). Only guests who booked see it.',
   PHONE_INVITEE: 'Guests give their number when they book, and you call them. Only you and your team see it.',
   PHONE_HOST: 'Guests get this number once they have booked, and call you.',
-  IN_PERSON: 'Shown on the booking page.',
+  IN_PERSON: 'Shown on the booking page, unless you keep it for people who booked (below).',
 };
 const VALUE_LABELS: Partial<Record<LocationKind, string>> = {IN_PERSON: 'Address', PHONE_HOST: 'Your phone number', LINK: 'Meeting link'};
 const VALUE_PLACEHOLDERS: Partial<Record<LocationKind, string>> = {
@@ -156,6 +163,18 @@ const EMPTY = {
   duration: '30',
   durationCustom: '',
   timezone: 'UTC',
+  /** `DAYS` ahead of today, or between two `DATES`. */
+  windowKind: 'DAYS',
+  bookingFrom: '',
+  bookingUntil: '',
+  lockTimezone: false,
+  policyText: '',
+  emailRule: 'ANY',
+  emailDomains: '',
+  hideAddress: false,
+  calendarTitle: '',
+  calendarText: '',
+  redirectDetails: false,
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
   minNotice: '4',
@@ -221,6 +240,9 @@ const RULES = {
   maxPerDay: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a day, or leave it empty.`)],
   maxPerWeek: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a week, or leave it empty.`)],
   maxPerMonth: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a month, or leave it empty.`)],
+  policyText: [rules.maxLength(L.policyText)],
+  calendarTitle: [rules.maxLength(L.calendarTitle)],
+  calendarText: [rules.maxLength(L.calendarText)],
   position: [rules.required('Enter 0 to put it first.'), intIn(L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`)],
 };
 
@@ -232,10 +254,7 @@ const STEP2_FIELDS = new Set([
   'durationOptions',
   'locations',
   'timezone',
-  'bookingWindowDays',
-  'slotStepMin',
-  'minNotice',
-  'cutoff',
+  'hideAddress',
   'hostId',
   'assignment',
   'hosts',
@@ -244,7 +263,7 @@ const STEP2_FIELDS = new Set([
   'dateOverrides',
 ]);
 /** Server field → form field. */
-const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
+const SERVER_FIELD: Record<string, string> = {bannerFileId: 'banner', durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
 
 
 
@@ -271,6 +290,14 @@ function checkQuestions(list: Question[]): string | null {
         return `A choice question needs 2 to ${L.questionOptions} different choices of at most ${L.optionLength} characters.`;
       }
     }
+    if (q.showIf) {
+      const at = list.indexOf(q);
+      const parent = list.findIndex(x => x.key === q.showIf!.key);
+      if (parent > at) return `Question ${at + 1} follows question ${parent + 1}, so it must come after it.`;
+      if (parent < 0 || !answersOf({kind: list[parent]!.kind, options: optionsOf(list[parent]!)}).includes(q.showIf.answer)) {
+        return `Question ${at + 1} follows an answer that is no longer there. Choose it again.`;
+      }
+    }
   }
   return null;
 }
@@ -289,6 +316,7 @@ function noticeOf(minutes: number): {minNotice: string; minNoticeUnit: NoticeUni
 /** The drawer's state from a saved appointment. */
 function fromAppointment(a: AppointmentAdmin) {
   const preset = (DURATION_PRESETS as readonly number[]).includes(a.durationMin);
+  const questionKeys = a.questions.map(() => nextKey());
   return {
     values: {
       ...EMPTY,
@@ -299,6 +327,17 @@ function fromAppointment(a: AppointmentAdmin) {
       durationCustom: preset ? '' : String(a.durationMin),
       timezone: a.timezone,
       bookingWindowDays: String(a.bookingWindowDays),
+      windowKind: a.bookingFrom ? 'DATES' : 'DAYS',
+      bookingFrom: a.bookingFrom ?? '',
+      bookingUntil: a.bookingUntil ?? '',
+      lockTimezone: a.lockTimezone,
+      policyText: a.policyText,
+      emailRule: a.emailRule,
+      emailDomains: a.emailDomains.join('\n'),
+      hideAddress: a.hideAddress,
+      calendarTitle: a.calendarTitle,
+      calendarText: a.calendarText,
+      redirectDetails: a.redirectDetails,
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
       hostId: a.host ? String(a.host.id) : '',
@@ -329,11 +368,66 @@ function fromAppointment(a: AppointmentAdmin) {
     week: weekOf(a.weeklyHours),
     overrides: overridesOf(a.dateOverrides),
     scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
-    questions: a.questions.map(q => ({key: nextKey(), id: q.id, label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
+    questions: a.questions.map(
+      (q, i): Question => ({
+        key: questionKeys[i]!,
+        id: q.id,
+        label: q.label,
+        kind: q.kind,
+        required: q.required,
+        options: q.options.join('\n'),
+        showIf: q.showIf && questionKeys[q.showIf.position] !== undefined ? {key: questionKeys[q.showIf.position]!, answer: q.showIf.answer} : null,
+      })
+    ),
+    banner: a.banner,
     priceKeys: a.priceKeys,
     places: a.locations.map((l): Place => ({key: nextKey(), kind: l.kind, value: l.value ?? ''})),
     extraDurations: a.durationOptions.slice(1),
   };
+}
+
+/** "Ask this": always, or only after an earlier question got one of its answers. Nothing when no earlier one can be followed. */
+function FollowOn({questions, index, onChange}: {questions: Question[]; index: number; onChange: (showIf: Question['showIf']) => void}) {
+  const q = questions[index]!;
+  const answers = (x: Question) => answersOf({kind: x.kind, options: optionsOf(x)});
+  const parents = questions.slice(0, index).filter(x => isAskable(x.kind) && x.label.trim() && answers(x).length);
+  if (!parents.length && !q.showIf) return null;
+  const parent = parents.find(x => x.key === q.showIf?.key);
+  const nameOf = (x: Question) => `${questions.indexOf(x) + 1}. ${x.label.trim()}`;
+  return (
+    <div className="form-grid">
+      <div className="field">
+        <label htmlFor={`q-${q.key}-if`}>Ask this</label>
+        <Select
+          id={`q-${q.key}-if`}
+          value={q.showIf ? String(q.showIf.key) : ''}
+          onChange={event => {
+            const next = parents.find(x => String(x.key) === event.target.value);
+            onChange(next ? {key: next.key, answer: answers(next)[0]!} : null);
+          }}
+          options={[
+            {value: '', label: 'Always'},
+            ...parents.map(x => ({value: String(x.key), label: `After “${nameOf(x)}”`})),
+            ...(q.showIf && !parent ? [{value: String(q.showIf.key), label: 'After a question that can’t be followed'}] : []),
+          ]}
+        />
+      </div>
+      {q.showIf && parent && (
+        <div className="field">
+          <label htmlFor={`q-${q.key}-if-answer`}>When the answer is</label>
+          <Select
+            id={`q-${q.key}-if-answer`}
+            value={q.showIf.answer}
+            onChange={event => onChange({key: parent.key, answer: event.target.value})}
+            options={[
+              ...answers(parent).map(answer => ({value: answer, label: answer})),
+              ...(answers(parent).includes(q.showIf.answer) ? [] : [{value: q.showIf.answer, label: `${q.showIf.answer} (no longer there)`}]),
+            ]}
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function AppointmentDrawer({
@@ -387,6 +481,9 @@ export function AppointmentDrawer({
   const [extraDurations, setExtraDurations] = useState<number[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
   const [pool, setPool] = useState<PoolRow[]>([]);
+  const [banner, setBanner] = useState<AppointmentAdmin['banner']>(null);
+  // Its picture is on its way up: saving now would leave it out.
+  const [bannerBusy, setBannerBusy] = useState(false);
   // The colour tag: null = not picked (the default colour; an old type keeps its id's colour).
   const [tag, setTag] = useState<TagN | null>(null);
   const [arrayServer, setArrayServer] = useState<Record<string, string>>({});
@@ -429,6 +526,7 @@ export function AppointmentDrawer({
       setExtraDurations(state.extraDurations);
       setPriceKeys(state.priceKeys);
       setPool(state.pool);
+      setBanner(state.banner);
       setTag(tagOf(editing));
       setSaveAs(editing.status);
       setStep(2);
@@ -443,6 +541,7 @@ export function AppointmentDrawer({
       setExtraDurations([]);
       setPriceKeys([]);
       setPool([]);
+      setBanner(null);
       setTag(null);
       setSaveAs('LIVE');
       setStep(canMagic ? 1 : 2);
@@ -493,6 +592,18 @@ export function AppointmentDrawer({
     if (/^\d+$/.test(String(v.minNotice)) && notice > L.minNoticeMin.max) errors.minNotice = `Minimum notice is 0 to ${L.minNoticeMin.max / 1440} days.`;
     const cutoff = Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit];
     if (/^\d+$/.test(String(v.cutoff)) && cutoff > L.cancelCutoffMin.max) errors.cutoff = `Changes close 0 to ${L.cancelCutoffMin.max / 1440} days before the start.`;
+    if (v.windowKind === 'DATES') {
+      if (!v.bookingFrom) errors.bookingFrom = 'Choose the first day people can book.';
+      if (!v.bookingUntil) errors.bookingUntil = 'Choose the last day people can book.';
+      else if (v.bookingFrom && v.bookingUntil < v.bookingFrom) errors.bookingUntil = 'The last day comes before the first one.';
+      else if (v.bookingFrom && (Date.parse(String(v.bookingUntil)) - Date.parse(String(v.bookingFrom))) / 86_400_000 >= L.bookingRangeDays) errors.bookingUntil = 'Choose dates at most a year apart.';
+    }
+    if (v.emailRule !== 'ANY') {
+      const {domains, bad} = parseDomains(String(v.emailDomains));
+      if (bad) errors.emailDomains = `“${bad.slice(0, 60)}” is not a domain. Write it like example.com.`;
+      else if (!domains.length) errors.emailDomains = 'Add at least one domain, like example.com.';
+      else if (domains.length > L.emailDomains) errors.emailDomains = `Add at most ${L.emailDomains} domains.`;
+    }
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
     if (isNew && v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
@@ -563,6 +674,17 @@ export function AppointmentDrawer({
       notifyNoShow: Boolean(v.notifyNoShow),
       allowGuests: Boolean(v.allowGuests),
       allowRepeat: Boolean(v.allowRepeat),
+      bookingFrom: v.windowKind === 'DATES' ? String(v.bookingFrom) : null,
+      bookingUntil: v.windowKind === 'DATES' ? String(v.bookingUntil) : null,
+      lockTimezone: Boolean(v.lockTimezone),
+      policyText: String(v.policyText).trim(),
+      emailRule: v.emailRule as EmailRule,
+      emailDomains: v.emailRule === 'ANY' ? [] : parseDomains(String(v.emailDomains)).domains,
+      hideAddress: Boolean(v.hideAddress) && places.some(p => p.kind === 'IN_PERSON'),
+      calendarTitle: String(v.calendarTitle).trim(),
+      calendarText: String(v.calendarText).trim(),
+      redirectDetails: Boolean(v.redirectDetails) && Boolean(String(v.confirmationRedirectUrl).trim()),
+      bannerFileId: banner?.fileId ?? null,
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
       ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
@@ -577,6 +699,7 @@ export function AppointmentDrawer({
         kind: q.kind,
         required: q.required,
         options: isChoiceKind(q.kind) ? optionsOf(q) : [],
+        showIf: q.showIf ? {position: questions.findIndex(x => x.key === q.showIf!.key), answer: q.showIf.answer} : null,
       })),
       priceKeys,
     };
@@ -629,7 +752,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions', 'banner'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -662,6 +785,7 @@ export function AppointmentDrawer({
   const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (readOnly) return;
+    if (bannerBusy) return;
     if (isNew && step < 3) next();
     else submit();
   };
@@ -673,6 +797,9 @@ export function AppointmentDrawer({
   // ---- editors ----
   const setQuestion = (key: number, patch: Partial<Question>) =>
     setQuestions(current => current.map(q => (q.key === key ? {...q, ...patch} : q)));
+  /** Taken out: what followed it is asked always again. */
+  const removeQuestion = (key: number) =>
+    setQuestions(current => current.filter(q => q.key !== key).map(q => (q.showIf?.key === key ? {...q, showIf: null} : q)));
   const setPlace = (key: number, patch: Partial<Place>) => setPlaces(current => current.map(p => (p.key === key ? {...p, ...patch} : p)));
   const movePlace = (index: number, by: -1 | 1) =>
     setPlaces(current => {
@@ -926,6 +1053,14 @@ export function AppointmentDrawer({
             Add a location
           </Button>
         </div>
+        {places.some(p => p.kind === 'IN_PERSON') && (
+          <Checkbox
+            label="Show the address only after booking"
+            description="For a home or a private studio. Clients see “In person” first, and the address in their confirmation."
+            checked={Boolean(v.hideAddress)}
+            onChange={on => form.set('hideAddress', on)}
+          />
+        )}
       </fieldset>
 
       <fieldset className="form-section">
@@ -970,79 +1105,6 @@ export function AppointmentDrawer({
             </>
           )}
 
-          <div className="form-grid">
-            <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
-              <Select
-                {...fld('slotStepMin')}
-                options={[
-                  {value: '', label: `Use meeting length (${durationMin > 0 ? `${durationMin} min` : 'default'})`},
-                  ...SLOT_STEPS.map(m => ({value: String(m), label: `${m} minutes`})),
-                  ...(v.slotStepMin && !SLOT_STEPS.includes(Number(v.slotStepMin)) ? [{value: String(v.slotStepMin), label: `${v.slotStepMin} minutes`}] : []),
-                ]}
-              />
-            </Field>
-            <Field id="f-bookingWindowDays" label="Booking window (days)" error={err('bookingWindowDays')} info="How far ahead people can book.">
-              <input {...fld('bookingWindowDays')} inputMode="numeric" />
-            </Field>
-            <div className="field" data-invalid={err('minNotice') ? '' : undefined}>
-              <div className="field-label-row">
-                <label htmlFor="f-minNotice">Minimum notice</label>
-                <InfoTip id="f-minNotice-hint" label="About minimum notice">
-                  No bookings closer to now than this.
-                </InfoTip>
-              </div>
-              <div className="input-with-unit">
-                <input {...fld('minNotice')} inputMode="numeric" aria-invalid={err('minNotice') ? true : undefined} aria-describedby={err('minNotice') ? 'f-minNotice-error' : 'f-minNotice-hint'} />
-                <Select
-                  aria-label="Minimum notice unit"
-                  value={String(v.minNoticeUnit)}
-                  onChange={e => form.set('minNoticeUnit', e.target.value)}
-                  options={[
-                    {value: 'min', label: 'minutes'},
-                    {value: 'h', label: 'hours'},
-                    {value: 'd', label: 'days'},
-                  ]}
-                />
-              </div>
-              {err('minNotice') && (
-                <p className="field-error" id="f-minNotice-error" role="alert">
-                  {err('minNotice')}
-                </p>
-              )}
-            </div>
-            <div className="field" data-invalid={err('cutoff') ? '' : undefined}>
-              <div className="field-label-row">
-                <label htmlFor="f-cutoff">Changes close</label>
-                <InfoTip id="f-cutoff-hint" label="About when changes close">
-                  How long before the start the guest can no longer cancel or reschedule online. Empty: {L.changeCutoffMin / 60} hours. You can cancel at any time.
-                </InfoTip>
-              </div>
-              <div className="input-with-unit">
-                <input
-                  {...fld('cutoff')}
-                  inputMode="numeric"
-                  placeholder={String(L.changeCutoffMin / 60)}
-                  aria-invalid={err('cutoff') ? true : undefined}
-                  aria-describedby={err('cutoff') ? 'f-cutoff-error' : 'f-cutoff-hint'}
-                />
-                <Select
-                  aria-label="Changes close unit"
-                  value={String(v.cutoffUnit)}
-                  onChange={e => form.set('cutoffUnit', e.target.value)}
-                  options={[
-                    {value: 'min', label: 'minutes before'},
-                    {value: 'h', label: 'hours before'},
-                    {value: 'd', label: 'days before'},
-                  ]}
-                />
-              </div>
-              {err('cutoff') && (
-                <p className="field-error" id="f-cutoff-error" role="alert">
-                  {err('cutoff')}
-                </p>
-              )}
-            </div>
-          </div>
         </div>
       </fieldset>
 
@@ -1126,15 +1188,30 @@ export function AppointmentDrawer({
     </>
   );
 
+  const words = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
+  const amount = (value: unknown, unit: unknown) => cutoffText(Number(value) * NOTICE_UNITS[unit as NoticeUnit]);
+  const cutoffMin = String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : L.changeCutoffMin;
+  const domains = parseDomains(String(v.emailDomains)).domains;
+  const invalid = (...names: string[]) => names.some(name => Boolean(err(name)));
+  const shortDay = (date: unknown) => (date ? new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'}).format(new Date(`${date}T00:00:00Z`)) : '…');
+  const hostWord = hosts.data?.users.find(u => String(u.id) === v.hostId)?.name || editing?.host?.name || me.data?.viewer.name || 'you';
+  const example = calendarWords(
+    {title: String(v.title).trim() || 'Intro call', calendarTitle: String(v.calendarTitle), calendarText: String(v.calendarText)},
+    {client: v.group && !pooled ? null : 'Ana', host: hostWord}
+  );
+
   const optionalStep = (
-    <>
-      <fieldset className="form-section">
-        <legend>Description and link</legend>
+    <div className="form-groups">
+      <FormGroup
+        title="Booking page"
+        summary={words([v.visibility === 'UNLISTED' ? 'Only people with the link' : 'Listed for everyone', v.description && 'description', banner && 'picture', v.confirmationRedirectUrl && 'your own thank-you page'])}
+        invalid={invalid('description', 'slug', 'visibility', 'position', 'banner', 'confirmationRedirectUrl')}>
         <div className="form-stack">
           <Field id="f-description" label="Description" optional error={err('description')} info="What guests should know before they book.">
             <textarea {...fld('description')} rows={4} />
           </Field>
-          <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title.`}>
+          <BannerPicker value={banner} onChange={setBanner} onBusy={setBannerBusy} error={err('banner')} readOnly={readOnly} />
+          <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title. Add ?name=…&email=… to a link you send to fill the form in, or ?utm_source=… to see on the booking where it came from.`}>
             <input {...fld('slug')} autoComplete="off" placeholder="intro-call" />
           </Field>
           <RadioCards
@@ -1150,52 +1227,25 @@ export function AppointmentDrawer({
           <Field id="f-position" label="Place on the host’s page" error={err('position')} info={`${L.position.min} to ${L.position.max}: lower comes first; equal places keep the oldest first.`}>
             <input {...fld('position')} inputMode="numeric" />
           </Field>
+          <Field id="f-confirmationRedirectUrl" label="Your own thank-you page" optional error={err('confirmationRedirectUrl')} info="An https:// page clients go to after booking. They see our confirmation for a few seconds first.">
+            <input {...fld('confirmationRedirectUrl')} inputMode="url" placeholder="https://example.com/thanks" />
+          </Field>
+          {Boolean(String(v.confirmationRedirectUrl).trim()) && (
+            <Checkbox
+              label="Send the booking’s details to that page"
+              description="The service, time, host and the client’s name and email are added to its address. Turn it on only for a page you trust."
+              checked={Boolean(v.redirectDetails)}
+              onChange={on => form.set('redirectDetails', on)}
+            />
+          )}
         </div>
-      </fieldset>
+      </FormGroup>
 
-      <fieldset className="form-section">
-        <legend>Buffers</legend>
-        <div className="form-grid">
-          <Field id="f-bufferBeforeMin" label="Before (minutes)" error={err('bufferBeforeMin')}>
-            <input {...fld('bufferBeforeMin')} inputMode="numeric" />
-          </Field>
-          <Field id="f-bufferAfterMin" label="After (minutes)" error={err('bufferAfterMin')}>
-            <input {...fld('bufferAfterMin')} inputMode="numeric" />
-          </Field>
-        </div>
-      </fieldset>
-
-      <fieldset className="form-section">
-        <legend>
-          <span className="field-label-row">
-            Meeting limits
-            <InfoTip id="limits-hint" label="About meeting limits">
-              The most meetings of this appointment people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your appointments are under Appointments, Meeting limits.
-            </InfoTip>
-          </span>
-        </legend>
-        <div className="form-grid">
-          <Field id="f-maxPerDay" label="A day" optional error={err('maxPerDay')}>
-            <input {...fld('maxPerDay')} inputMode="numeric" placeholder="No limit" />
-          </Field>
-          <Field id="f-maxPerWeek" label="A week" optional error={err('maxPerWeek')}>
-            <input {...fld('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
-          </Field>
-          <Field id="f-maxPerMonth" label="A month" optional error={err('maxPerMonth')}>
-            <input {...fld('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
-          </Field>
-        </div>
-      </fieldset>
-
-      <fieldset className="form-section">
-        <legend>
-          <span className="field-label-row">
-            Invitee questions
-            <InfoTip id="questions-hint" label="About invitee questions">
-              Guests always give their name and email. Add anything else you need, in order.
-            </InfoTip>
-          </span>
-        </legend>
+      <FormGroup
+        title="Questions"
+        summary={words(['Name and email', questions.length > 0 && `${questions.length} ${questions.length === 1 ? 'question' : 'questions'} of yours`, Boolean(v.allowGuests) && !(v.group && !pooled) && 'may bring guests'])}
+        invalid={invalid('questions')}>
+        <p className="field-hint">Clients always give their name and email. Add anything else you need, in order.</p>
         <ol className="questions-list">
           {questions.map((q, i) => (
             <li key={q.key} className="question-row">
@@ -1204,7 +1254,7 @@ export function AppointmentDrawer({
                 <div className="question-actions">
                   <IconButton icon="arrow-up" size="sm" label={`Move question ${i + 1} up`} disabled={i === 0} onClick={() => moveQuestion(i, -1)} />
                   <IconButton icon="arrow-down" size="sm" label={`Move question ${i + 1} down`} disabled={i === questions.length - 1} onClick={() => moveQuestion(i, 1)} />
-                  <IconButton icon="trash" size="sm" label={`Remove question ${i + 1}`} onClick={() => setQuestions(current => current.filter(x => x.key !== q.key))} />
+                  <IconButton icon="trash" size="sm" label={`Remove question ${i + 1}`} onClick={() => removeQuestion(q.key)} />
                 </div>
               </div>
               <div className="form-grid">
@@ -1234,6 +1284,7 @@ export function AppointmentDrawer({
                   <textarea id={`q-${q.key}-options`} rows={3} value={q.options} onChange={e => setQuestion(q.key, {options: e.target.value})} placeholder={'Morning\nAfternoon'} aria-describedby={`q-${q.key}-options-hint`} />
                 </div>
               )}
+              <FollowOn questions={questions} index={i} onChange={showIf => setQuestion(q.key, {showIf})} />
               <Checkbox label="Required" checked={q.required} onChange={required => setQuestion(q.key, {required})} />
             </li>
           ))}
@@ -1249,14 +1300,10 @@ export function AppointmentDrawer({
             size="sm"
             icon="plus"
             disabled={questions.length >= L.questions}
-            onClick={() => setQuestions(current => [...current, {key: nextKey(), label: '', kind: 'text', required: false, options: ''}])}>
+            onClick={() => setQuestions(current => [...current, {key: nextKey(), label: '', kind: 'text', required: false, options: '', showIf: null}])}>
             Add a question
           </Button>
         </div>
-      </fieldset>
-
-      <fieldset className="form-section">
-        <legend>Guests</legend>
         <Checkbox
           label={`Let the person booking add up to ${L.guests} guests`}
           description={
@@ -1268,20 +1315,156 @@ export function AppointmentDrawer({
           disabled={Boolean(v.group) && !pooled}
           onChange={on => form.set('allowGuests', on)}
         />
-      </fieldset>
+      </FormGroup>
 
-      <fieldset className="form-section">
-        <legend>Regular clients</legend>
+      <FormGroup
+        title="Who can book"
+        summary={words([
+          v.emailRule === 'ANY' ? 'Any email address' : !domains.length ? 'Domains to add' : `${v.emailRule === 'ALLOW' ? 'Only' : 'Not'} ${domains.slice(0, 2).join(', ')}${domains.length > 2 ? ` and ${domains.length - 2} more` : ''}`,
+          v.allowRepeat ? 'several times ahead' : 'one upcoming booking each',
+        ])}
+        invalid={invalid('emailRule', 'emailDomains')}>
+        <div className="form-stack">
+          <Field id="f-emailRule" label="Email addresses" error={err('emailRule')}>
+            <Select
+              {...fld('emailRule')}
+              options={[
+                {value: 'ANY', label: 'Any address can book'},
+                {value: 'ALLOW', label: 'Only addresses at these domains'},
+                {value: 'BLOCK', label: 'Any address, except at these domains'},
+              ]}
+            />
+          </Field>
+          {v.emailRule !== 'ANY' && (
+            <Field id="f-emailDomains" label="Domains" error={err('emailDomains')} hint="One per line, like example.com. Bookings you or your team make for a client are not checked.">
+              <textarea {...fld('emailDomains')} rows={3} spellCheck={false} placeholder="example.com" />
+            </Field>
+          )}
+          <Checkbox
+            label="Let one person book this several times ahead"
+            description="For lessons or treatments people come back for. Off: each person has one upcoming booking of it at a time."
+            checked={Boolean(v.allowRepeat)}
+            onChange={on => form.set('allowRepeat', on)}
+          />
+        </div>
+      </FormGroup>
+
+      <FormGroup
+        title="Time rules"
+        summary={words([
+          v.windowKind === 'DATES' ? `${shortDay(v.bookingFrom)} to ${shortDay(v.bookingUntil)}` : `Up to ${v.bookingWindowDays} days ahead`,
+          Number(v.minNotice) > 0 ? `${amount(v.minNotice, v.minNoticeUnit)} notice` : 'no notice needed',
+          (Number(v.bufferBeforeMin) > 0 || Number(v.bufferAfterMin) > 0) && 'gaps',
+          Boolean(v.maxPerDay || v.maxPerWeek || v.maxPerMonth) && 'limits',
+          Boolean(v.lockTimezone) && 'fixed time zone',
+        ])}
+        invalid={invalid('bookingWindowDays', 'bookingFrom', 'bookingUntil', 'slotStepMin', 'minNotice', 'bufferBeforeMin', 'bufferAfterMin', 'maxPerDay', 'maxPerWeek', 'maxPerMonth')}>
+        <div className="form-grid">
+          <Field id="f-windowKind" label="When people can book">
+            <Select
+              id="f-windowKind"
+              value={String(v.windowKind)}
+              onChange={event => {
+                form.set('windowKind', event.target.value);
+                // Hidden now: never left holding a value that can't be saved.
+                if (form.error('bookingWindowDays') || !/^\d+$/.test(String(v.bookingWindowDays))) form.set('bookingWindowDays', EMPTY.bookingWindowDays);
+              }}
+              options={[
+                {value: 'DAYS', label: 'A number of days ahead'},
+                {value: 'DATES', label: 'Between two dates'},
+              ]}
+            />
+          </Field>
+          {v.windowKind !== 'DATES' && (
+            <Field id="f-bookingWindowDays" label="Days ahead" error={err('bookingWindowDays')}>
+              <input {...fld('bookingWindowDays')} inputMode="numeric" />
+            </Field>
+          )}
+        </div>
+        {v.windowKind === 'DATES' && (
+          <div className="form-grid">
+            <Field id="f-bookingFrom" label="First day" error={err('bookingFrom')}>
+              <input {...fld('bookingFrom')} type="date" />
+            </Field>
+            <Field id="f-bookingUntil" label="Last day" error={err('bookingUntil')}>
+              <input {...fld('bookingUntil')} type="date" min={String(v.bookingFrom) || undefined} />
+            </Field>
+          </div>
+        )}
+        <div className="form-grid">
+          <div className="field" data-invalid={err('minNotice') ? '' : undefined}>
+            <div className="field-label-row">
+              <label htmlFor="f-minNotice">Minimum notice</label>
+              <InfoTip id="f-minNotice-hint" label="About minimum notice">
+                No bookings closer to now than this.
+              </InfoTip>
+            </div>
+            <div className="input-with-unit">
+              <input {...fld('minNotice')} inputMode="numeric" aria-invalid={err('minNotice') ? true : undefined} aria-describedby={err('minNotice') ? 'f-minNotice-error' : 'f-minNotice-hint'} />
+              <Select
+                aria-label="Minimum notice unit"
+                value={String(v.minNoticeUnit)}
+                onChange={e => form.set('minNoticeUnit', e.target.value)}
+                options={[
+                  {value: 'min', label: 'minutes'},
+                  {value: 'h', label: 'hours'},
+                  {value: 'd', label: 'days'},
+                ]}
+              />
+            </div>
+            {err('minNotice') && (
+              <p className="field-error" id="f-minNotice-error" role="alert">
+                {err('minNotice')}
+              </p>
+            )}
+          </div>
+          <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
+            <Select
+              {...fld('slotStepMin')}
+              options={[
+                {value: '', label: `Use meeting length (${durationMin > 0 ? `${durationMin} min` : 'default'})`},
+                ...SLOT_STEPS.map(m => ({value: String(m), label: `${m} minutes`})),
+                ...(v.slotStepMin && !SLOT_STEPS.includes(Number(v.slotStepMin)) ? [{value: String(v.slotStepMin), label: `${v.slotStepMin} minutes`}] : []),
+              ]}
+            />
+          </Field>
+          <Field id="f-bufferBeforeMin" label="Gap before (minutes)" error={err('bufferBeforeMin')}>
+            <input {...fld('bufferBeforeMin')} inputMode="numeric" />
+          </Field>
+          <Field id="f-bufferAfterMin" label="Gap after (minutes)" error={err('bufferAfterMin')}>
+            <input {...fld('bufferAfterMin')} inputMode="numeric" />
+          </Field>
+        </div>
+        <fieldset className="form-section">
+          <legend>
+            <span className="field-label-row">
+              Meeting limits
+              <InfoTip id="limits-hint" label="About meeting limits">
+                The most meetings of this appointment people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your appointments are under Appointments, Meeting limits.
+              </InfoTip>
+            </span>
+          </legend>
+          <div className="form-grid">
+            <Field id="f-maxPerDay" label="A day" optional error={err('maxPerDay')}>
+              <input {...fld('maxPerDay')} inputMode="numeric" placeholder="No limit" />
+            </Field>
+            <Field id="f-maxPerWeek" label="A week" optional error={err('maxPerWeek')}>
+              <input {...fld('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
+            </Field>
+            <Field id="f-maxPerMonth" label="A month" optional error={err('maxPerMonth')}>
+              <input {...fld('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
+            </Field>
+          </div>
+        </fieldset>
         <Checkbox
-          label="Let one person book this several times ahead"
-          description="For lessons or treatments people come back for. Off: each person has one upcoming booking of it at a time."
-          checked={Boolean(v.allowRepeat)}
-          onChange={on => form.set('allowRepeat', on)}
+          label="Always show times in this service’s time zone"
+          description="For something people come to in person. Off: each client sees their own time zone."
+          checked={Boolean(v.lockTimezone)}
+          onChange={on => form.set('lockTimezone', on)}
         />
-      </fieldset>
+      </FormGroup>
 
-      <fieldset className="form-section">
-        <legend>Group slots</legend>
+      <FormGroup title="Group sessions" summary={v.group && !pooled ? `${v.capacity} seats per time` : 'One person per time'} invalid={invalid('capacity')}>
         <div className="form-stack">
           <Checkbox
             label="Several people can book the same time"
@@ -1296,19 +1479,10 @@ export function AppointmentDrawer({
             </Field>
           )}
         </div>
-      </fieldset>
+      </FormGroup>
 
-      <fieldset className="form-section">
-        <legend>
-          <span className="field-label-row">
-            Payment
-            {!prices.isPending && !prices.error && oneTimePrices.length > 0 && (
-              <InfoTip id="prices-hint" label="About payment">
-                None ticked: free. Guests pick one of the ticked prices when they book.
-              </InfoTip>
-            )}
-          </span>
-        </legend>
+      <FormGroup title="Payment" summary={priceKeys.length ? `${priceKeys.length} ${priceKeys.length === 1 ? 'price' : 'prices'}` : 'Free'} invalid={invalid('priceKeys')}>
+        {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
         {prices.isPending ? (
           <LoadingBlock rows={1} />
         ) : prices.error ? (
@@ -1345,10 +1519,55 @@ export function AppointmentDrawer({
             {err('priceKeys')}
           </p>
         )}
-      </fieldset>
+      </FormGroup>
 
-      <fieldset className="form-section">
-        <legend>Notifications</legend>
+      <FormGroup
+        title="Changes and cancelling"
+        summary={words([Number.isFinite(cutoffMin) && (cutoffMin > 0 ? `Until ${cutoffText(cutoffMin)} before the start` : 'Until the start'), v.policyText && 'your own policy'])}
+        invalid={invalid('cutoff', 'policyText')}>
+        <div className="form-stack">
+          <div className="field" data-invalid={err('cutoff') ? '' : undefined}>
+            <div className="field-label-row">
+              <label htmlFor="f-cutoff">Changes close</label>
+              <InfoTip id="f-cutoff-hint" label="About when changes close">
+                How long before the start the guest can no longer cancel or reschedule online. Empty: {L.changeCutoffMin / 60} hours. You can cancel at any time.
+              </InfoTip>
+            </div>
+            <div className="input-with-unit">
+              <input
+                {...fld('cutoff')}
+                inputMode="numeric"
+                placeholder={String(L.changeCutoffMin / 60)}
+                aria-invalid={err('cutoff') ? true : undefined}
+                aria-describedby={err('cutoff') ? 'f-cutoff-error' : 'f-cutoff-hint'}
+              />
+              <Select
+                aria-label="Changes close unit"
+                value={String(v.cutoffUnit)}
+                onChange={e => form.set('cutoffUnit', e.target.value)}
+                options={[
+                  {value: 'min', label: 'minutes before'},
+                  {value: 'h', label: 'hours before'},
+                  {value: 'd', label: 'days before'},
+                ]}
+              />
+            </div>
+            {err('cutoff') && (
+              <p className="field-error" id="f-cutoff-error" role="alert">
+                {err('cutoff')}
+              </p>
+            )}
+          </div>
+          <Field id="f-policyText" label="Your cancellation policy" optional error={err('policyText')} hint="Shown above the Book button and on the client’s booking page.">
+            <textarea {...fld('policyText')} rows={3} placeholder="Please give us a day’s notice. Late cancellations are not refunded." />
+          </Field>
+        </div>
+      </FormGroup>
+
+      <FormGroup
+        title="Emails and calendar"
+        summary={words([isNew ? (v.reminder ? `Reminder ${v.reminderMin} minutes before` : 'No reminder') : 'Cancellation and no-show emails', (v.calendarTitle || v.calendarText) && 'your own calendar entry'])}
+        invalid={invalid('reminderMin', 'calendarTitle', 'calendarText')}>
         <div className="form-stack">
           <Checkbox label="Email the guest when a booking is cancelled" checked={Boolean(v.notifyCancelled)} onChange={on => form.set('notifyCancelled', on)} />
           <Checkbox label="Email the guest when marked as a no-show" checked={Boolean(v.notifyNoShow)} onChange={on => form.set('notifyNoShow', on)} />
@@ -1376,16 +1595,20 @@ export function AppointmentDrawer({
               .
             </p>
           )}
+          <Field
+            id="f-calendarTitle"
+            label="Calendar entry title"
+            optional
+            error={err('calendarTitle')}
+            hint={`Use ${CALENDAR_TAGS.join(', ')}. Now: “${example.title}”`}>
+            <input {...fld('calendarTitle')} autoComplete="off" placeholder="{service} with {host}" />
+          </Field>
+          <Field id="f-calendarText" label="Calendar entry text" optional error={err('calendarText')} hint="In the client’s and the host’s calendar, above the booking’s links. The same words work here.">
+            <textarea {...fld('calendarText')} rows={3} placeholder="Bring your notes. Parking is behind the building." />
+          </Field>
         </div>
-      </fieldset>
-
-      <fieldset className="form-section">
-        <legend>After booking</legend>
-        <Field id="f-confirmationRedirectUrl" label="Redirect to" optional error={err('confirmationRedirectUrl')} info="An https:// page guests go to after booking, instead of the confirmation.">
-          <input {...fld('confirmationRedirectUrl')} inputMode="url" placeholder="https://example.com/thanks" />
-        </Field>
-      </fieldset>
-    </>
+      </FormGroup>
+    </div>
   );
 
   const steps = canMagic && isNew ? ['Type', 'Essentials', 'Extras'] : ['Essentials', 'Extras'];
@@ -1416,10 +1639,10 @@ export function AppointmentDrawer({
         </Button>
       ) : (
         <>
-          <Button variant="ghost" type="submit" onClick={() => setSaveAs('DRAFT')} pending={save.isPending && saveAs === 'DRAFT'} pendingLabel="Saving…" disabled={save.isPending}>
+          <Button variant="ghost" type="submit" onClick={() => setSaveAs('DRAFT')} pending={save.isPending && saveAs === 'DRAFT'} pendingLabel="Saving…" disabled={save.isPending || bannerBusy}>
             Save as draft
           </Button>
-          <Button type="submit" onClick={() => setSaveAs('LIVE')} pending={save.isPending && saveAs === 'LIVE'} pendingLabel="Publishing…" disabled={save.isPending}>
+          <Button type="submit" onClick={() => setSaveAs('LIVE')} pending={save.isPending && saveAs === 'LIVE'} pendingLabel="Publishing…" disabled={save.isPending || bannerBusy}>
             Save and go live
           </Button>
         </>
@@ -1430,7 +1653,7 @@ export function AppointmentDrawer({
       <Button variant="secondary" onClick={close} disabled={save.isPending}>
         Cancel
       </Button>
-      <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={loading || Boolean(loadError)}>
+      <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={loading || Boolean(loadError) || bannerBusy}>
         Save changes
       </Button>
     </>

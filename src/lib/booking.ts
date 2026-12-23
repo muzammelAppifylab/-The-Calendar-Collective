@@ -74,6 +74,8 @@ export interface PublicLocation {
   kind: LocationKind;
   /** IN_PERSON only: the address (null = the host tells you where). */
   value: string | null;
+  /** The address is given once the booking is confirmed (`hideAddress`). */
+  later?: true;
 }
 
 /**
@@ -83,6 +85,8 @@ export interface PublicLocation {
 export interface BookingLocation {
   kind: LocationKind;
   value: string | null;
+  /** The address is given once the booking is confirmed (`hideAddress`). */
+  later?: true;
 }
 
 /** An E.164 phone number: `+`, the country code, then 6 to 14 more digits (`+442079460000`). */
@@ -146,6 +150,14 @@ export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 /** What staff still have to do about a booking (`?needs=`): send a payment back, or give it to a host who is still here. */
 export const BOOKING_NEEDS = ['refund', 'host'] as const;
 export type BookingNeed = (typeof BOOKING_NEEDS)[number];
+
+/** Which email addresses may book: any, only those at the domains listed, or any but those. */
+export const EMAIL_RULES = ['ANY', 'ALLOW', 'BLOCK'] as const;
+export type EmailRule = (typeof EMAIL_RULES)[number];
+
+/** How the booking pages look: light, dark, or as the visitor's own device is set. */
+export const BOOKING_THEMES = ['LIGHT', 'DARK', 'AUTO'] as const;
+export type BookingTheme = (typeof BOOKING_THEMES)[number];
 
 /** Duration presets the create form offers; any whole number of minutes in range is allowed. */
 export const DURATION_PRESETS = [15, 30, 45, 60] as const;
@@ -217,6 +229,16 @@ export const BOOKING_LIMITS = {
   linkUses: {min: 1, max: 100, default: 1},
   linkDays: {min: 1, max: 90, default: 30},
   linksPerAppointment: 50,
+  /** The first to the last day clients may book: at most this many days. */
+  bookingRangeDays: 366,
+  policyText: 1000,
+  emailDomains: 50,
+  calendarTitle: 120,
+  calendarText: 1000,
+  /** One campaign tag of a link (`utm_source` …). */
+  utmValue: 100,
+  /** The owner's own word for "host", "guest" or "appointment". */
+  word: 30,
 } as const;
 
 /**
@@ -275,12 +297,21 @@ export interface DateOverrideInput {
   end?: string | null;
 }
 
+/** Shown only when the question at `position` in the same list (an earlier one) has `answer`. */
+export interface ShowIf {
+  position: number;
+  /** One of that question's choices; `Yes` or `No` for a tick box. */
+  answer: string;
+}
+
 export interface InviteeQuestion {
   id: number;
   label: string;
   kind: QuestionKind;
   required: boolean;
   options: string[];
+  /** A follow-on question; null = always shown. */
+  showIf: ShowIf | null;
 }
 
 /**
@@ -331,6 +362,15 @@ export interface PublicAppointment {
   allowGuests: boolean;
   /** Minutes before the start the invitee's own cancel and reschedule close. */
   cancelCutoffMin: number;
+  /** The first and last day it can be booked, in `timezone` (`YYYY-MM-DD`); null = `bookingWindowDays` from now. */
+  bookingFrom: string | null;
+  bookingUntil: string | null;
+  /** Its times are shown in `timezone`, whatever the visitor's own zone. */
+  lockTimezone: boolean;
+  /** The owner's own cancellation policy; '' = none. */
+  policyText: string;
+  /** The picture above the page; null = none. */
+  bannerUrl: string | null;
 }
 
 export interface Slot {
@@ -386,6 +426,15 @@ export interface BookingView {
   platformMeeting: boolean;
   /** Who it is with ("Ana and Ben"); null when nobody is named. */
   host: string | null;
+  /** The owner's own cancellation policy, as it is now; '' = none. */
+  policyText: string;
+  /** Its calendar entry's title and text, as the owner wrote them; `text` null = nothing of their own. */
+  calendar: CalendarWords;
+}
+
+export interface CalendarWords {
+  title: string;
+  text: string | null;
 }
 
 export interface AppointmentSummary {
@@ -444,6 +493,18 @@ export interface AppointmentAdmin extends AppointmentSummary {
   bookingWindowDays: number;
   minNoticeMin: number;
   confirmationRedirectUrl: string | null;
+  /** The thank-you page's address gets the booking's details. */
+  redirectDetails: boolean;
+  bookingFrom: string | null;
+  bookingUntil: string | null;
+  lockTimezone: boolean;
+  policyText: string;
+  emailRule: EmailRule;
+  emailDomains: string[];
+  hideAddress: boolean;
+  calendarTitle: string;
+  calendarText: string;
+  banner: {fileId: string; url: string} | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
   /** The invitee may add guests (one-to-one appointments only). */
@@ -597,7 +658,12 @@ export interface BookingAdminDetail extends BookingAdminRow {
   canEditNote: boolean;
   /** The staff member who booked it for the client; null = the client did. */
   bookedBy: string | null;
+  /** The campaign tags of the link it was booked through; null = none. */
+  utm: Utm | null;
 }
+
+/** Campaign tags (`utm_source` …) as saved on a booking: only the ones the link had. */
+export type Utm = Partial<Record<'source' | 'medium' | 'campaign' | 'term' | 'content', string>>;
 
 export interface BookingsPage {
   items: BookingAdminRow[];
@@ -713,6 +779,12 @@ export interface BookingSettings {
   contactPhone: string | null;
   /** The business's own privacy policy (an https page); null = none. */
   privacyUrl: string | null;
+  /** How the booking pages look. */
+  bookingTheme: BookingTheme;
+  /** The owner's own words for "host", "guest" and "appointment", one of each ("Coach"); null = ours. */
+  wordHost: string | null;
+  wordGuest: string | null;
+  wordEvent: string | null;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */

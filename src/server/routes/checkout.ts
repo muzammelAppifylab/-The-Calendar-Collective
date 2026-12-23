@@ -246,7 +246,7 @@ export const checkoutRoutes = new Hono()
     // that was for none (a membership), is null: the answer never tells the two apart.
     const {viewer} = c.var;
     const db = viewer.state === 'user' && viewer.id ? getDb() : null;
-    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, viewer.id!) : null;
+    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, {id: viewer.id!, email: viewer.email}) : null;
     c.header('Cache-Control', 'private, no-store');
     return c.json({checkout: publicCheckout(checkout), booking});
   });

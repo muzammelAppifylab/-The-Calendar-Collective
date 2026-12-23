@@ -1,5 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import {type BookingStatus, type LocationKind, maskPhone} from '../lib/booking';
+import {cleanUtm} from '../lib/booking-page';
 import {EXPORT_LIMITS as L, type ExportKind, type ExportState, type ExportStatus} from '../lib/exports';
 import {audit} from '../platform/auth';
 import {DontRetry, type JobInfo} from '../platform/background';
@@ -220,13 +221,14 @@ const BOOKING_HEADER = [
   'Host note',
   'Answers',
   'Booked at (UTC)',
+  'Campaign',
 ];
 
 const CONTACT_HEADER = ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)'];
 
 type Batch = CsvCell[][];
 
-const exportSelect = {...adminSelect, hostNote: true} as const;
+const exportSelect = {...adminSelect, hostNote: true, utm: true} as const;
 type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
 
 /**
@@ -281,6 +283,8 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Se
         b.hostNote ?? '',
         answers,
         b.createdAt,
+        // `source=google; campaign=spring`: the tags of the link they booked through.
+        Object.entries(cleanUtm(b.utm) ?? {}).map(([key, value]) => `${key}=${value}`).join('; '),
       ];
     });
     left -= rows.length;

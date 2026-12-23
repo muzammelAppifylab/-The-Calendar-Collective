@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {JobRejected, runsJobsLocally, sendJob} from '../platform/background';
 import {sha256Hex} from '../platform/auth/encoding';
 import type {PrismaClient} from '../platform/db';
-import {baseUrl, type Loaded, locationOf, siteLink} from './booking-notices';
+import {baseUrl, type Loaded, locationOf, siteLink, wordsOf} from './booking-notices';
 import {enqueueEffects, scheduleNextRun} from './effects';
 import {type BusyEvent, calendarKey, CALENDAR_TIMEOUT_MS, type CalendarProblem, deleteEvent, listEvents, LIVE_TIMEOUT_MS, passing, problemOf, putEvent} from './google-calendar';
 import {calendarLocation} from './locations';
@@ -214,12 +214,13 @@ const eventIdOf = async (hostId: number, b: {id: number; appointmentId: number; 
  * The booking's events, made to match it: one in the calendar of each host who connected one we may write in, none once
  * it is cancelled, its client erased, or it went to somebody else. Called by the outbox after the emails: Google being
  * slow holds nobody's confirmation up. Throws to be tried again only for what passes; a calendar that refuses us is
- * marked, never a loop. The client's first name goes in the title, nothing else about them.
+ * marked, never a loop. The client's first name goes in the title or the owner's own text, nothing else about them.
  */
 export async function calendarStep(db: PrismaClient, loaded: Loaded): Promise<void> {
   if (calendarKey().state !== 'ready') return;
   const b = loaded.booking;
   const hostIds = b.hosts.map(h => h.hostId);
+  const words = wordsOf(loaded, b.appointment.capacity > 1 || !b.firstName ? undefined : `${b.appointment.title} · ${b.firstName}`);
   const rows = await db.$queryRaw<{host_id: number; calendar_id: string; can_write: boolean; problem: string | null; external_id: string | null; applied_version: number | null; status: string | null; capacity: number}[]>`
     SELECT c."host_id", c."calendar_id", c."can_write", c."problem", s."external_id", s."applied_version", s."status", a."capacity"
     FROM "host_calendars" c
@@ -273,8 +274,8 @@ export async function calendarStep(db: PrismaClient, loaded: Loaded): Promise<vo
       ON CONFLICT ("booking_id", "host_id", "target") DO UPDATE SET "external_id" = EXCLUDED."external_id", "applied_version" = 0, "status" = 'active', "updated_at" = now()`;
     const where = locationOf(b);
     const put = await putEvent(cal.calendar_id, eventId, {
-      summary: group || !b.firstName ? b.appointment.title : `${b.appointment.title} · ${b.firstName}`,
-      description: `Booked on your booking page. To move or cancel it, open ${siteLink('/dashboard/bookings')}: a change made here in Google Calendar doesn’t reach the client.`,
+      summary: words.title,
+      description: `${words.text ? `${words.text}\n\n` : ''}Booked on your booking page. To move or cancel it, open ${siteLink('/dashboard/bookings')}: a change made here in Google Calendar doesn’t reach the client.`,
       // The client's own number stays here, not in Google.
       location: where.kind === 'PHONE_INVITEE' ? 'Phone call: their number is on the booking' : calendarLocation(where, null),
       start: b.startsAt,

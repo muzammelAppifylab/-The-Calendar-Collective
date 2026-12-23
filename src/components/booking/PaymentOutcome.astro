@@ -9,6 +9,7 @@
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
+import {type OwnWords, sayWith} from '../../lib/booking-page';
 import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
 import Icon from '../home/Icon.astro';
 import TestModeBadge from '../payments/TestModeBadge.astro';
@@ -22,15 +23,18 @@ interface Props {
   renewsOn?: string;
   /** Set when signing in could show a payment that was not found. */
   signInHref?: string;
+  /** The owner's words for host, guest and appointment (Booking settings). */
+  own?: OwnWords | null;
 }
 
-const {checkout, booking, amount, renewsOn = '', signInHref} = Astro.props;
+const {checkout, booking, amount, renewsOn = '', signInHref, own = null} = Astro.props;
+const say = sayWith(own);
 const state = paymentState(checkout, booking);
 const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/` : null;
 const when = booking ? paidWhen(booking) : null;
 const tagNumber = booking?.appointment.tag;
 const tag = typeof tagNumber === 'number' && tagNumber >= 1 && tagNumber <= 6 ? `tag-${tagNumber}` : null;
-const refund = booking?.needsRefund ? ' The host has been told to refund you.' : '';
+const refund = booking?.needsRefund ? ` ${say('The host has been told to refund you.')}` : '';
 
 const words: Record<typeof state, {title: string; lede: string}> = {
   booked: {title: 'You’re booked.', lede: `Your payment of ${amount} went through. A confirmation is on its way to your email.`},
@@ -76,7 +80,7 @@ const reload = Astro.url.pathname + Astro.url.search;
           <div class="bk-pass-body">
             <dl class="bk-pass-grid">
               <div class="bk-pass-wide">
-                <dt>Appointment</dt>
+                <dt>{say('Appointment')}</dt>
                 <dd><span class="bk-pass-strong"><span class="type-dot"></span>{booking.appointment.title}</span></dd>
               </div>
               <div class="bk-pass-wide">
@@ -95,7 +99,7 @@ const reload = Astro.url.pathname + Astro.url.search;
               {(good || waiting) && (
                 <div class="bk-pass-wide">
                   <dt>Where</dt>
-                  <dd><span class="bk-pass-strong">{paidWhere(booking.location)}</span></dd>
+                  <dd><span class="bk-pass-strong">{paidWhere(booking.location, say)}</span></dd>
                 </div>
               )}
             </dl>
@@ -122,6 +126,7 @@ const reload = Astro.url.pathname + Astro.url.search;
             )}
           </div>
         </div>
+        {good && booking.nextUrl && <p class="confirm-redirect" data-next={booking.nextUrl} hidden />}
       </div>
     </main>
   ) : (
@@ -143,6 +148,8 @@ const reload = Astro.url.pathname + Astro.url.search;
 }
 
 <script>
+  import {startRedirect} from '../../lib/after-booking';
+
   // While the payment is being confirmed: look again every 3 seconds (at most 10 times).
   document.addEventListener('astro:page-load', () => {
     const retry = document.querySelector<HTMLAnchorElement>('[data-thanks-retry]');
@@ -155,6 +162,13 @@ const reload = Astro.url.pathname + Astro.url.search;
     })();
     if (!retry) {
       store?.removeItem('thanks-tries');
+      // On to the owner's own page: by itself the first time, with a link only when they come back to this one.
+      const next = document.querySelector<HTMLElement>('[data-next]');
+      const seen = `thanks-next:${window.location.search}`;
+      if (next?.dataset.next) {
+        startRedirect(next, next.dataset.next, {wait: store?.getItem(seen) !== '1'});
+        store?.setItem(seen, '1');
+      }
       return;
     }
     const tries = Number(store?.getItem('thanks-tries') ?? 0);

@@ -14,6 +14,7 @@ import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
+import {sayWith, themeAttr} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
@@ -50,7 +51,7 @@ const description = host
 
 {
   host ? (
-    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl}>
+    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">
@@ -73,7 +74,7 @@ const description = host
               <p class="host-empty">Nothing to book here right now. Check back soon.</p>
             ) : (
               <section aria-labelledby="host-list-title">
-                <h2 id="host-list-title" class="visually-hidden">Appointments</h2>
+                <h2 id="host-list-title" class="visually-hidden">{sayWith(contact?.settings)('Appointments')}</h2>
                 <ul class="host-list">
                   {host.appointments.map(a => (
                     <li class:list={['host-item', tagOf(a.tag)]}>

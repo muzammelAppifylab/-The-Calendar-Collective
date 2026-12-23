@@ -20,9 +20,11 @@ interface Props {
   sticky?: boolean;
   /** The site's name (from the platform: a rename in the dashboard shows here). */
   siteName: string;
+  /** Our own sentences in the owner's words (`sayWith`). */
+  say?: (text: string) => string;
 }
 
-const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName} = Astro.props;
+const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName, say = text => text} = Astro.props;
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
 const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
@@ -39,7 +41,7 @@ const paragraphs = a.description
   .slice(0, 6);
 ---
 
-<aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label="About this appointment">
+<aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label={say('About this appointment')}>
   <div class="summary-host">
     <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? siteName)}</span>
     <div>
@@ -69,10 +71,16 @@ const paragraphs = a.description
               {locationsText(places.map(p => p.kind))}<span class="fact-hint">You choose where when you book</span>
             </>
           ) : only.kind === 'IN_PERSON' ? (
-            <>{only.value || 'In person'}</>
+            only.later ? (
+              <>
+                In person<span class="fact-hint">You’ll get the address after booking</span>
+              </>
+            ) : (
+              <>{only.value || 'In person'}</>
+            )
           ) : only.kind === 'PHONE_INVITEE' ? (
             <>
-              Phone call<span class="fact-hint">The host calls you on the number you give</span>
+              Phone call<span class="fact-hint">{say('The host calls you on the number you give')}</span>
             </>
           ) : only.kind === 'PHONE_HOST' ? (
             <>
@@ -106,7 +114,7 @@ const paragraphs = a.description
     }
     <div class="fact fact-tz">
       <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
-      <dd data-tz-host><span>Times in your time zone</span></dd>
+      <dd data-tz-host><span>{a.lockTimezone ? `Times in ${a.timezone.replaceAll('_', ' ')}` : 'Times in your time zone'}</span></dd>
     </div>
   </dl>
 
