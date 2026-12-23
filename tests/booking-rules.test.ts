@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 
-import {parseAppointment} from '../src/server/routes/appointments';
-import {answersExcerpt, filterWindow, maskEmail, parseAnswers} from '../src/server/routes/bookings';
+import {maskPhone, normalizePhone} from '../src/lib/booking';
+import {durationPlan, parseAppointment, parseLocations} from '../src/server/routes/appointments';
+import {answersExcerpt, filterWindow, maskEmail} from '../src/server/booking-queries';
+import {chooseLocation, parseAnswers} from '../src/server/routes/bookings';
 
 /** The booking platform's input rules and admin filters: pure parts, no database. */
 
@@ -21,7 +23,7 @@ describe('parseAppointment', () => {
     expect(input).toMatchObject({
       type: 'STANDARD',
       status: 'DRAFT',
-      locationKind: 'ONLINE',
+      locations: [{kind: 'PLATFORM_MEETING', value: null}],
       bookingWindowDays: 60,
       minNoticeMin: 240,
       capacity: 1,
@@ -178,5 +180,92 @@ describe('answersExcerpt', () => {
     expect(long.endsWith('…')).toBe(true);
     expect(answersExcerpt([])).toBeNull();
     expect(answersExcerpt(null)).toBeNull();
+  });
+});
+
+describe('locations and durations (step 2.4)', () => {
+  it('normalizePhone keeps E.164 only; maskPhone shows the last four digits', () => {
+    expect(normalizePhone('+44 20 7946 0000')).toBe('+442079460000');
+    expect(normalizePhone('0044 (20) 7946-0000')).toBe('+442079460000');
+    for (const bad of ['', '12345', '020 7946 0000', '+0 20 7946 0000', '+1234', '+1 234 567 890 123 456', 'call me', 42, null]) {
+      expect(normalizePhone(bad)).toBeNull();
+    }
+    expect(maskPhone('+442079460000')).toBe('•••• 0000');
+  });
+
+  it('parseLocations checks each kind, its value and duplicates', () => {
+    const fields: Record<string, string> = {};
+    expect(
+      parseLocations(
+        [{kind: 'PHONE_HOST', value: '+1 (415) 555-0100'}, {kind: 'IN_PERSON', value: '  1 Example Street  '}, {kind: 'PHONE_INVITEE', value: 'ignored'}],
+        fields
+      )
+    ).toEqual([
+      {kind: 'PHONE_HOST', value: '+14155550100'},
+      {kind: 'IN_PERSON', value: '1 Example Street'},
+      {kind: 'PHONE_INVITEE', value: null},
+    ]);
+    expect(fields).toEqual({});
+    for (const bad of [[], 'x', [{kind: 'LINK', value: 'javascript:alert(1)'}], [{kind: 'PLATFORM_MEETING'}, {kind: 'PLATFORM_MEETING'}], Array(6).fill({kind: 'PHONE_INVITEE'})]) {
+      const f: Record<string, string> = {};
+      expect(parseLocations(bad, f)).toBeUndefined();
+      expect(Object.keys(f)).toEqual(['locations']);
+    }
+  });
+
+  it('durationPlan puts the default first, caps the list and keeps several durations for one-to-one', () => {
+    expect(durationPlan({durationMin: 30, durationOptions: [60, 30, 15]}, {durationMin: 45, options: []}, 1)).toEqual({durationMin: 30, durationOptions: [30, 60, 15]});
+    expect(durationPlan({durationOptions: [60, 30]}, {durationMin: 45, options: []}, 1)).toEqual({durationMin: 60, durationOptions: [60, 30]});
+    expect(durationPlan({durationMin: 20}, {durationMin: 30, options: [30, 60]}, 1)).toEqual({durationMin: 20, durationOptions: [20, 30, 60]});
+    expect(durationPlan({durationOptions: []}, {durationMin: 30, options: [30, 60]}, 1)).toEqual({durationMin: 30, durationOptions: []});
+    expect(durationPlan({durationMin: 30, durationOptions: [15, 45, 60, 90]}, {durationMin: 30, options: []}, 1)).toHaveProperty('fields.durationOptions');
+    expect(durationPlan({durationOptions: [30, 60]}, {durationMin: 30, options: []}, 4)).toHaveProperty('fields.durationOptions');
+    expect(durationPlan({}, {durationMin: 30, options: []}, 4)).toEqual({durationMin: 30, durationOptions: []});
+  });
+
+  it('chooseLocation takes a position or a kind, needs a choice among several and the invitee number for PHONE_INVITEE', () => {
+    const places = [
+      {kind: 'PLATFORM_MEETING', value: null},
+      {kind: 'PHONE_INVITEE', value: null},
+      {kind: 'LINK', value: 'https://meet.example.test/room'},
+    ] as const;
+    expect(chooseLocation(places, 2, null)).toEqual({location: {kind: 'LINK', value: 'https://meet.example.test/room'}});
+    expect(chooseLocation(places, 'PLATFORM_MEETING', null)).toEqual({location: {kind: 'PLATFORM_MEETING', value: null}});
+    expect(chooseLocation(places, null, null)).toEqual({fields: {location: 'Choose where to meet.'}});
+    expect(chooseLocation(places, 3, null)).toHaveProperty('fields.location');
+    expect(chooseLocation(places, 'IN_PERSON', null)).toHaveProperty('fields.location');
+    expect(chooseLocation(places, 1, null)).toHaveProperty('fields.phone');
+    expect(chooseLocation(places, 1, '12345')).toHaveProperty('fields.phone');
+    expect(chooseLocation(places, 1, '+44 20 7946 0000')).toEqual({location: {kind: 'PHONE_INVITEE', value: '+442079460000'}});
+    expect(chooseLocation([places[0]], null, null)).toEqual({location: {kind: 'PLATFORM_MEETING', value: null}});
+  });
+});
+
+describe('guests and cutoff (step 2.5)', () => {
+  it('parseGuests: at most 10, each an address, lower-cased, each once, blanks skipped', async () => {
+    const {parseGuests} = await import('../src/server/routes/bookings');
+    expect(parseGuests(undefined)).toEqual({guests: []});
+    expect(parseGuests(['Ana@Example.com', ' ana@example.com ', '', 'ben@example.com'])).toEqual({guests: ['ana@example.com', 'ben@example.com']});
+    expect(parseGuests(Array.from({length: 10}, (_, i) => `g${i}@example.com`))).toEqual({guests: Array.from({length: 10}, (_, i) => `g${i}@example.com`)});
+    expect(parseGuests(Array.from({length: 11}, (_, i) => `g${i}@example.com`))).toEqual({fields: {guests: 'Add at most 10 guests.'}});
+    expect(parseGuests(['ok@example.com', 'not an email'])).toMatchObject({fields: {'guests.1': expect.any(String)}});
+    expect(parseGuests([42])).toMatchObject({fields: {'guests.0': expect.any(String)}});
+    expect(parseGuests('ana@example.com')).toMatchObject({fields: {guests: expect.any(String)}});
+  });
+
+  it('cutoffText and changeWindowText', async () => {
+    const {cutoffText, changeWindowText} = await import('../src/lib/booking');
+    expect([0, 1, 90, 60, 240, 1440, 2160, 2880].map(cutoffText)).toEqual(['the start', '1 minute', '90 minutes', '1 hour', '4 hours', '1 day', '36 hours', '2 days']);
+    expect(changeWindowText(240)).toBe('up to 4 hours before the start');
+    expect(changeWindowText(0)).toBe('until the start');
+  });
+
+  it('parseAppointment: allowGuests on by default, a cutoff of 0 to 43200 minutes or empty', () => {
+    const base = {title: 'Call', durationMin: 30, timezone: 'UTC', weeklyHours: [{weekday: 1, start: '09:00', end: '17:00'}]};
+    expect(parseAppointment(base, false).input).toMatchObject({allowGuests: true});
+    expect(parseAppointment({...base, allowGuests: false, cancelCutoffMin: 1440}, false).input).toMatchObject({allowGuests: false, cancelCutoffMin: 1440});
+    expect(parseAppointment({...base, cancelCutoffMin: null}, false).input).toMatchObject({cancelCutoffMin: null});
+    expect(parseAppointment({...base, cancelCutoffMin: 43201}, false).fields).toHaveProperty('cancelCutoffMin');
+    expect(parseAppointment({...base, cancelCutoffMin: -1}, false).fields).toHaveProperty('cancelCutoffMin');
   });
 });

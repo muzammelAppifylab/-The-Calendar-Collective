@@ -20,7 +20,7 @@ Prisma models (`prisma/schema.prisma`, one migration):
 - `AppointmentPrice` (link to the payments price keys; none = free)
 - `Booking` (appointmentId, startsAt, endsAt, userId? or guest lead fields, status CONFIRMED |
   PENDING_PAYMENT | CANCELLED | NO_SHOW, timezone, manageToken hash, answers JSON);
-  unique (appointmentId, email) for "one booking per email"
+  one live booking per email (or account) per appointment: partial unique indexes in the migration
 - `PlatformSetting` (guestBookingEnabled, global)
 Routes in `src/server/routes/appointments.ts` and `bookings.ts`: public slots per date, book
 (guest or signed-in; paid → account + checkout), cancel/reschedule via manage token,
@@ -46,7 +46,7 @@ Settings screen (global guest booking); Magic Slot embed code screen.
 ## Open decisions (defaults chosen, change any time)
 - Guest booking creates a lead record only (no stub account).
 - Today / This Week / This Month filters use the admin's browser timezone.
-- Cancel / reschedule cutoff: 4 hours before start (same as minimum notice).
+- Cancel / reschedule cutoff: per appointment (`cancelCutoffMin`), 4 hours before start when unset.
 
 ## Agents
 | Agent | Scope | Files |

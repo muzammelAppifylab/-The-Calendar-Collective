@@ -4,6 +4,7 @@ import {resetOwnerSeatForTests} from '../../../src/platform/auth/owner-seat';
 import {setCacheModeForTests} from '../../../src/platform/cache';
 import {PREVIEW_COOKIE_HEADER, PREVIEW_SET_COOKIE_HEADER} from '../../../src/platform/auth/preview-cookies';
 import {createDb, getDb} from '../../../src/platform/db';
+import {resetEmailStatusForTests} from '../../../src/server/email-status';
 import {inRequestScope} from '../../../src/platform/request-scope';
 import {env} from './cloudflare-workers';
 
@@ -15,7 +16,8 @@ import {env} from './cloudflare-workers';
  * its background work (`waitUntil`: relayed emails) finishes before it returns.
  *
  * Emails to the platform (`POST {SITE_URL}/api/site/v1/emails`) are
- * captured here. With `TEST_PLATFORM_URL` + `TEST_SITE_KEY` set, they are ALSO
+ * captured here, and so are platform meetings (`{SITE_URL}/api/site/v1/meetings…`, `meetingCalls`),
+ * answered by a small fake that keeps them in `meetings` (`meetingMode` switches its answers). With `TEST_PLATFORM_URL` + `TEST_SITE_KEY` set, they are ALSO
  * sent to that real platform API, and its status is recorded.
  */
 
@@ -41,7 +43,28 @@ export interface SentEmail {
   code?: string;
   /** The real platform's answer, when TEST_PLATFORM_URL is set. */
   platformStatus?: number;
+  /** The app's own email (`sendEmail`, kind `app`): its subject and idempotency key. */
+  subject?: string;
+  key?: string;
+  /** The app's own email: where a reply goes, when not the sender's own address. */
+  replyTo?: string;
+  /** The app's own email: its text. */
+  text?: string;
+  /** The app's own email: its html (a template email: filled in and escaped, as the platform does). */
+  html?: string;
+  /** A template email (`template` + `variables`): what was SENT, before the platform filled it in. */
+  sent?: {subject: string; html?: string; text?: string; template?: {ref?: string; variables: {name: string}[]}; variables?: Record<string, string>};
 }
+
+/** The platform's filling-in of a template email: each `{{name}}` its value (escaped in the html). */
+function fillTemplate(source: string | undefined, values: Record<string, string>, escape: boolean): string | undefined {
+  if (source === undefined) return undefined;
+  const esc = (v: string) => v.replace(/[&<>"'`]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&#34;', "'": '&#39;', '`': '&#96;'})[c]!);
+  return source.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => (escape ? esc(values[name] ?? '') : (values[name] ?? '')));
+}
+
+/** `sendEmail()` keys seen (key → body): the same key again sends nothing, with another body it is a conflict. */
+const appEmailKeys = new Map<string, string>();
 
 /** The platform's opaque id for this site's owner. */
 export const OWNER_ID = Buffer.alloc(32, 1).toString('base64url');
@@ -49,6 +72,73 @@ export const NEXT_OWNER_ID = Buffer.alloc(32, 2).toString('base64url');
 
 export const emails: SentEmail[] = [];
 const realFetch = globalThis.fetch;
+
+/** A platform meeting the fake keeps (`src/platform/meetings.ts`). Tests set `status: 'live'` to let people join. */
+export interface FakeMeeting {
+  id: number;
+  title: string;
+  externalRef: string | null;
+  status: 'scheduled' | 'live' | 'ended' | 'cancelled';
+  startsAt: string | null;
+  durationMinutes: number;
+}
+/** Every meetings call: method, path after `/meetings`, body. */
+export const meetingCalls: {method: string; path: string; body: Record<string, unknown> | null}[] = [];
+export const meetings = new Map<number, FakeMeeting>();
+/** `ok`, `needs_package` (every call: E_MEETING_NEEDS_PACKAGE, 402) or `down` (the platform doesn't answer). */
+export const meetingMode: {current: 'ok' | 'needs_package' | 'down'} = {current: 'ok'};
+/** The app's own email (`sendEmail`): `ok`, or a problem code every send answers (`E_EMAIL_NOT_SET_UP`, …). */
+export const appEmailMode: {current: 'ok' | string} = {current: 'ok'};
+/** The package's people cap (null: none): a create asking for more answers 422 E_MEETING_TOO_MANY_PEOPLE, as the platform does. */
+export const meetingCap: {current: number | null} = {current: null};
+
+function fakeMeetings(method: string, path: string, body: Record<string, unknown> | null): Response {
+  const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
+  const error = (status: number, code: string) => json(status, {errors: [{code, message: code}]});
+  if (meetingMode.current === 'needs_package') return error(402, 'E_MEETING_NEEDS_PACKAGE');
+  const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: false, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
+  if (method === 'POST' && path === '') {
+    if (meetingCap.current !== null && Number(body?.maxParticipants ?? meetingCap.current) > meetingCap.current) return error(422, 'E_MEETING_TOO_MANY_PEOPLE');
+    // A retried create with the same externalRef answers the same meeting.
+    const ref = typeof body?.externalRef === 'string' ? body.externalRef : null;
+    const same = ref ? [...meetings.values()].find(m => m.externalRef === ref) : undefined;
+    if (same) return json(200, {data: {meeting: full(same)}});
+    const meeting: FakeMeeting = {
+      id: 1000 + meetings.size + 1,
+      title: String(body?.title ?? ''),
+      externalRef: ref,
+      status: 'scheduled',
+      startsAt: typeof body?.startsAt === 'string' ? body.startsAt : null,
+      durationMinutes: Number(body?.durationMinutes ?? 0),
+    };
+    meetings.set(meeting.id, meeting);
+    return json(201, {data: {meeting: full(meeting)}});
+  }
+  const match = /^\/(\d+)(\/[a-z]+)?$/.exec(path);
+  const meeting = match ? meetings.get(Number(match[1])) : undefined;
+  if (!meeting) return error(404, 'E_MEETING_NOT_FOUND');
+  const action = match![2] ?? '';
+  if (method === 'POST' && action === '/cancel') {
+    if (meeting.status === 'live') return error(409, 'E_MEETING_LIVE');
+    meeting.status = 'cancelled';
+    return json(200, {data: {meeting: full(meeting)}});
+  }
+  if (method === 'POST' && action === '/links') {
+    if (meeting.status !== 'live') return error(409, meeting.status === 'scheduled' ? 'E_MEETING_NOT_LIVE' : 'E_MEETING_OVER');
+    const user = body?.user as {id?: string} | undefined;
+    return json(200, {data: {url: `${PLATFORM}/room/${meeting.id}?as=${encodeURIComponent(String(user?.id ?? ''))}`, expiresAt: new Date(Date.now() + 60_000).toISOString()}});
+  }
+  if (method === 'POST' && action === '/start') {
+    if (meeting.status === 'cancelled' || meeting.status === 'ended') return error(409, 'E_MEETING_OVER');
+    meeting.status = 'live';
+    const host = body?.host as {id?: string} | undefined;
+    return json(200, {
+      data: {meeting: full(meeting), endsAt: new Date(Date.now() + 3600_000).toISOString(), link: {url: `${PLATFORM}/room/${meeting.id}?host=${encodeURIComponent(String(host?.id ?? ''))}`, expiresAt: new Date(Date.now() + 60_000).toISOString()}},
+    });
+  }
+  if (method === 'GET' && action === '') return json(200, {data: {meeting: full(meeting)}});
+  return error(404, 'E_NOT_FOUND');
+}
 
 /**
  * The platform's contract for `POST /api/site/v1/emails`, copied from
@@ -134,9 +224,134 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     emails.push(body);
     return new Response(JSON.stringify({data: {queued: true}}), {status: 202});
   }
+  // The app's own email (`src/platform/email.ts` sendEmail): captured as kind `app`, its link's path in `path`.
+  if (url === `${PLATFORM}/api/site/v1/email/messages`) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('email without the Site Key');
+    const key = new Headers(init?.headers).get('idempotency-key');
+    if (!key) throw new Error('email without an idempotency key');
+    if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
+    const raw = String(init?.body ?? '{}');
+    const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]; replyTo?: string};
+    const seen = appEmailKeys.get(key);
+    if (seen !== undefined && seen !== raw) {
+      return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
+    }
+    if (seen === undefined) {
+      appEmailKeys.set(key, raw);
+      const values = body.template ? (body.variables ?? {}) : null;
+      const subject = values ? fillTemplate(body.subject, values, false)! : body.subject;
+      const text = values ? fillTemplate(body.text, values, false) : body.text;
+      const html = values ? fillTemplate(body.html, values, true) : body.html;
+      const link = text?.match(/https?:\/\/\S+$/)?.[0];
+      for (const to of body.to) {
+        emails.push({kind: 'app', to, subject, key, text, html, ...(body.replyTo ? {replyTo: body.replyTo} : {}), ...(values ? {sent: body} : {}), ...(link ? {path: new URL(link).pathname} : {})});
+      }
+    }
+    const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
+    return new Response(JSON.stringify({data: {messages, test: false}}), {status: 202});
+  }
+  // A template email's preview (`previewEmail`): filled in as the platform would.
+  if (url === `${PLATFORM}/api/site/v1/email/previews`) {
+    const body = JSON.parse(String(init?.body ?? '{}')) as NonNullable<SentEmail['sent']>;
+    const values = body.variables ?? {};
+    const preview = {subject: fillTemplate(body.subject, values, false), html: fillTemplate(body.html, values, true) ?? null, text: fillTemplate(body.text, values, false) ?? null};
+    return new Response(JSON.stringify({data: {preview, test: false}}), {status: 200});
+  }
+  // Platform meetings (`src/platform/meetings.ts`).
+  if (url.startsWith(`${PLATFORM}/api/site/v1/meetings`)) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('meetings without the Site Key');
+    const method = (init?.method ?? 'GET').toUpperCase();
+    const path = url.slice(`${PLATFORM}/api/site/v1/meetings`.length);
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
+    meetingCalls.push({method, path, body});
+    if (meetingMode.current === 'down') throw new TypeError('fetch failed');
+    return fakeMeetings(method, path, body);
+  }
+  // File storage (`src/platform/files.ts`): uploads, the storage's own PUT, complete, links, delete.
+  if (url.startsWith(`${PLATFORM}/api/site/v1/files`)) {
+    const auth = new Headers(init?.headers).get('authorization');
+    if (auth !== `Bearer ${env.SITE_KEY}`) throw new Error('files without the Site Key');
+    return fakeFiles((init?.method ?? 'GET').toUpperCase(), url.slice(`${PLATFORM}/api/site/v1/files`.length), init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null);
+  }
+  // The platform's upload relay (no direct storage): a path on SITE_URL, answers the file as JSON.
+  if (url.startsWith(`${PLATFORM}/__platform/files/relay/`) && (init?.method ?? 'GET').toUpperCase() === 'PUT') {
+    uploadPuts.push(url);
+    const file = storedFiles.get(new URL(url).pathname.split('/')[4]!);
+    if (!file) return new Response(JSON.stringify({errors: [{code: 'E_UPLOAD_EXPIRED'}]}), {status: 410});
+    file.bytes = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer());
+    return new Response(JSON.stringify({data: {file: {id: file.id, name: file.name, contentType: file.contentType, size: file.size, visibility: file.visibility, status: file.status}}}), {status: 200});
+  }
+  if (url.startsWith(`${PLATFORM}/__storage/`)) {
+    if ((init?.method ?? 'GET').toUpperCase() === 'PUT') uploadPuts.push(url);
+    const id = new URL(url).pathname.split('/')[2]!;
+    const file = storedFiles.get(id);
+    if (!file) return new Response('', {status: 404});
+    if ((init?.method ?? 'GET').toUpperCase() === 'PUT') {
+      const bytes = new Uint8Array(await new Response(init?.body as BodyInit).arrayBuffer());
+      // The storage takes exactly the size and type the upload was signed for.
+      if (bytes.byteLength !== file.size || new Headers(init?.headers).get('content-type') !== file.contentType) return new Response('<Error/>', {status: 403});
+      file.bytes = bytes;
+      return new Response('', {status: 200});
+    }
+    if (file.status !== 'ready' || !file.bytes) return new Response('', {status: 404});
+    return new Response(new Blob([file.bytes as Uint8Array<ArrayBuffer>]), {status: 200, headers: {'content-type': file.contentType}});
+  }
   if (url.startsWith(PLATFORM)) return new Response('{}', {status: 404});
   return realFetch(input, init);
 };
+
+/** A file the fake storage keeps: what the upload asked for, then its bytes. */
+export interface FakeFile {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  visibility: string;
+  status: 'pending' | 'ready';
+  bytes?: Uint8Array;
+}
+export const storedFiles = new Map<string, FakeFile>();
+/** `ok`, `relay` (no direct storage: the platform's relay path, as `site_files.service.ts` gives), or `needs_pack` (every upload: E_STORAGE_NEEDS_PACK, 402). */
+export const storageMode: {current: 'ok' | 'relay' | 'needs_pack'} = {current: 'ok'};
+/** Where each upload PUT went (the storage, or the relay), for the tests. */
+export const uploadPuts: string[] = [];
+
+function fakeFiles(method: string, path: string, body: Record<string, unknown> | null): Response {
+  const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
+  const error = (status: number, code: string) => json(status, {errors: [{code, message: code}]});
+  const shape = (f: FakeFile) => ({id: f.id, name: f.name, contentType: f.contentType, size: f.size, visibility: f.visibility, status: f.status, environment: 'staging', createdAt: new Date().toISOString(), completedAt: null});
+  if (method === 'POST' && path === '/uploads') {
+    if (storageMode.current === 'needs_pack') return error(402, 'E_STORAGE_NEEDS_PACK');
+    const id = `file_${String(storedFiles.size + 1).padStart(26, '0')}`;
+    const file: FakeFile = {id, name: String(body?.name), contentType: String(body?.contentType), size: Number(body?.size), visibility: String(body?.visibility ?? 'private'), status: 'pending'};
+    storedFiles.set(id, file);
+    const upload =
+      storageMode.current === 'relay'
+        ? {method: 'PUT', url: `/__platform/files/relay/${id}`, headers: {'Content-Type': 'application/octet-stream'}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: false, file: shape(file)}
+        : {method: 'PUT', url: `${PLATFORM}/__storage/${id}`, headers: {'content-type': file.contentType}, expiresAt: new Date(Date.now() + 900_000).toISOString(), direct: true, file: shape(file)};
+    return json(201, {data: {file: shape(file), upload}});
+  }
+  const match = /^\/(file_[0-9a-z]{26})(\/[a-z]+)?$/.exec(path);
+  const file = match ? storedFiles.get(match[1]!) : undefined;
+  if (!file) return error(404, 'E_FILE_NOT_FOUND');
+  const action = match![2] ?? '';
+  if (method === 'POST' && action === '/complete') {
+    if (!file.bytes) return error(409, 'E_FILE_NOT_UPLOADED');
+    file.status = 'ready';
+    return json(200, {data: {file: shape(file)}});
+  }
+  if (method === 'POST' && action === '/url') {
+    if (file.status !== 'ready') return error(409, 'E_FILE_NOT_READY');
+    return json(200, {data: {url: `${PLATFORM}/__storage/${file.id}?sig=test`, expiresAt: new Date(Date.now() + Number(body?.expiresIn ?? 3600) * 1000).toISOString()}});
+  }
+  if (method === 'POST' && action === '/delete') {
+    storedFiles.delete(file.id);
+    return json(200, {data: {deleted: true}});
+  }
+  return error(404, 'E_NOT_FOUND');
+}
 
 /** The 6-digit code in the last sign-in code email to `to`. */
 export function codeFrom(to: string): string {
@@ -158,14 +373,24 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_attempts", "weekly_hours", "date_overrides", "invitee_questions", "appointment_prices", "appointments", "role_invites" RESTART IDENTITY CASCADE'
+    'TRUNCATE "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "provider_settings", "provider_prices", "provider_checkouts", "provider_events" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;
+  appEmailKeys.clear();
+  meetingCalls.length = 0;
+  meetings.clear();
+  meetingMode.current = 'ok';
+  meetingCap.current = null;
+  appEmailMode.current = 'ok';
+  resetEmailStatusForTests();
+  storedFiles.clear();
+  storageMode.current = 'ok';
+  uploadPuts.length = 0;
   ownerTickets.clear();
   platformOwner.current = null;
   resetOwnerSeatForTests();
@@ -204,6 +429,9 @@ export class Browser {
       if (!('x-csrf-token' in extra)) headers.set('x-csrf-token', this.cookie('site_csrf') ?? '');
     }
     if (body !== undefined) headers.set('content-type', 'application/json');
+    // A booking needs an idempotency key (orders-and-stock.md); the booking page sends a fresh one per attempt.
+    // Pass `'idempotency-key': ''` to send none.
+    if (method === 'POST' && path === '/site-api/bookings' && !('idempotency-key' in extra)) headers.set('idempotency-key', `test-${crypto.randomUUID()}`);
     const jar = [...this.jar].map(([k, v]) => `${k}=${v}`).join('; ');
     if (this.jar.size) headers.set(this.gateway === 'preview' ? PREVIEW_COOKIE_HEADER : 'cookie', jar);
 

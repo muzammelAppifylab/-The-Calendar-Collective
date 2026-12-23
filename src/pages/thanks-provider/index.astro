@@ -1,0 +1,44 @@
+---
+/**
+ * `/thanks-provider/?ref=<id>`: where the buyer lands after paying for a booking at the owner's OWN provider
+ * (Ezypay, Stripe or PayPal, picked on the Payments screen). It CONFIRMS with the provider
+ * (`GET /site-api/provider-checkout/:id`: re-reads the payment, PayPal captures an approved order) and the
+ * booking is settled like the built-in checkout, so it works in the Preview, where no webhooks arrive. Never
+ * the URL alone: only `status: 'paid'` says thank you. The buyer's own checkout only (signed in). Rendered on
+ * request; never indexed.
+ */
+import PaymentOutcome from '../../components/booking/PaymentOutcome.astro';
+import Base from '../../layouts/Base.astro';
+import {formatMoney} from '../../lib/format';
+import {type PaidBooking, paymentState} from '../../lib/paid-booking';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+type Answer = {
+  checkout: {id: number; provider: string; mode: 'test' | 'live'; status: 'open' | 'paid' | 'failed' | 'refunded'; amountCents: number; currency: string};
+  booking: PaidBooking | null;
+};
+
+const raw = Astro.url.searchParams.get('ref') ?? '';
+const id = /^\d{1,9}$/.test(raw) ? raw : '';
+const [{site, viewer}, found] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  id ? read<Answer>(backend(Astro.request)['provider-checkout'][':id'].$get({param: {id}})) : Promise.resolve(null),
+]);
+const checkout = found?.checkout ?? null;
+const booking = found?.booking ?? null;
+if (!checkout) Astro.response.status = 404;
+const state = paymentState(checkout, booking);
+const signInHref = viewer.state === 'user' ? undefined : `/account/login/?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
+---
+
+<Base site={site} viewer={viewer} title={state === 'booked' ? 'You’re booked' : 'Payment'} noindex>
+  <PaymentOutcome
+    checkout={checkout}
+    booking={booking}
+    amount={checkout ? formatMoney(checkout.amountCents, checkout.currency) : ''}
+    signInHref={signInHref}
+  />
+</Base>

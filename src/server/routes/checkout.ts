@@ -5,6 +5,7 @@ import {validator} from 'hono/validator';
 
 import type {Viewer} from '../../lib/types';
 import {cookieName, CSRF_COOKIE, readCookie} from '../../platform/auth/cookies';
+import {getDb} from '../../platform/db';
 import {formCsrf, problem, requireAuth, withDb, withViewer} from '../../platform/guards';
 import {
   cancelMembership,
@@ -18,6 +19,7 @@ import {
   type PaymentEventInfo,
 } from '../../platform/payments';
 import {refuseDemo} from '../demo-guard';
+import {paidBookingFor} from '../paid-booking';
 import {paymentHooks, recordMembership} from '../payments-hooks';
 
 /**
@@ -32,7 +34,9 @@ import {paymentHooks, recordMembership} from '../payments-hooks';
  *                                    asking to continue without it (`noTrial`).
  *   GET  /site-api/checkout/gateways?price=   the ways to pay that price ({gateways})
  *   GET  /site-api/checkout/:id      what happened, for the thanks page; records a paid checkout
- *                                    through the hooks (the Preview gets no events).
+ *                                    through the hooks (the Preview gets no events). Anyone with the
+ *                                    address reads the payment's status; `booking` is the booking it
+ *                                    paid for, for the signed-in buyer who made it only (else null).
  *   GET  /site-api/memberships       the signed-in member's memberships
  *   POST /site-api/memberships/:id/cancel   {atPeriodEnd?} cancel one of them
  *
@@ -211,7 +215,7 @@ export const checkoutRoutes = new Hono()
     return c.json({gateways: ways.data});
   })
 
-  .get('/:id', async c => {
+  .get('/:id', withViewer, async c => {
     const id = c.req.param('id');
     if (!CHECKOUT_ID.test(id)) return c.json(problem('not_found', 'No such checkout.'), 404);
     const found = await getCheckout(c.req.url, id);
@@ -238,8 +242,13 @@ export const checkoutRoutes = new Hono()
         console.error(`[payments] confirm ${checkout.id}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500));
       }
     }
+    // Read AFTER the confirm, so a booking confirmed just now says so. Someone else's booking, or a payment
+    // that was for none (a membership), is null: the answer never tells the two apart.
+    const {viewer} = c.var;
+    const db = viewer.state === 'user' && viewer.id ? getDb() : null;
+    const booking = db ? await paidBookingFor(db, {checkoutId: checkout.id}, viewer.id!) : null;
     c.header('Cache-Control', 'private, no-store');
-    return c.json({checkout: publicCheckout(checkout)});
+    return c.json({checkout: publicCheckout(checkout), booking});
   });
 
 const memberSelect = {

@@ -1,0 +1,111 @@
+---
+/**
+ * `/services/`: everything a client can book here, each with who it is with, how long it takes, where it
+ * meets and what it costs, linking to its booking page. Rendered on request (SSR) from
+ * `GET /site-api/services` (ONE query): only LIVE, PUBLIC standard appointments someone active can take.
+ * Prices come from the payments catalogue by KEY, as on `/book/<slug>/`. A database outage is a 503 (never
+ * an empty list search engines would keep). In the sitemap by itself (src/pages/sitemap.xml.ts).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+
+import Icon from '../../components/home/Icon.astro';
+import Base from '../../layouts/Base.astro';
+import {durationsText, locationIcon, locationsText} from '../../lib/booking';
+import {formatMoney} from '../../lib/format';
+import {serviceHosts, type ServiceListItem} from '../../lib/services';
+import {listPrices, type Price} from '../../platform/payments';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const api = backend(Astro.request);
+type Shown = Pick<Price, 'key' | 'amountCents' | 'currency'>;
+// In PARALLEL: none depends on the visitor, or on each other. `selling`: the owner's own provider's prices.
+const [{site, viewer}, found, selling] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  read<{services: ServiceListItem[]}>(api.services.$get()).catch(() => null),
+  read<{provider: string; prices: Shown[]}>(api.payments.selling.$get()).catch(() => null),
+]);
+const services = found?.services ?? null;
+if (!services) {
+  Astro.response.status = 503;
+  Astro.response.headers.set('Retry-After', '60');
+}
+
+let prices: Shown[] = [];
+if (services?.some(s => !s.free)) {
+  prices =
+    selling && selling.provider !== 'platform'
+      ? selling.prices
+      : await listPrices(Astro.url, {ttlSeconds: 60})
+          .then(c => (c.ok ? c.data.prices : []))
+          .catch(() => []);
+}
+const byKey = new Map(prices.map(p => [p.key, p]));
+/** "Free", "£45.00", "From £30.00", or "Paid" when the price can't be read right now. */
+function priceText(service: ServiceListItem): string {
+  if (service.free) return 'Free';
+  const own = service.priceKeys.map(key => byKey.get(key)).filter((p): p is Shown => Boolean(p));
+  const cheapest = own.sort((x, y) => x.amountCents - y.amountCents)[0];
+  if (!cheapest) return 'Paid';
+  return `${own.length > 1 ? 'From ' : ''}${formatMoney(cheapest.amountCents, cheapest.currency, 'en-GB')}`;
+}
+const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
+---
+
+{
+  services ? (
+    <Base site={site} viewer={viewer} title="Book an appointment" description="Choose a service, see how long it takes and what it costs, and pick a time that suits you.">
+      <main id="main" tabindex="-1" class="book-page host-page">
+        <div class="wrap">
+          <div class="book-panel host-panel">
+            <header>
+              <h1 class="host-name">Book an appointment</h1>
+              <p class="host-zone">
+                <Icon name="globe" size={14} /> Choose a service, then a time. Times are shown in your own time zone.
+              </p>
+            </header>
+            {services.length === 0 ? (
+              <p class="host-empty">Nothing to book here right now. Check back soon.</p>
+            ) : (
+              <section aria-labelledby="services-title">
+                <h2 id="services-title" class="visually-hidden">Services</h2>
+                <ul class="host-list">
+                  {services.map(s => (
+                    <li class:list={['host-item', tagOf(s.tag)]}>
+                      <a class="host-link" href={`/book/${encodeURIComponent(s.slug)}/`} data-astro-prefetch>
+                        <span class="host-item-head">
+                          <span class="host-item-title">{s.title}</span>
+                          <span class="type-chip">{s.capacity > 1 ? 'Group session' : 'One-to-one'}</span>
+                        </span>
+                        <span class="host-item-facts">
+                          <span><Icon name="user" size={14} /> <span class="visually-hidden">With </span>{serviceHosts(s)}</span>
+                          <span><Icon name="clock" size={14} /> {durationsText(s.durationOptions)}</span>
+                          <span><Icon name={s.locationKinds.length === 1 ? locationIcon(s.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(s.locationKinds)}</span>
+                          <span><Icon name="card" size={14} /> {priceText(s)}</span>
+                        </span>
+                        {s.description && <span class="host-item-desc">{s.description}</span>}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Booking</p>
+        <h1 class="t-display-m">This page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}

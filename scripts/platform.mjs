@@ -19,6 +19,13 @@
  *   npm run platform -- plans [--write]      the owner's real client plans (owner's own website only);
  *                                            --write saves them to src/content/plans.json
  *                                            (docs/agent/plans-catalogue.md). Same SITE_KEY + SITE_URL.
+ *   npm run platform -- realtime             live updates right now (docs/agent/realtime.md "Checking it works"):
+ *                                            people connected and the limit, busy channels, the last 15 minutes,
+ *                                            the latest connections and why any was turned away. In the editor:
+ *                                            the Preview's own realtime. Same SITE_KEY + SITE_URL.
+ *   npm run platform -- realtime send <channel> <event> [--data '{"k":1}']
+ *                                            publish one test event, as your server would (the Preview's
+ *                                            realtime in the editor: never the live site's visitors)
  *   npm run platform -- setup                your own computer: checks Node and packages, makes .env (a new
  *                                            JWT_SECRET), checks the database, runs the migrations (`npm run setup`)
  *   npm run platform -- demo-login --email <e> --password <p>
@@ -604,6 +611,61 @@ async function prices() {
 }
 
 /*
+ * `files` (docs/agent/files.md "Files the owner uploaded"): find the owner's files and videos by name, with the
+ * editor's Site Key (never printed). Read only.
+ *   files search <words> [--kind image|video|audio|document] [--library]
+ *   files videos <words>
+ */
+async function files() {
+  const site = (process.env.SITE_URL ?? '').replace(/\/+$/, '');
+  const key = process.env.SITE_KEY ?? '';
+  if (!site || !key) throw new Error('needs SITE_URL and SITE_KEY (the editor sets both). Outside the editor, ask the owner which file to use.');
+  const get = async path => {
+    const res = await fetch(`${site}/api/site/v1${path}`, {
+      headers: {accept: 'application/json', authorization: `Bearer ${key}`, 'user-agent': 'site-platform-script'},
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null);
+    if (!res) throw new Error('the platform did not answer.');
+    const answer = await res.json().catch(() => null);
+    if (!res.ok) {
+      const error = answer?.errors?.[0];
+      throw new Error(`${error?.code ?? res.status}: ${error?.message ?? 'refused.'}`);
+    }
+    return answer?.data;
+  };
+  const [sub = 'search', ...rest] = args;
+  const words = rest.filter(w => !w.startsWith('--') && w !== option('--kind')).join(' ').trim().slice(0, 100);
+  const size = n => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : n >= 1024 ** 2 ? `${(n / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  if (sub === 'videos') {
+    const out = await get(`/videos?limit=20${words ? `&q=${encodeURIComponent(words)}` : ''}`);
+    const list = out?.videos ?? [];
+    if (!list.length) console.log(words ? `no video called "${words}". Ask the owner to upload it: the Files button in the editor, or Storage → Video on demand.` : 'no videos yet.');
+    else console.log(`${list.length} video(s)${out.next ? ' (more: narrow the words)' : ''}:`);
+    for (const v of list) console.log(`  ${v.id}  "${v.title}"  ${v.status}${v.lengthSeconds ? (v.lengthSeconds < 60 ? `  ${Math.round(v.lengthSeconds)} s` : `  ${Math.round(v.lengthSeconds / 60)} min`) : ''}  ${String(v.createdAt ?? '').slice(0, 10)}`);
+    return;
+  }
+  if (sub !== 'search') throw new Error('usage: files search <words> [--kind image|video|audio|document] [--library] | files videos <words>');
+  const kind = option('--kind');
+  if (kind && !['image', 'video', 'audio', 'document'].includes(kind)) throw new Error('--kind: image, video, audio or document.');
+  const query = new URLSearchParams({limit: '20'});
+  if (words) query.set('q', words);
+  if (kind) query.set('kind', kind);
+  if (rest.includes('--library')) query.set('source', 'library');
+  const out = await get(`/files?${query}`);
+  const list = out?.files ?? [];
+  if (!list.length) {
+    console.log(words ? `no file called "${words}". Ask the owner to upload it with the Files button in the editor (or the dashboard's Storage page), or for another word.` : 'no files yet.');
+    return;
+  }
+  console.log(`${list.length} file(s)${out.next ? ' (more: narrow the words)' : ''}:`);
+  for (const f of list) {
+    const where = `${f.source === 'library' ? 'uploaded by the owner' : 'uploaded in the app'}, ${f.environment === 'staging' ? 'Preview' : 'live'}`;
+    console.log(`  ${f.id}  "${f.name}"  ${f.contentType}  ${size(f.size)}  ${f.visibility}  ${String(f.createdAt ?? '').slice(0, 10)}  (${where})`);
+    if (f.publicUrl || f.publicPath) console.log(`      link: ${f.publicUrl || f.publicPath}`);
+  }
+}
+
+/*
  * `plans` (docs/agent/plans-catalogue.md): the owner's REAL client plans, read with the editor's
  * Site Key (never printed), so a pricing section's build-time fallback is never invented.
  * `--write` saves the answer to src/content/plans.json, the shape the live script reads.
@@ -1002,11 +1064,98 @@ Then create your admin account (README "Create your admin account"):
   npm run dev-admin -- you@example.com`);
 }
 
-const commands = {docs, check, upgrade, jobs, prices, plans, setup, 'dev-admin': devAdmin, 'demo-login': demoLogin};
+/*
+ * `realtime` (docs/agent/realtime.md "Checking it works"): is live-update code working? With the editor's
+ * Site Key (never printed) it reads the Preview's own realtime; with a live key the live site's. Read only,
+ * except `send`, which publishes one test event.
+ *   realtime                                       the app right now, with a hint for each problem
+ *   realtime send <channel> <event> [--data JSON]  one test event
+ */
+const REALTIME_TOKEN_HINT = 'a browser came with a token that was expired or not valid: check your POST /site-api/realtime/token route (it must answer with a fresh token from connectionToken()).';
+const REALTIME_HINTS = {
+  ...Object.fromEntries(['expired', 'not_yet_valid', 'bad_signature', 'bad_alg', 'malformed', 'no_exp', 'ttl_too_long', 'unknown_key', 'bad_group'].map(r => [r, REALTIME_TOKEN_HINT])),
+  origin_not_allowed: "a browser came from an address that isn't this site's (a domain connected a moment ago is added within a few minutes).",
+  connection_limit: 'the app was full, so new browsers were turned away. In the Preview the limit is small and fixed; the live site follows the Realtime pack.',
+};
+
+async function realtime() {
+  const site = (process.env.SITE_URL ?? '').replace(/\/+$/, '');
+  const key = process.env.SITE_KEY ?? '';
+  if (!site || !key) throw new Error('needs SITE_URL and SITE_KEY (the editor sets both). On your own computer nothing connects: test realtime in the Preview.');
+  const call = async (method, path, body) => {
+    const res = await fetch(`${site}/api/site/v1/realtime${path}`, {
+      method,
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${key}`,
+        'user-agent': 'site-platform-script',
+        ...(body ? {'content-type': 'application/json'} : {}),
+      },
+      ...(body ? {body: JSON.stringify(body)} : {}),
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null);
+    if (!res) throw new Error('the platform did not answer.');
+    const answer = await res.json().catch(() => null);
+    if (!res.ok) {
+      const error = answer?.errors?.[0];
+      if (error?.code === 'E_REALTIME_NOT_ENABLED') throw new Error('Realtime is off for this site: the owner turns it on under Plugins → Realtime in the dashboard.');
+      throw new Error(`${error?.code ?? res.status}: ${error?.message ?? 'refused.'}`);
+    }
+    return answer?.data;
+  };
+
+  if (args[0] === 'send') {
+    const [, channel, event] = args;
+    if (!channel || !event || channel.startsWith('--') || event.startsWith('--')) throw new Error("usage: realtime send <channel> <event> [--data '{\"k\":1}']");
+    let data = null;
+    if (option('--data') !== undefined) {
+      try {
+        data = JSON.parse(option('--data'));
+      } catch {
+        throw new Error('--data must be JSON, e.g. \'{"status":"paid"}\'.');
+      }
+    }
+    const out = await call('POST', '/events', {channels: [channel], event, data});
+    console.log(`sent "${event}" to ${channel} (${out?.ids?.length ?? 0} delivery). A page listening with useChannel('${channel}', '${event}', …) gets it now;`);
+    console.log('`npm run platform -- realtime` shows it under the last 15 minutes.');
+    return;
+  }
+  if (args.length && args[0] !== 'status') throw new Error("usage: realtime | realtime send <channel> <event> [--data '{\"k\":1}']");
+
+  const s = await call('GET', '/status');
+  const where = s.env === 'preview' ? "the Preview's own realtime (the editor's Preview and staging; never the live site)" : 'the live site';
+  console.log(`realtime: ${where}`);
+  if (s.connections) {
+    const limit = s.connections.limit == null ? '' : ` of ${s.connections.limit}`;
+    console.log(`  people connected now: ${s.connections.now}${limit}`);
+    if (s.connections.limit != null && s.connections.now >= s.connections.limit) console.log(`    full: ${REALTIME_HINTS.connection_limit}`);
+  } else console.log("  people connected now: can't be read just now");
+  if (s.channels?.length) console.log(`  busy channels: ${s.channels.map(c => `${c.name} (${c.subscriptionCount})`).join(', ')}`);
+  else if (s.channels) console.log('  busy channels: none (no page is listening right now)');
+  if (s.recent) {
+    const r = s.recent;
+    console.log(`  last ${r.minutes} minutes: ${r.published} published, ${r.delivered} delivered to browsers, ${r.connectionsOpened} connections opened, at most ${r.peakConnections} at once${r.clientEvents ? `, ${r.clientEvents} sent by browsers` : ''}`);
+    if (r.published > 0 && r.delivered === 0) console.log('    published but delivered to nobody: no page was listening on those channels (check the channel names match, and that the page joined).');
+  }
+  if (s.log) {
+    if (!s.log.length) console.log('  connections: none yet. Open the page in the Preview, then run this again.');
+    else {
+      console.log('  latest connections (newest first):');
+      for (const e of s.log) {
+        const when = String(e.at).replace('T', ' ').slice(0, 19);
+        console.log(`    ${when}  ${e.event.padEnd(10)} ${(e.reason ?? '').padEnd(20)} ${e.userId ? `user ${e.userId}` : ''}`.trimEnd());
+      }
+      const reasons = [...new Set(s.log.filter(e => e.event === 'rejected').map(e => e.reason ?? 'other'))];
+      for (const reason of reasons) console.log(`  turned away (${reason}): ${REALTIME_HINTS[reason] ?? 'see docs/agent/realtime.md "Problems to handle".'}`);
+    }
+  }
+}
+
+const commands = {docs, check, upgrade, jobs, prices, plans, files, realtime, setup, 'dev-admin': devAdmin, 'demo-login': demoLogin};
 // Run as a command (`npm run platform -- …`), not when a test imports the helpers above.
 const isMain = Boolean(process.argv[1]) && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain && !commands[command]) {
-  console.log('usage: npm run platform -- docs [--site URL] | check [--from DIR] | upgrade [--to vX.Y.Z] [--from DIR] [--base DIR] [--dry-run] [--force] | jobs | prices [add --key … --name … --amount-cents … --currency … --interval …] | plans [--write] | setup | dev-admin <email> | demo-login --email <e> --password <p>');
+  console.log('usage: npm run platform -- docs [--site URL] | check [--from DIR] | upgrade [--to vX.Y.Z] [--from DIR] [--base DIR] [--dry-run] [--force] | jobs | prices [add --key … --name … --amount-cents … --currency … --interval …] | plans [--write] | files search <words> [--kind …] [--library] | files videos <words> | realtime [send <channel> <event> [--data JSON]] | setup | dev-admin <email> | demo-login --email <e> --password <p>');
 } else if (isMain) {
   commands[command]().catch(error => {
     console.error(`platform ${command}: ${error.message}`);

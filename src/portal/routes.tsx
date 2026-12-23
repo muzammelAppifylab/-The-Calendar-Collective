@@ -11,36 +11,52 @@ import {
   useRouter,
   useRouterState,
 } from '@tanstack/react-router';
+
+import {BOOKING_NEEDS, type BookingNeed} from '../lib/booking';
 import {useEffect, useRef, useState} from 'react';
 
+import {SITE} from '../content/site';
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
 import type {Abilities} from '../lib/types';
+import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
   activityQuery,
+  type ActivityFilter,
+  analyticsFilterOf,
+  analyticsQuery,
+  type AnalyticsSearch,
   appointmentsQuery,
   bookingCalendarQuery,
   bookingSettingsQuery,
   bookingsQuery,
+  contactsQuery,
   bookingFilterOf,
   type BookingTab,
   BOOKING_TABS,
   browserTimeZone,
   defaultBookingView,
   firstAuditQuery,
+  myBookingsQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
   MAGIC_SLOT_FILTER,
   NO_APPOINTMENT_FILTER,
   firstUsersQuery,
   healthQuery,
+  googleCalendarQuery,
+  hostProfileQuery,
   meQuery,
+  paymentsQuery,
   permissionsQuery,
   rolesQuery,
+  schedulesQuery,
   sessionsQuery,
   siteQuery,
+  timeOffQuery,
   twoFactorQuery,
   usersQuery,
+  webhooksQuery,
 } from './queries';
 import {visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
@@ -58,9 +74,6 @@ import {
   type MenuItem,
   ToastProvider,
 } from './ui';
-
-/** The top bar's name while the site has none of its own. */
-const PLATFORM_NAME = 'The Calendar Collective';
 
 /** `?new=1`: open the screen's create drawer (the sidebar's Create menu links here). */
 const newSearch = (search: Record<string, unknown>): {new?: 1} =>
@@ -132,6 +145,9 @@ export function RouteError({error}: ErrorComponentProps) {
 /** `ability`: shown when the visitor has it (a list: ANY of them). */
 type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]};
 
+/** Backend only (`site-mode.json`): no website, so no link back to it. */
+const hasWebsite = !backendOnly;
+
 const allowed = (item: NavItem, abilities: Abilities | undefined) =>
   !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]);
 
@@ -141,17 +157,27 @@ const allowed = (item: NavItem, abilities: Abilities | undefined) =>
  */
 const NAV_ITEMS: NavItem[] = [
   {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
-  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments']},
+  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup']},
+  {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
+  {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup']},
+  {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile', 'seeSetup']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: 'manageMagicSlots'},
-  {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: 'manageBookingSettings'},
+  {to: '/contacts', label: 'Contacts', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
+  {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
+  {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: ['manageMagicSlots', 'seeSetup']},
+  {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: ['manageBookingSettings', 'seeSetup']},
+  {to: '/webhooks', label: 'Webhooks', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks']},
+  {to: '/payments', label: 'Payments', icon: 'credit-card', ability: ['managePayments', 'seePayments']},
   {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
   {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
   {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
 ];
 
 /** Pinned to the bottom of the sidebar: the visitor's own things. (The way back to the website: the logo and the user menu.) */
-const NAV_FOOT_ITEMS: NavItem[] = [{to: '/account', label: 'Your account', icon: 'user'}];
+const NAV_FOOT_ITEMS: NavItem[] = [
+  {to: '/my-bookings', label: 'Your bookings', icon: 'calendar'},
+  {to: '/account', label: 'Your account', icon: 'user'},
+];
 
 /** The screen's title for the top bar and the tab: the deepest route's `staticData.title`. */
 function useScreenTitle() {
@@ -277,7 +303,7 @@ function Shell() {
   if (signedOut) return null;
 
   // The site's name from the platform; the platform's own name until one is set.
-  const name = siteName ?? PLATFORM_NAME;
+  const name = siteName ?? SITE.name;
   const logo = site.data?.site?.logo;
   // The sidebar's Create menu: only what this visitor may create (the screen opens its drawer on `?new=1`).
   const createItems: MenuItem[] = [
@@ -286,6 +312,12 @@ function Shell() {
       : []),
   ];
   const onlyCreate = createItems.length === 1 && createItems[0] !== 'separator' ? createItems[0] : null;
+  // The same three choices in the theme button, the current one checked.
+  const themeItems: MenuItem[] = [
+    {label: 'Light', icon: 'sun', checked: theme === 'light', onSelect: () => setTheme('light')},
+    {label: 'Dark', icon: 'moon', checked: theme === 'dark', onSelect: () => setTheme('dark')},
+    {label: 'Same as this device', icon: 'monitor', checked: theme === 'system', onSelect: () => setTheme('system')},
+  ];
   return (
     <div className="app-shell" data-nav-open={open ? '' : undefined}>
       <header className="app-topbar">
@@ -308,11 +340,7 @@ function Shell() {
           <Menu
             label={`Theme: ${theme}`}
             trigger={<Icon name={theme === 'dark' ? 'moon' : theme === 'light' ? 'sun' : 'monitor'} size={18} />}
-            items={[
-              {label: 'Light', icon: 'sun', onSelect: () => setTheme('light')},
-              {label: 'Dark', icon: 'moon', onSelect: () => setTheme('dark')},
-              {label: 'Same as this device', icon: 'monitor', onSelect: () => setTheme('system')},
-            ]}
+            items={themeItems}
           />
           {viewer && (
             <Menu
@@ -325,9 +353,18 @@ function Shell() {
                 </>
               }
               disabled={signingOut}
+              header={
+                <>
+                  <span className="menu-header-name">{viewer.name || 'Signed in'}</span>
+                  {/* The owner's email is never known to the site (auth.md): say who they are instead. */}
+                  <span className="menu-header-email">{viewer.email || (viewer.platformOwner ? 'Owner of this site' : '')}</span>
+                </>
+              }
               items={[
                 {label: 'Your account', icon: 'user', onSelect: () => void navigate({to: '/account'})},
-                {label: 'Back to the website', icon: 'globe', onSelect: () => window.location.assign('/')},
+                ...(hasWebsite
+                  ? [{label: 'Back to the website', icon: 'globe' as const, onSelect: () => window.location.assign('/')}]
+                  : []),
                 'separator',
                 {
                   label: 'Sign out',
@@ -433,6 +470,13 @@ const accountRoute = createRoute({
     ),
   component: lazyRouteComponent(() => import('./screens/account'), 'Account'),
 });
+const myBookingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/my-bookings',
+  staticData: {title: 'Your bookings'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(myBookingsQuery('upcoming'))),
+  component: lazyRouteComponent(() => import('./screens/my-bookings'), 'MyBookings'),
+});
 const usersRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/users',
@@ -463,24 +507,95 @@ const appointmentsRoute = createRoute({
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
 });
+const availabilityRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/availability',
+  staticData: {title: 'Availability'},
+  loader: ({context: {queryClient}}) =>
+    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(googleCalendarQuery(null)), queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
+});
+const automationsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/automations',
+  staticData: {title: 'Automations'},
+  // `?appointment=12`: open on one appointment's automations (the appointment form links here).
+  validateSearch: (search: Record<string, unknown>): {appointment?: number} => {
+    const id = Number(search.appointment);
+    return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER))),
+  component: lazyRouteComponent(() => import('./screens/automations'), 'Automations'),
+});
+const webhooksRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/webhooks',
+  staticData: {title: 'Webhooks'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(webhooksQuery)),
+  component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
+});
+const paymentsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/payments',
+  staticData: {title: 'Payments'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
+  component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
+});
+const profileRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/profile',
+  staticData: {title: 'Your page'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(hostProfileQuery(null)), queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/profile'), 'Profile'),
+});
 const bookingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/bookings',
   staticData: {title: 'Bookings'},
   // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
   // `?view=calendar`: the calendar instead of the list.
-  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'} => {
+  // `?needs=refund|host`: only what waits for staff (the overview's notices link there).
+  validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
-    return {...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
+    const needs = BOOKING_NEEDS.find(item => item === search.needs);
+    return {...(needs && search.view !== 'calendar' ? {needs} : {}), ...(tab && tab !== 'upcoming' ? {tab} : {}), ...(search.view === 'calendar' ? {view: 'calendar' as const} : {})};
   },
-  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', calendar: search.view === 'calendar'}),
+  loaderDeps: ({search}) => ({tab: search.tab ?? 'upcoming', needs: search.needs ?? '', calendar: search.view === 'calendar'}) as const,
   loader: ({context: {queryClient}, deps}) =>
     warm(
       deps.calendar
         ? queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date()), tz: browserTimeZone(), type: ''}))
-        : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab))))
+        : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab, deps.needs))))
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
+});
+const contactsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/contacts',
+  staticData: {title: 'Contacts'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(contactsQuery(''))),
+  component: lazyRouteComponent(() => import('./screens/contacts'), 'Contacts'),
+});
+const analyticsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/analytics',
+  staticData: {title: 'Analytics'},
+  // `?from=&to=` (days, both kept or neither), `?appointment=12`, `?host=3`: a filtered view can be shared or reloaded.
+  validateSearch: (search: Record<string, unknown>): AnalyticsSearch => {
+    const id = (value: unknown) => {
+      const n = Number(value);
+      return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+    };
+    const day = (value: unknown) => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : undefined);
+    const from = day(search.from);
+    const to = day(search.to);
+    const appointment = id(search.appointment);
+    const host = id(search.host);
+    return {...(from && to ? {from, to} : {}), ...(appointment ? {appointment} : {}), ...(host ? {host} : {})};
+  },
+  loaderDeps: ({search}) => search,
+  loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureQueryData(analyticsQuery(analyticsFilterOf(deps)))),
+  component: lazyRouteComponent(() => import('./screens/analytics'), 'Analytics'),
 });
 const embedsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -514,7 +629,7 @@ const activityRoute = createRoute({
       ...(who ? {who} : {}),
     };
   },
-  loaderDeps: ({search}) => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
+  loaderDeps: ({search}): ActivityFilter => ({kind: search.kind ?? '', period: search.period ?? '', who: search.who ?? ''}),
   loader: ({context: {queryClient}, deps}) => warm(queryClient.ensureInfiniteQueryData(activityQuery(deps))),
   component: lazyRouteComponent(() => import('./screens/activity'), 'Activity'),
 });
@@ -522,8 +637,16 @@ const activityRoute = createRoute({
 export const routeTree = rootRoute.addChildren([
   overviewRoute,
   accountRoute,
+  myBookingsRoute,
   appointmentsRoute,
+  availabilityRoute,
+  automationsRoute,
+  webhooksRoute,
+  paymentsRoute,
+  profileRoute,
   bookingsRoute,
+  contactsRoute,
+  analyticsRoute,
   embedsRoute,
   bookingSettingsRoute,
   usersRoute,

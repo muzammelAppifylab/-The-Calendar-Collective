@@ -1,10 +1,13 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
+import type {BookingNeed} from '../lib/booking';
+import type {ExportKind} from '../lib/exports';
+import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
 import {api, read} from './api';
-import {type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
+import {type AnalyticsFilter, type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
 import type {Me} from './shared';
 
 /**
@@ -125,6 +128,15 @@ export const appointmentQuery = (id: number) =>
     queryFn: () => bookingApi.appointment(id),
   });
 
+/** `/dashboard/my-bookings`: the signed-in person's own bookings, newest first, keyset paged. */
+export const myBookingsQuery = (when: 'upcoming' | 'past') =>
+  infiniteQueryOptions({
+    queryKey: ['my-bookings', when],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.myBookings(when, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
 /** `/dashboard/bookings`: the agenda, keyset paged, filters in the key. */
 export const bookingsQuery = (filter: BookingFilter) =>
   infiniteQueryOptions({
@@ -157,6 +169,8 @@ export const defaultBookingFilter = (): BookingFilter => ({
   type: '',
   status: '',
   tz: browserTimeZone(),
+  hostId: '',
+  needs: '',
 });
 
 /**
@@ -174,6 +188,10 @@ export interface BookingView {
   to: string;
   search: string;
   type: BookingFilter['type'];
+  /** One host's bookings only (their id), '' = everyone's. */
+  hostId: string;
+  /** Only what waits for staff: the tab doesn't apply then. */
+  needs: '' | BookingNeed;
 }
 export const BOOKING_TABS: {value: BookingTab; label: string}[] = [
   {value: 'upcoming', label: 'Upcoming'},
@@ -187,9 +205,10 @@ const TAB_FILTER: Record<BookingTab, {when: BookingFilter['when']; status: Booki
   past: {when: 'past', status: ''},
   cancelled: {when: 'all', status: 'CANCELLED'},
 };
-export const defaultBookingView = (tab: BookingTab = 'upcoming'): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: ''});
+export const defaultBookingView = (tab: BookingTab = 'upcoming', needs: BookingView['needs'] = ''): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: '', hostId: '', needs});
 export const bookingFilterOf = (view: BookingView): BookingFilter => {
-  const base = TAB_FILTER[view.tab];
+  // A refund may be owed on a booking long past; a missing host only matters for one still to come.
+  const base = view.needs ? ({when: 'all', status: ''} as const) : TAB_FILTER[view.tab];
   return {
     ...defaultBookingFilter(),
     status: base.status,
@@ -198,6 +217,8 @@ export const bookingFilterOf = (view: BookingView): BookingFilter => {
     to: view.date === 'range' ? view.to : '',
     search: view.search,
     type: view.type,
+    hostId: view.hostId,
+    needs: view.needs,
   };
 };
 
@@ -220,9 +241,80 @@ export const bookingQuery = (id: number) =>
     queryFn: () => bookingApi.booking(id),
   });
 
+/** The services staff may book for a client. */
+export const staffServicesQuery = queryOptions({
+  queryKey: ['bookings', 'services'],
+  queryFn: () => bookingApi.staffServices(),
+});
+
+/** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones the booking page offers. Always read again: others book meanwhile. */
+export const staffSlotsQuery = (
+  source: {kind: 'service'; id: number; hostId: number | null; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; slug: string; duration: number},
+  days: {from: string; to: string; tz: string}
+) =>
+  queryOptions({
+    queryKey: ['bookings', 'slots', source, days],
+    queryFn: () =>
+      source.kind === 'service'
+        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId)
+        : source.kind === 'booking'
+          ? bookingApi.bookingSlots(source.id, days, source.hostId)
+          : bookingApi.publicSlots(source.slug, days, source.duration),
+    staleTime: 0,
+  });
+
+/** Who a booking may be handed to. */
+export const handoverHostsQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['bookings', 'hosts', id],
+    queryFn: () => bookingApi.handoverHosts(id),
+  });
+
 export const bookingSettingsQuery = queryOptions({
   queryKey: ['booking-settings'],
   queryFn: () => bookingApi.settings(),
+});
+
+/** Where the site owner's own booking emails go: only for who may change the settings. */
+export const ownerSettingsQuery = queryOptions({
+  queryKey: ['booking-settings', 'owner'],
+  queryFn: () => bookingApi.ownerSettings(),
+});
+
+/** Whether platform meetings work here (`null`: the platform didn't say). Asked only when a service needs them. */
+export const meetingsReadyQuery = queryOptions({
+  queryKey: ['booking-settings', 'meetings'],
+  queryFn: () => bookingApi.meetingsReady(),
+  staleTime: 60_000,
+});
+
+/** What waits for staff: refunds owed, bookings whose host has left. */
+export const attentionQuery = queryOptions({
+  queryKey: ['bookings', 'attention'],
+  queryFn: () => bookingApi.attention(),
+});
+
+/** What somebody still has here, asked before their account is suspended. */
+export const leavingQuery = (userId: number) =>
+  queryOptions({
+    queryKey: ['bookings', 'leaving', userId],
+    queryFn: () => bookingApi.leaving(userId),
+    staleTime: 0,
+  });
+
+/** The bookings already in a time somebody is about to take off. */
+export const timeOffBookingsQuery = (span: {hostId: number | null; startsAt: string; endsAt: string}) =>
+  queryOptions({
+    queryKey: ['bookings', 'time-off', span],
+    queryFn: () => bookingApi.timeOffBookings(span),
+    staleTime: 0,
+  });
+
+/** Why booking emails can't go out (null: they can), for the overview's notice. Admins only. */
+export const emailProblemQuery = queryOptions({
+  queryKey: ['booking-settings', 'email'],
+  queryFn: () => bookingApi.emailProblem(),
+  staleTime: 60_000,
 });
 
 /** One-time prices an appointment can charge. Changes rarely. */
@@ -233,9 +325,145 @@ export const pricesQuery = queryOptions({
   retry: false,
 });
 
+/** A host's meeting limits (`null` = the viewer's own). Read when the drawer opens; never stale-cached. */
+export const hostLimitsQuery = (hostId: number | null) =>
+  queryOptions({
+    queryKey: ['host-limits', hostId ?? 'me'],
+    queryFn: () => bookingApi.hostLimits(hostId ?? undefined),
+  });
+
+/** A host's public page profile (`null` = the viewer's own). */
+export const hostProfileQuery = (hostId: number | null) =>
+  queryOptions({
+    queryKey: ['host-profile', hostId ?? 'me'],
+    queryFn: () => bookingApi.hostProfile(hostId ?? undefined),
+  });
+
 /** Active users, for the host picker (first page: the site's staff are few). */
 export const hostsQuery = queryOptions({
   queryKey: ['users', 'hosts'],
   queryFn: () => read<UsersPage>(api.admin.users.$get({query: {before: '', email: '', status: 'active'}})),
   staleTime: 60_000,
 });
+
+/** A host's availability schedules (`null` = the viewer's own), the default first. Small: one page. */
+export const schedulesQuery = (ownerId: number | null) =>
+  queryOptions({
+    queryKey: ['schedules', ownerId ?? 'me'],
+    queryFn: () => bookingApi.schedules(ownerId ?? undefined),
+  });
+
+/** One scope's automations (an appointment's, or null: every appointment's), in order. */
+export const automationsQuery = (appointmentId: number | null) =>
+  queryOptions({
+    queryKey: ['automations', appointmentId ?? 'all'],
+    queryFn: () => bookingApi.automations(appointmentId),
+  });
+
+/** An appointment's active single-use links (bounded by the cap: one page). Never cached past the drawer. */
+export const oneOffLinksQuery = (appointmentId: number) =>
+  queryOptions({
+    queryKey: ['one-off-links', appointmentId],
+    queryFn: () => bookingApi.oneOffLinks(appointmentId),
+  });
+
+/** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
+export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};
+
+/** Today in the analytics zone (`YYYY-MM-DD`): the server's days, not the browser's. */
+export const statsToday = () => new Intl.DateTimeFormat('en-CA', {timeZone: STATS_TIMEZONE}).format(new Date());
+
+/** A real `YYYY-MM-DD` date. */
+export function isStatsDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const at = Date.parse(`${value}T00:00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value;
+}
+
+/** The range a search asks for: its own dates when both are real, else the last 30 days to today. */
+export function rangeOf(search: AnalyticsSearch): {from: string; to: string} {
+  if (isStatsDate(search.from) && isStatsDate(search.to)) return {from: search.from, to: search.to};
+  const to = statsToday();
+  return {from: new Date(Date.parse(`${to}T00:00:00Z`) - 29 * 86_400_000).toISOString().slice(0, 10), to};
+}
+
+/** The filter the route's loader and the screen read (one query key). */
+export const analyticsFilterOf = (search: AnalyticsSearch): AnalyticsFilter => ({
+  ...rangeOf(search),
+  appointmentId: search.appointment ?? null,
+  hostId: search.host ?? null,
+});
+
+/** Analytics for a range (and an appointment or a host): ONE read, the totals, the days and both breakdowns. */
+export const analyticsQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.analytics(f).then(r => r.report),
+  });
+
+/** `/dashboard/contacts`: the people who booked, keyset paged, the search in the key. */
+export const contactsQuery = (search: string) =>
+  infiniteQueryOptions({
+    queryKey: ['contacts', 'list', search],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.contacts(search, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** One contact and their bookings, newest first, a page at a time. */
+export const contactQuery = (id: string) =>
+  infiniteQueryOptions({
+    queryKey: ['contacts', 'one', id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.contact(id, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** The viewer's newest CSV export of a list; asked again every 2 s while it is being made. */
+export const latestExportQuery = (kind: ExportKind) =>
+  queryOptions({
+    queryKey: ['exports', kind],
+    queryFn: () => bookingApi.latestExport(kind).then(r => r.export),
+    refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false),
+  });
+
+/** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
+export const paymentsQuery = queryOptions({
+  queryKey: ['payments'],
+  queryFn: () => bookingApi.payments(),
+});
+
+/** Every outgoing webhook (at most 20: one page). */
+export const webhooksQuery = queryOptions({
+  queryKey: ['webhooks'],
+  queryFn: () => bookingApi.webhooks(),
+});
+
+/** A webhook's recent deliveries, newest first, a page at a time. */
+export const webhookDeliveriesQuery = (id: number) =>
+  infiniteQueryOptions({
+    queryKey: ['webhooks', id, 'deliveries'],
+    queryFn: ({pageParam}) => bookingApi.webhookDeliveries(id, pageParam ?? undefined),
+    initialPageParam: null as string | null,
+    getNextPageParam: last => last.next,
+  });
+
+/** One schedule with its hours (the edit drawer). */
+export const scheduleQuery = (id: number) =>
+  queryOptions({
+    queryKey: ['schedules', 'one', id],
+    queryFn: () => bookingApi.schedule(id),
+  });
+
+/** A host's Google calendar (`null` = the viewer's own). */
+export const googleCalendarQuery = (hostId: number | null) =>
+  queryOptions({queryKey: ['google-calendar', hostId ?? 'me'], queryFn: () => bookingApi.googleCalendar(hostId ?? undefined)});
+
+/** A host's time off still to come (`null` = the viewer's own), by start, keyset paged. */
+export const timeOffQuery = (hostId: number | null) =>
+  infiniteQueryOptions({
+    queryKey: ['time-off', hostId ?? 'me'],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.timeOff(hostId ?? undefined, pageParam),
+    getNextPageParam: last => last.nextCursor ?? undefined,
+  });

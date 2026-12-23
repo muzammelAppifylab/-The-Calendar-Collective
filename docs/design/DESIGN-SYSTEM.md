@@ -349,39 +349,24 @@ Rendered at `/embed/<slug>/` in an iframe; quieter than the page.
 
 ## 7. Home page (`/`)
 
-**Hero** (on `--bg`, generous margins)
-- Eyebrow (`.t-label`): THE CALENDAR COLLECTIVE
-- Headline (`.t-display-xl`): **Make room for the people who want *your* time.** (the italic
-  "your" is the page's flourish; chosen over B's "Every open hour, one clean link." and C's
-  "Your calendar, but make it a community." because it is warm, specific and speaks to the host)
-- Lede (`.t-lede`): "Publish your hours once. Let clients, students and teams book a 1:1 or a
-  seat in a group, free or paid, and drop a Magic Slot onto any site."
-- Actions: primary "Create your booking page", secondary "See a live booking page".
-- Visual: a live mini booking widget built from the real components (summary card + `.cal` +
-  4 slots, one group slot showing "2 left"), slightly overlapping a paper month page; small
-  `.type-chip`s ("Coaching", "Pottery class · 3 left", "Office hours") resting beside it. No stock
-  photo, no gradient.
+It speaks to the **clients** of whoever runs the site: people who came to book, not to set up a booking page. The
+words are in `src/content/site.ts` (`HOME`), kept true for any business: every line is something the platform does.
+No invented reviews or numbers; the little widgets are illustrations, hidden from screen readers.
+
+**Hero** (generous margins)
+- Headline (`.t-display-xl`): **Book a time that suits *you*.** (the italic "you" is the page's flourish)
+- Lede (`.t-lede`): choose a service, see the times that are open, pick one; the confirmation comes by email.
+- Actions: primary "Book an appointment" (`/services/`); secondary "See how it works", or "Your bookings" when signed in.
+- Visual: a mini booking widget (host, facts, four slots, one chosen), a group class behind it, "You're booked" in front.
 
 **Sections**
-1. **Proof strip:** three tabular figures: "60-day booking window", "4-hour minimum notice",
-   "1 booking per email, no double-booking".
-2. **How it works:** three steps with Fraunces numerals 1 2 3: Set your hours → Share a link or a
-   Magic Slot → Get booked (and paid).
-3. **Every kind of session:** four cards, each with its tag tile and a tiny slot strip: Coaching
-   1:1 ("Free"), Group classes (seat meter, "2 left"), Paid consultations ("£60"), Office hours.
-4. **Colour your week:** a mini month where each type's dots light its days: the collective
-   palette shown working.
-5. **Magic Slot: "Your calendar, on any page."** Split on `--surface`: copy + one-line snippet in
-   mono left; a mock site wearing the inline embed and the floating pill right.
-6. **Paid, without the paperwork:** checkout, receipts, pending payment; the four status badges
-   shown as they are.
-7. **The host's desk:** the agenda (6.10) with Today / This week filter, "In 25 min" chip,
-   reminders, no-show, reschedule links.
-8. **Small print that matters:** reminders, time zones detected, cancel/reschedule links, one
-   booking per email: a ruled two-column list.
-9. **FAQ:** `<details>` list.
-10. **Closing band** on `--ink` with `--bg` text: "Your hours, kept beautifully." + primary
-    "Create your booking page".
+1. **Proof strip:** open times only, shown in your own time zone, confirmed by email.
+2. **How it works:** three steps: Choose a service → Pick a time → You're booked.
+3. **Before you book:** four cards with a slot strip: one-to-one, group sessions, paid services, where you meet.
+4. **After you book:** a ruled list: confirmation, calendar, changing plans, time zones, your bookings, the held time.
+5. **Questions:** `<details>` list.
+6. **From the blog**, when there are posts.
+7. **Closing band:** "Find a time *that works.*" + "Book an appointment".
 
 Tone: warm second person, short sentences, no jargon ("times" not "slots" for guests).
 

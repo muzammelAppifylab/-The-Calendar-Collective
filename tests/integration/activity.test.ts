@@ -35,8 +35,8 @@ describe.skipIf(!DATABASE_URL)('activity (integration, real Postgres)', () => {
     expect(JSON.stringify(all.json)).not.toContain('@example.test');
 
     const roles = await owner.get('/site-api/activity?kind=roles&period=day');
-    expect((roles.json.events as Event[]).length).toBe(2);
-    expect((roles.json.events as Event[]).every(e => e.action === 'user_roles_changed')).toBe(true);
+    // The two role changes, plus the owner claiming the site on first sign-in (ownership counts as roles).
+    expect((roles.json.events as Event[]).map(e => e.action).sort()).toEqual(['owner_claimed', 'user_roles_changed', 'user_roles_changed']);
 
     const accounts = await owner.get('/site-api/activity?kind=accounts');
     expect((accounts.json.events as Event[]).every(e => e.action !== 'user_roles_changed')).toBe(true);

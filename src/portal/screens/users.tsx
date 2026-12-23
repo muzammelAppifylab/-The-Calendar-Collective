@@ -4,11 +4,14 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
+import {useNavigate} from '@tanstack/react-router';
 import {type FormEvent, useState} from 'react';
 
+import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
-import {rolesQuery, usersQuery} from '../queries';
+import {leavingQuery, rolesQuery, usersQuery} from '../queries';
+import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
 import {ago, useMe, when} from '../shared';
 import {InviteUser} from './invite-user';
@@ -49,6 +52,31 @@ const STATUS_TABS: {value: StatusTab; label: string}[] = [
 
 const dateOf = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
+
+/** Before a host is suspended: the bookings and services that lose them. */
+function Leaving({left}: {left: HostLeaving}) {
+  const more = left.upcoming - left.next.length;
+  return (
+    <>
+      {left.upcoming > 0 && (
+        <span className="users-leaving">
+          <strong>{left.upcoming >= 100 ? '100 or more' : left.upcoming} upcoming booking{left.upcoming === 1 ? '' : 's'} with them</strong>
+          {left.next.map(b => (
+            <span key={b.id}>{`${formatWhen(b.startsAt)}, ${b.name}, ${b.title}`}</span>
+          ))}
+          {more > 0 && <span>{`and ${more} more.`}</span>}
+          <span>These stay booked. Next, you choose who takes them over.</span>
+        </span>
+      )}
+      {left.services.length > 0 && (
+        <span className="users-leaving">
+          <strong>{left.services.length === 1 ? 'This service stops' : 'These services stop'} taking bookings</strong>
+          <span>{left.services.map(s => s.title).join(', ')}. Choose another host in Appointments to open {left.services.length === 1 ? 'it' : 'them'} again.</span>
+        </span>
+      )}
+    </>
+  );
+}
 
 /** Open invitations across roles: who was invited to what, when it lapses, and revoke. */
 function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () => void}) {
@@ -125,6 +153,7 @@ export function Users() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [filter, setFilter] = useState<{email: string; status: StatusFilter}>({
     email: '',
@@ -195,11 +224,20 @@ export function Users() {
 
   const askStatus = async (user: AdminUser) => {
     const suspend = user.status === 'active';
+    // What they leave behind, for people who can do something about it. Not known: the dialog says so.
+    const asks = suspend && Boolean(abilities?.manageBookings);
+    const left = asks ? await queryClient.fetchQuery(leavingQuery(user.id)).catch(() => null) : null;
     const done = await confirm(
       suspend
         ? {
             title: `Suspend ${user.name}?`,
-            body: 'They are signed out at once and cannot sign in until you reactivate them.',
+            body: (
+              <>
+                They are signed out at once and cannot sign in until you reactivate them.
+                {left && <Leaving left={left} />}
+                {asks && !left && ' Their upcoming bookings could not be checked: look at Bookings first.'}
+              </>
+            ),
             confirmLabel: 'Suspend and sign out',
             pendingLabel: 'Suspending…',
             tone: 'danger',
@@ -214,6 +252,10 @@ export function Users() {
             action: () => setUserStatus.mutateAsync({id: user.id, status: 'active'}),
           }
     );
+    if (done && left?.upcoming) {
+      toast.success(`${user.name} is suspended. Hand over or cancel their bookings here.`);
+      return void navigate({to: '/bookings', search: {needs: 'host'}});
+    }
     if (done)
       toast.success(
         suspend ? `${user.name} is suspended.` : `${user.name} can sign in again.`

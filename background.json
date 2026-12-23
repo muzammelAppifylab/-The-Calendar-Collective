@@ -1,10 +1,15 @@
 {
   "lists": {
+    "booking-effects": {"retries": 0, "concurrency": 1},
     "booking-emails": {"retries": 5, "concurrency": 5},
     "booking-reminders": {"retries": 4, "concurrency": 5},
-    "booking-cleanup": {"retries": 1, "concurrency": 1}
+    "booking-cleanup": {"retries": 1, "concurrency": 1},
+    "stats-rollup": {"retries": 3, "concurrency": 1},
+    "calendar-sync": {"retries": 0, "concurrency": 1},
+    "booking-exports": {"retries": 2, "concurrency": 1}
   },
   "schedules": {
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid booking holds, re-send missed confirmations"}
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, wake the booking outbox, purge old notices, links, webhook deliveries and day-old CSV exports"},
+    "stats-rollup": {"every": "day", "at": "04:00", "tz": "UTC", "label": "Analytics: count yesterday's bookings, cancellations, moves and no-shows"}
   }
 }

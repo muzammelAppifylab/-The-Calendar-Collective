@@ -37,8 +37,22 @@ export const ACTIVITY_KINDS = {
     'owner_transferred',
     'owner_removed',
   ],
-  appointments: ['appointment_created', 'appointment_type_changed', 'appointment_deleted', 'booking_settings_changed'],
-  bookings: ['booking_cancelled', 'booking_no_show'],
+  appointments: [
+    'appointment_created',
+    'appointment_type_changed',
+    'appointment_deleted',
+    'booking_settings_changed',
+    'calendar_connected',
+    'calendar_disconnected',
+    'automation_created',
+    'automation_on',
+    'automation_off',
+    'automation_deleted',
+    'one_off_link_created',
+    'one_off_link_revoked',
+  ],
+  bookings: ['booking_made', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'booking_attended', 'booking_message_sent', 'booking_place_changed', 'booking_places_changed', 'booking_session_cancelled', 'contact_erased'],
+  webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ActivityKind = keyof typeof ACTIVITY_KINDS;
@@ -50,6 +64,7 @@ export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] 
   {value: 'roles', label: 'Roles and access'},
   {value: 'appointments', label: 'Appointments'},
   {value: 'bookings', label: 'Bookings'},
+  {value: 'webhooks', label: 'Webhooks'},
 ];
 
 /** "When": a window back from now. */

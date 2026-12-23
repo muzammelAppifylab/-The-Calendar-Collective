@@ -1,21 +1,39 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type AppointmentAdmin,
   BOOKING_LIMITS as L,
-  DATE_RE,
   DURATION_PRESETS,
   isChoiceKind,
+  LOCATION_HAS_VALUE,
+  LOCATION_KINDS,
+  type LocationKind,
+  normalizePhone,
+  type PlaceChange,
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
-  timeToMinutes,
 } from '../../lib/booking';
 import {ApiError} from '../api';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
-import {formatMoney, LOCATION_ICONS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
-import {browserTimeZone, hostsQuery, pricesQuery} from '../queries';
+import {formatMoney, LOCATION_ICONS, LOCATION_LABELS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
+import {
+  checkOverrides,
+  checkWeek,
+  DEFAULT_WEEK,
+  HoursEditor,
+  nextKey,
+  type Override,
+  overridesOf,
+  overridesPayload,
+  type Range,
+  timeZones,
+  weekOf,
+  weeklyPayload,
+} from '../hours-editor';
+import {browserTimeZone, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
   Button,
@@ -27,13 +45,13 @@ import {
   IconButton,
   InfoTip,
   LoadingBlock,
-  Menu,
-  type MenuItem,
   Notice,
   RadioCards,
+  ReadOnlyBadge,
+  ReadOnlyFields,
   rules,
   Select,
-  Switch,
+  useConfirm,
   useForm,
   useToast,
 } from '../ui';
@@ -50,15 +68,6 @@ import {
  * land on the same fields.
  */
 
-const WEEKDAYS = [
-  {day: 1, name: 'Monday', short: 'Mon'},
-  {day: 2, name: 'Tuesday', short: 'Tue'},
-  {day: 3, name: 'Wednesday', short: 'Wed'},
-  {day: 4, name: 'Thursday', short: 'Thu'},
-  {day: 5, name: 'Friday', short: 'Fri'},
-  {day: 6, name: 'Saturday', short: 'Sat'},
-  {day: 0, name: 'Sunday', short: 'Sun'},
-] as const;
 
 const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
   text: 'Short answer',
@@ -82,15 +91,45 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
   checkbox: 'One tick box with the question as its label. Required = the guest must tick it.',
 };
 
-type Range = {start: string; end: string};
-type Override = {key: number; date: string; closed: boolean; start: string; end: string};
-type Question = {key: number; label: string; kind: QuestionKind; required: boolean; options: string};
+/** `id`: the saved question's (kept on save, so answers and open booking pages keep pointing at it); none = new. */
+type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string};
+/** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
+type Place = {key: number; kind: LocationKind; value: string};
 
-let keySeq = 1;
-const nextKey = () => keySeq++;
+/** Under each kind in the locations editor. */
+const LOCATION_HINTS: Record<LocationKind, string> = {
+  PLATFORM_MEETING: 'A meeting room on this site, made for each booking; guests join from their confirmation email.',
+  LINK: 'Your own https link (Zoom, Google Meet, Teams…). Only guests who booked see it.',
+  PHONE_INVITEE: 'Guests give their number when they book, and you call them. Only you and your team see it.',
+  PHONE_HOST: 'Guests get this number once they have booked, and call you.',
+  IN_PERSON: 'Shown on the booking page.',
+};
+const VALUE_LABELS: Partial<Record<LocationKind, string>> = {IN_PERSON: 'Address', PHONE_HOST: 'Your phone number', LINK: 'Meeting link'};
+const VALUE_PLACEHOLDERS: Partial<Record<LocationKind, string>> = {
+  IN_PERSON: '12 Market Street, Bristol BS1 1AA',
+  PHONE_HOST: '+44 20 7946 0000',
+  LINK: 'https://meet.example.com/your-room',
+};
 
-const DEFAULT_WEEK = (): Range[][] =>
-  Array.from({length: 7}, (_, day) => (day >= 1 && day <= 5 ? [{start: '09:00', end: '17:00'}] : []));
+/** Durations offered next to the default ("Also offer"); any other one saved before shows too. */
+const EXTRA_DURATIONS = [15, 30, 45, 60, 90, 120] as const;
+
+/** The same checks as `parseLocations` on the server. */
+function checkPlaces(list: Place[]): string | null {
+  if (list.length < 1 || list.length > L.locations) return `Add 1 to ${L.locations} locations.`;
+  for (const p of list) {
+    const value = p.value.trim();
+    if (p.kind === 'IN_PERSON' && (!value || value.length > L.locationText)) {
+      return `Add the address for an in-person location (at most ${L.locationText} characters).`;
+    }
+    if (p.kind === 'PHONE_HOST' && !normalizePhone(value)) return 'Add the number to call with its country code, like +44 20 7946 0000.';
+    if (p.kind === 'LINK' && (value.length > L.url || httpsUrl('x')(value) !== null || !value)) return 'The meeting link must be an https:// link.';
+  }
+  const keys = list.map(p => `${p.kind}|${LOCATION_HAS_VALUE.has(p.kind) ? (p.kind === 'PHONE_HOST' ? normalizePhone(p.value) : p.value.trim()) : ''}`);
+  if (new Set(keys).size !== keys.length) return 'Add each location once.';
+  return null;
+}
+
 
 const NOTICE_UNITS = {min: 1, h: 60, d: 1440} as const;
 type NoticeUnit = keyof typeof NOTICE_UNITS;
@@ -116,9 +155,6 @@ const EMPTY = {
   slug: '',
   duration: '30',
   durationCustom: '',
-  locationKind: 'ONLINE',
-  locationText: '',
-  meetingUrl: '',
   timezone: 'UTC',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
@@ -132,12 +168,36 @@ const EMPTY = {
   capacity: '8',
   notifyCancelled: true,
   notifyNoShow: true,
+  /** Step 2.5: guests on by default (as Calendly); the invitee's cutoff, '' = the default 4 hours. */
+  allowGuests: true,
+  allowRepeat: false,
+  cutoff: '',
+  cutoffUnit: 'h',
   reminder: true,
   reminderMin: '60',
   hostReminders: false,
   confirmationRedirectUrl: '',
+  maxPerDay: '',
+  maxPerWeek: '',
+  maxPerMonth: '',
+  visibility: 'PUBLIC',
+  position: '0',
+  assignment: 'SINGLE',
+  rrMode: 'AVAILABILITY',
 };
 type Values = typeof EMPTY;
+/** A row of the host pool editor (round robin, collective). */
+type PoolRow = {userId: number; name: string; priority: number; active: boolean};
+
+const ASSIGNMENT_OPTIONS = [
+  {value: 'SINGLE', label: 'One host'},
+  {value: 'ROUND_ROBIN', label: 'Round robin: the next free host from a pool'},
+  {value: 'COLLECTIVE', label: 'Collective: every host in the pool together'},
+];
+const PRIORITY_OPTIONS = Array.from({length: L.priority.max - L.priority.min + 1}, (_, i) => {
+  const n = L.priority.max - i;
+  return {value: String(n), label: n === L.priority.max ? `${n} (highest)` : n === L.priority.min ? `${n} (lowest)` : String(n)};
+});
 
 const RULES = {
   title: [rules.required('Enter a title, like “Intro call”.'), rules.maxLength(L.title, `A title needs 1 to ${L.title} characters.`)],
@@ -146,19 +206,22 @@ const RULES = {
     rules.pattern(SLUG_RE, 'Use lower-case letters, digits and dashes, like intro-call.'),
   ],
   durationCustom: [intIn(L.durationMin.min, L.durationMin.max, `Choose a duration from ${L.durationMin.min} to ${L.durationMin.max} minutes.`)],
-  locationText: [rules.maxLength(L.locationText, `An address needs at most ${L.locationText} characters.`)],
-  meetingUrl: [rules.maxLength(L.url), httpsUrl('The meeting link must be an https:// link.')],
   bookingWindowDays: [
     rules.required('Say how many days ahead people can book.'),
     intIn(L.bookingWindowDays.min, L.bookingWindowDays.max, `People can book ${L.bookingWindowDays.min} to ${L.bookingWindowDays.max} days ahead.`),
   ],
   minNotice: [rules.required('Enter the minimum notice (0 for none).'), rules.wholeNumber('Use a whole number, like 4.')],
+  cutoff: [rules.wholeNumber('Use a whole number, like 4, or leave it empty.')],
   description: [rules.maxLength(L.description, `A description needs at most ${L.description} characters.`)],
   bufferBeforeMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
   bufferAfterMin: [rules.required('Enter 0 for no buffer.'), intIn(L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`)],
   capacity: [intIn(L.capacity.min, L.capacity.max, `Seats per slot are ${L.capacity.min} to ${L.capacity.max}.`)],
   reminderMin: [intIn(L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`)],
   confirmationRedirectUrl: [rules.maxLength(L.url), httpsUrl('The redirect must be an https:// link.')],
+  maxPerDay: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a day, or leave it empty.`)],
+  maxPerWeek: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a week, or leave it empty.`)],
+  maxPerMonth: [intIn(L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings a month, or leave it empty.`)],
+  position: [rules.required('Enter 0 to put it first.'), intIn(L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`)],
 };
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -166,58 +229,25 @@ const STEP2_FIELDS = new Set([
   'title',
   'tag',
   'durationCustom',
-  'locationKind',
-  'locationText',
-  'meetingUrl',
+  'durationOptions',
+  'locations',
   'timezone',
   'bookingWindowDays',
   'slotStepMin',
   'minNotice',
+  'cutoff',
   'hostId',
+  'assignment',
+  'hosts',
+  'scheduleId',
   'weeklyHours',
   'dateOverrides',
 ]);
 /** Server field → form field. */
-const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice'};
+const SERVER_FIELD: Record<string, string> = {durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
 
-const overlaps = (ranges: Array<[number, number]>) => {
-  const sorted = [...ranges].sort((a, b) => a[0] - b[0]);
-  return sorted.some((r, i) => i > 0 && r[0] < sorted[i - 1]![1]);
-};
 
-/** Weekly hours, as the server checks them. */
-function checkWeek(week: Range[][]): string | null {
-  const count = week.reduce((n, day) => n + day.length, 0);
-  if (count > L.weeklyHours) return `Add at most ${L.weeklyHours} ranges.`;
-  for (const day of week) {
-    const mins: Array<[number, number]> = [];
-    for (const r of day) {
-      const s = timeToMinutes(r.start);
-      const e = timeToMinutes(r.end);
-      if (s === null || e === null || s >= e || s >= 1440) return 'Each range needs a start before its end, like 09:00 to 17:00.';
-      mins.push([s, e]);
-    }
-    if (overlaps(mins)) return 'Ranges on the same day must not overlap.';
-  }
-  return null;
-}
 
-function checkOverrides(list: Override[]): string | null {
-  if (list.length > L.dateOverrides) return `Add at most ${L.dateOverrides} date changes.`;
-  for (const o of list) {
-    if (!DATE_RE.test(o.date)) return 'Each date change needs a date like 2026-12-24.';
-    if (o.closed) continue;
-    const s = timeToMinutes(o.start);
-    const e = timeToMinutes(o.end);
-    if (s === null || e === null || s >= e || s >= 1440) return 'Each date change is closed, or has a start before its end.';
-  }
-  for (const date of new Set(list.map(o => o.date))) {
-    const day = list.filter(o => o.date === date);
-    if (day.some(o => o.closed) && day.length > 1) return 'A closed date cannot also have hours.';
-    if (overlaps(day.map(o => [timeToMinutes(o.start)!, timeToMinutes(o.end)!]))) return 'Hours on the same date must not overlap.';
-  }
-  return null;
-}
 
 const optionsOf = (q: Question) =>
   q.options
@@ -245,38 +275,7 @@ function checkQuestions(list: Question[]): string | null {
   return null;
 }
 
-const timeZones = (() => {
-  try {
-    const list = (Intl as unknown as {supportedValuesOf?: (key: string) => string[]}).supportedValuesOf?.('timeZone');
-    if (list?.length) return list.includes('UTC') ? list : ['UTC', ...list];
-  } catch {
-    // Older browser: the short list below.
-  }
-  return ['UTC', 'Europe/London', 'Europe/Paris', 'America/New_York', 'America/Los_Angeles', 'Asia/Dhaka', 'Asia/Tokyo', 'Australia/Sydney'];
-})();
 
-/** `00:00` .. `24:00` in 15-minute steps: the hours dropdowns (starts drop 24:00, ends drop 00:00). */
-const QUARTERS = Array.from({length: 97}, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
-const clockFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', timeZone: 'UTC'});
-const clockLabel = (value: string) => {
-  const minutes = timeToMinutes(value);
-  if (minutes === null) return value;
-  return minutes === 1440 ? 'Midnight' : clockFormat.format(Date.UTC(2000, 0, 1, 0, minutes));
-};
-
-/** One end of a range: a dropdown of quarter hours; a saved time off that grid (09:10) stays in the list. */
-function TimeSelect({id, label, value, end, onChange}: {id: string; label: string; value: string; end?: boolean; onChange: (value: string) => void}) {
-  const grid = end ? QUARTERS.slice(1) : QUARTERS.slice(0, -1);
-  const values = !value || grid.includes(value) ? grid : [...grid, value].sort();
-  return (
-    <div className="field hours-time">
-      <label className="visually-hidden" htmlFor={id}>
-        {label}
-      </label>
-      <Select id={id} value={value} onChange={e => onChange(e.target.value)} options={values.map(v => ({value: v, label: clockLabel(v)}))} />
-    </div>
-  );
-}
 
 /** Time-slot interval: how far apart the start times are; '' = the meeting's length. */
 const SLOT_STEPS = [5, 10, 15, 20, 30, 45, 60, 75, 90, 105, 120];
@@ -290,8 +289,6 @@ function noticeOf(minutes: number): {minNotice: string; minNoticeUnit: NoticeUni
 /** The drawer's state from a saved appointment. */
 function fromAppointment(a: AppointmentAdmin) {
   const preset = (DURATION_PRESETS as readonly number[]).includes(a.durationMin);
-  const week: Range[][] = Array.from({length: 7}, () => []);
-  for (const w of a.weeklyHours) week[w.weekday]?.push({start: w.start, end: w.end});
   return {
     values: {
       ...EMPTY,
@@ -300,9 +297,6 @@ function fromAppointment(a: AppointmentAdmin) {
       slug: a.slug,
       duration: preset ? String(a.durationMin) : 'custom',
       durationCustom: preset ? '' : String(a.durationMin),
-      locationKind: a.locationKind,
-      locationText: a.locationText ?? '',
-      meetingUrl: a.meetingUrl ?? '',
       timezone: a.timezone,
       bookingWindowDays: String(a.bookingWindowDays),
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
@@ -315,15 +309,30 @@ function fromAppointment(a: AppointmentAdmin) {
       capacity: a.capacity > 1 ? String(a.capacity) : '8',
       notifyCancelled: a.notifyCancelled,
       notifyNoShow: a.notifyNoShow,
-      reminder: a.reminderMin !== null,
-      reminderMin: a.reminderMin !== null ? String(a.reminderMin) : '60',
-      hostReminders: a.hostReminders,
+      allowGuests: a.allowGuests,
+      allowRepeat: a.allowRepeat,
+      ...(a.cancelCutoffMin === null ? {cutoff: '', cutoffUnit: 'h'} : (({minNotice, minNoticeUnit}) => ({cutoff: minNotice, cutoffUnit: minNoticeUnit}))(noticeOf(a.cancelCutoffMin))),
+      // Its reminders are automations once it exists (the Automations screen); the form keeps defaults.
+      reminder: true,
+      reminderMin: '60',
+      hostReminders: false,
       confirmationRedirectUrl: a.confirmationRedirectUrl ?? '',
+      maxPerDay: a.maxPerDay === null ? '' : String(a.maxPerDay),
+      maxPerWeek: a.maxPerWeek === null ? '' : String(a.maxPerWeek),
+      maxPerMonth: a.maxPerMonth === null ? '' : String(a.maxPerMonth),
+      visibility: a.visibility,
+      position: String(a.position),
+      assignment: a.assignment,
+      rrMode: a.rrMode,
     } satisfies Values,
-    week,
-    overrides: a.dateOverrides.map(o => ({key: nextKey(), date: o.date, closed: o.closed, start: o.start ?? '09:00', end: o.end ?? '17:00'})),
-    questions: a.questions.map(q => ({key: nextKey(), label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
+    pool: a.hosts.map(h => ({userId: h.userId, name: h.name, priority: h.priority, active: h.active})),
+    week: weekOf(a.weeklyHours),
+    overrides: overridesOf(a.dateOverrides),
+    scheduleId: a.scheduleId === null ? '' : String(a.scheduleId),
+    questions: a.questions.map(q => ({key: nextKey(), id: q.id, label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n')})),
     priceKeys: a.priceKeys,
+    places: a.locations.map((l): Place => ({key: nextKey(), kind: l.kind, value: l.value ?? ''})),
+    extraDurations: a.durationOptions.slice(1),
   };
 }
 
@@ -335,9 +344,12 @@ export function AppointmentDrawer({
   loadError,
   onClose,
   onSaved,
+  readOnly = false,
 }: {
   open: boolean;
   mode: 'new' | 'edit';
+  /** Shown, never saved: the viewer only sees the setup (`seeSetup`, the store demo). */
+  readOnly?: boolean;
   /** The appointment to edit (null while it loads, and when creating). */
   editing: AppointmentAdmin | null;
   /** The appointment to edit is still loading. */
@@ -350,17 +362,31 @@ export function AppointmentDrawer({
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
   const canMagic = Boolean(abilities?.manageMagicSlots);
-  const canPickHost = Boolean(abilities?.manageAppointments && abilities?.manageUsers);
+  // A read-only viewer sees the host and schedule an appointment has (the pickers list them, disabled).
+  const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
   const queryClient = useQueryClient();
   const toast = useToast();
+  const confirm = useConfirm();
 
   const form = useForm<Values>(EMPTY, RULES);
   const [step, setStep] = useState<1 | 2 | 3>(canMagic ? 1 : 2);
   const [tried, setTried] = useState(false);
   const [week, setWeek] = useState<Range[][]>(DEFAULT_WEEK);
   const [overrides, setOverrides] = useState<Override[]>([]);
+  // The availability schedule its hours come from ('' = its own hours, edited below). A new
+  // appointment starts on its host's default schedule until the person picks something.
+  const [scheduleId, setScheduleIdState] = useState('');
+  const schedulePicked = useRef(false);
+  const setScheduleId = (value: string) => {
+    schedulePicked.current = true;
+    setScheduleIdState(value);
+  };
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [places, setPlaces] = useState<Place[]>([]);
+  // The durations offered besides the default (one-to-one only).
+  const [extraDurations, setExtraDurations] = useState<number[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
+  const [pool, setPool] = useState<PoolRow[]>([]);
   // The colour tag: null = not picked (the default colour; an old type keeps its id's colour).
   const [tag, setTag] = useState<TagN | null>(null);
   const [arrayServer, setArrayServer] = useState<Record<string, string>>({});
@@ -396,8 +422,13 @@ export function AppointmentDrawer({
       form.reset(state.values);
       setWeek(state.week);
       setOverrides(state.overrides);
+      setScheduleIdState(state.scheduleId);
+      schedulePicked.current = true;
       setQuestions(state.questions);
+      setPlaces(state.places);
+      setExtraDurations(state.extraDurations);
       setPriceKeys(state.priceKeys);
+      setPool(state.pool);
       setTag(tagOf(editing));
       setSaveAs(editing.status);
       setStep(2);
@@ -405,8 +436,13 @@ export function AppointmentDrawer({
       form.reset({...EMPTY, timezone: browserTimeZone(), hostId: viewerId ? String(viewerId) : ''});
       setWeek(DEFAULT_WEEK());
       setOverrides([]);
+      setScheduleIdState('');
+      schedulePicked.current = false;
       setQuestions([]);
+      setPlaces([{key: nextKey(), kind: 'PLATFORM_MEETING', value: ''}]);
+      setExtraDurations([]);
       setPriceKeys([]);
+      setPool([]);
       setTag(null);
       setSaveAs('LIVE');
       setStep(canMagic ? 1 : 2);
@@ -415,27 +451,62 @@ export function AppointmentDrawer({
   }, [open, editing, isNew]);
 
   const v = form.values;
+  // Schedules are the host's: the picker lists the chosen host's (all of them for `manageSchedules`,
+  // only the viewer's own for `manageOwnSchedules`); the server checks the pair again.
+  const hostNumber = v.hostId ? Number(v.hostId) : viewerId;
+  // One host gives way to another: their bookings go along, and everyone is told (the form says so first).
+  const newHost = Boolean(editing && editing.assignment === 'SINGLE' && v.assignment === 'SINGLE' && v.hostId && editing.host?.id !== Number(v.hostId));
+  const upcoming = useQuery({
+    queryKey: ['appointments', 'upcoming', editing?.id ?? 0],
+    queryFn: () => bookingApi.upcomingBookings(editing!.id),
+    enabled: open && newHost,
+  });
+  const canPickSchedule = Boolean(readOnly || abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
+  const schedules = useQuery({
+    ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
+    enabled: open && canPickSchedule && hostNumber !== null,
+  });
+  // The host's list arrived: a new appointment takes the default; a schedule that isn't this host's
+  // (the host changed) gives way to the new host's default, or the appointment's own hours.
+  useEffect(() => {
+    const items = schedules.data?.items;
+    if (!open || !items) return;
+    const fallback = items.find(item => item.isDefault);
+    if (!schedulePicked.current) setScheduleIdState(fallback ? String(fallback.id) : '');
+    else if (scheduleId && !items.some(item => String(item.id) === scheduleId)) setScheduleIdState(fallback ? String(fallback.id) : '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [schedules.data, open]);
+  // Round robin / collective: one seat per time, a pool of hosts (set by people who manage others).
+  const pooled = v.assignment !== 'SINGLE';
   const durationMin = v.duration === 'custom' ? Number(v.durationCustom) : Number(v.duration);
+  // Several durations are for one-to-one appointments (pooled ones always are).
+  const oneToOne = !v.group || pooled;
+  const durationChoices = [...new Set([...EXTRA_DURATIONS, ...extraDurations])].filter(m => m !== durationMin).sort((x, y) => x - y);
 
   // Checks the rules alone cannot express (they depend on other fields), live once tried.
   const extra = useMemo(() => {
     const errors: Record<string, string> = {};
     if (v.duration === 'custom' && !String(v.durationCustom).trim()) errors.durationCustom = 'Enter the length in minutes.';
-    if (v.locationKind === 'IN_PERSON' && !String(v.locationText).trim()) errors.locationText = 'Add the address for an in-person appointment.';
+    const placeError = checkPlaces(places);
+    if (placeError) errors.locations = placeError;
     const notice = Number(v.minNotice) * NOTICE_UNITS[v.minNoticeUnit as NoticeUnit];
     if (/^\d+$/.test(String(v.minNotice)) && notice > L.minNoticeMin.max) errors.minNotice = `Minimum notice is 0 to ${L.minNoticeMin.max / 1440} days.`;
+    const cutoff = Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit];
+    if (/^\d+$/.test(String(v.cutoff)) && cutoff > L.cancelCutoffMin.max) errors.cutoff = `Changes close 0 to ${L.cancelCutoffMin.max / 1440} days before the start.`;
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
-    if (v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
+    if (isNew && v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
-    const weekError = checkWeek(week);
+    if (pooled && !pool.some(h => h.active)) errors.hosts = 'Add at least one host who takes bookings.';
+    // Its own hours count only while no schedule is linked (they are hidden and not sent then).
+    const weekError = scheduleId ? null : checkWeek(week);
     if (weekError) errors.weeklyHours = weekError;
-    const overrideError = checkOverrides(overrides);
+    const overrideError = scheduleId ? null : checkOverrides(overrides);
     if (overrideError) errors.dateOverrides = overrideError;
     const questionError = checkQuestions(questions);
     if (questionError) errors.questions = questionError;
     if (priceKeys.length > L.priceKeys) errors.priceKeys = `Choose up to ${L.priceKeys} different prices.`;
     return errors;
-  }, [v, week, overrides, questions, priceKeys, canPickHost]);
+  }, [v, week, overrides, questions, places, priceKeys, canPickHost, scheduleId, pool, pooled, isNew]);
 
   /** `form.field` plus the cross-field errors: aria-invalid / -describedby follow what is shown. */
   const fld = (name: keyof Values & string) => {
@@ -461,14 +532,24 @@ export function AppointmentDrawer({
     return {
       type: v.type as AppointmentPayload['type'],
       status: saveAsRef.current,
+      visibility: v.visibility === 'UNLISTED' ? 'UNLISTED' : 'PUBLIC',
+      position: Number(v.position),
       title: String(v.title).trim(),
       tag,
       ...(String(v.slug).trim() ? {slug: String(v.slug).trim().toLowerCase()} : {}),
       durationMin,
-      locationKind: v.locationKind as AppointmentPayload['locationKind'],
-      locationText: v.locationKind === 'IN_PERSON' ? String(v.locationText).trim() : null,
-      meetingUrl: v.locationKind === 'ONLINE' && String(v.meetingUrl).trim() ? String(v.meetingUrl).trim() : null,
+      // A group slot has one length; one-to-one: the default first, then the others offered.
+      durationOptions: oneToOne ? [...new Set([durationMin, ...extraDurations])] : [],
+      locations: places.map(p => ({kind: p.kind, value: LOCATION_HAS_VALUE.has(p.kind) ? p.value.trim() : null})),
       ...(v.hostId ? {hostId: Number(v.hostId)} : {}),
+      // Only people who manage others edit the pool: anyone else's save leaves it as it is.
+      ...(canPickHost
+        ? {
+            assignment: v.assignment as AppointmentPayload['assignment'],
+            rrMode: v.rrMode as AppointmentPayload['rrMode'],
+            hosts: pooled ? pool.map(h => ({userId: h.userId, priority: h.priority, active: h.active})) : [],
+          }
+        : {}),
       description: String(v.description).trim(),
       bufferBeforeMin: Number(v.bufferBeforeMin),
       bufferAfterMin: Number(v.bufferAfterMin),
@@ -476,15 +557,22 @@ export function AppointmentDrawer({
       bookingWindowDays: Number(v.bookingWindowDays),
       slotStepMin: v.slotStepMin ? Number(v.slotStepMin) : null,
       minNoticeMin: notice,
-      capacity: v.group ? Number(v.capacity) : 1,
+      capacity: v.group && !pooled ? Number(v.capacity) : 1,
       confirmationRedirectUrl: String(v.confirmationRedirectUrl).trim() || null,
       notifyCancelled: Boolean(v.notifyCancelled),
       notifyNoShow: Boolean(v.notifyNoShow),
-      reminderMin: v.reminder ? Number(v.reminderMin) : null,
-      hostReminders: Boolean(v.hostReminders),
-      weeklyHours: week.flatMap((day, weekday) => day.map(r => ({weekday, start: r.start, end: r.end}))),
-      dateOverrides: overrides.map(o => (o.closed ? {date: o.date, closed: true} : {date: o.date, closed: false, start: o.start, end: o.end})),
+      allowGuests: Boolean(v.allowGuests),
+      allowRepeat: Boolean(v.allowRepeat),
+      cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
+      // Only a new appointment: its first reminder becomes its first automations.
+      ...(isNew ? {reminderMin: v.reminder ? Number(v.reminderMin) : null, hostReminders: Boolean(v.hostReminders)} : {}),
+      maxPerDay: String(v.maxPerDay).trim() ? Number(v.maxPerDay) : null,
+      maxPerWeek: String(v.maxPerWeek).trim() ? Number(v.maxPerWeek) : null,
+      maxPerMonth: String(v.maxPerMonth).trim() ? Number(v.maxPerMonth) : null,
+      ...(canPickSchedule ? {scheduleId: scheduleId ? Number(scheduleId) : null} : {}),
+      ...(scheduleId ? {} : {weeklyHours: weeklyPayload(week), dateOverrides: overridesPayload(overrides)}),
       questions: questions.map(q => ({
+        ...(q.id ? {id: q.id} : {}),
         label: q.label.trim(),
         kind: q.kind,
         required: q.required,
@@ -494,10 +582,36 @@ export function AppointmentDrawer({
     };
   };
 
+  const offerPlaces = async (appointment: AppointmentAdmin, places: (PlaceChange & {bookings: number})[]) => {
+    for (const place of places) {
+      const what = place.kind === 'IN_PERSON' ? 'address' : place.kind === 'PHONE_HOST' ? 'phone number' : 'meeting link';
+      const many = `${place.bookings} upcoming ${place.bookings === 1 ? 'booking' : 'bookings'}`;
+      let changed = 0;
+      const ok = await confirm({
+        title: `Update ${many} too?`,
+        body: `${place.bookings === 1 ? 'It still has' : 'They still have'} the old ${what} of “${appointment.title}”. Each client with an email is told the new one: ${place.to}`,
+        confirmLabel: 'Update and email them',
+        cancelLabel: 'Keep the old one',
+        pendingLabel: 'Updating…',
+        tone: 'primary',
+        action: async () => {
+          ({changed} = await bookingApi.movePlaces(appointment.id, {kind: place.kind, from: place.from}));
+        },
+      });
+      if (ok) {
+        void queryClient.invalidateQueries({queryKey: ['bookings']});
+        toast.success(`Updated ${changed} ${changed === 1 ? 'booking' : 'bookings'}.`);
+      }
+    }
+  };
+
   const save = useMutation({
-    mutationFn: (body: AppointmentPayload) => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body)),
-    onSuccess: ({appointment}) => {
+    mutationFn: (body: AppointmentPayload): Promise<{appointment: AppointmentAdmin; places?: (PlaceChange & {bookings: number})[]}> => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body)),
+    onSuccess: answer => {
+      const {appointment} = answer;
       void queryClient.invalidateQueries({queryKey: ['appointments']});
+      // A new host takes the bookings along.
+      if (!isNew) void queryClient.invalidateQueries({queryKey: ['bookings']});
       toast.success(
         isNew
           ? appointment.status === 'LIVE'
@@ -506,6 +620,8 @@ export function AppointmentDrawer({
           : 'Changes saved.'
       );
       onSaved(appointment, isNew);
+      // Bookings keep the place they were made with: offer to bring them along.
+      if (answer.places?.length) void offerPlaces(appointment, answer.places);
     },
     onError: error => {
       if (!(error instanceof ApiError) || !Object.keys(error.fields).length) return;
@@ -513,7 +629,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -545,6 +661,7 @@ export function AppointmentDrawer({
 
   const onSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (readOnly) return;
     if (isNew && step < 3) next();
     else submit();
   };
@@ -554,38 +671,17 @@ export function AppointmentDrawer({
   };
 
   // ---- editors ----
-  const setRange = (weekday: number, index: number, patch: Partial<Range>) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? day.map((r, i) => (i === index ? {...r, ...patch} : r)) : day)));
-  const addRange = (weekday: number) =>
-    setWeek(current =>
-      current.map((day, d) => {
-        if (d !== weekday) return day;
-        const last = day.at(-1);
-        const start = last ? last.end : '09:00';
-        const startMin = timeToMinutes(start) ?? 540;
-        const end = startMin + 60 < 1440 ? `${String(Math.floor((startMin + 60) / 60)).padStart(2, '0')}:${String((startMin + 60) % 60).padStart(2, '0')}` : '24:00';
-        return [...day, last ? {start, end} : {start: '09:00', end: '17:00'}];
-      })
-    );
-  const removeRange = (weekday: number, index: number) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? day.filter((_, i) => i !== index) : day)));
-  const toggleDay = (weekday: number, on: boolean) =>
-    setWeek(current => current.map((day, d) => (d === weekday ? (on ? [{start: '09:00', end: '17:00'}] : []) : day)));
-  /** Copy one day's ranges onto other days (the copy-to menu on each row). */
-  const copyDay = (from: number, to: number[]) =>
-    setWeek(current => current.map((day, d) => (to.includes(d) && d !== from ? current[from]!.map(r => ({...r})) : day)));
-  const copyMenu = (from: number): MenuItem[] => [
-    {label: 'Copy to weekdays (Mon–Fri)', icon: 'copy', onSelect: () => copyDay(from, [1, 2, 3, 4, 5])},
-    {label: 'Copy to every day', icon: 'copy', onSelect: () => copyDay(from, [0, 1, 2, 3, 4, 5, 6])},
-    'separator',
-    ...WEEKDAYS.filter(w => w.day !== from).map(w => ({label: `Copy to ${w.name}`, onSelect: () => copyDay(from, [w.day])})),
-  ];
-  const addOverride = () => setOverrides(current => [...current, {key: nextKey(), date: '', closed: true, start: '09:00', end: '17:00'}]);
-
-  const setOverride = (key: number, patch: Partial<Override>) =>
-    setOverrides(current => current.map(o => (o.key === key ? {...o, ...patch} : o)));
   const setQuestion = (key: number, patch: Partial<Question>) =>
     setQuestions(current => current.map(q => (q.key === key ? {...q, ...patch} : q)));
+  const setPlace = (key: number, patch: Partial<Place>) => setPlaces(current => current.map(p => (p.key === key ? {...p, ...patch} : p)));
+  const movePlace = (index: number, by: -1 | 1) =>
+    setPlaces(current => {
+      const to = index + by;
+      if (to < 0 || to >= current.length) return current;
+      const copy = [...current];
+      [copy[index], copy[to]] = [copy[to]!, copy[index]!];
+      return copy;
+    });
   const moveQuestion = (index: number, by: -1 | 1) =>
     setQuestions(current => {
       const to = index + by;
@@ -601,6 +697,30 @@ export function AppointmentDrawer({
     if (current && !list.some(o => o.value === String(current.id))) list.unshift({value: String(current.id), label: current.name});
     return [{value: '', label: 'Choose a host…'}, ...list];
   }, [hosts.data, editing]);
+
+  const poolOptions = useMemo(() => {
+    const taken = new Set(pool.map(h => h.userId));
+    const list = (hosts.data?.users ?? []).filter(u => !taken.has(u.id)).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
+    return [{value: '', label: pool.length >= L.poolHosts ? `At most ${L.poolHosts} hosts` : 'Add a host…'}, ...list];
+  }, [hosts.data, pool]);
+  const addToPool = (value: string) => {
+    const user = (hosts.data?.users ?? []).find(u => String(u.id) === value);
+    if (!user || pool.length >= L.poolHosts) return;
+    setPool(current => [...current, {userId: user.id, name: user.name || `User ${user.id}`, priority: L.priority.default, active: true}]);
+  };
+  const setPoolRow = (userId: number, patch: Partial<PoolRow>) =>
+    setPool(current => current.map(h => (h.userId === userId ? {...h, ...patch} : h)));
+
+  const scheduleOptions = useMemo(() => {
+    const list = (schedules.data?.items ?? []).map(item => ({
+      value: String(item.id),
+      label: `${item.name} (${item.timezone.replaceAll('_', ' ')})${item.isDefault ? ', default' : ''}`,
+    }));
+    // A linked schedule the list doesn't show (still loading, or not the viewer's to list).
+    if (scheduleId && !list.some(o => o.value === scheduleId)) list.unshift({value: scheduleId, label: 'A schedule from Availability'});
+    return [...list, {value: '', label: 'Custom hours for this appointment'}];
+  }, [schedules.data, scheduleId]);
+  const linked = schedules.data?.items.find(item => String(item.id) === scheduleId);
 
   const oneTimePrices = (prices.data?.prices ?? []).filter(p => p.interval === 'one_time');
 
@@ -692,149 +812,163 @@ export function AppointmentDrawer({
               </p>
             )
           )}
+          {oneToOne && (
+            <fieldset className="duration-extras" data-invalid={err('durationOptions') ? true : undefined}>
+              <legend>
+                <span className="field-label-row">
+                  Also offer<span className="muted"> (optional)</span>
+                  <InfoTip id="durations-hint" label="About several durations">
+                    Guests choose how long when they book; the duration above comes first. Up to {L.durationOptions - 1} more, for one-to-one appointments.
+                  </InfoTip>
+                </span>
+              </legend>
+              <div className="duration-extras-list">
+                {durationChoices.map(m => {
+                  const checked = extraDurations.includes(m);
+                  return (
+                    <Checkbox
+                      key={m}
+                      label={`${m} min`}
+                      checked={checked}
+                      disabled={!checked && extraDurations.filter(d => d !== durationMin).length >= L.durationOptions - 1}
+                      onChange={on => setExtraDurations(current => (on ? [...current, m].sort((x, y) => x - y) : current.filter(d => d !== m)))}
+                    />
+                  );
+                })}
+              </div>
+              {err('durationOptions') && (
+                <p className="field-error editor-error" role="alert" tabIndex={-1}>
+                  {err('durationOptions')}
+                </p>
+              )}
+            </fieldset>
+          )}
         </div>
       </fieldset>
 
       <fieldset className="form-section">
-        <legend>Location</legend>
-        <div className="form-stack">
-          <RadioCards
-            legend="Where does it happen?"
-            name="location-kind"
-            value={v.locationKind as 'IN_PERSON' | 'ONLINE'}
-            onChange={kind => form.set('locationKind', kind)}
-            options={[
-              {value: 'ONLINE', title: <span className="appt-type-option"><Icon name={LOCATION_ICONS.ONLINE} size={16} /> Online</span>, description: 'A meeting link, sent once the booking is confirmed.'},
-              {value: 'IN_PERSON', title: <span className="appt-type-option"><Icon name={LOCATION_ICONS.IN_PERSON} size={16} /> In person</span>, description: 'An address, shown on the booking page.'},
-            ]}
-          />
-          {v.locationKind === 'IN_PERSON' ? (
-            <Field id="f-locationText" label="Address" error={err('locationText')}>
-              <textarea {...fld('locationText')} rows={2} placeholder="12 Market Street, Bristol BS1 1AA" />
-            </Field>
-          ) : (
-            <Field id="f-meetingUrl" label="Meeting link" optional error={err('meetingUrl')} info="An https:// link (Zoom, Google Meet, Teams…). Only booked guests see it.">
-              <input {...fld('meetingUrl')} inputMode="url" placeholder="https://meet.example.com/your-room" />
-            </Field>
-          )}
+        <legend>
+          <span className="field-label-row">
+            Locations
+            <InfoTip id="locations-hint" label="About locations">
+              Where or how it happens. With more than one, guests choose when they book, in this order. Up to {L.locations}.
+            </InfoTip>
+          </span>
+        </legend>
+        <ol className="questions-list" data-invalid={err('locations') ? true : undefined}>
+          {places.map((p, i) => (
+            <li key={p.key} className="question-row">
+              <div className="question-head">
+                <span className="question-number num">{i + 1}</span>
+                <div className="question-actions">
+                  <IconButton icon="arrow-up" size="sm" label={`Move location ${i + 1} up`} disabled={i === 0} onClick={() => movePlace(i, -1)} />
+                  <IconButton icon="arrow-down" size="sm" label={`Move location ${i + 1} down`} disabled={i === places.length - 1} onClick={() => movePlace(i, 1)} />
+                  <IconButton
+                    icon="trash"
+                    size="sm"
+                    label={`Remove location ${i + 1}`}
+                    disabled={places.length === 1}
+                    onClick={() => setPlaces(current => current.filter(x => x.key !== p.key))}
+                  />
+                </div>
+              </div>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor={`loc-${p.key}-kind`}>
+                    <span className="appt-type-option">
+                      <Icon name={LOCATION_ICONS[p.kind]} size={16} /> Kind
+                    </span>
+                  </label>
+                  <Select
+                    id={`loc-${p.key}-kind`}
+                    value={p.kind}
+                    onChange={e => setPlace(p.key, {kind: e.target.value as LocationKind})}
+                    options={LOCATION_KINDS.map(kind => ({value: kind, label: LOCATION_LABELS[kind]}))}
+                    aria-describedby={`loc-${p.key}-hint`}
+                  />
+                </div>
+                {LOCATION_HAS_VALUE.has(p.kind) && (
+                  <div className="field">
+                    <label htmlFor={`loc-${p.key}-value`}>{VALUE_LABELS[p.kind]}</label>
+                    {p.kind === 'IN_PERSON' ? (
+                      <textarea id={`loc-${p.key}-value`} rows={2} value={p.value} maxLength={L.locationText + 20} placeholder={VALUE_PLACEHOLDERS[p.kind]} onChange={e => setPlace(p.key, {value: e.target.value})} />
+                    ) : (
+                      <input
+                        id={`loc-${p.key}-value`}
+                        value={p.value}
+                        maxLength={p.kind === 'LINK' ? L.url + 20 : 40}
+                        inputMode={p.kind === 'LINK' ? 'url' : 'tel'}
+                        placeholder={VALUE_PLACEHOLDERS[p.kind]}
+                        onChange={e => setPlace(p.key, {value: e.target.value})}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+              <p className="field-hint" id={`loc-${p.key}-hint`}>
+                {LOCATION_HINTS[p.kind]}
+              </p>
+            </li>
+          ))}
+        </ol>
+        {err('locations') && (
+          <p className="field-error editor-error" role="alert" tabIndex={-1}>
+            {err('locations')}
+          </p>
+        )}
+        <div>
+          <Button
+            variant="secondary"
+            size="sm"
+            icon="plus"
+            disabled={places.length >= L.locations}
+            onClick={() => setPlaces(current => [...current, {key: nextKey(), kind: current.some(x => x.kind === 'IN_PERSON') ? 'PHONE_INVITEE' : 'IN_PERSON', value: ''}])}>
+            Add a location
+          </Button>
         </div>
       </fieldset>
 
       <fieldset className="form-section">
         <legend>Availability</legend>
         <div className="form-stack">
-          <Field id="f-timezone" label="Time zone" error={err('timezone')} info="The weekly hours below are in this zone; guests see times in their own.">
-            <Select {...fld('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
-          </Field>
-
-          <div className="hours-editor" role="group" aria-labelledby="hours-title" aria-describedby={err('weeklyHours') ? 'hours-error' : undefined}>
-            <div className="editor-head">
-              <p className="editor-title" id="hours-title">
-                Weekly hours
-              </p>
-            </div>
-            <ul className="hours-days">
-              {WEEKDAYS.map(({day, name}) => {
-                const rangeCount = week.reduce((n, d) => n + d.length, 0);
-                const ranges = week[day] ?? [];
-                const on = ranges.length > 0;
-                // Another range starts where the last one ends, so none fits after midnight.
-                const canAdd = rangeCount < L.weeklyHours && (timeToMinutes(ranges.at(-1)?.end ?? '') ?? 0) < 1440;
-                return (
-                  <li key={day} className="hours-day" data-off={on ? undefined : ''}>
-                    <div className="hours-toggle">
-                      <Switch label={name} checked={on} onChange={value => toggleDay(day, value)} />
-                    </div>
-                    {on ? (
-                      <div className="hours-ranges">
-                        {ranges.map((range, i) => (
-                          <div key={i} className="hours-range">
-                            <TimeSelect id={`wh-${day}-${i}-s`} label={`${name} range ${i + 1} start`} value={range.start} onChange={start => setRange(day, i, {start})} />
-                            <span className="hours-dash" aria-hidden="true">
-                              –
-                            </span>
-                            <TimeSelect id={`wh-${day}-${i}-e`} label={`${name} range ${i + 1} end`} value={range.end} end onChange={end => setRange(day, i, {end})} />
-                            {/* The first line adds and copies; each later line only removes itself. */}
-                            <div className="hours-tools">
-                              {i === 0 ? (
-                                <>
-                                  <IconButton icon="plus" size="sm" label={`Add another range on ${name}`} disabled={!canAdd} onClick={() => addRange(day)} />
-                                  <Menu icon="copy" label={`Copy ${name}'s hours to other days`} items={copyMenu(day)} />
-                                </>
-                              ) : (
-                                <IconButton icon="trash" size="sm" label={`Remove ${name} range ${i + 1}`} onClick={() => removeRange(day, i)} />
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <span className="hours-off">Unavailable</span>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-            {err('weeklyHours') ? (
-              <p className="field-error editor-error" id="hours-error" role="alert" tabIndex={-1}>
-                {err('weeklyHours')}
-              </p>
-            ) : (
-              week.every(day => !day.length) && (
-                <p className="field-hint">No weekly hours: only the dates you add below can be booked.</p>
-              )
-            )}
-          </div>
-
-          <div className="overrides-editor" role="group" aria-labelledby="overrides-title" aria-describedby="overrides-hint">
-            <div className="editor-head">
-              <div className="field-label-row">
-                <p className="editor-title" id="overrides-title">
-                  Date-specific hours
-                </p>
-                <InfoTip id="overrides-hint" label="About date-specific hours">
-                  Close a holiday, or open different hours on one date.
-                </InfoTip>
-              </div>
-              <Button variant="secondary" size="sm" icon="plus" disabled={overrides.length >= L.dateOverrides} onClick={addOverride}>
-                Add date
-              </Button>
-            </div>
-            {overrides.length > 0 && (
-              <ul className="overrides-list">
-                {overrides.map((o, i) => (
-                  <li key={o.key} className="override-row">
-                    <div className="field override-date">
-                      <label className="visually-hidden" htmlFor={`ov-${o.key}-d`}>
-                        Date change {i + 1}: date
-                      </label>
-                      <input id={`ov-${o.key}-d`} type="date" value={o.date} onChange={e => setOverride(o.key, {date: e.target.value})} />
-                    </div>
-                    <div className="override-hours">
-                      {o.closed ? (
-                        <span className="hours-off">Unavailable</span>
-                      ) : (
-                        <div className="hours-range">
-                          <TimeSelect id={`ov-${o.key}-s`} label={`Date change ${i + 1}: start`} value={o.start} onChange={start => setOverride(o.key, {start})} />
-                          <span className="hours-dash" aria-hidden="true">
-                            –
-                          </span>
-                          <TimeSelect id={`ov-${o.key}-e`} label={`Date change ${i + 1}: end`} value={o.end} end onChange={end => setOverride(o.key, {end})} />
-                        </div>
-                      )}
-                      <Checkbox label="Closed all day" checked={o.closed} onChange={closed => setOverride(o.key, {closed})} />
-                    </div>
-                    <IconButton icon="x" size="sm" label={`Remove date change ${i + 1}`} onClick={() => setOverrides(current => current.filter(x => x.key !== o.key))} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {err('dateOverrides') && (
-              <p className="field-error editor-error" role="alert" tabIndex={-1}>
-                {err('dateOverrides')}
-              </p>
-            )}
-          </div>
+          {(canPickSchedule || scheduleId) && (
+            <Field
+              id="f-scheduleId"
+              label="Hours"
+              error={err('scheduleId')}
+              info="A schedule from the Availability screen is shared: editing it changes every appointment that uses it. Custom hours belong to this appointment only."
+              hint={schedules.error ? 'The schedules could not load.' : undefined}>
+              <Select
+                id="f-scheduleId"
+                value={scheduleId}
+                onChange={event => setScheduleId(event.target.value)}
+                options={scheduleOptions}
+                disabled={!canPickSchedule || (schedules.isPending && canPickSchedule)}
+                aria-invalid={err('scheduleId') ? true : undefined}
+                aria-describedby={err('scheduleId') ? 'f-scheduleId-error' : 'f-scheduleId-hint'}
+              />
+            </Field>
+          )}
+          {scheduleId ? (
+            <p className="field-hint">
+              {linked ? `Bookable during “${linked.name}”, in ${linked.timezone.replaceAll('_', ' ')}.` : 'Bookable during the hours of its schedule.'}{' '}
+              Change those hours, date-specific hours and time off on <Link to="/availability">Availability</Link>.
+            </p>
+          ) : (
+            <>
+              <Field id="f-timezone" label="Time zone" error={err('timezone')} info="The weekly hours below are in this zone; guests see times in their own.">
+                <Select {...fld('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
+              </Field>
+              <HoursEditor
+                week={week}
+                setWeek={setWeek}
+                overrides={overrides}
+                setOverrides={setOverrides}
+                weekError={err('weeklyHours')}
+                overridesError={err('dateOverrides')}
+              />
+            </>
+          )}
 
           <div className="form-grid">
             <Field id="f-slotStepMin" label="Time-slot interval" error={err('slotStepMin')} info="How far apart the start times are, like 9:00, 9:30, 10:00.">
@@ -876,6 +1010,38 @@ export function AppointmentDrawer({
                 </p>
               )}
             </div>
+            <div className="field" data-invalid={err('cutoff') ? '' : undefined}>
+              <div className="field-label-row">
+                <label htmlFor="f-cutoff">Changes close</label>
+                <InfoTip id="f-cutoff-hint" label="About when changes close">
+                  How long before the start the guest can no longer cancel or reschedule online. Empty: {L.changeCutoffMin / 60} hours. You can cancel at any time.
+                </InfoTip>
+              </div>
+              <div className="input-with-unit">
+                <input
+                  {...fld('cutoff')}
+                  inputMode="numeric"
+                  placeholder={String(L.changeCutoffMin / 60)}
+                  aria-invalid={err('cutoff') ? true : undefined}
+                  aria-describedby={err('cutoff') ? 'f-cutoff-error' : 'f-cutoff-hint'}
+                />
+                <Select
+                  aria-label="Changes close unit"
+                  value={String(v.cutoffUnit)}
+                  onChange={e => form.set('cutoffUnit', e.target.value)}
+                  options={[
+                    {value: 'min', label: 'minutes before'},
+                    {value: 'h', label: 'hours before'},
+                    {value: 'd', label: 'days before'},
+                  ]}
+                />
+              </div>
+              {err('cutoff') && (
+                <p className="field-error" id="f-cutoff-error" role="alert">
+                  {err('cutoff')}
+                </p>
+              )}
+            </div>
           </div>
         </div>
       </fieldset>
@@ -883,11 +1049,78 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>Host</legend>
         {canPickHost ? (
-          <Field id="f-hostId" label="Who hosts it" error={err('hostId')} info="Their other bookings block these times too." hint={hosts.error ? 'The list of people could not load; you host it.' : undefined}>
-            <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
-          </Field>
+          <div className="form-stack">
+            <Field id="f-assignment" label="Who meets the guest" error={err('assignment')}>
+              <Select {...fld('assignment')} options={ASSIGNMENT_OPTIONS} />
+            </Field>
+            <Field
+              id="f-hostId"
+              label={pooled ? 'Owner' : 'Who hosts it'}
+              error={err('hostId')}
+              info={pooled ? 'Manages the appointment; they meet guests only if they are in the pool.' : 'Their other bookings block these times too.'}
+              hint={hosts.error ? 'The list of people could not load; you host it.' : undefined}
+            >
+              <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
+            </Field>
+            {newHost && Boolean(upcoming.data?.bookings) && (
+              <Notice tone="warning" title={`${upcoming.data!.bookings} upcoming ${upcoming.data!.bookings === 1 ? 'booking moves' : 'bookings move'} too`}>
+                Saving gives {upcoming.data!.bookings === 1 ? 'it' : 'them'} to the new host. Clients with an email and both hosts are told.
+              </Notice>
+            )}
+            {pooled && v.assignment === 'ROUND_ROBIN' && (
+              <RadioCards
+                legend="How meetings are shared"
+                name="rr-mode"
+                value={v.rrMode as 'AVAILABILITY' | 'EQUAL'}
+                onChange={mode => form.set('rrMode', mode)}
+                options={[
+                  {value: 'AVAILABILITY', title: 'Most availability', description: 'Any free host, by priority, then whoever waited longest.'},
+                  {value: 'EQUAL', title: 'Equal distribution', description: 'A host 3 meetings ahead waits until the others catch up.'},
+                ]}
+              />
+            )}
+            {pooled && (
+              <div className="form-stack" data-invalid={err('hosts') ? '' : undefined}>
+                <p className="muted">
+                  {v.assignment === 'ROUND_ROBIN'
+                    ? 'Guests see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.'
+                    : 'Guests see a time only when every host is free; all of them join the meeting.'}{' '}
+                  The appointment’s hours apply to every host; each host’s own bookings, time off and limits count too.
+                </p>
+                {pool.map(h => (
+                  <div key={h.userId} className="pool-row">
+                    <span>{h.name}</span>
+                    {v.assignment === 'ROUND_ROBIN' && (
+                      <Select
+                        aria-label={`Priority of ${h.name}`}
+                        value={String(h.priority)}
+                        onChange={event => setPoolRow(h.userId, {priority: Number(event.target.value)})}
+                        options={PRIORITY_OPTIONS}
+                      />
+                    )}
+                    <Checkbox label="Takes bookings" checked={h.active} onChange={on => setPoolRow(h.userId, {active: on})} />
+                    <Button type="button" variant="ghost" onClick={() => setPool(current => current.filter(x => x.userId !== h.userId))}>
+                      Remove
+                    </Button>
+                  </div>
+                ))}
+                <Select aria-label="Add a host" value="" onChange={event => addToPool(event.target.value)} options={poolOptions} disabled={hosts.isPending || pool.length >= L.poolHosts} />
+                {err('hosts') && (
+                  <p className="field-error" id="f-hosts-error">
+                    {err('hosts')}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         ) : (
-          <p className="muted">{editing?.host && editing.host.id !== viewerId ? `Hosted by ${editing.host.name}.` : 'You host it.'}</p>
+          <p className="muted">
+            {editing && editing.assignment !== 'SINGLE'
+              ? `${editing.assignment === 'ROUND_ROBIN' ? 'Round robin' : 'Collective'} among ${editing.hosts.map(h => h.name).join(', ')}.`
+              : editing?.host && editing.host.id !== viewerId
+                ? `Hosted by ${editing.host.name}.`
+                : 'You host it.'}
+          </p>
         )}
       </fieldset>
     </>
@@ -904,6 +1137,19 @@ export function AppointmentDrawer({
           <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title.`}>
             <input {...fld('slug')} autoComplete="off" placeholder="intro-call" />
           </Field>
+          <RadioCards
+            legend="Who can find it"
+            name="visibility"
+            value={v.visibility as 'PUBLIC' | 'UNLISTED'}
+            onChange={value => form.set('visibility', value)}
+            options={[
+              {value: 'PUBLIC', title: <span className="appt-type-option"><Icon name="globe" size={16} /> Public</span>, description: 'Listed on the host’s page and in search.'},
+              {value: 'UNLISTED', title: <span className="appt-type-option"><Icon name="link" size={16} /> Unlisted</span>, description: 'Only people with its link can see and book it.'},
+            ]}
+          />
+          <Field id="f-position" label="Place on the host’s page" error={err('position')} info={`${L.position.min} to ${L.position.max}: lower comes first; equal places keep the oldest first.`}>
+            <input {...fld('position')} inputMode="numeric" />
+          </Field>
         </div>
       </fieldset>
 
@@ -915,6 +1161,28 @@ export function AppointmentDrawer({
           </Field>
           <Field id="f-bufferAfterMin" label="After (minutes)" error={err('bufferAfterMin')}>
             <input {...fld('bufferAfterMin')} inputMode="numeric" />
+          </Field>
+        </div>
+      </fieldset>
+
+      <fieldset className="form-section">
+        <legend>
+          <span className="field-label-row">
+            Meeting limits
+            <InfoTip id="limits-hint" label="About meeting limits">
+              The most meetings of this appointment people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your appointments are under Appointments, Meeting limits.
+            </InfoTip>
+          </span>
+        </legend>
+        <div className="form-grid">
+          <Field id="f-maxPerDay" label="A day" optional error={err('maxPerDay')}>
+            <input {...fld('maxPerDay')} inputMode="numeric" placeholder="No limit" />
+          </Field>
+          <Field id="f-maxPerWeek" label="A week" optional error={err('maxPerWeek')}>
+            <input {...fld('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
+          </Field>
+          <Field id="f-maxPerMonth" label="A month" optional error={err('maxPerMonth')}>
+            <input {...fld('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
           </Field>
         </div>
       </fieldset>
@@ -988,10 +1256,41 @@ export function AppointmentDrawer({
       </fieldset>
 
       <fieldset className="form-section">
+        <legend>Guests</legend>
+        <Checkbox
+          label={`Let the person booking add up to ${L.guests} guests`}
+          description={
+            v.group && !pooled
+              ? 'Not with group slots: each person books their own seat.'
+              : 'We don’t email guests: the confirmation has each one’s calendar file and joining link to forward. Only the person who booked can change it.'
+          }
+          checked={Boolean(v.allowGuests) && !(v.group && !pooled)}
+          disabled={Boolean(v.group) && !pooled}
+          onChange={on => form.set('allowGuests', on)}
+        />
+      </fieldset>
+
+      <fieldset className="form-section">
+        <legend>Regular clients</legend>
+        <Checkbox
+          label="Let one person book this several times ahead"
+          description="For lessons or treatments people come back for. Off: each person has one upcoming booking of it at a time."
+          checked={Boolean(v.allowRepeat)}
+          onChange={on => form.set('allowRepeat', on)}
+        />
+      </fieldset>
+
+      <fieldset className="form-section">
         <legend>Group slots</legend>
         <div className="form-stack">
-          <Checkbox label="Several people can book the same time" description="A class, a workshop, a group call." checked={Boolean(v.group)} onChange={on => form.set('group', on)} />
-          {v.group && (
+          <Checkbox
+            label="Several people can book the same time"
+            description={pooled ? 'Not with round robin or collective: one guest per time.' : 'A class, a workshop, a group call.'}
+            checked={Boolean(v.group) && !pooled}
+            disabled={pooled}
+            onChange={on => form.set('group', on)}
+          />
+          {v.group && !pooled && (
             <Field id="f-capacity" label="Seats per time" error={err('capacity')}>
               <input {...fld('capacity')} inputMode="numeric" />
             </Field>
@@ -1018,7 +1317,16 @@ export function AppointmentDrawer({
             {prices.error.message}
           </Notice>
         ) : oneTimePrices.length === 0 ? (
-          <p className="field-hint">Free. Add a one-time price to the site's payments catalogue to charge for it.</p>
+          <p className="field-hint">
+            Free. To charge for it, add a one-time price first
+            {abilities?.managePayments ? (
+              <>
+                : see <Link to="/payments">Payments</Link>.
+              </>
+            ) : (
+              '. The site owner does that.'
+            )}
+          </p>
         ) : (
           <div className="form-stack">
             {oneTimePrices.map(price => (
@@ -1044,13 +1352,30 @@ export function AppointmentDrawer({
         <div className="form-stack">
           <Checkbox label="Email the guest when a booking is cancelled" checked={Boolean(v.notifyCancelled)} onChange={on => form.set('notifyCancelled', on)} />
           <Checkbox label="Email the guest when marked as a no-show" checked={Boolean(v.notifyNoShow)} onChange={on => form.set('notifyNoShow', on)} />
-          <Checkbox label="Send the guest a reminder" checked={Boolean(v.reminder)} onChange={on => form.set('reminder', on)} />
-          {v.reminder && (
-            <Field id="f-reminderMin" label="Minutes before the start" error={err('reminderMin')}>
-              <input {...fld('reminderMin')} inputMode="numeric" />
-            </Field>
+          {isNew ? (
+            <>
+              <Checkbox
+                label="Send the guest a reminder"
+                description="Change its words, or add more reminders and follow-ups, on the Automations screen."
+                checked={Boolean(v.reminder)}
+                onChange={on => form.set('reminder', on)}
+              />
+              {v.reminder && (
+                <Field id="f-reminderMin" label="Minutes before the start" error={err('reminderMin')}>
+                  <input {...fld('reminderMin')} inputMode="numeric" />
+                </Field>
+              )}
+              <Checkbox label="Remind the host too" description="At the same time as the guest's reminder." checked={Boolean(v.hostReminders)} onChange={on => form.set('hostReminders', on)} />
+            </>
+          ) : (
+            <p className="muted">
+              Reminders, follow-ups and their words are automations:{' '}
+              <Link to="/automations" search={{appointment: editing?.id}}>
+                set them up for this appointment
+              </Link>
+              .
+            </p>
           )}
-          <Checkbox label="Remind the host too" description="At the same time as the guest's reminder." checked={Boolean(v.hostReminders)} onChange={on => form.set('hostReminders', on)} />
         </div>
       </fieldset>
 
@@ -1067,7 +1392,14 @@ export function AppointmentDrawer({
   const stepIndex = canMagic && isNew ? step - 1 : step - 2;
   const saveFailed = save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length);
 
-  const footer = isNew ? (
+  const footer = readOnly ? (
+    <>
+      <ReadOnlyBadge />
+      <Button variant="secondary" onClick={close}>
+        Close
+      </Button>
+    </>
+  ) : isNew ? (
     <>
       {step > (canMagic ? 1 : 2) ? (
         <Button variant="secondary" icon="arrow-left" onClick={() => setStep(s => (s - 1) as 1 | 2 | 3)} disabled={save.isPending}>
@@ -1109,9 +1441,11 @@ export function AppointmentDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={isNew ? 'New appointment' : 'Edit appointment'}
+      title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? 'New appointment' : 'Edit appointment'}
       description={
-        isNew
+        readOnly
+          ? 'You can see this appointment but not change it.'
+          : isNew
           ? 'Three short steps. Saving it publishes the booking page.'
           : editing?.status === 'LIVE'
             ? 'It is live: changes show on the booking page at once.'
@@ -1136,12 +1470,14 @@ export function AppointmentDrawer({
                 ))}
               </ol>
             )}
-            <div className="form-stack">
-              {isNew && step === 1 && typeStep}
-              {(!isNew || step === 2) && requiredStep}
-              {(!isNew || step === 3) && optionalStep}
-              {saveFailed && <ErrorNote error={save.error!} />}
-            </div>
+            <ReadOnlyFields readOnly={readOnly}>
+              <div className="form-stack">
+                {isNew && step === 1 && typeStep}
+                {(!isNew || step === 2) && requiredStep}
+                {(!isNew || step === 3) && optionalStep}
+                {saveFailed && <ErrorNote error={save.error!} />}
+              </div>
+            </ReadOnlyFields>
           </>
         )}
       </div>

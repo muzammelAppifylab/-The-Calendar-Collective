@@ -28,7 +28,10 @@ body[data-bare] .book-page {
 
 .bare-footer {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
   padding: var(--space-3) var(--space-4) var(--space-6);
 }
 
@@ -55,6 +58,11 @@ body[data-bare] .book-page {
 
 .bare-footer-brand :is(.brand-logo, .brand-monogram) {
   --brand-size: 20px;
+}
+
+.bare-footer > a:not(.bare-footer-brand) {
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 
 /* The same surface behind the header, so its bar floats on the page instead of a white band. */
@@ -1086,4 +1094,62 @@ body:has(.book-page) {
   .bk-details-card > .bk-confirm-box {
     margin-inline: var(--space-4);
   }
+}
+
+/* A single-use link: one line above the picker (an error in its place when the link can't book). */
+.bk-link-note {
+  margin: 0 0 var(--space-4);
+}
+
+/* Several durations (step 2.4): radio cards in a row above the calendar; the times follow the one chosen. */
+.bk-durations {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0 0 var(--space-4);
+}
+
+.bk-durations legend {
+  width: 100%;
+}
+
+.bk-durations .bk-choice {
+  min-height: 40px;
+  padding: var(--space-1) var(--space-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A location's address under its name (several locations to choose from). */
+.bk-choice-hint {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* Guests (step 2.5): "Add guests" opens one field of addresses. */
+.bk-guests {
+  display: grid;
+  gap: var(--space-2);
+}
+.bk-add-guests {
+  justify-self: start;
+}
+.bk-guests textarea {
+  resize: vertical;
+}
+
+/* Under the booking panel and the manage card: the lost link, and how to reach the business. */
+.bk-help {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1) var(--space-5);
+  margin-top: var(--space-5);
+}
+
+.bk-help p,
+.bk-contact {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
 }

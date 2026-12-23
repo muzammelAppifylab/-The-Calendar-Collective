@@ -1,0 +1,115 @@
+---
+/**
+ * `/u/<slug>/`: a host's public page (Event's `/host/` page, one per host): their name, bio and every
+ * appointment they list, in their order, each linking to its booking page. Rendered on request (SSR)
+ * from `GET /site-api/hosts/:slug` (ONE query). Only LIVE, PUBLIC standard appointments are listed:
+ * an UNLISTED one is reached by its own link only, a draft never. An unknown address answers a real
+ * 404, a database outage a 503 (never a 404 search engines would drop).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+
+import Icon from '../../components/home/Icon.astro';
+import NotFound from '../../components/NotFound.astro';
+import Base from '../../layouts/Base.astro';
+import {type BookingSettings, durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
+import {initials} from '../../lib/format';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+// In PARALLEL: the host does not depend on the visitor.
+const [{site, viewer}, answer, contact] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  backend(Astro.request)
+    .hosts[':slug'].$get({param: {slug}})
+    .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const host = answer?.ok ? ((await read<{host: PublicHost}>(Promise.resolve(answer)))?.host ?? null) : null;
+const missing = !host && answer?.status === 404;
+if (!host) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+
+const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
+const kindOf = (capacity: number) => (capacity > 1 ? 'Group session' : 'One-to-one');
+const bio = host?.bio
+  .split(/\n\s*\n/)
+  .map(p => p.trim())
+  .filter(Boolean)
+  .slice(0, 6) ?? [];
+const description = host
+  ? host.bio.trim().slice(0, 155) || `Book a time with ${host.name}: ${host.appointments.length} ${host.appointments.length === 1 ? 'way' : 'ways'} to meet.`
+  : '';
+---
+
+{
+  host ? (
+    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl}>
+      <main id="main" tabindex="-1" class="book-page host-page">
+        <div class="wrap">
+          <div class="book-panel host-panel">
+            <header class="host-head">
+              <span class="bk-avatar" aria-hidden="true">{initials(host.name || 'Host')}</span>
+              <div>
+                <h1 class="host-name">{host.name}</h1>
+                <p class="host-zone">
+                  <Icon name="globe" size={14} /> Times shown in your own time zone when you book
+                </p>
+              </div>
+            </header>
+            {bio.length > 0 && (
+              <div class="host-bio">
+                {bio.map(p => <p>{p}</p>)}
+              </div>
+            )}
+
+            {host.appointments.length === 0 ? (
+              <p class="host-empty">Nothing to book here right now. Check back soon.</p>
+            ) : (
+              <section aria-labelledby="host-list-title">
+                <h2 id="host-list-title" class="visually-hidden">Appointments</h2>
+                <ul class="host-list">
+                  {host.appointments.map(a => (
+                    <li class:list={['host-item', tagOf(a.tag)]}>
+                      <a class="host-link" href={`/book/${encodeURIComponent(a.slug)}/`} data-astro-prefetch>
+                        <span class="host-item-head">
+                          <span class="host-item-title">{a.title}</span>
+                          <span class="type-chip">{kindOf(a.capacity)}</span>
+                        </span>
+                        <span class="host-item-facts">
+                          <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions)}</span>
+                          <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds)}</span>
+                          <span>{a.free ? 'Free' : 'Paid'}</span>
+                        </span>
+                        {a.description && <span class="host-item-desc">{a.description}</span>}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+          </div>
+        </div>
+      </main>
+    </Base>
+  ) : missing ? (
+    <Base site={site} viewer={viewer} title="Page not found" noindex>
+      <NotFound site={site} />
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Booking</p>
+        <h1 class="t-display-m">This page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}

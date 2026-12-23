@@ -1,0 +1,95 @@
+---
+/**
+ * `/b/<token>/join`: the invitee's way into their booking's platform meeting (docs/agent/meetings.md),
+ * linked from the confirmation email, the calendar file and the manage page. The Site API checks the
+ * token (`GET /site-api/bookings/by-token/:token/join`) and asks the platform for a fresh link for THIS
+ * booking's meeting only, then this page redirects there. Nothing is cached or stored: a link is
+ * personal and short-lived. Rendered on request, `noindex`, no Referer (`secretInUrl`).
+ */
+import Base from '../../../layouts/Base.astro';
+import {backend} from '../../../server/backend';
+import {pageContext} from '../../../server/page';
+
+export const prerender = false;
+
+const token = Astro.params.token ?? '';
+const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+type Answer = {url?: unknown; error?: unknown; startsAt?: unknown; timezone?: unknown};
+const ip = Astro.request.headers.get('cf-connecting-ip');
+const res = valid
+  ? await backend(Astro.request)
+      .bookings['by-token'][':token'].join.$get({param: {token}}, ip ? {headers: {'cf-connecting-ip': ip}} : undefined)
+      .catch(() => null)
+  : null;
+const answer = res ? ((await res.json().catch(() => null)) as Answer | null) : null;
+if (res?.ok && typeof answer?.url === 'string' && /^https?:\/\//.test(answer.url)) {
+  return Astro.redirect(answer.url, 303);
+}
+
+const {site, viewer} = await pageContext(Astro.request, Astro.response);
+const status = !valid ? 404 : (res?.status ?? 503);
+const code = typeof answer?.error === 'string' ? answer.error : '';
+const startsAt = typeof answer?.startsAt === 'string' ? answer.startsAt : null;
+const zone = typeof answer?.timezone === 'string' ? answer.timezone : 'UTC';
+const startsText = (() => {
+  if (!startsAt) return null;
+  try {
+    const text = new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZone: zone}).format(new Date(startsAt));
+    return `${text} (${zone.replaceAll('_', ' ')})`;
+  } catch {
+    return startsAt;
+  }
+})();
+
+let heading = 'Meetings aren’t answering';
+let lede = 'Try again in a minute.';
+let again = true;
+if (status === 404) {
+  heading = 'This link doesn’t work';
+  lede = 'It may be old or mistyped. Use the Join link in your latest booking email.';
+  again = false;
+} else if (code === 'not_live') {
+  heading = 'Your session hasn’t started yet';
+  lede = startsText ? `It starts ${startsText}. Come back then: this page opens it once the host has started it.` : 'Come back at the start time: this page opens it once the host has started it.';
+} else if (code === 'not_active') {
+  heading = 'This booking isn’t active';
+  lede = 'It was cancelled or has ended, so there is no meeting to join.';
+  again = false;
+} else if (code === 'no_meeting') {
+  heading = 'No online meeting here';
+  lede = 'The host will send you the joining link before the start.';
+  again = false;
+} else if (status === 410) {
+  heading = 'This session has ended';
+  lede = 'You can book another time from the host’s booking page.';
+  again = false;
+} else if (status === 429) {
+  heading = 'Too many tries';
+  lede = 'Wait a few minutes, then try again.';
+}
+Astro.response.status = status === 404 ? 404 : status === 410 ? 410 : status === 409 ? 200 : status === 429 ? 429 : 503;
+if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60');
+---
+
+<Base site={site} viewer={viewer} title="Join your session" noindex secretInUrl bare>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">Your booking</p>
+      <h1 class="t-display-m">{heading}</h1>
+      <p class="lede">{lede}</p>
+      <p>
+        {again ? (
+          <a class="button" href={`/b/${token}/join`}>
+            Try again
+          </a>
+        ) : (
+          <a class="button" href="/">
+            Home
+          </a>
+        )}
+      </p>
+    </div>
+  </main>
+</Base>

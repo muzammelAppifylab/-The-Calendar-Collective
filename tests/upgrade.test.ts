@@ -18,8 +18,21 @@ describe('this site has what the managed code needs (docs/agent/upgrade.md)', ()
     expect(readFileSync(new URL('../src/lib/checkout-session.ts', import.meta.url), 'utf8')).toContain('attemptKey(');
     expect(readFileSync(new URL('../src/server/routes/checkout.ts', import.meta.url), 'utf8')).toContain('idempotencyKey');
   });
+  it('model RefreshToken: deviceIdHash and its migration (upgrade.md, below 0.10.34)', () => {
+    expect(schema).toMatch(/deviceIdHash\s+String\?\s+@map\("device_id_hash"\)\s+@db\.Char\(64\)/);
+    expect(schema).toContain('@@index([deviceIdHash])');
+    expect(() => readFileSync(new URL('../prisma/migrations/20261130120000_app_device_tokens/migration.sql', import.meta.url))).not.toThrow();
+  });
   it('both generators: relationJoins', () => {
     expect(schema.match(/previewFeatures\s*=\s*\[[^\]]*"relationJoins"/g)?.length).toBe(2);
+  });
+  it('package.json: effect without its known security problem (upgrade.md, below 0.10.26)', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    expect(pkg.overrides?.effect, 'add "overrides": { "effect": "3.22.5" } to package.json (upgrade.md step 3)').toBe('3.22.5');
+  });
+  it('package.json: ws without its known security problem (upgrade.md, below 0.10.33)', () => {
+    const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    expect(pkg.overrides?.ws, 'add "ws": "^8.23.0" to "overrides" in package.json (upgrade.md step 3)').toBe('^8.23.0');
   });
   it('package.json: the player\'s packages (src/platform/player)', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));

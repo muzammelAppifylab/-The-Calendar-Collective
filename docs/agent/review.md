@@ -71,6 +71,10 @@ signed out → 401; signed in without the permission → 403; another user's id 
   user-supplied URLs fetched by the server (SSRF).
 - Webhooks and payments: signature checked by the platform helper; handlers IDEMPOTENT (the same
   delivery twice changes nothing: a unique key or a conditional `updateMany`).
+- Buy and Subscribe buttons: shown when the catalogue says `ready`, in test mode as in live; no `mode === 'live'`
+  (or "live only") check hides, disables or swaps one (`payments.md` step 1):
+  `grep -rnE "mode *[!=]==? *['\"](live|test)" src --exclude-dir=platform` lists the ones to check (a webhook handler
+  matching an event's mode to its keys is fine).
 - Anything charged or booked has an idempotency key, the same across retries. Anything limited is decided by the
   database in one conditional statement, a unique index or a short lock, never by a read then a write, and has a test
   running it many times at once (`orders-and-stock.md`).

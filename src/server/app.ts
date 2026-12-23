@@ -4,17 +4,33 @@ import {bodyLimit} from 'hono/body-limit';
 import {isPreview} from '../platform/api';
 import {adminRoutes, authRoutes, getAccess, getViewer} from '../platform/auth';
 import {config} from '../platform/config';
+import {getDb} from '../platform/db';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
+import {mobileRoutes} from './mobile';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
-import {appointmentRoutes} from './routes/appointments';
+import {providerAdminRoutes} from './routes/provider-admin';
+import {providerCheckoutRoutes} from './routes/provider-checkout';
+import {providerWebhooks} from './routes/provider-webhooks';
+import {analyticsRoutes} from './routes/analytics';
+import {appointmentRoutes, clearHostCaches} from './routes/appointments';
+import {automationRoutes} from './routes/automations';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
+import {calendarRoutes} from './routes/calendars';
+import {contactRoutes} from './routes/contacts';
+import {exportRoutes} from './routes/exports';
+import {hostRoutes} from './routes/hosts';
+import {oneOffLinkRoutes} from './routes/one-off-links';
 import {roleAccessRoutes} from './routes/role-access';
+import {scheduleRoutes} from './routes/schedules';
+import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
+import {timeOffRoutes} from './routes/time-off';
+import {webhookRoutes} from './routes/webhooks';
 
 /**
  * The Site API: this site's ONLY backend, one Hono app at `/site-api/*`.
@@ -32,9 +48,24 @@ import {siteRoutes} from './routes/site';
  *   GET  /site          the site's brand                        routes/site.ts
  *   *    /checkout/...  start and confirm a payment             routes/checkout.ts
  *   *    /memberships/... the member's memberships               routes/checkout.ts
+ *   *    /payments/...  the owner's payment provider and its prices routes/provider-admin.ts
+ *   GET  /provider-checkout/:id  confirm a booking paid at that provider routes/provider-checkout.ts
+ *   POST /payment-webhooks/{stripe,ezypay,paypal}  that provider's events routes/provider-webhooks.ts
  *   *    /appointments/... bookable appointments, slots           routes/appointments.ts
  *   *    /bookings/...  book, manage link, mine, staff list       routes/bookings.ts
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
+ *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
+ *   *    /time-off/...  hosts' time off                          routes/time-off.ts
+ *   *    /calendars     a host's Google calendar                 routes/calendars.ts
+ *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
+ *   GET  /services      what clients can book (/services/)      routes/services.ts
+ *   *    /automations/... emails a booking sends by rule          routes/automations.ts
+ *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
+ *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
+ *   GET  /analytics     booking numbers per day, appointment, host routes/analytics.ts
+ *   GET  /contacts/...  the people who booked, and their bookings  routes/contacts.ts
+ *   *    /exports/...   CSV exports of bookings and contacts       routes/exports.ts
+ *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
  * CHAINED so `AppType` carries every route to the typed client. Errors are
@@ -50,6 +81,9 @@ export const app = new Hono()
   .basePath('/site-api')
   // The editor Preview only: auth cookies carried in headers (its gateway drops cookies).
   .use(previewCookies)
+  // The owner's payment provider posts here cross-site, with no CSRF token: BEFORE `sameOrigin` and `csrf`,
+  // with its own per-IP limit, body limit and signature check (docs/agent/payments-providers.md §4).
+  .route('/payment-webhooks', providerWebhooks)
   .use(sameOrigin)
   // The Buy button posts here as a plain form too (no JavaScript): BEFORE `csrf`, with its own
   // `formCsrf` (the token, or a same-origin form post). Keep it here (docs/agent/payments.md).
@@ -79,15 +113,45 @@ export const app = new Hono()
     return c.json({viewer, roles: access.roles, abilities});
   })
 
+  // A new name: the pages of the services they host show it at once (platform route, our caches).
+  .use('/auth/me', async (c, next) => {
+    await next();
+    if (c.req.method !== 'PATCH' || !c.res.ok) return;
+    const [db, viewer] = [getDb(), await getViewer(c.req.raw)];
+    if (db && viewer.id) await clearHostCaches(db, viewer.id);
+  })
   .route('/auth', authRoutes(authSettings))
+  // Suspended or back: the services they host stop or start taking bookings at once (platform route, our caches).
+  .use('/admin/users/:id', async (c, next) => {
+    const id = Number(c.req.param('id'));
+    await next();
+    if (c.req.method !== 'PATCH' || !c.res.ok) return;
+    const db = getDb();
+    if (db && Number.isSafeInteger(id)) await clearHostCaches(db, id);
+  })
   .route('/admin', adminRoutes)
   .route('/role-access', roleAccessRoutes)
   .route('/site', siteRoutes)
   .route('/memberships', membershipRoutes)
+  .route('/payments', providerAdminRoutes)
+  .route('/provider-checkout', providerCheckoutRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
+  .route('/schedules', scheduleRoutes)
+  .route('/time-off', timeOffRoutes)
+  .route('/calendars', calendarRoutes)
+  .route('/hosts', hostRoutes)
+  .route('/services', serviceRoutes)
+  .route('/automations', automationRoutes)
+  .route('/one-off-links', oneOffLinkRoutes)
+  .route('/webhooks', webhookRoutes)
+  .route('/analytics', analyticsRoutes)
+  .route('/contacts', contactRoutes)
+  .route('/exports', exportRoutes)
   .route('/activity', activityRoutes)
+  // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
+  .route('/mobile', mobileRoutes)
 
   .notFound(c => c.json(problem('not_found', 'No such Site API route.'), 404))
   .onError((err, c) => {

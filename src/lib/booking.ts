@@ -11,8 +11,116 @@ export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
 export const APPOINTMENT_STATUSES = ['DRAFT', 'LIVE'] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
-export const LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
+/** PUBLIC: listed on the host page and in /sitemap.xml. UNLISTED: only people with its link (never listed, `noindex`). */
+export const APPOINTMENT_VISIBILITIES = ['PUBLIC', 'UNLISTED'] as const;
+export type AppointmentVisibility = (typeof APPOINTMENT_VISIBILITIES)[number];
+
+/**
+ * Who hosts a booking: `SINGLE` (the appointment's host), `ROUND_ROBIN` (one host of its pool, picked
+ * per booking) or `COLLECTIVE` (every active host of its pool at once).
+ */
+export const ASSIGNMENTS = ['SINGLE', 'ROUND_ROBIN', 'COLLECTIVE'] as const;
+export type Assignment = (typeof ASSIGNMENTS)[number];
+
+/**
+ * Round robin: `AVAILABILITY` shows every time any host is free and gives the booking to the highest
+ * priority, then the host booked least recently; `EQUAL` also hides hosts 3 or more meetings ahead.
+ */
+export const RR_MODES = ['AVAILABILITY', 'EQUAL'] as const;
+export type RrMode = (typeof RR_MODES)[number];
+
+/**
+ * Where, or how, an appointment meets (step 2.4): the host lists 1 to `BOOKING_LIMITS.locations` of them
+ * and the invitee picks one. `IN_PERSON` (an address), `PHONE_INVITEE` (the invitee gives a number and the
+ * host calls), `PHONE_HOST` (the invitee calls the host's number), `LINK` (the host's own https link) and
+ * `PLATFORM_MEETING` (this site's own meeting room, docs/agent/meetings.md).
+ */
+export const LOCATION_KINDS = ['IN_PERSON', 'PHONE_INVITEE', 'PHONE_HOST', 'LINK', 'PLATFORM_MEETING'] as const;
 export type LocationKind = (typeof LOCATION_KINDS)[number];
+/** Kinds whose value the host gives (`IN_PERSON`'s address may be left empty: "the host tells you where"). */
+export const LOCATION_NEEDS_VALUE: ReadonlySet<LocationKind> = new Set(['PHONE_HOST', 'LINK']);
+export const LOCATION_HAS_VALUE: ReadonlySet<LocationKind> = new Set(['IN_PERSON', 'PHONE_HOST', 'LINK']);
+export const isLocationKind = (value: unknown): value is LocationKind => (LOCATION_KINDS as readonly unknown[]).includes(value);
+
+/** What each kind is called on the booking page and in the dashboard. */
+export const LOCATION_LABELS: Record<LocationKind, string> = {
+  IN_PERSON: 'In person',
+  PHONE_INVITEE: 'Phone call: the host calls you',
+  PHONE_HOST: 'Phone call: you call the host',
+  LINK: 'Online meeting (the host’s link)',
+  PLATFORM_MEETING: 'Online meeting',
+};
+
+/**
+ * The single location of an appointment saved before step 2.4 (`locationKind`, `locationText`, `meetingUrl`,
+ * still accepted on a create or an edit): in person at the address; online with the host's link; online on
+ * the platform.
+ */
+export const LEGACY_LOCATION_KINDS = ['IN_PERSON', 'ONLINE'] as const;
+export type LegacyLocationKind = (typeof LEGACY_LOCATION_KINDS)[number];
+
+/** A location as the host sets it (`value`: the address, the host's number or link; null for the others). */
+export interface AppointmentLocationInput {
+  kind: LocationKind;
+  value: string | null;
+}
+
+/**
+ * A location as the public booking page sees it: its place in the list (what a booking sends as
+ * `location`), its kind and only the address of an in-person one (never a link or a number).
+ */
+export interface PublicLocation {
+  position: number;
+  kind: LocationKind;
+  /** IN_PERSON only: the address (null = the host tells you where). */
+  value: string | null;
+}
+
+/**
+ * The location a booking meets at, as its reader may see it. The invitee: the address, the host's number,
+ * the host's link once confirmed, their own number masked (`•••• 0000`); the host and staff: everything.
+ */
+export interface BookingLocation {
+  kind: LocationKind;
+  value: string | null;
+}
+
+/** An E.164 phone number: `+`, the country code, then 6 to 14 more digits (`+442079460000`). */
+export const E164_RE = /^\+[1-9]\d{6,14}$/;
+
+/** A phone number as typed (`+44 20 7946 0000`, `(+1) 415-555-0100`) in E.164 (`+442079460000`), or null. */
+export function normalizePhone(raw: unknown): string | null {
+  if (typeof raw !== 'string' || raw.length > 32) return null;
+  const compact = raw.trim().replace(/[\s().-]/g, '').replace(/^00/, '+');
+  return E164_RE.test(compact) ? compact : null;
+}
+
+/** `+442079460000` → `•••• 0000`: enough for the person to recognise their own number. */
+export const maskPhone = (phone: string): string => `•••• ${phone.slice(-4)}`;
+
+/** The icon a kind is shown with (the same names in the site's and the dashboard's icon sets). */
+export const locationIcon = (kind: LocationKind): 'map-pin' | 'phone' | 'video' =>
+  kind === 'IN_PERSON' ? 'map-pin' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'phone' : 'video';
+
+/** A short word for a kind: `In person`, `Phone`, `Online`. */
+const shortLocation = (kind: LocationKind) => (kind === 'IN_PERSON' ? 'In person' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'Phone' : 'Online');
+
+/** `["IN_PERSON", "LINK", "PLATFORM_MEETING"]` → `In person or online` (each word once). */
+export function locationsText(kinds: readonly LocationKind[]): string {
+  const words = [...new Set(kinds.map(shortLocation))];
+  if (words.length <= 1) return words[0] ?? 'Online';
+  return `${words.slice(0, -1).join(', ')} or ${words.at(-1)!.toLowerCase()}`.replace(/, (\w)/g, (_, c: string) => `, ${c.toLowerCase()}`);
+}
+
+/** `45` → `45 min`, `60` → `1 h`, `90` → `1 h 30 min`. */
+export const durationText = (min: number): string =>
+  min >= 60 && min % 60 === 0 ? `${min / 60} h` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+
+/** `[30, 60]` → `30 min or 1 h`; one duration → its text. */
+export function durationsText(list: readonly number[]): string {
+  const texts = list.map(durationText);
+  return texts.length <= 1 ? (texts[0] ?? '') : `${texts.slice(0, -1).join(', ')} or ${texts.at(-1)}`;
+}
 
 export const QUESTION_KINDS = ['text', 'long_text', 'email', 'phone', 'number', 'date', 'url', 'select', 'radio', 'checkboxes', 'checkbox'] as const;
 export type QuestionKind = (typeof QUESTION_KINDS)[number];
@@ -34,6 +142,10 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 /** Admin list filters (`GET /site-api/bookings/admin?when=`). */
 export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
+
+/** What staff still have to do about a booking (`?needs=`): send a payment back, or give it to a host who is still here. */
+export const BOOKING_NEEDS = ['refund', 'host'] as const;
+export type BookingNeed = (typeof BOOKING_NEEDS)[number];
 
 /** Duration presets the create form offers; any whole number of minutes in range is allowed. */
 export const DURATION_PRESETS = [15, 30, 45, 60] as const;
@@ -69,16 +181,81 @@ export const BOOKING_LIMITS = {
   /** Days the staff calendar asks for at once (a month grid is 42), and most bookings it gets back. */
   calendarRangeDays: 42,
   calendarMax: 500,
-  /** Cancel / reschedule closes this many minutes before the start. */
+  /** The invitee's cancel / reschedule closes this many minutes before the start, unless the appointment says otherwise. */
   changeCutoffMin: 240,
+  /** An appointment's own cutoff (`cancelCutoffMin`): 0 to 30 days; empty = `changeCutoffMin`. */
+  cancelCutoffMin: {min: 0, max: 43200},
+  /** Guests an invitee may add to one booking, and the reason typed when cancelling. */
+  guests: 10,
+  cancelNote: 500,
+  /** What a host writes to the client of a booking. */
+  clientMessage: 2000,
   /** A PENDING_PAYMENT booking holds its seat this long. */
   paymentHoldMin: 30,
+  /** Meeting limits (a day, a week, a month): an empty field = no limit. */
+  meetingLimit: {min: 1, max: 9999},
+  /** Availability schedules: a name's length, and most schedules one host keeps. */
+  scheduleName: 60,
+  schedulesPerHost: 20,
+  /** Time off: a note's length, the longest single block (days), most upcoming blocks per host. */
+  timeOffNote: 80,
+  timeOffMaxDays: 366,
+  timeOffPerHost: 200,
+  /** An appointment's place on its host's page (lowest first). */
+  position: {min: 0, max: 9999},
+  /** The host page (`/u/<slug>/`): its address, bio, and most appointments it lists. */
+  hostSlug: {min: 3, max: 60},
+  bio: 500,
+  hostPageAppointments: 100,
+  /** A pooled appointment's hosts (round robin, collective), and their priority (1 lowest … 5 highest). */
+  poolHosts: 20,
+  priority: {min: 1, max: 5, default: 3},
+  /** Locations an appointment offers (the invitee picks one), and durations (the default first). */
+  locations: 5,
+  durationOptions: 4,
+  /** Single-use links: bookings one link allows, the days until it expires, and most active links per appointment. */
+  linkUses: {min: 1, max: 100, default: 1},
+  linkDays: {min: 1, max: 90, default: 30},
+  linksPerAppointment: 50,
 } as const;
+
+/**
+ * A cutoff in words: `0` → "the start", `90` → "90 minutes", `240` → "4 hours", `1440` → "1 day",
+ * `2160` → "36 hours". Whole days and hours when they divide it, else minutes. Pure.
+ */
+export function cutoffText(min: number): string {
+  if (min <= 0) return 'the start';
+  const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+  if (min % 1440 === 0) return plural(min / 1440, 'day');
+  if (min % 60 === 0) return plural(min / 60, 'hour');
+  return plural(min, 'minute');
+}
+
+/** "up to 4 hours before the start", or "until the start" (a cutoff of 0). Pure. */
+export const changeWindowText = (min: number) => (min > 0 ? `up to ${cutoffText(min)} before the start` : 'until the start');
+
+/** A single-use link's token in a booking page's address (`/book/<slug>/?link#<token>`): 43 base64url characters. */
+export const LINK_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+
 
 /** `09:00` .. `24:00` (24:00 only as an end). */
 export const TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
 export const DATE_RE = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 export const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * Host page addresses that are refused (`/site-api/hosts/<word>` routes and words people could mistake
+ * for the site's own pages). The migration `host_profiles_and_visibility` skips the same words.
+ */
+export const RESERVED_HOST_SLUGS: ReadonlySet<string> = new Set([
+  'admin', 'api', 'site-api', 'sitemap', 'manage', 'account', 'dashboard', 'portal', 'book', 'embed', 'checkout',
+  'thanks', 'blog', 'new', 'edit', 'settings', 'login', 'register', 'logout', 'help', 'support', 'about', 'privacy',
+  'terms', 'host', 'hosts', 'owner', 'staff', 'www', 'null', 'undefined',
+]);
+
+/** A host page address: 3 to 60 lower-case letters, digits and single dashes, not reserved. Pure. */
+export const isHostSlug = (slug: string) =>
+  SLUG_RE.test(slug) && slug.length >= BOOKING_LIMITS.hostSlug.min && slug.length <= BOOKING_LIMITS.hostSlug.max && !RESERVED_HOST_SLUGS.has(slug);
 export const PRICE_KEY_RE = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 export interface WeeklyHoursInput {
@@ -127,21 +304,33 @@ export interface PublicAppointment {
   type: AppointmentType;
   title: string;
   description: string;
+  /** The default duration (the first of `durationOptions`). */
   durationMin: number;
-  locationKind: LocationKind;
-  /** The address for in-person appointments; null online. */
-  locationText: string | null;
+  /** Every duration the invitee may choose (minutes), the default first; one entry when there is no choice. */
+  durationOptions: number[];
+  /** Where it can meet, in the host's order: the invitee picks one (`location` = its `position`). */
+  locations: PublicLocation[];
   timezone: string;
   capacity: number;
   bookingWindowDays: number;
   minNoticeMin: number;
+  /** Round robin: null (the host is picked when the time is booked); collective: the first of its hosts. */
   host: {name: string} | null;
+  assignment: Assignment;
+  /** Collective: the name of every host who will be there; otherwise empty. */
+  hosts: {name: string}[];
+  /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
+  visibility: AppointmentVisibility;
   questions: InviteeQuestion[];
   /** Price keys of the payments catalogue; empty = free. */
   priceKeys: string[];
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
+  /** The invitee may add up to `BOOKING_LIMITS.guests` guests (one-to-one appointments that allow it). */
+  allowGuests: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close. */
+  cancelCutoffMin: number;
 }
 
 export interface Slot {
@@ -179,14 +368,24 @@ export interface BookingView {
   appointment: {
     slug: string;
     title: string;
+    /** This booking's own duration (the one chosen; a reschedule keeps it). */
     durationMin: number;
-    locationKind: LocationKind;
-    locationText: string | null;
-    /** The joining link: only once the booking is CONFIRMED. */
-    meetingUrl: string | null;
   };
-  /** Cancel / reschedule still allowed (more than 4 hours before the start). */
+  /**
+   * Where it meets (the one the invitee chose; a reschedule keeps it): an address, the host's number, the
+   * host's link (only once CONFIRMED), the invitee's own number masked; a platform meeting has no value.
+   */
+  location: BookingLocation;
+  /** Cancel / reschedule still allowed (before `changesCloseAt`). */
   canChange: boolean;
+  /** When the invitee's own cancel and reschedule close (the start minus the appointment's cutoff). */
+  changesCloseAt: string;
+  /** The guests the invitee added (their addresses: the invitee typed them). */
+  guests: string[];
+  /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
+  platformMeeting: boolean;
+  /** Who it is with ("Ana and Ben"); null when nobody is named. */
+  host: string | null;
 }
 
 export interface AppointmentSummary {
@@ -197,19 +396,47 @@ export interface AppointmentSummary {
   title: string;
   type: AppointmentType;
   status: AppointmentStatus;
+  visibility: AppointmentVisibility;
+  /** Its place on the host page, lowest first. */
+  position: number;
   durationMin: number;
-  locationKind: LocationKind;
+  /** Every duration offered, the default first (one entry: no choice). */
+  durationOptions: number[];
+  /** The kinds of its locations, in order. */
+  locationKinds: LocationKind[];
   capacity: number;
+  /** The appointment's own host; a pooled one's owner (it manages it), not necessarily in its pool. */
   host: {id: number; name: string} | null;
+  assignment: Assignment;
   updatedAt: string;
   /** Payment plans (catalogue price keys); [] = free. */
   priceKeys: string[];
 }
 
+/** One host of a pooled appointment (`AppointmentAdmin.hosts`). */
+export interface PoolHost {
+  userId: number;
+  name: string;
+  /** 1 (lowest) to 5 (highest): round robin offers a booking to the highest first. */
+  priority: number;
+  /** False: kept in the pool but not booked (and not needed for a collective time). */
+  active: boolean;
+  /** Round robin: meetings given to this host since the pool last changed (a cancellation takes one back). */
+  rrCount: number;
+  lastAssignedAt: string | null;
+}
+
+/** A pool as sent (`POST` / `PATCH /site-api/appointments/manage`, `hosts`). */
+export interface PoolHostInput {
+  userId: number;
+  priority?: number;
+  active?: boolean;
+}
+
 export interface AppointmentAdmin extends AppointmentSummary {
   slotStepMin: number | null;
-  locationText: string | null;
-  meetingUrl: string | null;
+  /** Its locations in order (1 to `locations`): addresses, the host's numbers and links in full. */
+  locations: AppointmentLocationInput[];
   description: string;
   bufferBeforeMin: number;
   bufferAfterMin: number;
@@ -219,13 +446,65 @@ export interface AppointmentAdmin extends AppointmentSummary {
   confirmationRedirectUrl: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
-  reminderMin: number | null;
-  hostReminders: boolean;
+  /** The invitee may add guests (one-to-one appointments only). */
+  allowGuests: boolean;
+  /** One person may have several upcoming bookings of it (a weekly client, a family on one address). */
+  allowRepeat: boolean;
+  /** Minutes before the start the invitee's own cancel and reschedule close; null = `BOOKING_LIMITS.changeCutoffMin`. */
+  cancelCutoffMin: number | null;
+  /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
+  /**
+   * The availability schedule its hours come from; null = its own `weeklyHours` / `dateOverrides` in
+   * `timezone`. Linked, the schedule's hours and time zone apply (and its own are kept, unused).
+   */
+  scheduleId: number | null;
+  /** Round robin only (kept, unused, otherwise). */
+  rrMode: RrMode;
+  /** The pool (round robin, collective), by priority then id; [] for `SINGLE`. */
+  hosts: PoolHost[];
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
   priceKeys: string[];
   createdAt: string;
+}
+
+/** One appointment on a host's public page: LIVE, PUBLIC, standard. Never the meeting link. */
+export interface HostPageAppointment {
+  slug: string;
+  title: string;
+  tag: number | null;
+  /** The first 200 characters. */
+  description: string;
+  durationMin: number;
+  durationOptions: number[];
+  locationKinds: LocationKind[];
+  capacity: number;
+  free: boolean;
+}
+
+/** A host's public page (`GET /site-api/hosts/:slug`, `/u/<slug>/`). */
+export interface PublicHost {
+  slug: string;
+  name: string;
+  bio: string;
+  timezone: string;
+  /** In the host's order (`position`, then oldest first); at most `hostPageAppointments`. */
+  appointments: HostPageAppointment[];
+}
+
+/** A host's own profile as they edit it (`GET/PUT /site-api/hosts/manage`). */
+export interface HostProfileAdmin {
+  hostId: number;
+  name: string;
+  /** The page's address; null = no page yet (`suggestedSlug` is made from the name). */
+  slug: string | null;
+  suggestedSlug: string;
+  bio: string;
+  timezone: string;
 }
 
 export interface AppointmentsPage {
@@ -244,10 +523,11 @@ export interface BookingAdminRow {
     slug: string;
     title: string;
     type: AppointmentType;
-    locationKind: LocationKind;
-    locationText: string | null;
-    meetingUrl: string | null;
+    /** Several clients share one session. */
+    group: boolean;
   };
+  /** Where it meets (the invitee's choice), in full: staff see the invitee's number and the host's link. */
+  location: BookingLocation;
   /** The first answer, at most 80 characters (`…` when cut); null when none. */
   answersExcerpt: string | null;
   invitee: {
@@ -258,18 +538,65 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
+  /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed). */
   cancelReason: string | null;
-  /** A paid booking that was cancelled: refund it in the payment provider. */
+  /** The reason typed when cancelling (plain text: shown as text, never as markup). */
+  cancelNote: string | null;
+  /** How many guests the invitee added. */
+  guestCount: number;
+  /** A paid booking that was cancelled: refund it in the payment provider, then mark it refunded. */
   needsRefund: boolean;
+  /** Its payment went back (the provider said so, or staff marked it); null = no. */
+  refundedAt: string | null;
   createdAt: string;
+  /** A confirmed booking with a platform meeting: its host starts it from the dashboard. */
+  platformMeeting: boolean;
+  /** Who it is booked with: the host, the round-robin host it was given to, or every collective host. */
+  hosts: {id: number; name: string}[];
+  /** Staff booked it for the client: nothing was paid online (`priceKey` is what they owe). */
+  staffMade: boolean;
+  /** The client's details were erased when they asked. */
+  erased: boolean;
+}
+
+/** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
+export interface StaffService {
+  id: number;
+  slug: string;
+  title: string;
+  /** The default first. */
+  durations: number[];
+  /** Every value whole: staff see the host's link and number. */
+  locations: {position: number; kind: LocationKind; value: string | null}[];
+  assignment: Assignment;
+  /** Round robin only: the hosts to choose from. */
+  hosts: {id: number; name: string}[];
+  /** Round robin: leave the host to the usual order (false: only with yourself). */
+  anyHost: boolean;
+  priceKeys: string[];
+}
+
+/** Who a booking may be handed to (`GET /site-api/bookings/admin/:id/hosts`). */
+export interface HandoverHosts {
+  hosts: {id: number; name: string}[];
+  /** Why it can't be handed over: every host attends, or a group session keeps its one host. */
+  fixed: 'collective' | 'group' | null;
 }
 
 export interface BookingAdminDetail extends BookingAdminRow {
+  /** The guests' addresses: in full only for holders of `site:booking:emails`, masked otherwise. */
+  guests: string[];
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
   answers: BookingAnswer[];
   checkoutId: string | null;
   cancelledAt: string | null;
   noShowAt: string | null;
+  /** The hosts' and staff's own note (step 2.8; ≤ 2,000, plain text): never shown to the invitee or their guests. */
+  hostNote: string | null;
+  /** The viewer may write the note: a host of the booking, or `site:booking:manage`. */
+  canEditNote: boolean;
+  /** The staff member who booked it for the client; null = the client did. */
+  bookedBy: string | null;
 }
 
 export interface BookingsPage {
@@ -300,7 +627,13 @@ export interface MyBooking {
   startsAt: string;
   endsAt: string;
   timezone: string;
-  appointment: {slug: string; title: string; durationMin: number; locationKind: LocationKind; locationText: string | null; meetingUrl: string | null};
+  appointment: {slug: string; title: string; durationMin: number};
+  location: BookingLocation;
+  /** Moving and cancelling it online are still open. */
+  canChange: boolean;
+  /** Joined through `GET /site-api/bookings/mine/:id/join` (a fresh link per click). */
+  platformMeeting: boolean;
+  host: string | null;
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
@@ -312,8 +645,111 @@ export interface PriceOption {
   interval: 'one_time' | 'month' | 'year';
 }
 
+/** A host's meeting limits across every appointment they host (`GET/PUT /site-api/appointments/host-limits`); null = none. */
+export interface HostLimits {
+  hostId: number;
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
+}
+
+/** A host's reusable availability (`/site-api/schedules`): appointments link to it. */
+export interface ScheduleSummary {
+  id: number;
+  ownerId: number;
+  name: string;
+  /** IANA zone its hours are written in. */
+  timezone: string;
+  /** The host's default: new appointments start on it. */
+  isDefault: boolean;
+  /** How many appointments use it (editing it changes every one of them). */
+  appointmentCount: number;
+  updatedAt: string;
+}
+
+export interface ScheduleDetail extends ScheduleSummary {
+  weeklyHours: WeeklyHoursInput[];
+  dateOverrides: DateOverrideInput[];
+}
+
+/** Time a host can't be booked (`/site-api/time-off`): every appointment of that host skips it. */
+export interface TimeOff {
+  id: number;
+  hostId: number;
+  startsAt: string;
+  endsAt: string;
+  /** Private to the host and staff. */
+  note: string | null;
+}
+
+export interface TimeOffPage {
+  items: TimeOff[];
+  /** Pass back as `?cursor=`; null on the last page. */
+  nextCursor: string | null;
+}
+
+/** A host's Google calendar (`GET /site-api/calendars`). */
+export interface CalendarConnection {
+  /** `ready`: the site's key is there, so calendars can be connected; `missing` or `invalid`: the owner adds it first. */
+  state: 'ready' | 'missing' | 'invalid';
+  /** The address a host shares their calendar with. */
+  shareWith: string | null;
+  /** The site secret the owner adds. */
+  secretName: string;
+  calendar: {
+    calendarId: string;
+    /** Bookings are written into it (it is shared to make changes, not only to look). */
+    canWrite: boolean;
+    /** Why it can't be read now; the times read last still block bookings. */
+    problem: 'key' | 'api_off' | 'not_shared' | null;
+    syncedAt: string | null;
+  } | null;
+}
+
 export interface BookingSettings {
   guestBookingEnabled: boolean;
+  /** How clients reach the business (they see it; replies to booking emails go to the address); null = not given. */
+  contactEmail: string | null;
+  contactPhone: string | null;
+  /** The business's own privacy policy (an https page); null = none. */
+  privacyUrl: string | null;
+}
+
+/** Who may change them reads this too: where the site owner's own booking emails go (never public). */
+export interface OwnerSettings {
+  ownerEmail: string | null;
+}
+
+/** An address, number or link a service no longer has, and the one it has instead. */
+export interface PlaceChange {
+  kind: 'IN_PERSON' | 'PHONE_HOST' | 'LINK';
+  from: string[];
+  to: string;
+}
+
+/** What waits for staff (`GET /site-api/bookings/admin/attention`), each counted to 100 at most. */
+export interface BookingAttention {
+  /** Cancelled bookings whose payment still has to go back. */
+  refunds: number;
+  /** Upcoming bookings whose host's account is no longer active. */
+  hostless: number;
+}
+
+/** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */
+export interface HostLeaving {
+  /** Their upcoming bookings, counted to 100 at most, and the first few. */
+  upcoming: number;
+  next: {id: number; startsAt: string; name: string; title: string}[];
+  /** The live one-host services that stop taking bookings without them. */
+  services: {id: number; title: string}[];
+}
+
+/** Bookings already in a time off (`GET /site-api/time-off/bookings`): they stay on unless somebody moves or cancels them. */
+export interface TimeOffBookings {
+  /** Counted to 100 at most. */
+  total: number;
+  /** The first 10. `name`: null when the viewer may not read bookings. */
+  items: {id: number; startsAt: string; endsAt: string; title: string; name: string | null}[];
 }
 
 /** `570` → `09:30`. */
@@ -325,4 +761,20 @@ export function timeToMinutes(value: string): number | null {
   if (!TIME_RE.test(value)) return null;
   const [h, m] = value.split(':').map(Number);
   return h! * 60 + m!;
+}
+
+/** A single-use link as the dashboard sees it (never its token: that is shown once, in `url`, when it is made). */
+export interface OneOffLink {
+  id: number;
+  appointmentId: number;
+  maxUses: number;
+  uses: number;
+  expiresAt: string;
+  createdAt: string;
+}
+
+/** How a client reaches the business, one sentence; null when nobody filled it in (Booking settings). */
+export function contactLine(c: Pick<BookingSettings, 'contactEmail' | 'contactPhone'>): string | null {
+  const ways = [c.contactEmail && `email ${c.contactEmail}`, c.contactPhone && `call ${c.contactPhone}`].filter(Boolean);
+  return ways.length ? `Questions? You can ${ways.join(' or ')}.` : null;
 }

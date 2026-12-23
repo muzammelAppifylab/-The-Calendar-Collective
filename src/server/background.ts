@@ -1,11 +1,16 @@
 import {defineBackground} from '../platform/background';
 import {getDb} from '../platform/db';
-import {runBookingCleanup, runBookingEmail, runBookingReminder} from './booking-notices';
+import {runStatsRollupJob} from './analytics';
+import {runRetiredReminder} from './automations';
+import {runBookingCleanup, runBookingEmail} from './booking-notices';
+import {askForCalendarSync, runCalendarSync} from './calendar-sync';
+import {runEffectsJob, scheduleNextRun} from './effects';
+import {purgeExports, runExportJob} from './exports';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
  *
- *   send:      sendJob(c.req.url, 'booking-reminders', {bookingId}, {at, key: `remind-${id}`, label})
+ *   send:      sendJob(c.req.url, 'booking-effects', {}, {key: `fx-${minute}`, label})
  *   schedule:  background.json  {"schedules": {"daily-summary": {"every": "day", "at": "07:00", "tz": "Europe/London"}}}
  *
  * A handler gets the job's data (JSON) and returns when done. Throw to try again later;
@@ -13,8 +18,23 @@ import {runBookingCleanup, runBookingEmail, runBookingReminder} from './booking-
  * than once: make it safe to repeat. Load what you need by id from the Site Database here; never
  * put a whole record (or a secret) in the data.
  *
- * The booking lists (src/server/booking-notices.ts): `booking-emails` (confirmation, cancelled,
- * rescheduled, no-show), `booking-reminders` (X minutes before), `booking-cleanup` (schedule).
+ * The booking lists:
+ *   booking-effects    the outbox drain (src/server/effects.ts): a keyed kick after each booking change,
+ *                      keyed continuations, and one job for the minute the next row is due (no schedule); meetings, emails, the
+ *                      automation emails that are due (src/server/automations.ts) and the webhook
+ *                      deliveries that are due (src/server/webhooks/deliver.ts)
+ *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
+ *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
+ *                      of CSV exports a day after they were made
+ *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
+ *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
+ *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
+ *                      booking_daily_stats (src/server/analytics.ts); the first run builds the last 90 days,
+ *                      in batches, with keyed continuations; a rerun writes nothing new
+ *   calendar-sync      reads the hosts' Google calendars that are due (src/server/calendar-sync.ts); asked for by
+ *                      booking-cleanup, only on a site whose owner added the key and with a calendar connected
+ *   booking-exports    one CSV export a person asked for (src/server/exports.ts): reads their list in batches
+ *                      of 1,000 and stores the file; sent by POST /site-api/exports, keyed `export-<id>`
  */
 
 function database() {
@@ -25,7 +45,27 @@ function database() {
 }
 
 export const background = defineBackground({
+  'booking-effects': async data => {
+    await runEffectsJob(database(), data);
+  },
   'booking-emails': data => runBookingEmail(database(), data),
-  'booking-reminders': data => runBookingReminder(database(), data),
-  'booking-cleanup': () => runBookingCleanup(database()),
+  'booking-reminders': data => runRetiredReminder(database(), data),
+  'booking-cleanup': async () => {
+    const db = database();
+    await runBookingCleanup(db);
+    // CSV exports a day old: their files deleted (step 2.9).
+    await purgeExports(db);
+    // The backstop for a kick or a wake the platform refused: the outbox's next run is asked for again.
+    await scheduleNextRun(db, null);
+    await askForCalendarSync(db);
+  },
+  'stats-rollup': async data => {
+    await runStatsRollupJob(database(), data);
+  },
+  'calendar-sync': async data => {
+    await runCalendarSync(database(), data);
+  },
+  'booking-exports': async (data, job) => {
+    await runExportJob(database(), data, job);
+  },
 });

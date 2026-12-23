@@ -1,0 +1,342 @@
+import type {Context} from 'hono';
+import {Hono} from 'hono';
+import {validator} from 'hono/validator';
+
+import {
+  AUTOMATION_LIMITS as L,
+  type AutomationRule,
+  RECIPIENTS,
+  type Recipient,
+  templateProblem,
+  TRIGGERS,
+  type Trigger,
+  VARIABLES,
+} from '../../lib/automations';
+import type {Prisma} from '../../generated/prisma/client';
+import {audit} from '../../platform/auth';
+import type {PrismaClient} from '../../platform/db';
+import {previewEmail} from '../../platform/email';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import type {Viewer} from '../../platform/types';
+import {noticeHtml, siteLink} from '../booking-notices';
+import {PERMISSIONS} from '../permissions';
+import {readScope, requireReadOr} from '../read-access';
+
+/**
+ * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; docs/API.md has every
+ * request and answer). The rules live in `notification_rules`; the drain sends them
+ * (`src/server/automations.ts`). Part of an appointment's setup, so the appointment permissions:
+ *   `site:appointment:manage`      every rule: the global ones (every appointment) and any appointment's
+ *   `site:appointment:manage_own`  the rules of appointments they host (never the global ones)
+ *   `site:setup:read`              the GET only: every rule, read-only
+ * Anything else is a 404, never a 403: no oracle.
+ *
+ *   GET    /site-api/automations?appointmentId=    one scope's rules in order (absent: the global ones)
+ *   POST   /site-api/automations                   {appointmentId, trigger, offsetMin, recipient, subject, body, active?}
+ *   PATCH  /site-api/automations/:id               any of {offsetMin, recipient, subject, body, active}
+ *   DELETE /site-api/automations/:id
+ *   PUT    /site-api/automations/order             {appointmentId, ids}: the scope's rules in their new order
+ *   POST   /site-api/automations/preview           {subject, body, recipient}: as a reader gets it, sample values
+ * A rule's trigger and appointment are fixed once made (make another instead): its pending notices are
+ * timed from them. A new offset moves its pending notices; switching it off cancels them.
+ */
+
+type Fields = Record<string, string>;
+const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields});
+
+const idOf = (value: unknown) => {
+  const n = typeof value === 'string' ? Number(value) : value;
+  return typeof n === 'number' && Number.isSafeInteger(n) && n > 0 ? n : undefined;
+};
+
+interface RuleInput {
+  appointmentId?: number | null;
+  trigger?: Trigger;
+  offsetMin?: number;
+  recipient?: Recipient;
+  subject?: string;
+  body?: string;
+  active?: boolean;
+}
+
+/** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
+export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fields: Fields} {
+  const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const input: RuleInput = {};
+  const fields: Fields = {};
+  const has = (key: string) => v[key] !== undefined;
+  const need = (key: string) => has(key) || !partial;
+
+  if (partial) {
+    if (has('trigger')) fields.trigger = 'The trigger can’t change. Make a new automation instead.';
+    if (has('appointmentId')) fields.appointmentId = 'The appointment can’t change. Make a new automation instead.';
+  } else {
+    if (v.appointmentId === null || v.appointmentId === undefined) input.appointmentId = null;
+    else if (idOf(v.appointmentId) && typeof v.appointmentId === 'number') input.appointmentId = v.appointmentId;
+    else fields.appointmentId = 'Choose an appointment, or every appointment.';
+    if (TRIGGERS.includes(v.trigger as Trigger)) input.trigger = v.trigger as Trigger;
+    else fields.trigger = 'Choose when it is sent.';
+  }
+  if (need('offsetMin')) {
+    const n = v.offsetMin ?? 0;
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < L.offsetMin.min || n > L.offsetMin.max) {
+      fields.offsetMin = `Give 0 to ${L.offsetMin.max} minutes (7 days).`;
+    } else input.offsetMin = n;
+  }
+  if (need('recipient')) {
+    const r = v.recipient ?? 'guest';
+    if (RECIPIENTS.includes(r as Recipient)) input.recipient = r as Recipient;
+    else fields.recipient = 'Choose the guest or the host.';
+  }
+  for (const [key, max, empty] of [
+    ['subject', L.subject, 'Write a subject.'],
+    ['body', L.body, 'Write the email.'],
+  ] as const) {
+    if (!need(key)) continue;
+    const raw = typeof v[key] === 'string' ? (v[key] as string).replace(/\r\n?/g, '\n') : '';
+    const text = key === 'subject' ? raw.replace(/\s+/g, ' ').trim() : raw.trim();
+    if (!text) fields[key] = empty;
+    else if (text.length > max) fields[key] = `At most ${max} characters.`;
+    else {
+      const wrong = templateProblem(text);
+      if (wrong) fields[key] = wrong;
+      else input[key] = text;
+    }
+  }
+  if (has('active')) {
+    if (typeof v.active !== 'boolean') fields.active = 'Choose on or off.';
+    else input.active = v.active;
+  } else if (!partial) input.active = true;
+  return {input, fields};
+}
+
+/** The offset a trigger allows (`at_start`: none; `before_start`: from 5 minutes). */
+function offsetProblem(trigger: Trigger, offsetMin: number): string | null {
+  if (trigger === 'at_start' && offsetMin !== 0) return 'An email when it starts has no offset.';
+  if (trigger === 'before_start' && offsetMin < L.beforeStartMin) return `Send it at least ${L.beforeStartMin} minutes before the start.`;
+  return null;
+}
+
+const ruleBody = (partial: boolean) =>
+  validator('json', (value, c) => {
+    const {input, fields} = parseRule(value, partial);
+    if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+    return input;
+  });
+
+const ruleSelect = {
+  id: true,
+  appointmentId: true,
+  trigger: true,
+  offsetMin: true,
+  recipient: true,
+  subject: true,
+  body: true,
+  active: true,
+  position: true,
+  updatedAt: true,
+} satisfies Prisma.NotificationRuleSelect;
+
+type RuleRow = Prisma.NotificationRuleGetPayload<{select: typeof ruleSelect}>;
+
+const toRule = (row: RuleRow): AutomationRule => ({
+  id: row.id,
+  appointmentId: row.appointmentId,
+  trigger: row.trigger as Trigger,
+  offsetMin: row.offsetMin,
+  recipient: row.recipient as Recipient,
+  subject: row.subject,
+  body: row.body,
+  active: row.active,
+  position: row.position,
+  updatedAt: row.updatedAt.toISOString(),
+});
+
+/** Every rule (`manage`; on the GET, `reading`, `site:setup:read` too) or only those of appointments the viewer hosts (`manage_own`). */
+async function scopeOf(c: Context, reading = false): Promise<{all: boolean; me: number}> {
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+  return {all: scope === 'all', me};
+}
+
+/** A rule's WHERE for this viewer: `_own` holders reach only rules of appointments they host. */
+const ruleWhere = (id: number, scope: {all: boolean; me: number}): Prisma.NotificationRuleWhereInput =>
+  scope.all ? {id} : {id, appointment: {hostId: scope.me}};
+
+/**
+ * May the viewer manage this scope (null = every appointment)? The global rules need `manage`; an
+ * appointment must exist and, for `_own`, be theirs. One indexed read at most.
+ */
+async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scope: {all: boolean; me: number}): Promise<boolean> {
+  if (appointmentId === null) return scope.all;
+  const found = await db.appointment.findFirst({where: {id: appointmentId, ...(scope.all ? {} : {hostId: scope.me})}, select: {id: true}});
+  return Boolean(found);
+}
+
+const capOf = (appointmentId: number | null) => (appointmentId === null ? L.globalRules : L.perAppointment);
+const notFound = (c: Context) => c.json(problem('not_found', 'No such automation.'), 404);
+
+const scopeQuery = validator('query', (value, c) => {
+  const raw = value.appointmentId;
+  if (raw === undefined || raw === '') return {appointmentId: null as number | null};
+  const id = idOf(raw);
+  return id ? {appointmentId: id as number | null} : c.json(problem('not_found', 'No such appointment.'), 404);
+});
+
+const orderBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const appointmentId = v.appointmentId === null || v.appointmentId === undefined ? null : idOf(v.appointmentId);
+  const ids = Array.isArray(v.ids) ? v.ids.map(idOf) : [];
+  if (appointmentId === undefined) return c.json(invalid({appointmentId: 'Choose an appointment, or every appointment.'}), 422);
+  if (!ids.length || ids.length > L.globalRules || ids.some(id => id === undefined) || new Set(ids).size !== ids.length) {
+    return c.json(invalid({ids: 'Send every automation of this list once, in the new order.'}), 422);
+  }
+  return {appointmentId, ids: ids as number[]};
+});
+
+const previewBody = validator('json', (value, c) => {
+  const {input, fields} = parseRule({...(value as object), trigger: 'booked'}, false);
+  const wanted: Fields = {};
+  for (const key of ['subject', 'body', 'recipient'] as const) if (fields[key]) wanted[key] = fields[key];
+  if (Object.keys(wanted).length) return c.json(invalid(wanted), 422);
+  return {subject: input.subject!, body: input.body!, recipient: input.recipient!};
+});
+
+export const automationRoutes = new Hono()
+  .get('/', scopeQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const {appointmentId} = c.req.valid('query');
+    const scope = await scopeOf(c, true);
+    if (!(await scopeAllowed(c.var.db, appointmentId, scope))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    // Bounded by the cap (one page). Index: (appointment_id, position).
+    const rows = await c.var.db.notificationRule.findMany({
+      where: {appointmentId},
+      select: ruleSelect,
+      orderBy: [{position: 'asc'}, {id: 'asc'}],
+      take: capOf(appointmentId),
+    });
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: rows.map(toRule)});
+  })
+
+  .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
+    const {subject, body, recipient} = c.req.valid('json');
+    const link = recipient === 'host' ? siteLink('/dashboard/bookings') : null;
+    const sample = Object.fromEntries(VARIABLES.map(v => [v.name, v.sample]));
+    const answer = await previewEmail(c.req.url, {
+      subject,
+      text: link ? `${body}\n\n${link}` : body,
+      html: noticeHtml(body, [], link),
+      template: {ref: 'automation-preview', variables: VARIABLES.map(v => ({name: v.name}))},
+      variables: sample,
+    });
+    if (!answer.ok) {
+      // The platform's own words never reach the screen; the field rules above caught what we can.
+      const busy = answer.problem === 'try_later';
+      return c.json(problem(busy ? 'try_later' : 'preview_failed', busy ? 'The preview is busy. Try again in a minute.' : 'This email can’t be previewed. Check its variables.'), busy ? 503 : 422);
+    }
+    return c.json({preview: {subject: answer.preview.subject, text: answer.preview.text}});
+  })
+
+  .post('/', ruleBody(false), withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const scope = await scopeOf(c);
+    const appointmentId = input.appointmentId ?? null;
+    const wrongOffset = offsetProblem(input.trigger!, input.offsetMin!);
+    if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
+    const [allowed, existing] = await Promise.all([
+      scopeAllowed(db, appointmentId, scope),
+      db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
+    ]);
+    if (!allowed) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (existing.length >= capOf(appointmentId)) {
+      const where = appointmentId === null ? 'for every appointment' : 'per appointment';
+      return c.json(problem('too_many_automations', `At most ${capOf(appointmentId)} automations ${where}. Delete one first.`), 409);
+    }
+    const row = await db.notificationRule.create({
+      data: {
+        appointmentId,
+        trigger: input.trigger!,
+        offsetMin: input.offsetMin!,
+        recipient: input.recipient!,
+        subject: input.subject!,
+        body: input.body!,
+        active: input.active ?? true,
+        position: Math.min((existing[0]?.position ?? -1) + 1, L.position.max),
+      },
+      select: ruleSelect,
+    });
+    await audit(db, {actorUserId: scope.me, action: 'automation_created', target: ['automation', row.id], meta: {appointmentId, trigger: row.trigger}});
+    return c.json({rule: toRule(row)}, 201);
+  })
+
+  .put('/order', orderBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const {appointmentId, ids} = c.req.valid('json');
+    const db = c.var.db;
+    const scope = await scopeOf(c);
+    if (!(await scopeAllowed(db, appointmentId, scope))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    const rows = await db.notificationRule.findMany({where: {appointmentId}, select: {id: true}, take: capOf(appointmentId) + 1});
+    const known = new Set(rows.map(r => r.id));
+    if (rows.length !== ids.length || ids.some(id => !known.has(id))) {
+      return c.json(problem('conflict', 'The list changed meanwhile. Reload it and try again.'), 409);
+    }
+    // One statement: each rule its new place.
+    await db.$executeRaw`
+      UPDATE "notification_rules" r SET "position" = u."p", "updated_at" = now()
+      FROM unnest(${ids}::int[], ${ids.map((_, i) => i)}::int[]) AS u("id", "p")
+      WHERE r."id" = u."id" AND r."appointment_id" IS NOT DISTINCT FROM ${appointmentId}::int`;
+    const items = await db.notificationRule.findMany({where: {appointmentId}, select: ruleSelect, orderBy: [{position: 'asc'}, {id: 'asc'}], take: capOf(appointmentId)});
+    return c.json({items: items.map(toRule)});
+  })
+
+  .patch('/:id', ruleBody(true), withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const scope = await scopeOf(c);
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true}}) : null;
+    if (!found) return notFound(c);
+    const trigger = found.trigger as Trigger;
+    if (input.offsetMin !== undefined) {
+      const wrongOffset = offsetProblem(trigger, input.offsetMin);
+      if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
+    }
+    const shift = input.offsetMin !== undefined ? input.offsetMin - found.offsetMin : 0;
+    const off = input.active === false && found.active;
+    const row = await db.notificationRule.update({
+      where: {id: found.id},
+      data: {
+        ...(input.offsetMin !== undefined ? {offsetMin: input.offsetMin} : {}),
+        ...(input.recipient ? {recipient: input.recipient} : {}),
+        ...(input.subject ? {subject: input.subject} : {}),
+        ...(input.body ? {body: input.body} : {}),
+        ...(input.active !== undefined ? {active: input.active} : {}),
+      },
+      select: ruleSelect,
+    });
+    // Its pending notices follow (one statement, index on rule_id): switched off, cancelled; a new
+    // offset, moved by the difference (earlier for "before it starts", later for the rest).
+    if (off) {
+      await db.$executeRaw`UPDATE "booking_notices" SET "status" = 'cancelled', "claimed_at" = NULL WHERE "rule_id" = ${found.id} AND "status" = 'pending'`;
+    } else if (shift && row.active) {
+      const minutes = trigger === 'before_start' ? -shift : shift;
+      await db.$executeRaw`
+        UPDATE "booking_notices" SET "due_at" = "due_at" + make_interval(mins => ${minutes}::int)
+        WHERE "rule_id" = ${found.id} AND "status" = 'pending'`;
+    }
+    if (input.active !== undefined && input.active !== found.active) {
+      await audit(db, {actorUserId: scope.me, action: input.active ? 'automation_on' : 'automation_off', target: ['automation', found.id]});
+    }
+    return c.json({rule: toRule(row)});
+  })
+
+  .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const scope = await scopeOf(c);
+    // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
+    const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
+    if (!count) return notFound(c);
+    await audit(db, {actorUserId: scope.me, action: 'automation_deleted', target: ['automation', id!]});
+    return c.json({ok: true});
+  });

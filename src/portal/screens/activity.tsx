@@ -142,12 +142,68 @@ function describe(event: AuditRow): Line {
       return {who, what: `changed the type of appointment #${id}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
     case 'appointment_deleted':
       return {who, what: `deleted appointment #${id}`, icon: 'trash', tone: 'danger'};
+    case 'automation_created':
+      return {who, what: `added automation #${id}`, icon: 'zap', tone: 'brand'};
+    case 'automation_on':
+      return {who, what: `turned on automation #${id}`, icon: 'zap'};
+    case 'automation_off':
+      return {who, what: `turned off automation #${id}`, icon: 'zap'};
+    case 'automation_deleted':
+      return {who, what: `deleted automation #${id}`, icon: 'trash', tone: 'danger'};
+    case 'one_off_link_created':
+      return {who, what: `made a single-use link for appointment #${typeof meta.appointmentId === 'number' ? meta.appointmentId : '?'}`, icon: 'link', tone: 'brand'};
+    case 'one_off_link_revoked':
+      return {who, what: `revoked single-use link #${id}`, icon: 'link', tone: 'warning'};
+    case 'webhook_created':
+      return {who, what: `added webhook #${id}`, icon: 'link', tone: 'brand'};
+    case 'webhook_updated':
+      return {who, what: `changed webhook #${id}`, icon: 'link'};
+    case 'webhook_on':
+      return {who, what: `turned on webhook #${id}`, icon: 'link'};
+    case 'webhook_off':
+      return {who, what: `turned off webhook #${id}`, icon: 'link', tone: 'warning'};
+    case 'webhook_secret_rotated':
+      return {who, what: `made a new secret for webhook #${id}`, icon: 'key'};
+    case 'webhook_deleted':
+      return {who, what: `deleted webhook #${id}`, icon: 'trash', tone: 'danger'};
+    case 'webhook_tested':
+      return {who, what: `sent a test to webhook #${id}`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
     case 'booking_settings_changed':
       return {who, what: 'changed the booking settings', icon: 'settings'};
+    case 'calendar_connected':
+      return {who, what: 'connected a Google calendar', icon: 'calendar'};
+    case 'calendar_disconnected':
+      return {who, what: 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
+    case 'booking_made':
+      return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
+    case 'booking_moved':
+      return {who, what: `moved booking #${id} to another time`, icon: 'calendar'};
+    case 'booking_handed_over':
+      return {who, what: `handed booking #${id} to another host`, icon: 'users'};
     case 'booking_cancelled':
       return {who, what: `cancelled booking #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_no_show':
       return {who, what: `marked booking #${id} as a no-show`, icon: 'user-x', tone: 'warning'};
+    case 'booking_note_saved':
+      return {who, what: meta.length === 0 ? `cleared the note on booking #${id}` : `wrote a note on booking #${id}`, icon: 'pencil'};
+    case 'booking_refunded':
+      return {who, what: `marked booking #${id} as refunded`, icon: 'credit-card'};
+    case 'booking_email_changed':
+      return {who, what: `changed the client’s email on booking #${id}`, icon: 'mail'};
+    case 'booking_attended':
+      return {who, what: `undid the no-show on booking #${id}`, icon: 'check-circle'};
+    case 'booking_message_sent':
+      return {who, what: `emailed the client of booking #${id}`, icon: 'mail'};
+    case 'booking_place_changed':
+      return {who, what: `changed where booking #${id} meets`, icon: 'pencil'};
+    case 'booking_places_changed':
+      return {who, what: `moved the bookings of service #${id} to its new address, number or link`, icon: 'pencil'};
+    case 'booking_session_cancelled':
+      return {who, what: `cancelled the whole group session of booking #${id}`, icon: 'x', tone: 'warning'};
+    case 'booking_link_resent':
+      return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
+    case 'contact_erased':
+      return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':
@@ -193,6 +249,7 @@ const KIND_BADGE: Record<ActivityKind, {label: string; tone: 'neutral' | 'info' 
   roles: {label: 'Access', tone: 'info'},
   appointments: {label: 'Appointment', tone: 'neutral'},
   bookings: {label: 'Booking', tone: 'neutral'},
+  webhooks: {label: 'Webhook', tone: 'info'},
 };
 
 const dayKey = (date: Date) => `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;

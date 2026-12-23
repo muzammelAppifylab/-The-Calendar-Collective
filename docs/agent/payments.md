@@ -17,7 +17,9 @@ sign-up links, no checkout here).
   any future date, any CVC).
 - The live site switches to real payments BY ITSELF once the owner connects a live gateway in the
   dashboard (the site's Payments tab). Until then it takes test payments and shows
-  `<TestModeBadge />`. Site code never chooses or checks the mode to decide anything.
+  `<TestModeBadge />`. The owner can also keep the live site in test mode on purpose (to try a
+  purchase there with a test card). Site code never chooses or checks the mode to decide anything:
+  test mode still sells, with test cards, so its Buy buttons stay (below).
 - No events reach the Preview (they need a published site): the thanks page confirms the payment
   itself (below), so orders and memberships are recorded in the Preview too.
 
@@ -67,7 +69,10 @@ cents at checkout (IDR, ISK: `--amount-cents 15000000` for 150,000 IDR; 422 `E_P
 ## Selling, in three steps (follow them exactly)
 1. **Show the prices, each with a Buy button** (`PriceList`, or your own cards + `BuyButton`).
    Prices come from the catalogue (`listPrices()`: `{mode, ready, prices}`; `ready` false = not
-   taking payments yet → "Coming soon", no button).
+   taking payments yet → "Coming soon", no button). **`ready` is the ONLY gate**: `ready` true
+   shows the button in test mode as in live, with `<TestModeBadge />` beside it in test mode.
+   Never hide, disable or replace a button because `mode` is `test` (the owner then can't try a
+   test purchase on the live site, and nobody can buy).
 2. **Let the buyer choose how to pay** when more than one way takes the price (its currency, and
    its free trial when it has one): the checkout page does it (`/checkout/?price=<key>`, the ways
    from `GET /site-api/checkout/gateways?price=<key>` → `{gateways: [{slug, name}]}`). One way →
@@ -242,6 +247,8 @@ on every charge, refund and subscription (`orders-and-stock.md`).
 
 ## Never
 - An amount, a price id or a gateway key in code, HTML or the browser: a price KEY only.
+- A Buy button, checkout or "Coming soon" decided by `mode` (`mode === 'live'`, "live only",
+  "Preview only"): `ready` alone decides; `mode` only picks whether `<TestModeBadge />` shows.
 - A card field of your own, or a checkout built on a third-party script outside `EmbeddedCheckout`.
 - Payment hosts in the site-wide CSP; a gateway script on any page but `/checkout/`.
 - "Thank you" (or access) from the URL alone, without `getCheckout` / an event saying `paid`.

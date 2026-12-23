@@ -1,21 +1,59 @@
-import {SiteKeyMissing, siteKeyPost} from '../platform/api';
+import {Prisma} from '../generated/prisma/client';
+import {SiteKeyMissing} from '../platform/api';
 import {randomBytes, sha256Hex, toBase64Url} from '../platform/auth/encoding';
-import {cancelJob, DontRetry, sendJob} from '../platform/background';
+import {DontRetry} from '../platform/background';
 import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
+import {sendEmail} from '../platform/email';
+import {googleCalendarUrl} from '../domain/ics';
+import {BOOKING_LIMITS, type BookingSettings, changeWindowText, contactLine} from '../lib/booking';
+import {enqueueEffects} from './effects';
+import {noteEmailProblem, noteEmailSent} from './email-status';
+import {calendarKey} from './google-calendar';
+import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
+import {linkUsesBack} from './link-uses';
+import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
+import {releaseHosts} from './pool';
+import {loadBookingSettings} from './routes/booking-settings';
+import {purgeWebhookDeliveries} from './webhooks/deliver';
+
+export {whereLine};
 
 /**
- * Booking emails and the background jobs that send them (docs/agent/background-jobs.md).
+ * Booking emails (docs/agent/email.md); reminders and other emails by rule are automations
+ * (`src/server/automations.ts`, step 2.2).
  *
- * Lists (handlers in `src/server/background.ts`):
- *   booking-emails     {bookingId, kind}   confirmed | rescheduled | cancelled | no-show
- *   booking-reminders  {bookingId, startsAt}  X minutes before the start (invitee, + host)
- *   booking-cleanup    (schedule)          expire unpaid holds, sweep the rate-limit ledger,
- *                                          re-send confirmations whose job never got out
+ * Every email after a booking change is sent by the outbox drain (`src/server/effects.ts`), from the
+ * booking's state, never from the request: `sendBookingNotices()` looks at the booking and sends what
+ * it is owed (confirmation, rescheduled, cancelled, no-show), each guarded by a column
+ * (`confirmation_sent_at`, `last_notice` = `<kind>:<startMs>`), so a drain that runs twice sends nothing
+ * new. Lists (handlers in `src/server/background.ts`):
+ *   booking-cleanup    (schedule)             expire unpaid holds, sweep the rate-limit ledger, queue
+ *                                             confirmations that never went out again, purge single-use
+ *                                             links 30 days after they expire, purge done
+ *                                             automation notices and webhook deliveries after 30 days,
+ *                                             calendar/meeting sync rows 90 days after their booking
+ *                                             ended, inactive host intervals after 13 months
+ *   booking-reminders  {bookingId, startsAt}  RETIRED (step 2.2): old jobs still waiting arm their
+ *                                             booking's notices (`runRetiredReminder`); nothing sends it
+ *   booking-emails     {bookingId, kind}      OLD jobs still waiting from before the outbox: they queue the
+ *                                             booking for the drain (nothing sends this list now)
  *
- * Emails are relayed by the platform (`POST /api/site/v1/emails`, kind `notification`, with the
- * Site Key), like the account emails. Job data carries ids only: the manage link's token is made
- * IN the confirmation job (only its hash is stored) and leaves the server only in that email.
+ * Emails go through the platform's `sendEmail()`, transactional, each with a key built from the booking
+ * id, the notice and the start (`booking-77-rescheduled-<ms>-invitee`), so a retry sends nothing new.
+ * The manage link's token is made IN the confirmation (only its hash is stored) and leaves the server
+ * only in that email; the calendar file (`/site-api/bookings/by-token/<token>/invite.ics`) and the join
+ * page (`/b/<token>/join`) use the same token. Later emails can't carry it: they point back to it.
+ *
+ * Guests (step 2.5, `booking_guests`) are NEVER emailed: their addresses were typed by the visitor for
+ * someone else, on a form anyone can open (`docs/agent/email.md` › Who you may email). Each guest gets a
+ * token of their OWN (only its hash kept, `booking_guests.token_hash`, the same on every retry) for the
+ * calendar file and the join page, never the manage link; the invitee's confirmation lists each guest with
+ * their links, for the invitee to forward. Guests get no automations (`automations.ts`: a rule's `guest`
+ * recipient is the invitee).
+ * The cancel reason (`cancel_note`) goes to the hosts in their cancelled email, and to the invitee when a
+ * host cancelled; those emails are templates whose every value (`{{reason}}`, names, title, time) the
+ * platform fills in and escapes.
  */
 
 export const NOTICE_KINDS = ['confirmed', 'rescheduled', 'cancelled', 'no-show'] as const;
@@ -24,6 +62,9 @@ export type NoticeKind = (typeof NOTICE_KINDS)[number];
 /** The invitee's manage page: `/book/manage/<token>/` (token = 43 base64url characters). */
 export const managePath = (token: string) => `/book/manage/${token}/`;
 export const MANAGE_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+/** The booking's calendar file (always its newest version) and the page that opens its platform meeting. */
+export const icsPath = (token: string) => `/site-api/bookings/by-token/${token}/invite.ics`;
+export const joinPath = (token: string) => `/b/${token}/join`;
 
 /** A new manage token and the hash that is stored. */
 export async function newManageToken(): Promise<{token: string; hash: string}> {
@@ -31,32 +72,110 @@ export async function newManageToken(): Promise<{token: string; hash: string}> {
   return {token, hash: await sha256Hex(token)};
 }
 
+/**
+ * The invitee's manage token for this booking's confirmation, the SAME on every retry of it: an HMAC of
+ * the booking and its version under a key derived from the site's secret. A retry then sends the same
+ * email key (the platform sends it once) and never breaks the link in an email that already went. A new
+ * version (confirmed again after a cancel) gets a new token. No secret (a local run): a random one.
+ */
+export async function confirmationManageToken(bookingId: number, version: number): Promise<{token: string; hash: string}> {
+  return derivedToken(`${bookingId}:${version}`);
+}
+
+/** A guest's own token for this confirmation (calendar file and join only), the same on every retry. */
+export const guestConfirmationToken = (bookingId: number, version: number, position: number) => derivedToken(`${bookingId}:${version}:guest:${position}`);
+
+async function derivedToken(message: string): Promise<{token: string; hash: string}> {
+  const secret = config.jwtSecret;
+  if (!secret) return newManageToken();
+  const subtle = crypto.subtle;
+  const sign = async (key: BufferSource, message: string) => {
+    const k = await subtle.importKey('raw', key, {name: 'HMAC', hash: 'SHA-256'}, false, ['sign']);
+    return new Uint8Array(await subtle.sign('HMAC', k, new TextEncoder().encode(message)));
+  };
+  // A key of its own, so a manage token never reveals or reuses the JWT key.
+  const derived = await sign(new TextEncoder().encode(secret), 'calendar-collective/booking-manage-token/v1');
+  const token = toBase64Url(await sign(derived, message));
+  return {token, hash: await sha256Hex(token)};
+}
+
 /** Where platform calls go when there is no request (jobs, hooks): `config.siteUrl` wins anyway. */
-const baseUrl = () => config.siteUrl ?? 'http://localhost/';
+export const baseUrl = () => config.siteUrl ?? 'http://localhost/';
 
 /* ------------------------------- sending ------------------------------- */
+
+export type Contact = Pick<BookingSettings, 'contactEmail' | 'contactPhone'>;
 
 interface Notice {
   to: string;
   subject: string;
   text: string;
-  /** A site path the email links to. */
+  /** More links, listed before the main one: `Label: url` in the text, a link in the html. */
+  links?: Array<{label: string; url: string}>;
+  /** A site path the email links to (the last line of the text). */
   path?: string;
+  /** The email's own id (`email.md`): the booking, the notice, the start, who. Never an address. */
+  key: string;
+  /** Emails to a client: how to reach the business (Booking settings), the last line, and where a reply goes. */
+  contact?: Contact;
+  /**
+   * A template email: `subject` and `text` hold `{{name}}` tags and NOTHING else typed by a person; these
+   * are the values, filled in and escaped by the platform (`email.md` "Each person's own values").
+   */
+  template?: {ref: string; variables: Record<string, string>};
 }
 
+const escapeHtml = (value: string) =>
+  value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
+
+/** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null): string {
+  const paragraphs = text
+    .split(/\n{2,}/)
+    // `{{message}}`: what a person wrote, filled in by the platform; its line breaks are kept.
+    .map(block => `<p style="margin:0 0 16px;line-height:1.5${block.includes('{{message}}') ? ';white-space:pre-line' : ''}">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
+    .join('');
+  const extra = links.length
+    ? `<p style="margin:0 0 16px;line-height:1.7">${links
+        .map(l => `<a href="${escapeHtml(l.url)}" style="color:#111827">${escapeHtml(l.label)}</a>`)
+        .join('<br>')}</p>`
+    : '';
+  const button = link
+    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">Open</a></p>`
+    : '';
+  return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
+}
+
+/** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
+export const RETRY = new Set(['try_later', 'daily_limit']);
+
+/** An absolute link on this site. */
+export const siteLink = (path: string) => new URL(path, baseUrl()).href;
+
 /**
- * Relays one email. Throws to retry (the platform did not take it), `DontRetry` when it refused
- * the payload. Without a Site Key (a bare local checkout) it logs and counts as sent.
+ * Sends one email. Throws to retry (busy, today's limit), `DontRetry` when a retry can't help (not set
+ * up, paused, refused). Without a Site Key (a bare local checkout) it logs and counts as sent.
  */
 export async function sendNotice(notice: Notice): Promise<void> {
-  let status: number;
+  // The site owner hosts and hasn't given an address yet (owner-address.ts): nobody to send it to.
+  if (!notice.to) return;
+  const link = notice.path ? siteLink(notice.path) : null;
+  const links = notice.links ?? [];
+  const body = [notice.text, notice.contact && contactLine(notice.contact)].filter(Boolean).join('\n\n');
+  const text = [body, links.map(l => `${l.label}: ${l.url}`).join('\n'), link].filter(Boolean).join('\n\n');
+  let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
-    status = await siteKeyPost(baseUrl(), '/emails', {
-      kind: 'notification',
+    sent = await sendEmail(baseUrl(), {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
-      text: notice.text.slice(0, 4000),
-      ...(notice.path ? {path: notice.path} : {}),
+      text,
+      html: noticeHtml(body, links, link),
+      ...(notice.contact?.contactEmail ? {replyTo: notice.contact.contactEmail} : {}),
+      ...(notice.template
+        ? {template: {ref: notice.template.ref, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
+        : {}),
+      tags: ['booking'],
+      idempotencyKey: notice.key,
     });
   } catch (error) {
     if (error instanceof SiteKeyMissing) {
@@ -65,10 +184,33 @@ export async function sendNotice(notice: Notice): Promise<void> {
     }
     throw error;
   }
-  if (status === 200 || status === 202) return;
-  // The status only: the payload holds an address.
-  if (status === 422 || status === 400) throw new DontRetry(`The platform refused a booking email (${status}).`);
-  throw new Error(`The platform did not take a booking email (${status || 'no answer'}).`);
+  if (sent.ok) return void (await noteEmailSent());
+  // The owner hears of a problem only they can fix (the dashboard's notice).
+  await noteEmailProblem(sent.problem);
+  // The problem only: the message can hold an address.
+  if (RETRY.has(sent.problem)) throw new Error(`A booking email was not sent yet (${sent.problem}).`);
+  throw new DontRetry(`A booking email was not sent (${sent.problem}).`);
+}
+
+/**
+ * One email, from the drain: true when it went; false (logged) when it can't go and trying again won't
+ * help (email not set up, paused, refused), so the booking's other effects still run. Busy or today's
+ * limit: throws, and the outbox row is tried again after its back-off.
+ */
+async function trySend(notice: Notice, what: string): Promise<boolean> {
+  try {
+    await sendNotice(notice);
+    return true;
+  } catch (error) {
+    if (!(error instanceof DontRetry)) throw error;
+    console.warn(`[bookings] ${what}: ${error.message}`);
+    return false;
+  }
+}
+
+/** A second email (the host's, after the invitee's): never holds the booking up. */
+async function bestEffort(notice: Notice, what: string): Promise<void> {
+  await sendNotice(notice).catch(error => console.warn(`[bookings] ${what}: ${(error as Error).message}`));
 }
 
 /** `Monday, November 2, 2026 at 9:30 AM (Europe/London)` */
@@ -85,8 +227,11 @@ export function formatWhen(instant: Date, timeZone: string): string {
 
 /* --------------------------- loading for emails --------------------------- */
 
+export const PLATFORM_MEETING = 'platform_meeting';
+
 const bookingForEmail = {
   id: true,
+  appointmentId: true,
   status: true,
   startsAt: true,
   endsAt: true,
@@ -95,284 +240,860 @@ const bookingForEmail = {
   lastName: true,
   email: true,
   userId: true,
+  hostId: true,
+  version: true,
+  effectsVersion: true,
+  cancelReason: true,
+  cancelNote: true,
+  cancelledAt: true,
+  noShowAt: true,
   confirmationSentAt: true,
-  reminderSentAt: true,
   lastNotice: true,
+  needsRefund: true,
+  handedFromHostId: true,
+  placeChanged: true,
+  erasedAt: true,
+  createdById: true,
+  locationKind: true,
+  locationValue: true,
   appointment: {
     select: {
       slug: true,
       title: true,
-      durationMin: true,
-      locationKind: true,
-      locationText: true,
-      meetingUrl: true,
+      ...appointmentLocationSelect,
       hostId: true,
       timezone: true,
       notifyCancelled: true,
       notifyNoShow: true,
-      hostReminders: true,
+      cancelCutoffMin: true,
     },
+  },
+  // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
+  hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
+  // The guests the invitee added (step 2.5), in order.
+  guests: {select: {position: true, email: true}, orderBy: {position: 'asc'}, take: 10},
+  // Its platform meeting, if one was made (one row per booking, host and target).
+  syncs: {
+    where: {target: PLATFORM_MEETING},
+    select: {id: true, hostId: true, externalId: true, appliedVersion: true, status: true, attempts: true},
+    orderBy: {id: 'asc'},
+    take: 1,
   },
 } as const;
 
-async function loadForEmail(db: PrismaClient, bookingId: number) {
-  const booking = await db.booking.findUnique({where: {id: bookingId}, select: bookingForEmail});
+/**
+ * The booking (with its appointment, hosts and platform meeting, one query) and the invitee and hosts
+ * (one query). `hosts`: everyone it is booked with (`booking_hosts`; the booking's own host first);
+ * `host`: that first one. `handedOver`: it changed hands and nobody was told yet; `previousHost`: who had
+ * it (null when they are still one of its hosts, or their account is no longer active).
+ */
+export async function loadForEmail(db: PrismaClient, bookingId: number) {
+  const [booking, settings] = await Promise.all([db.booking.findUnique({where: {id: bookingId}, select: bookingForEmail}), loadBookingSettings(db)]);
   if (!booking) return null;
-  const ids = [booking.userId, booking.appointment.hostId].filter((id): id is number => typeof id === 'number');
-  const users = ids.length
-    ? await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: 2})
-    : [];
-  const byId = new Map(users.map(u => [u.id, u]));
+  const primary = booking.hostId ?? booking.appointment.hostId;
+  const hostIds = [...new Set([primary, ...booking.hosts.map(h => h.hostId)].filter((id): id is number => typeof id === 'number' && id > 0))];
+  const handedOver = booking.handedFromHostId !== null && booking.handedFromHostId !== booking.hostId;
+  const previousId = handedOver && !hostIds.includes(booking.handedFromHostId!) ? booking.handedFromHostId : null;
+  const ids = [...new Set([booking.userId, previousId, ...hostIds].filter((id): id is number => typeof id === 'number'))];
+  const [users, calendars] = ids.length
+    ? await Promise.all([
+        db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true, name: true}, take: ids.length}),
+        // Whose bookings are written to their Google calendar already (calendar-sync.ts): no "add to calendar" for them.
+        hostIds.length ? db.hostCalendar.findMany({where: {hostId: {in: hostIds}, canWrite: true, problem: null}, select: {hostId: true}, take: hostIds.length}) : [],
+      ])
+    : [[], []];
+  const byId = new Map((await withOwnerAddress(db, users)).map(u => [u.id, u]));
+  const synced = new Set(calendarKey().state === 'ready' ? calendars.map(c => c.hostId) : []);
   const invitee = booking.userId ? byId.get(booking.userId) : null;
-  const host = booking.appointment.hostId ? byId.get(booking.appointment.hostId) : null;
+  const hosts = hostIds.flatMap(id => {
+    const u = byId.get(id);
+    return u ? [{id, email: u.email, name: u.name, synced: synced.has(id)}] : [];
+  });
+  const previous = previousId ? byId.get(previousId) : undefined;
+  const contact: Contact = {contactEmail: settings.contactEmail, contactPhone: settings.contactPhone};
   return {
     booking,
-    inviteeEmail: booking.email ?? invitee?.email ?? null,
+    contact,
+    handedOver,
+    previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name} : null,
+    inviteeEmail: booking.email ?? (invitee?.email || null),
     inviteeName: [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || 'there',
-    host: host ? {email: host.email, name: host.name} : null,
+    host: hosts[0] ? {email: hosts[0].email, name: hosts[0].name} : null,
+    hosts,
   };
 }
 
-type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
+/** `With: Ana and Ben`: who the client meets (nothing while the owner hasn't given their name). */
+const withLine = (loaded: Pick<Loaded, 'hosts'>): string[] => {
+  const names = joinNames(loaded.hosts.flatMap(h => hostNameFor(h.name) ?? []));
+  return names ? [`With: ${names}`] : [];
+};
 
-function whereLine(a: Loaded['booking']['appointment']): string {
-  if (a.locationKind === 'IN_PERSON') return a.locationText ? `Where: ${a.locationText}` : 'Where: in person (the host will tell you where).';
-  return a.meetingUrl ? `Join: ${a.meetingUrl}` : 'Join: online. The host will send the joining link before the start.';
+/** A host notice's key: the booking's own host keeps the one-host key; another host's ends in its id. */
+const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
+
+export type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
+
+/** Where the loaded booking meets: the location it chose (or, booked before step 2.4, its appointment's first). */
+export const locationOf = (b: Loaded['booking']): StoredLocation => bookingLocationOf(b, b.appointment);
+
+/** The booking's own length in minutes. */
+export const minutesOf = (b: {startsAt: Date; endsAt: Date}) => Math.round((b.endsAt.getTime() - b.startsAt.getTime()) / 60_000);
+
+/**
+ * The booking meets on the platform: it chose a platform meeting, and meetings are not known to be
+ * unavailable (no meetings package). The join page finds the meeting when it is clicked, so an email may
+ * link to it before the drain made it.
+ */
+export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(loaded.booking)) && loaded.booking.syncs[0]?.status !== 'skipped';
+
+/**
+ * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
+ * link. No token goes to Google: the details point back to the confirmation email.
+ */
+function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
+  const {booking: b} = loaded;
+  const a = b.appointment;
+  const where = locationOf(b);
+  const links: NonNullable<Notice['links']> = [];
+  if (token) links.push({label: 'Add to your calendar (Apple, Outlook)', url: siteLink(icsPath(token))});
+  links.push({
+    label: 'Add to Google Calendar',
+    url: googleCalendarUrl({
+      title: a.title,
+      startAt: b.startsAt,
+      endAt: b.endsAt,
+      timezone: b.timezone,
+      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null),
+      details: 'Join, change or cancel this booking from your confirmation email.',
+    }),
+  });
+  return links;
 }
 
-/* -------------------------------- handlers -------------------------------- */
+/** The hosts' own "add to calendar" link; none for a host whose Google calendar gets the booking by itself. */
+function hostLinks(loaded: Loaded, host: {synced: boolean}, label = 'Add to Google Calendar'): NonNullable<Notice['links']> {
+  if (host.synced) return [];
+  const {booking: b, inviteeName} = loaded;
+  const where = locationOf(b);
+  return [
+    {
+      label,
+      url: googleCalendarUrl({
+        title: `${b.appointment.title}: ${inviteeName}`,
+        startAt: b.startsAt,
+        endAt: b.endsAt,
+        timezone: b.appointment.timezone,
+        // Never the client's own number (it would be in the link).
+        location: where.kind === 'PLATFORM_MEETING' ? null : where.kind === 'PHONE_INVITEE' ? 'Phone call: you call the client' : calendarLocation(where, null),
+        details: `See this booking in your dashboard: ${siteLink('/dashboard/bookings')}`,
+      }),
+    },
+  ];
+}
 
-const ACTIVE = new Set(['CONFIRMED']);
+/**
+ * Each guest's own token for this confirmation (only the hashes kept, ONE statement), and the lines the
+ * invitee's confirmation lists them with: guests are never emailed (`email.md`), the invitee forwards them.
+ */
+async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
+  const {booking} = loaded;
+  if (!booking.guests.length) return [];
+  const platform = meetsOnPlatform(loaded);
+  const tokens = await Promise.all(booking.guests.map(g => guestConfirmationToken(booking.id, booking.version, g.position)));
+  await db.$executeRaw`
+    UPDATE "booking_guests" g SET "token_hash" = u."hash"
+    FROM unnest(${booking.guests.map(g => g.position)}::int[], ${tokens.map(t => t.hash)}::text[]) AS u("position", "hash")
+    WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
+  return [
+    '',
+    "Your guests (we don't email them: forward each one their own links; they can't change or cancel the booking):",
+    ...booking.guests.map((guest, i) => {
+      const {token} = tokens[i]!;
+      return `- ${guest.email}: calendar file ${siteLink(icsPath(token))}${platform ? `, join ${siteLink(joinPath(token))}` : ''}`;
+    }),
+  ];
+}
 
-/** `booking-emails`: one notice, sent once (columns guard each kind). */
-export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<void> {
-  const {bookingId, kind} = (data ?? {}) as {bookingId?: unknown; kind?: unknown};
-  if (!Number.isSafeInteger(bookingId) || !NOTICE_KINDS.includes(kind as NoticeKind)) throw new DontRetry('Bad job data.');
-  const loaded = await loadForEmail(db, bookingId as number);
-  if (!loaded) return; // gone: nothing to do
-  const {booking, inviteeEmail, inviteeName, host} = loaded;
+/* ------------------------------ the drain's emails ------------------------------ */
+
+/**
+ * The emails this booking is owed now, from its state (called by the outbox drain, `effects.ts`):
+ *   CONFIRMED, no confirmation yet          the confirmation (+ the host's "New booking")
+ *   CONFIRMED, moved since the last notice  "Rescheduled" (+ host)
+ *   CONFIRMED, handed to another host       "Your host has changed" (+ the new host, + the one before)
+ *   CONFIRMED, its place changed            "New address" / number / joining link (+ hosts)
+ *   CONFIRMED, was told "We missed you"     "Our mistake": the no-show was undone
+ *   CANCELLED                               "Cancelled": the hosts always, the client when the appointment says so
+ *   NO_SHOW                                 "We missed you", when the appointment says so
+ * Each at most once per start (`last_notice`). The invitee's email first: when it must be retried, it
+ * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
+ */
+export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts, contact} = loaded;
   const a = booking.appointment;
+  const where = locationOf(booking);
+  const platform = meetsOnPlatform(loaded);
+  const startMs = booking.startsAt.getTime();
   const when = formatWhen(booking.startsAt, booking.timezone);
   const hostWhen = formatWhen(booking.startsAt, a.timezone);
+  const {handedOver, previousHost} = loaded;
 
-  if (kind === 'confirmed') {
-    if (!ACTIVE.has(booking.status) || booking.confirmationSentAt) return;
+  if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
     if (inviteeEmail) {
-      // A fresh manage link: only its hash is kept. A retry makes another (the newest one works).
-      const {token, hash} = await newManageToken();
+      // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once).
+      const {token, hash} = await confirmationManageToken(booking.id, booking.version);
       const {count} = await db.booking.updateMany({
-        where: {id: booking.id, status: 'CONFIRMED', confirmationSentAt: null},
+        // Still this address: staff may correct it while this runs, and the right one then gets its own link.
+        where: {id: booking.id, status: 'CONFIRMED', confirmationSentAt: null, email: booking.email},
         data: {manageTokenHash: hash},
       });
       if (!count) return;
-      await sendNotice({
-        to: inviteeEmail,
-        subject: `Confirmed: ${a.title}`,
-        text: [
-          `Hi ${inviteeName},`,
-          '',
-          `Your booking is confirmed.`,
-          `${a.title} (${a.durationMin} minutes)`,
-          `When: ${when}`,
-          whereLine(a),
-          '',
-          'Need to cancel or reschedule? Use the link in this email (up to 4 hours before the start).',
-        ].join('\n'),
-        path: managePath(token),
-      });
+      const guests = await guestLines(db, loaded);
+      const sent = await trySend(
+        {
+          to: inviteeEmail,
+          contact,
+          subject: `Confirmed: ${a.title}`,
+          // Fixed by the booking and its version: a retry is the same email, sent once.
+          key: `booking-${booking.id}-confirmed-v${booking.version}`,
+          text: [
+            `Hi ${inviteeName},`,
+            '',
+            `Your booking is confirmed.`,
+            `${a.title} (${minutesOf(booking)} minutes)`,
+            `When: ${when}`,
+            ...withLine(loaded),
+            whereLine(where, {platform, join: siteLink(joinPath(token))}),
+            '',
+            `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
+            ...guests,
+          ].join('\n'),
+          links: calendarLinks(loaded, token),
+          path: managePath(token),
+        },
+        `confirmation ${booking.id}`
+      );
+      // Not sent (email not set up yet): the cleanup queues the booking again, with a new link.
+      if (!sent) return;
     }
-    await db.booking.updateMany({where: {id: booking.id, confirmationSentAt: null}, data: {confirmationSentAt: new Date()}});
-    if (host) {
-      // The host's lead notice: best effort (the invitee's email is what must go out).
-      await sendNotice({
-        to: host.email,
-        subject: `New booking: ${a.title}`,
-        text: [`${inviteeName} booked ${a.title}.`, `When: ${hostWhen}`, '', 'See it in your dashboard.'].join('\n'),
-        path: '/dashboard/bookings',
-      }).catch(error => console.warn(`[bookings] host notice ${booking.id}: ${(error as Error).message}`));
+    const {count: marked} = await db.booking.updateMany({
+      where: {id: booking.id, confirmationSentAt: null, email: booking.email},
+      data: {confirmationSentAt: new Date(), lastNotice: `confirmed:${startMs}`},
+    });
+    // The address was corrected while this one was going out: the next run confirms to the right one.
+    if (!marked) return;
+    // Sent again to a corrected address: the hosts heard of this booking before. Only what changed since is news.
+    const told = /^(?:confirmed|rescheduled):(\d+)$/.exec(booking.lastNotice ?? '');
+    if (told) {
+      const news = [
+        ...(Number(told[1]) === startMs
+          ? handedOver && hosts[0]
+            ? [handedToYou(loaded, hostWhen)]
+            : booking.placeChanged > 1
+              ? placeNotices(loaded, hostWhen)
+              : []
+          : movedNotices(loaded, hostWhen)),
+        ...(handedOver && previousHost ? [handedAway(loaded, previousHost)] : []),
+      ];
+      await Promise.all(news.map(notice => bestEffort(notice, `host notice ${booking.id}`)));
+      if (handedOver || booking.placeChanged) await settleChanges(db, booking);
+      return;
     }
+    // Each host's lead notice (every host of a collective booking): best effort (the invitee's email is what must go out).
+    await Promise.all(
+      hosts.map((host, i) =>
+        bestEffort(
+          {
+            to: host.email,
+            subject: `New booking: ${a.title}`,
+            key: hostKey(`booking-${booking.id}-new-host`, i, host.id),
+            text: [
+              booking.createdById ? `${a.title} (${minutesOf(booking)} minutes) was booked for ${inviteeName} by your team.` : `${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`,
+              `When: ${hostWhen}`,
+              whereLine(where, {platform}, true),
+              '',
+              'See it in your dashboard.',
+            ].join('\n'),
+            links: hostLinks(loaded, host),
+            path: '/dashboard/bookings',
+          },
+          `host notice ${booking.id}`
+        )
+      )
+    );
+    // Handed over, or given another place, before anyone heard of it: the emails above say what it is now.
+    if (handedOver || booking.placeChanged) await settleChanges(db, booking);
     return;
   }
 
-  // cancelled / rescheduled / no-show: once per kind and start.
-  const mark = `${kind}:${booking.startsAt.getTime()}`;
-  if (booking.lastNotice === mark) return;
+  let kind: Exclude<NoticeKind, 'confirmed'>;
   const notices: Notice[] = [];
+  if (booking.status === 'CONFIRMED') {
+    // They were told they missed it, and staff put that right.
+    if (booking.lastNotice === `no-show:${startMs}`) {
+      await sendNoShowUndone(db, loaded, when);
+      return;
+    }
+    // Moved since the invitee was last told (a change the drain hasn't finished, to another start).
+    if (booking.effectsVersion >= booking.version) return;
+    if (booking.lastNotice === `confirmed:${startMs}` || booking.lastNotice === `rescheduled:${startMs}`) {
+      if (handedOver) await sendHandover(db, loaded, {when, hostWhen});
+      else if (booking.placeChanged) await sendPlaceChanged(db, loaded, {when, hostWhen});
+      return;
+    }
+    kind = 'rescheduled';
+  } else if (booking.status === 'CANCELLED' && booking.cancelReason === 'paid_slot_taken') {
+    // Paid after the hold ran out and the time was gone: money arrived, so the invitee and the hosts are
+    // told whatever `notifyCancelled` says (orders-and-stock.md: never ignore money that arrived).
+    await sendRefundOwed(db, loaded, {when, hostWhen, startMs});
+    return;
+  } else if (booking.status === 'CANCELLED') {
+    // An unpaid hold that ran out, or was walked away from, was never confirmed to anyone: no email.
+    if (!booking.confirmationSentAt && booking.cancelReason !== 'invitee' && booking.cancelReason !== 'host') return;
+    kind = 'cancelled';
+  } else if (booking.status === 'NO_SHOW') {
+    if (!a.notifyNoShow || !inviteeEmail) return;
+    kind = 'no-show';
+  } else {
+    return;
+  }
+  const mark = `${kind}:${startMs}`;
+  if (booking.lastNotice === mark) return;
+  // A no-show can be undone and marked again: that is a new email, not the first one sent twice.
+  const keyBase = `booking-${booking.id}-${kind}-${startMs}${kind === 'no-show' ? `-v${booking.version}` : ''}`;
+  // Guests are never emailed (`email.md`): the invitee tells them; their calendar files follow the booking.
+  const tellGuests = booking.guests.length ? ['', "We don't email your guests: please let them know. Their calendar files now show this too."] : [];
   if (kind === 'cancelled') {
-    if (booking.status !== 'CANCELLED' || !a.notifyCancelled) return;
-    if (inviteeEmail) {
+    // The reason typed when cancelling: the hosts read it, and the invitee when a host cancelled. Those
+    // emails are templates: the text holds only tags, and the platform fills in and escapes every value.
+    const reason = booking.cancelNote?.trim() || null;
+    const byHost = booking.cancelReason === 'host';
+    // Paid for: the client is told their money comes back, the hosts that somebody must send it.
+    const refund = booking.needsRefund ? ['Your payment will be refunded.'] : [];
+    const refundOwed = booking.needsRefund ? ['', 'It was paid for, so a refund is owed. Refund it in your payment provider, then mark it as refunded in your dashboard.'] : [];
+    // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
+    if (inviteeEmail && a.notifyCancelled) {
+      notices.push(
+        reason && byHost
+          ? {
+              to: inviteeEmail,
+              contact,
+              subject: 'Cancelled: {{event}}',
+              key: `${keyBase}-invitee`,
+              text: [
+                'Hi {{invitee_name}},',
+                '',
+                'Your booking for {{event}} on {{when}} is cancelled by the host.',
+                'Their reason: {{reason}}',
+                ...refund,
+                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                ...tellGuests,
+                '',
+                'You can book another time any day.',
+              ].join('\n'),
+              path: `/book/${a.slug}/`,
+              template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: a.title, when, reason}},
+            }
+          : {
+              to: inviteeEmail,
+              contact,
+              subject: `Cancelled: ${a.title}`,
+              key: `${keyBase}-invitee`,
+              text: [
+                `Hi ${inviteeName},`,
+                '',
+                `Your booking for ${a.title} on ${when} is cancelled.`,
+                ...refund,
+                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                ...tellGuests,
+                '',
+                'You can book another time any day.',
+              ].join('\n'),
+              path: `/book/${a.slug}/`,
+            }
+      );
+    }
+    // Handed over just before: the host who had it hasn't heard, and still expects it.
+    for (const [i, host] of [...hosts, ...(previousHost ? [previousHost] : [])].entries()) {
       notices.push({
-        to: inviteeEmail,
-        subject: `Cancelled: ${a.title}`,
-        text: [`Hi ${inviteeName},`, '', `Your booking for ${a.title} on ${when} is cancelled.`, '', 'You can book another time any day.'].join('\n'),
-        path: `/book/${a.slug}/`,
+        to: host.email,
+        key: hostKey(`${keyBase}-host`, i, host.id),
+        subject: 'Cancelled: {{event}}',
+        text: [
+          byHost ? "{{invitee_name}}'s booking for {{event}} on {{when}} is cancelled." : '{{invitee_name}} cancelled their booking for {{event}} on {{when}}.',
+          ...(reason ? ['', 'Reason: {{reason}}'] : []),
+          ...refundOwed,
+        ].join('\n'),
+        path: '/dashboard/bookings',
+        template: {ref: 'booking-cancelled-host', variables: {invitee_name: inviteeName, event: a.title, when: hostWhen, ...(reason ? {reason} : {})}},
       });
     }
-    if (host) {
-      notices.push({to: host.email, subject: `Cancelled: ${a.title}`, text: `${inviteeName}'s booking for ${a.title} on ${hostWhen} is cancelled.`, path: '/dashboard/bookings'});
-    }
   } else if (kind === 'rescheduled') {
-    if (booking.status !== 'CONFIRMED') return;
     if (inviteeEmail) {
       notices.push({
         to: inviteeEmail,
+        contact,
         subject: `Rescheduled: ${a.title}`,
+        key: `${keyBase}-invitee`,
         text: [
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} is now on ${when}.`,
-          whereLine(a),
+          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`Your host is now ${hosts[0].name}.`] : withLine(loaded)),
+          whereLine(where, {platform}),
           '',
-          'To change it again, use the link in your confirmation email.',
+          'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
+          ...tellGuests,
         ].join('\n'),
+        links: calendarLinks(loaded, null),
       });
     }
-    if (host) {
-      notices.push({to: host.email, subject: `Rescheduled: ${a.title}`, text: `${inviteeName} moved ${a.title} to ${hostWhen}.`, path: '/dashboard/bookings'});
-    }
-  } else if (kind === 'no-show') {
-    if (booking.status !== 'NO_SHOW' || !a.notifyNoShow || !inviteeEmail) return;
+    notices.push(...movedNotices(loaded, hostWhen));
+    if (handedOver && previousHost) notices.push(handedAway(loaded, previousHost));
+  } else {
     notices.push({
-      to: inviteeEmail,
+      to: inviteeEmail!,
+      contact,
       subject: `We missed you: ${a.title}`,
+      key: `${keyBase}-invitee`,
       text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, '', 'You can book another time any day.'].join('\n'),
       path: `/book/${a.slug}/`,
     });
   }
   if (!notices.length) return;
-  // The invitee's first: when it fails, nothing is marked and the job tries again.
-  await sendNotice(notices[0]!);
-  await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
-  for (const notice of notices.slice(1)) {
-    await sendNotice(notice).catch(error => console.warn(`[bookings] ${kind} notice ${booking.id}: ${(error as Error).message}`));
+  // The invitee's first: marked only once it went.
+  if (await trySend(notices[0]!, `${kind} notice ${booking.id}`)) {
+    await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
+  }
+  // The rest side by side (a booking's few guests and hosts), each best effort.
+  await Promise.all(notices.slice(1).map(notice => bestEffort(notice, `${kind} notice ${booking.id}`)));
+  if (kind === 'rescheduled' && (handedOver || booking.placeChanged)) await settleChanges(db, booking);
+}
+
+/** The emails about a change of host are keyed by the booking's version: each change is told once. */
+const handoverKey = (b: Loaded['booking'], who: string) => `booking-${b.id}-handover-v${b.version}-${who}`;
+
+/** To each host: the booking is at another time (one who takes it over at the same time hears that instead). */
+function movedNotices(loaded: Loaded, hostWhen: string): Notice[] {
+  const {booking, inviteeName, hosts, handedOver} = loaded;
+  const a = booking.appointment;
+  const text = `${a.title} with ${inviteeName} is now on ${hostWhen}.\n${whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true)}`;
+  return hosts.map((host, i) =>
+    handedOver && i === 0
+      ? handedToYou(loaded, hostWhen)
+      : {to: host.email, key: hostKey(`booking-${booking.id}-rescheduled-${booking.startsAt.getTime()}-host`, i, host.id), subject: `Rescheduled: ${a.title}`, text, links: hostLinks(loaded, host, 'Add the new time to Google Calendar'), path: '/dashboard/bookings'}
+  );
+}
+
+/** To the host who takes a booking over. */
+function handedToYou(loaded: Loaded, hostWhen: string): Notice {
+  const {booking, inviteeName, hosts, previousHost} = loaded;
+  const a = booking.appointment;
+  return {
+    to: hosts[0]!.email,
+    subject: `Now yours: ${a.title}`,
+    key: handoverKey(booking, 'host'),
+    text: [
+      `${a.title} (${minutesOf(booking)} minutes) with ${inviteeName} is now yours${previousHost && hostNameFor(previousHost.name) ? `. It was with ${previousHost.name}` : ''}.`,
+      `When: ${hostWhen}`,
+      whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, true),
+      '',
+      'See it in your dashboard.',
+    ].join('\n'),
+    links: hostLinks(loaded, hosts[0]!),
+    path: '/dashboard/bookings',
+  };
+}
+
+/** To the host who had it: it is off their calendar. */
+function handedAway(loaded: Loaded, previous: NonNullable<Loaded['previousHost']>): Notice {
+  const {booking, inviteeName, hosts} = loaded;
+  const a = booking.appointment;
+  return {
+    to: previous.email,
+    subject: `No longer yours: ${a.title}`,
+    key: handoverKey(booking, 'previous'),
+    text: `${a.title} with ${inviteeName} is now with ${hostNameFor(hosts[0]?.name) ?? 'another host'}. You don't need to do anything.`,
+    path: '/dashboard/bookings',
+  };
+}
+
+/** Handed to another host at the same time: the invitee first (it is tried again when busy), then both hosts. */
+async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts, previousHost} = loaded;
+  const a = booking.appointment;
+  const host = hosts[0];
+  if (inviteeEmail && host) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `Your host has changed: ${a.title}`,
+        key: handoverKey(booking, 'invitee'),
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? 'another host'}. The time is the same.`,
+          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}),
+          '',
+          'To change or cancel it, use the link in your confirmation email.',
+        ].join('\n'),
+      },
+      `handover notice ${booking.id}`
+    );
+  }
+  const told = [...(host ? [handedToYou(loaded, at.hostWhen)] : []), ...(previousHost ? [handedAway(loaded, previousHost)] : [])];
+  await Promise.all(told.map(notice => bestEffort(notice, `handover notice ${booking.id}`)));
+  await settleChanges(db, booking);
+}
+
+/** Everyone was told of the change of host or place; one made meanwhile (a newer version) keeps its own. */
+async function settleChanges(db: PrismaClient, booking: Loaded['booking']): Promise<void> {
+  await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null, placeChanged: 0}});
+}
+
+/** What a changed place is called in an email. */
+const placeWord = (location: StoredLocation) => (location.kind === 'IN_PERSON' ? 'address' : location.kind === 'PHONE_HOST' ? 'number to call' : 'joining link');
+
+/** To each host: the booking has another address, number or link. */
+function placeNotices(loaded: Loaded, hostWhen: string): Notice[] {
+  const {booking, inviteeName, hosts} = loaded;
+  const a = booking.appointment;
+  const where = locationOf(booking);
+  return hosts.map(host => ({
+    to: host.email,
+    key: `booking-${booking.id}-place-v${booking.version}-h${host.id}`,
+    subject: `New ${placeWord(where)}: ${a.title}`,
+    text: [`${a.title} with ${inviteeName} on ${hostWhen} has a new ${placeWord(where)}. The time is the same.`, whereLine(where, {platform: meetsOnPlatform(loaded)}, true)].join('\n'),
+    path: '/dashboard/bookings',
+  }));
+}
+
+/** Another address, number or link at the same time: the client first (it is tried again when busy), then the hosts. */
+async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName} = loaded;
+  const a = booking.appointment;
+  const where = locationOf(booking);
+  const word = placeWord(where);
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `New ${word}: ${a.title}`,
+        key: `booking-${booking.id}-place-v${booking.version}-invitee`,
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your booking for ${a.title} on ${at.when} has a new ${word}. The time is the same.`,
+          whereLine(where, {platform: meetsOnPlatform(loaded)}),
+          '',
+          'The calendar file in your confirmation email now has it too. To change or cancel the booking, use the link in that email.',
+          ...(booking.guests.length ? ['', "We don't email your guests: please let them know."] : []),
+        ].join('\n'),
+      },
+      `place notice ${booking.id}`
+    );
+  }
+  // Changed on the service for all its bookings (1): the hosts are not sent an email for each.
+  if (booking.placeChanged > 1) await Promise.all(placeNotices(loaded, at.hostWhen).map(notice => bestEffort(notice, `place notice ${booking.id}`)));
+  await settleChanges(db, booking);
+}
+
+/** The client was told they missed it, and that was a mistake. Once: it marks the booking as confirmed again. */
+async function sendNoShowUndone(db: PrismaClient, loaded: Loaded, when: string): Promise<void> {
+  const {booking, inviteeEmail, inviteeName} = loaded;
+  const a = booking.appointment;
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `Our mistake: ${a.title}`,
+        key: `booking-${booking.id}-attended-v${booking.version}`,
+        text: [`Hi ${inviteeName},`, '', `We told you that you missed ${a.title} on ${when}. That was our mistake, and it is put right. You don't need to do anything.`].join('\n'),
+      },
+      `no-show correction ${booking.id}`
+    );
+  }
+  await db.booking.updateMany({where: {id: booking.id, status: 'CONFIRMED'}, data: {lastNotice: `confirmed:${booking.startsAt.getTime()}`}});
+}
+
+/**
+ * A host (or staff) writes to the client of one booking. They never see the address: a reply goes to the business's
+ * contact address, when there is one. What they wrote is a value the platform fills in and escapes, and is not kept.
+ */
+export async function sendClientMessage(db: PrismaClient, bookingId: number, from: string | null | undefined, message: string): Promise<'sent' | 'no_email' | 'not_sent'> {
+  const loaded = await loadForEmail(db, bookingId);
+  if (!loaded?.inviteeEmail) return 'no_email';
+  const {booking, contact} = loaded;
+  try {
+    await sendNotice({
+      to: loaded.inviteeEmail,
+      contact,
+      subject: 'About your booking: {{event}}',
+      // Pressed twice in a minute: one email.
+      key: `booking-${booking.id}-message-${(await sha256Hex(message)).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
+      text: ['Hi {{invitee_name}},', '{{host}} wrote to you about {{event}} on {{when}}:', '{{message}}', ...(contact.contactEmail ? ['You can reply to this email.'] : [])].join('\n\n'),
+      template: {
+        ref: 'booking-message',
+        variables: {
+          invitee_name: loaded.inviteeName,
+          host: hostNameFor(from) ?? 'Your host',
+          event: booking.appointment.title,
+          when: formatWhen(booking.startsAt, booking.timezone),
+          message,
+        },
+      },
+    });
+    return 'sent';
+  } catch (error) {
+    console.warn(`[bookings] message ${booking.id}: ${(error as Error).message}`);
+    return 'not_sent';
   }
 }
 
-/** `booking-reminders`: the reminder before the start, once per start time. */
-export async function runBookingReminder(db: PrismaClient, data: unknown): Promise<void> {
-  const {bookingId, startsAt} = (data ?? {}) as {bookingId?: unknown; startsAt?: unknown};
-  if (!Number.isSafeInteger(bookingId) || typeof startsAt !== 'number') throw new DontRetry('Bad job data.');
-  const loaded = await loadForEmail(db, bookingId as number);
-  if (!loaded) return;
-  const {booking, inviteeEmail, inviteeName, host} = loaded;
-  // Cancelled, rescheduled since (another reminder is on its way), or already sent.
-  if (booking.status !== 'CONFIRMED' || booking.startsAt.getTime() !== startsAt || booking.reminderSentAt) return;
-  if (booking.startsAt.getTime() < Date.now()) return;
+/**
+ * A paid booking that couldn't be confirmed (`paid_slot_taken`, `needs_refund`): the invitee learns the
+ * time was taken and that the payment will be refunded; each host learns a refund is owed. Once: the
+ * invitee's email marks `refund:<start>`, and every email's key is fixed by the booking.
+ */
+async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string; startMs: number}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
   const a = booking.appointment;
+  const mark = `refund:${at.startMs}`;
+  if (booking.lastNotice === mark) return;
+  const keyBase = `booking-${booking.id}-refund-owed`;
   if (inviteeEmail) {
+    // Busy or today's limit throws (the outbox tries again); refused for good is logged and the hosts still hear.
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact: loaded.contact,
+        subject: `Not booked: ${a.title}`,
+        key: `${keyBase}-invitee`,
+        text: [
+          `Hi ${inviteeName},`,
+          '',
+          `Your payment for ${a.title} on ${at.when} arrived after your hold on that time ran out, and someone else had booked it by then.`,
+          'So it is not booked, and your payment will be refunded.',
+          '',
+          'You can book another time any day.',
+        ].join('\n'),
+        path: `/book/${a.slug}/`,
+      },
+      `refund notice ${booking.id}`
+    );
+  }
+  await db.booking.update({where: {id: booking.id}, data: {lastNotice: mark}, select: {id: true}});
+  await Promise.all(
+    hosts.map((host, i) =>
+      bestEffort(
+        {
+          to: host.email,
+          subject: `Refund owed: ${a.title}`,
+          key: hostKey(`${keyBase}-host`, i, host.id),
+          text: [
+            `${inviteeName} paid for ${a.title} on ${at.hostWhen} after their hold ran out, and the time was taken by then.`,
+            'The booking is cancelled. Refund the payment in your payment provider.',
+          ].join('\n'),
+          path: '/dashboard/bookings',
+        },
+        `refund notice ${booking.id}`
+      )
+    )
+  );
+}
+
+/* ------------------------- the link, sent again ------------------------- */
+
+/** The versions a booking's confirmation may have been sent at, newest first: more than any booking is changed. */
+const LINK_TRIES = 30;
+
+/**
+ * The manage token of a confirmation that already went, so the link in it keeps working: only its hash is
+ * stored, but it is made from the booking and the version it was confirmed at, so it is found again by trying
+ * the versions. One that can't be found (the site's secret changed, a local run) is replaced: the new link
+ * works, the old one stops. Null when the booking changed meanwhile.
+ */
+async function manageLinkToken(db: PrismaClient, booking: {id: number; version: number; manageTokenHash: string | null}): Promise<string | null> {
+  if (booking.manageTokenHash) {
+    for (let v = booking.version; v >= 1 && v > booking.version - LINK_TRIES; v--) {
+      const {token, hash} = await confirmationManageToken(booking.id, v);
+      if (hash === booking.manageTokenHash) return token;
+    }
+  }
+  const {token, hash} = await confirmationManageToken(booking.id, booking.version);
+  const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'CONFIRMED', manageTokenHash: booking.manageTokenHash}, data: {manageTokenHash: hash}});
+  return count ? token : null;
+}
+
+/** Staff send a client their link again. The confirmation itself, when it never went. */
+export async function resendLink(db: PrismaClient, bookingId: number): Promise<'sent' | 'queued' | 'no_email' | 'not_sent'> {
+  const [loaded, stored] = await Promise.all([loadForEmail(db, bookingId), db.booking.findUnique({where: {id: bookingId}, select: {manageTokenHash: true}})]);
+  if (!loaded?.inviteeEmail) return 'no_email';
+  const {booking, inviteeName} = loaded;
+  const a = booking.appointment;
+  if (!booking.confirmationSentAt) {
+    await enqueueEffects(db, [bookingId]);
+    return 'queued';
+  }
+  const token = await manageLinkToken(db, {id: booking.id, version: booking.version, manageTokenHash: stored?.manageTokenHash ?? null});
+  if (!token) return 'not_sent';
+  try {
     await sendNotice({
-      to: inviteeEmail,
-      subject: `Reminder: ${a.title}`,
-      text: [`Hi ${inviteeName},`, '', `A reminder of your booking: ${a.title}.`, `When: ${formatWhen(booking.startsAt, booking.timezone)}`, whereLine(a)].join('\n'),
+      to: loaded.inviteeEmail,
+      contact: loaded.contact,
+      subject: `Your booking: ${a.title}`,
+      // Pressed twice in a minute: one email.
+      key: `booking-${booking.id}-link-${Math.floor(Date.now() / 60_000)}`,
+      text: [
+        `Hi ${inviteeName},`,
+        '',
+        'Here is the link to your booking again.',
+        `${a.title} (${minutesOf(booking)} minutes)`,
+        `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
+        ...withLine(loaded),
+        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}),
+        '',
+        `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
+      ].join('\n'),
+      links: calendarLinks(loaded, token),
+      path: managePath(token),
     });
+    return 'sent';
+  } catch (error) {
+    console.warn(`[bookings] link ${booking.id}: ${(error as Error).message}`);
+    return 'not_sent';
   }
-  await db.booking.update({where: {id: booking.id}, data: {reminderSentAt: new Date()}, select: {id: true}});
-  if (host && a.hostReminders) {
-    await sendNotice({
-      to: host.email,
-      subject: `Reminder: ${a.title} with ${inviteeName}`,
-      text: [`${a.title} with ${inviteeName}`, `When: ${formatWhen(booking.startsAt, a.timezone)}`, whereLine(a)].join('\n'),
-      path: '/dashboard/bookings',
-    }).catch(error => console.warn(`[bookings] host reminder ${booking.id}: ${(error as Error).message}`));
+}
+
+/** A client asked for their links: ONE email to that address with each of its upcoming bookings (10 at most), none when it has none. */
+export async function sendMyLinks(db: PrismaClient, email: string): Promise<void> {
+  const account = await db.user.findFirst({where: {email, status: 'active'}, select: {id: true}});
+  const [rows, settings] = await Promise.all([
+    db.booking.findMany({
+      where: {status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}, OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
+      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, appointment: {select: {title: true}}},
+      orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
+      take: 10,
+    }),
+    loadBookingSettings(db),
+  ]);
+  const links: NonNullable<Notice['links']> = [];
+  for (const row of rows) {
+    const token = await manageLinkToken(db, row);
+    if (token) links.push({label: `${row.appointment.title}, ${formatWhen(row.startsAt, row.timezone)}`, url: siteLink(managePath(token))});
   }
+  if (!links.length) return;
+  await bestEffort(
+    {
+      to: email,
+      contact: settings,
+      subject: links.length === 1 ? 'The link to your booking' : 'The links to your bookings',
+      key: `booking-${rows[0]!.id}-find-${Math.floor(Date.now() / 60_000)}`,
+      text: ['Hi,', '', `You asked for the ${links.length === 1 ? 'link to your booking' : 'links to your bookings'}. Open one to see, move or cancel it.`, '', "If you didn't ask for this, you can ignore this email."].join('\n'),
+      links,
+    },
+    'find links'
+  );
+}
+
+/* -------------------------------- handlers -------------------------------- */
+
+/**
+ * `booking-emails`: jobs sent before the outbox (`{bookingId, kind}`) may still be waiting on the live
+ * site. Each queues its booking for the drain, which sends whatever the booking is owed.
+ */
+export async function runBookingEmail(db: PrismaClient, data: unknown): Promise<void> {
+  const {bookingId} = (data ?? {}) as {bookingId?: unknown};
+  if (!Number.isSafeInteger(bookingId)) throw new DontRetry('Bad job data.');
+  await enqueueEffects(db, [bookingId as number]);
 }
 
 /** `booking-cleanup` (every 15 minutes): bounded batches, safe to repeat. */
 export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   const now = new Date();
-  // 1. Unpaid holds past their time free their seat.
+  // 1. Unpaid holds past their time free their seat (the booking and its interval, in one statement).
   await db.$executeRaw`
-    UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout',
-      "cancelled_at" = ${now}, "updated_at" = ${now}
-    WHERE "id" IN (
-      SELECT "id" FROM "bookings"
-      WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
-      ORDER BY "hold_expires_at" LIMIT 200
-    )`;
-  // 2. The rate-limit ledger keeps a day.
+    WITH c AS (
+      UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout',
+        "cancelled_at" = ${now}, "version" = "version" + 1, "updated_at" = ${now}
+      WHERE "id" IN (
+        SELECT "id" FROM "bookings"
+        WHERE "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
+        ORDER BY "hold_expires_at" LIMIT 200
+      )
+        -- Again on the row itself: a payment confirmed meanwhile (its row re-read once its lock is free)
+        -- must stay confirmed. The subquery's answer alone is from before that payment.
+        AND "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
+      RETURNING "id"
+    ),
+    ${releaseHosts(Prisma.sql`c`)},
+    -- A hold made through a single-use link gives the link its use back.
+    ${linkUsesBack(Prisma.sql`c`)}
+    SELECT count(*) FROM h`;
+  // 2. The rate-limit ledger keeps a day. Up to 50,000 rows a run (200,000 an hour at one run per 15 minutes),
+  //    so it keeps up with the booking routes at their busiest, in ONE statement on `booking_attempts_created_at_idx`.
+  //    Only rows a day old are touched, and nothing else locks them: no booking waits on it.
   await db.$executeRaw`
     DELETE FROM "booking_attempts" WHERE "id" IN (
       SELECT "id" FROM "booking_attempts" WHERE "created_at" < ${new Date(now.getTime() - 86_400_000)}
-      ORDER BY "created_at" LIMIT 5000
+      ORDER BY "created_at" LIMIT 50000
     )`;
-  // 3. Confirmations whose job never got out (the platform was down, a send was refused).
-  const missed = await db.booking.findMany({
-    where: {
-      status: 'CONFIRMED',
-      confirmationSentAt: null,
-      createdAt: {lt: new Date(now.getTime() - 10 * 60_000), gt: new Date(now.getTime() - 3 * 86_400_000)},
-      startsAt: {gt: now},
-    },
-    select: {id: true},
-    orderBy: {id: 'asc'},
-    take: 5,
-  });
-  for (const row of missed) {
-    await sendJob(baseUrl(), 'booking-emails', {bookingId: row.id, kind: 'confirmed'}, {key: `confirmed-${row.id}-retry`, label: `Booking #${row.id} confirmation (again)`}).catch(
-      error => console.warn(`[bookings] re-send ${row.id}: ${(error as Error).message}`)
-    );
-  }
-}
-
-/* -------------------------------- senders -------------------------------- */
-// Called by routes and payment hooks AFTER the database write. Never throw: the booking stands
-// either way, and the cleanup job re-sends a confirmation that did not get out.
-
-const reminderKey = (id: number, startsAt: Date) => `remind-${id}-${startsAt.getTime()}`;
-
-async function quietly(what: string, send: () => Promise<unknown>) {
-  try {
-    await send();
-  } catch (error) {
-    console.warn(`[bookings] ${what}: ${(error as Error).message}`.slice(0, 300));
-  }
-}
-
-async function scheduleReminder(requestUrl: string, booking: {id: number; startsAt: Date}, reminderMin: number | null) {
-  if (!reminderMin) return;
-  const at = new Date(booking.startsAt.getTime() - reminderMin * 60_000);
-  if (at.getTime() < Date.now() + 60_000) return; // too close: the confirmation says it all
-  await quietly('reminder', () =>
-    sendJob(requestUrl, 'booking-reminders', {bookingId: booking.id, startsAt: booking.startsAt.getTime()}, {
-      at,
-      key: reminderKey(booking.id, booking.startsAt),
-      label: `Reminder · booking #${booking.id}`,
-    })
-  );
-}
-
-/** A booking became CONFIRMED (free booking, or paid). */
-export async function afterConfirmed(requestUrl: string | null, booking: {id: number; startsAt: Date}, reminderMin: number | null) {
-  const url = requestUrl ?? baseUrl();
-  await quietly('confirmation', () =>
-    sendJob(url, 'booking-emails', {bookingId: booking.id, kind: 'confirmed'}, {key: `confirmed-${booking.id}`, label: `Booking #${booking.id} confirmation`})
-  );
-  await scheduleReminder(url, booking, reminderMin);
-}
-
-/** A booking was cancelled (by the invitee or the host). */
-export async function afterCancelled(requestUrl: string, booking: {id: number; startsAt: Date}) {
-  await quietly('cancel reminder', () => cancelJob(requestUrl, {list: 'booking-reminders', key: reminderKey(booking.id, booking.startsAt)}));
-  await quietly('cancel notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'cancelled'}, {key: `cancelled-${booking.id}`, label: `Booking #${booking.id} cancelled`})
-  );
-}
-
-/** A booking moved from `oldStart` to `booking.startsAt`. */
-export async function afterRescheduled(requestUrl: string, booking: {id: number; startsAt: Date}, oldStart: Date, reminderMin: number | null) {
-  await quietly('cancel reminder', () => cancelJob(requestUrl, {list: 'booking-reminders', key: reminderKey(booking.id, oldStart)}));
-  await scheduleReminder(requestUrl, booking, reminderMin);
-  await quietly('reschedule notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'rescheduled'}, {
-      key: `rescheduled-${booking.id}-${booking.startsAt.getTime()}`,
-      label: `Booking #${booking.id} rescheduled`,
-    })
-  );
-}
-
-/** The host marked a booking as a no-show. */
-export async function afterNoShow(requestUrl: string, booking: {id: number}) {
-  await quietly('no-show notice', () =>
-    sendJob(requestUrl, 'booking-emails', {bookingId: booking.id, kind: 'no-show'}, {key: `no-show-${booking.id}`, label: `Booking #${booking.id} no-show`})
-  );
+  // 3. Confirmations that never went out (email wasn't set up, the drain gave up): queue them again. A run
+  //    that FINISHED without sending (`effects_version` reached: email not set up) never sent it: any time in
+  //    3 days. One that did NOT finish may have sent it and lost the write after: only within 23 hours, while
+  //    the platform still answers the same email key with "already sent" (24 hours), never a second email.
+  //    Ones already waiting in the outbox are left to their back-off (never started over, never in the way of
+  //    the rest), so a few that keep failing can't hold the others back. Partial index
+  //    `bookings_unconfirmed_created_at_idx` (created_at): a handful of rows, not every confirmed booking.
+  const missed = await db.$queryRaw<{id: number}[]>`
+    SELECT b."id" FROM "bookings" b
+    WHERE b."status" = 'CONFIRMED' AND b."confirmation_sent_at" IS NULL AND b."starts_at" > ${now}
+      AND b."created_at" < ${new Date(now.getTime() - 10 * 60_000)} AND b."created_at" > ${new Date(now.getTime() - 3 * 86_400_000)}
+      AND b."created_at" > CASE WHEN b."effects_version" >= b."version" THEN ${new Date(now.getTime() - 3 * 86_400_000)}::timestamptz
+                                ELSE ${new Date(now.getTime() - 23 * 3_600_000)}::timestamptz END
+      AND NOT EXISTS (SELECT 1 FROM "booking_fx_queue" q WHERE q."booking_id" = b."id")
+    ORDER BY b."created_at" LIMIT 100`;
+  if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
+  // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
+  //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`).
+  await db.$executeRaw`
+    DELETE FROM "booking_notices" WHERE "id" IN (
+      SELECT "id" FROM "booking_notices" WHERE "status" <> 'pending' AND "due_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
+      ORDER BY "due_at" LIMIT 5000
+    )`;
+  // 5. Single-use links go 30 days after they expired (used up or not), 5,000 at a time (index `one_off_links_expires_at_idx`).
+  await db.$executeRaw`
+    DELETE FROM "one_off_links" WHERE "id" IN (
+      SELECT "id" FROM "one_off_links" WHERE "expires_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
+      ORDER BY "expires_at" LIMIT 5000
+    )`;
+  // 6. Webhook deliveries go 30 days after they were made (delivered or not), 5,000 at a time (step 2.6).
+  await purgeWebhookDeliveries(db, now);
+  // 7. Calendar and meeting sync rows go 90 days after their booking ended (docs/CALENDLY-PARITY-DESIGN.md),
+  //    5,000 at a time: read in booking order on `booking_syncs_booking_id_host_id_target_key`, each booking by its
+  //    primary key. The oldest bookings come first and their rows go, so a run reads little past what it deletes.
+  await db.$executeRaw`
+    DELETE FROM "booking_syncs" WHERE "id" IN (
+      SELECT s."id" FROM "booking_syncs" s JOIN "bookings" b ON b."id" = s."booking_id"
+      WHERE b."ends_at" < ${new Date(now.getTime() - 90 * 86_400_000)}
+      ORDER BY s."booking_id" LIMIT 5000
+    )`;
+  // 8. The Google calendar of an account that is gone, and what it blocked (a handful of rows; accounts are the platform's
+  //    to delete, so nothing cascades).
+  await db.$executeRaw`
+    WITH c AS (DELETE FROM "host_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id") RETURNING "host_id")
+    DELETE FROM "busy_blocks" WHERE "kind" = 2 AND "host_id" IN (SELECT "host_id" FROM c)`;
+  // 9. A host's interval of a booking that is no longer on (cancelled, a released hold) goes 13 months after it
+  //    ended (the design keeps `booking_hosts` 13 months), 5,000 at a time (partial index
+  //    `booking_hosts_blocked_to_inactive_idx`). Active ones stay: they say who a booking is with.
+  await db.$executeRaw`
+    DELETE FROM "booking_hosts" WHERE ("booking_id", "host_id") IN (
+      SELECT "booking_id", "host_id" FROM "booking_hosts"
+      WHERE NOT "active" AND "blocked_to" < ${new Date(now.getTime() - 395 * 86_400_000)}
+      ORDER BY "blocked_to" LIMIT 5000
+    )`;
 }

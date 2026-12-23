@@ -144,8 +144,6 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const read = await new Browser(app).get('/site-api/appointments/intro-call');
     const [q] = read.json.appointment.questions as {id: number; options: string[]}[];
     expect(q!.options).toEqual(['Morning', 'Evening']);
-    // The old array column is no longer written.
-    expect(await db.inviteeQuestion.findFirstOrThrow({where: {id: q!.id}, select: {options: true}})).toEqual({options: []});
 
     const wrong = await new Browser(app).post('/site-api/bookings', guest({answers: {[q!.id]: 'Afternoon'}}));
     expect(wrong.status).toBe(422);
@@ -231,7 +229,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const staffRow = (await admin.get('/site-api/bookings/admin?when=all')).json.items as {answersExcerpt: string}[];
     expect(staffRow[0]!.answersExcerpt).toBe('Topic: Pricing');
     expect(booked.json.booking).toMatchObject({status: 'CONFIRMED', startsAt: slot()});
-    expect((booked.json.booking as {appointment: {meetingUrl: string}}).appointment.meetingUrl).toBe('https://meet.example.test/room');
+    // The host's own link (the old `meetingUrl` became a LINK location): shown once it is confirmed.
+    expect((booked.json.booking as {location: unknown}).location).toEqual({kind: 'LINK', value: 'https://meet.example.test/room'});
     // The confirmation job ran (locally): a manage link to the guest, a lead notice to the host.
     expect(manageToken('maria@example.test')).toMatch(/^[A-Za-z0-9_-]{43}$/);
     expect(emails.some(e => e.to === 'admin@example.test' && e.path === '/dashboard/bookings')).toBe(true);
@@ -250,6 +249,52 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     // A slot that is not on the grid.
     const offGrid = await visitor.post('/site-api/bookings', guest({start: slot(10).replace(':00:00', ':17:00'), email: 'li@example.test', answers: {[qid]: 'x'}}));
     expect(offGrid.status).toBe(409);
+  });
+
+  it('a repeat client: once their session has ended they book the same appointment again; never two upcoming at once', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const visitor = new Browser(app, '198.51.100.70');
+    expect((await visitor.post('/site-api/bookings', guest())).status).toBe(201);
+    // (While it is still to come, the same email again is 409 already_booked: the test above; the guest
+    // address limit is 3 an hour, so this one books three times.)
+
+    // The session took place (it is in the past now).
+    const first = await db.booking.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {id: true}});
+    const past = new Date(Date.now() - 3 * 86_400_000);
+    const pastEnd = new Date(past.getTime() + 3_600_000);
+    await db.booking.update({where: {id: first.id}, data: {startsAt: past, endsAt: pastEnd}});
+    await db.bookingHost.updateMany({where: {bookingId: first.id}, data: {blockedFrom: past, blockedTo: pastEnd}});
+
+    // Next week's session: booked (it was 409 already_booked for ever).
+    const again = await visitor.post('/site-api/bookings', guest({start: slot(12)}));
+    expect(again.status).toBe(201);
+    expect(await db.booking.count({where: {email: 'maria@example.test', status: 'CONFIRMED'}})).toBe(2);
+    // And still never two to come at once.
+    expect((await visitor.post('/site-api/bookings', guest({start: slot(14)}))).json.error).toBe('already_booked');
+
+    // A signed-in client too (one per account).
+    expect((await member.post('/site-api/bookings', guest({start: slot(15), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
+    const mine = await db.booking.findFirstOrThrow({where: {userId: await userId('member@example.test')}, select: {id: true}});
+    await db.booking.update({where: {id: mine.id}, data: {startsAt: new Date(past.getTime() + 7_200_000), endsAt: new Date(pastEnd.getTime() + 7_200_000)}});
+    await db.bookingHost.updateMany({where: {bookingId: mine.id}, data: {blockedFrom: new Date(past.getTime() + 7_200_000), blockedTo: new Date(pastEnd.getTime() + 7_200_000)}});
+    expect((await member.post('/site-api/bookings', guest({start: slot(16), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
+
+    // Two bookings of one person at once, at different times: exactly one (the unique index holds).
+    const racers = await Promise.all(
+      [17, 18, 19].map((h, i) => new Browser(app, `198.51.100.${80 + i}`).post('/site-api/bookings', guest({start: slot(h), email: 'race@example.test'})))
+    );
+    expect(racers.map(r => r.status).sort()).toEqual([201, 409, 409]);
+  });
+
+  it('a signed-in booker counts for their account, not the shared IP (an office behind one address)', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: [], capacity: 30}));
+    const office = '198.51.100.99';
+    // Ten guests from the office's one address: the IP's limit is reached.
+    for (let i = 0; i < 10; i++) expect((await new Browser(app, office).post('/site-api/bookings', guest({start: slot(8 + (i % 10)), email: `g${i}@example.test`}))).status).toBe(201);
+    expect((await new Browser(app, office).post('/site-api/bookings', guest({start: slot(18), email: 'g10@example.test'}))).status).toBe(429);
+    // A colleague signed in from the same address still books (their own account's limit).
+    const colleague = await signedIn(app, 'colleague@example.test', undefined, office);
+    expect((await colleague.post('/site-api/bookings', guest({start: slot(19), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
   });
 
   it('group slots fill up seat by seat', async () => {
@@ -277,7 +322,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     expect((await member.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(403);
     expect((await admin.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(200);
-    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false});
+    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false, contactEmail: null, contactPhone: null, privacyUrl: null});
     const refused = await new Browser(app, '198.51.100.9').post('/site-api/bookings', guest());
     expect(refused.status).toBe(401);
     expect(refused.json.error).toBe('sign_in_required');
@@ -326,9 +371,9 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await member.get('/site-api/bookings/admin')).status).toBe(403);
     const all = await admin.get('/site-api/bookings/admin?when=upcoming&tz=UTC');
     expect(all.status).toBe(200);
-    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string; locationKind: string; meetingUrl: string}; answersExcerpt: string | null}[];
+    const rows = all.json.items as {id: number; invitee: {email: string}; appointment: {slug: string}; location: unknown; answersExcerpt: string | null}[];
     expect(rows).toHaveLength(2);
-    expect(rows[0]!.appointment).toMatchObject({locationKind: 'ONLINE', meetingUrl: 'https://meet.example.test/room', locationText: null});
+    expect(rows[0]!.location).toEqual({kind: 'LINK', value: 'https://meet.example.test/room'});
     expect(rows[0]!.answersExcerpt).toBeNull();
     // Owner's rule: only the owner sees full addresses.
     expect(rows.map(r => r.invitee.email).sort()).toEqual(['l•••@example.test', 'm•••@example.test']);
@@ -414,5 +459,128 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     // A guest cannot book a paid appointment.
     const refused = await new Browser(app, '198.51.100.13').post('/site-api/bookings', guest({start: slot(12)}));
     expect(refused.status).toBe(401);
+  });
+
+  it('a booking attempt without an Idempotency-Key is refused (400), and one key books once', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const visitor = new Browser(app, '198.51.100.20');
+    const none = await visitor.request('POST', '/site-api/bookings', guest(), {'idempotency-key': ''});
+    expect(none.status).toBe(400);
+    expect(none.json.error).toBe('idempotency_key_required');
+    const key = {'idempotency-key': 'retry-key-0123456789'};
+    expect((await visitor.request('POST', '/site-api/bookings', guest(), key)).status).toBe(201);
+    expect((await visitor.request('POST', '/site-api/bookings', guest(), key)).status).toBe(201); // the same answer, not a second booking
+    expect(await db.booking.count({where: {email: 'maria@example.test'}})).toBe(1);
+  });
+
+  it('a payment that arrives after its time was taken: CANCELLED paid_slot_taken, needs_refund, invitee and host told', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    // Someone else booked the time once the unpaid hold had run out.
+    expect((await new Browser(app, '198.51.100.21').post('/site-api/bookings', guest())).status).toBe(201);
+    const other = await db.booking.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {id: true}});
+    const seat = await db.bookingHost.findFirstOrThrow({where: {bookingId: other.id}});
+    const memberId = await userId('member@example.test');
+    const late = await db.booking.create({
+      data: {
+        appointmentId,
+        startsAt: new Date(slot()),
+        endsAt: new Date(new Date(slot()).getTime() + 3600_000),
+        userId: memberId,
+        status: 'CANCELLED',
+        cancelReason: 'payment_timeout',
+        cancelledAt: new Date(),
+        priceKey: 'consult-50',
+        checkoutId: 'pcs_latecheckout1',
+      },
+      select: {id: true},
+    });
+    await db.bookingHost.create({
+      data: {...seat, bookingId: late.id, active: false, holdUntil: new Date(Date.now() - 60_000), countedAt: null},
+    });
+    emails.length = 0;
+    const paid = await confirmPaidBooking({
+      id: 'pcs_latecheckout1',
+      mode: 'test',
+      status: 'paid',
+      price: 'consult-50',
+      quantity: 1,
+      email: 'member@example.test',
+      amountCents: 5000,
+      currency: 'USD',
+      paidAt: new Date().toISOString(),
+      subscription: null,
+      metadata: {bookingId: String(late.id)},
+      customerRef: String(memberId),
+    });
+    expect(paid).toBe(false);
+    const row = await db.booking.findUniqueOrThrow({where: {id: late.id}});
+    expect([row.status, row.cancelReason, row.needsRefund]).toEqual(['CANCELLED', 'paid_slot_taken', true]);
+    expect((await db.bookingHost.findFirstOrThrow({where: {bookingId: late.id}})).active).toBe(false);
+    // The booking that holds the time is untouched.
+    expect((await db.booking.findUniqueOrThrow({where: {id: other.id}})).status).toBe('CONFIRMED');
+    expect(emails.some(e => e.to === 'member@example.test' && e.subject?.startsWith('Not booked'))).toBe(true);
+    expect(emails.some(e => e.to === 'admin@example.test' && e.subject?.startsWith('Refund owed'))).toBe(true);
+  });
+
+  it('a payment that arrives after its hold ran out, while the time is still free, confirms it', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    const memberId = await userId('member@example.test');
+    const late = await db.booking.create({
+      data: {
+        appointmentId,
+        startsAt: new Date(slot(14)),
+        endsAt: new Date(new Date(slot(14)).getTime() + 3600_000),
+        userId: memberId,
+        status: 'CANCELLED',
+        cancelReason: 'payment_timeout',
+        cancelledAt: new Date(),
+        priceKey: 'consult-50',
+        // The write of the checkout id was lost: found through the checkout's metadata, for this buyer only.
+        checkoutId: null,
+      },
+      select: {id: true},
+    });
+    const checkout = (customerRef: string) => ({
+      id: 'pcs_latecheckout2',
+      mode: 'test' as const,
+      status: 'paid' as const,
+      price: 'consult-50',
+      quantity: 1,
+      email: 'member@example.test',
+      amountCents: 5000,
+      currency: 'USD',
+      paidAt: new Date().toISOString(),
+      subscription: null,
+      metadata: {bookingId: String(late.id)},
+      customerRef,
+    });
+    expect(await confirmPaidBooking(checkout(String(memberId + 999)))).toBe(false); // another buyer
+    expect(await confirmPaidBooking(checkout(String(memberId)))).toBe(true);
+    const row = await db.booking.findUniqueOrThrow({where: {id: late.id}});
+    expect([row.status, row.checkoutId, row.needsRefund]).toEqual(['CONFIRMED', 'pcs_latecheckout2', false]);
+  });
+
+  it('a booking reads LIVE and the price keys fresh: a stale cached appointment never takes a booking or books a paid one free', async () => {
+    const created = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    const appointmentId = (created.json.appointment as {id: number}).id;
+    // The first booking warms the cached public view (a day long).
+    expect((await new Browser(app, '198.51.100.31').post('/site-api/bookings', guest({email: 'a@example.test', start: slot(9)}))).status).toBe(201);
+
+    // Unpublished, and the clear missed (another location's cache, a failed del): the cache still says LIVE.
+    await db.appointment.update({where: {id: appointmentId}, data: {status: 'DRAFT'}});
+    // Moving the booking made before is refused the same way (the move reads it fresh too).
+    const moved = await new Browser(app, '198.51.100.31').post(`/site-api/bookings/by-token/${manageToken('a@example.test')}/reschedule`, {start: slot(15)});
+    expect([moved.status, moved.json.error]).toEqual([409, 'not_bookable']);
+    const closed = await new Browser(app, '198.51.100.32').post('/site-api/bookings', guest({email: 'b@example.test', start: slot(11)}));
+    expect([closed.status, closed.json.error]).toEqual([404, 'not_found']);
+
+    // Live again and now paid, the cache still free: a guest is asked to sign in and pay, never booked free.
+    await db.appointment.update({where: {id: appointmentId}, data: {status: 'LIVE'}});
+    await db.appointmentPrice.create({data: {appointmentId, priceKey: 'consult-50'}});
+    const paid = await new Browser(app, '198.51.100.33').post('/site-api/bookings', guest({email: 'c@example.test', start: slot(13)}));
+    expect([paid.status, paid.json.error]).toEqual([401, 'sign_in_required']);
+    expect(await db.booking.count({where: {appointmentId}})).toBe(1);
   });
 });

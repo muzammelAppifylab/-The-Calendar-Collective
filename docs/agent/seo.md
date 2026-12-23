@@ -1,6 +1,6 @@
 ---
 title: SEO: public pages search engines and social apps understand
-read-when: before adding or renaming a public page, changing a title or description, a URL, a social card, the sitemap, robots.txt or the RSS feed
+read-when: before adding or renaming a public page, a blog post or a content collection in the repo, changing a title or description, a URL, a social card, the sitemap, robots.txt or the RSS feed
 ---
 The public side of this app (home, about, blog, jobs) is real HTML at real URLs: prerendered or
 rendered on the server, never painted by JavaScript. Keep it so. The sign-in pages, the
@@ -74,6 +74,18 @@ portal and the Site API stay out of search.
 - `/rss.xml` (`src/pages/rss.xml.ts`, prerendered): the 20 newest posts; every page links it.
 - Don't add `public/robots.txt` or `public/sitemap.xml` copies (they would clash with the
   routes). `/.well-known/` files only when the owner asks (domain verification).
+
+## Content in the repo: blog posts and collections
+- **A blog post: add a Markdown file** `src/content/blog/<slug>.md` (the file name is the URL;
+  never rename a published one). Front matter is checked at build by `src/content.config.ts` (read it):
+  `title`, `description`, `publishedAt` required; a `cover` file in `src/assets/blog/` (1200×630) is optimised at build;
+  `draft: true` shows only in the Preview. Headings from `##`. It goes live with the next Publish, with the list, RSS,
+  sitemap and home page. No blog/CMS API: never fetch posts. Never paste untrusted HTML into Markdown.
+- **A collection of content in the repo** (team, FAQ, services): a content collection in
+  `src/content.config.ts` like `blog` (`glob()` for Markdown, `file()` for one JSON/YAML file)
+  with a strict schema, read with `getCollection()` in a prerendered page. Create the data file
+  FIRST, then the collection (one added before its file exists stays empty until `{{PREVIEW_COMMAND}} restart`).
+  Content the OWNER edits on the live site (without a Publish) is not a collection: it is a table (`database.md`).
 
 ## Check before "done"
 `npm run build`, then in the Preview: view the page source (one `<title>`, a description, one

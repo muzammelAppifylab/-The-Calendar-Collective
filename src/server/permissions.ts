@@ -38,6 +38,7 @@ export const CATALOGUE = definePermissions({
     description: 'Create and edit appointments they host themselves.',
     group: 'Appointments',
     ability: 'manageOwnAppointments',
+    roles: ['admin', 'host'],
   },
   /** Magic Slot appointments: create, switch to and edit (owners and admins). */
   MAGIC_SLOT_MANAGE: {
@@ -47,6 +48,42 @@ export const CATALOGUE = definePermissions({
     group: 'Appointments',
     ability: 'manageMagicSlots',
     roles: ['admin'],
+  },
+  /** Every host's availability schedules and time off (`/dashboard/availability`). */
+  SCHEDULE_MANAGE: {
+    codename: 'site:schedule:manage',
+    title: 'Manage availability',
+    description: "Create, edit and delete every host's schedules and time off.",
+    group: 'Appointments',
+    ability: 'manageSchedules',
+    roles: ['admin'],
+  },
+  /** The same, only for the user's own schedules and time off (give it to hosts who are not admins). */
+  SCHEDULE_MANAGE_OWN: {
+    codename: 'site:schedule:manage_own',
+    title: 'Manage own availability',
+    description: 'Create, edit and delete their own schedules and time off.',
+    group: 'Appointments',
+    ability: 'manageOwnSchedules',
+    roles: ['admin', 'host'],
+  },
+  /** Every host's public page and profile (`/dashboard/profile`, `/u/<slug>/`). */
+  HOST_PROFILE_MANAGE: {
+    codename: 'site:host_profile:manage',
+    title: 'Manage host pages',
+    description: "Edit every host's public page: its address, bio and time zone.",
+    group: 'Appointments',
+    ability: 'manageHostProfiles',
+    roles: ['admin'],
+  },
+  /** The same, only for the user's own page (give it to hosts who are not admins). */
+  HOST_PROFILE_MANAGE_OWN: {
+    codename: 'site:host_profile:manage_own',
+    title: 'Manage own host page',
+    description: 'Edit their own public page: its address, bio and time zone.',
+    group: 'Appointments',
+    ability: 'manageOwnHostProfile',
+    roles: ['admin', 'host'],
   },
   /** See every booking (the leads list). */
   BOOKING_READ: {
@@ -64,12 +101,13 @@ export const CATALOGUE = definePermissions({
     description: 'See bookings of appointments they host.',
     group: 'Bookings',
     ability: 'seeOwnBookings',
+    roles: ['admin', 'host'],
   },
-  /** Cancel bookings and mark no-shows. */
+  /** Book for clients, move, hand over and cancel bookings, mark no-shows. */
   BOOKING_MANAGE: {
     codename: 'site:booking:manage',
     title: 'Manage bookings',
-    description: 'Cancel any booking and mark no-shows.',
+    description: 'Book for clients, move or cancel any booking, hand it to another host, and mark no-shows.',
     group: 'Bookings',
     ability: 'manageBookings',
     roles: ['admin'],
@@ -78,9 +116,10 @@ export const CATALOGUE = definePermissions({
   BOOKING_MANAGE_OWN: {
     codename: 'site:booking:manage_own',
     title: 'Manage own bookings',
-    description: 'Cancel and mark no-shows on bookings of appointments they host.',
+    description: 'Book clients into appointments they host, and move, cancel or mark no-shows on those bookings.',
     group: 'Bookings',
     ability: 'manageOwnBookings',
+    roles: ['admin', 'host'],
   },
   /**
    * Full email addresses of invitees in the bookings list (others see `m•••@example.com`).
@@ -94,6 +133,26 @@ export const CATALOGUE = definePermissions({
     group: 'Bookings',
     ability: 'seeBookingEmails',
   },
+  /**
+   * CSV exports of bookings and contacts (step 2.9): personal data leaving the site, so a codename of its own
+   * (docs/agent/security.md "PII"). An export holds only what the viewer may read (`site:booking:read` / `_own`).
+   */
+  BOOKING_EXPORT: {
+    codename: 'site:booking:export',
+    title: 'Export bookings',
+    description: 'Download every booking and contact they can see as a CSV file.',
+    group: 'Bookings',
+    ability: 'exportBookings',
+    roles: ['admin'],
+  },
+  /** The same, for the bookings of appointments they host (and those bookings' people). */
+  BOOKING_EXPORT_OWN: {
+    codename: 'site:booking:export_own',
+    title: 'Export own bookings',
+    description: 'Download the bookings and contacts of appointments they host as a CSV file.',
+    group: 'Bookings',
+    ability: 'exportOwnBookings',
+  },
   /** Site-wide booking settings (guest booking on/off). */
   BOOKING_SETTINGS: {
     codename: 'site:booking:settings',
@@ -101,6 +160,66 @@ export const CATALOGUE = definePermissions({
     description: 'Turn guest booking on or off for the whole site.',
     group: 'Bookings',
     ability: 'manageBookingSettings',
+    roles: ['admin'],
+  },
+  /**
+   * Outgoing webhooks (`/dashboard/webhooks`, step 2.6): where booking events are sent, their signing
+   * secrets, test sends, the delivery log. A webhook sends booking data out of the site, so no role gets
+   * it by default (owners hold `*`); an owner may grant it.
+   */
+  WEBHOOK_MANAGE: {
+    codename: 'site:webhook:manage',
+    title: 'Manage webhooks',
+    description: 'Send booking events to other services: add, change, test and remove webhooks and see their deliveries.',
+    group: 'Integrations',
+    ability: 'manageWebhooks',
+  },
+  /**
+   * See the booking setup without changing it: appointments (Magic Slots included), availability, automations,
+   * single-use links, host pages and limits, booking settings. Every GET of those screens lets it in and shows every
+   * host's rows; every write still needs its manage codename (`src/server/read-access.ts`). The store preview's
+   * read-only demo admin holds it (`prisma/demo-login.sql`).
+   */
+  SETUP_READ: {
+    codename: 'site:setup:read',
+    title: 'See the booking setup',
+    description: 'See every appointment, availability, automation, single-use link, host page and the booking settings, without changing them.',
+    group: 'Appointments',
+    ability: 'seeSetup',
+    roles: ['admin'],
+  },
+  /**
+   * See the webhooks and their deliveries without changing them (never a signing secret: only its last 4). Like
+   * `site:webhook:manage`, no role gets it by default (owners hold `*`): a webhook's address can carry a token.
+   */
+  WEBHOOK_READ: {
+    codename: 'site:webhook:read',
+    title: 'See webhooks',
+    description: 'See the webhooks and their deliveries, without changing them or seeing their secrets.',
+    group: 'Integrations',
+    ability: 'seeWebhooks',
+  },
+
+  // ---- Payments (docs/agent/payments-providers.md) ----
+  /**
+   * The Payments screen (`/dashboard/payments`): how paid bookings are paid (the built-in payments, or the
+   * owner's own Ezypay, Stripe or PayPal) and the provider's prices. Changes where the money goes.
+   */
+  PAYMENTS_MANAGE: {
+    codename: 'site:payments:manage',
+    title: 'Manage payments',
+    description: 'Choose how paid bookings are paid (built-in, Ezypay, Stripe or PayPal) and make their prices.',
+    group: 'Payments',
+    ability: 'managePayments',
+    roles: ['admin'],
+  },
+  /** Open the Payments screen without changing it (the store preview's read-only demo admin has it). */
+  PAYMENTS_VIEW: {
+    codename: 'site:payments:view',
+    title: 'See payment settings',
+    description: 'See which payment provider is chosen, whether its keys are set, and its prices. Never a key.',
+    group: 'Payments',
+    ability: 'seePayments',
     roles: ['admin'],
   },
 });

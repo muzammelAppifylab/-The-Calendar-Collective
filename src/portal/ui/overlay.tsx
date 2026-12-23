@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import {createPortal} from 'react-dom';
 
 import {Button, IconButton} from './button';
 import {Notice} from './display';
@@ -141,6 +142,8 @@ type ConfirmOptions = {
   body?: ReactNode;
   /** The confirm button's label: the verb ("Delete job", "Suspend Sam"). */
   confirmLabel: string;
+  /** The other button, when "Cancel" would not say what it does. */
+  cancelLabel?: string;
   /** While `action` runs ("Deleting…"). */
   pendingLabel?: string;
   /** `danger` (default) for destructive actions, `primary` for the rest. */
@@ -211,7 +214,7 @@ export function ConfirmProvider({children}: {children: ReactNode}) {
         footer={
           <>
             <Button variant="secondary" onClick={() => close(false)} disabled={pending}>
-              Cancel
+              {request?.cancelLabel ?? 'Cancel'}
             </Button>
             <Button variant={request?.tone ?? 'danger'} pending={pending} pendingLabel={request?.pendingLabel} onClick={() => void run()}>
               {request?.confirmLabel}
@@ -277,8 +280,19 @@ export function ToastProvider({children}: {children: ReactNode}) {
 // ------------------------------------------------------------------ menu --
 
 export type MenuItem =
-  | {label: string; icon?: IconName; onSelect: () => void; danger?: boolean; disabled?: boolean}
+  | {
+      label: string;
+      icon?: IconName;
+      onSelect: () => void;
+      danger?: boolean;
+      disabled?: boolean;
+      /** One of a set of choices (the theme): shown with a check, announced as checked. */
+      checked?: boolean;
+    }
   | 'separator';
+
+/** Every item a keyboard can reach: plain items and choices. */
+const MENU_ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
 /**
  * A dropdown of actions: a row's "More" (⋯), the user menu. Keyboard: Enter /
@@ -287,16 +301,22 @@ export type MenuItem =
  *
  * Positioned `fixed` from the trigger, so a table's scroll box never clips it
  * (set through the CSSOM, which the CSP allows; never a `style=""` attribute).
+ * Drawn at the end of <body> (a portal): inside an element with `backdrop-filter`,
+ * `transform` or `filter` (the top bar), `fixed` is measured from THAT element, and
+ * the menu opened off screen.
  */
 export function Menu({
   items,
   label,
   trigger,
   icon = 'more',
+  header,
   disabled,
   align = 'end',
 }: {
   items: MenuItem[];
+  /** Shown at the top, not focusable (the user menu: who is signed in). */
+  header?: ReactNode;
   /** What the menu is for ("Actions for Sam Rivera"): the trigger's label. */
   label: string;
   /** A custom trigger's content (the user menu's avatar); default ⋯. */
@@ -313,7 +333,7 @@ export function Menu({
   const actions = items.filter((item): item is Exclude<MenuItem, 'separator'> => item !== 'separator');
 
   const focusItem = (index: number) => {
-    const nodes = list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)');
+    const nodes = list.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEMS);
     if (!nodes?.length) return;
     nodes[(index + nodes.length) % nodes.length]?.focus();
   };
@@ -328,7 +348,8 @@ export function Menu({
       const rect = button.current!.getBoundingClientRect();
       const menu = list.current!;
       const below = window.innerHeight - rect.bottom > menu.offsetHeight + 12;
-      menu.style.top = `${below ? rect.bottom + 6 : rect.top - menu.offsetHeight - 6}px`;
+      // Neither side is tall enough (a phone on its side): from the top, and the menu itself scrolls.
+      menu.style.top = `${below ? rect.bottom + 6 : Math.max(8, rect.top - menu.offsetHeight - 6)}px`;
       const left = align === 'end' ? rect.right - menu.offsetWidth : rect.left;
       menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - menu.offsetWidth - 8))}px`;
     };
@@ -337,7 +358,9 @@ export function Menu({
     const outside = (event: PointerEvent) => {
       if (!list.current?.contains(event.target as Node) && !button.current?.contains(event.target as Node)) close(false);
     };
-    const away = () => close(false);
+    const away = (event: Event) => {
+      if (!(event.target instanceof Node && list.current?.contains(event.target))) close(false);
+    };
     document.addEventListener('pointerdown', outside);
     window.addEventListener('resize', away);
     window.addEventListener('scroll', away, true);
@@ -349,7 +372,7 @@ export function Menu({
   }, [open, align]);
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const nodes = [...(list.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])];
+    const nodes = [...(list.current?.querySelectorAll<HTMLButtonElement>(MENU_ITEMS) ?? [])];
     const at = nodes.indexOf(document.activeElement as HTMLButtonElement);
     if (event.key === 'ArrowDown') focusItem(at + 1);
     else if (event.key === 'ArrowUp') focusItem(at - 1);
@@ -381,30 +404,35 @@ export function Menu({
         }}>
         {trigger ?? <Icon name={icon} size={16} />}
       </button>
-      {open && (
-        <div ref={list} id={id} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
-          {items.map((item, i) =>
-            item === 'separator' ? (
-              <div key={`s${i}`} className="menu-separator" role="separator" />
-            ) : (
-              <button
-                key={item.label}
-                type="button"
-                role="menuitem"
-                className={item.danger ? 'menu-item menu-item-danger' : 'menu-item'}
-                disabled={item.disabled}
-                tabIndex={-1}
-                onClick={() => {
-                  close();
-                  item.onSelect();
-                }}>
-                {item.icon && <Icon name={item.icon} size={16} />}
-                {item.label}
-              </button>
-            )
-          )}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div ref={list} id={id} className="menu" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+            {header && <div className="menu-header">{header}</div>}
+            {items.map((item, i) =>
+              item === 'separator' ? (
+                <div key={`s${i}`} className="menu-separator" role="separator" />
+              ) : (
+                <button
+                  key={item.label}
+                  type="button"
+                  role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
+                  aria-checked={item.checked}
+                  className={item.danger ? 'menu-item menu-item-danger' : 'menu-item'}
+                  disabled={item.disabled}
+                  tabIndex={-1}
+                  onClick={() => {
+                    close();
+                    item.onSelect();
+                  }}>
+                  {item.icon && <Icon name={item.icon} size={16} />}
+                  {item.label}
+                  {item.checked && <Icon name="check" size={16} className="menu-item-check" />}
+                </button>
+              )
+            )}
+          </div>,
+          document.body
+        )}
     </>
   );
 }

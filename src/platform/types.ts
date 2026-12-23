@@ -28,6 +28,8 @@ export interface Viewer {
   emailVerified: boolean;
   /** The site owner, who comes from the dashboard: their sign-in isn't managed here (auth/owner.ts). */
   platformOwner?: boolean;
+  /** Signed in with an app's bearer token (`/site-api/auth/token`), not a browser's cookies. Never the owner. */
+  token?: boolean;
 }
 
 /** What a signed-in viewer may do: their role slugs and every codename those roles grant. */

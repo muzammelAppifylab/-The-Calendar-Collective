@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {matchCheck, passwordChecks} from '../../lib/password-checks';
 import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
+import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
 import {type DeviceSession, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
@@ -81,10 +82,13 @@ export function Account() {
         )
       ) : (
         viewer.platformOwner ? (
-          <Card
-            title="You're the site owner"
-            description="Your access comes from the dashboard. Open this admin from there, with View as admin. There's no separate password, email or two-step sign-in here."
-          />
+          <>
+            <ProfileSection viewer={viewer} />
+            <Card
+              title="You're the site owner"
+              description="Your access comes from the dashboard. Open this admin from there, with View as admin. There's no separate password, email or two-step sign-in here."
+            />
+          </>
         ) : (
         <Tabs label="Account sections" items={TAB_ITEMS} value={tab} onChange={pick}>
           <div className="account-panel">
@@ -124,21 +128,24 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
   });
   const shownName = viewer.name || viewer.email || 'You';
   return (
-    <Card title="Profile" description="How your name shows to the people who run this site.">
+    <Card title="Profile" description="How your name shows to the people who run this site, and to clients you meet.">
       <div className="account-who">
         <Avatar name={shownName} size="lg" />
         <div className="account-who-text">
           <p className="account-who-name">{viewer.name || 'No name yet'}</p>
-          <p className="account-who-email">
-            {viewer.email}
-            {viewer.emailVerified ? (
-              <Badge tone="success" icon="check">
-                Confirmed
-              </Badge>
-            ) : (
-              <Badge tone="warning">Not confirmed yet</Badge>
-            )}
-          </p>
+          {/* The site owner's account has a placeholder address, not one of theirs. */}
+          {!viewer.platformOwner && (
+            <p className="account-who-email">
+              {viewer.email}
+              {viewer.emailVerified ? (
+                <Badge tone="success" icon="check">
+                  Confirmed
+                </Badge>
+              ) : (
+                <Badge tone="warning">Not confirmed yet</Badge>
+              )}
+            </p>
+          )}
         </div>
       </div>
       <form className="form-stack" noValidate onSubmit={profile.submit(values => saveProfile.mutate({name: values.name}))}>
@@ -593,7 +600,8 @@ function DeleteSection() {
   );
   const remove = useMutation({
     mutationFn: (values: {password: string; confirm: string}) => read(api.auth['delete-account'].$post({json: values})),
-    onSuccess: () => window.location.assign('/'),
+    // Backend only (`site-mode.json`): no home page, so the sign-in page (`/` answers 404 there).
+    onSuccess: () => window.location.assign(backendOnly ? '/account/login/' : '/'),
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
   return (

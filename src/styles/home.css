@@ -62,18 +62,6 @@
   box-shadow: var(--focus-ring);
 }
 
-/* Two columns: words left, a picture right (stacks on small screens). */
-.home-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  align-items: center;
-  gap: var(--space-7);
-}
-
-.home-split .home-head {
-  margin-bottom: 0;
-}
-
 /* ------------------------------------------------------------------ hero -- */
 
 /* Split hero (Calendly, Clockwise on Mobbin): the words on the left, a collage of what a host's
@@ -148,41 +136,13 @@
   margin-top: var(--space-6);
 }
 
-/* Two quiet lines under the buttons, plain words: what is built in, and the news. */
+/* A quiet line under the buttons: what happens when you book. */
 .home-hero-facts {
   margin: var(--space-5) 0 0;
   color: var(--muted);
   font-size: 0.875rem;
   line-height: 1.6;
 }
-
-.home-hero-news {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-4);
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 500;
-  text-decoration: none;
-}
-
-.home-hero-news b {
-  color: var(--accent-text);
-  font-weight: 700;
-}
-
-.home-hero-news span {
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 4px;
-  transition: text-decoration-color var(--dur-fast) var(--ease-out);
-}
-
-.home-hero-news:hover span {
-  text-decoration-color: var(--ink);
-}
-
 
 .home-actions .button {
   border-radius: 12px;
@@ -574,7 +534,8 @@
   user-select: none;
 }
 
-.hs-hours {
+/* A few services to choose from, each with its colour. */
+.hs-services {
   display: grid;
   gap: 6px;
   margin: 0;
@@ -582,112 +543,47 @@
   list-style: none;
 }
 
-.hs-hours li {
+.hs-services li {
   display: grid;
-  grid-template-columns: 26px 36px auto auto auto;
-  align-items: center;
-  justify-content: start;
-  gap: 8px;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--card);
-}
-
-.hs-switch {
-  position: relative;
-  width: 26px;
-  height: 15px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-}
-
-.hs-switch::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--card);
-}
-
-.hs-hours .is-off .hs-switch {
-  background: var(--line-strong);
-}
-
-.hs-hours .is-off .hs-switch::after {
-  right: auto;
-  left: 2px;
-}
-
-.hs-day {
-  font-weight: 600;
-}
-
-.hs-time {
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: var(--surface);
-}
-
-.hs-dash,
-.hs-off {
-  color: var(--subtle);
-}
-
-.hs-off {
-  grid-column: 3 / -1;
-}
-
-.hs-share,
-.hs-notes {
-  display: grid;
-  gap: 8px;
-  justify-items: start;
-}
-
-.hs-link {
-  display: inline-flex;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  max-width: 100%;
   padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--card);
-  box-shadow: var(--shadow-sm);
+}
+
+.hs-services small {
   color: var(--muted);
-  white-space: nowrap;
-}
-
-.hs-link b {
-  color: var(--ink);
-}
-
-.hs-copy {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: var(--radius-pill);
-  background: var(--success-soft);
-  color: var(--success);
-  font-weight: 600;
-}
-
-.hs-code {
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: var(--ink);
-  color: var(--bg);
-  font-family: var(--font-mono);
   font-size: 0.75rem;
 }
 
+/* The day's open times, one picked. */
+.hs-times {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.hs-time {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  font-weight: 600;
+  text-align: center;
+}
+
+.hs-time.is-picked {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
 .hs-notes {
-  justify-items: stretch;
+  display: grid;
+  gap: 8px;
 }
 
 .hs-note {
@@ -871,499 +767,6 @@
   margin: 0;
   color: var(--muted);
   font-size: 0.9375rem;
-}
-
-/* ------------------------------------------------------- colour your week -- */
-
-.home-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin: var(--space-5) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.home-month {
-  padding: var(--space-5);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
-}
-
-.home-month .cal-day {
-  cursor: default;
-}
-
-.home-month .cal-dots .type-dot {
-  width: 6px;
-  height: 6px;
-}
-
-/* ------------------------------------------------------------ magic slot -- */
-
-/* Calendly's embed dialog: the code as an editor card, the options beside it, and the
-   preview a believable website with the widget outlined in place. */
-.ms-code {
-  margin-top: var(--space-6);
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--card);
-  box-shadow: var(--shadow-sm);
-}
-
-.ms-code-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-  font-size: 0.75rem;
-}
-
-.ms-code-file {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-family: var(--font-mono);
-}
-
-.ms-code-copied {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.ms-code-body {
-  margin: 0;
-  padding: var(--space-4);
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-
-.ms-code-body .tk-tag { color: var(--tag-6-ink); }
-.ms-code-body .tk-attr { color: var(--tag-4-ink); }
-.ms-code-body .tk-str { color: var(--tag-2-ink); }
-
-.ms-points {
-  display: grid;
-  gap: var(--space-4);
-  margin: var(--space-6) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.ms-points li {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  color: var(--muted);
-  font-size: 0.9375rem;
-  line-height: 1.5;
-}
-
-.ms-points b {
-  display: block;
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.ms-point-icon {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.ms-try {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-top: var(--space-6);
-  padding-top: var(--space-5);
-  border-top: 1px solid var(--line);
-}
-
-.ms-try-label {
-  color: var(--ink);
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.ms-swatches {
-  display: inline-flex;
-  gap: var(--space-2);
-}
-
-.ms-swatch {
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 12%, transparent);
-  cursor: pointer;
-  transition: box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
-}
-
-.ms-swatch:hover {
-  transform: scale(1.06);
-}
-
-.ms-swatch[aria-pressed='true'] {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
-}
-
-.ms-swatch:focus-visible {
-  outline: 2px solid var(--ink);
-  outline-offset: 2px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ms-swatch {
-    transition: none;
-  }
-
-  .ms-swatch:hover {
-    transform: none;
-  }
-}
-
-.home-site {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  box-shadow: var(--shadow-md);
-}
-
-.home-site-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--line);
-  background: var(--card);
-}
-
-.home-site-dots {
-  display: inline-flex;
-  gap: 6px;
-}
-
-.home-site-dots i {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.home-site-url {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  flex: 1;
-  max-width: 240px;
-  margin-inline: auto;
-  padding: 3px var(--space-3);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
-
-/* The host's page: its own nav, a column of copy and a photo, the widget beside them. */
-.home-site-page {
-  position: relative;
-  display: grid;
-  gap: var(--space-5);
-  padding: var(--space-4) var(--space-5) var(--space-8);
-}
-
-.home-site-nav {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--line);
-}
-
-.home-site-logo {
-  font-family: var(--font-display);
-  font-size: 0.9375rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.home-site-links {
-  display: inline-flex;
-  gap: var(--space-3);
-}
-
-.home-site-links i {
-  width: 36px;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-}
-
-.home-site-body {
-  display: grid;
-  grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
-  align-items: start;
-  gap: var(--space-5);
-}
-
-.home-site-copy {
-  display: grid;
-  gap: var(--space-2);
-  padding-top: var(--space-2);
-}
-
-.home-site-line {
-  display: block;
-  width: 100%;
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: var(--line);
-}
-
-.home-site-line.is-title {
-  height: 14px;
-  background: var(--line-strong);
-}
-
-.home-site-line.is-title.is-short {
-  width: 70%;
-  margin-bottom: var(--space-2);
-}
-
-.home-site-line.is-short {
-  width: 60%;
-}
-
-.home-site-photo {
-  display: block;
-  aspect-ratio: 16 / 10;
-  margin-top: var(--space-3);
-  border-radius: var(--radius);
-  background: linear-gradient(135deg, var(--accent-soft), var(--surface));
-}
-
-/* The widget, outlined with a dashed accent ring and named, so it reads as "the part you
-   pasted" (Calendly tags its embed the same way, in a corner). */
-.home-site-slot {
-  position: relative;
-  padding: var(--space-2);
-  border: 1.5px dashed color-mix(in srgb, var(--accent) 55%, transparent);
-  border-radius: calc(var(--radius-lg) + var(--space-2));
-}
-
-.home-site-badge {
-  position: absolute;
-  top: -11px;
-  left: var(--space-4);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-pill);
-  background: var(--accent);
-  color: var(--accent-ink);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  line-height: 1.5;
-}
-
-.home-site .ms-embed {
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-4);
-  font-size: 0.875rem;
-  box-shadow: var(--shadow-sm);
-}
-
-.home-site .ms-embed-head > span:last-child {
-  display: grid;
-}
-
-.home-site .ms-embed-title {
-  font-size: 1rem;
-}
-
-.home-site .cal-day,
-.home-site .slot {
-  cursor: default;
-}
-
-.home-site .slot {
-  min-height: 36px;
-}
-
-/* The floating pill sits inside the mock page here (it is fixed on a real page). */
-.home .home-site .ms-pill {
-  position: absolute;
-  right: var(--space-4);
-  bottom: var(--space-4);
-  min-height: 38px;
-  font-size: 0.8125rem;
-  cursor: default;
-}
-
-@media (max-width: 520px) {
-  .home-site-body {
-    grid-template-columns: 1fr;
-  }
-
-  .home-site-copy {
-    display: none;
-  }
-}
-
-/* ----------------------------------------------------------- host's desk -- */
-
-/* Words left, a short checklist right; the dashboard window full width below. */
-.home-desk-intro {
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-  align-items: end;
-  gap: var(--space-5) var(--space-7);
-  margin-bottom: var(--space-6);
-}
-
-.home-desk-intro .home-head {
-  margin-bottom: 0;
-}
-
-.home-desk-points {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.home-desk-points li {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--line);
-  font-weight: 500;
-}
-
-.home-desk-points li:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
-
-.home-desk-points svg {
-  flex: none;
-  box-sizing: content-box;
-  padding: 4px;
-  border-radius: 50%;
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-/* A soft accent wash behind the window, like a product shot. */
-.home-desk-stage {
-  overflow: hidden;
-  padding: clamp(16px, 4vw, 48px) clamp(16px, 4vw, 48px) 0;
-  border-radius: 20px;
-  background:
-    radial-gradient(70% 90% at 0% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 70%),
-    radial-gradient(60% 80% at 100% 100%, color-mix(in srgb, var(--tag-1) 26%, transparent), transparent 70%),
-    var(--accent-soft);
-}
-
-.home-desk {
-  overflow: hidden;
-  border: 1px solid var(--line);
-  border-bottom: 0;
-  border-radius: 14px 14px 0 0;
-  background: var(--card);
-  box-shadow: var(--shadow-lg);
-}
-
-.home-desk-bar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.home-desk-lights {
-  display: flex;
-  gap: 6px;
-}
-
-.home-desk-lights i {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--line-strong);
-}
-
-.home-desk-title {
-  color: var(--muted);
-  font-size: 0.8125rem;
-  font-weight: 600;
-}
-
-.home-desk-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-4);
-}
-
-.home-desk-filter {
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.home-desk-filter.is-on {
-  border-color: var(--ink);
-  background: var(--ink);
-  color: var(--bg);
-}
-
-.home-desk .agenda-day {
-  position: static;
-}
-
-.home-desk .agenda-row:last-child {
-  border-bottom: 0;
 }
 
 /* ----------------------------------------------------------- small print -- */
@@ -1579,8 +982,6 @@
     gap: var(--space-6);
   }
 
-  .home-split,
-  .home-desk-intro,
   .home-faq-grid {
     grid-template-columns: 1fr;
   }

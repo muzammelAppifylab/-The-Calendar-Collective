@@ -2,8 +2,11 @@ import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminRow} from '../../lib/booking';
+import {backendOnly} from '../../platform/backend-only';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
+  attentionQuery,
+  emailProblemQuery,
   firstAuditQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
@@ -12,6 +15,7 @@ import {
   siteQuery,
   twoFactorQuery,
 } from '../queries';
+import {type SetupStep, useBookingSetup} from '../setup-steps';
 import {ago, pageCount, useMe, when} from '../shared';
 import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
@@ -24,13 +28,31 @@ import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, Lo
  * today, open orders), each from a first page or a counter kept on write.
  */
 
+/**
+ * The name the owner's account gets when "View as admin" first makes it (`src/platform/auth/owner.ts`).
+ * It is a placeholder, not a name: "Welcome back, Site" would read as a mistake.
+ */
+const OWNER_PLACEHOLDER_NAME = 'Site owner';
+
+/** A first name to greet, or null: never the owner's placeholder. */
+function firstNameOf(viewer: {name?: string | null; platformOwner?: boolean} | undefined): string | null {
+  const name = viewer?.name?.trim();
+  if (!name || (viewer?.platformOwner && name === OWNER_PLACEHOLDER_NAME)) return null;
+  return name.split(/\s+/)[0] ?? null;
+}
+
 export function Overview() {
   const me = useMe();
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
+  // Backend only (`site-mode.json`): no website, so no "View the website".
+  const hasWebsite = !backendOnly;
   const health = useQuery(healthQuery);
   const site = useQuery(siteQuery);
   const twoFactor = useQuery(twoFactorQuery);
+  // `seeSetup`: the booking setup, read-only (the store demo); the overview links its screens too.
+  const seesSetup = Boolean(abilities?.seeSetup);
+  const emailProblem = useQuery({...emailProblemQuery, enabled: Boolean(abilities?.manageBookingSettings || seesSetup)});
   // Under the screens' own query keys, so a save there refreshes these too.
   const users = useQuery({...firstUsersQuery, enabled: Boolean(abilities?.manageUsers)});
   const activity = useQuery({...firstAuditQuery, enabled: Boolean(abilities?.readAudit)});
@@ -38,13 +60,16 @@ export function Overview() {
   const seesBookings = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
   const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
+  const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
+  const {refunds = 0, hostless = 0} = attention.data ?? {};
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
-  const firstName = viewer?.name?.split(/\s+/)[0];
+  const firstName = firstNameOf(viewer);
 
-  // The checklist: only steps this person can do, each done from real data.
-  const steps: {label: string; detail: string; done: boolean | undefined; to?: string; icon: IconName}[] = [
+  // The checklist: only steps this person can do, each done from real data; taking bookings first.
+  const steps: SetupStep[] = [
+    ...useBookingSetup(me.data),
     {
       label: 'Confirm your email',
       detail: 'So you can always get back in.',
@@ -62,7 +87,7 @@ export function Overview() {
   if (abilities?.manageUsers)
     steps.push({
       label: 'Give someone else admin access',
-      detail: 'So the site never depends on one person.',
+      detail: 'So it never depends on one person.',
       done: users.data ? users.data.users.filter(user => user.roles.some(role => role === 'admin' || role === 'owner')).length > 1 : undefined,
       to: '/users',
       icon: 'user-plus',
@@ -74,11 +99,11 @@ export function Overview() {
       detail: 'What people can book, and for how long.',
       to: '/appointments',
       icon: 'calendar',
-      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments),
+      show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup),
     },
     {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
-    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings)},
-    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots)},
+    {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings || seesSetup)},
+    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots || seesSetup)},
     {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
     {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
   ];
@@ -146,14 +171,16 @@ export function Overview() {
     <div className="app-page app-page-medium screen-overview">
       <PageHeader
         title={firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
-        description={`Here is what is happening on ${site.data?.site?.name ?? 'your site'}.`}
+        description={`Here is what is happening on ${site.data?.site?.name ?? (hasWebsite ? 'your site' : 'your app')}.`}
         actions={
           <>
-            <a className={buttonClass({variant: 'ghost'})} href="/">
-              <Icon name="globe" size={18} />
-              View the website
-            </a>
-            {(abilities?.manageAppointments || abilities?.manageOwnAppointments) && (
+            {hasWebsite && (
+              <a className={buttonClass({variant: 'ghost'})} href="/">
+                <Icon name="globe" size={18} />
+                View the website
+              </a>
+            )}
+            {(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup) && (
               <Link className={buttonClass()} to="/appointments">
                 <Icon name="calendar" size={18} />
                 Appointments
@@ -164,6 +191,35 @@ export function Overview() {
       />
 
       {me.error && <ErrorNote error={me.error} />}
+      {emailProblem.data?.problem && (
+        <Notice tone="warning" title="Booking emails can't be sent">
+          {emailProblem.data.problem.message}
+        </Notice>
+      )}
+      {hostless > 0 && (
+        <Notice
+          tone="warning"
+          title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
+              See them
+            </Link>
+          }>
+          Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
+        </Notice>
+      )}
+      {refunds > 0 && (
+        <Notice
+          tone="warning"
+          title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
+              See {refunds === 1 ? 'it' : 'them'}
+            </Link>
+          }>
+          A paid booking was cancelled. Send the money back in your payment provider, then mark it as refunded.
+        </Notice>
+      )}
       {health.data && !health.data.siteKey && (
         <Notice tone="info" title="Emails are not sent here">
           This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.

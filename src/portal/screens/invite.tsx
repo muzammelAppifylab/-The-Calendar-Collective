@@ -3,7 +3,32 @@ import {Link} from '@tanstack/react-router';
 import {useState} from 'react';
 
 import {api, read} from '../api';
+import {INVITE_KEY} from '../../lib/invite';
 import {Button, buttonClass, Card, EmptyState, Notice} from '../ui';
+
+/**
+ * The token, from the link; or kept in this tab by the sign-in prompt (`src/pages/dashboard/[...path].astro`), because
+ * the part after `#` is lost on the way through signing in. Kept until it is used or the tab closes.
+ */
+function inviteToken(): string {
+  if (typeof window === 'undefined') return '';
+  const token = window.location.hash.slice(1);
+  try {
+    if (token) window.sessionStorage.setItem(INVITE_KEY, token);
+    return token || (window.sessionStorage.getItem(INVITE_KEY) ?? '');
+  } catch {
+    // Storage is off in this browser: the link alone.
+    return token;
+  }
+}
+
+function forgetInvite() {
+  try {
+    window.sessionStorage.removeItem(INVITE_KEY);
+  } catch {
+    // Nothing was kept.
+  }
+}
 
 /**
  * `/dashboard/invite#<token>`: take the role an invitation names. The token is in the fragment (it
@@ -12,12 +37,13 @@ import {Button, buttonClass, Card, EmptyState, Notice} from '../ui';
  */
 export function Invite() {
   const queryClient = useQueryClient();
-  const [token] = useState(() => (typeof window === 'undefined' ? '' : window.location.hash.slice(1)));
+  const [token] = useState(inviteToken);
   const accept = useMutation({
     mutationFn: () => read<{role: {slug: string; name: string}}>(api['role-access'].invites.accept.$post({json: {token}})),
     onSuccess: async () => {
       // The link is single use: drop it from the address bar and refresh what the account may see.
       window.history.replaceState(window.history.state, '', window.location.pathname);
+      forgetInvite();
       await queryClient.invalidateQueries();
     },
   });
@@ -37,12 +63,12 @@ export function Invite() {
             What it allows shows up in the menu on your next page.
           </EmptyState>
         ) : !token ? (
-          <Notice tone="warning" title="This link is incomplete">
-            Open the full invitation link you were sent, or ask for a new one.
+          <Notice title="Open your invitation link again">
+            You are signed in now. Open the link you were sent once more to accept it. If it doesn’t work, ask for a new one.
           </Notice>
         ) : (
           <div className="form-stack">
-            <p>You have been invited to join a role on this site. Accept it with the account you are signed in to.</p>
+            <p>You have been invited to join the team on this site. Accept with the account you are signed in to: its email must be the one the invitation was made for.</p>
             {accept.error && (
               <Notice tone="danger" title="Could not accept">
                 {accept.error.message}

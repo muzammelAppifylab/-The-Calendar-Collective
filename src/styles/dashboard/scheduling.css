@@ -361,6 +361,19 @@
   background: var(--card);
 }
 
+/* A host of a round-robin / collective pool: name, priority, takes bookings, remove. */
+.appt-form .pool-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.appt-form .pool-row > span:first-child {
+  flex: 1 1 10rem;
+  font-weight: 500;
+}
+
 @media (max-width: 560px) {
   .appt-form .wizard-steps {
     gap: var(--space-3);
@@ -517,5 +530,262 @@
   .screen-embeds .embed-preview {
     min-height: 200px;
     padding: var(--space-4);
+  }
+}
+
+/* ================================================== Automations ==
+ * The variables list in the rule drawer, and the preview's plain text (the drawer is drawn outside the
+ * screen, so these are named, not scoped to `.screen-automations`).
+ */
+
+.automation-variables {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.automation-preview {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ================================================== Single-use links ==
+ * The drawer from an appointment's ⋯ menu (drawn outside the screen, so named, not scoped).
+ */
+
+.one-off-made {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.one-off-made .field {
+  width: 100%;
+}
+
+.one-off-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  font-size: 1rem;
+}
+
+.one-off-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.one-off-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.one-off-main {
+  min-width: 0;
+}
+
+.one-off-main p {
+  margin: 0;
+}
+
+.one-off-title {
+  font-weight: 600;
+}
+
+/* Several durations (step 2.4): "Also offer" checkboxes under the default duration. */
+.appt-form .duration-extras {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.appt-form .duration-extras legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.appt-form .duration-extras-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+}
+
+/* Outgoing webhooks (step 2.6): the secret shown once, the events, the deliveries list. */
+.webhook-secret {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.webhook-secret .field {
+  width: 100%;
+}
+
+.webhook-secret code,
+.webhook-url {
+  overflow-wrap: anywhere;
+}
+
+.webhook-events {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.webhook-events legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+
+/* Analytics (step 2.7): the days and filters, the custom range, the chart, the two tables. */
+.screen-analytics {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.analytics-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analytics-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.analytics-filter label {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.analytics-filter .select {
+  min-width: 12rem;
+}
+
+.analytics-range {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--card);
+}
+
+.analytics-range-fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3) var(--space-4);
+}
+
+.analytics-range-fields input {
+  width: 10.5rem;
+}
+
+.analytics-chart-loading {
+  height: 160px;
+  border-radius: var(--radius-sm);
+  background: var(--line);
+  opacity: 0.4;
+}
+
+.analytics-tables {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: var(--space-5);
+  align-items: start;
+}
+
+.analytics-appointment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.analytics-more,
+.analytics-foot {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  font-size: 0.875rem;
+}
+
+.analytics-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0;
+}
+
+/* Payments (/dashboard/payments): each provider key's NAME and whether it is set (never a value). */
+.payments-secrets {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.payments-secrets li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.payments-secrets code,
+#f-webhook-url {
+  overflow-wrap: anywhere;
+}
+
+/* Google Calendar on Availability (src/portal/screens/google-calendar.tsx). */
+.calendar-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.calendar-steps code,
+.calendar-id,
+#f-calendar-share {
+  overflow-wrap: anywhere;
+}
+
+/* Your bookings (src/portal/screens/my-bookings.tsx): on a phone the status and the buttons go under the text. */
+@media (max-width: 640px) {
+  .my-booking {
+    flex-wrap: wrap;
+  }
+
+  .my-booking .list-row-text {
+    flex-basis: 100%;
   }
 }

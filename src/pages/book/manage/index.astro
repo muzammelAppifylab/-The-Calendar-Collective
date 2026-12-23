@@ -1,0 +1,62 @@
+---
+/**
+ * `/book/manage/`: "Find my booking", for a client who lost the email with their link. They give the address they
+ * booked with; the links go to that address, never to this page, and the answer is the same whether it has a
+ * booking or not (`POST /site-api/bookings/find-links`). Rendered on request, for the business's contact details.
+ */
+import '../../../styles/booking.css';
+import '../../../styles/book-page.css';
+
+import ContactLine from '../../../components/booking/ContactLine.astro';
+import Base from '../../../layouts/Base.astro';
+import type {BookingSettings} from '../../../lib/booking';
+import {backend, read} from '../../../server/backend';
+import {pageContext} from '../../../server/page';
+
+export const prerender = false;
+
+const [{site, viewer}, found] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+---
+
+<Base site={site} viewer={viewer} noindex title="Find your booking">
+  <main id="main" tabindex="-1" class="wrap auth-wrap section">
+    <div class="card auth-card">
+      <h1>Find your booking</h1>
+      <p class="muted">Enter the email you booked with. We’ll send you a link to see, move or cancel each upcoming booking.</p>
+      <form id="find-form" class="auth-form" novalidate>
+        <div class="field">
+          <label for="find-email">Email</label>
+          <input id="find-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="name@example.com" />
+        </div>
+        <p class="notice" data-form-status hidden></p>
+        <button class="button" type="submit">Send my links</button>
+      </form>
+      <p class="auth-links"><a href="/dashboard/my-bookings">Booked while signed in? See your bookings</a></p>
+      <ContactLine contact={found?.settings} />
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {replaceWithMessage} from '../../../lib/account';
+  import {bindForm, postJson} from '../../../lib/form';
+  import {AUTH_RULES} from '../../../lib/rules';
+  import {siteFetch} from '../../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const form = document.querySelector<HTMLFormElement>('#find-form');
+    if (!form) return;
+    bindForm(form, {
+      rules: {email: AUTH_RULES.email},
+      pendingLabel: 'Sending…',
+      async submit(values) {
+        const {result} = await postJson(siteFetch, '/site-api/bookings/find-links', values);
+        if (result.ok) replaceWithMessage(form, result.message ?? 'Check your inbox.');
+        return result;
+      },
+    });
+  });
+</script>

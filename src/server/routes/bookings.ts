@@ -14,62 +14,147 @@ import {
   BOOKING_FILTERS,
   BOOKING_LIMITS as L,
   BOOKING_STATUSES,
+  changeWindowText,
+  cutoffText,
   type BookingAdminDetail,
   type BookingAdminRow,
+  type BookingAttention,
   type BookingFilter,
   type BookingsPage,
   type BookingStatus,
   type BookingView,
-  type LocationKind,
+  isLocationKind,
+  LINK_TOKEN_RE,
   type MyBooking,
+  normalizePhone,
   QUESTION_KINDS,
   type QuestionKind,
+  type HandoverHosts,
+  type HostLeaving,
+  PRICE_KEY_RE,
+  type SlotsAnswer,
   SLUG_RE,
   type AppointmentType,
 } from '../../lib/booking';
+import {STATS_TIMEZONE} from '../../lib/analytics';
+import {cleanHostNote, CONTACT_LIMITS} from '../../lib/contacts';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
+import {background} from '../../platform/auth/kit';
 import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
-import {can as canFor, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
+import {meetingLink, startMeeting} from '../../platform/meetings';
+import {ezypayGateways, inCurrentMode} from '../../platform/payment-providers';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
-import {afterCancelled, afterConfirmed, afterNoShow, afterRescheduled, MANAGE_TOKEN_RE} from '../booking-notices';
+import {bookingIcs} from '../../domain/ics';
+import {joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, resendLink, sendClientMessage, sendMyLinks} from '../booking-notices';
+import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee, isPlatformMeeting, type StoredLocation} from '../locations';
+import {enqueueFrom, kickEffects} from '../effects';
+import {freshenBusy} from '../calendar-sync';
+import {hostsOfBookings} from '../booking-hosts';
+import {hostNameFor, joinNames} from '../owner-address';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
-import {addDays, computeSlots, daysBetween, dateIn, isCalendarDate, isTimeZone, weekdayOf, zonedToUtc} from '../slots';
-import {type LiveAppointment, loadBusy, loadLiveAppointment, slotRulesOf} from './appointments';
+import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, groupByDate, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
+import {linkUsesBack} from '../link-uses';
+import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
+import {pickedProvider} from '../payments/settings';
+import {releaseHosts} from '../pool';
+import {lockAll, lockArgs} from '../host-locks';
+import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, ownBookings, staffScopeSql, adminBookingsWhere, afterBooking, hostOfSql} from '../booking-queries';
+import {
+  calendarKeysOf,
+  cutoffMinOf,
+  guestsAllowed,
+  isOverlapError,
+  isPooled,
+  type LiveAppointment,
+  loadIntervals,
+  loadBookableAppointment,
+  parseLocations,
+  organizerOf,
+  poolMembers,
+  slotRulesOf,
+  slotsOf,
+  slotsQuery,
+} from './appointments';
+import {forStaff, hostChoices, moveTarget, onlyHost, staffReach, staffServices} from '../staff-bookings';
 import {loadBookingSettings} from './booking-settings';
+import {type LinkProblem, linkProblem} from './one-off-links';
 
 /**
  * Bookings (docs/API.md has every request and answer).
  *
- * Public (rate limited per IP):
+ * Public (rate limited per IP; a signed-in booker per account):
  *   POST /site-api/bookings                                  book a slot (guest or signed in; paid → checkout)
  *   GET  /site-api/bookings/by-token/:token                  the invitee's booking (the emailed manage link)
- *   POST /site-api/bookings/by-token/:token/cancel           cancel (until 4 h before the start)
+ *   POST /site-api/bookings/by-token/:token/cancel           cancel {reason?} (until the appointment's cutoff, default 4 h before the start)
  *   POST /site-api/bookings/by-token/:token/reschedule       move to another free slot (same cutoff)
+ *   GET  /site-api/bookings/by-token/:token/invite.ics       the calendar file (the invitee's token, or a guest's)
+ *   GET  /site-api/bookings/by-token/:token/join             the platform meeting (the invitee's token, or a guest's)
  * Signed in:
- *   GET  /site-api/bookings/mine?before=                     my bookings
- *   POST /site-api/bookings/mine/:id/cancel                  cancel one of mine (same cutoff)
+ *   GET  /site-api/bookings/mine?when=&cursor=               my bookings (upcoming, past, or all)
+ *   GET  /site-api/bookings/mine/:id/join                    a fresh link into my booking's meeting
+ *   POST /site-api/bookings/mine/:id/cancel                  cancel one of mine {reason?} (same cutoff)
  * Staff (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`; own = appointments they host):
  *   GET  /site-api/bookings/admin?when=&from=&to=&tz=&type=&status=&appointmentId=&search=&cursor=
  *   GET  /site-api/bookings/admin/:id
+ *   GET  /site-api/bookings/admin/services                   the services I may book for a client
+ *   GET  /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=   their free times, by staff's rules
+ *   POST /site-api/bookings/admin                            book for a client (confirmed at once, no payment taken)
+ *   GET  /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=   where a booking could move to
+ *   GET  /site-api/bookings/admin/:id/hosts                  who it may be handed to (`site:booking:manage`)
+ *   POST /site-api/bookings/admin/:id/move                   {start?, hostId?}: another time (no cutoff), another host (`site:booking:manage`)
+ *   GET  /site-api/bookings/admin/attention                  refunds owed, bookings whose host has left
+ *   GET  /site-api/bookings/admin/leaving/:userId            what a host leaves behind (`site:booking:manage`)
+ *   PUT  /site-api/bookings/admin/:id/email                  {email}: a mistyped address; the confirmation goes again
+ *   POST /site-api/bookings/admin/:id/resend                 email the client their link again
+ *   POST /site-api/bookings/admin/:id/refunded               the payment went back
  *   POST /site-api/bookings/admin/:id/no-show
- *   POST /site-api/bookings/admin/:id/cancel
+ *   POST /site-api/bookings/admin/:id/attended               a no-show marked by mistake
+ *   POST /site-api/bookings/admin/:id/cancel-session         everyone in a group session {reason?}
+ *   POST /site-api/bookings/admin/:id/message                an email to the client {message}
+ *   PUT  /site-api/bookings/admin/:id/place                  another address, number or link {value}
+ *   POST /site-api/bookings/admin/:id/cancel                  {reason?}: at any time (no cutoff for staff)
+ *   PUT  /site-api/bookings/admin/:id/note                    {note}: the hosts' own note (a host of it, or `site:booking:manage`)
  *
- * Seats are taken with ONE conditional statement under a per-host advisory lock (a batch
- * transaction), so two people can never take the last seat at once.
+ * Seats are taken with ONE conditional statement under a per-host advisory lock (a short
+ * transaction: lock, free the host's lapsed holds, then one CTE that checks the seat, the host's
+ * other time (bookings and time off) and the meeting limits and inserts the booking and its `booking_hosts` interval), so
+ * two people can never take the last seat at once. The GiST exclusion constraint on
+ * `booking_hosts` is the backstop no code path can get around (`23P01` → 409).
+ * A booking through a single-use link (`link`, routes/one-off-links.ts) spends one of the link's uses
+ * in that SAME statement (`uses < max_uses AND expires_at > now()`, only when the seat is free), so
+ * twenty people racing on one link make one booking; used up or expired → 410, unknown → 404.
+ *
+ * Locations and durations (step 2.4): a booking names one of the appointment's locations (`location`:
+ * its position, or its kind) and one of its durations (`duration`, default: the first); the invitee's
+ * own number (`phone`, E.164) when they chose "the host calls you". The booking keeps the kind and its
+ * value (`bookings.location_kind` / `location_value`) and its interval is that long. A reschedule keeps
+ * both: the same location and the same length, at the new time.
+ *
+ * Guests, cancel reason, cutoff (step 2.5): a booking may name up to 10 guests (`guests`: addresses,
+ * lower-cased, each once, never the booker's own), only on a one-to-one appointment that allows them;
+ * they are inserted by the booking's own statement (`booking_guests`). Guests are never emailed (an address
+ * typed for someone else, `email.md`): the invitee's confirmation lists each guest's own calendar and join
+ * links to forward, never the manage link. A public form must not become a way to reach strangers:
+ * each guest address counts toward its own limit (`guestInvite`, 3 an hour, whoever adds it) and the
+ * guests of one request toward the IP's budget (`guests`, 20 an hour, one row with `weight`), in the SAME
+ * rate-limit statement as the booking's own. The invitee's own cancel and reschedule close
+ * `appointments.cancel_cutoff_min` minutes before the start (null = 240), read in the statement that
+ * makes the change; staff cancel at any time. A cancel may carry a reason (`reason`, 500 characters,
+ * kept in `bookings.cancel_note`; `cancel_reason` keeps who cancelled).
  */
 
 const PAGE_SIZE = 25;
 
 /** `can` for a route context (its variables are wider than the guard expects). */
-const can = (c: Context, codename: string) => canFor(c as unknown as Context<{Variables: {viewer: Viewer}}>, codename);
 const MINUTE = 60_000;
-const CUTOFF_MS = L.changeCutoffMin * MINUTE;
 const HOLD_MS = L.paymentHoldMin * MINUTE;
 const ACTIVE_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT'];
 const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
@@ -84,7 +169,28 @@ const idOf = (value: unknown) => {
 
 /* ------------------------------ rate limit ------------------------------ */
 
-const LIMITS = {book: {max: 10, windowMin: 10}, manage: {max: 20, windowMin: 10}, guestEmail: {max: 3, windowMin: 60}} as const;
+const LIMITS = {
+  book: {max: 10, windowMin: 10},
+  manage: {max: 20, windowMin: 10},
+  guestEmail: {max: 3, windowMin: 60},
+  /** One added guest's address (whoever adds it): the emails it may get an hour. */
+  guestInvite: {max: 3, windowMin: 60},
+  /** Guests added from one IP an hour (one row per booking, `weight` = its guests). */
+  guests: {max: 20, windowMin: 60},
+  /** Bookings one staff account makes for clients: each may email an address typed by them. */
+  staffBook: {max: 60, windowMin: 10},
+  /** Asking for the links to one's own bookings: from one IP, and for one address (each may send it an email). */
+  findLink: {max: 10, windowMin: 10},
+  findEmail: {max: 3, windowMin: 60},
+  /** One account connecting a Google calendar: each try asks Google (routes/calendars.ts). */
+  calendar: {max: 10, windowMin: 10},
+  /** Emails one staff account writes to clients. */
+  message: {max: 30, windowMin: 60},
+} as const;
+/** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
+/** `repeats`: the service (its slug) being booked; one that allows several bookings per person takes `REPEAT_MAX`. */
+type Attempt = {kind: keyof typeof LIMITS; key?: string; account?: number; weight?: number; repeats?: string};
+const REPEAT_MAX = 10;
 
 async function ipHashOf(c: Context): Promise<string> {
   const ip = c.req.header('cf-connecting-ip') ?? 'local';
@@ -92,35 +198,69 @@ async function ipHashOf(c: Context): Promise<string> {
   return secret ? subjectHash(secret, 'ip', ip) : sha256Hex(`booking-ip:${ip}`);
 }
 
-/** Records this attempt and says whether the IP is over its limit. ONE statement. */
-async function overLimit(c: Context, db: PrismaClient, kind: keyof typeof LIMITS, key?: string): Promise<boolean> {
-  const {max, windowMin} = LIMITS[kind];
-  // `key` (a guest's email, lowercased) limits per address, so one person can't be mailed in bulk through this form.
-  const ipHash = key === undefined ? await ipHashOf(c) : config.jwtSecret ? await subjectHash(config.jwtSecret, 'booking-email', key) : await sha256Hex(`booking-email:${key}`);
-  const since = new Date(Date.now() - windowMin * MINUTE);
-  // The CTE's insert is not visible to the count: `n` is the attempts BEFORE this one.
-  const rows = await db.$queryRaw<{n: number}[]>`
-    WITH ins AS (INSERT INTO "booking_attempts" ("kind", "ip_hash") VALUES (${kind}, ${ipHash}) RETURNING "id")
-    SELECT count(*)::int AS n FROM "booking_attempts"
-    WHERE "kind" = ${kind} AND "ip_hash" = ${ipHash} AND "created_at" > ${since}`;
-  return (rows[0]?.n ?? 0) >= max;
+/**
+ * A limit row's keyed fingerprint of an account or an address, `<kind>:<value>` like `subjectHash` (managed:
+ * typed for 'email' | 'ip' only, the HMAC takes any prefix); the same hash as before for existing rows.
+ */
+const limitHash = async (kind: 'booking-account' | 'booking-email', value: string) =>
+  config.jwtSecret ? subjectHash(config.jwtSecret, kind as 'email', value) : sha256Hex(`${kind}:${value}`);
+
+/**
+ * Records these attempts and says whether any is over its limit. ONE statement, however many.
+ * `key` (a guest's email, lowercased) limits per address, so one person can't be mailed in bulk
+ * through this form; without it the attempt counts for the IP.
+ */
+export async function overLimit(c: Context, db: PrismaClient, ...attempts: Attempt[]): Promise<boolean> {
+  const rows = await Promise.all(
+    attempts.map(async ({kind, key, account, repeats}) => ({
+      kind,
+      hash:
+        account !== undefined
+          ? await limitHash('booking-account', String(account))
+          : key === undefined
+            ? await ipHashOf(c)
+            : await limitHash('booking-email', key),
+      since: new Date(Date.now() - LIMITS[kind].windowMin * MINUTE),
+      // Read in the same statement: no round trip of its own.
+      max: repeats
+        ? Prisma.sql`(CASE WHEN EXISTS (SELECT 1 FROM "appointments" WHERE "slug" = ${repeats} AND "allow_repeat") THEN ${REPEAT_MAX}::int ELSE ${LIMITS[kind].max}::int END)`
+        : Prisma.sql`${LIMITS[kind].max}::int`,
+    }))
+  );
+  const weights = attempts.map(a => Math.max(1, Math.min(100, Math.trunc(a.weight ?? 1))));
+  // The CTE's insert is not visible to the sums: each is the attempts BEFORE this one, plus this one's weight.
+  const over = Prisma.join(
+    rows.map(
+      (r, i) =>
+        Prisma.sql`(SELECT coalesce(sum("weight"), 0) FROM "booking_attempts" WHERE "kind" = ${r.kind} AND "ip_hash" = ${r.hash} AND "created_at" > ${r.since}) + ${weights[i]!} > ${r.max}`
+    ),
+    ' OR '
+  );
+  const result = await db.$queryRaw<{over: boolean}[]>`
+    WITH ins AS (INSERT INTO "booking_attempts" ("kind", "ip_hash", "weight") VALUES ${Prisma.join(rows.map((r, i) => Prisma.sql`(${r.kind}, ${r.hash}, ${weights[i]!}::smallint)`))} RETURNING "id")
+    SELECT (${over}) AS over`;
+  return result[0]?.over === true;
 }
 
-const tooMany = (c: Context) => {
+export const tooMany = (c: Context) => {
   c.header('Retry-After', '600');
   return c.json(problem('rate_limited', 'Too many tries from here. Wait a few minutes and try again.'), 429);
 };
 
-/** A paid booking the invitee or host just cancelled needs a refund by the owner: flag it (once, safe to repeat). */
-const flagRefund = (db: PrismaClient, id: number) =>
-  db.booking.updateMany({
-    where: {id, status: 'CANCELLED', checkoutId: {not: null}, cancelReason: {in: ['invitee', 'host']}, needsRefund: false},
-    data: {needsRefund: true},
-  });
+/** So many people are booking this host right now that the wait ran out: nothing was booked, try again. */
+const busy = (c: Context) => {
+  c.header('Retry-After', '2');
+  return c.json(problem('booking_busy', 'Many people are booking right now. Try again in a moment.'), 503);
+};
+
+/** Someone else changed the booking between reading it and moving it: nothing was moved. */
+const changed = (c: Context) => c.json(problem('booking_changed', 'This booking was just changed. Reload to see it as it is now.'), 409);
 
 /* ---------------------------- seats, atomically ---------------------------- */
 
-const lockOf = (a: {id: number; hostId: number | null}) => (a.hostId ? [1, a.hostId] : [2, a.id]);
+/** The advisory lock of a calendar: a host's (`users.id`), or an appointment's own when it has no host (key = −id). */
+/** Round robin tries at most this many free hosts (each a try-lock that never waits). */
+const ROUND_ROBIN_TRIES = 5;
 
 const isUniqueViolation = (error: unknown) => {
   const e = error as {code?: unknown; meta?: {code?: unknown; driverAdapterError?: {cause?: {originalCode?: unknown; kind?: unknown}}}; message?: unknown} | null;
@@ -132,28 +272,6 @@ const isUniqueViolation = (error: unknown) => {
     (typeof e?.message === 'string' && /23505|unique constraint/i.test(e.message))
   );
 };
-
-/** SQL: the booking row (alias `s` / `b`) is active now. Fixed fragments, no input. */
-const ACTIVE_S = Prisma.sql`(s."status" = 'CONFIRMED' OR (s."status" = 'PENDING_PAYMENT' AND s."hold_expires_at" > now()))`;
-const ACTIVE_B = Prisma.sql`(b."status" = 'CONFIRMED' OR (b."status" = 'PENDING_PAYMENT' AND b."hold_expires_at" > now()))`;
-
-/** SQL: a seat is free at `start` for appointment `a` (capacity + no clash), ignoring booking `except`. */
-function seatFreeSql(a: LiveAppointment, start: Date, end: Date, except: number) {
-  const lo = new Date(start.getTime() - a.bufferBeforeMin * MINUTE);
-  const hi = new Date(end.getTime() + a.bufferAfterMin * MINUTE);
-  return Prisma.sql`
-    (SELECT count(*) FROM "bookings" s
-      WHERE s."appointment_id" = ${a.id} AND s."starts_at" = ${start} AND s."id" <> ${except} AND ${ACTIVE_S}) < ${a.capacity}
-    AND NOT EXISTS (
-      SELECT 1 FROM "bookings" b JOIN "appointments" x ON x."id" = b."appointment_id"
-      WHERE (b."appointment_id" = ${a.id} OR x."host_id" = ${a.hostId}::int)
-        AND b."id" <> ${except}
-        AND NOT (b."appointment_id" = ${a.id} AND b."starts_at" = ${start})
-        AND ${ACTIVE_B}
-        AND b."starts_at" - make_interval(mins => x."buffer_before_min") < ${hi}
-        AND b."ends_at" + make_interval(mins => x."buffer_after_min") > ${lo}
-    )`;
-}
 
 interface NewBooking {
   start: Date;
@@ -167,53 +285,528 @@ interface NewBooking {
   answers: BookingAnswer[];
   priceKey: string | null;
   holdExpiresAt: Date | null;
+  /** SHA-256 of the single-use link it is booked through; null = the appointment's own page. */
+  linkHash: string | null;
+  /** The location chosen, with its value as it is now (the invitee's number for PHONE_INVITEE). */
+  location: StoredLocation;
+  /** The guests' addresses (lower-cased, each once, at most 10), in order. */
+  guests: string[];
+  /** Staff booked it for the client: who, and the hosts' own note. */
+  staff?: {createdById: number; note: string | null};
 }
 
-/** Inserts the booking only if its seat is still free. id, or null when the slot was just taken. */
-/** Thrown inside an idempotent attempt when the seat is gone: rolls the attempt (and its key) back. */
-class SlotTaken extends Error {}
-
-async function insertIfFree(db: PrismaClient | Prisma.TransactionClient, a: LiveAppointment, b: NewBooking): Promise<number | null> {
-  const [k1, k2] = lockOf(a);
-  const now = new Date();
-  const lock = () => db.$executeRaw`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`;
-  const insert = () => db.$queryRaw<{id: number}[]>`
-      INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-        "status", "timezone", "answers", "price_key", "hold_expires_at", "created_at", "updated_at")
-      SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
-        ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${now}, ${now}
-      WHERE ${seatFreeSql(a, b.start, b.end, 0)}
-      RETURNING "id"`;
-  if ('$transaction' in db) {
-    const [, rows] = await db.$transaction([lock(), insert()]);
-    return rows[0]?.id ?? null;
+/** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
+class Refused extends Error {
+  /** `changed`: the time is free, but the booking was changed (moved, cancelled) meanwhile. */
+  constructor(readonly reason: 'slot' | 'limit' | 'already' | 'busy' | 'changed' | LinkProblem) {
+    super(reason);
   }
-  // Already inside a transaction (an idempotent attempt): the lock lasts until it commits.
-  await lock();
-  const rows = await insert();
-  return rows[0]?.id ?? null;
 }
 
-/** Moves a CONFIRMED booking if the new seat is free and the old start is past the cutoff. */
-async function moveIfFree(db: PrismaClient, a: LiveAppointment, bookingId: number, start: Date, end: Date): Promise<boolean> {
-  const [k1, k2] = lockOf(a);
-  const cutoff = new Date(Date.now() + CUTOFF_MS);
-  const [, rows] = await db.$transaction([
-    db.$executeRaw`SELECT pg_advisory_xact_lock(${k1}::int, ${k2}::int)`,
-    db.$queryRaw<{id: number}[]>`
-      UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "reminder_sent_at" = NULL, "updated_at" = now()
-      WHERE "id" = ${bookingId} AND "status" = 'CONFIRMED' AND "starts_at" > ${cutoff}
-        AND ${seatFreeSql(a, start, end, bookingId)}
-      RETURNING "id"`,
-  ]);
-  return rows.length > 0;
+/** `link`: the single-use link as the statement found it (before its own use): `ok`, `used`, `expired`; null = none. */
+type CheckRow = {id: number | null; has_seat: boolean | null; clash: boolean | null; over_limit: boolean | null; dup: boolean | null; link?: string | null};
+
+const MINUTE_MASK = 4294967295;
+
+type Db = PrismaClient | Prisma.TransactionClient;
+// Prisma 7's transaction client has `$transaction` too (nested); it lacks `$connect`.
+const isClient = (db: Db): db is PrismaClient => typeof (db as {$connect?: unknown}).$connect === 'function';
+
+/** Runs `work` in a transaction: the caller's when it is already in one (an idempotent attempt), else a new one. */
+async function inTransaction<T>(db: Db, work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  return isClient(db) ? db.$transaction(work) : work(db);
 }
 
-/** True when `start` is one of the appointment's free slots right now (`except`: a booking being moved). */
-async function isFreeSlot(db: PrismaClient, a: LiveAppointment, start: Date, except?: number): Promise<boolean> {
-  const end = new Date(start.getTime() + a.durationMin * MINUTE);
-  const busy = await loadBusy(db, a, start, end, except);
-  const slots = computeSlots(slotRulesOf(a), busy, {start, end: new Date(start.getTime() + 1)}, new Date(), 1);
+/**
+ * SQL: what stands in the way of a seat of `a` at [start, end) on each of the calendars `keys`, ignoring
+ * booking `except`. Common table expressions `ap`, `s` (one row per calendar) and `chk`: `has_seat` (on
+ * every calendar), `clash` (any calendar's other bookings or busy time, buffers included), `over_limit`
+ * (any host's meeting limits, or this appointment's on that host) and `dup`. Read under the calendars'
+ * locks, each on its GiST indexes (`host_id = k.host`: that host's rows only), with the limits read fresh
+ * from the tables. `guestEmail`: the "one per email" rule for an address that belongs to an account.
+ * `covering`: the host isn't the appointment's own, staff handed them this one booking.
+ */
+/** The time a meeting at [start, end) blocks: its buffers included. */
+const spanOf = (a: LiveAppointment, start: Date, end: Date) => ({
+  lo: new Date(start.getTime() - a.bufferBeforeMin * MINUTE),
+  hi: new Date(end.getTime() + a.bufferAfterMin * MINUTE),
+});
+
+/**
+ * Before the seat of `a` at [start, end) is taken: what is in its hosts' Google calendars for that time right now
+ * (calendar-sync.ts). Outside the locks; free where no key is set up.
+ */
+const checkCalendars = (db: PrismaClient, a: LiveAppointment, start: Date, end: Date) => {
+  const {lo, hi} = spanOf(a, start, end);
+  return freshenBusy(db, calendarKeysOf(a), lo, hi);
+};
+
+function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, end: Date, except: number, guestEmail: string | null, covering = false) {
+  const {lo, hi} = spanOf(a, start, end);
+  const seat = Prisma.sql`((${a.id}::bigint << 32) | ${Math.floor(start.getTime() / MINUTE)}::bigint)`;
+  const live = Prisma.sql`h."host_id" = k."host" AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${except}`;
+  const near = Prisma.sql`tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)`;
+  const rules = slotRulesOf(a);
+  const hostLimits = isPooled(a) ? a.pool.map(p => p.hostLimits) : [rules.hostLimits];
+  const limited = [rules.limits ?? NO_LIMITS, ...hostLimits.map(l => l ?? NO_LIMITS)].some(l => l.day || l.week || l.month);
+  let overLimitSql = Prisma.sql`false`;
+  if (limited) {
+    // Meetings (distinct seats) that START in the day, week and month of `start`, in the appointment's zone.
+    const p = periodsOf(dateIn(start, a.timezone), a.timezone);
+    const min = (d: Date) => Math.floor(d.getTime() / MINUTE);
+    const from = new Date(Math.min(p.week.start.getTime(), p.month.start.getTime()));
+    const to = new Date(Math.max(p.week.end.getTime(), p.month.end.getTime()));
+    const n = (only: Prisma.Sql, period: {start: Date; end: Date}) =>
+      Prisma.sql`count(DISTINCT x."seat_key") FILTER (WHERE ${only} AND x."m" >= ${min(period.start)} AND x."m" < ${min(period.end)})`;
+    const mine = Prisma.sql`x."appt" = ${a.id}`;
+    const all = Prisma.sql`true`;
+    overLimitSql = Prisma.sql`EXISTS (
+      SELECT 1 FROM (
+        SELECT ${n(mine, p.day)} AS a_day, ${n(mine, p.week)} AS a_week, ${n(mine, p.month)} AS a_month,
+          ${n(all, p.day)} AS h_day, ${n(all, p.week)} AS h_week, ${n(all, p.month)} AS h_month
+        FROM (
+          SELECT h."seat_key", h."seat_key" >> 32 AS "appt", h."seat_key" & ${MINUTE_MASK}::bigint AS "m"
+          FROM "booking_hosts" h
+          WHERE ${live} AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${from}::timestamptz, ${to}::timestamptz)
+        ) x
+      ) n
+      LEFT JOIN "host_profiles" hp ON hp."user_id" = k."host"
+      WHERE n.a_day >= ap."max_per_day" OR n.a_week >= ap."max_per_week" OR n.a_month >= ap."max_per_month"
+        OR n.h_day >= hp."max_per_day" OR n.h_week >= hp."max_per_week" OR n.h_month >= hp."max_per_month"
+    )`;
+  }
+  const dup = guestEmail
+    ? Prisma.sql`(NOT (SELECT "allow_repeat" FROM ap) AND EXISTS (
+        SELECT 1 FROM "users" u JOIN "bookings" x ON x."user_id" = u."id"
+        WHERE u."email" = ${guestEmail} AND x."appointment_id" = ${a.id} AND x."ends_at" > now()
+          AND (x."status" = 'CONFIRMED' OR (x."status" = 'PENDING_PAYMENT' AND x."hold_expires_at" > now()))))`
+    : Prisma.sql`false`;
+  const current = isPooled(a)
+    ? Prisma.sql`EXISTS (SELECT 1 FROM "appointment_hosts" m WHERE m."appointment_id" = ${a.id} AND m."user_id" = k."host" AND m."active")`
+    : covering
+      ? Prisma.sql`EXISTS (SELECT 1 FROM "users" u WHERE u."id" = k."host" AND u."status" = 'active')`
+      : Prisma.sql`(ap."host_id" IS NOT DISTINCT FROM ${a.hostId}::int
+          AND (ap."host_id" IS NULL OR EXISTS (SELECT 1 FROM "users" u WHERE u."id" = ap."host_id" AND u."status" = 'active')))`;
+  const ctes = Prisma.sql`
+    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min", "host_id", "allow_repeat" FROM "appointments" WHERE "id" = ${a.id}),
+    s AS (
+      SELECT k."host", ap."capacity",
+        (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
+        EXISTS (SELECT 1 FROM "booking_hosts" h WHERE ${live} AND h."seat_key" <> ${seat} AND ${near})
+          OR EXISTS (
+            SELECT 1 FROM "busy_blocks" bb
+            WHERE bb."host_id" = k."host" AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+          ) AS clash,
+        ${overLimitSql} AS over,
+        -- Still this appointment's host (or an active pool member), read fresh under the lock: a booking made
+        -- from a cached appointment while its host was being changed, or has left, never lands on the old host.
+        ${current} AS current
+      FROM unnest(${[...keys]}::int[]) AS k("host") CROSS JOIN ap
+    ),
+    chk AS (
+      SELECT bool_and(s.taken < s."capacity" AND s.current) AS has_seat, bool_or(s.clash) AS clash, bool_or(s.taken = 0 AND s.over) AS over_limit, ${dup} AS dup
+      FROM s
+    )`;
+  return {ctes, lo, hi, seat};
+}
+
+/** Who is booking, and the time they want. */
+type Booker = {userId: number | null; email: string | null; start: Date};
+
+/**
+ * SQL (common table expressions): frees the holds that ran out on these calendars where they would be in
+ * the way of [lo, hi) (the exclusion constraint can't look at the clock), and the booker's own lapsed
+ * (or left) holds on this appointment (so the "one per email" index lets them book again; a round-robin one gives
+ * its count back). Only while `gate` is true (round robin: the try-lock was won).
+ */
+function freeHolds(a: LiveAppointment, keys: readonly number[], lo: Date, hi: Date, who: Booker | null, gate = Prisma.sql`true`) {
+  const mine = who
+    ? Prisma.sql`
+      mine AS (
+        UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_timeout', "cancelled_at" = now(),
+          "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+        WHERE "status" = 'PENDING_PAYMENT' AND "appointment_id" = ${a.id} AND ("user_id" = ${who.userId}::int OR "email" = ${who.email})
+          -- Or their own hold still running: they left the checkout and book again. (Its payment, should it still arrive,
+          -- confirms it and lets this new hold go, else it is a refund owed: payments-hooks.ts.) Where a client may book
+          -- several times, only the hold on this same time.
+          AND ("hold_expires_at" < now() OR ("user_id" = ${who.userId}::int
+            AND ("starts_at" = ${who.start} OR NOT (SELECT "allow_repeat" FROM "appointments" WHERE "id" = ${a.id}))))
+          AND ${gate}
+        RETURNING "id"
+      ),
+      ${releaseHosts(Prisma.sql`mine`)},
+      ${linkUsesBack(Prisma.sql`mine`)},
+      -- The booker's own bookings of this appointment whose meeting has ended: released from "one upcoming
+      -- booking per person" (the partial unique indexes skip them), so a repeat client books again.
+      released AS (
+        UPDATE "bookings" SET "released_at" = now()
+        WHERE "appointment_id" = ${a.id} AND ("user_id" = ${who.userId}::int OR "email" = ${who.email})
+          AND "status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND "released_at" IS NULL AND "ends_at" <= now() AND ${gate}
+        RETURNING "id"
+      ),`
+    : Prisma.empty;
+  const notMine = who ? Prisma.sql`AND h."booking_id" NOT IN (SELECT "id" FROM mine)` : Prisma.empty;
+  return Prisma.sql`${mine}
+    nearby AS (
+      UPDATE "booking_hosts" h SET "active" = false
+      FROM (
+        SELECT f."booking_id", f."host_id"
+        FROM unnest(${[...keys]}::int[]) AS k("host")
+        CROSS JOIN LATERAL (
+          SELECT "booking_id", "host_id" FROM "booking_hosts"
+          WHERE "host_id" = k."host" AND "active" AND "hold_until" <= now()
+            AND tstzrange("blocked_from", "blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+          LIMIT 1000
+        ) f
+      ) f
+      -- Checked again on h itself: the statement's snapshot may predate the lock, and only h's own
+      -- conditions are re-read when its row was changed meanwhile (a late payment confirmed it).
+      WHERE h."booking_id" = f."booking_id" AND h."host_id" = f."host_id" AND h."active" AND h."hold_until" <= now()
+        AND ${gate} ${notMine}
+      RETURNING h."booking_id"
+    )`;
+}
+
+/** The gate of a sweep that runs in the same statement as its lock (CTE `l`): true once the lock is held. */
+const LOCKED = Prisma.sql`EXISTS (SELECT 1 FROM l)`;
+
+/**
+ * SQL: blocking locks on `keys` (CTE `l`), then the hold sweep `free` (built with `LOCKED` as its gate),
+ * in ONE statement. Safe although its snapshot is taken before the lock is granted: the sweep only
+ * frees holds that ran out, and every condition it relies on is on the row it updates, so a row the
+ * previous lock holder changed is re-read before it is touched (READ COMMITTED). Rows written after the
+ * snapshot are new and not lapsed. The seat check runs in the NEXT statement, with a fresh snapshot.
+ */
+// The main query reads `l`, so the lock is taken first: the data-modifying CTEs nobody reads run after it.
+// The wait for the lock is bounded (`lock_timeout`, set first in the same statement, for this transaction
+// only): a host so busy that the wait passes it answers "busy, try again" (`Refused('busy')`, 503) instead of
+// holding the request until the transaction's own timeout (15 s) and failing it as an error.
+const lockAndSweep = (keys: readonly number[], free: Prisma.Sql) =>
+  Prisma.sql`WITH t AS (SELECT set_config('lock_timeout', ${`${LOCK_WAIT.ms}ms`}, true) AS v),
+    -- t.v read inside: the lock is asked for only after the timeout is set.
+    l AS (SELECT x.* FROM t CROSS JOIN LATERAL (${lockAll(keys)} WHERE t.v IS NOT NULL) x),
+    ${free} SELECT (SELECT count(*) FROM l)`;
+
+/** How long a booking waits for a busy host's lock (tests shorten it). */
+export const LOCK_WAIT = {ms: 8000};
+
+/** Postgres gave up waiting for a lock (`55P03`, `lock_timeout`). */
+const isLockTimeout = (error: unknown) => {
+  const e = error as {meta?: {code?: unknown; driverAdapterError?: {cause?: {originalCode?: unknown}}}; message?: unknown} | null;
+  return e?.meta?.code === '55P03' || e?.meta?.driverAdapterError?.cause?.originalCode === '55P03' || (typeof e?.message === 'string' && /55P03|lock timeout/i.test(e.message));
+};
+
+/** The backstop: another path made the time overlap after all (`23P01`) → refused as taken. */
+async function backstop<T>(work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (isOverlapError(error)) throw new Refused('slot');
+    if (isLockTimeout(error)) throw new Refused('busy');
+    throw error;
+  }
+}
+
+/**
+ * Blocking locks on `keys` with the hold sweep (`free`, gated by `LOCKED`), then the CTE: two statements
+ * in one transaction (or the caller's), its row. Two round trips while the hosts are locked, not three.
+ */
+async function underLocks(db: Db, a: LiveAppointment, keys: readonly number[], free: Prisma.Sql, cte: Prisma.Sql): Promise<CheckRow | undefined> {
+  const locked = lockAndSweep(keys, free);
+  return backstop(async () => {
+    if (isClient(db)) {
+      const [, rows] = await db.$transaction([db.$executeRaw(locked), db.$queryRaw<CheckRow[]>(cte)]);
+      return rows[0];
+    }
+    // Already inside a transaction (an idempotent attempt): the locks last until it commits.
+    await db.$executeRaw(locked);
+    return (await db.$queryRaw<CheckRow[]>(cte))[0];
+  });
+}
+
+/**
+ * Round robin, race-safe (design §4): the free hosts in `order`, each behind `pg_try_advisory_xact_lock`
+ * (one statement with its hold sweep): a host someone else is booking right now is skipped, never
+ * waited for, so round robin can't deadlock. The first whose CTE takes the seat wins; all taken or
+ * locked → `Refused` (409 "just taken"). One transaction (or the caller's).
+ */
+async function firstFree(
+  db: Db,
+  a: LiveAppointment,
+  order: readonly number[],
+  span: {lo: Date; hi: Date},
+  who: Booker | null,
+  cte: (key: number) => Prisma.Sql,
+  viaLink = false
+): Promise<number> {
+  if (!order.length) throw new Refused('slot');
+  return backstop(() =>
+    inTransaction(db, async tx => {
+      let last: Refused['reason'] = 'slot';
+      /** Hosts someone else was booking right then (try-lock lost): not known to be taken. */
+      const busy: number[] = [];
+      /** The highest host whose lock this transaction holds. */
+      let held = -Infinity;
+      const tryHost = async (key: number): Promise<number | null> => {
+        const row = (await tx.$queryRaw<CheckRow[]>(cte(key)))[0];
+        if (row?.id) return row.id;
+        const bad = viaLink ? linkRefusal(row) : null;
+        if (bad) throw bad;
+        if (row?.dup) throw new Refused('already');
+        if (!viaLink && row?.has_seat && !row.clash && !row.over_limit) throw new Refused('changed');
+        if (row?.over_limit) last = 'limit';
+        return null;
+      };
+      const tries = order.slice(0, ROUND_ROBIN_TRIES);
+      for (const key of tries) {
+        const [k1, k2] = lockArgs(key);
+        const [lock] = await tx.$queryRaw<{got: boolean}[]>`
+          WITH l AS (SELECT pg_try_advisory_xact_lock(${k1}::int, ${k2}::int) AS got),
+          ${freeHolds(a, [key], span.lo, span.hi, who, Prisma.sql`(SELECT got FROM l)`)}
+          SELECT got FROM l`;
+        if (!lock?.got) {
+          busy.push(key);
+          continue;
+        }
+        held = Math.max(held, key);
+        const id = await tryHost(key);
+        if (id) return id;
+      }
+      // Every host tried was taken or busy. A busy one is only being booked by someone else, maybe at
+      // another time: wait for it (in ranked order) instead of answering "just taken". No deadlock:
+      // only a host above every lock held is waited for, the same ascending order collective bookings use.
+      for (const key of busy) {
+        if (key <= held) continue;
+        await tx.$executeRaw(lockAndSweep([key], freeHolds(a, [key], span.lo, span.hi, who, LOCKED)));
+        held = key;
+        const id = await tryHost(key);
+        if (id) return id;
+      }
+      throw new Refused(last);
+    })
+  );
+}
+
+/**
+ * A booking through a link that made nothing: the link's own problem first (unknown, used up, expired),
+ * then, when the seat was free, the link must have been used meanwhile; null = the seat's problem.
+ */
+function linkRefusal(row: CheckRow | undefined): Refused | null {
+  if (!row || row.link === null || row.link === undefined) return new Refused('link_not_found');
+  if (row.link === 'used') return new Refused('link_used');
+  if (row.link === 'expired') return new Refused('link_expired');
+  const free = row.has_seat && !row.clash && !row.over_limit && !row.dup;
+  return free ? new Refused('link_used') : null;
+}
+
+const refusal = (row: CheckRow | undefined, viaLink = false): Refused =>
+  (viaLink ? linkRefusal(row) : null) ??
+  new Refused(row?.dup ? 'already' : row?.over_limit ? 'limit' : row?.has_seat && !row.clash ? 'changed' : 'slot');
+
+/**
+ * Round robin's order for a meeting at `start` (read fresh, ONE query: the pool's intervals and counts):
+ * the free hosts that may be given it (`EQUAL`: not 3+ ahead), by priority, then least recently given
+ * one, then at random. `keep`: a booking being moved stays with its host when that host is free then.
+ */
+async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, end: Date, now: Date, except = 0, keep: number | null = null): Promise<number[]> {
+  const loaded = await loadIntervals(db as PrismaClient, a, {start, end}, except);
+  const rules = slotRulesOf(a, Math.round((end.getTime() - start.getTime()) / MINUTE));
+  const free = new Set(freeHostsAt(rules, poolMembers(a, loaded.standings), loaded.intervals, start, now));
+  const ranked = rankHosts(loaded.standings.filter(s => free.has(s.userId))).map(s => s.userId);
+  if (keep && isPooled(a) && a.pool.some(p => p.userId === keep)) {
+    const member = a.pool.find(p => p.userId === keep)!;
+    if (freeHostsAt(rules, [{key: keep, hostLimits: member.hostLimits}], loaded.intervals, start, now).length) return [keep, ...ranked.filter(k => k !== keep)];
+  }
+  return ranked;
+}
+
+/**
+ * Inserts the booking and its interval(s) if the seat is still free and no limit is reached; its id,
+ * else `Refused`. One host: its lock. Collective: every pool host's lock (ascending) and ONE statement
+ * that checks them all and writes a `booking_hosts` row per host. Round robin: `firstFree`, and the
+ * winner's count (+1, `last_assigned_at`) in the same statement.
+ */
+async function insertIfFree(db: Db, a: LiveAppointment, b: NewBooking): Promise<number> {
+  const who: Booker = {userId: b.userId, email: b.email, start: b.start};
+  const insert = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
+    const {ctes, lo, hi, seat} = seatChecks(a, keys, b.start, b.end, 0, b.userId ? null : b.email);
+    const now = new Date();
+    const counted = roundRobin ? now : null;
+    const free = Prisma.sql`chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup`;
+    // Through a single-use link: one of its uses, taken only when the seat is free (the row lock queues
+    // racers on the same link; the loser re-reads `uses` and gets nothing). The booking needs it.
+    const link = b.linkHash
+      ? {
+          cte: Prisma.sql`lk AS (
+        UPDATE "one_off_links" SET "uses" = "uses" + 1
+        WHERE "token_hash" = ${b.linkHash} AND "appointment_id" = ${a.id} AND "uses" < "max_uses" AND "expires_at" > now()
+          AND (SELECT ${free} FROM chk)
+        RETURNING "id"
+      ),`,
+          gate: Prisma.sql`AND EXISTS (SELECT 1 FROM lk)`,
+          id: Prisma.sql`(SELECT "id" FROM lk)`,
+          state: Prisma.sql`(SELECT CASE WHEN l."uses" >= l."max_uses" THEN 'used' WHEN l."expires_at" <= now() THEN 'expired' ELSE 'ok' END
+        FROM "one_off_links" l WHERE l."token_hash" = ${b.linkHash} AND l."appointment_id" = ${a.id})`,
+        }
+      : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`, id: Prisma.sql`NULL::int`};
+    const sql = Prisma.sql`
+      WITH ${ctes},
+      ${link.cte}
+      b AS (
+        INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "released_at", "created_at", "updated_at")
+        SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
+          ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
+          ${b.location.kind}, ${b.location.value}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null},
+          -- Several bookings per person allowed: made already released from the "one upcoming" indexes.
+          (SELECT CASE WHEN "allow_repeat" THEN ${now}::timestamptz END FROM ap), ${now}, ${now}
+        FROM chk WHERE ${free} ${link.gate}
+        RETURNING "id", "version", "status"
+      ),
+      hb AS (
+        INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "hold_until", "counted_at")
+        SELECT b."id", k."host", ${a.id}, ${lo}, ${hi}, ${seat}, true, ${b.holdExpiresAt}::timestamptz, ${counted}::timestamptz
+        FROM b CROSS JOIN unnest(${[...keys]}::int[]) AS k("host")
+        RETURNING "booking_id"
+      ),${
+        b.guests.length
+          ? Prisma.sql`
+      -- Its guests, in the order given (step 2.5).
+      gs AS (
+        INSERT INTO "booking_guests" ("booking_id", "position", "email")
+        SELECT b."id", g."position" - 1, g."email"
+        FROM b CROSS JOIN unnest(${b.guests}::text[]) WITH ORDINALITY AS g("email", "position")
+        RETURNING "booking_id"
+      ),`
+          : Prisma.empty
+      }
+      ${
+        roundRobin
+          ? Prisma.sql`rr AS (
+        UPDATE "appointment_hosts" SET "rr_count" = "rr_count" + 1, "last_assigned_at" = ${now}
+        WHERE "appointment_id" = ${a.id} AND "user_id" = ${keys[0]!} AND EXISTS (SELECT 1 FROM b)
+        RETURNING "user_id"
+      ),`
+          : Prisma.empty
+      }
+      -- Its effects (meeting, emails, reminder) are queued with it; a paid one's once it is paid.
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM b WHERE "status" = 'CONFIRMED')`)})
+      SELECT (SELECT "id" FROM b) AS id, chk.has_seat, chk.clash, chk.over_limit, chk.dup, ${link.state} AS link FROM chk`;
+    return {sql, lo, hi};
+  };
+
+  if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
+    // Inside the caller's transaction when there is one: a replayed key never reaches here.
+    const order = await roundRobinOrder(db, a, b.start, b.end, new Date());
+    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([key], key, true).sql, b.linkHash !== null);
+  }
+  const keys = calendarKeysOf(a);
+  if (!keys.length) throw new Refused('slot');
+  const {sql, lo, hi} = insert(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who, LOCKED), sql);
+  if (!row?.id) throw refusal(row, b.linkHash !== null);
+  return row.id;
+}
+
+/**
+ * Moves a CONFIRMED booking if the new seat is free, no limit is reached and the old start is past the
+ * cutoff, in ONE statement: the booking (version + 1, its host, `rescheduled_at` for analytics) and its interval(s). One host: its lock.
+ * Collective: every pool host's lock; the booking's rows follow the pool as it is now. Round robin: its
+ * host keeps it when free at the new time, else the next free host by the usual order takes it (the
+ * count moves with it: −1 for the old host when it was counted since the reset, +1 for the new one).
+ * Only the version the caller read is moved: of two changes at once, the second is refused (`changed`).
+ * When the host changes, the one before is kept in `handed_from_host_id` until both have been told.
+ * `staff`: they move it at any time until it ends (no cutoff), also to another host at the same time;
+ * `covering`: that host isn't the appointment's own.
+ */
+async function moveIfFree(
+  db: PrismaClient,
+  a: LiveAppointment,
+  booking: {id: number; hostId: number | null; version: number},
+  start: Date,
+  end: Date,
+  timezone: string | null,
+  staff: {covering: boolean} | null = null
+): Promise<void> {
+  const move = (keys: readonly number[], bookingHost: number | null, roundRobin: boolean) => {
+    const {ctes, lo, hi, seat} = seatChecks(a, keys, start, end, booking.id, null, staff?.covering);
+    const key = keys[0]!;
+    const counted = roundRobin ? Prisma.sql`now()` : Prisma.sql`NULL::timestamptz`;
+    const sql = Prisma.sql`
+      WITH ${ctes},
+      m AS (
+        UPDATE "bookings" SET "starts_at" = ${start}, "ends_at" = ${end}, "timezone" = COALESCE(${timezone}, "timezone"),
+          "handed_from_host_id" = CASE WHEN "host_id" IS DISTINCT FROM ${bookingHost}::int THEN COALESCE("handed_from_host_id", "host_id") ELSE "handed_from_host_id" END,
+          "host_id" = ${bookingHost}::int, "version" = "version" + 1, "updated_at" = now(),
+          -- Handed over at the same time: it wasn't moved.
+          "reminder_sent_at" = CASE WHEN "starts_at" = ${start} THEN "reminder_sent_at" END,
+          "rescheduled_at" = CASE WHEN "starts_at" = ${start} THEN "rescheduled_at" ELSE now() END
+        WHERE "id" = ${booking.id} AND "status" = 'CONFIRMED' AND "version" = ${booking.version}
+          AND ${
+            staff
+              ? Prisma.sql`"ends_at" > now()`
+              : // The invitee's cutoff, read fresh from the appointment (null = 240 minutes).
+                Prisma.sql`"starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))`
+          }
+          AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit FROM chk)
+        RETURNING "id", "version"
+      ),
+      ${
+        roundRobin
+          ? Prisma.sql`rel AS (
+        UPDATE "appointment_hosts" ah SET "rr_count" = GREATEST(ah."rr_count" - 1, 0)
+        FROM "booking_hosts" bh
+        WHERE bh."booking_id" IN (SELECT "id" FROM m) AND bh."host_id" <> ${key}
+          AND ah."appointment_id" = bh."appointment_id" AND ah."user_id" = bh."host_id" AND bh."counted_at" >= ah."counts_since"
+        RETURNING ah."user_id"
+      ),
+      cnt AS (
+        UPDATE "appointment_hosts" SET "rr_count" = "rr_count" + 1, "last_assigned_at" = now()
+        WHERE "appointment_id" = ${a.id} AND "user_id" = ${key} AND EXISTS (SELECT 1 FROM m)
+          AND NOT EXISTS (SELECT 1 FROM "booking_hosts" x WHERE x."booking_id" = ${booking.id} AND x."host_id" = ${key})
+        RETURNING "user_id"
+      ),`
+          : Prisma.empty
+      }
+      fx AS (${enqueueFrom(Prisma.sql`m`)}),
+      moved AS (
+        UPDATE "booking_hosts" SET "appointment_id" = ${a.id}, "blocked_from" = ${lo}, "blocked_to" = ${hi},
+          "seat_key" = ${seat}, "active" = true, "hold_until" = NULL
+        WHERE "booking_id" IN (SELECT "id" FROM m) AND "host_id" = ANY(${[...keys]}::int[])
+        RETURNING "booking_id"
+      ),
+      gone AS (
+        DELETE FROM "booking_hosts" WHERE "booking_id" IN (SELECT "id" FROM m) AND NOT ("host_id" = ANY(${[...keys]}::int[]))
+        RETURNING "booking_id"
+      ),
+      added AS (
+        -- A host it didn't have yet (another round-robin host, a host who joined the pool, or a booking made
+        -- before intervals existed) gets its interval.
+        INSERT INTO "booking_hosts" ("booking_id", "host_id", "appointment_id", "blocked_from", "blocked_to", "seat_key", "active", "counted_at")
+        SELECT m."id", k."host", ${a.id}, ${lo}, ${hi}, ${seat}, true, ${counted}
+        FROM m CROSS JOIN unnest(${[...keys]}::int[]) AS k("host")
+        WHERE NOT EXISTS (SELECT 1 FROM "booking_hosts" x WHERE x."booking_id" = m."id" AND x."host_id" = k."host")
+        RETURNING "booking_id"
+      )
+      SELECT (SELECT "id" FROM m) AS id, chk.has_seat, chk.clash, chk.over_limit, false AS dup FROM chk`;
+    return {sql, lo, hi};
+  };
+
+  if (isPooled(a) && a.assignment === 'ROUND_ROBIN') {
+    const order = await roundRobinOrder(db, a, start, end, new Date(), booking.id, booking.hostId);
+    await firstFree(db, a, order, spanOf(a, start, end), null, key => move([key], key, true).sql);
+    return;
+  }
+  const keys = calendarKeysOf(a);
+  if (!keys.length) throw new Refused('slot');
+  const {sql, lo, hi} = move(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
+  const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, null, LOCKED), sql);
+  if (!row?.id) throw refusal(row);
+}
+
+/** True when `start` is on the appointment's grid right now for a meeting of `durationMin` (hours, notice, window). Rules only: no database. */
+function onGrid(a: LiveAppointment, start: Date, now: Date, durationMin: number): boolean {
+  const slots = computeSlots({...slotRulesOf(a, durationMin), limits: NO_LIMITS, hostLimits: null}, [], {start, end: new Date(start.getTime() + 1)}, now, 1);
   return slots.length === 1 && slots[0]!.start.getTime() === start.getTime();
 }
 
@@ -279,6 +872,77 @@ export function parseAnswers(questions: LiveAppointment['questions'], raw: unkno
   return {answers, fields};
 }
 
+/**
+ * The location a booking asks for, from the appointment's list: `asked` = its position, or its kind (the
+ * first of that kind); none = the only one (with several, the invitee must choose). "The host calls you"
+ * needs the invitee's number, in E.164 (`+44 20 7946 0000` is kept as `+442079460000`). Pure.
+ */
+export function chooseLocation(
+  locations: readonly StoredLocation[],
+  asked: number | string | null,
+  phone: string | null
+): {location: StoredLocation} | {fields: Fields} {
+  let index = 0;
+  if (asked === null) {
+    if (locations.length !== 1) return {fields: {location: 'Choose where to meet.'}};
+  } else index = typeof asked === 'number' ? asked : locations.findIndex(l => l.kind === asked);
+  const chosen = locations[index];
+  if (!chosen) return {fields: {location: 'Choose one of the places offered.'}};
+  if (chosen.kind === 'PHONE_INVITEE') {
+    const number = normalizePhone(phone ?? '');
+    if (!number) return {fields: {phone: 'Enter your phone number with its country code, like +44 20 7946 0000.'}};
+    return {location: {kind: 'PHONE_INVITEE', value: number}};
+  }
+  return {location: {kind: chosen.kind, value: chosen.value}};
+}
+
+/**
+ * The guests a booking names: at most `L.guests` entries (more is refused, before anything else), each an
+ * email address (lower-cased), blank entries skipped, each address once (a repeat is dropped). Pure.
+ */
+export function parseGuests(raw: unknown): {guests: string[]} | {fields: Fields} {
+  if (raw === undefined || raw === null) return {guests: []};
+  if (!Array.isArray(raw) || raw.length > L.guests) return {fields: {guests: `Add at most ${L.guests} guests.`}};
+  const guests: string[] = [];
+  for (const [i, value] of raw.entries()) {
+    if (typeof value === 'string' && !value.trim()) continue;
+    const email = typeof value === 'string' ? normalizeEmail(value.trim()) : null;
+    if (!email) return {fields: {[`guests.${i}`]: 'Enter each guest’s email address, like name@example.com.'}};
+    if (!guests.includes(email)) guests.push(email);
+  }
+  return {guests};
+}
+
+/** A cancel's reason: trimmed, at most `L.cancelNote` characters; empty = none. */
+const cancelBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  if (v.reason === undefined || v.reason === null) return {reason: null as string | null};
+  if (typeof v.reason !== 'string') return c.json(invalid({reason: 'Write the reason as text.'}), 422);
+  const reason = v.reason.trim();
+  if (reason.length > L.cancelNote) return c.json(invalid({reason: `Use at most ${L.cancelNote} characters.`}), 422);
+  return {reason: reason || null};
+});
+
+/** `{note}`: the host note, at most 2,000 characters; empty or blank clears it. */
+const noteBody = validator('json', (value, c) => {
+  const raw = (value as {note?: unknown} | null)?.note;
+  if (raw !== null && raw !== undefined && typeof raw !== 'string') return c.json(invalid({note: 'Write the note as text.'}), 422);
+  const note = cleanHostNote(typeof raw === 'string' ? raw : '');
+  if (note && note.length > CONTACT_LIMITS.hostNote) return c.json(invalid({note: `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`}), 422);
+  return {note};
+});
+
+/** `{message}`: what a host writes to the client of a booking. */
+const messageBody = validator('json', (value, c) => {
+  const raw = (value as {message?: unknown} | null)?.message;
+  const message = typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n').trim() : '';
+  if (!message) return c.json(invalid({message: 'Write your message.'}), 422);
+  if (message.length > L.clientMessage) return c.json(invalid({message: `Keep the message to ${L.clientMessage.toLocaleString('en')} characters.`}), 422);
+  return {message};
+});
+
+const placeBody = validator('json', value => ({value: (value as {value?: unknown} | null)?.value}));
+
 const name = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '').slice(0, max + 1);
 
 const bookBody = validator('json', (value, c) => {
@@ -307,8 +971,33 @@ const bookBody = validator('json', (value, c) => {
   if (v.answers !== undefined && (typeof v.answers !== 'object' || v.answers === null || Object.keys(v.answers).length > 50)) {
     fields.answers = 'The answers could not be read.';
   }
+  // Where (a position in the appointment's list, or a kind) and how long (one of its durations): checked
+  // against the appointment in the route.
+  let location: number | string | null = null;
+  if (v.location !== undefined && v.location !== null && v.location !== '') {
+    if (typeof v.location === 'number' && Number.isSafeInteger(v.location) && v.location >= 0 && v.location < L.locations) location = v.location;
+    else if (isLocationKind(v.location)) location = v.location;
+    else fields.location = 'Choose one of the places offered.';
+  }
+  const phone = typeof v.phone === 'string' && v.phone.trim() ? v.phone.slice(0, 40) : null;
+  if (v.phone !== undefined && v.phone !== null && typeof v.phone !== 'string') fields.phone = 'Enter your phone number with its country code, like +44 20 7946 0000.';
+  let duration: number | null = null;
+  if (v.duration !== undefined && v.duration !== null && v.duration !== '') {
+    if (typeof v.duration === 'number' && Number.isSafeInteger(v.duration) && v.duration >= L.durationMin.min && v.duration <= L.durationMin.max) duration = v.duration;
+    else fields.duration = 'Choose one of the durations offered.';
+  }
+  const guestList = parseGuests(v.guests);
+  if ('fields' in guestList) Object.assign(fields, guestList.fields);
+  // A single-use link's token (from the page's address fragment); anything else is a link that doesn't work.
+  const link = v.link === undefined || v.link === null || v.link === '' ? null : v.link;
+  if (link !== null && (typeof link !== 'string' || !LINK_TOKEN_RE.test(link))) return linkProblem(c, 'link_not_found');
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
+    link: link as string | null,
+    location,
+    phone,
+    duration,
+    guests: 'guests' in guestList ? guestList.guests : [],
     appointment,
     start,
     timezone: timezone as string,
@@ -331,6 +1020,114 @@ const rescheduleBody = validator('json', (value, c) => {
   return {start, timezone: (v.timezone as string | undefined) ?? null};
 });
 
+/** `?hostId=` of the staff slot routes. */
+const hostParam = (c: Context): number | null => idOf(c.req.query('hostId')) ?? null;
+
+/** Staff book for a client: only a first name is required (someone on the phone may have no email). */
+const staffBookBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const appointmentId = typeof v.appointmentId === 'number' ? idOf(v.appointmentId) : undefined;
+  if (!appointmentId) fields.appointmentId = 'Choose a service.';
+  const start = typeof v.start === 'string' && v.start.length <= 40 ? new Date(v.start) : new Date(NaN);
+  if (Number.isNaN(start.getTime())) fields.start = 'Choose a time.';
+  const timezone = v.timezone === undefined ? 'UTC' : v.timezone;
+  if (!isTimeZone(timezone)) fields.timezone = 'Choose the client’s time zone.';
+  const firstName = name(v.firstName, L.firstName);
+  const lastName = name(v.lastName, L.lastName);
+  if (!firstName) fields.firstName = 'Enter the client’s first name.';
+  else if (firstName.length > L.firstName) fields.firstName = `Use at most ${L.firstName} characters.`;
+  if (lastName.length > L.lastName) fields.lastName = `Use at most ${L.lastName} characters.`;
+  const blank = (x: unknown) => x === undefined || x === null || x === '';
+  const email = blank(v.email) ? null : normalizeEmail(v.email);
+  if (!blank(v.email) && !email) fields.email = 'Enter an email address like name@example.com.';
+  const phone = blank(v.phone) ? null : normalizePhone(v.phone);
+  if (!blank(v.phone) && !phone) fields.phone = 'Enter the phone number with its country code, like +44 20 7946 0000.';
+  let location: number | null = null;
+  if (!blank(v.location)) {
+    if (typeof v.location === 'number' && Number.isSafeInteger(v.location) && v.location >= 0 && v.location < L.locations) location = v.location;
+    else fields.location = 'Choose one of the places offered.';
+  }
+  const duration = blank(v.duration) ? null : typeof v.duration === 'number' ? v.duration : NaN;
+  const hostId = blank(v.hostId) ? null : typeof v.hostId === 'number' ? idOf(v.hostId) : undefined;
+  if (hostId === undefined) fields.hostId = 'Choose one of the hosts.';
+  const priceKey = blank(v.priceKey) ? null : v.priceKey;
+  if (priceKey !== null && (typeof priceKey !== 'string' || !PRICE_KEY_RE.test(priceKey))) fields.priceKey = 'Choose one of the prices.';
+  if (!blank(v.note) && typeof v.note !== 'string') fields.note = 'Write the note as text.';
+  const note = cleanHostNote(typeof v.note === 'string' ? v.note : '');
+  if (note && note.length > CONTACT_LIMITS.hostNote) fields.note = `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`;
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return {
+    appointmentId: appointmentId!,
+    start,
+    timezone: timezone as string,
+    firstName,
+    lastName,
+    email,
+    phone,
+    location,
+    duration,
+    hostId: hostId ?? null,
+    priceKey: priceKey as string | null,
+    note: note || null,
+  };
+});
+
+/** `{email}`: an address, as every booking stores it. */
+const emailBody = (message: string) =>
+  validator('json', (value, c) => {
+    const email = normalizeEmail((value as {email?: unknown} | null)?.email);
+    return email ? {email} : c.json(invalid({email: message}), 422);
+  });
+const findBody = emailBody('Enter the email address you booked with, like name@example.com.');
+const correctBody = emailBody('Enter an email address like name@example.com.');
+
+/** `{start?, hostId?}`: at least one of them. */
+const moveBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const fields: Fields = {};
+  const start = v.start === undefined || v.start === null ? null : typeof v.start === 'string' && v.start.length <= 40 ? new Date(v.start) : new Date(NaN);
+  if (start && Number.isNaN(start.getTime())) fields.start = 'Choose a new time.';
+  const hostId = v.hostId === undefined || v.hostId === null ? null : typeof v.hostId === 'number' ? idOf(v.hostId) : undefined;
+  if (hostId === undefined) fields.hostId = 'Choose a host.';
+  if (!start && hostId === null) fields.start = 'Choose a new time or another host.';
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  // The new host's own link or number, when it isn't the one the client has (checked against the booking's kind).
+  const place = typeof v.place === 'string' && v.place.trim() ? v.place.trim() : null;
+  return {start, hostId: hostId ?? null, place};
+});
+
+/** The kinds of place whose value is the host's (an address, a number, a link), so staff may change it on a booking. */
+const isHostsPlace = (kind: string) => kind === 'IN_PERSON' || kind === 'PHONE_HOST' || kind === 'LINK';
+
+/** What staff typed as a booking's new address, number or link, checked as on a service. */
+function newPlace(kind: StoredLocation['kind'], value: unknown): {value: string} | {error: string} {
+  const fields: Fields = {};
+  const next = parseLocations([{kind, value}], fields)?.[0]?.value;
+  return next ? {value: next} : {error: fields.locations ?? 'Check this.'};
+}
+
+/** Gives a confirmed booking another address, number or link, and queues the emails about it. False: it changed meanwhile. */
+async function setPlace(db: PrismaClient, booking: {id: number; version?: number}, kind: string, value: string): Promise<boolean> {
+  const [done] = await db.$queryRaw<{changed: boolean}[]>`
+    WITH p AS (
+      UPDATE "bookings" b SET "location_kind" = ${kind}, "location_value" = ${value}, "place_changed" = 2, "version" = b."version" + 1, "updated_at" = now()
+      WHERE b."id" = ${booking.id} AND b."status" = 'CONFIRMED' AND (${booking.version ?? null}::int IS NULL OR b."version" = ${booking.version ?? null}::int)
+      RETURNING b."id", b."version"
+    ),
+    fx AS (${enqueueFrom(Prisma.sql`p`)})
+    SELECT EXISTS (SELECT 1 FROM p) AS changed`;
+  return Boolean(done?.changed);
+}
+
+/** Why a booking can't be handed to that person, in words. */
+const HANDOVER_REFUSED = {
+  collective: 'Every host attends this meeting, so it can’t be handed to one person.',
+  group: 'A group session keeps one host for everyone in it. Change the host on the service instead.',
+  not_host: 'That person isn’t an active host for this service. Choose somebody else.',
+  host_gone: 'This booking’s host no longer has an active account. Hand it to somebody else.',
+} as const;
+
 const tokenParam = validator('param', (value, c) => {
   const token = typeof value.token === 'string' ? value.token : '';
   if (!MANAGE_TOKEN_RE.test(token)) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
@@ -341,20 +1138,41 @@ const tokenParam = validator('param', (value, c) => {
 
 const viewSelect = {
   id: true,
+  version: true,
   status: true,
   startsAt: true,
   endsAt: true,
   timezone: true,
   firstName: true,
   appointmentId: true,
-  appointment: {select: {slug: true, title: true, durationMin: true, locationKind: true, locationText: true, meetingUrl: true}},
+  hostId: true,
+  locationKind: true,
+  locationValue: true,
+  appointment: {select: {slug: true, title: true, cancelCutoffMin: true, ...appointmentLocationSelect}},
+  // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
+  guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
 } as const;
 
 type ViewRow = Prisma.BookingGetPayload<{select: typeof viewSelect}>;
 
-const changeable = (row: {status: string; startsAt: Date}) => ACTIVE_STATUSES.includes(row.status) && row.startsAt.getTime() - Date.now() > CUTOFF_MS;
+/** When the invitee's own cancel and reschedule close: the start minus the appointment's cutoff (null = 240 minutes). */
+const changesCloseAt = (row: {startsAt: Date}, cutoffMin: number | null) => new Date(row.startsAt.getTime() - (cutoffMin ?? L.changeCutoffMin) * MINUTE);
 
-function toView(row: ViewRow): BookingView {
+const changeable = (row: {status: string; startsAt: Date}, cutoffMin: number | null) =>
+  ACTIVE_STATUSES.includes(row.status) && changesCloseAt(row, cutoffMin).getTime() > Date.now();
+
+/** The refusal when the invitee's change comes too late. */
+const tooLate = (what: 'cancelled' | 'changed', cutoffMin: number | null) => {
+  const min = cutoffMin ?? L.changeCutoffMin;
+  const why = min > 0 ? `less than ${cutoffText(min)} to go` : 'it has started';
+  return problem('too_late', `This booking can no longer be ${what} online (${what === 'changed' ? `${why}, or not active` : why}). Contact the host.`);
+};
+
+/** A booking's own length in minutes (the duration it was booked for). */
+const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
+
+function toView(row: ViewRow, host: string | null = null): BookingView {
   const a = row.appointment;
   return {
     status: row.status as BookingStatus,
@@ -362,48 +1180,107 @@ function toView(row: ViewRow): BookingView {
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
     firstName: row.firstName,
-    appointment: {
-      slug: a.slug,
-      title: a.title,
-      durationMin: a.durationMin,
-      locationKind: a.locationKind as LocationKind,
-      locationText: a.locationKind === 'IN_PERSON' ? a.locationText : null,
-      meetingUrl: row.status === 'CONFIRMED' && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
-    },
-    canChange: changeable(row),
+    appointment: {slug: a.slug, title: a.title, durationMin: minutesOf(row)},
+    location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED'),
+    canChange: changeable(row, a.cancelCutoffMin),
+    changesCloseAt: changesCloseAt(row, a.cancelCutoffMin).toISOString(),
+    guests: row.guests.map(g => g.email),
+    platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
+    host: host || null,
   };
 }
 
-/** `maria@example.com` → `m•••@example.com` */
-export function maskEmail(email: string): string {
-  const at = email.indexOf('@');
-  return at > 0 ? `${email[0]}•••${email.slice(at)}` : '•••';
+/** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
+const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."first_name", b."appointment_id", b."host_id",
+  b."location_kind" AS "booking_location_kind", b."location_value",
+  a."slug", a."title", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min",
+  ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
+  (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
+  (SELECT l."value" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_value"`;
+
+type ViewSqlRow = {
+  id: number;
+  version: number;
+  status: string;
+  starts_at: Date;
+  ends_at: Date;
+  timezone: string;
+  first_name: string;
+  appointment_id: number;
+  host_id: number | null;
+  booking_location_kind: string | null;
+  location_value: string | null;
+  slug: string;
+  title: string;
+  location_kind: string;
+  location_text: string | null;
+  meeting_url: string | null;
+  cancel_cutoff_min: number | null;
+  guests: string[] | null;
+  first_kind: string | null;
+  first_value: string | null;
+  /** The cancel in the same statement changed this row (the read still sees it as it was). */
+  changed: boolean;
+};
+
+const viewRowOf = (r: ViewSqlRow): ViewRow => ({
+  id: r.id,
+  version: r.version,
+  status: r.changed ? 'CANCELLED' : r.status,
+  startsAt: new Date(r.starts_at),
+  endsAt: new Date(r.ends_at),
+  timezone: r.timezone,
+  firstName: r.first_name,
+  appointmentId: r.appointment_id,
+  hostId: r.host_id,
+  locationKind: r.booking_location_kind,
+  locationValue: r.location_value,
+  appointment: {
+    slug: r.slug,
+    title: r.title,
+    cancelCutoffMin: r.cancel_cutoff_min === null ? null : Number(r.cancel_cutoff_min),
+    locationKind: r.location_kind,
+    locationText: r.location_text,
+    meetingUrl: r.meeting_url,
+    locations: r.first_kind ? [{kind: r.first_kind, value: r.first_value}] : [],
+  },
+  // Read after a cancel: a cancelled booking has no meeting to join.
+  syncs: [],
+  guests: (r.guests ?? []).map(email => ({email})),
+});
+
+/** This site's own address (calendar files and their links): the platform's name for it, else the request's. */
+const siteOrigin = (c: Context) => new URL(config.siteUrl ?? c.req.url).origin;
+
+/**
+ * The booking a link's token is for: the invitee's manage token (one indexed read), else a guest's own
+ * token (`booking_guests.token_hash`, one more indexed read only then). `guest`: whose it is when it is a
+ * guest's (they may read the calendar file and join, never manage).
+ */
+async function byToken<S extends Prisma.BookingSelect>(
+  db: PrismaClient,
+  hash: string,
+  select: S
+): Promise<{booking: Prisma.BookingGetPayload<{select: S}>; guest: {position: number; email: string} | null} | null> {
+  const booking = await db.booking.findUnique({where: {manageTokenHash: hash}, select});
+  if (booking) return {booking: booking as Prisma.BookingGetPayload<{select: S}>, guest: null};
+  const guest = await db.bookingGuest.findUnique({where: {tokenHash: hash}, select: {position: true, email: true, booking: {select}}});
+  if (!guest) return null;
+  return {booking: guest.booking as unknown as Prisma.BookingGetPayload<{select: S}>, guest: {position: guest.position, email: guest.email}};
 }
 
 /* ---------------------------- admin filters ---------------------------- */
 
 const adminQuery = validator('query', (value, c) => {
-  const when = (typeof value.when === 'string' && value.when ? value.when : 'upcoming') as BookingFilter;
-  const fields: Fields = {};
-  if (!(BOOKING_FILTERS as readonly string[]).includes(when)) fields.when = 'Choose a period.';
-  const tz = typeof value.tz === 'string' && value.tz ? value.tz : 'UTC';
-  if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
-  const from = typeof value.from === 'string' ? value.from : '';
-  const to = typeof value.to === 'string' ? value.to : '';
-  if (when === 'range') {
-    if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
-    if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
-    if (!fields.from && !fields.to && (daysBetween(from, to) < 0 || daysBetween(from, to) > 366)) fields.to = 'Choose an end date within a year after the start.';
-  }
-  const status = typeof value.status === 'string' && value.status ? value.status : '';
-  if (status && !(BOOKING_STATUSES as readonly string[]).includes(status)) fields.status = 'Choose a status.';
-  const type = typeof value.type === 'string' && value.type ? value.type : '';
-  if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
-  const appointmentId = typeof value.appointmentId === 'string' && value.appointmentId ? idOf(value.appointmentId) : undefined;
-  const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
+  const parsed = parseAdminFilter(value);
+  if ('fields' in parsed) return c.json(invalid(parsed.fields), 422);
   const cursor = typeof value.cursor === 'string' && /^\d{1,15}\.\d{1,10}$/.test(value.cursor) ? value.cursor : '';
-  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {when, tz, from, to, status, type, appointmentId, search, cursor};
+  return {...parsed, cursor};
+});
+
+const mineQuery = validator('query', value => {
+  const m = /^(\d{1,15})\.(\d{1,10})$/.exec(typeof value.cursor === 'string' ? value.cursor : '');
+  return {when: value.when === 'past' || value.when === 'upcoming' ? value.when : null, cursor: m ? {at: new Date(Number(m[1])), id: Number(m[2])} : null};
 });
 
 const calendarQuery = validator('query', (value, c) => {
@@ -423,94 +1300,12 @@ const calendarQuery = validator('query', (value, c) => {
   return {tz, from, to, type: type as AppointmentType | ''};
 });
 
-/** The [start, end) of a filter in the admin's zone, and its order. Pure. */
-export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = ''): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
-  const today = dateIn(now, tz);
-  const day = (date: string) => zonedToUtc(date, 0, tz);
-  switch (when) {
-    case 'upcoming':
-      return {start: now, order: 'asc'};
-    case 'past':
-      return {end: now, order: 'desc'};
-    case 'today':
-      return {start: day(today), end: day(addDays(today, 1)), order: 'asc'};
-    case 'week': {
-      // Weeks start on Monday.
-      const monday = addDays(today, -((weekdayOf(today) + 6) % 7));
-      return {start: day(monday), end: day(addDays(monday, 7)), order: 'asc'};
-    }
-    case 'month': {
-      const first = `${today.slice(0, 7)}-01`;
-      const [y, m] = today.split('-').map(Number);
-      const next = m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, '0')}-01`;
-      return {start: day(first), end: day(next), order: 'asc'};
-    }
-    case 'range':
-      return {start: day(from), end: day(addDays(to, 1)), order: 'asc'};
-    default:
-      return {order: 'desc'};
-  }
-}
-
-const adminSelect = {
-  id: true,
-  status: true,
-  startsAt: true,
-  endsAt: true,
-  timezone: true,
-  userId: true,
-  email: true,
-  firstName: true,
-  lastName: true,
-  priceKey: true,
-  cancelReason: true,
-  needsRefund: true,
-  createdAt: true,
-  answers: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true, locationKind: true, locationText: true, meetingUrl: true}},
-} as const;
-
-type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;
-
-async function userEmails(db: PrismaClient, ids: Array<number | null>, needed: boolean): Promise<Map<number, {email: string; name: string}>> {
-  const unique = [...new Set(ids.filter((id): id is number => typeof id === 'number'))];
-  if (!unique.length) return new Map();
-  const users = await db.user.findMany({
-    where: {id: {in: unique}},
-    select: {id: true, name: true, ...(needed ? {email: true} : {})},
-    take: unique.length,
-  });
-  return new Map(users.map(u => [u.id, {email: (u as {email?: string}).email ?? '', name: u.name}]));
-}
-
-/** A booking's saved answers, read defensively (older rows have no `kind` or `values`). */
-export function storedAnswers(json: unknown): BookingAnswer[] {
-  if (!Array.isArray(json)) return [];
-  return (json as Array<Record<string, unknown> | null>).slice(0, 50).map(a => {
-    const kind = typeof a?.kind === 'string' && (QUESTION_KINDS as readonly string[]).includes(a.kind) ? (a.kind as QuestionKind) : undefined;
-    const values = Array.isArray(a?.values) ? a.values.filter((v): v is string => typeof v === 'string').slice(0, L.questionOptions) : undefined;
-    return {
-      questionId: Number(a?.questionId) || 0,
-      label: String(a?.label ?? ''),
-      ...(kind ? {kind} : {}),
-      value: String(a?.value ?? ''),
-      ...(values ? {values} : {}),
-    };
-  });
-}
-
-/** The first answer as `Label: value`, cut to 80 characters. */
-export function answersExcerpt(answers: unknown, fullEmails = false): string | null {
-  // Without the emails permission an email answer is never shown: take the first answer that is not one.
-  const first = Array.isArray(answers)
-    ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || a.kind !== 'email'))
-    : undefined;
-  if (!first || first.value === undefined || first.value === '') return null;
-  const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
-  return text.length > 80 ? `${text.slice(0, 79)}…` : text;
-}
-
-function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name: string}>, fullEmails: boolean): BookingAdminRow {
+function toAdminRow(
+  row: AdminSelectRow,
+  users: Map<number, {email: string; name: string}>,
+  fullEmails: boolean,
+  hostNamesOf: Map<number, string> = new Map()
+): BookingAdminRow {
   const user = row.userId ? users.get(row.userId) : undefined;
   const email = row.email ?? user?.email ?? null;
   const name = [row.firstName, row.lastName].filter(Boolean).join(' ') || user?.name || 'Unknown';
@@ -525,24 +1320,137 @@ function toAdminRow(row: AdminSelectRow, users: Map<number, {email: string; name
       slug: row.appointment.slug,
       title: row.appointment.title,
       type: row.appointment.type as AppointmentType,
-      locationKind: row.appointment.locationKind as LocationKind,
-      locationText: row.appointment.locationText,
-      meetingUrl: row.appointment.meetingUrl,
+      group: row.appointment.capacity > 1,
     },
+    // In full: staff and hosts call the invitee's number and use the host's link.
+    location: bookingLocationOf(row, row.appointment),
     answersExcerpt: answersExcerpt(row.answers, fullEmails),
     invitee: {kind: row.userId ? 'user' : 'guest', userId: row.userId, name, email: email ? (fullEmails ? email : maskEmail(email)) : null},
     priceKey: row.priceKey,
     cancelReason: row.cancelReason,
+    cancelNote: row.cancelNote,
+    guestCount: row.guests.length,
     needsRefund: row.needsRefund,
+    refundedAt: row.refundedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
+    platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
+    hosts: row.hosts.map(h => ({id: h.hostId, name: hostNamesOf.get(h.hostId) ?? `User ${h.hostId}`})),
+    staffMade: row.createdById !== null,
+    erased: row.erasedAt !== null,
   };
 }
 
-/** `where` for a staff action on one booking: the appointment's host is me when only `_own` is held. */
-async function staffWhere(c: Context, codename: string, id: number) {
+/** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
+async function staffWhere(c: Context, codename: string, id: number): Promise<Prisma.BookingWhereInput> {
   const scope = await permissionScope(c, codename);
-  return {id, ...(scope === 'all' ? {} : {appointment: {hostId: (c.var as {viewer: Viewer}).viewer.id!}})};
+  return {id, ...(scope === 'all' ? {} : ownBookings((c.var as {viewer: Viewer}).viewer.id!))};
 }
+
+/** The free times of `a` in the asked days (`GET …/slots` for staff): one read of the calendars, then in memory. */
+async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0): Promise<SlotsAnswer> {
+  const now = new Date();
+  const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
+  const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, except), range, now, durationMin);
+  return {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
+}
+
+/** The LIVE service `id` when this person may book it for a client, narrowed to the host asked for (or to them). */
+async function staffService(c: Context, db: PrismaClient, id: number, hostId: number | null): Promise<LiveAppointment | 'not_found' | 'not_host'> {
+  const [scope, found] = await Promise.all([
+    permissionScope(c, PERMISSIONS.BOOKING_MANAGE),
+    db.appointment.findFirst({where: {id, status: 'LIVE'}, select: {slug: true}}),
+  ]);
+  const live = found ? await loadBookableAppointment(db, found.slug) : null;
+  if (!live) return 'not_found';
+  const me = (c.var as {viewer: Viewer}).viewer.id!;
+  const reach = staffReach(live, scope === 'all', me);
+  if (reach === 'no') return 'not_found';
+  const a = forStaff(live);
+  const host = hostId ?? (reach === 'me' ? me : null);
+  if (host === null) return a;
+  if (reach === 'me' && host !== me) return 'not_host';
+  if (a.assignment !== 'ROUND_ROBIN') return host === a.hostId ? a : 'not_host';
+  return onlyHost(a, host) ?? 'not_host';
+}
+
+/** The invitee moves their own booking (through its link, or signed in), until the appointment's cutoff. */
+async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date, timezone: string | null) {
+  if (row.status !== 'CONFIRMED' || !changeable(row, row.appointment.cancelCutoffMin)) return c.json(tooLate('changed', row.appointment.cancelCutoffMin), 409);
+  const a = await loadBookableAppointment(db, row.appointment.slug);
+  if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
+  // The same length as booked (and the same location: the move leaves both alone).
+  const durationMin = minutesOf(row);
+  if (!onGrid(a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+  const end = new Date(start.getTime() + durationMin * MINUTE);
+  try {
+    // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
+    await checkCalendars(db, a, start, end);
+    await moveIfFree(db, a, {id: row.id, hostId: row.hostId, version: row.version}, start, end, timezone);
+  } catch (error) {
+    if (!(error instanceof Refused)) throw error;
+    if (error.reason === 'busy') return busy(c);
+    if (error.reason === 'changed') return changed(c);
+    const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
+    return c.json(problem('slot_unavailable', message), 409);
+  }
+  background(c, kickEffects(c.req.url));
+  // Read after the move: a round-robin booking may have gone to another host.
+  const host = (await hostsOfBookings(db, [row.id])).get(row.id);
+  return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone}, host)});
+}
+
+const joinSelect = {
+  id: true,
+  status: true,
+  startsAt: true,
+  timezone: true,
+  userId: true,
+  firstName: true,
+  lastName: true,
+  locationKind: true,
+  locationValue: true,
+  appointment: {select: appointmentLocationSelect},
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
+} satisfies Prisma.BookingSelect;
+
+/** A fresh link into the booking's meeting, for its client or one of their guests; only while it is CONFIRMED. */
+async function joinAnswer(c: Context, row: Prisma.BookingGetPayload<{select: typeof joinSelect}>, guest: {position: number} | null) {
+  if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'This booking is not active, so there is no meeting to join.'), 409);
+  // The host's own link (as the manage page shows it).
+  const where = bookingLocationOf(row, row.appointment);
+  if (where.kind === 'LINK' && where.value) return c.json({url: where.value, expiresAt: null});
+  const meeting = row.syncs[0]?.externalId;
+  if (!meeting) return c.json(problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), 409);
+  // A guest joins as themselves (their own participant id), never as the invitee.
+  const name = guest ? 'Guest' : [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
+  const participant = guest ? `guest-${row.id}-${guest.position}` : row.userId ? `user-${row.userId}` : `booking-${row.id}`;
+  let link: Awaited<ReturnType<typeof meetingLink>>;
+  try {
+    link = await meetingLink(c.req.url, meeting, {id: participant, name: name.slice(0, 80)}, 'attendee');
+  } catch {
+    return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+  }
+  if (link.ok) return c.json({url: link.data.url, expiresAt: link.data.expiresAt});
+  if (link.code === 'E_MEETING_NOT_LIVE') return c.json({...problem('not_live', 'The session hasn’t started yet.'), startsAt: row.startsAt.toISOString(), timezone: row.timezone}, 409);
+  if (link.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
+  return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+}
+
+/** What staff move: the booking, when it is one of theirs to manage. */
+const moveSelect = {
+  id: true,
+  version: true,
+  status: true,
+  startsAt: true,
+  endsAt: true,
+  timezone: true,
+  hostId: true,
+  appointmentId: true,
+  locationKind: true,
+  locationValue: true,
+  appointment: {select: {slug: true, ...appointmentLocationSelect}},
+} as const;
 
 /* -------------------------------- routes -------------------------------- */
 
@@ -553,11 +1461,20 @@ export const bookingRoutes = new Hono()
     const db = c.var.db;
     const viewer = c.var.viewer;
     if (viewer.state === 'returning') return c.json(problem('token_expired', 'Your session needs refreshing.'), 401);
-    if (await overLimit(c, db, 'book')) return tooMany(c);
-
-    const [a, settings] = await Promise.all([loadLiveAppointment(db, input.appointment), loadBookingSettings(db)]);
-    if (!a) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
     const signedIn = viewer.state === 'user' && viewer.id !== null;
+    // ONE statement for every limit: this IP, a guest booker's address, and each added guest's address
+    // with the IP's guest budget (step 2.5: guests are never emailed, but each one gets links of their own).
+    // A signed-in booker counts for their account, not the IP: a whole office or campus behind one address
+    // isn't 10 bookings in 10 minutes between them. A guest still counts for the IP.
+    const attempts: Attempt[] = [signedIn ? {kind: 'book', account: viewer.id!} : {kind: 'book'}];
+    if (!signedIn && input.email) attempts.push({kind: 'guestEmail', key: input.email.trim().toLowerCase(), repeats: input.appointment});
+    if (input.guests.length) {
+      attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
+    }
+    // The limits and the appointment side by side (one round trip): an attempt over the limit is still counted.
+    const [over, a, settings] = await Promise.all([overLimit(c, db, ...attempts), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
+    if (over) return tooMany(c);
+    if (!a) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
     const paid = a.priceKeys.length > 0;
     if (!signedIn && paid) return c.json(problem('sign_in_required', 'Sign in or create an account to book a paid appointment.'), 401);
     if (!signedIn && !settings.guestBookingEnabled) return c.json(problem('sign_in_required', 'Sign in or create an account to book.'), 401);
@@ -573,64 +1490,74 @@ export const bookingRoutes = new Hono()
     }
     const parsed = parseAnswers(a.questions, input.answers);
     Object.assign(fields, parsed.fields);
+    const where = chooseLocation(a.locations, input.location, input.phone);
+    if ('fields' in where) Object.assign(fields, where.fields);
+    const durationMin = input.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
+    if (input.guests.length) {
+      const booker = (signedIn ? viewer.email : input.email)?.trim().toLowerCase() ?? null;
+      if (!guestsAllowed(a)) fields.guests = 'This appointment doesn’t take guests.';
+      else if (booker && input.guests.includes(booker)) fields.guests = 'You are on the booking already: add other people as guests.';
+    }
     let priceKey: string | null = null;
     if (paid) {
       priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
       if (!priceKey || !a.priceKeys.includes(priceKey)) fields.priceKey = 'Choose a price.';
     }
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-    if (!signedIn && (await overLimit(c, db, 'guestEmail', input.email!.trim().toLowerCase()))) return tooMany(c);
 
     const userId = signedIn ? viewer.id! : null;
     const email = signedIn ? null : input.email!;
     const now = new Date();
+    // In memory, from the cached rules: is this start on the grid (hours, notice, window)? Whether it is
+    // still free, and under the meeting limits, is decided in the transaction.
+    if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
+
+    // Who takes the money is the owner's pick (src/server/payments/settings.ts): the built-in payments, or
+    // their own Ezypay, Stripe or PayPal. With a provider, the price KEY is its stored row for the mode its
+    // keys are in now: the amount is that row's, never anything the browser sent.
+    const picked = paid ? await pickedProvider(db) : null;
+    let providerPrice: ProviderPriceRow | null = null;
+    if (picked) {
+      providerPrice = picked.mode
+        ? await db.providerPrice.findFirst({
+            where: {provider: picked.provider, mode: picked.mode, key: priceKey!, archivedAt: null},
+            select: {id: true, provider: true, mode: true, providerPriceId: true, amountMinor: true, currency: true, interval: true},
+          })
+        : null;
+      if (!providerPrice || !inCurrentMode(providerPrice)) {
+        return c.json(problem('price_unavailable', 'This appointment can’t be paid for right now. Try again later, or contact the host.'), 409);
+      }
+    }
 
     // A paid booking pays as the person: with several ways to pay, they choose first.
     let gateway = input.gateway;
-    if (paid && !gateway) {
+    if (paid && !gateway && !picked) {
       const ways = await listGateways(c.req.url, priceKey!);
       if (ways.ok && ways.data.length > 1) {
         return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
       }
       if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
     }
+    // Ezypay with several gateways connected (Stripe, Xendit, Razorpay, PayPal): the buyer picks, the same way.
+    if (picked?.provider === 'ezypay' && !gateway) {
+      const ways = await ezypayGateways();
+      if (ways.ok && ways.data.length > 1) {
+        return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
+      }
+      if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
+    }
 
-    // A booking attempt carries a key from the browser: a double click, a retry or a reload gets the SAME booking.
-    // A repeat of an attempt that already booked skips the "slot is free" and "one per email" checks below,
-    // because the first request's own booking would make them fail.
+    // A booking attempt carries a key from the browser: a double click, a retry or a reload gets the SAME
+    // booking (`idempotent` answers a repeat from the stored answer, without checking the slot again).
+    // Required (orders-and-stock.md rule 1). The scope never holds the address (AGENTS.md: never copy emails
+    // into your own tables): a guest's is its SHA-256, which also keeps any valid address under 120 characters.
     const key = idempotencyKeyOf(c.req.raw);
-    const scope = `booking:${userId ?? `guest:${email}`}`;
-    const replay = key
-      ? (await db.$queryRaw<{one: number}[]>`SELECT 1 AS one FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} LIMIT 1`).length > 0
-      : false;
-
-    // Free the person's own unpaid holds that ran out, check the slot, and the "one per email" rule (in parallel).
-    const [, free, duplicate] = await Promise.all([
-      db.booking.updateMany({
-        where: {appointmentId: a.id, status: 'PENDING_PAYMENT', holdExpiresAt: {lt: now}, ...(userId ? {userId} : {email})},
-        data: {status: 'CANCELLED', cancelReason: 'payment_timeout', cancelledAt: now, holdExpiresAt: null},
-      }),
-      replay ? Promise.resolve(true) : isFreeSlot(db, a, input.start),
-      email && !replay
-        ? // A guest using the address of an account that already booked: the same rule.
-          db.user
-            .findUnique({where: {email}, select: {id: true}})
-            .then(user =>
-              user
-                ? db.booking.findFirst({
-                    where: {appointmentId: a.id, userId: user.id, OR: [{status: 'CONFIRMED'}, {status: 'PENDING_PAYMENT', holdExpiresAt: {gt: now}}]},
-                    select: {id: true},
-                  })
-                : null
-            )
-        : Promise.resolve(null),
-    ]);
-    const already = () => c.json(problem('already_booked', 'This email already has a booking for this appointment. Use the link in its confirmation email to change it.'), 409);
-    if (duplicate) return already();
-    if (!free) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
-
-    const end = new Date(input.start.getTime() + a.durationMin * MINUTE);
-    let id: number | null;
+    if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each booking attempt.'), 400);
+    const scope = `booking:${userId ?? `guest:${await sha256Hex(email!)}`}`;
+    const end = new Date(input.start.getTime() + durationMin * MINUTE);
+    const location = (where as {location: StoredLocation}).location;
+    let id: number;
     const draft: NewBooking = {
       start: input.start,
       end,
@@ -643,30 +1570,48 @@ export const bookingRoutes = new Hono()
       answers: parsed.answers,
       priceKey,
       holdExpiresAt: paid ? new Date(now.getTime() + HOLD_MS) : null,
+      linkHash: input.link ? await sha256Hex(input.link) : null,
+      location,
+      guests: input.guests,
     };
+    const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking for this appointment. Use the link in its confirmation email to change it, or have the link sent again.'), 409);
+    await checkCalendars(db, a, input.start, end);
     try {
-      if (key) {
-        // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
-        const done = await idempotent(
-          db,
-          {scope, key, request: {appointment: a.id, start: input.start.toISOString(), email, firstName, lastName, priceKey, answers: parsed.answers}},
-          async tx => {
-            const created = await insertIfFree(tx, a, draft);
-            if (!created) throw new SlotTaken();
-            return {id: created};
-          }
-        );
-        id = done.value.id;
-      } else {
-        id = await insertIfFree(db, a, draft);
-      }
+      // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
+      const done = await idempotent(
+        db,
+        {
+          scope,
+          key,
+          request: {
+            appointment: a.id,
+            start: input.start.toISOString(),
+            email,
+            firstName,
+            lastName,
+            priceKey,
+            answers: parsed.answers,
+            viaLink: draft.linkHash !== null,
+            location,
+            durationMin,
+            ...(input.guests.length ? {guests: input.guests} : {}),
+          },
+        },
+        async tx => ({id: await insertIfFree(tx, a, draft)})
+      );
+      id = done.value.id;
     } catch (error) {
-      if (error instanceof SlotTaken) return c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
+      if (error instanceof Refused) {
+        if (error.reason === 'already') return already();
+        if (error.reason === 'busy') return busy(c);
+        if (error.reason === 'link_not_found' || error.reason === 'link_used' || error.reason === 'link_expired') return linkProblem(c, error.reason);
+        const message = error.reason === 'limit' ? 'No more meetings can be booked for that period. Choose another time.' : 'That time was just taken. Choose another.';
+        return c.json(problem('slot_unavailable', message), 409);
+      }
       if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'This key was already used for a different booking.'), 409);
       if (isUniqueViolation(error)) return already();
       throw error;
     }
-    if (!id) return c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
 
     const view: BookingView = {
       status: paid ? 'PENDING_PAYMENT' : 'CONFIRMED',
@@ -674,20 +1619,80 @@ export const bookingRoutes = new Hono()
       endsAt: end.toISOString(),
       timezone: input.timezone,
       firstName,
-      appointment: {
-        slug: a.slug,
-        title: a.title,
-        durationMin: a.durationMin,
-        locationKind: a.locationKind,
-        locationText: a.locationKind === 'IN_PERSON' ? a.locationText : null,
-        meetingUrl: !paid && a.locationKind === 'ONLINE' ? a.meetingUrl : null,
-      },
-      canChange: input.start.getTime() - now.getTime() > CUTOFF_MS,
+      appointment: {slug: a.slug, title: a.title, durationMin},
+      // The host's link only for a confirmed (free) booking; a paid one gets it once it is paid.
+      location: forInvitee(location, !paid),
+      canChange: changeable({status: 'CONFIRMED', startsAt: input.start}, a.cancelCutoffMin),
+      changesCloseAt: changesCloseAt({startsAt: input.start}, a.cancelCutoffMin).toISOString(),
+      guests: input.guests,
+      // Made by the outbox drain, after this answer.
+      platformMeeting: false,
+      // Known from the service, except whose turn it was in a round robin.
+      host:
+        a.assignment === 'ROUND_ROBIN'
+          ? ((await hostsOfBookings(db, [id])).get(id) ?? null)
+          : joinNames((isPooled(a) ? a.pool.map(p => p.name) : [a.hostName]).flatMap(n => hostNameFor(n) ?? [])) || null,
     };
 
     if (!paid) {
-      await afterConfirmed(c.req.url, {id, startsAt: input.start}, a.reminderMin);
+      // The booking's effects are queued with it: ask for a run now (a refused ask loses nothing).
+      background(c, kickEffects(c.req.url));
       return c.json({booking: view, redirectUrl: a.confirmationRedirectUrl, checkout: null}, 201);
+    }
+
+    // The checkout never started: the hold is cancelled and its time freed, the single-use link gets its use
+    // back (nothing was booked), and the attempt's key is freed with it: a retry (the page keeps the key after a
+    // 5xx) makes a NEW attempt, never a checkout for this cancelled booking whose payment nothing would accept.
+    const releaseHold = () => db.$executeRaw`
+        WITH c AS (
+          UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
+            "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
+          WHERE "id" = ${id} AND "status" = 'PENDING_PAYMENT'
+          RETURNING "id"
+        ),
+        ${releaseHosts(Prisma.sql`c`)},
+        lk AS (
+          UPDATE "one_off_links" SET "uses" = "uses" - 1
+          WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        ),
+        k AS (
+          DELETE FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} AND EXISTS (SELECT 1 FROM c)
+          RETURNING "id"
+        )
+        SELECT count(*) FROM h`;
+
+    if (providerPrice) {
+      // The owner's own provider: a checkout row for this hold, then the provider's checkout for the STORED price.
+      const started = await startProviderCheckout(db, {
+        bookingId: id,
+        userId: userId!,
+        price: providerPrice,
+        origin: new URL(c.req.url).origin,
+        cancelPath: input.cancelPath ?? `/book/${a.slug}/`,
+        gateway: gateway ?? null,
+      });
+      if (!started.ok) {
+        if (started.code === 'not_pending') return c.json(problem('booking_not_pending', 'This booking is no longer waiting for payment.'), 409);
+        await releaseHold();
+        const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
+        return c.json(problem('checkout_failed', 'The payment could not be started. Try again in a minute.'), status);
+      }
+      return c.json(
+        {
+          booking: view,
+          redirectUrl: a.confirmationRedirectUrl,
+          checkout: {
+            id: bookingCheckoutId(started.checkoutId),
+            ref: started.checkoutId,
+            provider: providerPrice.provider,
+            mode: providerPrice.mode,
+            embedded: started.step,
+            redirectUrl: null,
+          },
+        },
+        201
+      );
     }
 
     // Paid: the platform's checkout for the price KEY (it charges the catalogue's amount).
@@ -704,10 +1709,7 @@ export const bookingRoutes = new Hono()
       ...(gateway ? {gateway} : {}),
     });
     if (!started.ok) {
-      await db.booking.updateMany({
-        where: {id, status: 'PENDING_PAYMENT'},
-        data: {status: 'CANCELLED', cancelReason: 'payment_failed', cancelledAt: new Date(), holdExpiresAt: null},
-      });
+      await releaseHold();
       const status = started.status === 422 ? 422 : started.status === 0 ? 503 : 502;
       return c.json(problem(started.code.toLowerCase(), started.message), status);
     }
@@ -733,94 +1735,218 @@ export const bookingRoutes = new Hono()
     const row = await c.var.db.booking.findUnique({where: {manageTokenHash: hash}, select: viewSelect});
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
-    return c.json({booking: toView(row)});
+    return c.json({booking: toView(row, (await hostsOfBookings(c.var.db, [row.id])).get(row.id))});
   })
 
-  .post('/by-token/:token/cancel', tokenParam, withDb, async c => {
+  .post('/by-token/:token/cancel', tokenParam, cancelBody, withDb, async c => {
     const db = c.var.db;
-    if (await overLimit(c, db, 'manage')) return tooMany(c);
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const hash = await sha256Hex(c.req.valid('param').token);
-    const now = new Date();
-    const {count} = await db.booking.updateMany({
-      where: {manageTokenHash: hash, status: 'CONFIRMED', startsAt: {gt: new Date(now.getTime() + CUTOFF_MS)}},
-      data: {status: 'CANCELLED', cancelReason: 'invitee', cancelledAt: now},
-    });
-    const row = await db.booking.findUnique({where: {manageTokenHash: hash}, select: viewSelect});
+    const {reason} = c.req.valid('json');
+    // ONE statement: cancel (version + 1; a paid one is flagged for a refund; the reason kept) until the
+    // appointment's cutoff, free its time, read the view.
+    const [found] = await db.$queryRaw<ViewSqlRow[]>`
+      WITH c AS (
+        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'invitee', "cancel_note" = ${reason}, "cancelled_at" = now(),
+          "hold_expires_at" = NULL, "needs_refund" = b."needs_refund" OR (b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
+        FROM "appointments" ap
+        WHERE b."manage_token_hash" = ${hash} AND b."status" = 'CONFIRMED' AND ap."id" = b."appointment_id"
+          AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))
+        RETURNING b."id", b."version", b."cancel_reason"
+      ),
+      ${releaseHosts(Prisma.sql`c`)},
+      -- An unpaid hold walked away from gives its single-use link the use back (nothing was booked).
+      ${linkUsesBack(Prisma.sql`(SELECT "id" FROM c WHERE "cancel_reason" = 'payment_timeout')`)},
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM c)`)})
+      SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
+      FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
+      WHERE b."manage_token_hash" = ${hash}`;
     c.header('Cache-Control', 'private, no-store');
-    if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
-    if (!count) {
+    if (!found) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    const row = viewRowOf(found);
+    if (!found.changed) {
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)}); // already done: same answer
-      return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
+      return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
-    await flagRefund(db, row.id);
-    await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
+    background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
   })
 
   .post('/by-token/:token/reschedule', tokenParam, rescheduleBody, withDb, async c => {
     const db = c.var.db;
-    if (await overLimit(c, db, 'manage')) return tooMany(c);
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const {start, timezone} = c.req.valid('json');
     const hash = await sha256Hex(c.req.valid('param').token);
     const row = await db.booking.findUnique({where: {manageTokenHash: hash}, select: viewSelect});
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
-    if (row.status !== 'CONFIRMED' || !changeable(row)) {
-      return c.json(problem('too_late', 'This booking can no longer be changed online (less than 4 hours to go, or not active). Contact the host.'), 409);
-    }
-    const a = await loadLiveAppointment(db, row.appointment.slug);
-    if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
-    if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
-    if (!(await isFreeSlot(db, a, start, row.id))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
-    const end = new Date(start.getTime() + a.durationMin * MINUTE);
-    if (!(await moveIfFree(db, a, row.id, start, end))) {
-      return c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
-    }
-    if (timezone) await db.booking.update({where: {id: row.id}, data: {timezone}, select: {id: true}});
-    await afterRescheduled(c.req.url, {id: row.id, startsAt: start}, row.startsAt, a.reminderMin);
-    return c.json({booking: toView({...row, startsAt: start, endsAt: end, timezone: timezone ?? row.timezone})});
+    return moveMine(c, db, row, start, timezone);
+  })
+
+  // ---- the calendar file: always the booking's newest version (SEQUENCE = version) ----
+  // The invitee's token, or a guest's (their own file: no manage link, only themselves as attendee).
+  .get('/by-token/:token/invite.ics', tokenParam, withDb, async c => {
+    const token = c.req.valid('param').token;
+    const found = await byToken(c.var.db, await sha256Hex(token), {
+      id: true,
+      status: true,
+      startsAt: true,
+      endsAt: true,
+      timezone: true,
+      version: true,
+      locationKind: true,
+      locationValue: true,
+      appointment: {select: {title: true, ...appointmentLocationSelect}},
+      syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
+      guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
+    });
+    c.header('Cache-Control', 'private, no-store');
+    const row = found?.booking;
+    if (!found || !row || row.status === 'PENDING_PAYMENT') return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    const site = siteOrigin(c);
+    const a = row.appointment;
+    const where = bookingLocationOf(row, a);
+    // Our join page when it meets on the platform (unless meetings aren't set up), else the host's own link.
+    const platform = isPlatformMeeting(where) && row.syncs[0]?.status !== 'skipped';
+    const joinUrl = platform ? `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
+    c.header('Content-Type', 'text/calendar; charset=utf-8');
+    c.header('Content-Disposition', 'attachment; filename="booking.ics"');
+    return c.body(
+      bookingIcs({
+        id: row.id,
+        status: row.status,
+        startsAt: row.startsAt,
+        endsAt: row.endsAt,
+        timezone: row.timezone,
+        version: row.version,
+        title: a.title,
+        location: calendarLocation(where, joinUrl),
+        joinUrl,
+        manageUrl: found.guest ? null : `${site}${managePath(token)}`,
+        attendees: (found.guest ? [found.guest] : row.guests).map(g => ({email: g.email})),
+        siteHost: new URL(site).host,
+        now: new Date(),
+      })
+    );
+  })
+
+  // ---- the invitee joins the booking's platform meeting (the page /b/<token>/join calls this) ----
+  // A fresh link per click, only for the booking the token is for, only while it is CONFIRMED.
+  .get('/by-token/:token/join', tokenParam, withDb, async c => {
+    const db = c.var.db;
+    c.header('Cache-Control', 'private, no-store');
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
+    const found = await byToken(db, await sha256Hex(c.req.valid('param').token), {
+      ...joinSelect,
+    });
+    if (!found) return c.json(problem('not_found', 'This link does not work. Use the link in your latest email.'), 404);
+    return joinAnswer(c, found.booking, found.guest);
   })
 
   // ---- signed in: my own bookings ----
-  .get('/mine', validator('query', v => ({before: typeof v.before === 'string' ? v.before : ''})), withViewer, requireAuth, withDb, async c => {
-    const cursor = idOf(c.req.valid('query').before);
+  // `when=upcoming`: what is still to come, the next one first. `when=past`: the rest (over or cancelled), newest first.
+  // Neither: all of them, newest first.
+  .get('/mine', mineQuery, withViewer, requireAuth, withDb, async c => {
+    const {when, cursor} = c.req.valid('query');
+    const upcoming = {status: {in: ACTIVE_STATUSES}, endsAt: {gt: new Date()}};
+    const order = when === 'upcoming' ? 'asc' : 'desc';
     const rows = await c.var.db.booking.findMany({
-      where: {userId: c.var.viewer.id!, ...(cursor ? {id: {lt: cursor}} : {})},
+      where: {AND: [{userId: c.var.viewer.id!}, when === 'upcoming' ? upcoming : when === 'past' ? {NOT: upcoming} : {}, cursor ? afterBooking(order, cursor.at, cursor.id) : {}]},
       select: viewSelect,
-      orderBy: {id: 'desc'},
+      orderBy: [{startsAt: order}, {id: order}],
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);
+    const last = page.at(-1);
+    const hosts = await hostsOfBookings(c.var.db, page.map(r => r.id));
     const items: MyBooking[] = page.map(row => {
-      const view = toView(row);
-      return {id: row.id, status: view.status, startsAt: view.startsAt, endsAt: view.endsAt, timezone: view.timezone, appointment: view.appointment};
+      const view = toView(row, hosts.get(row.id));
+      return {
+        id: row.id,
+        status: view.status,
+        startsAt: view.startsAt,
+        endsAt: view.endsAt,
+        timezone: view.timezone,
+        appointment: view.appointment,
+        location: view.location,
+        canChange: view.canChange && view.status === 'CONFIRMED',
+        platformMeeting: view.platformMeeting,
+        host: view.host,
+      };
     });
-    return c.json({items, nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items, nextCursor: rows.length > PAGE_SIZE && last ? `${last.startsAt.getTime()}.${last.id}` : null});
   })
 
-  .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, withDb, async c => {
+  .get('/mine/:id/join', withViewer, requireAuth, withDb, async c => {
+    const db = c.var.db;
+    c.header('Cache-Control', 'private, no-store');
+    if (await overLimit(c, db, {kind: 'manage', account: c.var.viewer.id!})) return tooMany(c);
+    const id = idOf(c.req.param('id'));
+    const row = id ? await db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: joinSelect}) : null;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    return joinAnswer(c, row, null);
+  })
+
+  .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, cancelBody, withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const me = c.var.viewer.id!;
-    const now = new Date();
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
-    const own = {id, userId: me, startsAt: {gt: new Date(now.getTime() + CUTOFF_MS)}};
-    const [confirmed, unpaid] = await Promise.all([
-      db.booking.updateMany({where: {...own, status: 'CONFIRMED'}, data: {status: 'CANCELLED', cancelReason: 'invitee', cancelledAt: now, holdExpiresAt: null}}),
-      // Walking away from an unpaid hold is the same as the hold running out: the checkout may still be open, and a
-      // payment that arrives later confirms the booking again (confirmPaidBooking) instead of taking money for nothing.
-      db.booking.updateMany({where: {...own, status: 'PENDING_PAYMENT'}, data: {status: 'CANCELLED', cancelReason: 'payment_timeout', cancelledAt: now, holdExpiresAt: null}}),
-    ]);
-    const count = confirmed.count + unpaid.count;
-    const row = await db.booking.findFirst({where: {id, userId: me}, select: viewSelect});
-    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (!count) {
+    const {reason} = c.req.valid('json');
+    // ONE statement. Walking away from an unpaid hold is the same as the hold running out: the checkout may still be
+    // open, and a payment that arrives later confirms the booking again (confirmPaidBooking) instead of taking money
+    // for nothing. A paid, confirmed one is flagged for a refund.
+    const [found] = await db.$queryRaw<ViewSqlRow[]>`
+      WITH c AS (
+        UPDATE "bookings" b SET "status" = 'CANCELLED',
+          "cancel_reason" = CASE WHEN b."status" = 'CONFIRMED' THEN 'invitee' ELSE 'payment_timeout' END,
+          "cancel_note" = CASE WHEN b."status" = 'CONFIRMED' THEN ${reason} END,
+          "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL),
+          "cancelled_at" = now(), "hold_expires_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
+        FROM "appointments" ap
+        WHERE b."id" = ${id} AND b."user_id" = ${me} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND ap."id" = b."appointment_id"
+          -- The cutoff is for a confirmed one: a hold nobody paid for can be let go at any time.
+          AND (b."status" = 'PENDING_PAYMENT' OR b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin})))
+        RETURNING b."id", b."version", b."cancel_reason"
+      ),
+      ${releaseHosts(Prisma.sql`c`)},
+      -- An unpaid hold walked away from gives its single-use link the use back (nothing was booked).
+      ${linkUsesBack(Prisma.sql`(SELECT "id" FROM c WHERE "cancel_reason" = 'payment_timeout')`)},
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM c)`)})
+      SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
+      FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
+      WHERE b."id" = ${id} AND b."user_id" = ${me}`;
+    if (!found) return c.json(problem('not_found', 'No such booking.'), 404);
+    const row = viewRowOf(found);
+    if (!found.changed) {
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
-      return c.json(problem('too_late', 'This booking can no longer be cancelled online (less than 4 hours to go). Contact the host.'), 409);
+      return c.json(tooLate('cancelled', row.appointment.cancelCutoffMin), 409);
     }
-    await flagRefund(db, row.id);
-    await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
+    background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
+  })
+
+  // The same as moving it through the emailed link, for the account that booked it.
+  .post('/mine/:id/reschedule', withViewer, requireAuth, refuseDemo, rescheduleBody, withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    if (await overLimit(c, db, {kind: 'manage', account: c.var.viewer.id!})) return tooMany(c);
+    const {start, timezone} = c.req.valid('json');
+    const row = id ? await db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: viewSelect}) : null;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    return moveMine(c, db, row, start, timezone);
+  })
+
+  // ---- a client lost the email with the link ----
+  // Always the same answer, whoever has or hasn't booked, and the lookup runs after it: nobody learns who booked
+  // here. What is found goes only to the address itself.
+  .post('/find-links', findBody, withViewer, refuseDemo, withDb, async c => {
+    const db = c.var.db;
+    const {email} = c.req.valid('json');
+    if (await overLimit(c, db, {kind: 'findLink'}, {kind: 'findEmail', key: email})) return tooMany(c);
+    background(c, sendMyLinks(db, email));
+    return c.json({ok: true, message: `If ${email} has an upcoming booking here, its link is on the way. Check your spam folder too.`}, 202);
   })
 
   // ---- staff ----
@@ -834,9 +1960,8 @@ export const bookingRoutes = new Hono()
       where: {
         startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
         status: {not: 'CANCELLED'},
-        ...(q.type || scope !== 'all'
-          ? {appointment: {...(q.type ? {type: q.type} : {}), ...(scope !== 'all' ? {hostId: c.var.viewer.id!} : {})}}
-          : {}),
+        ...(q.type ? {appointment: {type: q.type}} : {}),
+        ...(scope !== 'all' ? ownBookings(c.var.viewer.id!) : {}),
       },
       select: {
         id: true,
@@ -873,130 +1998,610 @@ export const bookingRoutes = new Hono()
     const q = c.req.valid('query');
     const db = c.var.db;
     const [scope, fullEmails] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    const window = filterWindow(q.when, q.tz, new Date(), q.from, q.to);
-
-    // Search: names (both kinds of booker); an address only for holders of `site:booking:emails`.
-    let searchWhere: Prisma.BookingWhereInput | undefined;
-    if (q.search) {
-      const or: Prisma.BookingWhereInput[] = [
-        {firstName: {contains: q.search, mode: 'insensitive'}},
-        {lastName: {contains: q.search, mode: 'insensitive'}},
-      ];
-      if (fullEmails && q.search.includes('@')) {
-        const needle = q.search.toLowerCase();
-        const users = await db.user.findMany({where: {email: {contains: needle}}, select: {id: true}, take: 50});
-        or.push({email: {contains: needle}});
-        if (users.length) or.push({userId: {in: users.map(u => u.id)}});
-      }
-      searchWhere = {OR: or};
-    }
+    const {where, order} = await adminBookingsWhere(db, q, {all: scope === 'all', me: c.var.viewer.id!, fullEmails, now: new Date()});
 
     let cursorWhere: Prisma.BookingWhereInput | undefined;
     if (q.cursor) {
       const [ms, cid] = q.cursor.split('.').map(Number);
-      const at = new Date(ms!);
-      cursorWhere =
-        window.order === 'asc'
-          ? {OR: [{startsAt: {gt: at}}, {startsAt: at, id: {gt: cid!}}]}
-          : {OR: [{startsAt: {lt: at}}, {startsAt: at, id: {lt: cid!}}]};
+      cursorWhere = afterBooking(order, new Date(ms!), cid!);
     }
 
     const rows = await db.booking.findMany({
-      where: {
-        AND: [
-          window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
-          q.status ? {status: q.status} : {},
-          q.appointmentId ? {appointmentId: q.appointmentId} : {},
-          q.type || scope !== 'all'
-            ? {appointment: {...(q.type ? {type: q.type} : {}), ...(scope !== 'all' ? {hostId: c.var.viewer.id!} : {})}}
-            : {},
-          searchWhere ?? {},
-          cursorWhere ?? {},
-        ],
-      },
+      where: {AND: [where, cursorWhere ?? {}]},
       select: adminSelect,
-      orderBy: [{startsAt: window.order}, {id: window.order}],
+      orderBy: [{startsAt: order}, {id: order}],
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);
-    const users = await userEmails(db, page.map(r => r.userId), fullEmails);
+    // Bookers and hosts in ONE read (a host's email is never sent: only their name).
+    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], fullEmails);
+    const names = new Map([...users].map(([id, u]) => [id, u.name]));
     const last = page.at(-1);
     const answer: BookingsPage = {
-      items: page.map(r => toAdminRow(r, users, fullEmails)),
+      items: page.map(r => toAdminRow(r, users, fullEmails, names)),
       nextCursor: rows.length > PAGE_SIZE && last ? `${last.startsAt.getTime()}.${last.id}` : null,
     };
     return c.json(answer);
+  })
+
+  // ---- staff book for a client (before `/admin/:id`) ----
+  .get('/admin/services', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const scope = await permissionScope(c, PERMISSIONS.BOOKING_MANAGE);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffServices(c.var.db, scope === 'all', c.var.viewer.id!));
+  })
+
+  .get('/admin/services/:id/slots', slotsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    const q = c.req.valid('query');
+    const a = id ? await staffService(c, c.var.db, id, hostParam(c)) : 'not_found';
+    if (a === 'not_found') return c.json(problem('not_found', 'No such service.'), 404);
+    if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
+    const durationMin = q.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffSlots(c.var.db, a, q, durationMin));
+  })
+
+  // What waits for staff, each counted to 100 at most: ONE statement, the refunds on their partial index.
+  .get('/admin/attention', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_READ);
+    const [row] = await c.var.db.$queryRaw<{refunds: number; hostless: number}[]>`
+      SELECT
+        (SELECT count(*) FROM (SELECT 1 FROM "bookings" b WHERE b."needs_refund" AND ${scope} LIMIT 100) x)::int AS refunds,
+        (SELECT count(*) FROM (
+          SELECT 1 FROM "bookings" b
+          WHERE b."starts_at" > now() - interval '1 day' AND b."ends_at" > now() AND b."status" = 'CONFIRMED' AND b."host_id" IS NOT NULL AND ${scope}
+            -- Nobody left to meet the client: a team's meeting goes on with the hosts who are still here.
+            AND NOT EXISTS (
+              SELECT 1 FROM "booking_hosts" h JOIN "users" u ON u."id" = h."host_id"
+              WHERE h."booking_id" = b."id" AND h."active" AND u."status" = 'active')
+            AND NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = b."host_id" AND u."status" = 'active')
+          LIMIT 100) x)::int AS hostless`;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0} satisfies BookingAttention);
+  })
+
+  // Before somebody's account is suspended: the bookings and services they leave behind.
+  .get('/admin/leaving/:userId', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+    const userId = idOf(c.req.param('userId'));
+    if (!userId) return c.json(problem('not_found', 'No such person.'), 404);
+    const db = c.var.db;
+    const [rows, services] = await Promise.all([
+      db.booking.findMany({
+        where: {hosts: {some: {hostId: userId, active: true}}, status: 'CONFIRMED', endsAt: {gt: new Date()}},
+        select: {id: true, startsAt: true, firstName: true, lastName: true, appointment: {select: {title: true}}},
+        orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
+        take: 100,
+      }),
+      db.appointment.findMany({where: {hostId: userId, assignment: 'SINGLE', status: 'LIVE'}, select: {id: true, title: true}, orderBy: {title: 'asc'}, take: 100}),
+    ]);
+    c.header('Cache-Control', 'private, no-store');
+    const answer: HostLeaving = {
+      upcoming: rows.length,
+      next: rows.slice(0, 5).map(r => ({id: r.id, startsAt: r.startsAt.toISOString(), name: [r.firstName, r.lastName].filter(Boolean).join(' ') || 'A client', title: r.appointment.title})),
+      services,
+    };
+    return c.json(answer);
+  })
+
+  // Confirmed at once, whatever the service costs: staff take the money themselves (`priceKey` says what is owed).
+  // The questions are the client's to answer: staff write what matters in the note.
+  .post('/admin', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), staffBookBody, withDb, async c => {
+    const input = c.req.valid('json');
+    const db = c.var.db;
+    const me = c.var.viewer.id!;
+    const key = idempotencyKeyOf(c.req.raw);
+    if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each booking attempt.'), 400);
+    const [over, a] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: me}), staffService(c, db, input.appointmentId, input.hostId)]);
+    if (over) return tooMany(c);
+    if (a === 'not_found') return c.json(problem('not_found', 'This service is not taking bookings.'), 404);
+    if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
+
+    const fields: Fields = {};
+    const where = chooseLocation(a.locations, input.location, input.phone);
+    if ('fields' in where) Object.assign(fields, where.fields);
+    const durationMin = input.duration ?? a.durationMin;
+    if (!a.durationOptions.includes(durationMin)) fields.duration = 'Choose one of the durations offered.';
+    const priceKey = input.priceKey ?? (a.priceKeys.length === 1 ? a.priceKeys[0]! : null);
+    if (priceKey ? !a.priceKeys.includes(priceKey) : a.priceKeys.length > 0) fields.priceKey = 'Choose one of the prices.';
+    if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+    const now = new Date();
+    if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+
+    const location = (where as {location: StoredLocation}).location;
+    const draft: NewBooking = {
+      start: input.start,
+      end: new Date(input.start.getTime() + durationMin * MINUTE),
+      userId: null,
+      email: input.email,
+      firstName: input.firstName,
+      lastName: input.lastName,
+      status: 'CONFIRMED',
+      timezone: input.timezone,
+      // Their number, where staff read a booking's answers (the location already holds it when the host calls them).
+      answers: input.phone && location.kind !== 'PHONE_INVITEE' ? [{questionId: 0, label: 'Phone', kind: 'phone', value: input.phone}] : [],
+      priceKey,
+      holdExpiresAt: null,
+      linkHash: null,
+      location,
+      guests: [],
+      staff: {createdById: me, note: input.note},
+    };
+    await checkCalendars(db, a, draft.start, draft.end);
+    let done: {value: {id: number}; replayed: boolean};
+    try {
+      done = await idempotent(
+        db,
+        {scope: `staff-booking:${me}`, key, request: {...input, start: input.start.toISOString(), durationMin, priceKey}},
+        async tx => ({id: await insertIfFree(tx, a, draft)})
+      );
+    } catch (error) {
+      const already = () => c.json(problem('already_booked', 'This client already has an upcoming booking for this service. Move that one, or let clients book this service more than once in its settings.'), 409);
+      if (error instanceof Refused) {
+        if (error.reason === 'already') return already();
+        if (error.reason === 'busy') return busy(c);
+        return c.json(problem('slot_unavailable', error.reason === 'limit' ? 'The meeting limit for that period is reached. Choose another time.' : 'That time was just taken. Choose another.'), 409);
+      }
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'This key was already used for a different booking.'), 409);
+      if (isUniqueViolation(error)) return already();
+      throw error;
+    }
+    if (!done.replayed) await audit(db, {actorUserId: me, action: 'booking_made', target: ['booking', done.value.id]});
+    background(c, kickEffects(c.req.url));
+    return c.json({id: done.value.id, startsAt: draft.start.toISOString(), endsAt: draft.end.toISOString()}, 201);
+  })
+
+  // ---- staff move a booking, or hand it to another host ----
+  .get('/admin/:id/hosts', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    const db = c.var.db;
+    const row = id
+      ? await db.booking.findUnique({
+          where: {id},
+          select: {
+            appointment: {
+              select: {assignment: true, capacity: true, pool: {where: {active: true}, select: {userId: true}, orderBy: {userId: 'asc'}, take: L.poolHosts}},
+            },
+          },
+        })
+      : null;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const {assignment, capacity, pool} = row.appointment;
+    c.header('Cache-Control', 'private, no-store');
+    const fixed = assignment === 'COLLECTIVE' ? 'collective' : assignment === 'SINGLE' && capacity > 1 ? 'group' : null;
+    if (fixed) return c.json({hosts: [], fixed} satisfies HandoverHosts);
+    const hosts =
+      assignment === 'ROUND_ROBIN'
+        ? await db.user.findMany({where: {id: {in: pool.map(p => p.userId)}, status: 'active'}, select: {id: true, name: true}, orderBy: {name: 'asc'}, take: L.poolHosts})
+        : await hostChoices(db);
+    return c.json({hosts, fixed: null} satisfies HandoverHosts);
+  })
+
+  .get('/admin/:id/slots', slotsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const hostId = hostParam(c);
+    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const row = await db.booking.findFirst({where, select: moveSelect});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (hostId !== null && hostId !== row.hostId && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    const live = await loadBookableAppointment(db, row.appointment.slug, {forStaff: true});
+    if (!live) return c.json(problem('not_bookable', 'This booking can’t be moved right now. Reload the page and try again.'), 409);
+    const target = await moveTarget(db, live, row, hostId);
+    if ('refused' in target) return c.json(invalid({hostId: HANDOVER_REFUSED[target.refused]}), 422);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await staffSlots(db, target.a, c.req.valid('query'), minutesOf(row), row.id));
+  })
+
+  .post('/admin/:id/move', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), moveBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const input = c.req.valid('json');
+    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const row = await db.booking.findFirst({where, select: moveSelect});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const start = input.start ?? row.startsAt;
+    const moves = start.getTime() !== row.startsAt.getTime();
+    const hands = input.hostId !== null && input.hostId !== row.hostId;
+    // Whose booking it is, is the managers' decision: a host moves their own in time only.
+    if (hands && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) {
+      return c.json(problem('not_allowed', row.status === 'PENDING_PAYMENT' ? 'This booking is waiting for payment. Move it once it is paid.' : 'Only a confirmed booking that isn’t over can be moved.'), 409);
+    }
+    const at = bookingLocationOf(row, row.appointment);
+    const place = hands && input.place && isHostsPlace(at.kind) ? newPlace(at.kind, input.place) : null;
+    if (place && 'error' in place) return c.json(invalid({place: place.error}), 422);
+    if (!moves && !hands) return c.json({ok: true, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString()});
+    const live = await loadBookableAppointment(db, row.appointment.slug, {forStaff: true});
+    if (!live || live.id !== row.appointmentId) return c.json(problem('not_bookable', 'This booking can’t be moved right now. Reload the page and try again.'), 409);
+    const target = await moveTarget(db, live, row, input.hostId);
+    if ('refused' in target) return c.json(invalid({hostId: HANDOVER_REFUSED[target.refused]}), 422);
+    const durationMin = minutesOf(row);
+    // The same time stays allowed whatever the hours are now.
+    if (moves && !onGrid(target.a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    const end = new Date(start.getTime() + durationMin * MINUTE);
+    try {
+      await checkCalendars(db, target.a, start, end);
+      await moveIfFree(db, target.a, row, start, end, null, {covering: target.covering});
+    } catch (error) {
+      if (!(error instanceof Refused)) throw error;
+      if (error.reason === 'busy') return busy(c);
+      if (error.reason === 'changed') return changed(c);
+      const message =
+        error.reason === 'limit'
+          ? 'The meeting limit for that period is reached. Choose another time or host.'
+          : hands && !moves
+            ? 'That host isn’t free at this time. Choose another host, or another time.'
+            : 'That time was just taken. Choose another.';
+      return c.json(problem('slot_unavailable', message), 409);
+    }
+    // With the move, before its emails go out: they then say the new host's own link or number.
+    if (place && place.value !== at.value) await setPlace(db, {id}, at.kind, place.value);
+    await audit(db, {
+      actorUserId: c.var.viewer.id,
+      action: hands ? 'booking_handed_over' : 'booking_moved',
+      target: ['booking', id],
+      meta: {...(moves ? {from: row.startsAt.toISOString(), to: start.toISOString()} : {}), ...(hands ? {fromHost: row.hostId, toHost: input.hostId} : {})},
+    });
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true, startsAt: start.toISOString(), endsAt: end.toISOString()});
+  })
+
+  // ---- the client's email: correct it, send the link again ----
+  // A mistyped address: the booking takes the right one, the link that went to the wrong one stops working, and the
+  // confirmation goes out again with a new link (the drain sees no confirmation sent). An account's address is its own.
+  .put('/admin/:id/email', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), correctBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {email} = c.req.valid('json');
+    const [over, scope] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE)]);
+    if (over) return tooMany(c);
+    let row: {status: string; user_id: number | null; over: boolean; changed: boolean} | undefined;
+    try {
+      [row] = await db.$queryRaw<(typeof row & object)[]>`
+        WITH e AS (
+          UPDATE "bookings" b SET "email" = ${email}, "manage_token_hash" = NULL, "confirmation_sent_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
+          WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND b."ends_at" > now() AND b."user_id" IS NULL AND b."email" IS DISTINCT FROM ${email} AND ${scope}
+          RETURNING b."id", b."version"
+        ),
+        fx AS (${enqueueFrom(Prisma.sql`e`)})
+        SELECT b."status", b."user_id", b."ends_at" <= now() AS over, EXISTS (SELECT 1 FROM e) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+    } catch (error) {
+      if (isUniqueViolation(error)) return c.json(problem('already_booked', 'That address already has an upcoming booking for this service.'), 409);
+      throw error;
+    }
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (row.user_id !== null) return c.json(problem('account_email', 'This client booked with their account, so they change the address there.'), 409);
+    if (row.status !== 'CONFIRMED' || row.over) return c.json(problem('not_allowed', 'Only a confirmed booking still to come can get a new address.'), 409);
+    if (!row.changed) return c.json(invalid({email: 'That is the address it has now. Use “Send the link again” instead.'}), 422);
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_email_changed', target: ['booking', id]});
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true});
+  })
+
+  .post('/admin/:id/resend', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const [over, where] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
+    if (over) return tooMany(c);
+    const row = await db.booking.findFirst({where, select: {id: true, status: true, endsAt: true}});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) return c.json(problem('not_allowed', 'Only a confirmed booking still to come has a link to send.'), 409);
+    const outcome = await resendLink(db, id);
+    if (outcome === 'no_email') return c.json(problem('no_email', 'There is no email address on this booking. Add one first.'), 409);
+    if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
+    if (outcome === 'queued') background(c, kickEffects(c.req.url));
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_link_resent', target: ['booking', id]});
+    return c.json({ok: true});
+  })
+
+  // A host writes to the client of a booking without ever seeing the address (`site:booking:emails` is separate).
+  .post('/admin/:id/message', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), messageBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {message} = c.req.valid('json');
+    const [over, where] = await Promise.all([overLimit(c, db, {kind: 'message', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
+    if (over) return tooMany(c);
+    const row = await db.booking.findFirst({where, select: {id: true, status: true}});
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    // A hold nobody paid for was never confirmed to anyone.
+    if (row.status === 'PENDING_PAYMENT') return c.json(problem('not_allowed', 'This booking is waiting for payment. You can write to the client once it is paid.'), 409);
+    const outcome = await sendClientMessage(db, id, c.var.viewer.name, message);
+    if (outcome === 'no_email') return c.json(problem('no_email', 'There is no email address on this booking.'), 409);
+    if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
+    // That it was sent, never what it said.
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_message_sent', target: ['booking', id]});
+    return c.json({ok: true});
+  })
+
+  // Another address, number or link for this one booking (its kind stays). The client and the hosts are told.
+  .put('/admin/:id/place', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), placeBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const [over, where] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
+    if (over) return tooMany(c);
+    const row = await db.booking.findFirst({
+      where,
+      select: {id: true, version: true, status: true, endsAt: true, locationKind: true, locationValue: true, appointment: {select: appointmentLocationSelect}},
+    });
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) return c.json(problem('not_allowed', 'Only a confirmed booking that isn’t over can get a new place.'), 409);
+    const {kind, value} = bookingLocationOf(row, row.appointment);
+    if (!isHostsPlace(kind)) return c.json(problem('not_allowed', 'This booking has no address, number or link of yours to change.'), 409);
+    const next = newPlace(kind, c.req.valid('json').value);
+    if ('error' in next) return c.json(invalid({value: next.error}), 422);
+    if (next.value === value) return c.json({ok: true, value});
+    if (!(await setPlace(db, {id, version: row.version}, kind, next.value))) return changed(c);
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_place_changed', target: ['booking', id], meta: {kind}});
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true, value: next.value});
+  })
+
+  // The money went back (at the provider: nothing is refunded from here). ONE statement, once.
+  .post('/admin/:id/refunded', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    const [row] = await db.$queryRaw<{refunded: boolean; changed: boolean}[]>`
+      WITH r AS (
+        UPDATE "bookings" b SET "needs_refund" = false, "refunded_at" = now(), "updated_at" = now()
+        WHERE b."id" = ${id} AND b."needs_refund" AND ${scope}
+        RETURNING b."id"
+      )
+      SELECT b."refunded_at" IS NOT NULL AS refunded, EXISTS (SELECT 1 FROM r) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.changed && !row.refunded) return c.json(problem('not_allowed', 'No refund is owed on this booking.'), 409);
+    if (row.changed) await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_refunded', target: ['booking', id]});
+    return c.json({ok: true});
   })
 
   .get('/admin/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const [where, fullEmails] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_READ, id), can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const [where, fullEmails, manageAll] = await Promise.all([
+      staffWhere(c, PERMISSIONS.BOOKING_READ, id),
+      can(c, PERMISSIONS.BOOKING_EMAILS),
+      can(c, PERMISSIONS.BOOKING_MANAGE),
+    ]);
     const row = await db.booking.findFirst({
       where,
-      select: {...adminSelect, answers: true, checkoutId: true, cancelledAt: true, noShowAt: true},
+      select: {
+        ...adminSelect,
+        appointment: {select: {...adminSelect.appointment.select, hostId: true}},
+        answers: true,
+        checkoutId: true,
+        cancelledAt: true,
+        noShowAt: true,
+        hostNote: true,
+      },
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    const users = await userEmails(db, [row.userId], fullEmails);
+    const me = c.var.viewer.id!;
+    const users = await userEmails(db, [row.userId, row.createdById, ...row.hosts.map(h => h.hostId)], fullEmails);
+    const names = new Map([...users].map(([id, u]) => [id, u.name]));
     // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
     const answers = storedAnswers(row.answers).map(a =>
       !fullEmails && a.kind === 'email' ? {...a, value: maskEmail(a.value), values: undefined} : a,
     );
     const booking: BookingAdminDetail = {
-      ...toAdminRow(row, users, fullEmails),
+      ...toAdminRow(row, users, fullEmails, names),
+      // As private as the invitee's own address.
+      guests: row.guests.map(g => (fullEmails ? g.email : maskEmail(g.email))),
       answers,
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
       noShowAt: row.noShowAt?.toISOString() ?? null,
+      hostNote: row.hostNote,
+      // The same rule as the note's save (`noteWriteSql`): staff who manage every booking, or a host of this one.
+      canEditNote: manageAll || row.appointment.hostId === me || row.hosts.some(h => h.hostId === me),
+      bookedBy: row.createdById ? (names.get(row.createdById) ?? 'Staff') : null,
     };
     return c.json({booking});
+  })
+
+  // The hosts' own note on a booking (step 2.8): a host of the booking, or `site:booking:manage`. ONE statement
+  // (a write only when the text changed), then the audit row (its length, never the text).
+  .put('/admin/:id/note', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), noteBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {note} = c.req.valid('json');
+    const [readScope, manageAll] = await Promise.all([staffScopeSql(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const write = manageAll ? Prisma.sql`true` : hostOfSql(c.var.viewer.id!);
+    const [row] = await db.$queryRaw<{writable: boolean; changed: boolean}[]>`
+      WITH n AS (
+        UPDATE "bookings" b SET "host_note" = ${note}, "updated_at" = now()
+        WHERE b."id" = ${id} AND ${readScope} AND ${write} AND b."host_note" IS DISTINCT FROM ${note}
+        RETURNING b."id"
+      )
+      SELECT ${write} AS writable, EXISTS (SELECT 1 FROM n) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${readScope}`;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.writable) return c.json(problem('not_host', 'Only the booking’s hosts, or staff who manage bookings, can write its note.'), 403);
+    if (row.changed) {
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_note_saved', target: ['booking', id], meta: {length: note?.length ?? 0}});
+    }
+    return c.json({ok: true, hostNote: note});
   })
 
   .post('/admin/:id/no-show', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
-    const now = new Date();
-    const {count} = await db.booking.updateMany({where: {...where, status: 'CONFIRMED', startsAt: {lt: now}}, data: {status: 'NO_SHOW', noShowAt: now}});
-    const row = await db.booking.findFirst({where, select: {id: true, status: true}});
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    // ONE statement: mark it, queue its email, read it back.
+    const [row] = await db.$queryRaw<{id: number; status: string; changed: boolean}[]>`
+      WITH n AS (
+        UPDATE "bookings" b SET "status" = 'NO_SHOW', "no_show_at" = now(), "updated_at" = now()
+        WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND b."starts_at" < now() AND ${scope}
+        RETURNING b."id", b."version"
+      ),
+      fx AS (${enqueueFrom(Prisma.sql`n`)})
+      SELECT b."id", b."status", EXISTS (SELECT 1 FROM n) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (!count && row.status !== 'NO_SHOW') {
+    if (!row.changed && row.status !== 'NO_SHOW') {
       return c.json(problem('not_allowed', 'Only a confirmed booking that has started can be marked as a no-show.'), 409);
     }
-    if (count) {
+    if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_no_show', target: ['booking', id]});
-      await afterNoShow(c.req.url, {id});
+      background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, status: 'NO_SHOW' as const});
   })
 
-  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+  // Marked by mistake: it is confirmed again. A new version, so calendars and webhooks hear of it (`booking.created`
+  // again, the same id), and the day it was counted as a no-show in the statistics gives that back.
+  .post('/admin/:id/attended', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
-    const now = new Date();
-    const {count} = await db.booking.updateMany({
-      // Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it here could leave a
-      // later payment taking money for a cancelled booking. Its hold ends by itself and frees the seat.
-      where: {...where, status: 'CONFIRMED'},
-      data: {status: 'CANCELLED', cancelReason: 'host', cancelledAt: now, holdExpiresAt: null},
-    });
-    const row = await db.booking.findFirst({where, select: {id: true, status: true, startsAt: true}});
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    const [row] = await db.$queryRaw<{status: string; changed: boolean}[]>`
+      WITH was AS (
+        SELECT b."id", b."appointment_id", b."host_id", (b."no_show_at" AT TIME ZONE ${STATS_TIMEZONE})::date AS "day"
+        FROM "bookings" b WHERE b."id" = ${id} AND b."status" = 'NO_SHOW' AND ${scope}
+        FOR UPDATE
+      ),
+      n AS (
+        -- Released: it has been, and they may have booked again since ("one upcoming booking per person").
+        UPDATE "bookings" b SET "status" = 'CONFIRMED', "no_show_at" = NULL, "released_at" = COALESCE(b."released_at", now()),
+          "version" = b."version" + 1, "updated_at" = now()
+        FROM was WHERE b."id" = was."id" AND b."status" = 'NO_SHOW'
+        RETURNING b."id", b."version", b."confirmation_sent_at"
+      ),
+      st AS (
+        UPDATE "booking_daily_stats" s SET "no_show" = s."no_show" - 1
+        FROM was
+        WHERE s."day" = was."day" AND s."appointment_id" = was."appointment_id" AND s."no_show" > 0 AND EXISTS (SELECT 1 FROM n)
+          AND (s."host_id" = 0 OR s."host_id" = was."host_id"
+            OR s."host_id" IN (SELECT h."host_id" FROM "booking_hosts" h WHERE h."booking_id" = was."id" AND h."host_id" > 0))
+        RETURNING 1
+      ),
+      -- One never confirmed by email has nothing to put right (and it is over: no confirmation now).
+      fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM n WHERE "confirmation_sent_at" IS NOT NULL)`)})
+      SELECT b."status", EXISTS (SELECT 1 FROM n) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (!count && row.status !== 'CANCELLED') {
+    if (!row.changed && row.status !== 'CONFIRMED') return c.json(problem('not_allowed', 'This booking isn’t marked as a no-show.'), 409);
+    if (row.changed) {
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_attended', target: ['booking', id]});
+      background(c, kickEffects(c.req.url));
+    }
+    return c.json({ok: true, status: 'CONFIRMED' as const});
+  })
+
+  // Everyone in a group session at once, with one reason. ONE statement; each is told as if cancelled alone.
+  .post('/admin/:id/cancel-session', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), cancelBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {reason} = c.req.valid('json');
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    const [row] = await db.$queryRaw<{found: boolean; cancelled: number}[]>`
+      WITH one AS (
+        SELECT b."appointment_id", b."starts_at", b."ends_at" FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
+        WHERE b."id" = ${id} AND a."capacity" > 1 AND ${scope}
+      ),
+      -- Whoever is still at the checkout too: paying must not confirm them on a session that is off (it is a refund owed).
+      t AS (
+        SELECT b."id", b."status" FROM "bookings" b, one
+        WHERE b."appointment_id" = one."appointment_id" AND b."starts_at" = one."starts_at" AND b."ends_at" = one."ends_at" AND b."ends_at" > now()
+          AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND ${scope}
+        FOR UPDATE OF b
+      ),
+      c AS (
+        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
+          "needs_refund" = b."needs_refund" OR (t."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
+        FROM t WHERE b."id" = t."id"
+        RETURNING b."id", b."version"
+      ),
+      ${releaseHosts(Prisma.sql`c`)},
+      held AS (SELECT "id" FROM t WHERE "status" = 'PENDING_PAYMENT'),
+      ${linkUsesBack(Prisma.sql`held`)},
+      fx AS (${enqueueFrom(Prisma.sql`c`)})
+      SELECT EXISTS (SELECT 1 FROM one) AS found, (SELECT count(*) FROM c)::int AS cancelled`;
+    if (!row?.found) return c.json(problem('not_found', 'No such group session.'), 404);
+    if (!row.cancelled) return c.json(problem('not_allowed', 'Nobody is booked on this session any more, or it is over.'), 409);
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_session_cancelled', target: ['booking', id], meta: {bookings: row.cancelled}});
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true, cancelled: row.cancelled});
+  })
+
+  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), cancelBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {reason} = c.req.valid('json');
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    // ONE statement, at any time (staff have no cutoff). Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it here could
+    // leave a later payment taking money for a cancelled booking. Its hold ends by itself and frees the seat.
+    const [row] = await db.$queryRaw<{id: number; status: string; starts_at: Date; changed: boolean}[]>`
+      WITH c AS (
+        UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
+          "needs_refund" = b."needs_refund" OR (b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
+        WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND ${scope}
+        RETURNING b."id", b."version"
+      ),
+      ${releaseHosts(Prisma.sql`c`)},
+      fx AS (${enqueueFrom(Prisma.sql`c`)})
+      SELECT b."id", b."status", b."starts_at", EXISTS (SELECT 1 FROM c) AS changed
+      FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.changed && row.status !== 'CANCELLED') {
       const message =
         row.status === 'PENDING_PAYMENT'
           ? 'This booking is waiting for payment. It frees its seat by itself when the payment hold ends.'
           : 'Only a confirmed booking can be cancelled.';
       return c.json(problem('not_allowed', message), 409);
     }
-    if (count) {
-      await flagRefund(db, row.id);
+    if (row.changed) {
       await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_cancelled', target: ['booking', id]});
-      await afterCancelled(c.req.url, {id: row.id, startsAt: row.startsAt});
+      background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, status: 'CANCELLED' as const});
+  })
+
+  // The host goes live in the booking's platform meeting: the answer is the HOST's link, for them only.
+  .post('/admin/:id/meeting/start', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const where = await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id);
+    const row = await db.booking.findFirst({
+      where,
+      select: {
+        id: true,
+        status: true,
+        hostId: true,
+        hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, take: L.poolHosts},
+        syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1},
+      },
+    });
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    const me = c.var.viewer.id!;
+    // Only a person this app made its host (a collective booking: any of its hosts; no host: its staff).
+    const isHost = row.hostId === null || row.hostId === me || row.hosts.some(h => h.hostId === me);
+    if (!isHost) return c.json(problem('not_host', 'Only the booking’s host can start its meeting.'), 403);
+    if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'Only a confirmed booking’s meeting can be started.'), 409);
+    const meeting = row.syncs[0]?.externalId;
+    if (!meeting) return c.json(problem('no_meeting', 'This booking has no platform meeting.'), 409);
+    let started: Awaited<ReturnType<typeof startMeeting>>;
+    try {
+      started = await startMeeting(c.req.url, meeting, {id: `user-${me}`, name: (c.var.viewer.name || 'Host').slice(0, 80)});
+    } catch {
+      return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+    }
+    c.header('Cache-Control', 'private, no-store');
+    if (started.ok) return c.json({url: started.data.link.url, expiresAt: started.data.link.expiresAt});
+    if (started.code === 'E_MEETING_MINUTES_OUT') return c.json(problem('minutes_out', 'This month’s meeting minutes are used up. Add minutes on the dashboard’s Plugins → Meetings page.'), 409);
+    if (started.code === 'E_MEETING_NEEDS_PACKAGE') return c.json(problem('needs_package', 'Add a meetings package on the dashboard’s Plugins → Meetings page.'), 409);
+    if (started.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
+    return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
   });

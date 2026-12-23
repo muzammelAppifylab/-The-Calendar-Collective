@@ -8,6 +8,15 @@ compared with Calendly's published feature set (Free → Enterprise).
 
 Legend: ✅ have it · 🟡 partial · ❌ missing
 
+**Update 2026-12-21.** The tables below are the 2026-12-17 snapshot. Built since (docs/CALENDLY-PARITY-DESIGN.md
+phase 2, docs/API.md has each): collective and round-robin appointments, single-use links, reusable availability
+schedules, max bookings per day / week / month, host time off, several locations the invitee picks from, host
+pages, invitee guests, a typed cancellation reason, the cancel/reschedule cutoff per appointment
+(`cancelCutoffMin`, default 4 h), contacts with host notes, CSV export of bookings and contacts, outgoing
+webhooks. Read those rows as ✅. The "one booking per email" rule (§ last) exists: partial unique indexes
+`bookings_appointment_user_active_key` / `bookings_appointment_email_active_key` on live bookings (migration
+`20261102103802`, raw SQL only, so not in `schema.prisma`'s attributes).
+
 ---
 
 ## 1. What the app already does well
@@ -90,7 +99,7 @@ That covers roughly Calendly's **Free + part of Standard** tier.
 | Calendly feature | Us | Notes |
 | --- | --- | --- |
 | Collect payment at booking (Stripe, PayPal) | ✅ | Built-in checkout |
-| Owner picks their own Stripe / PayPal / Ezypay | ❌ | No code outside `src/platform/` uses `payment-providers`, so there's no admin screen for it. The template rules (`payments-providers.md`) require one for a store app that sells: fix this before submitting to the store |
+| Owner picks their own Stripe / PayPal / Ezypay | ✅ | Dashboard **Payments** (`site:payments:manage`): the built-in payments, or the owner's own Ezypay, Stripe or PayPal (only one whose keys are set), its prices, and the webhook address; the booking page pays at the picked provider (`docs/API.md`, Owner: payments) |
 | Automatic refunds on cancel | ❌ | Manual: "Refund owed" flag only |
 | Coupons / discounts | ❌ | |
 
@@ -173,7 +182,7 @@ encrypted in our own table and refreshed by background jobs.
 ---
 
 ## 4. Small issues noticed during the audit (not features)
-- The original plan (`docs/PLAN.md`) asked for "one booking per email" (`unique(appointmentId, email)`); the `Booking` model has no such unique index. Confirm whether that rule is still wanted.
+- The original plan (`docs/PLAN.md`) asked for "one booking per email": it is there as one UPCOMING booking per person, partial unique indexes on live (CONFIRMED, PENDING_PAYMENT), unreleased bookings per appointment and account or address (migrations `20261221140001`/`…02`; raw SQL, Prisma's schema can't hold a partial index). A booking whose meeting has ended is released when the same person books again, so repeat clients can book.
 - The cancel/reschedule cutoff is a fixed constant (`L.changeCutoffMin`), while minimum notice is per appointment — owners will expect to set both per appointment.
 - Every invitee of an appointment receives the same `meetingUrl`; for one-to-one sessions that is a privacy risk (anyone who booked once can join later sessions). Auto-generated links (P0 #3) fix this.
 - Uncommitted work on this branch (`invite-user.tsx`, `users.tsx`, `role-access.ts`, `role-queries.ts`) was not reviewed here.

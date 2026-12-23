@@ -1,0 +1,145 @@
+import {Prisma} from '../generated/prisma/client';
+import {type Assignment, BOOKING_LIMITS as L, type StaffService} from '../lib/booking';
+import type {PrismaClient} from '../platform/db';
+import {locationsOf, locationsSelect, legacySelect} from './locations';
+import {durationsOf, isPooled, type LiveAppointment} from './routes/appointments';
+
+/**
+ * What staff need to book for a client, and to move a booking or hand it to another host (the routes are in
+ * `routes/bookings.ts`). The client's own rules on WHEN to book (minimum notice, how far ahead) don't bind
+ * staff; the hours, other bookings, time off and meeting limits still do.
+ */
+
+/** Services listed in the "New booking" form at once. */
+export const STAFF_SERVICES_MAX = 100;
+/** People offered when a booking is handed over. */
+export const HOST_CHOICES_MAX = 100;
+
+/** The appointment by staff's rules: bookable from now, as far ahead as any appointment may allow. Pure. */
+export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max});
+
+/** Round robin narrowed to one of its hosts; null when they aren't in its pool now. Pure. */
+export function onlyHost(a: LiveAppointment, hostId: number): LiveAppointment | null {
+  if (!isPooled(a)) return null;
+  const pool = a.pool.filter(p => p.userId === hostId);
+  return pool.length ? {...a, pool} : null;
+}
+
+/** The services `me` may book for a client: every LIVE one, or (`_own`) those they host or are in the pool of. */
+const servicesOf = (all: boolean, me: number): Prisma.AppointmentWhereInput =>
+  all ? {} : {OR: [{hostId: me}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: me, active: true}}}]};
+
+/**
+ * May this person book the service for a client? `any`: with whichever host; `me`: round robin where they are
+ * only a member of the pool, so only with themselves; `no`. Pure.
+ */
+export function staffReach(a: LiveAppointment, all: boolean, me: number): 'any' | 'me' | 'no' {
+  if (all || a.hostId === me) return 'any';
+  if (!isPooled(a) || !a.pool.some(p => p.userId === me)) return 'no';
+  return a.assignment === 'ROUND_ROBIN' ? 'me' : 'any';
+}
+
+const activeUsers = async (db: PrismaClient, ids: number[]) => {
+  if (!ids.length) return new Map<number, string>();
+  const users = await db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length});
+  return new Map(users.map(u => [u.id, u.name]));
+};
+
+/** The "New booking" form's services, by title: two reads (the services, then their round-robin hosts' names). */
+export async function staffServices(db: PrismaClient, all: boolean, me: number): Promise<{items: StaffService[]; truncated: boolean}> {
+  const rows = await db.appointment.findMany({
+    where: {status: 'LIVE', ...servicesOf(all, me)},
+    select: {
+      id: true,
+      slug: true,
+      title: true,
+      durationMin: true,
+      durationOptions: true,
+      hostId: true,
+      assignment: true,
+      ...legacySelect,
+      locations: locationsSelect,
+      pool: {where: {active: true}, select: {userId: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
+      prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
+    },
+    orderBy: [{title: 'asc'}, {id: 'asc'}],
+    take: STAFF_SERVICES_MAX + 1,
+  });
+  const page = rows.slice(0, STAFF_SERVICES_MAX);
+  const choices = (r: (typeof page)[number]) =>
+    r.assignment !== 'ROUND_ROBIN' ? [] : all || r.hostId === me ? r.pool.map(p => p.userId) : [me];
+  const hosts = page.flatMap(r => (r.assignment === 'SINGLE' && r.hostId ? [r.hostId] : []));
+  const names = await activeUsers(db, [...new Set([...page.flatMap(choices), ...hosts])]);
+  return {
+    // A one-host service whose host has left takes no bookings.
+    items: page.filter(r => r.assignment !== 'SINGLE' || !r.hostId || names.has(r.hostId)).map(r => ({
+      id: r.id,
+      slug: r.slug,
+      title: r.title,
+      durations: durationsOf(r),
+      locations: locationsOf(r).map((l, position) => ({position, kind: l.kind, value: l.value})),
+      assignment: r.assignment as Assignment,
+      hosts: choices(r).flatMap(id => (names.has(id) ? [{id, name: names.get(id)!}] : [])),
+      anyHost: r.assignment !== 'ROUND_ROBIN' || all || r.hostId === me,
+      priceKeys: r.prices.map(p => p.priceKey),
+    })),
+    truncated: rows.length > STAFF_SERVICES_MAX,
+  };
+}
+
+/** SQL: `u` is an active person who hosts here (a service, a pool, a schedule or a host page), never just a client. */
+const HOSTS_HERE = Prisma.sql`u."status" = 'active' AND (
+    EXISTS (SELECT 1 FROM "appointments" x WHERE x."host_id" = u."id")
+    OR EXISTS (SELECT 1 FROM "appointment_hosts" x WHERE x."user_id" = u."id")
+    OR EXISTS (SELECT 1 FROM "availability_schedules" x WHERE x."owner_id" = u."id")
+    OR EXISTS (SELECT 1 FROM "host_profiles" x WHERE x."user_id" = u."id"))`;
+
+/** Everyone a one-host booking may be handed to, by name. ONE statement, from the hosts' tables, never a walk of every account. */
+export async function hostChoices(db: PrismaClient): Promise<{id: number; name: string}[]> {
+  return db.$queryRaw<{id: number; name: string}[]>`
+    SELECT u."id", u."name" FROM "users" u
+    WHERE u."status" = 'active' AND u."id" IN (
+      SELECT "host_id" FROM "appointments" WHERE "host_id" IS NOT NULL
+      UNION SELECT "user_id" FROM "appointment_hosts"
+      UNION SELECT "owner_id" FROM "availability_schedules"
+      UNION SELECT "user_id" FROM "host_profiles"
+    )
+    ORDER BY u."name", u."id" LIMIT ${HOST_CHOICES_MAX}`;
+}
+
+/**
+ * A one-host appointment as another host takes one of its bookings: that host's calendar and meeting limits,
+ * the appointment's own hours. Null when they aren't an active host here. One read.
+ */
+export async function coveredBy(db: PrismaClient, a: LiveAppointment, hostId: number): Promise<LiveAppointment | null> {
+  const [row] = await db.$queryRaw<{name: string; day: number | null; week: number | null; month: number | null}[]>`
+    SELECT u."name", p."max_per_day" AS "day", p."max_per_week" AS "week", p."max_per_month" AS "month"
+    FROM "users" u LEFT JOIN "host_profiles" p ON p."user_id" = u."id"
+    WHERE u."id" = ${hostId} AND ${HOSTS_HERE}`;
+  return row ? {...a, hostId, hostName: row.name, hostGone: false, hostLimits: {day: row.day, week: row.week, month: row.month}} : null;
+}
+
+/** Whose calendar a booking moves on: the appointment to check against, and whether that host only covers it. */
+export type MoveTarget = {a: LiveAppointment; covering: boolean} | {refused: 'collective' | 'group' | 'not_host' | 'host_gone'};
+
+/**
+ * Where staff move a booking to. `hostId` null: it stays with its host (round robin: with whoever is free, when
+ * its host has left the pool). A collective meeting is everyone's, and a group session has one host for all its
+ * people, so neither is handed over one booking at a time.
+ */
+export async function moveTarget(db: PrismaClient, live: LiveAppointment, booking: {hostId: number | null}, hostId: number | null): Promise<MoveTarget> {
+  const a = forStaff(live);
+  const changes = hostId !== null && hostId !== booking.hostId;
+  if (isPooled(a)) {
+    if (a.assignment === 'COLLECTIVE') return changes ? {refused: 'collective'} : {a, covering: false};
+    const wanted = hostId ?? booking.hostId;
+    const one = wanted ? onlyHost(a, wanted) : null;
+    if (one) return {a: one, covering: false};
+    return hostId !== null ? {refused: 'not_host'} : {a, covering: false};
+  }
+  if (changes && a.capacity > 1) return {refused: 'group'};
+  const target = hostId ?? booking.hostId;
+  if (!target || target === a.hostId) return a.hostGone ? {refused: 'host_gone'} : {a, covering: false};
+  const covered = await coveredBy(db, a, target);
+  return covered ? {a: covered, covering: true} : {refused: 'not_host'};
+}

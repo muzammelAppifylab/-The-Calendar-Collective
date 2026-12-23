@@ -1,0 +1,167 @@
+---
+/**
+ * What a payment came to: the one body of both thanks pages, `/thanks/` (the built-in payments) and
+ * `/thanks-provider/` (the owner's own provider). With the booking it paid for (the API gives it to its own
+ * buyer only) it is a ticket: the service, the time in the booking's own time zone, where, and Google's
+ * calendar link; without one (a membership, or someone else looking) the plain message.
+ * While the payment is being confirmed it looks again every 3 seconds, at most 10 times.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
+import Icon from '../home/Icon.astro';
+import TestModeBadge from '../payments/TestModeBadge.astro';
+
+interface Props {
+  checkout: {status: string; mode: 'test' | 'live'} | null;
+  booking: PaidBooking | null;
+  /** The amount, formatted; '' when there is no payment to show. */
+  amount: string;
+  /** A membership's next payment, formatted. */
+  renewsOn?: string;
+  /** Set when signing in could show a payment that was not found. */
+  signInHref?: string;
+}
+
+const {checkout, booking, amount, renewsOn = '', signInHref} = Astro.props;
+const state = paymentState(checkout, booking);
+const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/` : null;
+const when = booking ? paidWhen(booking) : null;
+const tagNumber = booking?.appointment.tag;
+const tag = typeof tagNumber === 'number' && tagNumber >= 1 && tagNumber <= 6 ? `tag-${tagNumber}` : null;
+const refund = booking?.needsRefund ? ' The host has been told to refund you.' : '';
+
+const words: Record<typeof state, {title: string; lede: string}> = {
+  booked: {title: 'You’re booked.', lede: `Your payment of ${amount} went through. A confirmation is on its way to your email.`},
+  paid: {title: 'Thank you', lede: `Your payment of ${amount} went through.${renewsOn && ` Your membership renews on ${renewsOn}.`}`},
+  slot_taken: {
+    title: 'That time was taken while you paid',
+    lede: `Your payment of ${amount} went through, but someone else booked this time first.${refund}`,
+  },
+  cancelled: {title: 'This booking is cancelled', lede: `Your payment of ${amount} went through, but the booking is not on.${refund}`},
+  waiting: {title: 'Confirming your payment', lede: 'This takes a few seconds. This page checks again by itself.'},
+  refunded: {title: 'This payment was refunded', lede: 'The booking is not on.'},
+  failed: {
+    title: 'The payment did not go through',
+    lede: booking ? 'Nothing was charged, and the time was released.' : 'Nothing was charged. Go back and try again, or use another card.',
+  },
+  missing: {
+    title: 'We could not find this payment',
+    lede: signInHref ? 'Sign in with the account you booked with to see it.' : 'If you paid, your receipt is in your email.',
+  },
+};
+const {title, lede} = words[state];
+const good = state === 'booked';
+const waiting = state === 'waiting';
+const reload = Astro.url.pathname + Astro.url.search;
+---
+
+{
+  booking && when ? (
+    <main id="main" tabindex="-1" class="book-page">
+      <div class="wrap">
+        <TestModeBadge mode={checkout?.mode ?? null} />
+        <div class:list={['booking-confirm', 'bk-pass', tag]}>
+          <div class="bk-pass-head">
+            <span class:list={['confirm-mark', {'is-pending': !good}]} aria-hidden="true">
+              <Icon name={good ? 'check' : waiting ? 'clock' : 'x'} size={28} />
+            </span>
+            <h1 class="confirm-title">{title}</h1>
+            <p class="confirm-lede" role={waiting ? 'status' : undefined}>{lede}</p>
+          </div>
+
+          <div class="bk-pass-tear" aria-hidden="true"></div>
+
+          <div class="bk-pass-body">
+            <dl class="bk-pass-grid">
+              <div class="bk-pass-wide">
+                <dt>Appointment</dt>
+                <dd><span class="bk-pass-strong"><span class="type-dot"></span>{booking.appointment.title}</span></dd>
+              </div>
+              <div class="bk-pass-wide">
+                <dt>Date &amp; time</dt>
+                <dd>
+                  <span class="bk-pass-strong"><time datetime={booking.startsAt}>{when.date} · {when.time}</time></span>
+                  <span class="bk-pass-hint">{when.zone}</span>
+                </dd>
+              </div>
+              {(good || waiting) && booking.host && (
+                <div class="bk-pass-wide">
+                  <dt>With</dt>
+                  <dd><span class="bk-pass-strong">{booking.host}</span></dd>
+                </div>
+              )}
+              {(good || waiting) && (
+                <div class="bk-pass-wide">
+                  <dt>Where</dt>
+                  <dd><span class="bk-pass-strong">{paidWhere(booking.location)}</span></dd>
+                </div>
+              )}
+            </dl>
+          </div>
+
+          <div class="bk-pass-tear" aria-hidden="true"></div>
+
+          <div class="bk-pass-foot">
+            {waiting ? (
+              <a class="button button-secondary" href={reload} data-thanks-retry>Check again</a>
+            ) : good ? (
+              <>
+                {booking.googleUrl && (
+                  <a class="button" href={booking.googleUrl} rel="noopener noreferrer" target="_blank">
+                    <Icon name="calendar" size={16} /> Add to Google Calendar
+                  </a>
+                )}
+                <p class="bk-pass-note">
+                  Need to change it? Use the link in your confirmation email, or open <a href="/dashboard/my-bookings">your bookings</a>.
+                </p>
+              </>
+            ) : (
+              <a class="button" href={again}>Choose another time</a>
+            )}
+          </div>
+        </div>
+      </div>
+    </main>
+  ) : (
+    <main id="main" tabindex="-1" class="wrap narrow section center">
+      <TestModeBadge mode={checkout?.mode ?? null} />
+      <h1>{title}</h1>
+      <p class="lede">{lede}</p>
+      <p>
+        {waiting ? (
+          <a class="button button-secondary" href={reload} data-thanks-retry>Check again</a>
+        ) : state === 'missing' && signInHref ? (
+          <a class="button" href={signInHref}>Sign in</a>
+        ) : (
+          <a class="button" href="/">Back to home</a>
+        )}
+      </p>
+    </main>
+  )
+}
+
+<script>
+  // While the payment is being confirmed: look again every 3 seconds (at most 10 times).
+  document.addEventListener('astro:page-load', () => {
+    const retry = document.querySelector<HTMLAnchorElement>('[data-thanks-retry]');
+    const store = (() => {
+      try {
+        return window.sessionStorage;
+      } catch {
+        return null;
+      }
+    })();
+    if (!retry) {
+      store?.removeItem('thanks-tries');
+      return;
+    }
+    const tries = Number(store?.getItem('thanks-tries') ?? 0);
+    if (tries >= 10) return;
+    setTimeout(() => {
+      store?.setItem('thanks-tries', String(tries + 1));
+      window.location.reload();
+    }, 3000);
+  });
+</script>
