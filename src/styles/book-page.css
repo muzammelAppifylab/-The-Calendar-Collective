@@ -1576,7 +1576,7 @@ body:has(.book-page) {
   text-align: start;
 }
 
-.rate-form .field > label {
+.rate-form .field > label:not(.bk-choice) {
   display: block;
 }
 
