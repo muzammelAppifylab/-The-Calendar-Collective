@@ -100,7 +100,7 @@ describe.skipIf(!DATABASE_URL)('user journeys (integration, real Postgres)', () 
     it('the address is never public, and only for who may change the settings', async () => {
       await admin.request('PUT', '/site-api/booking-settings', {ownerEmail: 'boss@example.test'});
       expect(JSON.stringify((await visitor().get('/site-api/booking-settings')).json)).not.toContain('boss@');
-      expect((await admin.get('/site-api/booking-settings/owner')).json).toEqual({ownerEmail: 'boss@example.test'});
+      expect((await admin.get('/site-api/booking-settings/owner')).json).toEqual({ownerEmail: 'boss@example.test', tellNoTimes: false});
       expect((await sara.get('/site-api/booking-settings/owner')).status).toBe(403);
       expect((await visitor().get('/site-api/booking-settings/owner')).status).toBe(401);
       expect((await admin.request('PUT', '/site-api/booking-settings', {ownerEmail: 'nope'})).status).toBe(422);
