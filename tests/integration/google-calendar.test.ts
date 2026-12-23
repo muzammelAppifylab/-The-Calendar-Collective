@@ -524,7 +524,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       await connect(ana, 'work@gmail.com');
       expect((await change(ana, await calendarId('work@gmail.com'), {cancelOnDelete: true})).status).toBe(409);
       const perm = await db.permission.findFirstOrThrow({where: {codename: 'site:booking:manage_own'}, select: {id: true}});
-      await db.rolePermission.deleteMany({where: {permissionId: perm.id}});
+      await db.rolePermission.deleteMany({where: {permissionId: perm.id, role: {slug: 'cal-host'}}});
       expect((await change(ana, await calendarId(), {cancelOnDelete: true})).status).toBe(403);
     });
   });
