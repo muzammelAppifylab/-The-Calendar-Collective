@@ -18,6 +18,7 @@ import {
   QUESTION_KINDS,
   type QuestionKind,
   SLUG_RE,
+  MOVE_PAST_DAYS,
 } from '../../lib/booking';
 import type {ApprovalRule} from '../../lib/approval';
 import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
@@ -199,6 +200,10 @@ const EMPTY = {
   /** Step 2.5: guests on by default (as Calendly); the invitee's cutoff, '' = the default 4 hours. */
   allowGuests: true,
   allowRepeat: false,
+  maxUpcoming: '',
+  allowCancel: true,
+  allowMove: true,
+  movePastDays: '0',
   cutoff: '',
   cutoffUnit: 'h',
   reminder: true,
@@ -264,6 +269,8 @@ const APPROVAL_OPTIONS: {value: ApprovalRule; label: string}[] = [
 /** Choices in a list, with the saved one when it is another. */
 const withSaved = (list: readonly number[], saved: string) => (list.includes(Number(saved)) ? list : [...list, Number(saved)].sort((a, b) => a - b));
 const SOON_MINUTES = [120, 240, 720, 1440, 2880, 4320, 10080] as const;
+/** How many upcoming bookings one client may have (`maxUpcoming`). */
+const MAX_UPCOMING = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50];
 const HOLD_MINUTES = [0, 5, 10, 15] as const;
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -376,6 +383,10 @@ function fromAppointment(a: AppointmentAdmin) {
       notifyNoShow: a.notifyNoShow,
       allowGuests: a.allowGuests,
       allowRepeat: a.allowRepeat,
+      maxUpcoming: a.maxUpcoming === null ? '' : String(a.maxUpcoming),
+      allowCancel: a.allowCancel,
+      allowMove: a.allowMove,
+      movePastDays: String(a.movePastDays),
       ...(a.cancelCutoffMin === null ? {cutoff: '', cutoffUnit: 'h'} : (({minNotice, minNoticeUnit}) => ({cutoff: minNotice, cutoffUnit: minNoticeUnit}))(noticeOf(a.cancelCutoffMin))),
       // Its reminders are automations once it exists (the Automations screen); the form keeps defaults.
       reminder: true,
@@ -700,6 +711,10 @@ export function AppointmentDrawer({
       notifyNoShow: Boolean(v.notifyNoShow),
       allowGuests: Boolean(v.allowGuests),
       allowRepeat: Boolean(v.allowRepeat),
+      maxUpcoming: v.allowRepeat && v.maxUpcoming ? Number(v.maxUpcoming) : null,
+      allowCancel: Boolean(v.allowCancel),
+      allowMove: Boolean(v.allowMove),
+      movePastDays: v.allowMove ? Number(v.movePastDays) : 0,
       bookingFrom: v.windowKind === 'DATES' ? String(v.bookingFrom) : null,
       bookingUntil: v.windowKind === 'DATES' ? String(v.bookingUntil) : null,
       lockTimezone: Boolean(v.lockTimezone),
@@ -1365,7 +1380,7 @@ export function AppointmentDrawer({
         title="Who can book"
         summary={words([
           v.emailRule === 'ANY' ? 'Any email address' : !domains.length ? 'Domains to add' : `${v.emailRule === 'ALLOW' ? 'Only' : 'Not'} ${domains.slice(0, 2).join(', ')}${domains.length > 2 ? ` and ${domains.length - 2} more` : ''}`,
-          v.allowRepeat ? 'several times ahead' : 'one upcoming booking each',
+          v.allowRepeat ? (v.maxUpcoming ? `up to ${v.maxUpcoming} upcoming each` : 'several times ahead') : 'one upcoming booking each',
         ])}
         invalid={invalid('emailRule', 'emailDomains')}>
         <div className="form-stack">
@@ -1384,12 +1399,21 @@ export function AppointmentDrawer({
               <textarea {...fld('emailDomains')} rows={3} spellCheck={false} placeholder="example.com" />
             </Field>
           )}
-          <Checkbox
-            label="Let one person book this several times ahead"
-            description="For lessons or treatments people come back for. Off: each person has one upcoming booking of it at a time."
-            checked={Boolean(v.allowRepeat)}
-            onChange={on => form.set('allowRepeat', on)}
-          />
+          <Field id="f-maxUpcoming" label="Upcoming bookings per client" error={err('maxUpcoming')} hint="More than one is for lessons or treatments people come back for. Bookings you make for them count too.">
+            <Select
+              id="f-maxUpcoming"
+              value={!v.allowRepeat ? 'one' : v.maxUpcoming ? String(v.maxUpcoming) : 'any'}
+              onChange={event => {
+                form.set('allowRepeat', event.target.value !== 'one');
+                form.set('maxUpcoming', /^\d+$/.test(event.target.value) ? event.target.value : '');
+              }}
+              options={[
+                {value: 'one', label: 'One at a time'},
+                ...withSaved(MAX_UPCOMING, v.maxUpcoming || '2').map(n => ({value: String(n), label: `Up to ${n}`})),
+                {value: 'any', label: 'No limit'},
+              ]}
+            />
+          </Field>
         </div>
       </FormGroup>
 
@@ -1611,9 +1635,21 @@ export function AppointmentDrawer({
 
       <FormGroup
         title="Changes and cancelling"
-        summary={words([Number.isFinite(cutoffMin) && (cutoffMin > 0 ? `Until ${cutoffText(cutoffMin)} before the start` : 'Until the start'), v.policyText && 'your own policy'])}
-        invalid={invalid('cutoff', 'policyText')}>
+        summary={words([
+          v.allowCancel || v.allowMove ? Number.isFinite(cutoffMin) && (cutoffMin > 0 ? `Until ${cutoffText(cutoffMin)} before the start` : 'Until the start') : 'Only by you',
+          Boolean(v.allowMove) && !v.allowCancel && 'moving only',
+          Boolean(v.allowCancel) && !v.allowMove && 'cancelling only',
+          v.policyText && 'your own policy',
+        ])}
+        invalid={invalid('cutoff', 'policyText', 'movePastDays')}>
         <div className="form-stack">
+          <Checkbox label="Clients can cancel online" checked={Boolean(v.allowCancel)} onChange={on => form.set('allowCancel', on)} />
+          <Checkbox label="Clients can move their booking online" checked={Boolean(v.allowMove)} onChange={on => form.set('allowMove', on)} />
+          {Boolean(v.allowMove) && (
+            <Field id="f-movePastDays" label="Let clients move a visit that has passed" error={err('movePastDays')} hint={v.movePastDays === '0' ? 'For somebody who forgot and wants to come another day.' : 'Not a paid one, nor one you marked as a no-show.'}>
+              <Select {...fld('movePastDays')} options={MOVE_PAST_DAYS.map(n => ({value: String(n), label: n ? `Up to ${n} ${n === 1 ? 'day' : 'days'} after` : 'No'}))} />
+            </Field>
+          )}
           <div className="field" data-invalid={err('cutoff') ? '' : undefined}>
             <div className="field-label-row">
               <label htmlFor="f-cutoff">Changes close</label>

@@ -107,6 +107,12 @@ export function BookingSettings() {
         </Card>
       )}
 
+      {me.data?.abilities.manageBookingSettings && (
+        <Card title="When nobody can find a time" description="A booking page without a single free time turns people away, and nobody tells you.">
+          {owner.data ? <TellNoTimes on={owner.data.tellNoTimes} reachable={Boolean(owner.data.ownerEmail || settings.data?.settings.contactEmail)} /> : owner.error ? <ErrorNote error={owner.error} /> : <LoadingBlock rows={1} />}
+        </Card>
+      )}
+
       <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
         {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
       </Card>
@@ -181,6 +187,33 @@ function OneSetting(p: {
         </div>
       )}
     </form>
+  );
+}
+
+/** Off to begin with; applies at once. */
+function TellNoTimes({on, reachable}: {on: boolean; reachable: boolean}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: (tellNoTimes: boolean) => bookingApi.saveSettings({tellNoTimes}),
+    onSuccess: (_data, tellNoTimes) => {
+      toast.success(tellNoTimes ? 'You will get an email when visitors find no free time.' : 'No more emails about it.');
+      return queryClient.invalidateQueries({queryKey: ownerSettingsQuery.queryKey});
+    },
+  });
+  return (
+    <div className="form-stack">
+      <Switch
+        label="Email me when visitors find no free time"
+        description="At most once a week for each service. It goes to the owner’s email above, or the contact email."
+        checked={save.isPending ? save.variables : on}
+        pending={save.isPending}
+        disabled={save.isPending}
+        onChange={value => save.mutate(value)}
+      />
+      {on && !reachable && <p className="field-error">There is no address to send it to yet: enter the owner’s email or a contact email above.</p>}
+      {save.error && <ErrorNote error={save.error} title="Not saved" />}
+    </div>
   );
 }
 

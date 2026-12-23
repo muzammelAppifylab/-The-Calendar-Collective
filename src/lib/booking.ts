@@ -248,8 +248,25 @@ export const BOOKING_LIMITS = {
   holdMin: {min: 0, max: 15},
   /** People who may not book online: how many the site keeps, and the note on one. */
   blockedClients: 1000,
+  /** Upcoming bookings one client may have, for a service they may book several times (`maxUpcoming`; null = no limit). */
+  maxUpcoming: {min: 2, max: 50},
+  /** Bookings acted on at once (`POST /site-api/bookings/admin/bulk`). */
+  bulk: 50,
+  /** Free times copied into one email. */
+  emailTimes: 10,
   blockedNote: 200,
 } as const;
+
+/** For how many days after a visit ended a client may still move it (`movePastDays`); 0 = not at all. */
+export const MOVE_PAST_DAYS = [0, 1, 3, 7, 14, 30] as const;
+
+/** What clients may do to their own booking, in words ("cancel or reschedule"); null = nothing by themselves. Pure. */
+export const changesAllowed = (a: {allowCancel: boolean; allowMove: boolean}): 'cancel or reschedule' | 'cancel' | 'reschedule' | null =>
+  a.allowCancel ? (a.allowMove ? 'cancel or reschedule' : 'cancel') : a.allowMove ? 'reschedule' : null;
+
+/** The same as the note of a calendar entry the client adds. Pure. */
+export const entryNote = (a: {allowCancel: boolean; allowMove: boolean}): string =>
+  `${a.allowCancel ? (a.allowMove ? 'Join, change or cancel' : 'Join or cancel') : a.allowMove ? 'Join or change' : 'Join'} this booking from your confirmation email.`;
 
 /**
  * A cutoff in words: `0` → "the start", `90` → "90 minutes", `240` → "4 hours", `1440` → "1 day",
@@ -376,6 +393,9 @@ export interface PublicAppointment {
   allowGuests: boolean;
   /** Minutes before the start the invitee's own cancel and reschedule close. */
   cancelCutoffMin: number;
+  /** Whether the invitee may cancel, or move, the booking themselves. */
+  allowCancel: boolean;
+  allowMove: boolean;
   /** The first and last day it can be booked, in `timezone` (`YYYY-MM-DD`); null = `bookingWindowDays` from now. */
   bookingFrom: string | null;
   bookingUntil: string | null;
@@ -432,6 +452,8 @@ export interface BookingView {
   appointment: {
     slug: string;
     title: string;
+    /** Its page takes another booking (a one-off meeting's doesn't). */
+    bookAgain: boolean;
     /** This booking's own duration (the one chosen; a reschedule keeps it). */
     durationMin: number;
   };
@@ -444,6 +466,17 @@ export interface BookingView {
   canChange: boolean;
   /** When the invitee's own cancel and reschedule close (the start minus the appointment's cutoff). */
   changesCloseAt: string;
+  /** They may cancel it themselves now, take a request back included. */
+  canCancel: boolean;
+  /** They may move it themselves now: before the cutoff, when the host asked them to, or a visit that has passed. */
+  canMove: boolean;
+  /** They may change its guests now. */
+  canEditGuests: boolean;
+  /** The host asked them to choose a new time. */
+  moveAsked: boolean;
+  /** What the service lets them do by themselves at all (words like "you can cancel until …" follow it). */
+  allowCancel: boolean;
+  allowMove: boolean;
   /** The guests the invitee added (their addresses: the invitee typed them). */
   guests: string[];
   /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
@@ -484,6 +517,8 @@ export interface AppointmentSummary {
   host: {id: number; name: string} | null;
   assignment: Assignment;
   updatedAt: string;
+  /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
+  oneOff: boolean;
   /** Payment plans (catalogue price keys); [] = free. */
   priceKeys: string[];
 }
@@ -544,6 +579,13 @@ export interface AppointmentAdmin extends AppointmentSummary {
   allowGuests: boolean;
   /** One person may have several upcoming bookings of it (a weekly client, a family on one address). */
   allowRepeat: boolean;
+  /** With `allowRepeat`: at most this many upcoming bookings per person; null = no limit. */
+  maxUpcoming: number | null;
+  /** The invitee may cancel, or move, their booking themselves. */
+  allowCancel: boolean;
+  allowMove: boolean;
+  /** Days after it ended the invitee may still move a visit (`MOVE_PAST_DAYS`). */
+  movePastDays: number;
   /** Minutes before the start the invitee's own cancel and reschedule close; null = `BOOKING_LIMITS.changeCutoffMin`. */
   cancelCutoffMin: number | null;
   /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
@@ -653,6 +695,8 @@ export interface BookingAdminRow {
   erased: boolean;
   /** The client pressed "Yes, I'm coming" for this time. */
   attending: boolean;
+  /** The client was asked to choose a new time, and hasn't yet. */
+  moveAsked: boolean;
 }
 
 /** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
@@ -682,6 +726,14 @@ export interface HandoverHosts {
 export interface BookingAdminDetail extends BookingAdminRow {
   /** The guests' addresses: in full only for holders of `site:booking:emails`, masked otherwise. */
   guests: string[];
+  /** The same guests with their place (what a change names them by) and whether they came. */
+  guestList: {position: number; email: string; noShow: boolean}[];
+  /** Guests may be added or removed now (the service allows them, and it isn't over). */
+  canEditGuests: boolean;
+  /** Staff marked that the host didn't come. */
+  hostNoShowAt: string | null;
+  /** The viewer may say so: staff who manage every booking. */
+  canMarkHost: boolean;
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
   answers: BookingAnswer[];
   checkoutId: string | null;
@@ -740,6 +792,13 @@ export interface MyBooking {
   location: BookingLocation;
   /** Moving and cancelling it online are still open. */
   canChange: boolean;
+  canCancel: boolean;
+  canMove: boolean;
+  canEditGuests: boolean;
+  moveAsked: boolean;
+  allowCancel: boolean;
+  allowMove: boolean;
+  guests: string[];
   /** Joined through `GET /site-api/bookings/mine/:id/join` (a fresh link per click). */
   platformMeeting: boolean;
   host: string | null;
@@ -837,6 +896,28 @@ export interface BookingSettings {
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */
 export interface OwnerSettings {
   ownerEmail: string | null;
+  /** Email the site when visitors find no free time for a service. */
+  tellNoTimes: boolean;
+}
+
+/** A guest's own link (calendar file and joining), for the client to forward: guests are never emailed. */
+export interface GuestLink {
+  position: number;
+  email: string;
+  /** The calendar file, or null when there is nothing to give yet. */
+  calendarUrl: string | null;
+  /** The page they join an online meeting from; null when it isn't one of ours. */
+  joinUrl: string | null;
+}
+
+/** What `POST /site-api/bookings/admin/bulk` may do. */
+export const BULK_ACTIONS = ['cancel', 'no_show', 'approve', 'decline'] as const;
+export type BulkAction = (typeof BULK_ACTIONS)[number];
+
+export interface BulkAnswer {
+  done: number;
+  /** The bookings left as they were, and why (a sentence). */
+  skipped: {id: number; reason: string}[];
 }
 
 /** An address, number or link a service no longer has, and the one it has instead. */
@@ -866,6 +947,9 @@ export interface ComingBooking {
   tag: number | null;
   /** They have said so already. */
   attending: boolean;
+  /** What the service lets them do by themselves. */
+  allowCancel: boolean;
+  allowMove: boolean;
 }
 
 export interface BookingAttention {
@@ -913,6 +997,15 @@ export interface OneOffLink {
   uses: number;
   expiresAt: string;
   createdAt: string;
+}
+
+/** What making a one-off meeting answers (`POST /site-api/one-off-meetings`): `path` is its link, shown once. */
+export interface OneOffMeeting {
+  id: number;
+  slug: string;
+  title: string;
+  path: string;
+  expiresAt: string;
 }
 
 /** How a client reaches the business, one sentence; null when nobody filled it in (Booking settings). */

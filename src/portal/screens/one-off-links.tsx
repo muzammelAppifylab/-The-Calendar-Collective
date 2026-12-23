@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
 import {oneOffLinksQuery} from '../queries';
 import {when} from '../shared';
+import {EmailTimes} from './email-times';
 import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, Select, useConfirm, useToast} from '../ui';
 
 /**
@@ -171,6 +172,12 @@ export function OneOffLinksDrawer({
               {copied ? 'Copied' : 'Copy link'}
             </Button>
           </div>
+        )}
+        {made && appointment && appointment.status === 'LIVE' && (
+          <details className="email-times-more">
+            <summary>Copy times for an email</summary>
+            <EmailTimes key={made} service={appointment} token={made.split('#')[1] ?? null} />
+          </details>
         )}
 
         <section aria-labelledby="one-off-active-title">

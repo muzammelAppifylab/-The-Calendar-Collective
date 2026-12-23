@@ -90,19 +90,19 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C7 | One-off meeting with its own length and place | Partly | S | Today a link needs an existing service |
-| [ ] | C11 | Staff book outside working hours | Partly | S | Staff booking works, inside the hours only |
-| [ ] | C15 | Offer times inside an email | Missing | S |  |
+| [ ] | C7 | One-off meeting with its own length and place | Partly | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | C11 | Staff book outside working hours | Partly | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | C15 | Offer times inside an email | Missing | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
 | [ ] | C44 | Book straight from a contact | Missing | S | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
-| [ ] | K10 | Limit how many upcoming bookings one client has | Partly | S | Today: one, or no limit |
-| [ ] | K24 | Tell the owner when visitors find no free time | Missing | S |  |
-| [ ] | K31 | Ask the client to choose a new time | Missing | S |  |
-| [ ] | K32 | Turn off cancelling or moving, each by itself | Partly | S | Today one cut-off for both |
-| [ ] | K33 | Let a client move a visit that has passed | Missing | S |  |
-| [ ] | K34 | Add or remove guests after booking | Missing | S |  |
-| [ ] | K35 | Act on many bookings at once | Partly | M | Today: cancel a whole group session |
+| [ ] | K10 | Limit how many upcoming bookings one client has | Partly | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K24 | Tell the owner when visitors find no free time | Missing | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K31 | Ask the client to choose a new time | Missing | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K32 | Turn off cancelling or moving, each by itself | Partly | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K33 | Let a client move a visit that has passed | Missing | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K34 | Add or remove guests after booking | Missing | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
+| [ ] | K35 | Act on many bookings at once | Partly | M | Built on `feat/host-tools`, not merged or tried on a real site yet |
 | [ ] | K36 | Drag a booking to a new time in the calendar | Partly | S | Built on `feat/calendar-views`, not merged or tried on a real site yet |
-| [ ] | K37 | No-show mark for each guest and for the host | Partly | S | Today for the client only |
+| [ ] | K37 | No-show mark for each guest and for the host | Partly | S | Built on `feat/host-tools`, not merged or tried on a real site yet |
 
 ### B4. Time, limits and calendars (12)
 

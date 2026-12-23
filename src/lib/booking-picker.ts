@@ -16,12 +16,17 @@
  * into another month loads it.
  */
 import type {Slot, SlotDay, SlotsAnswer} from './booking';
+import {LINK_HEADER} from './one-off-link';
 import {siteFetch} from '../platform/browser';
 
 export interface PickerOptions {
   /** The element holding `[data-cal]` and `[data-slots]`. */
   root: HTMLElement;
   slug: string;
+  /** Another address to read the times from (moving one's own booking); the service's public one otherwise. */
+  slotsPath?: string;
+  /** The single-use link the page was opened with: a one-off meeting shows no times without it. */
+  linkToken?: () => string | null;
   /** Seats per time (1 = one-to-one): group times show the seat meter. */
   capacity: number;
   /** The day a week starts on, 0 = Sunday … 6 = Saturday (Booking settings). Default Monday. */
@@ -42,6 +47,8 @@ export interface PickerOptions {
   nextLabel?: string;
   /** A time to select once its month has loaded (`?start=` after signing in). */
   initialStart?: string | null;
+  /** What became of `initialStart`: its slot, or null when it is gone. Without it, the calendar says so itself. */
+  onInitial?: (slot: Slot | null, timezone: string) => void;
   /**
    * The duration the times are for (one of the appointment's, minutes; `?duration=` on the slots read);
    * null or missing = its default. Read on every load: call `refresh()` after it changes.
@@ -258,13 +265,19 @@ export function bookableDays(options: PickerOptions, tz: string): {today: string
   return {today, firstDay: from > today ? from : today, lastDay: until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until};
 }
 
-/** The days with open times in a range (at most `BOOKING_LIMITS.slotRangeDays`), for the duration chosen; null = it failed. */
-export async function readSlots(options: PickerOptions, range: {from: string; to: string; tz: string}): Promise<SlotDay[] | null> {
+/**
+ * The days with open times in a range (at most `BOOKING_LIMITS.slotRangeDays`), for the duration chosen; null = it failed.
+ * `opening`: what a visitor sees before turning a page (the site counts how often that is empty).
+ */
+export async function readSlots(options: PickerOptions, range: {from: string; to: string; tz: string}, opening = false): Promise<SlotDay[] | null> {
   try {
     const qs = new URLSearchParams(range);
     const duration = options.duration?.() ?? null;
     if (duration) qs.set('duration', String(duration));
-    const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(options.slug)}/slots?${qs}`, {headers: {accept: 'application/json'}});
+    if (opening && !options.slotsPath) qs.set('first', '1');
+    const link = options.linkToken?.() ?? null;
+    const path = options.slotsPath ?? `/site-api/appointments/${encodeURIComponent(options.slug)}/slots`;
+    const res = await siteFetch(`${path}?${qs}`, {headers: {accept: 'application/json', ...(link ? {[LINK_HEADER]: link} : {})}});
     if (!res.ok) return null;
     const answer = (await res.json()) as SlotsAnswer;
     applyTag(options.root, answer.tag);
@@ -408,6 +421,8 @@ export function createPicker(options: PickerOptions): Picker | null {
   let selectedSlot: Slot | null = null;
   let focusDate: string | null = null;
   let pendingStart = options.initialStart ?? null;
+  /** `onInitial` was called (or there was nothing to restore). */
+  let told = !pendingStart;
   let autoAdvance = !pendingStart; // jump past an empty first month, once
   let dir: 'next' | 'prev' | '' = '';
   let loadToken = 0;
@@ -465,6 +480,7 @@ export function createPicker(options: PickerOptions): Picker | null {
       setDays();
       // Keep the chosen instant, if any, and show it in the new zone.
       pendingStart = selectedSlot?.start ?? null;
+      told = true;
       selectedSlot = null;
       selectedDate = null;
       options.onSelect?.(null, tz);
@@ -475,7 +491,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   calHost.replaceChildren(section);
 
   /* ---- data ---- */
-  async function fetchMonth(m: string): Promise<Map<string, Slot[]> | 'error'> {
+  async function fetchMonth(m: string, opening: boolean): Promise<Map<string, Slot[]> | 'error'> {
     const hit = cache.get(key(m));
     if (hit && hit !== 'error') return hit;
     const first = `${m}-01`;
@@ -488,7 +504,7 @@ export function createPicker(options: PickerOptions): Picker | null {
       return days;
     }
     const asked = key(m);
-    const answer = await readSlots(options, {from, to, tz});
+    const answer = await readSlots(options, {from, to, tz}, opening);
     if (!answer) return 'error';
     for (const day of answer) days.set(day.date, day.slots);
     cache.set(asked, days);
@@ -693,13 +709,15 @@ export function createPicker(options: PickerOptions): Picker | null {
     void load(keepFocus);
   }
 
-  async function load(moveFocus = false) {
+  /** `opening`: the page's own first look, not one the visitor asked for. */
+  async function load(moveFocus = false, opening = false) {
     const token = ++loadToken;
     const shown = month;
     renderGrid(true);
     renderSlots('loading');
     status.hidden = true;
-    const days = await fetchMonth(shown);
+    // An empty first month moves on to the next one: only the month they end on is their first look.
+    const days = await fetchMonth(shown, opening && (!autoAdvance || shown >= monthOf(lastDay)));
     if (token !== loadToken) return;
     if (days === 'error') {
       renderGrid(false);
@@ -717,23 +735,28 @@ export function createPicker(options: PickerOptions): Picker | null {
       }
       const slot = days.get(date)?.find(s => s.start === pendingStart) ?? null;
       pendingStart = null;
+      const initial = !told;
+      told = true;
       if (monthOf(date) === shown) {
         selectedDate = date;
         focusDate = date;
         selectedSlot = slot;
         restored = Boolean(slot);
         options.onSelect?.(slot, tz);
-        if (!slot) {
+        if (!slot && !(initial && options.onInitial)) {
           status.textContent = 'That time is no longer available. Choose another.';
           status.hidden = false;
         }
       }
+      // Gone, and its month isn't one this calendar shows: open on the first month with something in it.
+      if (!slot && monthOf(date) !== shown) autoAdvance = true;
+      if (initial) options.onInitial?.(slot, tz);
     }
     // Nothing open in the first month shown: look at the next one, once.
     if (autoAdvance && !days.size && shown < monthOf(lastDay)) {
       autoAdvance = false;
       month = addMonths(shown, 1);
-      void load(moveFocus);
+      void load(moveFocus, opening);
       return;
     }
     autoAdvance = false;
@@ -813,7 +836,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     tbody.querySelector<HTMLButtonElement>(`[data-date="${target}"]`)?.focus();
   });
 
-  void load();
+  void load(false, !pendingStart);
 
   return {
     timezone: () => tz,

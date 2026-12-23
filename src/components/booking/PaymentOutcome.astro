@@ -30,7 +30,8 @@ interface Props {
 const {checkout, booking, amount, renewsOn = '', signInHref, own = null} = Astro.props;
 const say = sayWith(own);
 const state = paymentState(checkout, booking);
-const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/` : null;
+/** A one-off meeting is opened with its link, which this browser still has (`?link`). */
+const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/${booking.appointment.bookAgain ? '' : '?link'}` : null;
 const when = booking ? paidWhen(booking) : null;
 const tagNumber = booking?.appointment.tag;
 const tag = typeof tagNumber === 'number' && tagNumber >= 1 && tagNumber <= 6 ? `tag-${tagNumber}` : null;
@@ -118,7 +119,9 @@ const reload = Astro.url.pathname + Astro.url.search;
                   </a>
                 )}
                 <p class="bk-pass-note">
-                  Need to change it? Use the link in your confirmation email, or open <a href="/dashboard/my-bookings">your bookings</a>.
+                  {booking.appointment.changes ? 'Need to change it?' : 'The details are in your confirmation email.'}{' '}
+                  {booking.appointment.changes && 'Use the link in your confirmation email, or open '}
+                  {booking.appointment.changes && <a href="/dashboard/my-bookings">your bookings</a>}
                 </p>
               </>
             ) : (

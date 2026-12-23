@@ -5,7 +5,8 @@ import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {myBookingsQuery} from '../queries';
-import {Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, PageHeader, Tabs, useConfirm, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, PageHeader, Tabs, useConfirm, useToast} from '../ui';
+import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
 
 /** Where, in the booker's words (the dashboard's LOCATION_LABELS are the host's: "you call the guest"). */
@@ -30,9 +31,9 @@ const whereOf = (b: MyBooking) => {
 const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeeting || (b.location.kind === 'LINK' && Boolean(b.location.value))) && new Date(b.endsAt).getTime() > Date.now();
 
 /** Still open for changes: a confirmed one until the service's cutoff (the server says), an unpaid one until its start. */
-const cancellable = (b: MyBooking) => b.status === 'PENDING_APPROVAL' || b.canChange || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
+const cancellable = (b: MyBooking) => b.canCancel || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
 /** Confirmed, still ahead, and too late to change here. */
-const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canChange && new Date(b.startsAt).getTime() > Date.now();
+const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canCancel && !b.canMove && new Date(b.startsAt).getTime() > Date.now();
 
 /**
  * `/dashboard/my-bookings`: the signed-in person's own bookings (`GET /site-api/bookings/mine`), the next one first (or
@@ -54,6 +55,7 @@ export function MyBookings() {
   const join = useMutation({mutationFn: (id: number) => bookingApi.joinMyBooking(id), onSuccess: answer => window.location.assign(answer.url)});
 
   const [moving, setMoving] = useState<MyBooking | null>(null);
+  const [guestsOf, setGuestsOf] = useState<MyBooking | null>(null);
 
   const askCancel = (b: MyBooking) => {
     // Not paid yet: the host never heard of it.
@@ -134,15 +136,21 @@ export function MyBookings() {
                   <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
                 </span>
                 <BookingStatusBadge status={b.status} />
-                {closed(b) && <span className="muted">Too late to change online</span>}
+                {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
                 {joinable(b) && (
                   <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>
                     Join
                   </Button>
                 )}
-                {b.canChange && (
-                  <Button variant="secondary" size="sm" onClick={() => setMoving(b)} aria-label={`Move ${b.appointment.title}`}>
-                    Move
+                {b.moveAsked && <Badge tone="warning">The host asks for a new time</Badge>}
+                {b.canEditGuests && (
+                  <Button variant="secondary" size="sm" onClick={() => setGuestsOf(b)} aria-label={`Guests of ${b.appointment.title}`}>
+                    Guests
+                  </Button>
+                )}
+                {b.canMove && (
+                  <Button variant={b.moveAsked ? 'primary' : 'secondary'} size="sm" onClick={() => setMoving(b)} aria-label={`Move ${b.appointment.title}`}>
+                    {b.moveAsked ? 'Choose a new time' : 'Move'}
                   </Button>
                 )}
                 {cancellable(b) && (
@@ -159,6 +167,7 @@ export function MyBookings() {
       <LoadMore query={list} />
       </Tabs>
       {moving && <MoveMyBooking key={moving.id} booking={moving} onClose={() => setMoving(null)} />}
+      {guestsOf && <MyGuests key={`guests-${guestsOf.id}`} booking={guestsOf} onClose={() => setGuestsOf(null)} />}
     </>
   );
 }

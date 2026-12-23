@@ -31,7 +31,9 @@ import {
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 import {HostLimitsDrawer} from './host-limits';
+import {EmailTimesDrawer} from './email-times';
 import {OneOffLinksDrawer} from './one-off-links';
+import {OneOffMeetingDrawer} from './one-off-meeting';
 
 type Row = AppointmentSummary;
 
@@ -79,6 +81,8 @@ export function Appointments() {
   const [limitsOpen, setLimitsOpen] = useState(false);
   // The appointment whose single-use links are open (its ⋯ menu).
   const [linksFor, setLinksFor] = useState<Row | null>(null);
+  const [timesFor, setTimesFor] = useState<Row | null>(null);
+  const [oneOffOpen, setOneOffOpen] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
 
@@ -158,6 +162,8 @@ export function Appointments() {
         ? {label: 'View', icon: 'eye', onSelect: () => setDrawer(a.id)}
         : {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
       {label: 'Single-use links', icon: 'link', onSelect: () => setLinksFor(a), disabled: locked},
+      // A one-off meeting's times open only through its link: they are copied where the link is made.
+      ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a), disabled: locked} as MenuItem] : []),
       ...(a.type === 'MAGIC_SLOT' && canOpenMagic
         ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
         : []),
@@ -177,7 +183,12 @@ export function Appointments() {
                   Magic Slot
                 </Badge>
               )}
-              {a.visibility === 'UNLISTED' && (
+              {a.oneOff && (
+                <Badge tone="neutral" icon="user">
+                  One-off
+                </Badge>
+              )}
+              {a.visibility === 'UNLISTED' && !a.oneOff && (
                 <Badge tone="neutral" icon="link">
                   Unlisted
                 </Badge>
@@ -211,8 +222,8 @@ export function Appointments() {
               size="sm"
               variant="ghost"
               className="appt-copy"
-              label={live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
-              disabled={busyKey !== null || !live}
+              label={a.oneOff ? `“${a.title}” opens only with its single-use link: make one in the ⋯ menu` : live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
+              disabled={busyKey !== null || !live || a.oneOff}
               onClick={() => void copyLink(a)}
             />
           </div>
@@ -243,8 +254,8 @@ export function Appointments() {
             icon="external"
             size="sm"
             variant="ghost"
-            label={live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
-            disabled={busyKey !== null || !live}
+            label={a.oneOff ? `“${a.title}” opens only with its single-use link` : live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
+            disabled={busyKey !== null || !live || a.oneOff}
             onClick={() => void window.open(bookingUrl(a.slug), '_blank', 'noopener,noreferrer')}
           />
           {busy && remove.isPending ? (
@@ -350,9 +361,14 @@ export function Appointments() {
               Meeting limits
             </Button>
             {!readOnly && (
-              <Button icon="plus" onClick={() => setDrawer('new')}>
-                New appointment
-              </Button>
+              <>
+                <Button variant="secondary" icon="link" onClick={() => setOneOffOpen(true)}>
+                  One-off meeting
+                </Button>
+                <Button icon="plus" onClick={() => setDrawer('new')}>
+                  New appointment
+                </Button>
+              </>
             )}
           </>
         }
@@ -378,6 +394,7 @@ export function Appointments() {
               {value: '', label: 'All types'},
               {value: 'STANDARD', label: 'Standard'},
               {value: 'MAGIC_SLOT', label: 'Magic Slot'},
+              {value: 'ONE_OFF', label: 'One-off meetings'},
             ]}
           />
         </div>
@@ -414,6 +431,8 @@ export function Appointments() {
       />
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
+      <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
+      {!readOnly && <OneOffMeetingDrawer open={oneOffOpen} onClose={() => setOneOffOpen(false)} />}
     </div>
   );
 }

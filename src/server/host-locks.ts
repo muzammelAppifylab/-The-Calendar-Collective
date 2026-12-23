@@ -7,6 +7,9 @@ import {Prisma} from '../generated/prisma/client';
  */
 export const lockArgs = (key: number): [number, number] => (key > 0 ? [1, key] : [2, -key]);
 
+/** One client's bookings of one appointment that takes only so many (`max_upcoming`): always locked BEFORE any host. */
+export const CLIENT_LOCK = 5;
+
 /**
  * SQL: blocking locks on these calendars, in ascending order, in ONE statement (`unnest` yields the
  * array in order). Collective bookings lock every host this way and a one-host booking holds one lock,

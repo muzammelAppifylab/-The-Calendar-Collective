@@ -49,6 +49,8 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   let tz = options.fixedZone || detectTimeZone();
   let {today, firstDay, lastDay} = bookableDays(options, tz);
   let pendingStart = options.initialStart ?? null;
+  /** `onInitial` was called (or there was nothing to restore). */
+  let told = !pendingStart;
   let autoAdvance = !pendingStart; // jump past an empty first week, once
   let week = weekOf(firstDay);
   let selected: Slot | null = null;
@@ -109,6 +111,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
       ({today, firstDay, lastDay} = bookableDays(options, tz));
       // Keep the chosen instant, if any, and show it in the new zone.
       pendingStart = selected?.start ?? null;
+      told = true;
       choose(null);
       openDay = null;
       if (week < weekOf(firstDay)) week = weekOf(firstDay);
@@ -119,23 +122,23 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   calHost.replaceChildren(section);
 
   /* ---- data ---- */
-  async function readWeek(shown: string): Promise<SlotDay[] | null> {
+  async function readWeek(shown: string, opening: boolean): Promise<SlotDay[] | null> {
     const key = `${tz}|${shown}|${options.duration?.() ?? ''}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const from = shown < firstDay ? firstDay : shown;
     const to = addDays(shown, 6) > lastDay ? lastDay : addDays(shown, 6);
-    const found = from > to ? [] : await readSlots(options, {from, to, tz});
+    const found = from > to ? [] : await readSlots(options, {from, to, tz}, opening);
     if (found) cache.set(key, found);
     return found;
   }
 
   /** The first day with an open time after this week; at most `reads` requests. Null: none, or it couldn't be read. */
-  async function nextOpenDay(reads: number): Promise<string | null> {
+  async function nextOpenDay(reads: number, opening = false): Promise<string | null> {
     let from = addDays(week, 7);
     for (let i = 0; i < reads && from <= lastDay; i++) {
       const to = addDays(from, READ_DAYS - 1) > lastDay ? lastDay : addDays(from, READ_DAYS - 1);
-      const found = await readSlots(options, {from, to, tz});
+      const found = await readSlots(options, {from, to, tz}, opening);
       if (!found) return null;
       if (found.length) return found[0]!.date;
       from = addDays(to, 1);
@@ -143,7 +146,8 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     return null;
   }
 
-  async function load(moveFocus = false) {
+  /** `opening`: the page's own first look, not one the visitor asked for. */
+  async function load(moveFocus = false, opening = false) {
     const token = ++loadToken;
     state = 'loading';
     days = [];
@@ -152,7 +156,8 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     // A time to restore (after sign-in, or a zone change): its week first.
     const wanted = pendingStart ? dateIn(pendingStart, tz) : null;
     if (wanted && wanted >= firstDay && wanted <= lastDay) week = weekOf(wanted);
-    const found = await readWeek(week);
+    // An empty first week looks further ahead: that look is the one that counts.
+    const found = await readWeek(week, opening && (!autoAdvance || week >= weekOf(lastDay)));
     if (token !== loadToken) return;
     if (!found) {
       state = 'error';
@@ -163,18 +168,23 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     if (wanted) {
       const slot = found.find(day => day.date === wanted)?.slots.find(s => s.start === pendingStart) ?? null;
       pendingStart = null;
+      const initial = !told;
+      told = true;
       openDay = wanted;
       choose(slot);
       restored = Boolean(slot);
-      if (!slot) {
+      if (!slot && !(initial && options.onInitial)) {
         status.textContent = 'That time is no longer available. Choose another.';
         status.hidden = false;
       }
+      // Gone, and its day isn't one this calendar shows: open on the first week with something in it.
+      if (!slot && weekOf(wanted) !== week) autoAdvance = true;
+      if (initial) options.onInitial?.(slot, tz);
     }
     // Nothing open in the first week shown: go to the first one with times, once.
     if (autoAdvance && !found.length && week < weekOf(lastDay)) {
       autoAdvance = false;
-      const open = await nextOpenDay(1);
+      const open = await nextOpenDay(1, opening);
       if (token !== loadToken) return;
       if (open) {
         week = weekOf(open);
@@ -439,7 +449,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     render();
     if (held) focusTime();
   }).observe(calHost);
-  void load();
+  void load(false, !pendingStart);
 
   return {
     timezone: () => tz,

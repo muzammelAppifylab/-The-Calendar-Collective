@@ -6,10 +6,11 @@ import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
-import {BOOKING_LIMITS, type BookingSettings, changeWindowText, contactLine} from '../lib/booking';
+import {BOOKING_LIMITS, type BookingSettings, changesAllowed, changeWindowText, contactLine, entryNote} from '../lib/booking';
 import {calendarWords, sayWith} from '../lib/booking-page';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {tellEmptySearches} from './empty-searches';
 import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
@@ -270,6 +271,9 @@ const bookingForEmail = {
       notifyCancelled: true,
       notifyNoShow: true,
       cancelCutoffMin: true,
+      allowCancel: true,
+      allowMove: true,
+      oneOff: true,
       capacity: true,
       calendarTitle: true,
       calendarText: true,
@@ -385,7 +389,7 @@ function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice
       endAt: b.endsAt,
       timezone: b.timezone,
       location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null, loaded.say),
-      details: entryDetails(words.text, 'Join, change or cancel this booking from your confirmation email.'),
+      details: entryDetails(words.text, entryNote(b.appointment)),
     }),
   });
   return links;
@@ -494,7 +498,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             ...withLine(loaded),
             whereLine(where, {platform, join: siteLink(joinPath(token))}, false, loaded.say),
             '',
-            `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
+            changeLine(loaded),
             ...guests,
           ].join('\n'),
           links: calendarLinks(loaded, token),
@@ -617,10 +621,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 ...refund,
                 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
                 ...tellGuests,
-                '',
-                'You can book another time any day.',
+                ...anotherTime(a),
               ].join('\n'),
-              path: `/book/${a.slug}/`,
+              ...bookAgain(a),
               template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: a.title, when, reason}},
             }
           : {
@@ -635,10 +638,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 ...refund,
                 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
                 ...tellGuests,
-                '',
-                'You can book another time any day.',
+                ...anotherTime(a),
               ].join('\n'),
-              path: `/book/${a.slug}/`,
+              ...bookAgain(a),
             }
       );
     }
@@ -671,7 +673,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`${loaded.say('Your host is now')} ${hosts[0].name}.`] : withLine(loaded)),
           whereLine(where, {platform}, false, loaded.say),
           '',
-          'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
+          'The calendar file in your confirmation email now has the new time.' + (a.allowMove ? ' To change it again, use the link in your confirmation email.' : ''),
           ...tellGuests,
         ].join('\n'),
         links: calendarLinks(loaded, null),
@@ -685,8 +687,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       contact,
       subject: `We missed you: ${a.title}`,
       key: `${keyBase}-invitee`,
-      text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, '', 'You can book another time any day.'].join('\n'),
-      path: `/book/${a.slug}/`,
+      text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, ...anotherTime(a)].join('\n'),
+      ...bookAgain(a),
     });
   }
   if (!notices.length) return;
@@ -800,9 +802,9 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
           loaded.say(end === 'declined' ? 'The host can’t take your request for {{event}}' : 'The host didn’t answer your request for {{event}} in time') + (many ? '.' : ' on {{when}}.'),
           ...(reason ? ['Their reason: {{reason}}'] : []),
           '',
-          'It is not booked. You are welcome to choose another time.',
+          a.oneOff ? 'It is not booked.' : 'It is not booked. You are welcome to choose another time.',
         ].join('\n'),
-        path: `/book/${a.slug}/`,
+        ...bookAgain(a),
         template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: a.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
       },
       `${end} notice ${booking.id}`
@@ -894,8 +896,7 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
           '',
           `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? loaded.say('another host')}. The time is the same.`,
           whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, loaded.say),
-          '',
-          'To change or cancel it, use the link in your confirmation email.',
+          ...(changeWord(a) ? ['', `To ${changeWord(a)} it, use the link in your confirmation email.`] : []),
         ].join('\n'),
       },
       `handover notice ${booking.id}`
@@ -910,6 +911,23 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
 async function settleChanges(db: PrismaClient, booking: Loaded['booking']): Promise<void> {
   await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null, placeChanged: 0}});
 }
+
+type Allowed = {allowCancel: boolean; allowMove: boolean};
+/** What the client may do by themselves (K32), as a verb; null when nothing. */
+const changeWord = (a: Allowed) => (a.allowCancel ? (a.allowMove ? 'change or cancel' : 'cancel') : a.allowMove ? 'change' : null);
+
+/** Under a confirmation: what its link lets them change, and until when. Never a promise the service doesn't keep. */
+const changeLine = (loaded: Loaded): string => {
+  const a = loaded.booking.appointment;
+  const what = changesAllowed(a);
+  return what
+    ? `Need to ${what}? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`
+    : loaded.say('If your plans change, contact the host.');
+};
+
+/** Back to the service's page, and the line that says so: not after a one-off meeting, whose page is only its link's. */
+const bookAgain = (a: {oneOff: boolean; slug: string}): {path?: string} => (a.oneOff ? {} : {path: `/book/${a.slug}/`});
+const anotherTime = (a: {oneOff: boolean}): string[] => (a.oneOff ? [] : ['', 'You can book another time any day.']);
 
 /** What a changed place is called in an email. */
 const placeWord = (location: StoredLocation) => (location.kind === 'IN_PERSON' ? 'address' : location.kind === 'PHONE_HOST' ? 'number to call' : 'joining link');
@@ -947,7 +965,7 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
           `Your booking for ${a.title} on ${at.when} has a new ${word}. The time is the same.`,
           whereLine(where, {platform: meetsOnPlatform(loaded)}, false, loaded.say),
           '',
-          'The calendar file in your confirmation email now has it too. To change or cancel the booking, use the link in that email.',
+          'The calendar file in your confirmation email now has it too.' + (changeWord(a) ? ` To ${changeWord(a)} the booking, use the link in that email.` : ''),
           ...(booking.guests.length ? ['', loaded.say("We don't email your guests: please let them know.")] : []),
         ].join('\n'),
       },
@@ -1013,6 +1031,48 @@ export async function sendClientMessage(db: PrismaClient, bookingId: number, fro
 }
 
 /**
+ * Staff ask the client to choose a new time (`bookings.move_asked_at`): the booking stands until they do, and their own link
+ * opens on the times. `message`: what staff typed, a value the platform fills in and escapes.
+ */
+export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: string | null | undefined, message: string | null): Promise<'sent' | 'no_email' | 'not_sent'> {
+  const [loaded, stored] = await Promise.all([loadForEmail(db, bookingId), db.booking.findUnique({where: {id: bookingId}, select: {manageTokenHash: true}})]);
+  if (!loaded?.inviteeEmail) return 'no_email';
+  const {booking, contact} = loaded;
+  const token = await manageLinkToken(db, {id: booking.id, version: booking.version, manageTokenHash: stored?.manageTokenHash ?? null});
+  if (!token) return 'not_sent';
+  try {
+    await sendNotice({
+      to: loaded.inviteeEmail,
+      contact,
+      subject: 'Please choose a new time: {{event}}',
+      // Pressed twice in a minute: one email.
+      key: `booking-${booking.id}-ask-move-${booking.startsAt.getTime()}-${(await sha256Hex(message ?? '')).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
+      text: [
+        'Hi {{invitee_name}},',
+        '{{host}} asks you to choose a new time for {{event}} on {{when}}.',
+        ...(message ? ['{{message}}'] : []),
+        'Your booking stays as it is until you choose. Use the link in this email to pick a time.',
+      ].join('\n\n'),
+      path: managePath(token),
+      template: {
+        ref: message ? 'booking-ask-move-message' : 'booking-ask-move',
+        variables: {
+          invitee_name: loaded.inviteeName,
+          host: hostNameFor(from) ?? loaded.say('Your host'),
+          event: booking.appointment.title,
+          when: formatWhen(booking.startsAt, booking.timezone),
+          ...(message ? {message} : {}),
+        },
+      },
+    });
+    return 'sent';
+  } catch (error) {
+    console.warn(`[bookings] ask to move ${booking.id}: ${(error as Error).message}`);
+    return 'not_sent';
+  }
+}
+
+/**
  * A paid booking that couldn't be confirmed (`paid_slot_taken`, `needs_refund`): the invitee learns the
  * time was taken and that the payment will be refunded; each host learns a refund is owed. Once: the
  * invitee's email marks `refund:<start>`, and every email's key is fixed by the booking.
@@ -1036,10 +1096,9 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
           '',
           `Your payment for ${a.title} on ${at.when} arrived after your hold on that time ran out, and someone else had booked it by then.`,
           'So it is not booked, and your payment will be refunded.',
-          '',
-          'You can book another time any day.',
+          ...anotherTime(a),
         ].join('\n'),
-        path: `/book/${a.slug}/`,
+        ...bookAgain(a),
       },
       `refund notice ${booking.id}`
     );
@@ -1117,7 +1176,7 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
         ...withLine(loaded),
         whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, loaded.say),
         '',
-        `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
+        changeLine(loaded),
       ].join('\n'),
       links: calendarLinks(loaded, token),
       path: managePath(token),
@@ -1158,7 +1217,7 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
       contact: settings,
       subject: links.length === 1 ? 'The link to your booking' : 'The links to your bookings',
       key: `booking-${rows[0]!.id}-find-${Math.floor(Date.now() / 60_000)}`,
-      text: ['Hi,', '', `You asked for the ${links.length === 1 ? 'link to your booking' : 'links to your bookings'}. Open one to see, move or cancel it.`, '', "If you didn't ask for this, you can ignore this email."].join('\n'),
+      text: ['Hi,', '', `You asked for the ${links.length === 1 ? 'link to your booking' : 'links to your bookings'}. Open one to see it and to change it.`, '', "If you didn't ask for this, you can ignore this email."].join('\n'),
       links,
     },
     'find links'
@@ -1284,4 +1343,6 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
       WHERE NOT "active" AND "blocked_to" < ${new Date(now.getTime() - 395 * 86_400_000)}
       ORDER BY "blocked_to" LIMIT 5000
     )`;
+  // 10. Services visitors found no free time for: the site is told, when it asked to be.
+  await tellEmptySearches(db, now);
 }

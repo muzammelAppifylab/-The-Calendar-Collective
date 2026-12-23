@@ -34,9 +34,12 @@ import {
 } from '../queries';
 import {useMe, when} from '../shared';
 import {AnswerRequest} from './answer-request';
+import {AskMove} from './ask-move';
 import {BookingCalendar} from './booking-calendar';
 import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
+import {BookingGuests, HostAbsence} from './booking-guests';
+import {BulkBar, useBulk} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
 import {MoveBooking, NewBooking} from './staff-booking';
@@ -306,6 +309,8 @@ export function Bookings() {
   const [correcting, setCorrecting] = useState<Row | null>(null);
   const [messaging, setMessaging] = useState<Row | null>(null);
   const [placing, setPlacing] = useState<Row | null>(null);
+  const [asking, setAsking] = useState<Row | null>(null);
+  const bulk = useBulk(rows);
 
   const attention = useQuery({...attentionQuery, enabled: canManage});
   const requests = attention.data?.requests ?? 0;
@@ -468,6 +473,7 @@ export function Bookings() {
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
       ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
       {label: abilities?.manageBookings ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
+      ...(cancellable && b.invitee.email ? [{label: 'Ask for a new time', icon: 'clock', onSelect: () => setAsking(b)} as MenuItem] : []),
       ...(cancellable && PLACE_WORDS[b.location.kind] ? [{label: `Change the ${PLACE_WORDS[b.location.kind]!.label}`, icon: 'map-pin', onSelect: () => setPlacing(b)} as MenuItem] : []),
       ...(b.invitee.email && b.status !== 'PENDING_PAYMENT' ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)} as MenuItem] : []),
       // A guest's address can be put right (an account's is its own); a link needs an address to go to.
@@ -604,6 +610,7 @@ export function Bookings() {
                 <li key={b.id} className="bk-row" data-status={BOOKING_STATUS[b.status]?.data} aria-busy={busyKey === b.id || undefined}>
                   {/* Like a Zap run: the status first, as an icon + word. */}
                   <div className="bk-status">
+                    {bulk.on && <input type="checkbox" className="bk-pick" checked={bulk.has(b.id)} disabled={bulk.full && !bulk.has(b.id)} onChange={() => bulk.toggle(b.id)} aria-label={`Choose ${b.invitee.name}’s booking, ${formatWhen(b.startsAt)}`} />}
                     <BookingStatusBadge status={b.status} />
                   </div>
                   <div className="bk-when">
@@ -631,6 +638,11 @@ export function Bookings() {
                         <Badge tone="success" icon="check">
                           Said they’re coming
                         </Badge>
+                      </p>
+                    )}
+                    {b.moveAsked && (
+                      <p className="bk-mark">
+                        <Badge icon="clock">Asked for a new time</Badge>
                       </p>
                     )}
                     {b.answersExcerpt && <p className="bk-excerpt">{b.answersExcerpt}</p>}
@@ -667,6 +679,7 @@ export function Bookings() {
         </Notice>
       )}
 
+      {bulk.on && <BulkBar bulk={bulk} now={now} />}
       {showsRows ? body : <Card flush>{body}</Card>}
       <LoadMore query={list} />
     </div>
@@ -767,6 +780,11 @@ export function Bookings() {
             </button>
           )}
           <div className="bk-layout">
+            {canManage && !calendar && !bulk.on && Boolean(rows?.length) && (
+              <Button variant="ghost" onClick={bulk.start}>
+                Select
+              </Button>
+            )}
             <SegmentedControl
               label="Show bookings as"
               value={calendar ? 'calendar' : 'list'}
@@ -868,7 +886,7 @@ export function Bookings() {
                 {label: 'Payment', value: paymentOf(d)},
                 ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: send it in your payment provider, then mark it as refunded.'}] : []),
                 ...(d.refundedAt ? [{label: 'Refunded', value: when(d.refundedAt)}] : []),
-                ...(d.guests.length ? [{label: d.guests.length > 1 ? `Guests (${d.guests.length})` : 'Guest added', value: d.guests.join(', ')}] : []),
+                ...(d.moveAsked ? [{label: 'New time', value: 'The client was asked to choose one, and hasn’t yet.'}] : []),
                 ...(d.cancelReason ? [{label: 'What happened', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
                 // Plain text, as typed (React escapes it).
                 ...(d.cancelNote ? [{label: 'Reason given', value: <span className="answer-text">{d.cancelNote}</span>}] : []),
@@ -877,6 +895,8 @@ export function Bookings() {
                 {label: 'Booked on', value: when(d.createdAt)},
               ]}
             />
+            <HostAbsence booking={d} />
+            <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />
             <HostNote key={`note-${d.id}`} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />
             <Card title="Answers">
               {d.answers.length ? (
@@ -895,6 +915,7 @@ export function Bookings() {
           <MoveBooking id={movingId} canHandOver={Boolean(abilities?.manageBookings)} onClose={() => setMovingId(null)} />
           {correcting && <CorrectEmail booking={correcting} onClose={() => setCorrecting(null)} />}
           {messaging && <MessageClient booking={messaging} onClose={() => setMessaging(null)} />}
+          {asking && <AskMove booking={asking} onClose={() => setAsking(null)} />}
           {placing && <ChangePlace booking={placing} onClose={() => setPlacing(null)} />}
         </>
       )}

@@ -9,7 +9,6 @@ import {
   type CalendarWords,
   DATE_RE,
   durationText,
-  LINK_TOKEN_RE,
   normalizePhone,
   type Slot,
 } from './booking';
@@ -23,6 +22,7 @@ import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
+import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
 import {rules, type Rule} from './rules';
 import {siteFetch} from '../platform/browser';
 
@@ -30,6 +30,12 @@ const post = (framed: boolean, path: '' | '/hold', body: unknown, headers?: Reco
   framed
     ? postJson((url, init) => fetch(url, {...init, credentials: 'omit'}), `/site-api/embed-bookings${path}`, body, headers)
     : postJson(siteFetch, `/site-api/bookings${path}`, body, headers);
+
+/** A time in the address, as the times are listed (`2026-12-29T14:00:00.000Z`); null = none, or not one. */
+const isoTime = (text: string | null): string | null => {
+  const at = text ? new Date(text) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString() : null;
+};
 
 const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
 
@@ -41,37 +47,6 @@ async function me(): Promise<{name: string | null; email: string | null} | null>
     return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null, email: body.viewer.email ?? null} : null;
   } catch {
     return null;
-  }
-}
-
-const LINK_CODES = new Set(['link_not_found', 'link_used', 'link_expired']);
-const linkKey = (slug: string) => `one-off-link:${slug}`;
-
-/**
- * A single-use link's token: from the address fragment (then kept for this tab and stripped from the
- * address, so it is never copied, bookmarked or shared from here), else the one this tab kept.
- */
-function takeLinkToken(slug: string): string | null {
-  const fromHash = window.location.hash.slice(1);
-  try {
-    if (LINK_TOKEN_RE.test(fromHash)) {
-      sessionStorage.setItem(linkKey(slug), fromHash);
-      // Keep `history.state`: the client router keeps its own entry data there.
-      history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}`);
-      return fromHash;
-    }
-    const kept = sessionStorage.getItem(linkKey(slug));
-    return kept && LINK_TOKEN_RE.test(kept) ? kept : null;
-  } catch {
-    return LINK_TOKEN_RE.test(fromHash) ? fromHash : null;
-  }
-}
-
-function forgetLinkToken(slug: string) {
-  try {
-    sessionStorage.removeItem(linkKey(slug));
-  } catch {
-    // Nothing kept.
   }
 }
 
@@ -154,10 +129,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   // `?start=` (and `?duration=`) after signing in: bring the chosen time back, then drop them from the address.
   const params = new URLSearchParams(window.location.search);
-  const initialStart = params.get('start');
+  // `?time=`: a time copied into an email. Free, it goes straight to the details; gone, the calendar says so.
+  const emailed = params.get('time');
+  const initialStart = isoTime(params.get('start') ?? emailed);
   const initialDuration = params.get('duration');
-  if (initialStart || initialDuration) {
+  if (params.has('start') || emailed !== null || initialDuration) {
     params.delete('start');
+    params.delete('time');
     params.delete('duration');
     const rest = params.toString().replace(/^link=(&|$)/, 'link$1');
     history.replaceState(history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
@@ -248,6 +226,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     lastDay: root.dataset.until,
     fixedZone: root.dataset.zone,
     initialStart,
+    linkToken: () => linkToken,
+    onInitial(slot) {
+      if (emailed === null) {
+        if (!slot) timeNote('That time is no longer available. Choose another.');
+      } else if (slot) void openDetails();
+      else timeNote('That time is gone. Choose another.');
+    },
     duration: () => (durationInputs.length ? chosenDuration() : null),
     tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
     twoColumns: framed,
@@ -350,7 +335,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   function keepTime(slot: Slot) {
     if (!holdMin || !mode) return;
     void queueHold(async () => {
-      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, hold});
+      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, hold, ...(linkToken ? {link: linkToken} : {})});
       if (data?.error === 'slot_unavailable') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
@@ -403,6 +388,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     letGo();
     showStep(pick);
     picker?.refresh();
+    timeNote(message);
+  }
+  function timeNote(message: string) {
     pickStatus.textContent = message;
     pickStatus.hidden = false;
   }

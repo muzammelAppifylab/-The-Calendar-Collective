@@ -21,6 +21,7 @@ import {automationRoutes} from './routes/automations';
 import {blockedClientRoutes} from './routes/blocked-clients';
 import {bannerRoutes} from './routes/banners';
 import {bookingSettingsRoutes} from './routes/booking-settings';
+import {bookingToolRoutes} from './routes/booking-tools';
 import {bookingRoutes} from './routes/bookings';
 import {calendarRoutes} from './routes/calendars';
 import {contactRoutes} from './routes/contacts';
@@ -28,6 +29,7 @@ import {exportRoutes} from './routes/exports';
 import {embedBookingRoutes} from './routes/embed-bookings';
 import {hostRoutes} from './routes/hosts';
 import {oneOffLinkRoutes} from './routes/one-off-links';
+import {oneOffMeetingRoutes} from './routes/one-off-meetings';
 import {roleAccessRoutes} from './routes/role-access';
 import {scheduleRoutes} from './routes/schedules';
 import {serviceRoutes} from './routes/services';
@@ -60,6 +62,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
+ *   *    /bookings/...  own times, guests, many at once          routes/booking-tools.ts
  *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
  *   *    /blocked-clients who may not book online                routes/blocked-clients.ts
  *   POST /banners/...   the picture above a service's booking page routes/banners.ts
@@ -146,6 +149,7 @@ export const app = new Hono()
   .route('/provider-checkout', providerCheckoutRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
+  .route('/bookings', bookingToolRoutes)
   .route('/blocked-clients', blockedClientRoutes)
   .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
@@ -156,6 +160,7 @@ export const app = new Hono()
   .route('/services', serviceRoutes)
   .route('/automations', automationRoutes)
   .route('/one-off-links', oneOffLinkRoutes)
+  .route('/one-off-meetings', oneOffMeetingRoutes)
   .route('/webhooks', webhookRoutes)
   .route('/analytics', analyticsRoutes)
   .route('/contacts', contactRoutes)

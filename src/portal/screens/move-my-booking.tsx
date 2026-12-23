@@ -9,7 +9,7 @@ import {browserTimeZone} from '../queries';
 import {Button, Drawer, ErrorNote, useToast} from '../ui';
 import {TimePicker, today} from './time-picker';
 
-/** Somebody moves their own booking, signed in: the times the booking page offers, for the booking's own length. */
+/** Somebody moves their own booking, signed in: the times the server says it can move to. */
 export function MoveMyBooking({booking: b, onClose}: {booking: MyBooking; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -56,7 +56,7 @@ export function MoveMyBooking({booking: b, onClose}: {booking: MyBooking; onClos
       }>
       <div className="form-stack">
         <TimePicker
-          source={{kind: 'mine', slug: b.appointment.slug, duration: Math.round((Date.parse(b.endsAt) - Date.parse(b.startsAt)) / 60_000)}}
+          source={{kind: 'mine', id: b.id}}
           now={b.startsAt}
           date={date}
           onDate={setDate}

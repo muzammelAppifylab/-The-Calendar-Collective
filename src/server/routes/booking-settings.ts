@@ -16,8 +16,9 @@ import {requireReadOr} from '../read-access';
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
  *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn}}
- *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, and `ownerEmail` (one left out stays as it is)
- *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail}, where the site owner's booking emails go
+ *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
+ *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
+ *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
  *                                       why booking emails can't go out (src/server/email-status.ts)
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
@@ -84,6 +85,10 @@ const settingsBody = validator('json', (value, c) => {
   const v = (value ?? {}) as Record<string, unknown>;
   const fields: Record<string, string> = {};
   const input: Partial<BookingSettings & OwnerSettings> = {};
+  if (v.tellNoTimes !== undefined) {
+    if (typeof v.tellNoTimes === 'boolean') input.tellNoTimes = v.tellNoTimes;
+    else fields.tellNoTimes = 'Choose yes or no.';
+  }
   if (v.guestBookingEnabled !== undefined) {
     if (typeof v.guestBookingEnabled === 'boolean') input.guestBookingEnabled = v.guestBookingEnabled;
     else fields.guestBookingEnabled = 'Choose whether guests may book without an account.';
@@ -148,9 +153,9 @@ export const bookingSettingsRoutes = new Hono()
 
   // Never in the public answer: an address its owner gave for their own emails.
   .get('/owner', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
-    const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true}});
+    const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, tellNoTimes: true}});
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ownerEmail: row?.ownerEmail ?? null} satisfies OwnerSettings);
+    return c.json({ownerEmail: row?.ownerEmail ?? null, tellNoTimes: row?.tellNoTimes ?? false} satisfies OwnerSettings);
   })
 
   // Whether online meetings on the platform can start: asked by the setup guide once a live service uses them.

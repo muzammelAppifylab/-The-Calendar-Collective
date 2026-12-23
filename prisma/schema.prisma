@@ -495,6 +495,16 @@ model Appointment {
   allowGuests             Boolean  @default(true) @map("allow_guests")
   /// One person may have several upcoming bookings of it (a weekly client, a family on one address).
   allowRepeat             Boolean  @default(false) @map("allow_repeat")
+  /// With `allowRepeat`: how many upcoming bookings of it one client may have (2–50); null = no limit.
+  maxUpcoming             Int?     @map("max_upcoming") @db.SmallInt
+  /// Clients may cancel, or move, their own booking (until the cut-off below). Staff always may.
+  allowCancel             Boolean  @default(true) @map("allow_cancel")
+  allowMove               Boolean  @default(true) @map("allow_move")
+  /// Days after it ended that a client may still move a visit (0, 1, 3, 7, 14 or 30); 0 = not at all.
+  movePastDays            Int      @default(0) @map("move_past_days") @db.SmallInt
+  /// Made for one meeting, together with its single-use link: always `UNLISTED` (CHECK), and booked only through a
+  /// working link (its page answers like an unknown one without it).
+  oneOff                  Boolean  @default(false) @map("one_off")
   /// Minutes before the start the invitee's own cancel and reschedule close (0–43200, CHECK in the
   /// migration); null = 240. Staff cancel at any time.
   cancelCutoffMin         Int?     @map("cancel_cutoff_min")
@@ -560,6 +570,7 @@ model Appointment {
   bookings      Booking[]
   pool          AppointmentHost[]
   automations   NotificationRule[]
+  emptySearches EmptySearch[]
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
   slotHolds     SlotHold[]
@@ -775,6 +786,10 @@ model Booking {
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
   /// The client pressed "Yes, I'm coming" for this time (a move clears it).
   attendingAt        DateTime? @map("attending_at") @db.Timestamptz(3)
+  /// The host asked the client to choose a new time, and they haven't yet (moving or cancelling clears it).
+  moveAskedAt        DateTime? @map("move_asked_at") @db.Timestamptz(3)
+  /// The host didn't come; staff mark it. The client's own is `noShowAt`, a guest's `booking_guests.no_show_at`.
+  hostNoShowAt       DateTime? @map("host_no_show_at") @db.Timestamptz(3)
   /// A request: when its host said yes. Analytics counts it as booked then (partial index, migration
   /// `20261223100002_bookings_approved_at_idx`).
   approvedAt         DateTime? @map("approved_at") @db.Timestamptz(3)
@@ -839,6 +854,8 @@ model BookingGuest {
   position  Int     @db.SmallInt
   email     String  @db.VarChar(254)
   tokenHash String? @unique @map("token_hash") @db.Char(64)
+  /// They didn't come; staff mark it. Nobody is emailed.
+  noShowAt  DateTime? @map("no_show_at") @db.Timestamptz(3)
 
   booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
 
@@ -1073,6 +1090,8 @@ model PlatformSetting {
   wordEvent           String?   @map("word_event") @db.VarChar(30)
   /// The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. CHECK in the migration.
   weekStartsOn        Int       @default(1) @map("week_starts_on") @db.SmallInt
+  /// Email the site when visitors find no free time (`empty_searches`).
+  tellNoTimes         Boolean   @default(false) @map("tell_no_times")
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
@@ -1082,6 +1101,22 @@ model PlatformSetting {
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("platform_settings")
+}
+
+/// How often a visitor opened a booking page and found no free time at all, per appointment and day (UTC). Counts only:
+/// nothing about the visitor. `emailedAt`: when the site was told (at most once a week for one appointment). Rows go
+/// after 30 days (src/server/empty-searches.ts).
+model EmptySearch {
+  appointmentId Int       @map("appointment_id")
+  day           DateTime  @db.Date
+  hits          Int       @default(1)
+  emailedAt     DateTime? @map("emailed_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, day])
+  @@index([day])
+  @@map("empty_searches")
 }
 
 /// A pending invitation to a role (src/server/routes/role-access.ts). The link's token is stored

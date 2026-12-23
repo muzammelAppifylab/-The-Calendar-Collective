@@ -1,5 +1,5 @@
 import {googleCalendarUrl} from '../domain/ics';
-import type {BookingStatus} from '../lib/booking';
+import {type BookingStatus, changesAllowed, entryNote} from '../lib/booking';
 import {afterBookingUrl, calendarWords, cleanUtm, sayWith} from '../lib/booking-page';
 import type {PaidBooking} from '../lib/paid-booking';
 import type {PrismaClient} from '../platform/db';
@@ -36,7 +36,10 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
           title: true,
           slug: true,
           tag: true,
+          oneOff: true,
           capacity: true,
+          allowCancel: true,
+          allowMove: true,
           calendarTitle: true,
           calendarText: true,
           confirmationRedirectUrl: true,
@@ -52,7 +55,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
   const a = row.appointment;
   const location = bookingLocationOf(row, a);
   const words = calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host: host || null});
-  const later = 'Join, change or cancel this booking from your confirmation email.';
+  const later = entryNote(a);
   return {
     status: row.status as BookingStatus,
     cancelReason: row.cancelReason,
@@ -60,7 +63,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     startsAt: row.startsAt.toISOString(),
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
-    appointment: {title: row.appointment.title, slug: row.appointment.slug, tag: row.appointment.tag},
+    appointment: {title: row.appointment.title, slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changesAllowed(a) !== null},
     location: forInvitee(location, confirmed, a.hideAddress),
     host: host || null,
     heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,

@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {getDb} from '../platform/db';
 import {type Checkout, definePaymentHooks, type PlatformMembership, type Refund} from '../platform/payments';
 import {enqueueFrom, kickEffects} from './effects';
-import {lockAll} from './host-locks';
+import {CLIENT_LOCK, lockAll} from './host-locks';
 import {linkUsesBack} from './link-uses';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
@@ -206,6 +206,10 @@ async function settlePaid(
   {forceTaken = false, keepOwnHolds = false}: {forceTaken?: boolean; keepOwnHolds?: boolean} = {}
 ): Promise<'confirmed' | 'taken' | null> {
   return db.$transaction(async tx => {
+    // Where a client may have so many upcoming bookings: their lock first, as the booking route takes it (`lockClient`).
+    await tx.$executeRaw`
+      SELECT pg_advisory_xact_lock(${CLIENT_LOCK}::int, hashtext(b."appointment_id"::text || ':' || COALESCE(b."email", (SELECT u."email" FROM "users" u WHERE u."id" = b."user_id"), b."user_id"::text, '')))
+      FROM "bookings" b JOIN "appointments" ap ON ap."id" = b."appointment_id" WHERE b."id" = ${id} AND ap."max_upcoming" IS NOT NULL`;
     const hosts = await tx.bookingHost.findMany({where: {bookingId: id}, select: {hostId: true}});
     const keys = [...new Set(hosts.map(h => h.hostId))];
     if (keys.length) {
@@ -281,6 +285,16 @@ async function settlePaid(
               JOIN "appointments" ap ON ap."id" = me."appointment_id" AND NOT ap."allow_repeat"
             WHERE x."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND x."released_at" IS NULL
               AND ((me."email" IS NOT NULL AND x."email" = me."email") OR (me."user_id" IS NOT NULL AND x."user_id" = me."user_id")))
+          -- Its hold ran out, and they booked as many others meanwhile as one client may have.
+          OR EXISTS (
+            SELECT 1 FROM me JOIN "appointments" ap ON ap."id" = me."appointment_id" AND ap."max_upcoming" IS NOT NULL
+            WHERE me."status" = 'CANCELLED' AND (
+              SELECT count(*) FROM "bookings" x
+              WHERE x."appointment_id" = me."appointment_id" AND x."id" <> me."id" AND x."ends_at" > now()
+                AND (x."user_id" = me."user_id" OR x."email" = me."email" OR x."user_id" IN (SELECT u."id" FROM "users" u WHERE u."email" = me."email")
+                  OR x."email" = (SELECT u."email" FROM "users" u WHERE u."id" = me."user_id"))
+                AND (x."status" = 'CONFIRMED' OR (x."status" IN ('PENDING_PAYMENT', 'PENDING_APPROVAL') AND x."hold_expires_at" > now()))
+            ) >= ap."max_upcoming")
           AS taken
       ),
       b AS (

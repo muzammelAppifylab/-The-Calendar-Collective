@@ -10,6 +10,7 @@ import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking
 import {timeZones} from '../hours-editor';
 import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServicesQuery} from '../queries';
 import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
+import {OutsideTime} from './outside-time';
 import {TimePicker, today} from './time-picker';
 
 /**
@@ -41,6 +42,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
   const [timeError, setTimeError] = useState<string>();
   /** The contact's hidden address and number, used as they are. */
   const [onFile, setOnFile] = useState({email: false, phone: false});
+  const [outside, setOutside] = useState(false);
 
   const service = (id: string) => services.data?.items.find(s => String(s.id) === id);
   const form = useForm(EMPTY, {
@@ -80,6 +82,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
     setDate(today());
     setStart('');
     setTimeError(undefined);
+    setOutside(false);
     book.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -100,7 +103,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       if (when) setTimeError(when);
       // The time went meanwhile: show what is free now.
       if (error.status === 409) {
-        setStart('');
+        if (!outside) setStart('');
         void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
       }
     },
@@ -124,6 +127,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       hostId: v.host ? Number(v.host) : null,
       priceKey: v.price || null,
       note: v.note.trim() || null,
+      ...(outside ? {outside: true as const} : {}),
     });
   });
   /** A missing time shows together with the other errors, not after they are fixed. */
@@ -196,17 +200,41 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
                   <Select {...form.field('location')} options={chosen.locations.map(l => ({value: String(l.position), label: l.value ? `${LOCATION_LABELS[l.kind]}: ${l.value}` : LOCATION_LABELS[l.kind]}))} />
                 </Field>
               )}
-              <TimePicker
-                source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, duration: Number(values.duration)}}
-                date={date}
-                onDate={setDate}
-                value={start}
-                onPick={value => {
-                  setStart(value);
-                  setTimeError(undefined);
-                }}
-                error={timeError}
-              />
+              {outside ? (
+                <OutsideTime
+                  value={start}
+                  onPick={value => {
+                    setStart(value);
+                    setTimeError(undefined);
+                  }}
+                  onBack={() => {
+                    setOutside(false);
+                    setStart('');
+                  }}
+                  error={timeError}
+                />
+              ) : (
+                <>
+                  <TimePicker
+                    source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, duration: Number(values.duration)}}
+                    date={date}
+                    onDate={setDate}
+                    value={start}
+                    onPick={value => {
+                      setStart(value);
+                      setTimeError(undefined);
+                    }}
+                    error={timeError}
+                  />
+                  <OutsideButton
+                    onClick={() => {
+                      setOutside(true);
+                      setStart('');
+                      setTimeError(undefined);
+                    }}
+                  />
+                </>
+              )}
               {chosen.priceKeys.length > 0 && (
                 <>
                   {chosen.priceKeys.length > 1 && (
@@ -256,6 +284,15 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
   );
 }
 
+/** The quiet way to a time that isn't offered. */
+const OutsideButton = ({onClick}: {onClick: () => void}) => (
+  <div>
+    <Button variant="link" size="sm" onClick={onClick}>
+      Another time, outside the hours
+    </Button>
+  </div>
+);
+
 /** Move a booking to another time, or (staff who manage every booking) hand it to another host. */
 export function MoveBooking({id, canHandOver, onClose}: {id: number | null; canHandOver: boolean; onClose: () => void}) {
   const details = useQuery({...bookingQuery(id ?? 0), enabled: id !== null});
@@ -282,6 +319,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
   const [start, setStart] = useState('');
   const [error, setError] = useState<string>();
   const [place, setPlace] = useState('');
+  const [outside, setOutside] = useState(false);
 
   const others = hosts.data?.hosts.filter(h => !b.hosts.some(x => x.id === h.id)) ?? [];
   const newHost = others.find(h => String(h.id) === host);
@@ -289,7 +327,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
   const ownContact = b.location.kind === 'LINK' || b.location.kind === 'PHONE_HOST';
 
   const move = useMutation({
-    mutationFn: () => bookingApi.moveBooking(b.id, {...(moving ? {start} : {}), ...(newHost ? {hostId: newHost.id} : {}), ...(newHost && ownContact && place.trim() ? {place: place.trim()} : {})}),
+    mutationFn: () => bookingApi.moveBooking(b.id, {...(moving ? {start, ...(outside ? {outside: true as const} : {})} : {}), ...(newHost ? {hostId: newHost.id} : {}), ...(newHost && ownContact && place.trim() ? {place: place.trim()} : {})}),
     onSuccess: answer => {
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
@@ -300,7 +338,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
     },
     onError: failure => {
       if (failure instanceof ApiError && failure.status === 409) {
-        setStart('');
+        if (!outside) setStart('');
         void queryClient.invalidateQueries({queryKey: ['bookings']});
       }
     },
@@ -389,7 +427,22 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             />
           </Field>
         )}
-        {(moving || hosts.data?.fixed) && (
+        {(moving || hosts.data?.fixed) && outside && (
+          <OutsideTime
+            value={start}
+            onPick={value => {
+              setWhen('new');
+              setStart(value);
+              setError(undefined);
+            }}
+            onBack={() => {
+              setOutside(false);
+              setStart('');
+            }}
+            error={error}
+          />
+        )}
+        {(moving || hosts.data?.fixed) && !outside && (
           <TimePicker
             source={{kind: 'booking', id: b.id, hostId: newHost?.id ?? null}}
             now={newHost ? undefined : b.startsAt}
@@ -402,6 +455,15 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
               setError(undefined);
             }}
             error={error}
+          />
+        )}
+        {(moving || hosts.data?.fixed) && !outside && (
+          <OutsideButton
+            onClick={() => {
+              setOutside(true);
+              setStart('');
+              setError(undefined);
+            }}
           />
         )}
         {!moving && !hosts.data?.fixed && error && (
