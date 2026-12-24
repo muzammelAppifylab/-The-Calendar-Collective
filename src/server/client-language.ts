@@ -3,6 +3,7 @@ import type {Context} from 'hono';
 import type {OwnWords} from '../lib/booking-page';
 import {sayWith} from '../lib/booking-page';
 import {texts as ar} from '../lib/i18n/ar';
+import {texts as de} from '../lib/i18n/de';
 import {texts as en} from '../lib/i18n/en';
 import {texts as es} from '../lib/i18n/es';
 import {texts as fr} from '../lib/i18n/fr';
@@ -16,7 +17,7 @@ import {type Catalogue, type LanguageTexts, type Roles, type Say, translator} fr
  *
  * Never kept in a cache: the texts are code, and which language a visitor gets is read from their own request each time.
  */
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de};
 
 /** What a client reads: a text in their language (`t`), and what puts the owner's words into an English sentence (`say`). */
 export interface ClientLanguage {

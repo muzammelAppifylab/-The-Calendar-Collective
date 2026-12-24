@@ -9,6 +9,7 @@ import {joinWords} from '../src/lib/choose-hosts';
 import {eventDay, eventHour, eventWhen, zoneText} from '../src/lib/events';
 import {formatDate} from '../src/lib/format';
 import {texts as ar} from '../src/lib/i18n/ar';
+import {texts as de} from '../src/lib/i18n/de';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
 import {texts as fr} from '../src/lib/i18n/fr';
@@ -17,7 +18,7 @@ import {type Entry, fill, type LanguageTexts, translator} from '../src/lib/i18n/
 import {toPayText} from '../src/lib/prices';
 import {bookingLanguage, clientLanguage, english, pageLanguage} from '../src/server/client-language';
 
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de};
 const OTHERS = LANGS.filter(lang => lang !== 'en');
 const keys = Object.keys(en.all);
 const wordings = (entry: Entry) => (typeof entry === 'string' ? [entry] : Object.values(entry));
@@ -147,19 +148,27 @@ describe('saying a text', () => {
     expect(clientLanguage('en', {wordHost: 'coach', wordGuest: null, wordEvent: null}).own('mail.hostNow', {name: 'The Host'})).toBe('Your coach is now The Host.');
   });
 
-  // One sentence with the owner's word, one plural, one date: `\u00a0` is the space French puts before a colon.
+  // One sentence with the owner's word, one plural, one date.
   it.each([
     {
       lang: 'fr',
       own: {wordHost: 'coach', wordGuest: 'accompagnatrice'},
-      host: ['mail.hostCalls', 'Téléphone\u00a0: votre coach vous appelle.'],
+      host: 'Votre coach est désormais Ben.',
       guests: 'Accompagnatrices',
       days: {0: '0 jour', 1: '1 jour', 2: '2 jours'},
       date: '4 janvier 2027',
     },
+    {
+      lang: 'de',
+      own: {wordHost: 'Coach', wordGuest: 'Begleitung'},
+      host: 'Ab jetzt für Sie da (Coach): Ben.',
+      guests: 'Begleitungen',
+      days: {0: '0 Tage', 1: '1 Tag', 2: '2 Tage'},
+      date: '4. Januar 2027',
+    },
   ] as const)('says a role word, a number and a date in $lang', ({lang, own, host, guests, days, date}) => {
     const {t} = clientLanguage(lang, {...own, wordEvent: null});
-    expect(t(host[0])).toBe(host[1]);
+    expect(t('mail.hostNow', {name: 'Ben'})).toBe(host);
     expect(t('guests.title')).toBe(guests);
     for (const [count, said] of Object.entries(days)) expect(t('span.days', {count: Number(count)})).toBe(said);
     const pkg = {name: 'Yoga', date: formatDate('2027-01-04T10:00:00Z', t.tag)};
