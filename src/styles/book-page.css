@@ -120,6 +120,17 @@ body[data-bare] .book-page {
   transform: scaleX(-1);
 }
 
+/* What the owner typed may be in a language read from the left: its full stop stays at its end, the lines at our side. */
+[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title) {
+  unicode-bidi: plaintext;
+  text-align: right;
+}
+
+/* No slanted letters in Arabic. */
+[lang='ar'] .fact-duration {
+  font-style: normal;
+}
+
 /* Letters that join up fall apart when they are spaced or capitalised. */
 [lang='ar'] :is(h1, h2, h3, .t-label, .cal-weekday, .cal-week-name, .agenda-day, .date-ticket-wd, .ms-embed-foot, .bk-ticket-month, .bk-pass-grid dt) {
   letter-spacing: normal;

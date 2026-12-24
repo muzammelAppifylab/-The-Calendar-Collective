@@ -148,6 +148,8 @@ describe('saying a text', () => {
   it('keeps the direction of names in Arabic, never inside a link or a number', () => {
     const {t} = clientLanguage('ar');
     expect(t('mail.hi', {name: 'Ana'})).toContain('\u2068Ana\u2069');
+    // A value of several such parts is read from the right as a whole: the start stays before the end.
+    expect(fill('{when}', {when: '\u20684:30\u2069–\u20685:00\u2069'}, 'ar')).toBe('\u2067\u20684:30\u2069–\u20685:00\u2069\u2069');
     expect(t('mail.join', {link: 'https://a.test/b/x/join'})).toMatch(/ https:\/\/a\.test\/b\/x\/join$/);
     expect(t('span.minutes', {count: 90})).toBe('90 دقيقة');
   });

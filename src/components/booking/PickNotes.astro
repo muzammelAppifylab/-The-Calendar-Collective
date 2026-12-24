@@ -89,7 +89,7 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
   asked && (
     <div class="field bk-match" data-match>
       <label for="bk-match">
-        {asked.label} {asked.required && <span class="bk-required">{t('form.required')}</span>}
+        <bdi>{asked.label}</bdi> {asked.required && <span class="bk-required">{t('form.required')}</span>}
       </label>
       <select id="bk-match" data-asks={asked.id} data-place={appointment.questions.indexOf(asked) + 1} data-required={asked.required ? '1' : '0'} aria-describedby="bk-match-error">
         <option value="">{t('form.chooseDots')}</option>

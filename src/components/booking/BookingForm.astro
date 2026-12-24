@@ -139,7 +139,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             <label class="bk-check" for={`bk-q-${q.id}`}>
               <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} type="checkbox" value="true" />
               <span>
-                {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
+                <bdi>{q.label}</bdi> {q.required && <span class="bk-required">{t('form.required')}</span>}
               </span>
             </label>
           </div>
@@ -156,7 +156,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             hidden={Boolean(q.showIf)}
             aria-describedby={q.kind === 'checkboxes' ? `bk-q-${q.id}-hint` : undefined}>
             <legend>
-              {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
+              <bdi>{q.label}</bdi> {q.required && <span class="bk-required">{t('form.required')}</span>}
             </legend>
             {q.kind === 'checkboxes' && (
               <p class="field-hint" id={`bk-q-${q.id}-hint`}>
@@ -173,7 +173,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         ) : (
           <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
             <label for={`bk-q-${q.id}`}>
-              {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
+              <bdi>{q.label}</bdi> {q.required && <span class="bk-required">{t('form.required')}</span>}
             </label>
             {q.kind === 'long_text' ? (
               <textarea id={`bk-q-${q.id}`} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
@@ -310,7 +310,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         <div class="field">
           <label class="bk-check" for="bk-news">
             <input id="bk-news" name="news" type="checkbox" value="true" />
-            <span>{news}</span>
+            <span><bdi>{news}</bdi></span>
           </label>
         </div>
       )

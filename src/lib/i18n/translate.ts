@@ -60,8 +60,12 @@ export interface LanguageTexts {
 
 const upper = (text: string, tag: string) => text.replace(/^\p{L}/u, c => c.toLocaleUpperCase(tag));
 
-/** In a right-to-left text a name, a time or a number keeps its own direction (first-strong isolate … pop). */
-const isolate = (value: string) => (!value || PLAIN.test(value) ? value : `\u2068${value}\u2069`);
+/**
+ * In a right-to-left text a name, a time or a number keeps its own direction (first-strong isolate … pop). A value that is
+ * made of such parts already (`4:30 م–5:00 م`) is read from the right itself: what is inside them doesn't count for its
+ * direction, so it would turn left-to-right and put the end before the start.
+ */
+const isolate = (value: string) => (!value || PLAIN.test(value) ? value : `${value.includes('\u2068') ? '\u2067' : '\u2068'}${value}\u2069`);
 /**
  * Not marked: a number, which every text knows; a link, since a mail program may take the mark after it for a part of it; and
  * the tag of a whole line or paragraph, which may end in a link.
