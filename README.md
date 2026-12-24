@@ -1,9 +1,60 @@
-# Calendar Collective: booking platform (Astro app)
+# Calendar Collective
 
-A booking and scheduling platform: appointments (one-to-one, group, magic-slot), public booking
-pages, paid bookings, reminders, a staff dashboard and an embeddable booking widget. Built on the
-EzyStudio web-app template (Astro on one Cloudflare Worker, Hono backend, Postgres through Prisma 7).
-More detail: `docs/API.md` and `docs/PLAN.md`.
+**An online booking site that any business can use as its own.** Clients choose a service and a time. The
+business runs everything from one dashboard: bookings, staff, payments, reminders and contacts.
+
+It is a template for EzyStudio, built to match Calendly and Cal.com.
+
+![Booking page: the client picks a day and a time](docs/images/booking-page.png)
+
+## Where we are
+
+*24 December 2026*
+
+**108 of the 147 features we found in Calendly and Cal.com are built.** 23 were here before, and 85 are new.
+
+| | Features |
+| --- | --- |
+| ✅ Built | **108** |
+| 📱 Phone app: a paid EzyStudio add-on, made separately | 1 |
+| 🔑 Needs the owner's account at another company (SMS, Zoom, WhatsApp and more) | 16 |
+| 🛠 Needs work in EzyStudio first (one-click Google and Outlook calendars, coupons and more) | 18 |
+| ➖ Left out: not a fit | 4 |
+
+All 1,540 automatic tests pass. **It has not run on a real site yet:** a real payment, email, online meeting and
+Google calendar still need a try.
+
+## What a business can do
+
+| | |
+| --- | --- |
+| **Take bookings** | One-to-one, group, team and repeating bookings, events with tickets, polls and waiting lists |
+| **Get paid** | Paid bookings, packages of visits, payment links, or pay at the location |
+| **Run a team** | Team pages, group admins, shared bookings, and forms that send each client to the right person |
+| **Control time** | Holidays, time off, travel, booking limits, and several calendars per host |
+| **Keep clients** | Contacts, companies, deals, reminders, automatic messages and ratings |
+| **Work worldwide** | Booking pages and client emails in nine languages, in each client's time zone |
+| **Connect tools** | A public API, webhooks, and booking by AI assistants |
+
+![Dashboard: contacts and their bookings](docs/images/dashboard-contacts.png)
+
+*The screenshots use made-up people and bookings.*
+
+## Read more
+
+| Page | What it tells you |
+| --- | --- |
+| [What is new](docs/WHAT-IS-NEW.md) | What each new part does for a business, and the decisions we need |
+| [Status](docs/STATUS.md) | What is done, what is left, and what EzyStudio doesn't have yet |
+| [All 147 features](docs/FEATURE-LIST.md) | The full list, one by one |
+
+---
+
+# For developers
+
+Built on the EzyStudio web-app template (Astro on one Cloudflare Worker, Hono backend, Postgres through
+Prisma 7). To run it, go to [Quick start](#quick-start). More detail: [`docs/API.md`](docs/API.md) and
+[`docs/PLAN.md`](docs/PLAN.md).
 
 ## Where things live
 
