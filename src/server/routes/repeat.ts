@@ -1,0 +1,43 @@
+import {Hono} from 'hono';
+import {validator} from 'hono/validator';
+
+import {isEvery, SERIES_LIMITS} from '../../lib/series';
+import {problem, withDb} from '../../platform/guards';
+import {checkRepeat, parseStarts, repeatMax, repeatStarts} from '../booking-sets';
+import {bookingSpan} from '../slots';
+import {loadLiveAppointment, slotRulesOf} from './appointments';
+import {invalid} from './bookings';
+
+/**
+ * The dates of a repeat, before it is booked (`POST /site-api/bookings` with `repeat`), for a service whose clients may:
+ *   GET /site-api/repeat/:slug?start=&every=WEEK|TWO_WEEKS|MONTH&count=&duration=   the first time, and how it goes on
+ *   GET /site-api/repeat/:slug?starts=<ISO>,<ISO>,…&duration=                       these times (one was changed)
+ * Says of each only what the calendar of the page says too: free, taken, or not a time people can book.
+ */
+const repeatQuery = validator('query', (value, c) => {
+  const duration = value.duration ? Number(value.duration) : null;
+  const given = typeof value.starts === 'string' && value.starts.length <= SERIES_LIMITS.max * 41 ? parseStarts(value.starts.split(',')) : undefined;
+  if (value.starts !== undefined) return given ? {duration, starts: given, start: null} : c.json(invalid({repeat: 'Choose the dates again.'}), 422);
+  const start = typeof value.start === 'string' && value.start.length <= 40 ? new Date(value.start) : new Date(NaN);
+  const count = Number(value.count);
+  const every = value.every;
+  if (Number.isNaN(start.getTime()) || !isEvery(every) || !Number.isInteger(count) || count < SERIES_LIMITS.min || count > SERIES_LIMITS.max) return c.json(invalid({repeat: 'Choose how often, and how many times.'}), 422);
+  return {duration, starts: null, start, every, count};
+});
+
+export const repeatRoutes = new Hono().get('/:slug', repeatQuery, withDb, async c => {
+  const q = c.req.valid('query');
+  const a = await loadLiveAppointment(c.var.db, c.req.param('slug'));
+  const max = a && !a.hostGone ? repeatMax(a) : 0;
+  if (!a || !max) return c.json(problem('not_found', 'No such appointment.'), 404);
+  const durationMin = q.duration ?? a.durationMin;
+  if (!a.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+  const now = new Date();
+  const {opens, closes} = bookingSpan(slotRulesOf(a), now);
+  const first = q.start ?? q.starts[0]!;
+  if (first.getTime() < opens || first.getTime() >= closes) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
+  const starts = q.starts ?? repeatStarts(a.timezone, q.start, q.every, q.count);
+  if (starts.length > max) return c.json(invalid({repeat: `Book at most ${max} visits at once.`}), 422);
+  c.header('Cache-Control', 'no-store');
+  return c.json(await checkRepeat(c.var.db, a, starts, durationMin, now));
+});

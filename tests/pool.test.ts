@@ -1,10 +1,12 @@
 import {describe, expect, it} from 'vitest';
 
 import {
+  belowShare,
   computePoolSlots,
   countingHosts,
   EQUAL_AHEAD,
   freeHostsAt,
+  freeRotatingAt,
   type Interval,
   poolChanged,
   rankHosts,
@@ -162,5 +164,60 @@ describe('freeHostsAt', () => {
   it('is empty off the hours', () => {
     expect(freeHostsAt(rules, members, new Map(), at('2026-11-02T08:00:00Z'), NOW)).toEqual([]);
     expect(freeHostsAt(rules, members, new Map(), at('2026-11-02T09:10:00Z'), NOW)).toEqual([]);
+  });
+});
+
+describe('by share (rankHosts with the pool)', () => {
+  const order = (hosts: RrStanding[], free = hosts) => rankHosts(free, () => 0, hosts).map(h => h.userId);
+
+  it('70/30 over 100 meetings comes out at 70 and 30, whatever the total of the shares is', () => {
+    for (const [a, b] of [[70, 30], [35, 15]]) {
+      const hosts = [host(1, {share: a}), host(2, {share: b})];
+      for (let n = 0; n < 100; n++) hosts.find(h => h.userId === order(hosts)[0])!.rrCount++;
+      expect(hosts.map(h => h.rrCount)).toEqual([70, 30]);
+    }
+  });
+
+  it('a host who was not free catches up; nobody free further behind is skipped', () => {
+    const hosts = [host(1, {share: 50, rrCount: 6}), host(2, {share: 50, rrCount: 2})];
+    expect(order(hosts)).toEqual([2, 1]);
+    // Only the one ahead is free: they get it.
+    expect(order(hosts, [hosts[0]!])).toEqual([1]);
+  });
+
+  it('equally far below: priority, then the one booked least recently', () => {
+    expect(order([host(1, {share: 50}), host(2, {share: 50, priority: 5})])).toEqual([2, 1]);
+    expect(order([host(1, {share: 50, lastAssignedAt: 9}), host(2, {share: 50, lastAssignedAt: 3})])).toEqual([2, 1]);
+    expect([...belowShare([host(1, {share: 1}), host(2, {share: 3})]).values()]).toEqual([1, 3]);
+  });
+});
+
+describe('fixed hosts and one who takes turns', () => {
+  const team = [{key: 1, hostLimits: null, fixed: true}, {key: 2, hostLimits: null}, {key: 3, hostLimits: null}];
+  const slots = (busy: Record<number, Interval[]>, over: Partial<SlotRules> = {}) =>
+    starts(computePoolSlots({...rules, ...over}, 'FIXED_ROTATING', team, new Map([1, 2, 3].map(k => [k, busy[k] ?? []])), MONDAY, NOW));
+
+  it('needs the fixed host and any one of the others', () => {
+    expect(slots({})).toEqual(['09:00', '09:30', '10:00', '10:30']);
+    expect(slots({1: [booked('2026-11-02T09:00:00Z')], 2: [booked('2026-11-02T09:30:00Z')], 3: [booked('2026-11-02T10:00:00Z')]})).toEqual(['09:30', '10:00', '10:30']);
+    expect(slots({2: [booked('2026-11-02T09:30:00Z')], 3: [booked('2026-11-02T09:30:00Z')]})).toEqual(['09:00', '10:00', '10:30']);
+  });
+
+  it('nobody to take a turn, no times; `freeRotatingAt` agrees with the sweep, start times that fit included', () => {
+    expect(computePoolSlots(rules, 'FIXED_ROTATING', team.slice(0, 1), new Map([[1, []]]), MONDAY, NOW)).toEqual([]);
+    const busy: Record<number, Interval[]> = {1: [booked('2026-11-02T09:10:00Z', 20)], 2: [booked('2026-11-02T10:05:00Z', 25)]};
+    const fit = {...rules, startTimes: 'FIT' as const};
+    const map = new Map([1, 2, 3].map(k => [k, busy[k] ?? []]));
+    const found = computePoolSlots(fit, 'FIXED_ROTATING', team, map, MONDAY, NOW);
+    expect(found.length).toBeGreaterThan(0);
+    for (const s of found) expect(freeRotatingAt(fit, team, map, s.start, NOW).length).toBeGreaterThan(0);
+    expect(freeRotatingAt(rules, team, map, at('2026-11-02T10:00:00Z'), NOW)).toEqual([3]);
+    expect(freeRotatingAt(rules, team, map, at('2026-11-02T09:00:00Z'), NOW)).toEqual([]);
+  });
+
+  it('counts start over when a host becomes fixed', () => {
+    const pool = [{userId: 1, active: true, fixed: false}, {userId: 2, active: true, fixed: false}];
+    expect(poolChanged(pool, [{...pool[0]!, fixed: true}, pool[1]!], 'EQUAL', 'EQUAL')).toBe(true);
+    expect(poolChanged(pool, pool, 'EQUAL', 'EQUAL')).toBe(false);
   });
 });

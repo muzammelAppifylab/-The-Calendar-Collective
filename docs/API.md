@@ -82,8 +82,11 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   ],
   "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
   "host": {"name": "Ana"},                       // or null; round robin: null (not known until booked); collective: the organizer
-  "assignment": "SINGLE",                        // or "ROUND_ROBIN" / "COLLECTIVE"
+  "assignment": "SINGLE",                        // or "ROUND_ROBIN" / "COLLECTIVE" / "FIXED_ROTATING"
   "hosts": [],                                   // collective: every host's {name}; otherwise []
+  "choose": null,                                // or {"min": 1, "max": 2, "hosts": [{"key", "name"}]}: the client says who joins ("Choosing who joins")
+  "repeatMax": 0,                                // the most visits a client may book at once ("Repeating it"); 0 = one at a time
+  "combos": [],                                  // [{"slug", "title", "durationMin"}]: services the client may add ("Several services back to back")
   "visibility": "PUBLIC",                        // or "UNLISTED"
   "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"],
                  "showIf": null}],               // or {"position": 0, "answer": "A"}: asked only when that earlier question has that answer
@@ -141,12 +144,16 @@ nothing about the visitor) while the owner wants to hear of it (`tellNoTimes`); 
 A **one-off meeting** (`POST /site-api/one-off-meetings`) is a 404 on both routes above unless the request carries its
 single-use link's token in the header `x-booking-link`, and stays one once the link is used or has run out.
 
+`&hosts=<key>,<key>`: who joins, on a service with `choose` (none sent: the first `min` of them). `&with=<slug>,<slug>`: the
+starts where this service and those from `combos` fit one after the other, each by its own hours, calendars, limits and notice;
+a slot's `end` is the whole chain's (one read per service, side by side). 422 `fields.hosts` / `fields.extras`.
+
 **Round robin / collective.** Each active pool host is swept on their own bookings, time off and
 host limits, under the appointment's hours (its own or its linked schedule: the same hours for
 every host) and its meeting limits (counted per host). Round robin offers a time when ANY counted
 host is free (the union); collective only when EVERY active host is (the intersection); both show
 `remaining: 1`. In `EQUAL` mode a host 3 or more meetings ahead of the active host with the fewest
-is left out until the others catch up. Still one query: each host's rows by a `LATERAL` read on
+is left out until the others catch up. `FIXED_ROTATING`: every fixed host AND at least one of the others is free. Still one query: each host's rows by a `LATERAL` read on
 the GiST index, plus the pool's counts.
 
 ### `GET /site-api/services`
@@ -212,6 +219,9 @@ the same key again is a fresh try (the reschedule route answers the same).
   "offers": ["2026-11-05T10:00:00.000Z"],    // optional: other times that suit too (`offerTimes` in all, `start` included)
   "news": true,                              // optional: they ticked the yes to news emails (never ticked beforehand); saved only while the site asks
   "hold": "<43 base64url characters>",       // optional: the time this browser keeps ("Keeping a time")
+  "hosts": ["k3…"],                          // who joins, by `choose.hosts[].key`; only on a service with `choose`
+  "repeat": {"every": "WEEK", "starts": ["…"]}, // several visits at once, `start` first ("Repeating it")
+  "extras": ["wash"],                        // services from `combos`, right after this one, in the owner's order
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
   "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
 }
@@ -256,6 +266,33 @@ Analytics counts it as booked on the day it was approved (`bookings.approved_at`
 time is this browser's until `until`, and `hold` (send it back to move it, and with the booking) is the only proof of it. No
 one is asked who they are. `409 slot_unavailable`: taken. `{hold: null, until: null}`: not kept, and still theirs to book (the
 service doesn't, or over 30 in 10 minutes from one IP). `start: null` lets it go. Staff aren't bound by it.
+
+**Choosing who joins** (`chooseMin` / `chooseMax`, collective only; `src/server/choose-hosts.ts`). The client ticks between `min` and
+`max` of `choose.hosts`; from then on the service is a collective one with exactly those hosts: free times, locks and limits. The
+booking keeps them when it moves. A `key` is a signed short code, never a user id. 422 `fields.hosts`.
+
+**Booked in one go** (`src/server/booking-sets.ts`). A repeat or a chain is one transaction: the client's locks, then every host's lock
+once, ascending, then each booking by the same statement as any other. All of them or none. `409 set_unavailable` `{at}` (the time
+that was refused, or null) leaves nothing behind. The bookings share `bookings.series_id`; the first is what the 201 answers, with
+`set: {kind: "SERIES" | "CHAIN", every, visits: [{title, start, end}]}`. One confirmation email lists them all; reminders go per visit.
+Only for a free one-to-one service booked at once (no approval, no offering several times); no guests.
+
+- **Repeating it** (`seriesMax`; one host or round robin). `every`: `WEEK`, `TWO_WEEKS` or `MONTH` (the same day number; a shorter month
+  uses its last day), at the same clock time in the service's zone. 2 to `repeatMax` starts, any of which may have been changed or left
+  out. Round robin: one host who is free every time, else 409. One upcoming booking per person is about the whole repeat;
+  `maxUpcoming` counts each visit.
+- **Several services back to back** (`combos`; one host). One booking per service, with no buffers between them. Only the first one's
+  questions are asked and its place is used for all. Each service's own hours, notice, limits, email rule and upcoming limit hold.
+  A new time for one (client or staff) moves all that are still to come, or none; cancelling one frees only its time; handing one to
+  another host leaves the others.
+
+| Method + path | Auth | 200 | Errors |
+| --- | --- | --- | --- |
+| `GET /site-api/repeat/:slug?start=&every=&count=&duration=` (or `?starts=<ISO>,<ISO>`) | none | `{visits: [{start, end, state}], sameHost}`: `state` is `free`, `taken` or `closed` (not a time people can book); `sameHost: false`: nobody is free on every date | 404 (also when it can't be repeated), 409 `slot_unavailable`, 422 |
+| `GET /site-api/visits/:token` | the manage link of any of them | `{kind, every, visits: [{title, startsAt, endsAt, timezone, status, current, path, canCancel, canMove}]}`, `path`: each one's own manage page | 404 |
+| `POST /site-api/visits/:token/cancel` | the same | body `{reason?}` → `{ok, cancelled, left}`: all that may still be cancelled, with one email | 404, 409 `too_late`, 429 |
+| `GET /site-api/visits/:token/invite.ics` | the same | one calendar file with all of them | 404 |
+| `GET /site-api/visits/admin/:id`, `POST …/cancel` | `site:booking:read` / `site:booking:manage` (or `_own`) | the same for staff, from a booking they may read; the cancel takes `{reason?}` and is audited `booking_set_cancelled` | 404 |
 
 **Blocked people** (below) get `403 not_allowed`, "You can’t book this online. Please contact us instead.", whatever is on the list.
 
@@ -449,6 +486,7 @@ Slots included); POST, PATCH, DELETE and the PUT need `manage` / `_own` as befor
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
 | `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth, maxPerYear, maxMinutesPerDay, maxMinutesPerWeek, maxMinutesPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` or `site:setup:read` (else 404); 404 unknown host |
 | `PUT /site-api/appointments/host-limits` | body `{hostId?}` and those limits (within the bounds of an appointment's, or null): the host's meetings across all their appointments; `{limits}`; another host needs `site:appointment:manage` (never `site:setup:read`), else 404; 422; audited |
+| `GET /site-api/combos?hostId=` | `{services: [{id, title, durationMin, live}]}`: that host's services that may be combined with one another; same people as `host-limits` |
 | `GET /site-api/limit-groups?hostId=` | `{hostId, items: LimitGroup[], services}`: one limit over several of a host's services together, and the services to choose from; same people as `host-limits` |
 | `POST /site-api/limit-groups` | body `{hostId?, services: number[] (2–100, that host's), maxPerDay, maxPerWeek, maxPerMonth}` (one at least); 201 `{group}`; 409 `too_many_limits` (10 a host); 422; 404; audited |
 | `PUT /site-api/limit-groups/:id`, `DELETE …/:id` | the same body, all of it; `{group}` / `{ok: true}`; 404 another host's without `manage`; audited |
@@ -475,9 +513,13 @@ Body (create; every field optional on PATCH):
   // accepted when `locations` is not sent, and become one location (IN_PERSON → IN_PERSON; ONLINE with
   // a link → LINK; ONLINE → PLATFORM_MEETING). Answers carry `locations` only.
   "hostId": 12,                       // users.id; default: me. `_own` holders: only themselves. Pooled: the owner (manages it; meets guests only if in the pool)
-  "assignment": "SINGLE",             // or "ROUND_ROBIN" (one free host gets each meeting) / "COLLECTIVE" (every host meets together); pooled ⇒ capacity 1 (422 fields.capacity)
-  "rrMode": "AVAILABILITY",           // round robin: "AVAILABILITY" (any free host) or "EQUAL" (3-ahead rule)
+  "assignment": "SINGLE",             // or "ROUND_ROBIN" (one free host gets each meeting) / "COLLECTIVE" (every host meets together) / "FIXED_ROTATING"
+                                      // (the hosts marked `fixed`, and one of the others in turn); pooled ⇒ capacity 1 (422 fields.capacity)
+  "rrMode": "AVAILABILITY",           // hosts who take turns: "AVAILABILITY" (any free host), "EQUAL" (3-ahead rule) or "SHARE" (the free host furthest below their `share`)
   "hosts": [{"userId": 12, "priority": 3, "active": true}], // the pool, ≤ 20, each person once; priority 1 (lowest)–5 (highest, default 3);
+                                      // also "fixed" (FIXED_ROTATING: always there; at least one, and one who isn't), "share" (SHARE: 1–100, whole percents, any total),
+                                      // "place": {"link", "phone", "address"} (null = none): used instead of the service's LINK / PHONE_HOST / IN_PERSON when they get the booking
+                                      // (kept by the booking; a move to another host takes that host's). A row left out is removed, a field left out is its default
                                       // pooled needs one active host (422 fields.hosts); SINGLE takes none; anyone but me needs site:appointment:manage (403); active users only (422)
   "description": "",                  // ≤ 5000
   "bufferBeforeMin": 0, "bufferAfterMin": 0,     // 0–240
@@ -511,6 +553,9 @@ Body (create; every field optional on PATCH):
   "allowGuests": true,                // the invitee may add up to 10 guests; default true (as Calendly); never on a group appointment (capacity > 1)
   "allowRepeat": false,               // true: one person may hold several upcoming bookings of it (lessons, treatments)
   "maxUpcoming": null,                // with allowRepeat: 2–50 upcoming bookings per client; null = no limit
+  "seriesMax": 0,                     // 0, or 2–24 visits a client may book at once; unused with a price, approval, offered times or capacity > 1
+  "combos": [],                       // ≤ 5 ids of the host's other services clients may add (free, one-to-one; `GET /site-api/combos`); 422 fields.combos
+  "chooseMin": null, "chooseMax": null, // collective: clients choose who joins, 1–20 people; both or neither
   "allowCancel": true, "allowMove": true, // false: clients can't do it by themselves, and no email or page says they can
   "movePastDays": 0,                  // 0, 1, 3, 7, 14 or 30: for how many days a client may still move a visit that has passed
   "cancelCutoffMin": null,            // the invitee's own cancel / reschedule close this many minutes before the start, 0–43200; null = 240
@@ -533,7 +578,7 @@ Body (create; every field optional on PATCH):
 `AppointmentAdmin` returns the same fields but `reminderMin` / `hostReminders` (automations now: `GET
 /site-api/automations?appointmentId=`) (hours as `HH:MM`, overrides with `closed`, questions
 with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`, and `hosts:
-[{userId, name, priority, active, rrCount, lastAssignedAt}]`, highest priority first). A linked
+[{userId, name, priority, share, fixed, place, active, rrCount, lastAssignedAt}]`, highest priority first). A linked
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
 `AppointmentSummary` carries `assignment`. `AppointmentAdmin.locations` = `[{kind, value}]` with every
 value (staff); `durationOptions` as stored (`[]` = no choice).
@@ -879,11 +924,11 @@ upcoming booking per person" (unless `allowRepeat`) still hold, decided in the s
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys, lengthPrices`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
-| `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; 404 not one of mine or not LIVE; 422 |
-| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, priceKey?, note?, contact?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
+| `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; `hostIds=1,2`: who joins, where clients choose that; 404 not one of mine or not LIVE; 422 |
+| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, hostIds?, priceKey?, note?, contact?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
 | `GET /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=` | where this booking could move to, at its own length (its own time counts as free), on its host's calendar or `hostId`'s; 403 another host without `site:booking:manage`; 409 `not_bookable` (a draft); 422 (also when its host has left: name another); 404 |
 | `GET /site-api/bookings/admin/:id/hosts` | `site:booking:manage` only: `{hosts: [{id, name}], fixed}`: the round robin's active pool, else everyone active who hosts here; `fixed` = `collective` (everyone attends) or `group` (one host for the session): it can't be handed over |
-| `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?, place?}` (a start or a host; `place`: the new host's own number or link, 422 `fields.place`) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
+| `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?, place?}` (a start or a host; `place`: the new host's own number or link, 422 `fields.place`) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. Booked back to back with others, a new start moves all that are still to come (`…/slots` then lists where they all fit). 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
 
 A handover emails the client, the new host and the one before, each once; a platform meeting is made again for the new
 host. It sends no webhook of its own (`hostIds` is in the next one). When the client later moves a one-host booking

@@ -363,15 +363,68 @@
 
 /* A host of a round-robin / collective pool: name, priority, takes bookings, remove. */
 .appt-form .pool-row {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
 }
 
-.appt-form .pool-row > span:first-child {
-  flex: 1 1 10rem;
-  font-weight: 500;
+.appt-form .pool-name {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.appt-form .pool-controls {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: var(--space-2) var(--space-5);
+}
+
+.appt-form .pool-row > .form-grid {
+  grid-column: 1 / -1;
+}
+
+.appt-form .pool-share {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.appt-form .pool-share .num {
+  min-width: 3.25rem;
+}
+
+/* Boxes of this list that stand outside a Field. */
+.appt-form :is(.pool-controls .select select, .pool-share input, .pool-add select) {
+  min-height: 40px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.appt-form :is(.pool-controls .select select, .pool-add select) {
+  width: 100%;
+  padding-inline-end: 2.25rem;
+}
+
+.appt-form .pool-share input {
+  width: 4.5rem;
+}
+
+.appt-form :is(.pool-controls .select select, .pool-share input, .pool-add select):focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
 }
 
 @media (max-width: 560px) {

@@ -14,7 +14,7 @@ import {readScope, requireReadOr} from '../read-access';
 import {refHolds, refId} from '../signed-ref';
 import {dateIn, daysBetween, isCalendarDate, isTimeZone} from '../slots';
 import {joinList, leaveList, offerTimes, openTimes, tellJoined, waitingPage, waitingRows, waitMessage, waitPath} from '../waitlist';
-import {guestMayBook, loadBookableAppointment} from './appointments';
+import {guestMayBook, loadBookableAppointment, waitOf} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
 
@@ -62,7 +62,7 @@ export const waitlistRoutes = new Hono()
     const input = c.req.valid('json');
     const [over, a, settings] = await Promise.all([overLimit(c, db, {kind: 'book'}), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
     if (over) return tooMany(c);
-    if (!a || a.oneOff || !a.waitMin) return c.json(problem('not_found', 'This appointment has no waiting list.'), 404);
+    if (!a || !waitOf(a)) return c.json(problem('not_found', 'This appointment has no waiting list.'), 404);
     const signedIn = viewer.id !== null && viewer.id !== undefined;
     if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', 'Sign in or create an account to join the waiting list.'), 401);
     // An account's own address and name; a guest's as they type them.

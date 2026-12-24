@@ -179,6 +179,7 @@ const meta = appointment
     <script>
       import {startBooking} from '../../lib/booking-flow';
       import {openPicker} from '../../lib/booking-picker-views';
+      import {startChoices} from '../../lib/booking-choices';
       import {linkValues} from '../../lib/booking-page';
 
       // No client router on this bare page: the script runs once, on load.
@@ -202,6 +203,7 @@ const meta = appointment
         const durations = [...root.querySelectorAll<HTMLInputElement>('input[name="duration"]')];
         const duration = () => Number(durations.find(input => input.checked)?.value) || null;
         const slug = root.dataset.slug ?? '';
+        const choices = startChoices(root, new URLSearchParams(), () => picker?.reload());
         const picker = openPicker({
           root,
           slug,
@@ -215,8 +217,9 @@ const meta = appointment
           twoColumns: true,
           nextLabel: 'Book',
           duration,
+          extra: choices.query,
           onNext(slot) {
-            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {})});
+            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {}), ...choices.query()});
             const url = `/book/${encodeURIComponent(slug)}/?${query}`;
             // The booking page can't be shown in a frame: inside one, open it in a new tab.
             if (framed) window.open(url, '_blank', 'noopener,noreferrer');

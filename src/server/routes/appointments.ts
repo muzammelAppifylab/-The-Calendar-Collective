@@ -29,6 +29,8 @@ import {
   LEGACY_LOCATION_KINDS,
   type LegacyLocationKind,
   type LocationKind,
+  type OwnPlaceKind,
+  isRotating,
   LOCATION_HAS_VALUE,
   MOVE_PAST_DAYS,
   type PlaceChange,
@@ -94,14 +96,21 @@ import {
   type YearCounts,
   zonedToUtc,
 } from '../slots';
-import {slotsQuery} from '../slots-query';
 import {awayNotice} from '../colleagues';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
 import {loadBookingSettings} from './booking-settings';
 import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredLocation} from '../locations';
+import {type HostPlaces, hostPlaceSelect, ownKindsOf, parseHostPlaces} from '../pool-places';
 import {enqueueFrom, kickEffects} from '../effects';
 import {lockCalendars} from '../host-locks';
-import {hostNameFor} from '../owner-address';
+import {COMBOS_MAX} from '../../lib/combos';
+import {SERIES_LIMITS} from '../../lib/series';
+import {repeatMax} from '../booking-sets';
+import {chainSlots, chosenExtras, comboViews, extrasOf, linksOf} from '../chains';
+import {comboProblem, comboRows, comboSelect, parseComboIds} from '../combo-settings';
+import {chooseOf, publicHostKey, withChosen} from '../choose-hosts';
+import {slotsQuery} from '../slots-query';
+import {hostNameFor, joinNames} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
 import {mayOpen} from '../one-off-access';
 import {publicRating} from '../ratings';
@@ -162,6 +171,9 @@ const pageSelect = {
   bookingLayout: true,
   payWhere: true,
   oneOff: true,
+  chooseMin: true,
+  chooseMax: true,
+  seriesMax: true,
   maxUpcoming: true,
   allowCancel: true,
   allowMove: true,
@@ -200,6 +212,9 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   bookingLayout: row.bookingLayout as BookingLayout,
   payWhere: row.payWhere as PayWhere,
   oneOff: row.oneOff,
+  chooseMin: row.chooseMin,
+  chooseMax: row.chooseMax,
+  seriesMax: row.seriesMax,
   maxUpcoming: row.maxUpcoming,
   allowCancel: row.allowCancel,
   allowMove: row.allowMove,
@@ -312,6 +327,14 @@ export interface LiveAppointment {
   pool?: LivePoolHost[];
   /** A package that covers it is on sale (`/packages/`; a save of the package clears this entry). */
   packages: boolean;
+  /** Collective: clients choose who joins (`choose-hosts.ts`); `chosen`: `pool` is the choice already, not every host. */
+  chooseMin: number | null;
+  chooseMax: number | null;
+  chosen?: true;
+  /** Clients may repeat it, at most so many visits; 0 = no (`repeatMax`, booking-sets.ts, says what is allowed). */
+  seriesMax: number;
+  /** Services clients may add to it, by id (`extrasOf`, chains.ts, says which can be now). */
+  combos: number[];
   /** One host, and their account is no longer active: it takes no bookings until somebody else hosts it. */
   hostGone?: boolean;
   /** Days its schedule's hours are read in another zone. */
@@ -329,10 +352,16 @@ export interface LivePoolHost {
   priority: number;
   hostLimits: MeetingLimits | null;
   groups: LimitGroupRule[];
+  /** The kinds of place they have of their own (never the values: those are read when a booking is made). */
+  ownPlaces: OwnPlaceKind[];
+  /** `FIXED_ROTATING`: in every booking. */
+  fixed: boolean;
+  /** Where clients choose who joins: what the page calls them. */
+  key?: string;
 }
 
-/** `v34`: entries from before the waiting list and "Connect now" are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v34:${slug}`;
+/** `v35`: entries from before shares, hosts' own places and repeats are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v35:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -399,7 +428,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       scheduleId: true,
       assignment: true,
       rrMode: true,
-      pool: {where: {active: true}, select: {userId: true, priority: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
+      pool: {where: {active: true}, select: {userId: true, priority: true, fixed: true, ...hostPlaceSelect}, orderBy: {userId: 'asc'}, take: L.poolHosts},
       weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
       dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
       schedule: {
@@ -413,6 +442,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       questions: {select: questionSelect, orderBy: {position: 'asc'}, take: L.questions},
       packages: {where: {package: {onSale: true}}, select: {packageId: true}, take: 1},
       ...priceSelect,
+      combos: comboSelect,
     },
   });
   if (!row) return null;
@@ -432,8 +462,9 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
   const profile = row.hostId ? limitsBy.get(row.hostId) : undefined;
   // A host who is no longer an active user is left out of the pool (never booked, never required).
   const pool: LivePoolHost[] = pooled
-    ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null, groups: groups.get(p.userId) ?? []}))
+    ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null, groups: groups.get(p.userId) ?? [], ownPlaces: ownKindsOf(p), fixed: p.fixed}))
     : [];
+  if (row.assignment === 'COLLECTIVE' && row.chooseMin) for (const p of pool) p.key = await publicHostKey(row.id, p.userId);
   return {
     id: row.id,
     tag: row.tag,
@@ -471,6 +502,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     assignment: row.assignment as Assignment,
     rrMode: row.rrMode as RrMode,
     pool,
+    combos: row.combos.map(x => x.otherId),
     hostGone: !pooled && row.hostId !== null && !names.has(row.hostId),
     trips: (row.schedule?.trips ?? []).map(tripOf),
     extra: pooled ? row.extraHours.map(e => ({date: dayOf(e.date)!, startMin: e.startMin, endMin: e.endMin})) : [],
@@ -571,9 +603,13 @@ export const slotRulesOf = (a: LiveAppointment, durationMin = a.durationMin): Sl
  */
 export const hostKeyOf = (a: {id: number; hostId: number | null}): number => a.hostId ?? -a.id;
 
-/** Round robin or collective (an entry cached before step 2.1 is SINGLE). */
-export const isPooled = (a: LiveAppointment): a is LiveAppointment & {assignment: 'ROUND_ROBIN' | 'COLLECTIVE'; pool: LivePoolHost[]} =>
-  (a.assignment === 'ROUND_ROBIN' || a.assignment === 'COLLECTIVE') && Array.isArray(a.pool);
+/** With a pool of hosts (an entry cached before step 2.1 is SINGLE). */
+export const isPooled = (a: LiveAppointment): a is LiveAppointment & {assignment: Exclude<Assignment, 'SINGLE'>; pool: LivePoolHost[]} =>
+  (isRotating(a.assignment) || a.assignment === 'COLLECTIVE') && Array.isArray(a.pool);
+
+/** The hosts in every booking of a service with fixed ones (`FIXED_ROTATING`; else none), and those one is picked from. */
+export const fixedKeysOf = (a: LiveAppointment): number[] => (isPooled(a) && a.assignment === 'FIXED_ROTATING' ? a.pool.filter(p => p.fixed).map(p => p.userId) : []);
+export const rotatingOf = (a: LiveAppointment): LivePoolHost[] => (isPooled(a) ? a.pool.filter(p => a.assignment === 'ROUND_ROBIN' || (a.assignment === 'FIXED_ROTATING' && !p.fixed)) : []);
 
 /** The calendars a slot of `a` is read from: its host's, or (pooled) every active pool host's, ascending. */
 export const calendarKeysOf = (a: LiveAppointment): number[] => (isPooled(a) ? a.pool.map(p => p.userId) : [hostKeyOf(a)]);
@@ -595,20 +631,20 @@ export function organizerOf(a: LiveAppointment): number | null {
 export function poolMembers(a: LiveAppointment, {standings, years}: Pick<LoadedIntervals, 'standings' | 'years'>): PoolMember[] {
   if (!isPooled(a)) return [];
   let pool = a.pool;
-  if (a.assignment === 'ROUND_ROBIN') {
-    const known = standings.filter(s => pool.some(p => p.userId === s.userId));
-    const counting = countingHosts(a.rrMode ?? 'AVAILABILITY', known);
-    pool = pool.filter(p => counting.has(p.userId));
+  if (isRotating(a.assignment)) {
+    const turns = rotatingOf(a);
+    const counting = countingHosts(a.rrMode ?? 'AVAILABILITY', standings.filter(s => turns.some(p => p.userId === s.userId)));
+    pool = pool.filter(p => counting.has(p.userId) || !turns.includes(p));
   }
   return pool.map(p => memberOf(p, years));
 }
 
 /** One pool host as the sweep takes them. */
-export const memberOf = (p: LivePoolHost, years: LoadedIntervals['years']): PoolMember => ({key: p.userId, hostLimits: p.hostLimits, groups: p.groups, years: years.get(p.userId)});
+export const memberOf = (p: LivePoolHost, years: LoadedIntervals['years']): PoolMember => ({key: p.userId, hostLimits: p.hostLimits, groups: p.groups, years: years.get(p.userId), fixed: p.fixed});
 
 type IntervalRow = {
   host_id: number;
-  /** Booked, held, busy (`rr_count`: who covers it), a year's count (`rr_count`: in all, `priority`: of this service), a standing. */
+  /** Booked, held, busy (`rr_count`: who covers it), a year's count (`rr_count`: in all, `priority`: of this service), a standing (`minutes`: the share). */
   kind: 'b' | 'h' | 'x' | 'y' | 'r';
   appointment_id: number | null;
   start_min: number | null;
@@ -652,11 +688,11 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
   const minutes = all.some(hasMinuteLimit)
     ? Prisma.sql`(SELECT (EXTRACT(EPOCH FROM b."ends_at" - b."starts_at") / 60)::int FROM "bookings" b WHERE b."id" = "booking_id")`
     : Prisma.sql`NULL::int`;
-  const counts = a.assignment === 'ROUND_ROBIN'
+  const counts = isRotating(a.assignment)
     ? Prisma.sql`
       UNION ALL
-      SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int, NULL
-      FROM "appointment_hosts" WHERE "appointment_id" = ${a.id} AND "active"`
+      SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int, "share"::int
+      FROM "appointment_hosts" WHERE "appointment_id" = ${a.id} AND "active" AND NOT "fixed"`
     : Prisma.empty;
   // What clients see: a time somebody is filling the form in for is not offered to others (a group keeps its other seats).
   const held = withHolds
@@ -711,7 +747,7 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
   const covered: LoadedIntervals['covered'] = [];
   for (const r of rows) {
     if (r.kind === 'r') {
-      standings.push({userId: r.host_id, priority: Number(r.priority), rrCount: Number(r.rr_count), lastAssignedAt: r.blocked_from ? new Date(r.blocked_from).getTime() : null});
+      standings.push({userId: r.host_id, priority: Number(r.priority), rrCount: Number(r.rr_count), lastAssignedAt: r.blocked_from ? new Date(r.blocked_from).getTime() : null, share: Number(r.minutes)});
       continue;
     }
     if (r.kind === 'y') {
@@ -740,6 +776,10 @@ export function slotsOf(a: LiveAppointment, loaded: LoadedIntervals, range: {sta
   return computeSlots({...rules, years: loaded.years.get(key)}, loaded.intervals.get(key) ?? [], range, now);
 }
 
+/** A rotating service where a host has their own place of this kind: which one it is, is known once it is booked. */
+export const hasOwnPlace = (a: LiveAppointment, kind: LocationKind): boolean =>
+  isPooled(a) && a.assignment !== 'COLLECTIVE' && a.pool.some(p => (p.ownPlaces as readonly LocationKind[]).includes(kind));
+
 /** Who the booking page names as the host: round robin none (picked per booking); collective its organizer. */
 function hostOnPage(a: LiveAppointment): {name: string} | null {
   if (!isPooled(a)) {
@@ -747,13 +787,19 @@ function hostOnPage(a: LiveAppointment): {name: string} | null {
     return own ? {name: own} : null;
   }
   if (a.assignment === 'ROUND_ROBIN') return null;
+  if (a.assignment === 'FIXED_ROTATING') {
+    // Who is there for sure; the other one is known once it is booked.
+    const names = joinNames(a.pool.filter(p => p.fixed).flatMap(p => hostNameFor(p.name) ?? []));
+    return names ? {name: names} : null;
+  }
+  if (chooseOf(a)) return null;
   const organizer = organizerOf(a);
   const name = hostNameFor(a.pool.find(p => p.userId === organizer)?.name);
   return name ? {name} : null;
 }
 
 /** The public view: never the meeting link, the host's id or the redirect. */
-export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>): PublicAppointment {
+export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>, extras: readonly LiveAppointment[] = []): PublicAppointment {
   return {
     slug: a.slug,
     tag: a.tag ?? null,
@@ -764,7 +810,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     durationOptions: a.durationOptions,
     // Only an address, unless it is kept for people who booked: never the host's link or number.
     locations: a.locations.map((l, position) =>
-      l.kind === 'IN_PERSON' && a.hideAddress ? {position, kind: l.kind, value: null, later: true} : {position, kind: l.kind, value: l.kind === 'IN_PERSON' ? l.value : null}
+      l.kind === 'IN_PERSON' && (a.hideAddress || hasOwnPlace(a, l.kind)) ? {position, kind: l.kind, value: null, later: true} : {position, kind: l.kind, value: l.kind === 'IN_PERSON' ? l.value : null}
     ),
     timezone: a.timezone,
     capacity: a.capacity,
@@ -772,6 +818,9 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     minNoticeMin: a.minNoticeMin,
     host: hostOnPage(a),
     assignment: a.assignment ?? 'SINGLE',
+    choose: chooseOf(a),
+    repeatMax: repeatMax(a),
+    combos: comboViews(extras),
     hosts: isPooled(a) && a.assignment === 'COLLECTIVE' ? a.pool.map(p => ({name: p.name})) : [],
     visibility: a.visibility ?? 'PUBLIC',
     questions: a.questions,
@@ -795,7 +844,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
     connectNow: connectAllowed(a, settings),
-    waitMin: a.waitMin,
+    waitMin: waitOf(a),
     bookingLayout: a.bookingLayout,
   };
 }
@@ -809,7 +858,10 @@ export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrice
  * Whether anybody is there is asked each time (connect.ts).
  */
 export const connectAllowed = (a: LiveAppointment, s: Pick<BookingSettings, 'guestBookingEnabled'>) =>
-  a.connectNow && !a.oneOff && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
+  a.connectNow && !a.oneOff && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.assignment !== 'FIXED_ROTATING' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
+
+/** Minutes a time is kept for the first who waits; 0 = no waiting list. None where clients choose who joins: nobody knows yet whose time to keep. */
+export const waitOf = (a: LiveAppointment): number => (a.oneOff || chooseOf(a) ? 0 : a.waitMin);
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
 export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
@@ -878,6 +930,10 @@ export interface AppointmentInput {
   allowGuests?: boolean;
   allowRepeat?: boolean;
   maxUpcoming?: number | null;
+  chooseMin?: number | null;
+  chooseMax?: number | null;
+  seriesMax?: number;
+  combos?: number[];
   allowCancel?: boolean;
   allowMove?: boolean;
   movePastDays?: number;
@@ -921,7 +977,7 @@ export interface AppointmentInput {
   assignment?: Assignment;
   rrMode?: RrMode;
   /** The pool (round robin, collective): replaces the whole pool when sent. */
-  hosts?: {userId: number; priority: number; active: boolean}[];
+  hosts?: ({userId: number; priority: number; share: number; active: boolean; fixed: boolean} & HostPlaces)[];
   status?: AppointmentStatus;
   visibility?: AppointmentVisibility;
   position?: number;
@@ -1102,7 +1158,7 @@ export const overrideData = (rows: OverrideRow[]) => rows.map(o => ({...o, date:
 
 /**
  * A pool as sent (`[{userId, priority?, active?}]`, undefined = none), checked: at most `poolHosts`
- * different users, priority 1–5 (default 3), active by default. Pure.
+ * different users, priority 1–5 (default 3), share 1–100 (default 50), active by default. Pure.
  */
 export function parsePool(raw: unknown, fields: Fields): NonNullable<AppointmentInput['hosts']> | undefined {
   const list = raw === undefined || raw === null ? [] : raw;
@@ -1114,6 +1170,7 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
   for (const item of list as Array<Record<string, unknown> | null>) {
     const userId = item?.userId;
     const priority = item?.priority ?? L.priority.default;
+    const share = item?.share ?? L.share.default;
     const active = item?.active ?? true;
     if (typeof userId !== 'number' || !Number.isSafeInteger(userId) || userId < 1) {
       fields.hosts = 'Choose a person for each host.';
@@ -1123,11 +1180,25 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
       fields.hosts = `Each host's priority is ${L.priority.min} (lowest) to ${L.priority.max} (highest).`;
       return undefined;
     }
+    if (typeof share !== 'number' || !Number.isInteger(share) || share < L.share.min || share > L.share.max) {
+      fields.hosts = `Each host's share is a whole number from ${L.share.min} to ${L.share.max}.`;
+      return undefined;
+    }
     if (typeof active !== 'boolean') {
       fields.hosts = 'Choose whether each host takes bookings.';
       return undefined;
     }
-    out.push({userId, priority, active});
+    const place = parseHostPlaces(item?.place);
+    if ('error' in place) {
+      fields.hosts = place.error;
+      return undefined;
+    }
+    const fixed = item?.fixed ?? false;
+    if (typeof fixed !== 'boolean') {
+      fields.hosts = 'Choose whether each host is always there.';
+      return undefined;
+    }
+    out.push({userId, priority, share, active, fixed, ...place});
   }
   if (new Set(out.map(h => h.userId)).size !== out.length) {
     fields.hosts = 'Add each person once.';
@@ -1140,14 +1211,18 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
  * The pool rules that span fields, on what the appointment WILL be (stored values merged with the
  * edit): a pooled appointment is one-to-one and needs an active host; a one-host one has no pool.
  */
-export function poolProblems(assignment: Assignment, capacity: number, hosts: readonly {active: boolean}[], hostsSent: boolean): Fields {
+export function poolProblems(assignment: Assignment, capacity: number, hosts: readonly {active: boolean; fixed?: boolean}[], hostsSent: boolean): Fields {
   const fields: Fields = {};
   if (assignment === 'SINGLE') {
-    if (hostsSent && hosts.length) fields.hosts = 'Only a round-robin or collective appointment has a pool of hosts.';
+    if (hostsSent && hosts.length) fields.hosts = 'Only an appointment for a team has a pool of hosts.';
     return fields;
   }
-  if (capacity !== 1) fields.capacity = 'A round-robin or collective appointment has one seat per time.';
+  if (capacity !== 1) fields.capacity = 'An appointment with a team of hosts has one seat per time.';
   if (!hosts.some(h => h.active)) fields.hosts = 'Add at least one host who takes bookings.';
+  else if (assignment === 'FIXED_ROTATING') {
+    if (!hosts.some(h => h.active && h.fixed)) fields.hosts = 'Choose who is always there.';
+    else if (!hosts.some(h => h.active && !h.fixed)) fields.hosts = 'Add at least one host who takes turns.';
+  }
   return fields;
 }
 
@@ -1294,6 +1369,18 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     // A limit of several says several are allowed.
     else if (input.maxUpcoming) input.allowRepeat = true;
   }
+  if (has('seriesMax')) input.seriesMax = v.seriesMax === 0 ? 0 : int('seriesMax', SERIES_LIMITS.min, SERIES_LIMITS.max, `Clients may book ${SERIES_LIMITS.min} to ${SERIES_LIMITS.max} visits at once.`, 0);
+  if (has('combos')) {
+    input.combos = parseComboIds(v.combos);
+    if (!input.combos) fields.combos = `Choose at most ${COMBOS_MAX} services.`;
+  }
+  if (has('chooseMin') || has('chooseMax')) {
+    const range = `Clients choose 1 to ${L.poolHosts} people.`;
+    input.chooseMin = optionalInt('chooseMin', 1, L.poolHosts, range);
+    input.chooseMax = optionalInt('chooseMax', 1, L.poolHosts, range);
+    if ((input.chooseMin === null) !== (input.chooseMax === null)) fields.chooseMax = 'Say how few and how many people clients may choose.';
+    else if (input.chooseMin && input.chooseMax && input.chooseMax < input.chooseMin) fields.chooseMax = '“At most” can’t be less than “At least”.';
+  }
   // One at a time: a limit kept from before would say something else.
   if (input.allowRepeat === false && (has('allowRepeat') || !partial)) input.maxUpcoming = null;
   for (const key of ['allowCancel', 'allowMove'] as const) if (has(key)) input[key] = bool(key, true);
@@ -1398,7 +1485,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   }
   if (need('rrMode')) {
     const mode = v.rrMode ?? 'AVAILABILITY';
-    if (!(RR_MODES as readonly unknown[]).includes(mode)) fields.rrMode = 'Choose availability or equal distribution.';
+    if (!(RR_MODES as readonly unknown[]).includes(mode)) fields.rrMode = 'Choose availability, equal distribution or shares.';
     else input.rrMode = mode as RrMode;
   }
   if (need('hosts')) {
@@ -1571,7 +1658,7 @@ const adminSelect = {
   createdAt: true,
   updatedAt: true,
   pool: {
-    select: {userId: true, priority: true, active: true, rrCount: true, lastAssignedAt: true},
+    select: {userId: true, priority: true, share: true, fixed: true, ...hostPlaceSelect, active: true, rrCount: true, lastAssignedAt: true},
     orderBy: [{priority: 'desc' as const}, {userId: 'asc' as const}],
     take: L.poolHosts,
   },
@@ -1579,6 +1666,7 @@ const adminSelect = {
   dateOverrides: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.dateOverrides},
   questions: {select: questionSelect, orderBy: {position: 'asc' as const}, take: L.questions},
   ...priceSelect,
+  combos: comboSelect,
 } satisfies Prisma.AppointmentSelect;
 
 const summarySelect = {
@@ -1689,6 +1777,9 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
         userId: p.userId,
         name: hosts.get(p.userId) ?? `User ${p.userId}`,
         priority: p.priority,
+        share: p.share,
+        place: {link: p.placeLink, phone: p.placePhone, address: p.placeAddress},
+        fixed: p.fixed,
         active: p.active,
         rrCount: p.rrCount,
         lastAssignedAt: p.lastAssignedAt?.toISOString() ?? null,
@@ -1696,6 +1787,7 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     ),
     ...hoursOut(row),
     questions: row.questions.map(questionOf),
+    combos: row.combos.map(x => x.otherId),
     priceKeys: row.prices.map(p => p.priceKey),
     createdAt: row.createdAt.toISOString(),
   };
@@ -1803,7 +1895,7 @@ const lengthPriceProblem = (sent: readonly LengthPrice[] | undefined, lengths: r
   sent && keepOffered(sent, lengths).length !== sent.length ? {lengthPrices: 'A price for a length needs that length among several.'} : null;
 
 export const childData = (input: AppointmentInput) => ({
-  ...(input.hosts?.length && input.assignment && input.assignment !== 'SINGLE' ? {pool: {create: input.hosts}} : {}),
+  ...(input.hosts?.length && input.assignment && input.assignment !== 'SINGLE' ? {pool: {create: input.hosts.map(h => ({...h, fixed: input.assignment === 'FIXED_ROTATING' && h.fixed}))}} : {}),
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
   ...(input.dateOverrides ? {dateOverrides: {create: overrideData(input.dateOverrides)}} : {}),
   ...(input.extraHours?.length && input.assignment && input.assignment !== 'SINGLE' ? {extraHours: {create: overrideData(input.extraHours) as ExtraRow[]}} : {}),
@@ -1811,6 +1903,7 @@ export const childData = (input: AppointmentInput) => ({
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
   ...(input.lengthPrices ? {lengthPrices: {create: lengthPriceRows(input.lengthPrices)}} : {}),
   ...(input.locations ? {locations: {create: locationRows(input.locations)}} : {}),
+  ...(input.combos?.length ? {combos: {create: comboRows(input.combos)}} : {}),
 });
 
 /**
@@ -1840,6 +1933,7 @@ export function scalarData(input: AppointmentInput) {
     priceKeys: _p,
     lengthPrices: _lp,
     hosts: _h,
+    combos: _c,
     reminderMin: _r,
     hostReminders: _hr,
     locations: _l,
@@ -1912,7 +2006,7 @@ const editSelect = {
   hostId: true,
   assignment: true,
   rrMode: true,
-  pool: {select: {userId: true, priority: true, active: true}, take: L.poolHosts},
+  pool: {select: {userId: true, priority: true, share: true, fixed: true, ...hostPlaceSelect, active: true}, take: L.poolHosts},
   weeklyHours: adminSelect.weeklyHours,
   dateOverrides: adminSelect.dateOverrides,
   extraHours: adminSelect.extraHours,
@@ -1923,14 +2017,19 @@ const editSelect = {
   },
   prices: adminSelect.prices,
   lengthPrices: adminSelect.lengthPrices,
+  combos: comboSelect,
   locations: locationsSelect,
   bannerFileId: true,
 } satisfies Prisma.AppointmentSelect;
 
+/** A host of a pool as stored. */
+type PoolRow = NonNullable<AppointmentInput['hosts']>[number];
+const poolRow = ({userId: _u, ...row}: PoolRow) => row;
+
 /** The assignment, mode and pool an edit leaves: a one-host appointment keeps no pool; a sent pool replaces it. */
-function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: string; pool: {userId: number; priority: number; active: boolean}[]}) {
+function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: string; pool: PoolRow[]}) {
   const assignment = input.assignment ?? (stored.assignment as Assignment);
-  return {assignment, rrMode: input.rrMode ?? (stored.rrMode as RrMode), pool: assignment === 'SINGLE' ? [] : (input.hosts ?? stored.pool)};
+  return {assignment, rrMode: input.rrMode ?? (stored.rrMode as RrMode), pool: assignment === 'SINGLE' ? [] : (input.hosts ?? stored.pool).map(h => ({...h, fixed: assignment === 'FIXED_ROTATING' && h.fixed}))};
 }
 
 /** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
@@ -2158,7 +2257,8 @@ export const appointmentRoutes = new Hono()
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
     const wrongLengths = lengthPriceProblem(input.lengthPrices, durationsOf(durations));
     if (wrongLengths) return c.json(invalid(wrongLengths), 422);
-    const [host, prices, scheduleOk, people, banner] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner] = await Promise.all([
+      comboProblem(db, input.combos, hostId, 0),
       hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
       checkPrices(db, c.req.url, input),
       scheduleOf(db, hostId, input.scheduleId),
@@ -2166,6 +2266,7 @@ export const appointmentRoutes = new Hono()
       bannerFor(db, input.bannerFileId, me, null),
     ]);
     if (!banner) return c.json(invalid({bannerFileId: BANNER_GONE}), 422);
+    if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
     if (people) return c.json(invalid({hosts: people}), 422);
     if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
@@ -2267,7 +2368,8 @@ export const appointmentRoutes = new Hono()
     const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
     const checkSchedule = hostChanged || (input.scheduleId !== undefined && input.scheduleId !== found.scheduleId);
     const newPrices = input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true);
-    const [host, prices, scheduleOk, people, banner] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner] = await Promise.all([
+      comboProblem(db, input.combos, input.hostId ?? found.hostId, found.id),
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
         : db.user.findFirst({where: {id: input.hostId, status: 'active'}, select: {id: true}}),
@@ -2280,6 +2382,7 @@ export const appointmentRoutes = new Hono()
       bannerFor(db, input.bannerFileId, me, found.bannerFileId),
     ]);
     if (!banner) return c.json(invalid({bannerFileId: BANNER_GONE}), 422);
+    if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
     if (people) return c.json(invalid({hosts: people}), 422);
     if (!host) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
@@ -2306,9 +2409,9 @@ export const appointmentRoutes = new Hono()
               ? {deleteMany: {}}
               : undefined
             : reset
-              ? {deleteMany: {}, create: pool.map(h => ({userId: h.userId, priority: h.priority, active: h.active}))}
+              ? {deleteMany: {}, create: pool.map(h => ({userId: h.userId, ...poolRow(h)}))}
               : input.hosts
-                ? {update: pool.map(h => ({where: {appointmentId_userId: {appointmentId: fresh.id, userId: h.userId}}, data: {priority: h.priority}}))}
+                ? {update: pool.map(h => ({where: {appointmentId_userId: {appointmentId: fresh.id, userId: h.userId}}, data: poolRow(h)}))}
                 : undefined;
         // Only the child lists sent AND different from what is stored now are written; questions question
         // by question (`questionWrites`), the others replaced as a whole.
@@ -2348,6 +2451,9 @@ export const appointmentRoutes = new Hono()
             : {}),
           ...(locations !== undefined && !sameRows(fresh.locations, locationRows(locations), l => [l.kind, l.value ?? null], true)
             ? {locations: {deleteMany: {}, create: locationRows(locations)}}
+            : {}),
+          ...(input.combos !== undefined && !sameRows(fresh.combos.map(x => x.otherId), input.combos, id => [id], true)
+            ? {combos: {deleteMany: {}, create: comboRows(input.combos)}}
             : {}),
         };
         // A pooled appointment's host is its owner: its bookings stay with the pool hosts they were given to.
@@ -2526,18 +2632,28 @@ export const appointmentRoutes = new Hono()
       c.header('X-Robots-Tag', 'noindex');
       c.header('Cache-Control', 'private, no-store');
     }
-    const rating = settings.ratingsEnabled && settings.ratingsPublic ? await publicRating(c.var.db, appointment.id) : null;
-    return c.json({appointment: {...publicAppointment(appointment, settings), rating}});
+    const [rating, extras] = await Promise.all([settings.ratingsEnabled && settings.ratingsPublic ? publicRating(c.var.db, appointment.id) : null, extrasOf(c.var.db, appointment)]);
+    return c.json({appointment: {...publicAppointment(appointment, settings, extras), rating}});
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
-    const {from, to, tz, duration, first} = c.req.valid('query');
-    const appointment = await loadLiveAppointment(c.var.db, c.req.param('slug'));
-    if (!appointment || appointment.hostGone || !(await mayOpen(c, c.var.db, appointment))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    const {from, to, tz, duration, hosts, extras: added, first} = c.req.valid('query');
+    const live = await loadLiveAppointment(c.var.db, c.req.param('slug'));
+    if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    const appointment = withChosen(live, hosts);
+    if ('error' in appointment) return c.json(invalid({hosts: appointment.error}), 422);
     const durationMin = duration ?? appointment.durationMin;
     if (!appointment.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
     const now = new Date();
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
+    // Services added to it: the starts where all of them fit, one after the other.
+    if (added.length) {
+      const extras = await chosenExtras(c.var.db, appointment, added);
+      if ('error' in extras) return c.json(invalid({extras: extras.error}), 422);
+      const slots = await chainSlots(c.var.db, linksOf(appointment, durationMin, extras), range, now, {withHolds: true});
+      c.header('Cache-Control', 'no-store');
+      return c.json({tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz)} satisfies SlotsAnswer);
+    }
     const {opens, closes} = bookingSpan(slotRulesOf(appointment), now);
     // Wholly outside notice + window: no database read. Otherwise ONE query, then the in-memory sweep.
     const loaded = range.end.getTime() <= opens || range.start.getTime() >= closes ? null : await loadIntervals(c.var.db, appointment, range, 0, true);

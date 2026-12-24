@@ -1,7 +1,8 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
-import {BOOKING_LIMITS as L, type BookingAdminDetail, durationText, normalizePhone} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type BookingAdminDetail, durationText, isRotating, normalizePhone} from '../../lib/booking';
+import {joinWords} from '../../lib/choose-hosts';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import {attemptKey, forgetAttempt} from '../../lib/idempotency';
 import {isPriced, pricesOf} from '../../lib/prices';
@@ -44,6 +45,8 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
   /** The contact's hidden address and number, used as they are. */
   const [onFile, setOnFile] = useState({email: false, phone: false});
   const [outside, setOutside] = useState(false);
+  /** Who joins, on a service where that is chosen for each booking. */
+  const [joining, setJoining] = useState<number[]>([]);
 
   const service = (id: string) => services.data?.items.find(s => String(s.id) === id);
   const form = useForm(EMPTY, {
@@ -73,6 +76,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
     form.set('location', String(s?.locations[0]?.position ?? ''));
     form.set('host', s && !s.anyHost ? String(s.hosts[0]?.id ?? '') : '');
     form.set('price', (s && pricesOf(s, s.durations[0]!)[0]) ?? '');
+    setJoining(s?.choose ? s.hosts.slice(0, s.choose.min).map(h => h.id) : []);
     setStart('');
   };
 
@@ -128,6 +132,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       location: Number(v.location),
       duration: Number(v.duration),
       hostId: v.host ? Number(v.host) : null,
+      ...(chosen?.choose ? {hostIds: joining} : {}),
       priceKey: v.price || null,
       note: v.note.trim() || null,
       ...(outside ? {outside: true as const} : {}),
@@ -187,7 +192,24 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
                   />
                 </Field>
               )}
-              {chosen.assignment === 'ROUND_ROBIN' && (
+              {chosen.choose && (
+                <fieldset className="staff-times">
+                  <legend>{`Who joins? ${joinWords(chosen.choose.min, chosen.choose.max)}`}</legend>
+                  {chosen.hosts.map(h => (
+                    <Checkbox
+                      key={h.id}
+                      label={h.name}
+                      checked={joining.includes(h.id)}
+                      disabled={!joining.includes(h.id) && joining.length >= chosen.choose!.max}
+                      onChange={on => {
+                        setJoining(current => (on ? [...current, h.id] : current.filter(id => id !== h.id)));
+                        setStart('');
+                      }}
+                    />
+                  ))}
+                </fieldset>
+              )}
+              {isRotating(chosen.assignment) && (
                 <Field id="f-host" label="Host" error={form.error('host')}>
                   <Select
                     {...form.field('host')}
@@ -217,10 +239,10 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
                   }}
                   error={timeError}
                 />
-              ) : (
+              ) : chosen.choose && joining.length < chosen.choose.min ? null : (
                 <>
                   <TimePicker
-                    source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, duration: Number(values.duration)}}
+                    source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, hostIds: joining, duration: Number(values.duration)}}
                     date={date}
                     onDate={setDate}
                     value={start}

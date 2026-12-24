@@ -7,6 +7,7 @@ import {ANSWER_LINE_MAX, BOOKING_LIMITS, changesAllowed, changeWindowText, LOCAT
 import {formatMoney} from '../../lib/format';
 import {UNFINISHED_WORDING} from '../../lib/news';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
+import {EVERY, EVERY_LABELS, SERIES_LIMITS} from '../../lib/series';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -196,6 +197,37 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </fieldset>
       )
     }
+    {
+      appointment.repeatMax > 0 && (
+        <fieldset class="field bk-repeat" data-repeat data-max={appointment.repeatMax}>
+          <legend>Repeat</legend>
+          <div class="bk-name-row">
+            <div class="field">
+              <label for="bk-every">How often</label>
+              <select id="bk-every" data-repeat-every>
+                <option value="">Just this once</option>
+                {EVERY.map(every => (
+                  <option value={every}>{EVERY_LABELS[every]}</option>
+                ))}
+              </select>
+            </div>
+            <div class="field" data-repeat-times hidden>
+              <label for="bk-times">How many times</label>
+              <select id="bk-times" data-repeat-count>
+                {Array.from({length: appointment.repeatMax - SERIES_LIMITS.min + 1}, (_, i) => i + SERIES_LIMITS.min).map(n => (
+                  <option value={n} selected={n === Math.min(6, appointment.repeatMax)}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <p class="field-hint" data-repeat-note role="status" hidden />
+          <ul class="bk-visits" data-repeat-list hidden />
+        </fieldset>
+      )
+    }
+
     {
       prices.length > 1 && (
         <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>

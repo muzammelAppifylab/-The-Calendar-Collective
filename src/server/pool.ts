@@ -44,8 +44,10 @@ export async function recountRevived(db: Pick<PrismaClient, '$executeRaw'>, book
   await db.$executeRaw`
     WITH c AS (
       UPDATE "booking_hosts" bh SET "counted_at" = now()
-      FROM "appointments" a
-      WHERE bh."booking_id" = ${bookingId} AND bh."counted_at" IS NULL AND a."id" = bh."appointment_id" AND a."assignment" = 'ROUND_ROBIN'
+      FROM "appointments" a, "bookings" b
+      -- Its own host: a fixed one beside them is never counted.
+      WHERE bh."booking_id" = ${bookingId} AND b."id" = bh."booking_id" AND b."host_id" = bh."host_id" AND bh."counted_at" IS NULL
+        AND a."id" = bh."appointment_id" AND a."assignment" IN ('ROUND_ROBIN', 'FIXED_ROTATING')
       RETURNING bh."appointment_id", bh."host_id"
     )
     UPDATE "appointment_hosts" ah SET "rr_count" = ah."rr_count" + 1, "last_assigned_at" = now()

@@ -1272,10 +1272,36 @@ body:has(.book-page) {
 }
 
 /* Several durations (step 2.4): radio cards in a row above the calendar; the times follow the one chosen. */
-.bk-durations {
+.bk-durations,
+.bk-ticks {
   display: flex;
   flex-wrap: wrap;
   margin: 0 0 var(--space-4);
+}
+
+/* In line with the calendar under them. */
+.book-pane :is(.bk-durations, .bk-ticks) {
+  margin: var(--space-5) var(--space-5) 0;
+}
+
+/* Who joins, what goes with it: small ticks above the calendar. */
+.bk-ticks-hint {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.bk-ticks .bk-choice span {
+  overflow-wrap: anywhere;
+}
+
+.bk-ticks-note {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+}
+
+.bk-ticks-note:empty {
+  display: none;
 }
 
 .bk-durations legend {
@@ -1728,5 +1754,81 @@ section + section > .bk-step-title {
 @media (prefers-reduced-motion: reduce) {
   .bk-waiting span {
     animation: none;
+  }
+}
+
+/* A booking that repeats: its dates, each free or not. */
+.bk-repeat {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.bk-repeat legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-weight: 600;
+}
+
+.bk-visits {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bk-visits li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  min-height: 44px;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+}
+
+.bk-visits li[data-left-out] .bk-visit-when {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+
+.bk-visit-when {
+  flex: 1 1 12rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.bk-visit-state {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.bk-visits li[data-state='taken'] .bk-visit-state,
+.bk-visits li[data-state='closed'] .bk-visit-state {
+  color: var(--danger);
+}
+
+.bk-visits select {
+  flex: 1 1 100%;
+}
+
+.bk-pass-visits {
+  margin: var(--space-2) 0 0;
+  padding-inline-start: 1.25rem;
+  font-size: 0.875rem;
+}
+
+@media (max-width: 640px) {
+  .book-pane :is(.bk-durations, .bk-ticks) {
+    margin-inline: var(--space-4);
+  }
+
+  .bk-extra:not(.bk-extra-below) {
+    margin-inline: var(--space-4);
+  }
+
+  .bk-extra-below {
+    padding-inline: var(--space-4);
   }
 }

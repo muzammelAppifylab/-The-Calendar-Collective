@@ -566,11 +566,17 @@ model Appointment {
   /// The schedule its hours come from (Restrict: a schedule in use can't be deleted); null = its own
   /// `weeklyHours` / `dateOverrides` in `timezone`. Linked, the schedule's hours and zone apply.
   scheduleId              Int?     @map("schedule_id")
-  /// `SINGLE` (its host), `ROUND_ROBIN` (one host of `pool` per booking) or `COLLECTIVE` (every active
-  /// host of `pool` at once). Pooled: capacity 1, and `hostId` is its owner. CHECKs in the migration.
-  assignment              String   @default("SINGLE") @db.VarChar(12)
-  /// Round robin: `AVAILABILITY` or `EQUAL` (hides hosts 3+ meetings ahead). CHECK in the migration.
+  /// `SINGLE` (its host), `ROUND_ROBIN` (one host of `pool` per booking), `COLLECTIVE` (every active
+  /// host of `pool` at once) or `FIXED_ROTATING` (the `fixed` hosts of `pool` and one of the others, in turn). Pooled:
+  /// capacity 1, and `hostId` is its owner. CHECKs in the migration.
+  assignment              String   @default("SINGLE") @db.VarChar(16)
+  /// Whose turn it is: `AVAILABILITY`, `EQUAL` (hides hosts 3+ meetings ahead) or `SHARE` (`pool.share`). CHECK in the migration.
   rrMode                  String   @default("AVAILABILITY") @map("rr_mode") @db.VarChar(12)
+  /// Clients may repeat a booking of it, at most so many visits (2–24); 0 = no.
+  seriesMax               Int      @default(0) @map("series_max") @db.SmallInt
+  /// `COLLECTIVE`: clients choose who joins, from so many to so many people; both null = every host joins.
+  chooseMin               Int?     @map("choose_min") @db.SmallInt
+  chooseMax               Int?     @map("choose_max") @db.SmallInt
   /// Who created it (`users.id`, no foreign key).
   createdBy               Int      @map("created_by")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -598,6 +604,8 @@ model Appointment {
   extraHours    ExtraHours[]
   limitGroups   LimitGroupService[]
   calendarSkips CalendarSkip[]
+  combos        AppointmentCombo[]     @relation("combos")
+  comboOf       AppointmentCombo[]     @relation("comboOf")
 
   @@index([status, id])
   @@index([type, id])
@@ -800,12 +808,47 @@ model AppointmentHost {
   /// False: kept in the pool, never booked (nor needed for a collective time).
   active         Boolean   @default(true)
   countsSince    DateTime  @default(now()) @map("counts_since") @db.Timestamptz(3)
+  /// `FIXED_ROTATING`: there at every booking; the others take turns.
+  fixed          Boolean   @default(false)
+  /// `SHARE`: this host's part of the bookings, compared with the others' (1–100).
+  share          Int       @default(50) @db.SmallInt
+  /// Used instead of the service's own link, number or address when this host gets the booking; null = the service's.
+  placeLink      String?   @map("place_link") @db.VarChar(500)
+  placePhone     String?   @map("place_phone") @db.VarChar(16)
+  placeAddress   String?   @map("place_address") @db.VarChar(300)
 
   appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
   @@id([appointmentId, userId])
   @@index([userId])
   @@map("appointment_hosts")
+}
+
+/// Another service of the same host a client may book right after this one, in the same go (at most 5).
+model AppointmentCombo {
+  appointmentId Int @map("appointment_id")
+  otherId       Int @map("other_id")
+  position      Int @db.SmallInt
+
+  appointment Appointment @relation("combos", fields: [appointmentId], references: [id], onDelete: Cascade)
+  other       Appointment @relation("comboOf", fields: [otherId], references: [id], onDelete: Cascade)
+
+  @@id([appointmentId, otherId])
+  @@index([otherId])
+  @@map("appointment_combos")
+}
+
+/// Bookings made together: one service repeated (`SERIES`), or several back to back (`CHAIN`). Says nothing about who.
+model BookingSeries {
+  id        Int      @id @default(autoincrement())
+  kind      String   @db.VarChar(8)
+  /// `SERIES`: `WEEK`, `TWO_WEEKS` or `MONTH`.
+  every     String?  @db.VarChar(8)
+  /// How many bookings were made.
+  size      Int      @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("booking_series")
 }
 
 model Booking {
@@ -894,6 +937,12 @@ model Booking {
   /// it meets at its appointment's first location. CHECK in the migration.
   locationKind       String?   @map("location_kind") @db.VarChar(16)
   locationValue      String?   @map("location_value") @db.VarChar(500)
+  /// The bookings it was made with (`booking_series.id`, no foreign key), and its place among them from 0. The partial index
+  /// `bookings_series_id_idx` is in its own migration.
+  seriesId           Int?      @map("series_id")
+  seriesPosition     Int?      @map("series_position") @db.SmallInt
+  /// The client chose exactly these hosts (`appointments.choose_min`): a move keeps them.
+  hostsChosen        Boolean   @default(false) @map("hosts_chosen")
   /// +1 on every reschedule and cancel.
   version            Int       @default(1)
   /// The newest `version` whose effects (meeting, emails, reminder) the outbox drain finished; 0 = none yet.

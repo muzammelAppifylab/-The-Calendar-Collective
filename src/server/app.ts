@@ -51,6 +51,9 @@ import {scheduleRoutes} from './routes/schedules';
 import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
 import {timeOffRoutes} from './routes/time-off';
+import {comboRoutes} from './routes/combos';
+import {repeatRoutes} from './routes/repeat';
+import {visitRoutes} from './routes/visits';
 import {whyNotRoutes} from './routes/why-not';
 import {webhookRoutes} from './routes/webhooks';
 
@@ -79,6 +82,8 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /schedules/holidays, /schedules/:id/holidays  public holidays as days off  routes/schedule-holidays.ts
  *   GET  /why-not       why a time can't be booked               routes/why-not.ts
+ *   GET  /repeat/:slug  the dates of a booking that repeats      routes/repeat.ts
+ *   *    /visits        bookings made in one go, together        routes/visits.ts
  *   *    /limit-groups/... one limit over several services       routes/limit-groups.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
@@ -196,6 +201,9 @@ export const app = new Hono()
   .route('/schedules', scheduleRoutes)
   .route('/limit-groups', limitGroupRoutes)
   .route('/why-not', whyNotRoutes)
+  .route('/repeat', repeatRoutes)
+  .route('/combos', comboRoutes)
+  .route('/visits', visitRoutes)
   .route('/time-off', timeOffRoutes)
   .route('/calendars', calendarRoutes)
   .route('/hosts', hostRoutes)

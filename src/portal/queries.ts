@@ -139,6 +139,9 @@ export const myBookingsQuery = (when: 'upcoming' | 'past') =>
     getNextPageParam: last => last.nextCursor ?? undefined,
   });
 
+/** The bookings made in one go with this one. Under `bookings`: a change to any booking reads it again. */
+export const bookingVisitsQuery = (id: number) => queryOptions({queryKey: ['bookings', 'visits', id], queryFn: () => bookingApi.bookingVisits(id)});
+
 /** `/dashboard/bookings`: the agenda, keyset paged, filters in the key. */
 export const bookingsQuery = (filter: BookingFilter) =>
   infiniteQueryOptions({
@@ -251,14 +254,14 @@ export const staffServicesQuery = queryOptions({
 
 /** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones my own booking can move to. Always read again: others book meanwhile. */
 export const staffSlotsQuery = (
-  source: {kind: 'service'; id: number; hostId: number | null; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; id: number},
+  source: {kind: 'service'; id: number; hostId: number | null; hostIds?: number[]; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; id: number},
   days: {from: string; to: string; tz: string}
 ) =>
   queryOptions({
     queryKey: ['bookings', 'slots', source, days],
     queryFn: () =>
       source.kind === 'service'
-        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId)
+        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId, source.hostIds)
         : source.kind === 'booking'
           ? bookingApi.bookingSlots(source.id, days, source.hostId)
           : bookingApi.mySlots(source.id, days),
@@ -361,6 +364,13 @@ export const hostsQuery = queryOptions({
   queryFn: () => read<UsersPage>(api.admin.users.$get({query: {before: '', email: '', status: 'active'}})),
   staleTime: 60_000,
 });
+
+/** A host's services that can be combined with one another (`null` = the viewer's own). */
+export const combosQuery = (hostId: number | null) =>
+  queryOptions({
+    queryKey: ['appointments', 'combos', hostId ?? 'me'],
+    queryFn: () => bookingApi.combos(hostId ?? undefined),
+  });
 
 /** A host's availability schedules (`null` = the viewer's own), the default first. Small: one page. */
 export const schedulesQuery = (ownerId: number | null) =>

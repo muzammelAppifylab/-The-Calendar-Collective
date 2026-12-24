@@ -1,4 +1,4 @@
-import type {AppointmentType, BookingStatus, LocationKind} from '../lib/booking';
+import type {AppointmentType, Assignment, BookingStatus, LocationKind} from '../lib/booking';
 import {Icon, type IconName, type Tone} from './ui';
 
 /**
@@ -128,3 +128,11 @@ export function whenChip(start: string, end: string, now: number): {label: strin
   if (minutes > 0 && minutes <= 60) return {label: `In ${minutes} min`, now: false};
   return null;
 }
+
+/** Who meets the guest, on a service's card. */
+export const ASSIGNMENT_LABELS: Record<Assignment, string> = {
+  SINGLE: 'One host',
+  ROUND_ROBIN: 'Round robin',
+  COLLECTIVE: 'Collective',
+  FIXED_ROTATING: 'Fixed host and round robin',
+};

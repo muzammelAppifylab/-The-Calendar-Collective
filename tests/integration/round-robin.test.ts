@@ -96,7 +96,7 @@ describe.skipIf(!DATABASE_URL)('round robin and collective (integration, real Po
     pool = [await userId('host@example.test'), await userId('other@example.test'), ...(await Promise.all([3, 4, 5].map(n => userId(`p${n}@example.test`))))];
   });
 
-  const makePool = async (over: Record<string, unknown> = {}, hosts = pool.map(userId => ({userId}))) => {
+  const makePool = async (over: Record<string, unknown> = {}, hosts: {userId: number; share?: number}[] = pool.map(userId => ({userId}))) => {
     const made = await admin.post('/site-api/appointments/manage', appointment({assignment: 'ROUND_ROBIN', hosts, ...over}));
     expect(made.status).toBe(201);
     return (made.json.appointment as {id: number}).id;
@@ -195,6 +195,27 @@ describe.skipIf(!DATABASE_URL)('round robin and collective (integration, real Po
     // Now 3 vs 1: the top-priority host counts again.
     expect((await book({start: slot(12)})).status).toBe(201);
     expect((await db.booking.findFirstOrThrow({where: {startsAt: new Date(slot(12))}, select: {hostId: true}})).hostId).toBe(pool[0]);
+  });
+
+  it('by share: a host with three parts of four gets three meetings of four; a new share keeps the counts', async () => {
+    const id = await makePool({rrMode: 'SHARE'}, [
+      {userId: pool[0]!, share: 75},
+      {userId: pool[1]!, share: 25},
+    ]);
+    for (const hour of [8, 9, 10, 11, 12, 13, 14, 15]) expect((await book({start: slot(hour)})).status).toBe(201);
+    const counts = await standings(id);
+    expect([counts.get(pool[0]!), counts.get(pool[1]!)]).toEqual([6, 2]);
+    // The other one is away: their part goes to whoever is free, nobody is turned down.
+    await db.busyBlock.create({data: {hostId: pool[0]!, startsAt: new Date(slot(17)), endsAt: new Date(slot(20))}});
+    for (const hour of [17, 18, 19]) expect((await book({start: slot(hour)})).status).toBe(201);
+    expect((await standings(id)).get(pool[1]!)).toBe(5);
+    const edited = await admin.request('PATCH', `/site-api/appointments/manage/${id}`, {hosts: [{userId: pool[0], share: 10}, {userId: pool[1], share: 90}]});
+    expect((edited.json.appointment as {rrMode: string; hosts: {share: number; rrCount: number}[]}).hosts.map(h => [h.share, h.rrCount])).toEqual([[10, 6], [90, 5]]);
+    // 11 meetings, 90% of them theirs: they are far behind now.
+    expect((await book({start: slot(21)})).status).toBe(201);
+    expect((await standings(id)).get(pool[1]!)).toBe(6);
+    const wrong = await admin.request('PATCH', `/site-api/appointments/manage/${id}`, {hosts: [{userId: pool[0], share: 0}]});
+    expect([wrong.status, Object.keys(wrong.json.fields as object)]).toEqual([422, ['hosts']]);
   });
 
   it('a reschedule keeps the host when free, else hands the meeting (and the count) on', async () => {

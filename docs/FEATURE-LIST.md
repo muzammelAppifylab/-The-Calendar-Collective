@@ -125,16 +125,16 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C5 | One fixed host plus one rotating host | Missing | M |  |
+| [ ] | C5 | One fixed host plus one rotating host | Missing | M | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | C8 | Meeting polls | Missing | M | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet |
-| [ ] | K1 | Recurring bookings (weekly, monthly) | Missing | L |  |
+| [ ] | K1 | Recurring bookings (weekly, monthly) | Missing | L | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K5 | Instant meeting: "Connect now" | Missing | M | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet; the pages ask every few seconds, they don't use live updates |
-| [ ] | K6 | Several services back to back in one booking | Missing | M |  |
-| [ ] | K7 | Client chooses several hosts in one link | Missing | M |  |
-| [ ] | K13 | Each rotating host has their own place or link | Missing | S |  |
+| [ ] | K6 | Several services back to back in one booking | Missing | M | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
+| [ ] | K7 | Client chooses several hosts in one link | Missing | M | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
+| [ ] | K13 | Each rotating host has their own place or link | Missing | S | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K15 | Waiting list | Missing | M | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet |
 | [ ] | K16 | Events with a sign-up page, agenda and tickets | Missing | L |  |
-| [ ] | K29 | Give one host more bookings than another, by percent | Partly | S | Priority 1 to 5 exists |
+| [ ] | K29 | Give one host more bookings than another, by percent | Partly | S | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K63 | A room without a booking | Missing | S | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet; a real room needs the owner's meetings package |
 
 ### B6. Messages (9)

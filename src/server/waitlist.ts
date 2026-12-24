@@ -5,7 +5,7 @@ import {sha256Hex} from '../platform/auth/encoding';
 import type {PrismaClient} from '../platform/db';
 import {formatWhen, sendNotice, signedToken} from './booking-notices';
 import {maskEmail} from './booking-queries';
-import {loadBookableAppointment, loadIntervals, type LiveAppointment, slotsOf} from './routes/appointments';
+import {loadBookableAppointment, loadIntervals, type LiveAppointment, slotsOf, waitOf} from './routes/appointments';
 import {loadBookingSettings} from './routes/booking-settings';
 import {keepSeat} from './routes/bookings';
 import {signedRef} from './signed-ref';
@@ -116,7 +116,7 @@ const PER_RUN = 10;
 export async function offerTimes(db: PrismaClient, appointmentId: number): Promise<number> {
   const service = await db.appointment.findFirst({where: {id: appointmentId, status: 'LIVE', waitMin: {gt: 0}, waitlist: {some: {}}}, select: {slug: true}});
   const a = service && (await loadBookableAppointment(db, service.slug));
-  if (!a?.waitMin) return 0;
+  if (!a || !waitOf(a)) return 0;
   const now = new Date();
   const today = dateIn(now, a.timezone);
   const waiting = await db.waitlistEntry.findMany({

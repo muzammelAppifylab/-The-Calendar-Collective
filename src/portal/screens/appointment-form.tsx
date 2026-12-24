@@ -4,6 +4,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type AppointmentAdmin,
+  type Assignment,
   type BookingLayout,
   BOOKING_LIMITS as L,
   cutoffText,
@@ -27,7 +28,7 @@ import {isPriced, keepOffered, type LengthPrice, type PayWhere} from '../../lib/
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
-import {formatMoney, LOCATION_ICONS, LOCATION_LABELS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
+import {ASSIGNMENT_LABELS, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {
   checkOverrides,
   checkWeek,
@@ -43,9 +44,11 @@ import {
   weeklyPayload,
 } from '../hours-editor';
 import {checkExtras, type Extra, ExtraHoursEditor, extrasOf, extrasPayload, LimitInputs, LIMIT_KEYS, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, limitValuesOf} from '../hours-extras';
-import {browserTimeZone, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
+import {checkPool, PoolEditor, poolPayload, type PoolRow, poolRows} from '../pool-editor';
+import {browserTimeZone, combosQuery, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useMe} from '../shared';
 import {LengthPrices} from './length-prices';
+import {ComboField, combosOf, notTogether, RepeatField} from '../together-editor';
 import {
   Button,
   Checkbox,
@@ -224,20 +227,22 @@ const EMPTY = {
   position: '0',
   assignment: 'SINGLE',
   rrMode: 'AVAILABILITY',
+  /** '' = every host joins. */
+  chooseMin: '',
+  chooseMax: '',
+  /** '' = one visit at a time. */
+  seriesMax: '',
+  /** The ids of the services it can be combined with: '3,8'. */
+  combos: '',
 };
 type Values = typeof EMPTY;
-/** A row of the host pool editor (round robin, collective). */
-type PoolRow = {userId: number; name: string; priority: number; active: boolean};
 
 const ASSIGNMENT_OPTIONS = [
   {value: 'SINGLE', label: 'One host'},
   {value: 'ROUND_ROBIN', label: 'Round robin: the next free host from a pool'},
   {value: 'COLLECTIVE', label: 'Collective: every host in the pool together'},
+  {value: 'FIXED_ROTATING', label: 'Fixed and round robin: the same host every time, and the next free one'},
 ];
-const PRIORITY_OPTIONS = Array.from({length: L.priority.max - L.priority.min + 1}, (_, i) => {
-  const n = L.priority.max - i;
-  return {value: String(n), label: n === L.priority.max ? `${n} (highest)` : n === L.priority.min ? `${n} (lowest)` : String(n)};
-});
 
 const RULES = {
   title: [rules.required('Enter a title, like “Intro call”.'), rules.maxLength(L.title, `A title needs 1 to ${L.title} characters.`)],
@@ -415,8 +420,12 @@ function fromAppointment(a: AppointmentAdmin) {
       position: String(a.position),
       assignment: a.assignment,
       rrMode: a.rrMode,
+      chooseMin: a.chooseMin ? String(a.chooseMin) : '',
+      chooseMax: a.chooseMax ? String(a.chooseMax) : '',
+      seriesMax: a.seriesMax ? String(a.seriesMax) : '',
+      combos: a.combos.join(),
     } satisfies Values,
-    pool: a.hosts.map(h => ({userId: h.userId, name: h.name, priority: h.priority, active: h.active})),
+    pool: poolRows(a),
     week: weekOf(a.weeklyHours),
     overrides: overridesOf(a.dateOverrides),
     extras: extrasOf(a.extraHours),
@@ -624,6 +633,8 @@ export function AppointmentDrawer({
     ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
     enabled: open && canPickSchedule && hostNumber !== null,
   });
+  const combos = useQuery({...combosQuery(hostNumber === viewerId ? null : hostNumber), enabled: open && v.assignment === 'SINGLE' && hostNumber !== null});
+  const combinable = v.assignment === 'SINGLE' ? combos.data?.services.filter(s => s.id !== editing?.id) : undefined;
   // The host's list arrived: a new appointment takes the default; a schedule that isn't this host's
   // (the host changed) gives way to the new host's default, or the appointment's own hours.
   useEffect(() => {
@@ -666,7 +677,8 @@ export function AppointmentDrawer({
     if (v.group && !String(v.capacity).trim()) errors.capacity = `Enter the seats per slot (${L.capacity.min + 1} or more for a group).`;
     if (isNew && v.reminder && !String(v.reminderMin).trim()) errors.reminderMin = 'Enter how many minutes before the reminder goes.';
     if (canPickHost && !v.hostId) errors.hostId = 'Choose a host.';
-    if (pooled && !pool.some(h => h.active)) errors.hosts = 'Add at least one host who takes bookings.';
+    const poolError = pooled ? checkPool(String(v.assignment), pool, String(v.rrMode)) : null;
+    if (poolError) errors.hosts = poolError;
     // Its own hours count only while no schedule is linked (they are hidden and not sent then).
     const weekError = scheduleId ? null : checkWeek(week);
     if (weekError) errors.weeklyHours = weekError;
@@ -719,7 +731,9 @@ export function AppointmentDrawer({
         ? {
             assignment: v.assignment as AppointmentPayload['assignment'],
             rrMode: v.rrMode as AppointmentPayload['rrMode'],
-            hosts: pooled ? pool.map(h => ({userId: h.userId, priority: h.priority, active: h.active})) : [],
+            hosts: pooled ? poolPayload(pool) : [],
+            chooseMin: v.assignment === 'COLLECTIVE' && v.chooseMin ? Number(v.chooseMin) : null,
+            chooseMax: v.assignment === 'COLLECTIVE' && v.chooseMin ? Number(v.chooseMax) : null,
           }
         : {}),
       description: String(v.description).trim(),
@@ -736,6 +750,9 @@ export function AppointmentDrawer({
       allowGuests: Boolean(v.allowGuests),
       allowRepeat: Boolean(v.allowRepeat),
       maxUpcoming: v.allowRepeat && v.maxUpcoming ? Number(v.maxUpcoming) : null,
+      seriesMax: Number(v.seriesMax) || 0,
+      // Not read yet, or a team's: left as it is.
+      ...(combinable ? {combos: combosOf(String(v.combos), combinable)} : {}),
       allowCancel: Boolean(v.allowCancel),
       allowMove: Boolean(v.allowMove),
       movePastDays: v.allowMove ? Number(v.movePastDays) : 0,
@@ -900,19 +917,6 @@ export function AppointmentDrawer({
     if (current && !list.some(o => o.value === String(current.id))) list.unshift({value: String(current.id), label: current.name});
     return [{value: '', label: 'Choose a host…'}, ...list];
   }, [hosts.data, editing]);
-
-  const poolOptions = useMemo(() => {
-    const taken = new Set(pool.map(h => h.userId));
-    const list = (hosts.data?.users ?? []).filter(u => !taken.has(u.id)).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
-    return [{value: '', label: pool.length >= L.poolHosts ? `At most ${L.poolHosts} hosts` : 'Add a host…'}, ...list];
-  }, [hosts.data, pool]);
-  const addToPool = (value: string) => {
-    const user = (hosts.data?.users ?? []).find(u => String(u.id) === value);
-    if (!user || pool.length >= L.poolHosts) return;
-    setPool(current => [...current, {userId: user.id, name: user.name || `User ${user.id}`, priority: L.priority.default, active: true}]);
-  };
-  const setPoolRow = (userId: number, patch: Partial<PoolRow>) =>
-    setPool(current => current.map(h => (h.userId === userId ? {...h, ...patch} : h)));
 
   const scheduleOptions = useMemo(() => {
     const list = (schedules.data?.items ?? []).map(item => ({
@@ -1205,56 +1209,29 @@ export function AppointmentDrawer({
                 Saving gives {upcoming.data!.bookings === 1 ? 'it' : 'them'} to the new host. Clients with an email and both hosts are told.
               </Notice>
             )}
-            {pooled && v.assignment === 'ROUND_ROBIN' && (
-              <RadioCards
-                legend="How meetings are shared"
-                name="rr-mode"
-                value={v.rrMode as 'AVAILABILITY' | 'EQUAL'}
-                onChange={mode => form.set('rrMode', mode)}
-                options={[
-                  {value: 'AVAILABILITY', title: 'Most availability', description: 'Any free host, by priority, then whoever waited longest.'},
-                  {value: 'EQUAL', title: 'Equal distribution', description: 'A host 3 meetings ahead waits until the others catch up.'},
-                ]}
-              />
-            )}
             {pooled && (
-              <div className="form-stack" data-invalid={err('hosts') ? '' : undefined}>
-                <p className="muted">
-                  {v.assignment === 'ROUND_ROBIN'
-                    ? 'Guests see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.'
-                    : 'Guests see a time only when every host is free; all of them join the meeting.'}{' '}
-                  The appointment’s hours apply to every host; each host’s own bookings, time off and limits count too.
-                </p>
-                {pool.map(h => (
-                  <div key={h.userId} className="pool-row">
-                    <span>{h.name}</span>
-                    {v.assignment === 'ROUND_ROBIN' && (
-                      <Select
-                        aria-label={`Priority of ${h.name}`}
-                        value={String(h.priority)}
-                        onChange={event => setPoolRow(h.userId, {priority: Number(event.target.value)})}
-                        options={PRIORITY_OPTIONS}
-                      />
-                    )}
-                    <Checkbox label="Takes bookings" checked={h.active} onChange={on => setPoolRow(h.userId, {active: on})} />
-                    <Button type="button" variant="ghost" onClick={() => setPool(current => current.filter(x => x.userId !== h.userId))}>
-                      Remove
-                    </Button>
-                  </div>
-                ))}
-                <Select aria-label="Add a host" value="" onChange={event => addToPool(event.target.value)} options={poolOptions} disabled={hosts.isPending || pool.length >= L.poolHosts} />
-                {err('hosts') && (
-                  <p className="field-error" id="f-hosts-error">
-                    {err('hosts')}
-                  </p>
-                )}
-              </div>
+              <PoolEditor
+                assignment={v.assignment as Exclude<Assignment, 'SINGLE'>}
+                rrMode={String(v.rrMode)}
+                onMode={mode => form.set('rrMode', mode)}
+                pool={pool}
+                setPool={setPool}
+                people={hosts.data?.users ?? []}
+                places={places.map(p => p.kind)}
+                loading={hosts.isPending}
+                error={err('hosts') ?? err('chooseMax')}
+                choose={{min: String(v.chooseMin), max: String(v.chooseMax)}}
+                onChoose={next => {
+                  form.set('chooseMin', next.min);
+                  form.set('chooseMax', next.max);
+                }}
+              />
             )}
           </div>
         ) : (
           <p className="muted">
             {editing && editing.assignment !== 'SINGLE'
-              ? `${editing.assignment === 'ROUND_ROBIN' ? 'Round robin' : 'Collective'} among ${editing.hosts.map(h => h.name).join(', ')}.`
+              ? `${ASSIGNMENT_LABELS[editing.assignment]} among ${editing.hosts.map(h => h.name).join(', ')}.`
               : editing?.host && editing.host.id !== viewerId
                 ? `Hosted by ${editing.host.name}.`
                 : 'You host it.'}
@@ -1270,8 +1247,10 @@ export function AppointmentDrawer({
   const lengths = oneToOne ? [...new Set([durationMin, ...extraDurations])] : [];
   const paid = isPriced({priceKeys, lengthPrices: keepOffered(lengthPrices, lengths)});
   // As the server decides (`connectAllowed`): free, one client, one host, the site's own room, no account.
-  const connectPossible = !paid && !v.group && v.assignment !== 'COLLECTIVE' && !v.requireAccount && places.some(p => p.kind === 'PLATFORM_MEETING');
+  const connectPossible = !paid && !v.group && v.assignment !== 'COLLECTIVE' && v.assignment !== 'FIXED_ROTATING' && !v.requireAccount && places.some(p => p.kind === 'PLATFORM_MEETING');
   const offersPossible = !paid && !(v.group && !pooled);
+  /** Why it can't be booked several times over in one go; null = it can. */
+  const alone = notTogether({paid, group: Boolean(v.group) && !pooled, approval: v.approval !== 'OFF', offers: offersPossible && v.offerTimes !== '0'});
   const cutoffMin = String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : L.changeCutoffMin;
   const domains = parseDomains(String(v.emailDomains)).domains;
   const invalid = (...names: string[]) => names.some(name => Boolean(err(name)));
@@ -1414,8 +1393,10 @@ export function AppointmentDrawer({
         summary={words([
           v.emailRule === 'ANY' ? 'Any email address' : !domains.length ? 'Domains to add' : `${v.emailRule === 'ALLOW' ? 'Only' : 'Not'} ${domains.slice(0, 2).join(', ')}${domains.length > 2 ? ` and ${domains.length - 2} more` : ''}`,
           v.allowRepeat ? (v.maxUpcoming ? `up to ${v.maxUpcoming} upcoming each` : 'several times ahead') : 'one upcoming booking each',
+          Boolean(v.seriesMax) && !alone && `may repeat up to ${v.seriesMax} times`,
+          Boolean(combinable && combosOf(String(v.combos), combinable).length) && !alone && 'with other services',
         ])}
-        invalid={invalid('emailRule', 'emailDomains')}>
+        invalid={invalid('emailRule', 'emailDomains', 'seriesMax', 'combos')}>
         <div className="form-stack">
           <Field id="f-emailRule" label="Email addresses" error={err('emailRule')}>
             <Select
@@ -1447,6 +1428,17 @@ export function AppointmentDrawer({
               ]}
             />
           </Field>
+          {(v.assignment === 'SINGLE' || v.assignment === 'ROUND_ROBIN') && (
+            <RepeatField
+              value={String(v.seriesMax)}
+              onChange={value => form.set('seriesMax', value)}
+              why={alone}
+              windowDays={v.windowKind === 'DATES' ? null : Number(v.bookingWindowDays) || null}
+              maxUpcoming={v.allowRepeat && v.maxUpcoming ? Number(v.maxUpcoming) : null}
+              error={err('seriesMax')}
+            />
+          )}
+          {combinable && <ComboField value={String(v.combos)} onChange={value => form.set('combos', value)} why={alone} choices={combinable} error={err('combos')} />}
         </div>
       </FormGroup>
 
@@ -1683,7 +1675,7 @@ export function AppointmentDrawer({
           <Field id="f-holdMin" label="Keep the time while they fill in the form" error={err('holdMin')} hint={v.holdMin === '0' ? undefined : 'Nobody else can choose that time meanwhile.'}>
             <Select {...fld('holdMin')} options={withSaved(HOLD_MINUTES, v.holdMin).map(n => ({value: String(n), label: n ? `${n} minutes` : 'No'}))} />
           </Field>
-          <Field id="f-waitMin" label="Waiting list" error={err('waitMin')} hint={v.waitMin === '0' ? undefined : 'When a time opens, the first person it suits gets an email. Not booked in that time, it goes to the next one.'}>
+          <Field id="f-waitMin" label="Waiting list" error={err('waitMin')} hint={v.waitMin === '0' ? undefined : v.assignment === 'COLLECTIVE' && v.chooseMin ? 'Not used while clients choose who joins.' : 'When a time opens, the first person it suits gets an email. Not booked in that time, it goes to the next one.'}>
             <Select {...fld('waitMin')} options={L.waitMin.map(n => ({value: String(n), label: n ? `Yes, keep a time for ${durationText(n)}` : 'No'}))} />
           </Field>
           {connectPossible && (

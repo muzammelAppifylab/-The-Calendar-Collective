@@ -604,3 +604,23 @@
 .staff-times-none p {
   margin: 0;
 }
+
+/* The bookings made in one go with the one in the drawer. */
+.visit-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: 1.5rem;
+}
+
+.visit-list li > * {
+  vertical-align: middle;
+}
+
+.visit-list li > :first-child {
+  margin-inline-end: var(--space-3);
+}
+
+.visit-list li[aria-current] .num {
+  font-weight: 600;
+}

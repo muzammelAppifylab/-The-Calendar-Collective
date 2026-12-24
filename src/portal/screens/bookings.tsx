@@ -41,6 +41,7 @@ import {CorrectEmail} from './booking-email';
 import {PayAtLocation, paymentText, refundNote} from './booking-pay';
 import {BookingGuests, HostAbsence} from './booking-guests';
 import {BookingRatingCard} from './ratings';
+import {BookingVisits} from './booking-visits';
 import {BulkBar, useBulk} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
@@ -645,6 +646,11 @@ export function Bookings() {
                         </Badge>
                       </p>
                     )}
+                    {b.set && (
+                      <p className="bk-mark">
+                        <Badge icon="calendar">{`Part of a set, no. ${b.set.position}`}</Badge>
+                      </p>
+                    )}
                     {b.moveAsked && (
                       <p className="bk-mark">
                         <Badge icon="clock">Asked for a new time</Badge>
@@ -908,6 +914,7 @@ export function Bookings() {
             <PayAtLocation key={`pay-${d.id}`} booking={d} canManage={canManage} />
             <BookingRatingCard booking={d} />
             <HostAbsence booking={d} />
+            {d.set && <BookingVisits key={`visits-${d.id}`} booking={d} canManage={canManage} />}
             <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />
             <HostNote key={`note-${d.id}`} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />
             <Card title="Answers">
