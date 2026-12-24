@@ -102,6 +102,8 @@ export interface AutomationRule {
   subject: string;
   body: string;
   active: boolean;
+  /** A client's "before it starts" email with a "Yes, I'm coming" button. */
+  askAttending: boolean;
   position: number;
   updatedAt: string;
 }

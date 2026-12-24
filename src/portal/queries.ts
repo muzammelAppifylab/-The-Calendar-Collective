@@ -263,6 +263,12 @@ export const staffSlotsQuery = (
     staleTime: 0,
   });
 
+/** Who may not book online (staff who manage every booking). */
+export const blockedClientsQuery = queryOptions({
+  queryKey: ['blocked-clients'],
+  queryFn: () => bookingApi.blockedClients(),
+});
+
 /** Who a booking may be handed to. */
 export const handoverHostsQuery = (id: number) =>
   queryOptions({

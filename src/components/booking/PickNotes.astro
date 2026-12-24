@@ -1,0 +1,40 @@
+---
+/**
+ * Above the calendar (`/book/<slug>/`, `/embed/<slug>/`): how long, when there is a choice; and the lines
+ * `src/lib/booking-flow.ts` shows there: why a time is gone, and that another time is being offered.
+ */
+import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/booking';
+
+interface Props {
+  appointment: PublicAppointment;
+}
+
+const {appointment} = Astro.props;
+const durations = appointment.durationOptions?.length ? appointment.durationOptions : [appointment.durationMin];
+const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
+---
+
+<p class="notice notice-error bk-pick-note" data-pick-status role="alert" hidden></p>
+{
+  offers && (
+    <p class="notice bk-pick-note" data-offer-note hidden>
+      Choose another time that suits you too.{' '}
+      <button class="button link" type="button" data-offer-back>
+        Back to your details
+      </button>
+    </p>
+  )
+}
+{
+  durations.length > 1 && (
+    <fieldset class="bk-choices bk-durations" data-durations>
+      <legend>How long?</legend>
+      {durations.map((d, i) => (
+        <label class="bk-choice">
+          <input type="radio" name="duration" value={d} checked={i === 0} />
+          <span>{durationText(d)}</span>
+        </label>
+      ))}
+    </fieldset>
+  )
+}

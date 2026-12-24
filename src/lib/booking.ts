@@ -4,6 +4,7 @@
  * rules the forms mirror. Browser-safe: no server code. Every route is documented in
  * `docs/API.md`.
  */
+import type {ApprovalRule} from './approval';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -140,15 +141,15 @@ export const ANSWER_URL_RE = /^https?:\/\/[^\s/$.?#][^\s]*$/i;
 /** Most characters a one-line answer may have (a paragraph: `answer`). */
 export const ANSWER_LINE_MAX = 300;
 
-export const BOOKING_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT', 'CANCELLED', 'NO_SHOW'] as const;
+export const BOOKING_STATUSES = ['CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL', 'CANCELLED', 'NO_SHOW'] as const;
 export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 
 /** Admin list filters (`GET /site-api/bookings/admin?when=`). */
 export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 
-/** What staff still have to do about a booking (`?needs=`): send a payment back, or give it to a host who is still here. */
-export const BOOKING_NEEDS = ['refund', 'host'] as const;
+/** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, or answer a request. */
+export const BOOKING_NEEDS = ['refund', 'host', 'answer'] as const;
 export type BookingNeed = (typeof BOOKING_NEEDS)[number];
 
 /** Which email addresses may book: any, only those at the domains listed, or any but those. */
@@ -239,6 +240,15 @@ export const BOOKING_LIMITS = {
   utmValue: 100,
   /** The owner's own word for "host", "guest" or "appointment". */
   word: 30,
+  /** A booking that starts in less than this waits for its host (`approval: SHORT_NOTICE`), in minutes: 1 hour to 30 days. */
+  approvalNoticeMin: {min: 60, max: 43200, default: 1440},
+  /** Times a client may offer for the host to pick from (0 = off). */
+  offerTimes: {min: 2, max: 10},
+  /** Minutes a time is kept for somebody filling in the form (0 = off). */
+  holdMin: {min: 0, max: 15},
+  /** People who may not book online: how many the site keeps, and the note on one. */
+  blockedClients: 1000,
+  blockedNote: 200,
 } as const;
 
 /**
@@ -371,6 +381,14 @@ export interface PublicAppointment {
   policyText: string;
   /** The picture above the page; null = none. */
   bannerUrl: string | null;
+  /** When a booking waits for its host's yes; `OFF` for a paid service. */
+  approval: ApprovalRule;
+  /** `SHORT_NOTICE`: how soon before its start a booking waits (minutes). */
+  approvalNoticeMin: number;
+  /** Times a client may offer at once (0 = one time only). */
+  offerTimes: number;
+  /** Minutes a chosen time is kept while the form is filled in (0 = not kept). */
+  holdMin: number;
 }
 
 export interface Slot {
@@ -430,6 +448,8 @@ export interface BookingView {
   policyText: string;
   /** Its calendar entry's title and text, as the owner wrote them; `text` null = nothing of their own. */
   calendar: CalendarWords;
+  /** A request that offers several times: every start, `startsAt` first. Read with its link only. */
+  offers?: string[];
 }
 
 export interface CalendarWords {
@@ -502,6 +522,12 @@ export interface AppointmentAdmin extends AppointmentSummary {
   emailRule: EmailRule;
   emailDomains: string[];
   hideAddress: boolean;
+  /** Clients sign in to book. */
+  requireAccount: boolean;
+  approval: ApprovalRule;
+  approvalNoticeMin: number;
+  offerTimes: number;
+  holdMin: number;
   calendarTitle: string;
   calendarText: string;
   banner: {fileId: string; url: string} | null;
@@ -599,7 +625,7 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
-  /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed). */
+  /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed); of a request: `declined`, `withdrawn` (by the client) or `not_answered`. */
   cancelReason: string | null;
   /** The reason typed when cancelling (plain text: shown as text, never as markup). */
   cancelNote: string | null;
@@ -618,6 +644,8 @@ export interface BookingAdminRow {
   staffMade: boolean;
   /** The client's details were erased when they asked. */
   erased: boolean;
+  /** The client pressed "Yes, I'm coming" for this time. */
+  attending: boolean;
 }
 
 /** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
@@ -660,6 +688,10 @@ export interface BookingAdminDetail extends BookingAdminRow {
   bookedBy: string | null;
   /** The campaign tags of the link it was booked through; null = none. */
   utm: Utm | null;
+  /** A request: the times the client offered (one or more; the first is `startsAt`). Else empty. */
+  offers: string[];
+  /** A request: it is refused by itself when nobody answers by then; null = not a request. */
+  answerBy: string | null;
 }
 
 /** Campaign tags (`utm_source` …) as saved on a booking: only the ones the link had. */
@@ -774,6 +806,8 @@ export interface CalendarConnection {
 
 export interface BookingSettings {
   guestBookingEnabled: boolean;
+  /** People without an account may book and pay for a paid service too (only while `guestBookingEnabled`). */
+  guestPayEnabled: boolean;
   /** How clients reach the business (they see it; replies to booking emails go to the address); null = not given. */
   contactEmail: string | null;
   contactPhone: string | null;
@@ -800,11 +834,34 @@ export interface PlaceChange {
 }
 
 /** What waits for staff (`GET /site-api/bookings/admin/attention`), each counted to 100 at most. */
+/** One entry of the block list (`GET /site-api/blocked-clients`). */
+export interface BlockedClient {
+  id: number;
+  /** An address (masked without `site:booking:emails`) or a domain. */
+  value: string;
+  note: string;
+  createdAt: string;
+}
+
+/** What the "Yes, I'm coming" page shows (`GET /site-api/bookings/coming/:ref`): nothing about the client. */
+export interface ComingBooking {
+  status: BookingStatus;
+  startsAt: string;
+  endsAt: string;
+  timezone: string;
+  title: string;
+  tag: number | null;
+  /** They have said so already. */
+  attending: boolean;
+}
+
 export interface BookingAttention {
   /** Cancelled bookings whose payment still has to go back. */
   refunds: number;
   /** Upcoming bookings whose host's account is no longer active. */
   hostless: number;
+  /** Requests that wait for a host's yes or no. */
+  requests: number;
 }
 
 /** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */

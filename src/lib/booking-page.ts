@@ -2,7 +2,7 @@
  * Small rules of the booking page that the server, the page's script and the dashboard's forms share. Browser-safe and
  * pure: no database, no clock, no DOM.
  */
-import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, type QuestionKind, type Utm} from './booking';
+import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, type PublicAppointment, type QuestionKind, type Utm} from './booking';
 
 /* -------------------------- follow-on questions -------------------------- */
 
@@ -194,3 +194,28 @@ export function sayWith(own: OwnWords | null | undefined): (text: string) => str
 
 /** `<html data-theme>` of the booking pages: null follows the visitor's own setting. */
 export const themeAttr = (theme: BookingTheme | undefined): 'light' | 'dark' | null => (theme === 'DARK' ? 'dark' : theme === 'AUTO' ? null : 'light');
+
+/* ------------------------------ what the page's script reads ------------------------------ */
+
+/** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */
+export function bookingData(a: PublicAppointment, own: OwnWords | null | undefined): Record<string, string | number | undefined> {
+  const words = own && (own.wordHost || own.wordGuest || own.wordEvent) ? JSON.stringify({wordHost: own.wordHost, wordGuest: own.wordGuest, wordEvent: own.wordEvent}) : undefined;
+  return {
+    'data-slug': a.slug,
+    'data-title': a.title,
+    'data-host': a.host?.name ?? '',
+    'data-capacity': a.capacity,
+    'data-window': a.bookingWindowDays,
+    'data-from': a.bookingFrom ?? undefined,
+    'data-until': a.bookingUntil ?? undefined,
+    'data-zone': a.lockTimezone ? a.timezone : undefined,
+    'data-places': a.locations.length,
+    'data-guest': a.guestBookingAllowed ? '1' : '0',
+    'data-paid': a.free ? '0' : '1',
+    'data-approval': a.approval,
+    'data-approval-notice': a.approvalNoticeMin,
+    'data-offer-times': a.offerTimes,
+    'data-hold': a.holdMin,
+    'data-words': words,
+  };
+}

@@ -98,14 +98,15 @@ export const PAID_SLOT_TAKEN = 'paid_slot_taken';
  * The booking this checkout pays for: the one whose `checkout_id` is this checkout (set by OUR route).
  * When that write was lost after the checkout started, the booking our route named in the checkout's
  * metadata (the platform signs the event, and only our server writes the metadata), if it has no checkout
- * yet, is for this price and was made by this buyer. Another checkout never takes over a booking's.
+ * yet, is for this price and was made by this buyer (a guest's: by nobody signed in, as the checkout was). Another
+ * checkout never takes over a booking's.
  */
 async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, checkout: Checkout) {
   const byCheckout = await db.booking.findUnique({where: {checkoutId: checkout.id}, select: {id: true, priceKey: true}});
   if (byCheckout) return byCheckout.priceKey === checkout.price ? byCheckout.id : null;
   const id = userIdOf(checkout.metadata?.bookingId);
   const buyer = userIdOf(checkout.customerRef);
-  if (!id || !buyer) return null;
+  if (!id || (!buyer && checkout.customerRef)) return null;
   const named = await db.booking.findFirst({
     where: {id, checkoutId: null, priceKey: checkout.price, userId: buyer},
     select: {id: true},
@@ -241,7 +242,8 @@ async function settlePaid(
               "hold_expires_at" = NULL, "version" = x."version" + 1, "updated_at" = now()
             FROM "bookings" me JOIN "appointments" ap ON ap."id" = me."appointment_id"
             WHERE me."id" = ${id} AND (me."status" = 'PENDING_PAYMENT' OR (me."status" = 'CANCELLED' AND me."cancel_reason" = 'payment_timeout'))
-              AND x."id" <> me."id" AND x."appointment_id" = me."appointment_id" AND x."user_id" = me."user_id" AND x."status" = 'PENDING_PAYMENT'
+              AND x."id" <> me."id" AND x."appointment_id" = me."appointment_id" AND x."status" = 'PENDING_PAYMENT'
+              AND (x."user_id" = me."user_id" OR (me."user_id" IS NULL AND x."user_id" IS NULL AND x."email" = me."email"))
               AND (NOT ap."allow_repeat" OR x."starts_at" = me."starts_at")
             RETURNING x."id"
           ),

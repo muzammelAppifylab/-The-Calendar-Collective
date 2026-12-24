@@ -538,6 +538,41 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(callsTo(STRIPE, 'GET').length).toBe(reads);
   });
 
+  it('a guest pays without an account, when the owner allows it: the browser that booked sees it, nobody else', async () => {
+    await sellWith('stripe');
+    const guest = new Browser(app, '198.51.100.21');
+    const who = {firstName: 'Maria', lastName: 'Lopez', email: 'maria@example.test'};
+    expect((await book(guest, who)).json.error).toBe('sign_in_required');
+    expect((await owner.request('PUT', '/site-api/booking-settings', {guestPayEnabled: true})).status).toBe(200);
+    const made = await book(guest, who);
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const id = await lastBookingId();
+    const ref = (made.json.checkout as {ref: number}).ref;
+    // The claim is an http-only cookie, never in the answer.
+    const claim = made.headers.getSetCookie().find(line => line.startsWith('bk_claim='))!;
+    expect(claim).toMatch(/HttpOnly; SameSite=Lax; Secure$/);
+    expect(JSON.stringify(made.json)).not.toContain(claim.split(/[=;]/)[1]!);
+
+    // The checkout page and the thanks page are that browser's only.
+    expect((await guest.get(`/site-api/provider-checkout/${ref}`)).json.booking).toMatchObject({status: 'PENDING_PAYMENT'});
+    expect((await new Browser(app, '198.51.100.22').get(`/site-api/provider-checkout/${ref}`)).status).toBe(401);
+    expect((await member.get(`/site-api/provider-checkout/${ref}`)).status).toBe(404);
+    const forged = new Browser(app, '198.51.100.23');
+    forged.jar.set('bk_claim', `${id}.${'A'.repeat(43)}`);
+    expect((await forged.get(`/site-api/provider-checkout/${ref}`)).status).toBe(401);
+
+    // Somebody else typing the same address doesn't let the running hold go; the same browser may start again.
+    expect((await book(new Browser(app, '198.51.100.24'), who, slot(14))).status).toBe(409);
+    expect((await bookingOf(id)).status).toBe('PENDING_PAYMENT');
+
+    const checkout = await db.providerCheckout.findFirstOrThrow({select: {id: true, providerRef: true}});
+    Object.assign(fake.stripeSessions.get(checkout.providerRef!)!, {status: 'complete', paid: true});
+    const thanks = await guest.get(`/site-api/provider-checkout/${ref}`);
+    expect(thanks.json.booking).toMatchObject({status: 'CONFIRMED'});
+    expect(await bookingOf(id)).toMatchObject({status: 'CONFIRMED', needsRefund: false});
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {userId: true, email: true}})).toEqual({userId: null, email: 'maria@example.test'});
+  });
+
   it('Stripe: the webhook confirms before the thanks page; a refund is re-read and recorded', async () => {
     await sellWith('stripe');
     expect((await book(member)).status).toBe(201);

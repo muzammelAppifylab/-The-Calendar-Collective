@@ -52,7 +52,7 @@ const words: Record<typeof state, {title: string; lede: string}> = {
   },
   missing: {
     title: 'We could not find this payment',
-    lede: signInHref ? 'Sign in with the account you booked with to see it.' : 'If you paid, your receipt is in your email.',
+    lede: signInHref ? 'If you booked with an account, sign in to see it. If you paid, your receipt is in your email.' : 'If you paid, your receipt is in your email.',
   },
 };
 const {title, lede} = words[state];

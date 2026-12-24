@@ -61,8 +61,8 @@ export function Overview() {
   const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
   const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
-  const {refunds = 0, hostless = 0} = attention.data ?? {};
-  const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT');
+  const {refunds = 0, hostless = 0, requests = 0} = attention.data ?? {};
+  const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
   const recent = activity.data?.events.slice(0, 6) ?? [];
   const firstName = firstNameOf(viewer);
@@ -196,6 +196,18 @@ export function Overview() {
           {emailProblem.data.problem.message}
         </Notice>
       )}
+      {requests > 0 && (
+        <Notice
+          tone="info"
+          title={requests >= 100 ? '100 or more requests wait for your answer' : requests === 1 ? '1 request waits for your answer' : `${requests} requests wait for your answer`}
+          action={
+            <Link className={buttonClass({size: 'sm'})} to="/bookings" search={{needs: 'answer'}}>
+              Answer {requests === 1 ? 'it' : 'them'}
+            </Link>
+          }>
+          They aren’t booked until you approve them.
+        </Notice>
+      )}
       {hostless > 0 && (
         <Notice
           tone="warning"
@@ -257,7 +269,7 @@ export function Overview() {
               label="Today's bookings"
               icon="calendar-check"
               value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
-              hint={today.error ? 'Could not load' : 'Confirmed or unpaid'}
+              hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
               to="/bookings"
             />
             <Stat

@@ -54,6 +54,7 @@ interface RuleInput {
   trigger?: Trigger;
   offsetMin?: number;
   recipient?: Recipient;
+  askAttending?: boolean;
   subject?: string;
   body?: string;
   active?: boolean;
@@ -103,6 +104,10 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
       else input[key] = text;
     }
   }
+  if (has('askAttending')) {
+    if (typeof v.askAttending !== 'boolean') fields.askAttending = 'Choose on or off.';
+    else input.askAttending = v.askAttending;
+  }
   if (has('active')) {
     if (typeof v.active !== 'boolean') fields.active = 'Choose on or off.';
     else input.active = v.active;
@@ -116,6 +121,10 @@ function offsetProblem(trigger: Trigger, offsetMin: number): string | null {
   if (trigger === 'before_start' && offsetMin < L.beforeStartMin) return `Send it at least ${L.beforeStartMin} minutes before the start.`;
   return null;
 }
+
+/** Only a client's email before the start can ask whether they are coming. */
+const ASK_ONLY = 'Only an email to the client before the start can ask this.';
+const asksWrongly = (ask: boolean | undefined, trigger: Trigger, recipient: Recipient) => ask === true && (trigger !== 'before_start' || recipient !== 'guest');
 
 const ruleBody = (partial: boolean) =>
   validator('json', (value, c) => {
@@ -133,6 +142,7 @@ const ruleSelect = {
   subject: true,
   body: true,
   active: true,
+  askAttending: true,
   position: true,
   updatedAt: true,
 } satisfies Prisma.NotificationRuleSelect;
@@ -148,6 +158,7 @@ const toRule = (row: RuleRow): AutomationRule => ({
   subject: row.subject,
   body: row.body,
   active: row.active,
+  askAttending: row.askAttending,
   position: row.position,
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -244,6 +255,7 @@ export const automationRoutes = new Hono()
     const appointmentId = input.appointmentId ?? null;
     const wrongOffset = offsetProblem(input.trigger!, input.offsetMin!);
     if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
+    if (asksWrongly(input.askAttending, input.trigger!, input.recipient!)) return c.json(invalid({askAttending: ASK_ONLY}), 422);
     const [allowed, existing] = await Promise.all([
       scopeAllowed(db, appointmentId, scope),
       db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
@@ -262,6 +274,7 @@ export const automationRoutes = new Hono()
         subject: input.subject!,
         body: input.body!,
         active: input.active ?? true,
+        askAttending: input.askAttending ?? false,
         position: Math.min((existing[0]?.position ?? -1) + 1, L.position.max),
       },
       select: ruleSelect,
@@ -294,13 +307,14 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true, recipient: true}}) : null;
     if (!found) return notFound(c);
     const trigger = found.trigger as Trigger;
     if (input.offsetMin !== undefined) {
       const wrongOffset = offsetProblem(trigger, input.offsetMin);
       if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
     }
+    if (asksWrongly(input.askAttending, trigger, input.recipient ?? (found.recipient as Recipient))) return c.json(invalid({askAttending: ASK_ONLY}), 422);
     const shift = input.offsetMin !== undefined ? input.offsetMin - found.offsetMin : 0;
     const off = input.active === false && found.active;
     const row = await db.notificationRule.update({
@@ -311,6 +325,7 @@ export const automationRoutes = new Hono()
         ...(input.subject ? {subject: input.subject} : {}),
         ...(input.body ? {body: input.body} : {}),
         ...(input.active !== undefined ? {active: input.active} : {}),
+        ...(input.askAttending !== undefined ? {askAttending: input.askAttending} : {}),
       },
       select: ruleSelect,
     });

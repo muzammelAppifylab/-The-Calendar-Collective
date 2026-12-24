@@ -8,6 +8,7 @@ import {sendEmail} from '../platform/email';
 import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink} from './booking-notices';
 import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
+import {comingPath} from './attending';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
@@ -209,13 +210,14 @@ const noticeSelect = {
   id: true,
   version: true,
   armedFor: true,
-  rule: {select: {id: true, trigger: true, recipient: true, subject: true, body: true, active: true}},
+  rule: {select: {id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true}},
   booking: {
     select: {
       id: true,
       status: true,
       startsAt: true,
       endsAt: true,
+      attendingAt: true,
       timezone: true,
       firstName: true,
       lastName: true,
@@ -302,6 +304,9 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
   };
 }
 
+/** The button of a reminder that asks. */
+const COMING = 'Yes, I’m coming';
+
 /** The template every automation email declares: every variable (values always sent, empty or not). */
 const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
 
@@ -311,17 +316,21 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
 async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<string, string>, forHost: boolean, replyTo: string | null): Promise<void> {
-  const link = forHost ? siteLink('/dashboard/bookings') : null;
-  const text = link ? `${n.rule.body}\n\n${link}` : n.rule.body;
+  // "Yes, I'm coming": a client's reminder that asks, until they have said so. The link is each booking's own: a value.
+  const coming = !forHost && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
+  const link = forHost ? siteLink('/dashboard/bookings') : coming ? '{{coming_url}}' : null;
+  const text = !link ? n.rule.body : `${n.rule.body}\n\n${coming ? `${COMING}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
       to,
       subject: n.rule.subject,
       text,
-      html: noticeHtml(n.rule.body, [], link),
-      template: {ref: `automation-${n.rule.id}`, variables: TEMPLATE_VARIABLES},
-      variables,
+      html: noticeHtml(n.rule.body, [], link, coming ? COMING : undefined),
+      template: coming
+        ? {ref: `automation-${n.rule.id}-coming`, variables: [...TEMPLATE_VARIABLES, {name: 'coming_url', url: true}]}
+        : {ref: `automation-${n.rule.id}`, variables: TEMPLATE_VARIABLES},
+      variables: coming ? {...variables, coming_url: siteLink(coming)} : variables,
       tags: ['booking', 'automation'],
       // A client's reply goes to the business (Booking settings › Contact details).
       ...(replyTo && !forHost ? {replyTo} : {}),

@@ -34,7 +34,7 @@ type GroupRow = {
 /** The aggregates of one contact over the booking rows `b` in the group (fixed SQL). */
 const AGGREGATES = Prisma.sql`count(*)::int AS n,
   max(b."starts_at") FILTER (WHERE b."starts_at" <= now()) AS last_at,
-  min(b."starts_at") FILTER (WHERE b."starts_at" > now() AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT')) AS next_at,
+  min(b."starts_at") FILTER (WHERE b."starts_at" > now() AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL')) AS next_at,
   max(b."id") AS newest_id,
   (array_agg(b."location_value" ORDER BY b."id" DESC) FILTER (WHERE b."location_kind" = 'PHONE_INVITEE' AND b."location_value" IS NOT NULL))[1] AS phone`;
 

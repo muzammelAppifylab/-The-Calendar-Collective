@@ -4,16 +4,18 @@
  * (SSR) from `GET /site-api/appointments/:slug`; an unknown or draft appointment answers a
  * real 404, a database outage a 503 (never a 404 search engines would drop).
  *
- * The page script (below) fills in the month calendar and the day's times in the
+ * `src/lib/booking-flow.ts` (shared with `/embed/<slug>/`) fills in the month calendar and the day's times in the
  * visitor's own time zone (`src/lib/booking-picker.ts`, `GET …/:slug/slots`), then:
- *   - free + guest booking on → the guest form (first, last, email + the host's questions)
+ *   - a guest may book → the guest form (first, last, email + the host's questions)
  *   - signed in → the same form with an identity row instead of name / email
- *   - otherwise (paid, or guest booking off) → "Sign in to book" with a return URL that
+ *   - otherwise (guest booking off, or a service that wants an account) → "Sign in to book" with a return URL that
  *     brings the chosen time back (`?start=`)
  * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
  * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md), or, when the owner
  * picked their own Ezypay, Stripe or PayPal (Payments screen), that provider's payment window, then
  * `/thanks-provider/?ref=…` (docs/agent/payments-providers.md).
+ * A service whose host approves bookings (or a client who offers several times) sends a request instead: "Request sent."
+ * With "keep the time", the chosen time is kept while the form is filled in (`POST /site-api/bookings/hold`).
  * An UNLISTED appointment books the same; its page is `noindex` and `private, no-store`.
  *
  * Several durations (step 2.4): a choice above the calendar; the times are read for the one chosen
@@ -34,14 +36,16 @@
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
+import BookingDone from '../../components/booking/BookingDone.astro';
+import BookingForm from '../../components/booking/BookingForm.astro';
 import BookingSummary from '../../components/booking/BookingSummary.astro';
 import ContactLine from '../../components/booking/ContactLine.astro';
-import Icon from '../../components/home/Icon.astro';
+import PickNotes from '../../components/booking/PickNotes.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
-import {ANSWER_LINE_MAX, BOOKING_LIMITS, type BookingSettings, changeWindowText, durationText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment, type QuestionKind} from '../../lib/booking';
-import {sayWith, themeAttr} from '../../lib/booking-page';
+import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
+import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -92,15 +96,6 @@ if (appointment && !appointment.free) {
   const byKey = new Map<string, Shown>(catalogue.map(p => [p.key, p]));
   prices = appointment.priceKeys.map(key => byKey.get(key)).filter((p): p is Shown => Boolean(p));
 }
-// One-line answers: the input each kind of question gets (the server checks the same formats).
-const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>> = {
-  text: {type: 'text', autocomplete: 'off', maxlength: ANSWER_LINE_MAX},
-  email: {type: 'email', autocomplete: 'off', inputmode: 'email', maxlength: BOOKING_LIMITS.email, placeholder: 'name@example.com'},
-  phone: {type: 'tel', autocomplete: 'tel', inputmode: 'tel', maxlength: 32, placeholder: '+44 20 7946 0000'},
-  number: {type: 'text', autocomplete: 'off', inputmode: 'decimal', maxlength: 24, placeholder: '12'},
-  date: {type: 'date', autocomplete: 'off'},
-  url: {type: 'url', autocomplete: 'url', inputmode: 'url', maxlength: BOOKING_LIMITS.url, placeholder: 'https://example.com'},
-};
 const money = (p: Shown) => formatMoney(p.amountCents, p.currency, 'en-GB');
 const priceText = !appointment || appointment.free
   ? 'Free'
@@ -110,38 +105,19 @@ const priceText = !appointment || appointment.free
       ? `From ${money([...prices].sort((x, y) => x.amountCents - y.amountCents)[0]!)}`
       : 'Paid';
 const paid = Boolean(appointment && !appointment.free);
-const submitLabel = paid ? (prices.length === 1 ? `Continue to payment · ${money(prices[0]!)}` : 'Continue to payment') : 'Confirm booking';
 const signedIn = viewer.state === 'user';
 const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
 const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
 const places = appointment?.locations ?? [];
-const firstDuration = appointment ? durationText(appointment.durationMin) : '';
 const description = appointment
   ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durations.map(durationText).join(' or ')}, ${locationsText(places.map(p => p.kind)).toLowerCase()}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
   : '';
 const own = settings?.settings;
 const say = sayWith(own);
-/** What the confirmation ticket says about where, before the answer fills in the chosen one. */
-const whereHint = ({kind, value, later}: Partial<(typeof places)[number]>) =>
-  kind === 'IN_PERSON'
-    ? value || (later ? 'In person: you’ll get the address after booking' : 'In person')
-    : kind === 'PHONE_INVITEE'
-      ? say('Phone call: the host calls you')
-      : kind === 'PHONE_HOST'
-        ? 'Phone call: the number is in your confirmation email'
-        : 'Online: the joining link is in your confirmation email';
-const onlyPlace = places.length === 1 ? places[0]! : null;
-// "The host calls you" is the only place: its number field shows from the start.
-const askPhone = onlyPlace?.kind === 'PHONE_INVITEE';
-const L = BOOKING_LIMITS;
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
-const kind = !appointment ? '' : appointment.type === 'MAGIC_SLOT' ? 'Magic Slot' : appointment.capacity > 1 ? 'Group session' : 'One-to-one';
-/** "Maria Lopez" → "ML": the host's mark on the confirmation ticket. */
-const initials = (name: string) =>
-  name.trim().split(/\s+/).slice(0, 2).map(word => word[0]!.toUpperCase()).join('') || '·';
 ---
 
 {
@@ -154,21 +130,9 @@ const initials = (name: string) =>
         <div
           class:list={['booking-shell', 'book-panel', tag]}
           data-booking
-          data-slug={appointment.slug}
-          data-capacity={appointment.capacity}
-          data-window={appointment.bookingWindowDays}
-          data-from={appointment.bookingFrom ?? undefined}
-          data-until={appointment.bookingUntil ?? undefined}
-          data-zone={appointment.lockTimezone ? appointment.timezone : undefined}
-          data-words={own?.wordHost || own?.wordGuest || own?.wordEvent ? JSON.stringify({wordHost: own.wordHost, wordGuest: own.wordGuest, wordEvent: own.wordEvent}) : undefined}
-          data-guest={appointment.guestBookingAllowed ? '1' : '0'}
-          data-paid={paid ? '1' : '0'}
           data-signed-in={signedIn ? '1' : '0'}
           data-link={viaLink ? '1' : '0'}
-          data-host={appointment.host?.name ?? ''}
-          data-title={appointment.title}
-          data-durations={durations.length}
-          data-places={places.length}>
+          {...bookingData(appointment, own)}>
           <BookingSummary appointment={appointment} priceText={priceText} siteName={site?.name ?? SITE.name} say={say} />
 
           <div class="book-pane">
@@ -182,19 +146,7 @@ const initials = (name: string) =>
             <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
-              {
-                durations.length > 1 && (
-                  <fieldset class="bk-choices bk-durations" data-durations>
-                    <legend>How long?</legend>
-                    {durations.map((d, i) => (
-                      <label class="bk-choice">
-                        <input type="radio" name="duration" value={d} checked={i === 0} />
-                        <span>{durationText(d)}</span>
-                      </label>
-                    ))}
-                  </fieldset>
-                )
-              }
+              <PickNotes appointment={appointment} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
                   <noscript>
@@ -206,256 +158,12 @@ const initials = (name: string) =>
             </section>
 
             <!-- Step 2: your details (or sign in) -->
-            <section class="booking-step" data-step="details" aria-labelledby="details-title" hidden>
-              <button class="button link bk-back" type="button" data-back>
-                <Icon name="arrow-left" size={16} />
-                Change time
-              </button>
-              <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
-
-              <form class="guest-form" data-book-form novalidate hidden>
-                <p class="guest-form-signin" data-bk-guest>
-                  Have an account? <a href={loginHref} data-signin-link>Sign in</a>
-                </p>
-                <div class="bk-name-row" data-bk-guest>
-                  <div class="field">
-                    <label for="bk-first">First name <span class="bk-required">(required)</span></label>
-                    <input id="bk-first" name="firstName" type="text" autocomplete="given-name" maxlength={L.firstName} />
-                  </div>
-                  <div class="field">
-                    <label for="bk-last">Last name <span class="bk-required">(required)</span></label>
-                    <input id="bk-last" name="lastName" type="text" autocomplete="family-name" maxlength={L.lastName} />
-                  </div>
-                </div>
-                <div class="field" data-bk-guest>
-                  <label for="bk-email">Email <span class="bk-required">(required)</span></label>
-                  <input id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength={L.email} placeholder="name@example.com" />
-                  <p class="field-hint" id="bk-email-hint">We send your confirmation and a link to change it here.</p>
-                </div>
-                <p class="bk-identity" data-bk-user hidden>
-                  <Icon name="user" size={18} />
-                  <span>Booking as <strong data-user-name>your account</strong></span>
-                </p>
-
-                {
-                  places.length > 1 && (
-                    <fieldset class="field bk-choices bk-options" id="bk-location" data-group data-places-field>
-                      <legend>
-                        Where would you like to meet? <span class="bk-required">(required)</span>
-                      </legend>
-                      {places.map(place => (
-                        <label class="bk-choice" for={`bk-location-${place.position}`}>
-                          <input id={`bk-location-${place.position}`} name="location" type="radio" value={place.position} data-kind={place.kind} />
-                          <Icon name={locationIcon(place.kind)} size={16} />
-                          <span>
-                            {say(LOCATION_LABELS[place.kind])}
-                            {place.kind === 'IN_PERSON' && (place.value || place.later) && <small class="bk-choice-hint">{place.value ?? 'You’ll get the address after booking'}</small>}
-                          </span>
-                        </label>
-                      ))}
-                    </fieldset>
-                  )
-                }
-                {
-                  places.some(p => p.kind === 'PHONE_INVITEE') && (
-                    <div class="field" data-phone-field hidden={!askPhone}>
-                      <label for="bk-phone">Your phone number <span class="bk-required">(required)</span></label>
-                      <input id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 20 7946 0000" aria-describedby="bk-phone-hint" />
-                      <p class="field-hint" id="bk-phone-hint">{say('With your country code. Only the host sees it, to call you.')}</p>
-                    </div>
-                  )
-                }
-
-                {
-                  appointment.questions.map(q =>
-                    q.kind === 'checkbox' ? (
-                      <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
-                        <label class="bk-check" for={`bk-q-${q.id}`}>
-                          <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} type="checkbox" value="true" />
-                          <span>
-                            {q.label} {q.required && <span class="bk-required">(required)</span>}
-                          </span>
-                        </label>
-                      </div>
-                    ) : q.kind === 'radio' || q.kind === 'checkboxes' ? (
-                      <fieldset
-                        class="field bk-choices bk-options"
-                        id={`bk-q-${q.id}`}
-                        data-group
-                        data-question={q.id}
-                        data-kind={q.kind}
-                        data-required={q.required ? '1' : '0'}
-                        data-if={q.showIf?.position}
-                        data-if-answer={q.showIf?.answer}
-                        hidden={Boolean(q.showIf)}
-                        aria-describedby={q.kind === 'checkboxes' ? `bk-q-${q.id}-hint` : undefined}>
-                        <legend>
-                          {q.label} {q.required && <span class="bk-required">(required)</span>}
-                        </legend>
-                        {q.kind === 'checkboxes' && (
-                          <p class="field-hint" id={`bk-q-${q.id}-hint`}>
-                            Choose all that apply.
-                          </p>
-                        )}
-                        {q.options.map((option, i) => (
-                          <label class="bk-choice" for={`bk-q-${q.id}-${i}`}>
-                            <input id={`bk-q-${q.id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
-                            <span>{option}</span>
-                          </label>
-                        ))}
-                      </fieldset>
-                    ) : (
-                      <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
-                        <label for={`bk-q-${q.id}`}>
-                          {q.label} {q.required && <span class="bk-required">(required)</span>}
-                        </label>
-                        {q.kind === 'long_text' ? (
-                          <textarea id={`bk-q-${q.id}`} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
-                        ) : q.kind === 'select' ? (
-                          <select id={`bk-q-${q.id}`} name={`answers.${q.id}`}>
-                            <option value="">Choose…</option>
-                            {q.options.map(option => (
-                              <option value={option}>{option}</option>
-                            ))}
-                          </select>
-                        ) : (
-                          <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} {...INPUT_ATTRS[q.kind]} />
-                        )}
-                      </div>
-                    )
-                  )
-                }
-
-                {
-                  prices.length > 1 && (
-                    <fieldset class="bk-choices">
-                      <legend>Choose an option</legend>
-                      {prices.map((p, i) => (
-                        <label class="bk-choice">
-                          <input type="radio" name="priceKey" value={p.key} checked={i === 0} />
-                          <span>{p.name}</span>
-                          <span class="bk-choice-price">{money(p)}</span>
-                        </label>
-                      ))}
-                    </fieldset>
-                  )
-                }
-                <fieldset class="bk-choices" data-gateways hidden>
-                  <legend>How would you like to pay?</legend>
-                  <div class="bk-choices" data-gateway-list></div>
-                </fieldset>
-
-                {
-                  appointment.allowGuests && (
-                    <div class="bk-guests" data-guests>
-                      <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
-                        {say('Add guests')}
-                      </button>
-                      <div class="field" id="bk-guests-field" data-guests-field hidden>
-                        <label for="bk-guests">{say('Guest emails')}</label>
-                        <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
-                        <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. We don’t email them: your confirmation email has a link for each one to forward. Only you can change the booking.</p>
-                      </div>
-                    </div>
-                  )
-                }
-
-                {appointment.policyText && (
-                  <div class="bk-policy">
-                    <h3 class="bk-policy-title">Cancellation policy</h3>
-                    <p>{appointment.policyText}</p>
-                  </div>
-                )}
-                <p class="guest-form-policy">
-                  You can cancel or reschedule {changeWindowText(appointment.cancelCutoffMin)}.
-                  {own?.privacyUrl && <>Your details are used as our <a href={own.privacyUrl} rel="noopener noreferrer" target="_blank">privacy policy</a> says.</>}
-                </p>
-                <p class="notice" data-form-status hidden></p>
-                <button class="button button-lg" type="submit">{submitLabel}</button>
-              </form>
-
-              <div class="bk-signin" data-signin hidden>
-                <p>
-                  {paid ? 'Sign in or create an account to book and pay for this time.' : 'Sign in or create an account to book this time.'} We’ll bring you straight back here
-                  with your time still chosen.
-                </p>
-                <div class="bk-actions">
-                  <a class="button button-lg" href={loginHref} data-signin-link>Sign in</a>
-                  <a class="button ghost button-lg" href={registerHref} data-register-link>Create an account</a>
-                </div>
-              </div>
-            </section>
+            <BookingForm appointment={appointment} prices={prices} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} />
           </div>
         </div>
 
         <!-- Step 3: done: a ticket (check + title, the booking, a barcode, add to calendar) -->
-        <section class="bk-confirm-wrap booking-step" data-step="done" hidden>
-          <div class="bk-confetti" aria-hidden="true" data-confetti>
-            {Array.from({length: 24}, () => <i />)}
-          </div>
-          <div class:list={['booking-confirm', 'bk-pass', tag]} tabindex="-1" data-confirm>
-            <div class="bk-pass-head">
-              <span class="confirm-mark" aria-hidden="true">
-                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round">
-                  <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
-                </svg>
-              </span>
-              <h2 class="confirm-title">You’re booked.</h2>
-              <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
-            </div>
-
-            <div class="bk-pass-tear" aria-hidden="true"></div>
-
-            <div class="bk-pass-body">
-              <dl class="bk-pass-grid">
-                <div>
-                  <dt>{say('Appointment')}</dt>
-                  <dd>
-                    <span class="bk-pass-strong"><span class="type-dot"></span>{appointment.title}</span>
-                    <span class="bk-pass-hint">{kind} · <span data-confirm-duration>{firstDuration}</span></span>
-                  </dd>
-                </div>
-                <div class="bk-pass-end">
-                  <dt>Price</dt>
-                  <dd><span class="bk-pass-strong">{priceText}</span></dd>
-                </div>
-                <div class="bk-pass-wide">
-                  <dt>Date &amp; time</dt>
-                  <dd>
-                    <span class="bk-pass-strong" data-confirm-when></span>
-                    <span class="bk-pass-hint" data-confirm-tz></span>
-                  </dd>
-                </div>
-              </dl>
-
-              <div class="bk-pass-who">
-                <span class="bk-pass-avatar" aria-hidden="true">
-                  {appointment.host ? initials(appointment.host.name) : <Icon name={locationIcon(places[0]?.kind ?? 'PLATFORM_MEETING')} size={18} />}
-                </span>
-                <div>
-                  <p class="bk-pass-strong" data-confirm-host hidden={!appointment.host}><span class="visually-hidden">With </span><span data-confirm-host-name>{appointment.host?.name}</span></p>
-                  <p class="bk-pass-hint" data-confirm-where>{whereHint(places[0] ?? {})}</p>
-                </div>
-              </div>
-            </div>
-
-            <div class="bk-pass-tear" aria-hidden="true"></div>
-
-            <div class="bk-pass-foot">
-              <svg class="bk-barcode" viewBox="0 0 250 48" aria-hidden="true" data-barcode></svg>
-              <div class="bk-pass-add" role="group" aria-labelledby="bk-add-label">
-                <span class="bk-details-label" id="bk-add-label">Add to calendar</span>
-                <div class="bk-add-buttons">
-                  <a class="button ghost small-button" data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google</a>
-                  <a class="button ghost small-button" data-cal-outlook href="#" rel="noopener noreferrer" target="_blank">Outlook</a>
-                  <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
-                </div>
-              </div>
-              <p class="bk-pass-note">Need to change it? Use the link in your confirmation email to cancel or pick another time.</p>
-            </div>
-          </div>
-          <p class="confirm-redirect" data-redirect hidden></p>
-        </section>
+        <BookingDone appointment={appointment} priceText={priceText} say={say} />
         </div>
         <div class="bk-help">
           <p>
@@ -482,610 +190,10 @@ const initials = (name: string) =>
 }
 
 <script>
-  import {
-    ANSWER_EMAIL_RE,
-    ANSWER_LINE_MAX,
-    ANSWER_NUMBER_RE,
-    ANSWER_URL_RE,
-    BOOKING_LIMITS as L,
-    type BookingLocation,
-    type CalendarWords,
-    DATE_RE,
-    durationText,
-    LINK_TOKEN_RE,
-    normalizePhone,
-    type Slot,
-  } from '../../lib/booking';
-  import {startRedirect} from '../../lib/after-booking';
-  import {calendarLinks} from '../../lib/booking-calendar';
-  import {isAsked, type OwnWords, sayWith} from '../../lib/booking-page';
-  import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from '../../lib/booking-prefill';
-  import {type CheckoutResult, openCheckout} from '../../lib/checkout-session';
-  import {createPicker, ticketParts, whenText} from '../../lib/booking-picker';
-  import {bindForm, postJson, type SubmitResult} from '../../lib/form';
-  import {attemptKey, forgetAttempt} from '../../lib/idempotency';
-  import {rules, type Rule} from '../../lib/rules';
-  import {siteFetch} from '../../platform/browser';
-
-  const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
-
-  /** The visitor as the server sees them (the editor Preview fills it in in the browser). */
-  async function me(): Promise<{name: string | null} | null> {
-    try {
-      const res = await siteFetch('/site-api/me', {headers: {accept: 'application/json'}});
-      const body = (await res.json()) as {viewer?: {state?: string; name?: string | null}};
-      return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null} : null;
-    } catch {
-      return null;
-    }
-  }
-
-  const LINK_CODES = new Set(['link_not_found', 'link_used', 'link_expired']);
-  const linkKey = (slug: string) => `one-off-link:${slug}`;
-
-  /**
-   * A single-use link's token: from the address fragment (then kept for this tab and stripped from the
-   * address, so it is never copied, bookmarked or shared from here), else the one this tab kept.
-   */
-  function takeLinkToken(slug: string): string | null {
-    const fromHash = window.location.hash.slice(1);
-    try {
-      if (LINK_TOKEN_RE.test(fromHash)) {
-        sessionStorage.setItem(linkKey(slug), fromHash);
-        // Keep `history.state`: the client router keeps its own entry data there.
-        history.replaceState(history.state, '', `${window.location.pathname}${window.location.search}`);
-        return fromHash;
-      }
-      const kept = sessionStorage.getItem(linkKey(slug));
-      return kept && LINK_TOKEN_RE.test(kept) ? kept : null;
-    } catch {
-      return LINK_TOKEN_RE.test(fromHash) ? fromHash : null;
-    }
-  }
-
-  function forgetLinkToken(slug: string) {
-    try {
-      sessionStorage.removeItem(linkKey(slug));
-    } catch {
-      // Nothing kept.
-    }
-  }
+  import {startBooking} from '../../lib/booking-flow';
 
   document.addEventListener('astro:page-load', () => {
     const root = document.querySelector<HTMLElement>('[data-booking]');
-    if (!root) return;
-    const $ = <T extends HTMLElement>(selector: string, scope: ParentNode = document) => scope.querySelector<T>(selector)!;
-    const slug = root.dataset.slug ?? '';
-    const say = sayWith(root.dataset.words ? (JSON.parse(root.dataset.words) as OwnWords) : null);
-    // A banner that is gone from the storage leaves no broken picture.
-    const banner = document.querySelector<HTMLImageElement>('[data-banner]');
-    const noBanner = () => banner?.remove();
-    if (banner?.complete && !banner.naturalWidth) noBanner();
-    else banner?.addEventListener('error', noBanner);
-    const paid = root.dataset.paid === '1';
-    const guestAllowed = root.dataset.guest === '1';
-    const pick = $('[data-step="pick"]', root);
-    const details = $('[data-step="details"]', root);
-    const done = $<HTMLElement>('[data-step="done"]');
-    const form = $<HTMLFormElement>('[data-book-form]', root);
-    const signin = $('[data-signin]', root);
-    const when = $('[data-when]', root);
-    let chosen: Slot | null = null;
-    let zone = 'UTC';
-    let mode: 'guest' | 'user' | null = null;
-    let bound = false;
-    let gatewaysShown = false;
-    // A booking paid at the owner's own provider (Payments screen): its started checkout, kept so pressing
-    // the button again re-opens the SAME checkout (the time is held for it) instead of booking again.
-    let providerCheckout: {start: string; ref: string; thanks: string; result: CheckoutResult} | null = null;
-
-    // A single-use link: its token BEFORE anything rewrites the address (below drops the fragment).
-    const viaLink = root.dataset.link === '1';
-    let linkToken = viaLink ? takeLinkToken(slug) : null;
-    const linkNote = root.querySelector<HTMLElement>('[data-link-note]');
-    /** The link can't book: say why, in place of the picker and the form. */
-    const linkFailed = (message: string) => {
-      linkToken = null;
-      forgetLinkToken(slug);
-      if (linkNote) {
-        linkNote.textContent = message;
-        linkNote.classList.add('notice-error');
-      }
-      for (const step of root.querySelectorAll<HTMLElement>('.booking-step')) step.hidden = true;
-      linkNote?.focus();
-    };
-    if (viaLink && !linkToken) linkFailed('Open the single-use link you were sent again: this page no longer has it.');
-    else if (linkToken) {
-      void postJson(siteFetch, '/site-api/one-off-links/status', {appointment: slug, token: linkToken}).then(({data}) => {
-        const code = typeof data?.error === 'string' ? data.error : '';
-        if (LINK_CODES.has(code)) linkFailed(typeof data?.message === 'string' ? say(data.message) : 'This single-use link does not work.');
-      });
-    }
-
-    // What the link fills in, and its campaign: read (and taken out of the address) before anything rewrites it.
-    const linked = takeLinkValues(slug);
-
-    // `?start=` (and `?duration=`) after signing in: bring the chosen time back, then drop them from the address.
-    const params = new URLSearchParams(window.location.search);
-    const initialStart = params.get('start');
-    const initialDuration = params.get('duration');
-    if (initialStart || initialDuration) {
-      params.delete('start');
-      params.delete('duration');
-      const rest = params.toString().replace(/^link=(&|$)/, 'link$1');
-      history.replaceState(history.state, '', `${window.location.pathname}${rest ? `?${rest}` : ''}`);
-    }
-
-    // Several durations: the one chosen (the times are read for it); none = the appointment's only one.
-    const durationInputs = [...root.querySelectorAll<HTMLInputElement>('[data-durations] input[name="duration"]')];
-    const initialChoice = durationInputs.find(input => input.value === initialDuration);
-    if (initialChoice) initialChoice.checked = true;
-    const chosenDuration = (): number | null => {
-      const value = Number(durationInputs.find(input => input.checked)?.value);
-      return Number.isInteger(value) && value > 0 ? value : null;
-    };
-    // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
-    const placeCount = Number(root.dataset.places) || 1;
-    const phoneField = root.querySelector<HTMLElement>('[data-phone-field]');
-    const chosenPlace = (): HTMLInputElement | null => form.querySelector<HTMLInputElement>('input[name="location"]:checked');
-    const phoneNeeded = () => Boolean(phoneField && (placeCount === 1 || chosenPlace()?.dataset.kind === 'PHONE_INVITEE'));
-    for (const input of form.querySelectorAll<HTMLInputElement>('input[name="location"]')) {
-      input.addEventListener('change', () => {
-        if (phoneField) phoneField.hidden = !phoneNeeded();
-      });
-    }
-
-    // "Add guests" opens the guests field (an appointment that allows them): addresses split on commas,
-    // semicolons, spaces or new lines, each once (the server checks again and lower-cases them).
-    const guestsField = root.querySelector<HTMLElement>('[data-guests-field]');
-    const guestList = (text: string) => [...new Set(text.split(/[\s,;]+/).map(g => g.trim().toLowerCase()).filter(Boolean))];
-    root.querySelector<HTMLButtonElement>('[data-add-guests]')?.addEventListener('click', event => {
-      const button = event.currentTarget as HTMLButtonElement;
-      if (!guestsField) return;
-      guestsField.hidden = false;
-      button.setAttribute('aria-expanded', 'true');
-      button.hidden = true;
-      guestsField.querySelector('textarea')?.focus();
-    });
-
-    // Follow-on questions: each shown once the one it follows has its answer, chains included; a hidden one isn't sent.
-    const questions = [...form.querySelectorAll<HTMLElement>('[data-question]')];
-    const answerOf = (field: HTMLElement): string | boolean | string[] => {
-      const kind = field.dataset.kind;
-      const ticked = [...field.querySelectorAll<HTMLInputElement>('input:checked')].map(input => input.value);
-      if (kind === 'checkbox') return ticked.length > 0;
-      if (kind === 'checkboxes') return ticked;
-      if (kind === 'radio') return ticked[0] ?? '';
-      return field.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')?.value.trim() ?? '';
-    };
-    const showQuestions = () => {
-      const given: (string[] | null)[] = [];
-      for (const [place, field] of questions.entries()) {
-        const showIf = field.dataset.if === undefined ? null : {position: Number(field.dataset.if), answer: field.dataset.ifAnswer ?? ''};
-        field.hidden = !isAsked({showIf}, given);
-        const answer = answerOf(field);
-        given[place] = field.hidden ? null : typeof answer === 'boolean' ? [answer ? 'Yes' : 'No'] : Array.isArray(answer) ? answer : [answer];
-      }
-    };
-    prefillForm(form, linked);
-    showQuestions();
-    form.addEventListener('change', showQuestions);
-
-    const returnPath = () => {
-      const back = new URLSearchParams();
-      if (viaLink) back.set('link', '');
-      if (chosen) back.set('start', chosen.start);
-      const duration = durationInputs.length ? chosenDuration() : null;
-      if (duration) back.set('duration', String(duration));
-      const query = back.toString().replace(/^link=(&|$)/, 'link$1');
-      return `/book/${encodeURIComponent(slug)}/${query ? `?${query}` : ''}`;
-    };
-    const setLinks = () => {
-      for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-signin-link]')) a.href = `/account/login/?next=${encodeURIComponent(returnPath())}`;
-      for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-register-link]')) a.href = `/account/register/?next=${encodeURIComponent(returnPath())}`;
-    };
-
-    const showStep = (step: HTMLElement) => {
-      for (const s of [pick, details]) s.hidden = s !== step;
-    };
-
-    const picker = createPicker({
-      root,
-      slug,
-      capacity: Number(root.dataset.capacity) || 1,
-      windowDays: Number(root.dataset.window) || 60,
-      firstDay: root.dataset.from,
-      lastDay: root.dataset.until,
-      fixedZone: root.dataset.zone,
-      initialStart,
-      duration: () => (durationInputs.length ? chosenDuration() : null),
-      tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
-      onSelect(slot, tz) {
-        chosen = slot;
-        zone = tz;
-        when.hidden = !slot;
-        if (slot) {
-          $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
-          $('[data-when-tz]', when).textContent = tz.replaceAll('_', ' ');
-        }
-        setLinks();
-      },
-      async onNext(slot, tz) {
-        chosen = slot;
-        zone = tz;
-        setLinks();
-        await openDetails();
-      },
-    });
-    if (picker) zone = picker.timezone();
-    // Another duration: other times (a chosen time is let go: it may not fit).
-    for (const input of durationInputs) {
-      input.addEventListener('change', () => {
-        $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0);
-        picker?.reload();
-        setLinks();
-      });
-    }
-
-    async function openDetails() {
-      if (!mode) {
-        const viewer = (await me()) ?? (root.dataset.signedIn === '1' ? {name: null} : null);
-        if (viewer) {
-          mode = 'user';
-          $('[data-user-name]', root).textContent = viewer.name || 'your account';
-        } else if (guestAllowed) mode = 'guest';
-      }
-      showStep(details);
-      form.hidden = !mode;
-      signin.hidden = Boolean(mode);
-      if (mode && !bound) bind(mode);
-      $('#details-title', root).focus();
-    }
-
-    $('[data-back]', root).addEventListener('click', () => {
-      showStep(pick);
-      picker?.focusSelected();
-    });
-
-    function checkboxRule(input: HTMLInputElement, required: boolean): Rule {
-      return () => (required && !input.checked ? 'Tick this box to continue.' : null);
-    }
-
-    function bind(as: 'guest' | 'user') {
-      bound = true;
-      for (const el of root.querySelectorAll<HTMLElement>('[data-bk-guest]')) el.hidden = as !== 'guest';
-      $('[data-bk-user]', root).hidden = as !== 'user';
-      const fieldRules: Record<string, Rule[]> = {};
-      if (as === 'guest') {
-        fieldRules.firstName = [rules.required('Enter your first name.'), rules.maxLength(80)];
-        fieldRules.lastName = [rules.required('Enter your last name.'), rules.maxLength(80)];
-        fieldRules.email = [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)];
-      }
-      if (placeCount > 1) fieldRules.location = [rules.required('Choose where to meet.')];
-      if (guestsField) {
-        fieldRules.guests = [
-          value => {
-            const list = guestList(value);
-            if (list.length > L.guests) return say(`Add at most ${L.guests} guests.`);
-            const bad = list.find(g => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(g) || g.length > L.email);
-            return bad ? `“${bad.slice(0, 60)}” is not an email address.` : null;
-          },
-        ];
-      }
-      if (phoneField) {
-        fieldRules.phone = [
-          value =>
-            !phoneNeeded()
-              ? null
-              : !value.trim()
-                ? 'Enter your phone number.'
-                : normalizePhone(value)
-                  ? null
-                  : 'Enter your phone number with its country code, like +44 20 7946 0000.',
-        ];
-      }
-      for (const field of questions) {
-        /** Only while it is asked. */
-        const asked = (rule: Rule): Rule => value => (field.hidden ? null : rule(value));
-        const id = field.dataset.question!;
-        const name = `answers.${id}`;
-        const required = field.dataset.required === '1';
-        const kind = field.dataset.kind;
-        if (kind === 'checkbox') {
-          fieldRules[name] = [asked(checkboxRule($<HTMLInputElement>('input', field), required))];
-          continue;
-        }
-        const list: Rule[] = [];
-        if (required) {
-          list.push(
-            rules.required(
-              kind === 'checkboxes' ? 'Choose at least one option.' : kind === 'select' || kind === 'radio' ? 'Choose one of the options.' : 'Answer this question.',
-            ),
-          );
-        }
-        if (kind === 'checkboxes' || kind === 'radio' || kind === 'select') {
-          fieldRules[name] = list.map(asked);
-          continue;
-        }
-        list.push(rules.maxLength(kind === 'long_text' ? L.answer : kind === 'url' ? L.url : kind === 'email' ? L.email : ANSWER_LINE_MAX));
-        if (kind === 'phone') list.push(rules.pattern(PHONE_RE, 'Enter a phone number, like +44 20 7946 0000.'));
-        if (kind === 'email') list.push(rules.pattern(ANSWER_EMAIL_RE, 'Enter an email address like name@example.com.'));
-        if (kind === 'number') list.push(rules.pattern(ANSWER_NUMBER_RE, 'Enter a number, like 12 or 3.5.'));
-        if (kind === 'date') list.push(rules.pattern(DATE_RE, 'Enter a date like 2026-03-14.'));
-        if (kind === 'url') list.push(rules.pattern(ANSWER_URL_RE, 'Enter a link that starts with https://.'));
-        fieldRules[name] = list.map(asked);
-      }
-
-      bindForm(form, {
-        rules: fieldRules,
-        pendingLabel: paid ? 'Opening checkout…' : 'Booking…',
-        submit: () => book(as),
-      });
-    }
-
-    async function book(as: 'guest' | 'user'): Promise<SubmitResult> {
-      if (!chosen) {
-        showStep(pick);
-        return {ok: false, message: 'Choose a time first.'};
-      }
-      if (providerCheckout && providerCheckout.start === chosen.start) return payAtProvider(providerCheckout);
-      providerCheckout = null;
-      const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
-      const answers: Record<string, string | boolean | string[]> = {};
-      for (const field of questions) if (!field.hidden) answers[field.dataset.question!] = answerOf(field);
-      const utm = utmOfValues(linked);
-      const duration = durationInputs.length ? chosenDuration() : null;
-      const guests = guestsField && !guestsField.hidden ? guestList(value('guests')) : [];
-      const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
-      const phone = phoneNeeded() ? value('phone') : '';
-      const priceKey = form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value;
-      const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value;
-      if (gatewaysShown && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
-      const body = {
-        appointment: slug,
-        start: chosen.start,
-        timezone: zone,
-        ...(as === 'guest' ? {firstName: value('firstName'), lastName: value('lastName'), email: value('email')} : {}),
-        answers,
-        ...(Number.isInteger(place) ? {location: place} : {}),
-        ...(phone ? {phone} : {}),
-        ...(duration ? {duration} : {}),
-        ...(priceKey ? {priceKey} : {}),
-        ...(gateway ? {gateway} : {}),
-        ...(linkToken ? {link: linkToken} : {}),
-        ...(guests.length ? {guests} : {}),
-        ...(utm ? {utm} : {}),
-        successPath: '/thanks/',
-        cancelPath: `/book/${encodeURIComponent(slug)}/`,
-      };
-      // One key per booking attempt: a double click, a retry or a reload gets the same booking, never a second.
-      const attempt = [
-        'booking',
-        slug,
-        chosen.start,
-        priceKey ?? '',
-        gateway ?? '',
-        as === 'guest' ? value('email') : '',
-        linkToken ? 'link' : '',
-        String(duration ?? ''),
-        String(place),
-        phone,
-        guests.join(','),
-      ];
-      const {res, data, result} = await postJson(siteFetch, '/site-api/bookings', body, {'idempotency-key': attemptKey(attempt)});
-      // A final answer (anything but "no answer" or a server error) ends this attempt.
-      if (res && res.status < 500) forgetAttempt(attempt);
-      if (res?.status === 201 && data) {
-        // The link's use is spent: this tab forgets it.
-        if (linkToken) forgetLinkToken(slug);
-        const checkout = data.checkout as {redirectUrl?: unknown} | null;
-        if (checkout && typeof checkout.redirectUrl === 'string' && checkout.redirectUrl.startsWith('/')) {
-          return {ok: true, redirect: checkout.redirectUrl};
-        }
-        const started = providerCheckoutOf(checkout);
-        if (started) {
-          providerCheckout = {start: body.start, ...started};
-          return payAtProvider(providerCheckout);
-        }
-        // Booked: what the link filled in was for this time. (Kept for a paid one until it is paid: they may come back.)
-        forgetLinkValues(slug);
-        const booking = data.booking as ConfirmedBooking;
-        confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
-        return {ok: true};
-      }
-      const code = typeof data?.error === 'string' ? data.error : '';
-      // Our own sentences; a field's can hold what somebody typed.
-      if (!result.ok && result.message && !result.fields) result.message = say(result.message);
-      // A guest's own error (`guests.2`) lands on the one guests field.
-      if (!result.ok && result.fields) {
-        for (const key of Object.keys(result.fields)) {
-          if (!key.startsWith('guests.')) continue;
-          result.fields.guests ??= result.fields[key]!;
-          delete result.fields[key];
-        }
-      }
-      if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
-        showGateways(data.gateways as {slug: string; name: string}[]);
-        return {ok: false, message: 'Choose how you would like to pay, then continue.'};
-      }
-      if (LINK_CODES.has(code)) {
-        linkFailed(result.message ?? 'This single-use link does not work.');
-        return result;
-      }
-      if (code === 'slot_unavailable') {
-        showStep(pick);
-        picker?.refresh();
-        return result;
-      }
-      if (code === 'sign_in_required') {
-        mode = null;
-        form.hidden = true;
-        signin.hidden = false;
-        return result;
-      }
-      return result;
-    }
-
-    /** `{checkout: {id: 'ppc_…', ref, embedded}}` from POST /site-api/bookings when the owner picked their own provider. */
-    function providerCheckoutOf(checkout: unknown): {ref: string; thanks: string; result: CheckoutResult} | null {
-      const c = checkout as {id?: unknown; ref?: unknown; mode?: unknown; embedded?: unknown} | null;
-      if (!c || typeof c.id !== 'string' || !/^ppc_\d{1,9}$/.test(c.id) || !c.embedded || typeof c.embedded !== 'object') return null;
-      const ref = String(c.ref ?? '');
-      if (!/^\d{1,9}$/.test(ref)) return null;
-      const result = {id: c.id, mode: c.mode === 'live' ? 'live' : 'test', embedded: c.embedded} as CheckoutResult;
-      return {ref, thanks: `/thanks-provider/?ref=${ref}`, result};
-    }
-
-    /** Open the provider's payment (a payment window, or its popup); paid → the confirm page. */
-    async function payAtProvider(c: {ref: string; thanks: string; result: CheckoutResult}): Promise<SubmitResult> {
-      const status = form.querySelector<HTMLElement>('[data-form-status]');
-      const say = (message: string) => {
-        if (!status) return;
-        status.textContent = message;
-        status.hidden = false;
-        status.className = 'notice notice-error';
-        status.setAttribute('role', 'alert');
-      };
-      let outcome;
-      try {
-        outcome = await openCheckout(c.result, {
-          getStatus: async () => {
-            const res = await siteFetch(`/site-api/provider-checkout/${c.ref}/status`, {headers: {accept: 'application/json'}});
-            if (!res.ok) return null;
-            const body = (await res.json().catch(() => null)) as {status?: unknown} | null;
-            return typeof body?.status === 'string' ? body.status : null;
-          },
-          onPaid: () => window.location.assign(c.thanks),
-          onDismiss: reason => {
-            if (reason === 'failed') {
-              // The site released the time: book again from the start.
-              providerCheckout = null;
-              say('The payment did not go through, so the time was released. Choose a time and try again.');
-            } else say('The payment window was closed before paying. Press the button to open it again.');
-          },
-        });
-      } catch (error) {
-        return {ok: false, message: error instanceof Error ? error.message : 'The payment window could not be opened. Try again.'};
-      }
-      if (outcome === 'element') {
-        providerCheckout = null;
-        return {ok: false, message: 'This way to pay can’t open on this page. Choose another way to pay, or try again later.'};
-      }
-      if (outcome === 'redirect') return {ok: true};
-      return {ok: true, message: outcome === 'window' ? 'Finish paying in the payment window. This page goes on by itself.' : 'Finish paying in the payment window.'};
-    }
-
-    function showGateways(ways: {slug: string; name: string}[]) {
-      const box = $('[data-gateways]', form);
-      const list = $('[data-gateway-list]', box);
-      list.replaceChildren(
-        ...ways.slice(0, 10).map(way => {
-          const label = document.createElement('label');
-          label.className = 'bk-choice';
-          const input = document.createElement('input');
-          input.type = 'radio';
-          input.name = 'gateway';
-          input.value = way.slug;
-          const text = document.createElement('span');
-          text.textContent = way.name;
-          label.append(input, text);
-          return label;
-        })
-      );
-      box.hidden = false;
-      gatewaysShown = true;
-    }
-
-    type ConfirmedBooking = {host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords};
-
-    function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
-      root.hidden = true;
-      done.hidden = false;
-      const lede = $('[data-confirm-lede]', done);
-      // In full: a typing mistake is seen here, while the page is still open.
-      lede.textContent = email ? `A confirmation is on its way to ${email}. Not right? Tell us and we’ll correct it.` : 'A confirmation is on its way to your email.';
-      // Whose turn it was, on a service several people share.
-      if (booking.host) {
-        $('[data-confirm-host-name]', done).textContent = booking.host;
-        $('[data-confirm-host]', done).hidden = false;
-      }
-      const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
-      $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
-      $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
-      drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
-      celebrate($('[data-confetti]', done));
-      $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin);
-      // Where: the one chosen (the host's link once confirmed; the invitee's own number masked).
-      const place = booking.location;
-      const where = $('[data-confirm-where]', done);
-      const meeting = place.kind === 'LINK' && place.value && /^https:\/\//.test(place.value) ? place.value : null;
-      if (meeting) {
-        const link = document.createElement('a');
-        link.href = meeting;
-        link.rel = 'noopener noreferrer';
-        link.target = '_blank';
-        link.textContent = 'Join online';
-        where.replaceChildren(link);
-      } else {
-        where.textContent =
-          place.kind === 'IN_PERSON'
-            ? place.value || 'In person'
-            : place.kind === 'PHONE_HOST'
-              ? `${say('Phone call: call the host on')} ${place.value ?? 'the number in your confirmation email'}`
-              : place.kind === 'PHONE_INVITEE'
-                ? `${say('Phone call: the host calls you')}${place.value ? ` on ${place.value}` : ''}`
-                : 'Online: the joining link is in your confirmation email';
-      }
-      const links = calendarLinks({
-        title: booking.calendar?.title ?? root.dataset.title ?? 'Booking',
-        start: booking.startsAt,
-        end: booking.endsAt,
-        location:
-          meeting ??
-          (place.kind === 'IN_PERSON'
-            ? (place.value ?? 'In person')
-            : place.kind === 'PHONE_HOST'
-              ? `Phone: ${place.value ?? ''}`
-              : place.kind === 'PHONE_INVITEE'
-                ? 'Phone call'
-                : 'Online'),
-        details: [booking.calendar?.text, booking.host ? `With ${booking.host}` : ''].filter(Boolean).join('\n\n'),
-      });
-      $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;
-      $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
-      $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
-      $('[data-confirm]', done).focus();
-      if (redirect) startRedirect($('[data-redirect]', done), redirect);
-    }
-
-    /** Decorative bars, the same for the same booking (seeded from its slug + start). */
-    function drawBarcode(svg: SVGSVGElement, value: string) {
-      let seed = 0;
-      for (const ch of value) seed = (Math.imul(seed, 31) + ch.charCodeAt(0)) | 0;
-      const rand = (i: number) => {
-        const x = Math.sin(seed + i) * 10000;
-        return x - Math.floor(x);
-      };
-      const widths = Array.from({length: 56}, (_, i) => (rand(i) > 0.7 ? 2.5 : 1.5));
-      const gap = 1.5;
-      let x = (250 - widths.reduce((sum, w) => sum + w + gap, -gap)) / 2;
-      svg.replaceChildren(
-        ...widths.map(w => {
-          const bar = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
-          bar.setAttribute('x', x.toFixed(2));
-          bar.setAttribute('width', String(w));
-          bar.setAttribute('height', '48');
-          x += w + gap;
-          return bar;
-        })
-      );
-    }
-
-    /** One burst of confetti (CSS only: `.bk-confetti.is-on`), cleared after it falls. */
-    function celebrate(box: HTMLElement) {
-      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-      box.classList.add('is-on');
-      window.setTimeout(() => box.classList.remove('is-on'), 6000);
-    }
+    if (root) startBooking(root);
   });
 </script>

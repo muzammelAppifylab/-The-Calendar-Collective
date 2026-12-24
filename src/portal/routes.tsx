@@ -554,7 +554,7 @@ const bookingsRoute = createRoute({
   staticData: {title: 'Bookings'},
   // `?tab=pending`: a link can open one status tab (Upcoming is the default, no param);
   // `?view=calendar`: the calendar instead of the list.
-  // `?needs=refund|host`: only what waits for staff (the overview's notices link there).
+  // `?needs=answer|refund|host`: only what waits for staff (the overview's notices link there).
   validateSearch: (search: Record<string, unknown>): {tab?: BookingTab; view?: 'calendar'; needs?: BookingNeed} => {
     const tab = BOOKING_TABS.find(item => item.value === search.tab)?.value;
     const needs = BOOKING_NEEDS.find(item => item === search.needs);

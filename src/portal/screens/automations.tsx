@@ -93,6 +93,7 @@ function RuleDrawer({
   const toast = useToast();
   const form = useForm<Values>(EMPTY, RULES);
   const [active, setActive] = useState(true);
+  const [ask, setAsk] = useState(false);
   const [tried, setTried] = useState(false);
   const v = form.values;
   const trigger = v.trigger as Trigger;
@@ -105,13 +106,17 @@ function RuleDrawer({
     if (editing) {
       form.reset({trigger: editing.trigger, offsetMin: String(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body});
       setActive(editing.active);
+      setAsk(editing.askAttending);
     } else {
       form.reset(EMPTY);
       setActive(true);
+      setAsk(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
 
+  /** Only a client's email before the start can ask. */
+  const canAsk = trigger === 'before_start' && v.recipient === 'guest';
   const offsetMessage = form.error('offsetMin') ?? (tried ? offsetError(trigger, v.offsetMin) : undefined);
 
   const save = useMutation({
@@ -137,6 +142,7 @@ function RuleDrawer({
       subject: values.subject.trim(),
       body: values.body.trim(),
       active,
+      askAttending: canAsk && ask,
     });
   });
 
@@ -202,6 +208,14 @@ function RuleDrawer({
           <Field id="f-body" label="Email" error={form.error('body')} hint="Plain text: a blank line starts a new paragraph.">
             <textarea {...form.field('body')} rows={8} />
           </Field>
+          {canAsk && (
+            <Switch
+              label="Ask if they are coming"
+              description="Adds a “Yes, I’m coming” button. You see on the booking who pressed it."
+              checked={ask}
+              onChange={setAsk}
+            />
+          )}
           <Card title="Variables" description="Type one in the subject or the email: each reader gets their own value.">
             <ul className="automation-variables">
               {VARIABLES.map(variable => (

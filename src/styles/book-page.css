@@ -1146,6 +1146,81 @@ body:has(.book-page) {
   margin: 0 0 var(--space-4);
 }
 
+/* Above the calendar: why a time is gone, or that another time is being offered. */
+.bk-pick-note {
+  margin: 0 0 var(--space-4);
+}
+
+.book-pane .bk-pick-note {
+  margin: var(--space-4) var(--space-5) 0;
+}
+
+/* A request's other times, under the first. */
+.facts .fact-more {
+  display: block;
+}
+
+/* Under "Your details": until when the chosen time is kept. */
+.bk-kept {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Several times offered at once: the ones besides the time chosen first. */
+.bk-offers {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.bk-offers p {
+  margin: 0;
+}
+
+.bk-offers-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.bk-offer-list {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bk-offer-list[hidden] {
+  display: none;
+}
+
+.bk-offer-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-embed-when {
+  margin: var(--space-1) 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.ms-embed-when small {
+  color: var(--muted);
+  font-weight: 400;
+}
+
 /* Several durations (step 2.4): radio cards in a row above the calendar; the times follow the one chosen. */
 .bk-durations {
   display: flex;

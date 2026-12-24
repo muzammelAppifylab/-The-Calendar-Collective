@@ -18,12 +18,14 @@ import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
 import {appointmentRoutes, clearHostCaches} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
+import {blockedClientRoutes} from './routes/blocked-clients';
 import {bannerRoutes} from './routes/banners';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
 import {calendarRoutes} from './routes/calendars';
 import {contactRoutes} from './routes/contacts';
 import {exportRoutes} from './routes/exports';
+import {embedBookingRoutes} from './routes/embed-bookings';
 import {hostRoutes} from './routes/hosts';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {roleAccessRoutes} from './routes/role-access';
@@ -58,6 +60,8 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
+ *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
+ *   *    /blocked-clients who may not book online                routes/blocked-clients.ts
  *   POST /banners/...   the picture above a service's booking page routes/banners.ts
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
  *   GET  /services      what clients can book (/services/)      routes/services.ts
@@ -77,7 +81,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/by-token\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|coming)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -90,6 +94,9 @@ export const app = new Hono()
   // The Buy button posts here as a plain form too (no JavaScript): BEFORE `csrf`, with its own
   // `formCsrf` (the token, or a same-origin form post). Keep it here (docs/agent/payments.md).
   .route('/checkout', checkoutRoutes)
+  // Booking inside another website's frame, where the CSRF cookie never arrives: BEFORE `csrf`, always as nobody
+  // (it never reads who is signed in), with its own body limit (routes/embed-bookings.ts).
+  .route('/embed-bookings', embedBookingRoutes)
   .use(csrf)
   // No route here takes a big body; uploads never pass through the Worker.
   .use(bodyLimit({maxSize: 64 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)}))
@@ -139,6 +146,7 @@ export const app = new Hono()
   .route('/provider-checkout', providerCheckoutRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
+  .route('/blocked-clients', blockedClientRoutes)
   .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
   .route('/schedules', scheduleRoutes)
