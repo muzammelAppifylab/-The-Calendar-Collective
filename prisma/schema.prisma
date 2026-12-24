@@ -588,6 +588,8 @@ model Appointment {
   matchKind               String    @default("") @map("match_kind") @db.VarChar(40)
   matchNobody             String    @default("ANYONE") @map("match_nobody") @db.VarChar(8)
   matchText               String    @default("") @map("match_text") @db.VarChar(300)
+  /// Its texts for clients in the other languages offered: `{field: {language: text}}` (src/lib/own-texts.ts).
+  texts                   Json      @default("{}") @db.JsonB
   /// Who created it (`users.id`, no foreign key).
   createdBy               Int       @map("created_by")
   createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -762,6 +764,8 @@ model InviteeQuestion {
   showIfAnswer   String?  @map("show_if_answer") @db.VarChar(100)
   /// On a host's copy of a template: the template's question this one is (no foreign key).
   sourceId       Int?     @map("source_id")
+  /// Its label and choices in other languages, as a service's `texts`; a choice is the field `=<choice>`.
+  texts          Json     @default("{}") @db.JsonB
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1354,6 +1358,10 @@ model PlatformSetting {
   /// of codes). CHECKs in the migration.
   clientLanguage      String    @default("en") @map("client_language") @db.VarChar(8)
   clientLanguages     Json      @default("[]") @map("client_languages")
+  /// Its own words and the news tick box in other languages, as a service's `texts`; and our translations, corrected:
+  /// `{language: {key: text}}` (src/lib/i18n/corrections.ts).
+  texts               Json      @default("{}") @db.JsonB
+  corrections         Json      @default("{}") @db.JsonB
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1426,6 +1434,8 @@ model NotificationRule {
   answerFallback String   @default("") @map("answer_fallback") @db.VarChar(80)
   /// Whoever saved it may see clients' addresses: only then does a fixed address get answers that are an email or a phone number.
   showsContact   Boolean  @default(false) @map("shows_contact")
+  /// Its subject and body in other languages, as a service's `texts`: for a client's email only.
+  texts          Json     @default("{}") @db.JsonB
   /// Its place in the list, lowest first (0–9999).
   position       Int      @default(0) @db.SmallInt
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)

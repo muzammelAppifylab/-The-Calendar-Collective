@@ -17,6 +17,8 @@ import {
   VARIABLES,
 } from '../../lib/automations';
 import type {Prisma} from '../../generated/prisma/client';
+import type {Lang} from '../../lib/i18n/languages';
+import {bytesOf, englishName, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, RULE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {previewEmail} from '../../platform/email';
@@ -69,8 +71,12 @@ interface RuleInput {
   answerFallback?: string;
   subject?: string;
   body?: string;
+  /** The three texts in other languages: each one sent replaces it in all of them. */
+  texts?: OwnTexts;
   active?: boolean;
 }
+
+const textField = (at: {field: string; lang: Lang | null}) => (at.lang ? `texts.${at.field}.${at.lang}` : 'texts');
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
 export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fields: Fields} {
@@ -128,6 +134,14 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
       else input[key] = text;
     }
   }
+  if (has('texts')) {
+    // Their variables as those of the subject and the body: a service's questions once it is known.
+    const check = (text: string) => templateProblem(text, new Set(answersIn(text)));
+    const parsed = parseTexts(v.texts, {subject: {max: L.subject, check}, body: {max: L.body, long: true, check}, answerFallback: {max: L.answerFallback, check: text => (/\{\{|\}\}/.test(text) ? 'Leave out variables.' : null)}});
+    if ('error' in parsed) fields[textField(parsed)] = parsed.error;
+    else if (bytesOf(parsed.texts) > OWN_TEXTS_BYTES) fields.texts = TOO_MUCH;
+    else input.texts = parsed.texts;
+  }
   if (has('askAttending')) {
     if (typeof v.askAttending !== 'boolean') fields.askAttending = 'Choose on or off.';
     else input.askAttending = v.askAttending;
@@ -156,9 +170,10 @@ async function contentProblem(
   db: PrismaClient,
   appointmentId: number | null,
   scope: {all: boolean; me: number},
-  rule: {subject: string; body: string; recipient: Recipient; addressId?: number | null; conditions: Condition[]}
+  rule: {subject: string; body: string; texts?: OwnTexts; recipient: Recipient; addressId?: number | null; conditions: Condition[]}
 ): Promise<Fields | null> {
-  const asked = [...answersIn(rule.subject), ...answersIn(rule.body)];
+  const said = RULE_TEXTS.flatMap(field => (Object.entries(rule.texts?.[field] ?? {}) as [Lang, string][]).map(([lang, text]) => ({field, lang, text})));
+  const asked = [rule.subject, rule.body, ...said.map(x => x.text)].flatMap(answersIn);
   const questionIds = [...new Set([...asked, ...rule.conditions.flatMap(x => (x.kind === 'answer' ? [x.questionId] : []))])];
   const serviceIds = rule.conditions.flatMap(x => (x.kind === 'service' ? x.ids : []));
   const hostIds = rule.conditions.flatMap(x => (x.kind === 'host' ? x.ids : []));
@@ -172,6 +187,10 @@ async function contentProblem(
   for (const key of ['subject', 'body'] as const) {
     const wrong = templateProblem(rule[key], known);
     if (wrong) return {[key]: wrong};
+  }
+  for (const x of said) {
+    const wrong = templateProblem(x.text, known);
+    if (wrong) return {[textField(x)]: `${englishName(x.lang)}: ${wrong}`};
   }
   if (rule.conditions.some(x => x.kind === 'answer' && !known.has(x.questionId))) return {conditions: 'Choose a question of this service.'};
   if (services !== serviceIds.length) return {conditions: 'One of the services is gone. Choose again.'};
@@ -206,6 +225,7 @@ const ruleSelect = {
   addressId: true,
   conditions: true,
   answerFallback: true,
+  texts: true,
   position: true,
   updatedAt: true,
 } satisfies Prisma.NotificationRuleSelect;
@@ -226,6 +246,7 @@ const toRule = (row: RuleRow): AutomationRule => ({
   addressId: row.addressId,
   conditions: row.conditions as unknown as Condition[],
   answerFallback: row.answerFallback,
+  ...textsOf(row.texts),
   position: row.position,
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -328,7 +349,7 @@ export const automationRoutes = new Hono()
       db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
     ]);
     if (!allowed) return c.json(problem('not_found', 'No such appointment.'), 404);
-    const wrong = await contentProblem(c, db, appointmentId, scope, {subject: input.subject!, body: input.body!, recipient: input.recipient!, addressId: input.addressId, conditions: parsed.conditions});
+    const wrong = await contentProblem(c, db, appointmentId, scope, {subject: input.subject!, body: input.body!, texts: input.texts, recipient: input.recipient!, addressId: input.addressId, conditions: parsed.conditions});
     if (wrong) return c.json(invalid(wrong), 422);
     if (existing.length >= capOf(appointmentId)) {
       const where = appointmentId === null ? 'for every appointment' : 'per appointment';
@@ -347,6 +368,7 @@ export const automationRoutes = new Hono()
         addressId: input.addressId ?? null,
         conditions: parsed.conditions as unknown as Prisma.InputJsonValue,
         answerFallback: input.answerFallback ?? '',
+        ...(input.texts ? {texts: mergeTexts({}, input.texts)} : {}),
         showsContact: await can(c, PERMISSIONS.BOOKING_EMAILS),
         position: Math.min((existing[0]?.position ?? -1) + 1, L.position.max),
       },
@@ -380,7 +402,7 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, appointmentId: true, trigger: true, offsetMin: true, active: true, recipient: true, addressId: true, subject: true, body: true, conditions: true, askRating: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, appointmentId: true, trigger: true, offsetMin: true, active: true, recipient: true, addressId: true, subject: true, body: true, texts: true, conditions: true, askRating: true}}) : null;
     if (!found) return notFound(c);
     // The rating email: its words and its moment are staff's, who gets it and whether it runs at all are not.
     if (found.askRating && input.recipient !== undefined && input.recipient !== 'guest') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
@@ -394,17 +416,20 @@ export const automationRoutes = new Hono()
     // Only what is sent is checked: switching one off or on never trips over a question deleted since.
     const parsed = input.conditions === undefined ? null : parseConditions(input.conditions, found.appointmentId !== null);
     if (parsed && 'error' in parsed) return c.json(invalid({conditions: parsed.error}), 422);
-    const rewritten = input.subject !== undefined || input.body !== undefined || input.recipient !== undefined || parsed !== null;
+    const rewritten = input.subject !== undefined || input.body !== undefined || input.recipient !== undefined || parsed !== null || input.texts !== undefined;
     if (rewritten) {
       const wrong = await contentProblem(c, db, found.appointmentId, scope, {
         subject: input.subject ?? found.subject,
         body: input.body ?? found.body,
+        texts: input.texts,
         recipient: input.recipient ?? (found.recipient as Recipient),
         addressId: input.recipient ? input.addressId : found.addressId,
         conditions: parsed ? parsed.conditions : (found.conditions as unknown as Condition[]),
       });
       if (wrong) return c.json(invalid(wrong), 422);
     }
+    const texts = input.texts && mergeTexts(found.texts, input.texts);
+    if (texts && bytesOf(texts) > OWN_TEXTS_BYTES) return c.json(invalid({texts: TOO_MUCH}), 422);
     const showsContact = rewritten ? await can(c, PERMISSIONS.BOOKING_EMAILS) : undefined;
     const shift = input.offsetMin !== undefined ? input.offsetMin - found.offsetMin : 0;
     const off = input.active === false && found.active;
@@ -418,6 +443,7 @@ export const automationRoutes = new Hono()
         ...(showsContact !== undefined ? {showsContact} : {}),
         ...(input.subject ? {subject: input.subject} : {}),
         ...(input.body ? {body: input.body} : {}),
+        ...(texts ? {texts} : {}),
         ...(input.active !== undefined ? {active: input.active} : {}),
         ...(input.askAttending !== undefined ? {askAttending: input.askAttending} : {}),
       },

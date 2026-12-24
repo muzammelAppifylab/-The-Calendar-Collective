@@ -1,6 +1,7 @@
 import {emailRefusal} from '../lib/booking-page';
 import {COMBOS_MAX, type ComboService} from '../lib/combos';
 import type {Say} from '../lib/i18n/translate';
+import {textsOf} from '../lib/own-texts';
 import type {PrismaClient} from '../platform/db';
 import {type BookingSet, isPlain, type SetVisit} from './booking-sets';
 import {english} from './client-language';
@@ -27,7 +28,7 @@ export async function extrasOf(db: PrismaClient, a: LiveAppointment, fresh = fal
   return ids.flatMap(id => found.filter((x): x is LiveAppointment => x?.id === id && combinable(x) && hostKeyOf(x) === hostKeyOf(a) && x.requireAccount === a.requireAccount));
 }
 
-export const comboViews = (extras: readonly LiveAppointment[]): ComboService[] => extras.map(x => ({slug: x.slug, title: x.title, durationMin: x.durationMin}));
+export const comboViews = (extras: readonly LiveAppointment[]): ComboService[] => extras.map(x => ({slug: x.slug, title: x.title, durationMin: x.durationMin, ...textsOf(x.texts, ['title'])}));
 
 /** Those the client ticked, in the owner's order. */
 export async function chosenExtras(db: PrismaClient, a: LiveAppointment, slugs: readonly string[], fresh = false, t: Say = english): Promise<LiveAppointment[] | {error: string}> {

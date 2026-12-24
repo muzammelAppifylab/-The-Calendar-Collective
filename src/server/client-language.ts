@@ -1,7 +1,8 @@
 import type {Context} from 'hono';
 
-import type {OwnWords} from '../lib/booking-page';
-import {sayWith} from '../lib/booking-page';
+import {type OwnWords, type RoleWords, sayWith, wordsIn} from '../lib/booking-page';
+import {ownText} from '../lib/own-texts';
+import {correctionsFor} from '../lib/i18n/corrections';
 import {texts as ar} from '../lib/i18n/ar';
 import {texts as bn} from '../lib/i18n/bn';
 import {texts as de} from '../lib/i18n/de';
@@ -11,7 +12,7 @@ import {texts as fr} from '../lib/i18n/fr';
 import {texts as it} from '../lib/i18n/it';
 import {texts as nl} from '../lib/i18n/nl';
 import {texts as ptBR} from '../lib/i18n/pt-BR';
-import {chooseLanguage, dirOf, englishOnly, type Lang, LANG_HEADER, LANG_PARAM, type LanguageSettings, offered, offeredOne, SOURCE} from '../lib/i18n/languages';
+import {chooseLanguage, dirOf, englishOnly, isLang, type Lang, LANG_HEADER, LANG_PARAM, type LanguageSettings, offered, offeredOne, SOURCE} from '../lib/i18n/languages';
 import type {PageTexts} from '../lib/i18n/page';
 import {type Catalogue, type LanguageTexts, type Roles, type Say, translator} from '../lib/i18n/translate';
 
@@ -36,23 +37,39 @@ export interface ClientLanguage {
   say: (text: string) => string;
 }
 
-function rolesOf(lang: Lang, own: OwnWords | null | undefined): Roles | undefined {
-  const {roles, many} = TEXTS[lang];
-  if (!roles) return undefined;
+/**
+ * Several of a word of the owner's, by the rule of the language the WORD is in: the one it was written for, else the one they
+ * type in. "Friend" on a Spanish page is "Friends"; "familiar", written for Spanish, is "familiares".
+ */
+const severalIn = (lang: Lang, own: OwnWords) => (word: string, of: keyof RoleWords): string => {
+  const typedIn = isLang(own.clientLanguage) ? own.clientLanguage : lang;
+  return TEXTS[ownText(own.texts, of, lang) ? lang : typedIn].many(word);
+};
+
+/** The words for the three roles in a language: the owner's, else ours. None in English. */
+export function rolesOf(lang: Lang, own: OwnWords | null | undefined): Roles | undefined {
+  const {roles} = TEXTS[lang];
+  if (!roles || !own) return roles;
+  const words = wordsIn(own, lang);
   return {
-    host: own?.wordHost || roles.host,
-    guest: own?.wordGuest || roles.guest,
-    guests: own?.wordGuest ? many(own.wordGuest) : roles.guests,
-    appointment: own?.wordEvent || roles.appointment,
+    host: words.wordHost || roles.host,
+    guest: words.wordGuest || roles.guest,
+    guests: words.wordGuest ? severalIn(lang, own)(words.wordGuest, 'wordGuest') : roles.guests,
+    appointment: words.wordEvent || roles.appointment,
   };
 }
+
+/** Our texts of a language as the dashboard shows them, to be corrected. */
+export const ourTexts = (lang: Lang) => TEXTS[lang];
 
 /** That language, with the owner's own words. */
 export function clientLanguage(lang: Lang, own?: OwnWords | null): ClientLanguage {
   const roles = rolesOf(lang, own);
-  const t = translator(lang, TEXTS[lang].all, en.all, roles ? {roles} : {});
+  const {all} = TEXTS[lang];
+  const corrected = lang === SOURCE ? undefined : own?.corrections?.[lang];
+  const t = translator(lang, corrected ? {...all, ...correctionsFor(all, corrected)} : all, en.all, roles ? {roles} : {});
   if (lang !== SOURCE) return {lang, t, own: t, say: text => text};
-  const say = sayWith(own);
+  const say = own ? sayWith(wordsIn(own, lang), severalIn(lang, own)) : (text: string) => text;
   return {lang, t, own: translator(lang, en.all, null, {words: say}), say};
 }
 
@@ -89,7 +106,9 @@ export function pageLanguage(request: Request, settings: (LanguageSettings & Own
     chooseLanguage({param: new URL(request.url).searchParams.get(LANG_PARAM), cookies: request.headers.get('cookie'), header: request.headers.get('accept-language')}, langs);
   const roles = rolesOf(lang, settings);
   const {browser} = TEXTS[lang];
-  const texts = scripts ? only({...en.browser, ...en.scripts, ...browser, ...TEXTS[lang].scripts}, scripts) : {...en.browser, ...browser};
+  const ours = scripts ? only({...en.browser, ...en.scripts, ...browser, ...TEXTS[lang].scripts}, scripts) : {...en.browser, ...browser};
+  const corrected = lang === SOURCE ? undefined : settings?.corrections?.[lang];
+  const texts = corrected ? {...ours, ...correctionsFor(ours, corrected)} : ours;
   return {
     ...clientLanguage(lang, settings),
     dir: dirOf(lang),
@@ -103,6 +122,12 @@ export function pageLanguage(request: Request, settings: (LanguageSettings & Own
 /** What the page a request came from is in; null = it didn't say (a site in English, an embed of before, another program). */
 const askedOf = (c: Pick<Context, 'req'>): Lang | null => offeredOne(c.req.header(LANG_HEADER), Object.keys(TEXTS) as Lang[]);
 
+/** What the owner wrote, read before the route (`own-answers.ts`): for an answer said where nothing can be waited for. */
+const kept = new WeakMap<Request, OwnWords>();
+export const keepOwn = (c: Pick<Context, 'req'>, own: OwnWords): void => void kept.set(c.req.raw, own);
+/** The language of this request when its answer isn't in English. */
+export const foreign = (c: Pick<Context, 'req'>): boolean => (askedOf(c) ?? SOURCE) !== SOURCE;
+
 /** The same, with the owner's own words, which are read (`settings`) only when it isn't English. */
 export async function answerWith(c: Pick<Context, 'req'>, settings: () => Promise<OwnWords>): Promise<Say> {
   const lang = askedOf(c) ?? SOURCE;
@@ -110,7 +135,7 @@ export async function answerWith(c: Pick<Context, 'req'>, settings: () => Promis
 }
 
 /** Says the answers of this request: in its page's language, English when it didn't say. */
-export const answerIn = (c: Pick<Context, 'req'>, own?: OwnWords | null): Say => clientLanguage(askedOf(c) ?? SOURCE, own).t;
+export const answerIn = (c: Pick<Context, 'req'>, own?: OwnWords | null): Say => clientLanguage(askedOf(c) ?? SOURCE, own ?? kept.get(c.req.raw)).t;
 
 /** What a booking made now keeps (`bookings.locale`): its page's language while it is offered; null = the default. */
 export const localeOf = (c: Pick<Context, 'req'>, settings: LanguageSettings): string | null => offeredOne(askedOf(c), offered(settings));

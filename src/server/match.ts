@@ -1,6 +1,7 @@
 import {isRotating, type QuestionKind, type ShowIf} from '../lib/booking';
 import type {MatchSettings, Nobody} from '../lib/host-tags';
 import type {Say} from '../lib/i18n/translate';
+import {ownText} from '../lib/own-texts';
 import type {PrismaClient} from '../platform/db';
 import {english} from './client-language';
 import type {LiveAppointment} from './routes/appointments';
@@ -72,7 +73,7 @@ export async function narrow(db: Raw, a: LiveAppointment, answer: string | null,
   const turns = turnsOf(a).filter(p => rows.every(r => r.hosts?.includes(p.userId)));
   const pool = pooled.filter(p => turns.includes(p) || !turnsOf(a).includes(p));
   if (turns.length) return {a: {...a, pool}, tags: rows.map(r => r.id)};
-  const said = a.match?.nobody === 'MESSAGE' && answer ? a.match.text : routed?.nobody === 'MESSAGE' ? routed.text : null;
+  const said = a.match?.nobody === 'MESSAGE' && answer ? ownText(a.texts, 'matchText', t.lang) || a.match.text : routed?.nobody === 'MESSAGE' ? routed.text : null;
   return said === null ? {a, tags: []} : {nobody: said || t('err.nobody')};
 }
 

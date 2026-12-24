@@ -147,12 +147,18 @@ interface Notice {
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
-/** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
-export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open', lang = SOURCE): string {
+/**
+ * The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. `lang`:
+ * what the text is written in, which may not be what its reader chose (`reader`: the button's), when the owner wrote it.
+ */
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open', lang = SOURCE, reader = lang): string {
+  // Nothing about languages in an English email to somebody who reads English.
+  const plain = lang === SOURCE && reader === SOURCE;
+  const said = (l: typeof lang) => ` lang="${l}" dir="${dirOf(l)}"`;
   const paragraphs = text
     .split(/\n{2,}/)
     // `{{message}}`: what a person wrote, filled in by the platform; its line breaks are kept.
-    .map(block => `<p style="margin:0 0 16px;line-height:1.5${block.includes('{{message}}') ? ';white-space:pre-line' : ''}">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
+    .map(block => `<p${!plain && block.includes('{{message}}') ? ' dir="auto"' : ''} style="margin:0 0 16px;line-height:1.5${block.includes('{{message}}') ? ';white-space:pre-line' : ''}">${escapeHtml(block).replace(/\n/g, '<br>')}</p>`)
     .join('');
   const extra = links.length
     ? `<p style="margin:0 0 16px;line-height:1.7">${links
@@ -160,9 +166,9 @@ export function noticeHtml(text: string, links: NonNullable<Notice['links']>, li
         .join('<br>')}</p>`
     : '';
   const button = link
-    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">${escapeHtml(label)}</a></p>`
+    ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}"${lang === reader ? '' : said(reader)} style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">${escapeHtml(label)}</a></p>`
     : '';
-  return `<div${lang === SOURCE ? '' : ` lang="${lang}" dir="${dirOf(lang)}"`} style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
+  return `<div${plain ? '' : said(lang)} style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
 }
 
 /** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */

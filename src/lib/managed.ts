@@ -54,8 +54,11 @@ export const lockedKeys = (locks: readonly ManagedPart[]) => new Set(locks.flatM
  */
 export function withoutLocked<T extends object>(body: T, service: {isTemplate: boolean; managed: ManagedCopy | null}): Partial<T> {
   if (!service.isTemplate && !service.managed) return body;
-  const drop = new Set(['hostId', 'groupId', 'assignment', 'rrMode', 'hosts', 'chooseMin', 'chooseMax', 'extraHours', ...(service.managed ? lockedKeys(service.managed.locks) : ['status', 'scheduleId', 'bannerFileId', 'type', 'combos'])]);
-  return Object.fromEntries(Object.entries(body).filter(([key]) => !drop.has(key))) as Partial<T>;
+  const locked = lockedKeys(service.managed?.locks ?? []);
+  const drop = new Set(['hostId', 'groupId', 'assignment', 'rrMode', 'hosts', 'chooseMin', 'chooseMax', 'extraHours', ...(service.managed ? locked : ['status', 'scheduleId', 'bannerFileId', 'type', 'combos'])]);
+  // A field's texts in other languages are locked with it.
+  const texts = (value: unknown) => (value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).filter(([field]) => !locked.has(field))) : value);
+  return Object.fromEntries(Object.entries(body).flatMap(([key, value]) => (drop.has(key) ? [] : [[key, key === 'texts' ? texts(value) : value]]))) as Partial<T>;
 }
 
 /** On a service (`AppointmentAdmin`): it is a host's copy; `locks` are set by the admin. */

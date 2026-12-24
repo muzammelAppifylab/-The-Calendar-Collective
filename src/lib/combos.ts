@@ -1,5 +1,7 @@
 /** Services a client may add to a booking, done one after the other. Shared by the booking page, the dashboard and the server. */
 
+import type {OwnTexts} from './own-texts';
+
 /** Other services one service may be combined with. */
 export const COMBOS_MAX = 5;
 
@@ -8,6 +10,8 @@ export interface ComboService {
   slug: string;
   title: string;
   durationMin: number;
+  /** Its title in other languages (src/lib/own-texts.ts). */
+  texts?: OwnTexts;
 }
 
 /** `GET /site-api/combos`: a service the owner may pick, for the form. */

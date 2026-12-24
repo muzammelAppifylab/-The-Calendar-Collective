@@ -10,6 +10,7 @@
  */
 
 import {LOCATION_KINDS, LOCATION_LABELS, type LocationKind} from './booking';
+import type {OwnTexts} from './own-texts';
 
 export const TRIGGERS = [
   'booked',
@@ -355,6 +356,8 @@ export interface AutomationRule {
   conditions: Condition[];
   /** Written where a question has no answer. */
   answerFallback: string;
+  /** The subject, the body and `answerFallback` in other languages (src/lib/own-texts.ts); left out while nothing is written. */
+  texts?: OwnTexts;
   position: number;
   updatedAt: string;
 }

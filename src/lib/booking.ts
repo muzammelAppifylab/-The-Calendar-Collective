@@ -4,7 +4,9 @@
  * rules the forms mirror. Browser-safe: no server code. Every route is documented in
  * `docs/API.md`.
  */
+import type {Corrections} from './i18n/corrections';
 import type {BrowserSay, Say} from './i18n/translate';
+import type {OwnTexts} from './own-texts';
 import type {ApprovalRule} from './approval';
 import type {LengthPrice, PaidHow, PayWhere} from './prices';
 import type {BookingRating, PublicRating} from './ratings';
@@ -385,6 +387,8 @@ export interface InviteeQuestion {
   options: string[];
   /** A follow-on question; null = always shown. */
   showIf: ShowIf | null;
+  /** Its label and choices in other languages (src/lib/own-texts.ts); left out while nothing is written. */
+  texts?: OwnTexts;
 }
 
 /**
@@ -412,6 +416,8 @@ export interface PublicAppointment {
   type: AppointmentType;
   title: string;
   description: string;
+  /** Its texts in other languages (`serviceIn`, src/lib/own-texts.ts); left out while nothing is written. */
+  texts?: OwnTexts;
   /** The default duration (the first of `durationOptions`). */
   durationMin: number;
   /** Every duration the invitee may choose (minutes), the default first; one entry when there is no choice. */
@@ -752,6 +758,10 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
+  /** Its texts in other languages (`SERVICE_TEXTS`); left out while nothing is written. */
+  texts?: OwnTexts;
+  /** What clients read when no host fits their answer; left out when it doesn't match them or has no message. */
+  matchText?: string;
   priceKeys: string[];
   createdAt: string;
 }
@@ -1212,6 +1222,9 @@ export interface BookingSettings {
   /** Languages for clients (src/lib/i18n/languages.ts): what they read when nothing says otherwise, and the others offered. Both left out while it is English alone. */
   clientLanguage?: string;
   clientLanguages?: string[];
+  /** The three words and `newsText` in the other languages; our translations, corrected. Left out while there are none. */
+  texts?: OwnTexts;
+  corrections?: Corrections;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */

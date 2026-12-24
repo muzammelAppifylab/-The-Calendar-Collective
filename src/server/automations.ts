@@ -1,7 +1,8 @@
 import {Prisma} from '../generated/prisma/client';
 import {answersIn, answerTag, type Condition, conditionsMet, DEFAULT_TEXTS, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
-import {SOURCE} from '../lib/i18n/languages';
+import {englishOnly, type Lang, offered, SOURCE} from '../lib/i18n/languages';
+import {choiceText, ownText, type OwnTexts, textsOf} from '../lib/own-texts';
 import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
@@ -244,7 +245,7 @@ const noticeSelect = {
   armedFor: true,
   rule: {
     select: {
-      id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true, askRating: true, conditions: true, answerFallback: true, showsContact: true,
+      id: true, trigger: true, recipient: true, subject: true, body: true, texts: true, active: true, askAttending: true, askRating: true, conditions: true, answerFallback: true, showsContact: true,
       address: {select: {email: true, confirmedAt: true}},
     },
   },
@@ -271,7 +272,7 @@ const noticeSelect = {
       createdById: true,
       needsRefund: true,
       appointment: {
-        select: {slug: true, oneOff: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true, replyTo: true},
+        select: {slug: true, oneOff: true, title: true, texts: true, ...appointmentLocationSelect, hostId: true, timezone: true, replyTo: true},
       },
       hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, orderBy: {id: 'asc'}, take: 1},
@@ -339,6 +340,8 @@ interface Batch {
   /** Clients are asked how a visit was (Booking settings › Ratings). */
   ratings: boolean;
   settings: BookingSettings;
+  /** The other languages of the questions whose answers a client's email tells: a choice is told in theirs. */
+  choices: ReadonlyMap<number, OwnTexts>;
 }
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
@@ -355,12 +358,15 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
     for (const id of hostIdsOf(b)) userIds.add(id);
   }
   const toHosts = [...new Set(notices.filter(n => n.rule.recipient === 'host').flatMap(n => hostIdsOf(n.booking)))];
-  const [users, visits, choices] = await Promise.all([
+  // Only where clients read another language, and only for the emails that tell an answer.
+  const asked = !englishOnly(offered(settings)) ? [...new Set(notices.filter(n => n.rule.recipient === 'guest').flatMap(n => answersIn(everyText(n.rule))))] : [];
+  const [users, visits, choices, questions] = await Promise.all([
     userIds.size
       ? db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
       : [],
     visitsOf(db, notices),
     wantsNotice(db, toHosts),
+    asked.length ? db.inviteeQuestion.findMany({where: {id: {in: asked}}, select: {id: true, texts: true}, take: asked.length}) : [],
   ]);
   const reached = await withOwnerAddress(db, users);
   return {
@@ -371,6 +377,7 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
     replyTo: settings.contactEmail,
     ratings: settings.ratingsEnabled,
     settings,
+    choices: new Map(questions.map(q => [q.id, textsOf(q.texts).texts ?? {}])),
   };
 }
 
@@ -421,7 +428,7 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
   return {
     invitee_name: full || nobody,
     invitee_first_name: first || nobody,
-    event: a.title,
+    event: (forHost ? '' : ownText(textsOf(a.texts).texts, 'title', language.lang)) || a.title,
     when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone, whenTag(language)),
     duration: t('mail.duration', {count: minutesOf(b)}),
     location: whereLine(where, {platform}, forHost, undefined, own),
@@ -434,35 +441,55 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
 /** Kinds of answer that reach the client: an address or a number. */
 const CONTACT_ANSWERS = new Set(['email', 'phone']);
 
-/** The answers the rule's text asks for, by tag; what wasn't answered (or may not be told) is the owner's own words. Pure. */
-export function answerValues(n: LoadedNotice): Record<string, string> {
+/** Everything the rule may say, in every language: every answer it can ask for. */
+const everyText = ({subject, body, texts}: {subject: string; body: string; texts: unknown}) =>
+  [subject, body, ...Object.values(textsOf(texts).texts ?? {}).flatMap(by => Object.values(by))].join('\n');
+
+/**
+ * The answers the rule's text asks for, by tag; what wasn't answered (or may not be told) is the owner's own words. A client
+ * is told a choice in their language where it is written (`choices`). Pure.
+ */
+export function answerValues(n: LoadedNotice, lang: Lang = SOURCE, choices: Batch['choices'] = new Map()): Record<string, string> {
+  const toClient = n.rule.recipient === 'guest';
+  const fallback = (toClient && ownText(textsOf(n.rule.texts).texts, 'answerFallback', lang)) || n.rule.answerFallback;
   const hidden = n.rule.recipient === 'address' && !n.rule.showsContact;
   const said = answersOf(n);
   return Object.fromEntries(
-    answersIn(`${n.rule.subject}\n${n.rule.body}`).map(id => {
+    answersIn(everyText(n.rule)).map(id => {
       const a = said.find(x => x.questionId === id);
-      const text = a && !(hidden && CONTACT_ANSWERS.has(a.kind ?? '')) ? (a.values?.length ? a.values.join(', ') : (a.value ?? '')) : '';
-      return [answerTag(id), text.trim() || n.rule.answerFallback];
+      const told = (value: string) => (toClient ? choiceText({texts: choices.get(id)}, value, lang) : value);
+      const text = a && !(hidden && CONTACT_ANSWERS.has(a.kind ?? '')) ? (a.values?.length ? a.values.map(told).join(', ') : told(a.value ?? '')) : '';
+      return [answerTag(id), text.trim() || fallback];
     })
   );
 }
 
-/** The rule's text; what nobody rewrote (a reminder to the client: `DEFAULT_TEXTS`; the email after a visit: `ASK`) is said in their language. Pure. */
-export function ruleText({rule, booking}: Pick<LoadedNotice, 'rule' | 'booking'>, {lang, t}: ClientLanguage): {subject: string; body: string} {
-  const ours = DEFAULT_TEXTS.guest;
-  if (lang === SOURCE || rule.recipient !== 'guest') return rule;
+/**
+ * The rule's text for a client: what is written for their language; else ours, for one nobody rewrote (a reminder:
+ * `DEFAULT_TEXTS`; the email after a visit: `ASK`); else as it was typed. `written`: the language its body is really in
+ * (`typedIn`: the one the owner types in). Pure.
+ */
+export function ruleText(
+  {rule, booking}: {rule: Pick<LoadedNotice['rule'], 'recipient' | 'subject' | 'body'> & {askRating?: boolean; texts?: unknown}; booking: Pick<LoadedNotice['booking'], 'firstName' | 'lastName'>},
+  {lang, t}: ClientLanguage,
+  typedIn: Lang = SOURCE
+): {subject: string; body: string; written: Lang} {
+  if (rule.recipient !== 'guest') return {subject: rule.subject, body: rule.body, written: SOURCE};
+  const ours = rule.askRating ? ASK : DEFAULT_TEXTS.guest;
+  const {texts} = textsOf(rule.texts);
+  const subject = ownText(texts, 'subject', lang);
+  const body = ownText(texts, 'body', lang);
+  // Ours, unless it is said in another language, is in English.
+  if (lang === SOURCE) return {subject: subject || rule.subject, body: body || rule.body, written: body || rule.body === ours.body ? SOURCE : typedIn};
   const title = '{{event}}';
-  if (rule.askRating) {
-    const hello = booking.firstName || booking.lastName ? t('mail.hi', {name: '{{invitee_first_name}}'}) : t('mail.hiThere');
-    return {
-      subject: rule.subject === ASK.subject ? t('mail.rate.subject', {title}) : rule.subject,
-      body: rule.body === ASK.body ? [hello, t('mail.rate', {title}), t('mail.rate.why')].join('\n\n') : rule.body,
-    };
-  }
-  const hi = booking.firstName || booking.lastName ? t('mail.hi', {name: '{{invitee_name}}'}) : t('mail.hiThere');
+  const hi = booking.firstName || booking.lastName ? t('mail.hi', {name: rule.askRating ? '{{invitee_first_name}}' : '{{invitee_name}}'}) : t('mail.hiThere');
+  const said = rule.askRating
+    ? {subject: t('mail.rate.subject', {title}), body: [hi, t('mail.rate', {title}), t('mail.rate.why')].join('\n\n')}
+    : {subject: t('mail.reminder.subject', {title}), body: `${hi}\n\n${t('mail.reminder', {title})}\n${t('mail.when', {when: '{{when}}'})}\n{{location}}`};
   return {
-    subject: rule.subject === ours.subject ? t('mail.reminder.subject', {title}) : rule.subject,
-    body: rule.body === ours.body ? `${hi}\n\n${t('mail.reminder', {title})}\n${t('mail.when', {when: '{{when}}'})}\n{{location}}` : rule.body,
+    subject: subject || (rule.subject === ours.subject ? said.subject : rule.subject),
+    written: body || rule.body === ours.body ? lang : typedIn,
+    body: body || (rule.body === ours.body ? said.body : rule.body),
   };
 }
 
@@ -474,11 +501,11 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage): Promise<void> {
-  const {subject, body} = ruleText(n, language);
+async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
+  const {subject, body, written} = ruleText(n, language, offered(settings)[0]);
   // Each language of a template has a ref of its own.
   const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}`;
-  const answers = answerValues(n);
+  const answers = answerValues(n, language.lang, choices);
   const variables = {...values, ...answers};
   const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name}))];
   const toClient = n.rule.recipient === 'guest';
@@ -496,7 +523,7 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
       to,
       subject,
       text,
-      html: noticeHtml(body, [], link, ask?.label, language.lang),
+      html: noticeHtml(body, [], link, ask?.label, written, language.lang),
       template: ask
         ? {ref: `${ref}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
         : {ref, variables: declared},
@@ -542,7 +569,7 @@ async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: 
   if (!to.length) return 'skipped';
   try {
     const language = n.rule.recipient === 'guest' ? bookingLanguage(b.locale, settings) : clientLanguage(SOURCE, settings);
-    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language);
+    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language, batch);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';

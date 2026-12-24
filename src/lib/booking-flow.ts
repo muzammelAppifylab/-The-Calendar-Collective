@@ -18,7 +18,7 @@ import {startRepeat} from './booking-repeat';
 import type {BookedSet} from './series';
 import {type ApprovalRule, needsApproval} from './approval';
 import {calendarLinks} from './booking-calendar';
-import {isAsked, type OwnWords, sayWith} from './booking-page';
+import {isAsked, type RoleWords, sayWith} from './booking-page';
 import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './booking-prefill';
 import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
@@ -70,7 +70,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const $ = <T extends Element = HTMLElement>(selector: string, scope: ParentNode = document) => scope.querySelector<T>(selector)!;
   const slug = root.dataset.slug ?? '';
   // English takes the owner's words into its sentences; every other language's texts have a place for them (i18n/translate.ts).
-  const say = sayWith(root.dataset.words && t.lang === 'en' ? (JSON.parse(root.dataset.words) as OwnWords) : null);
+  const say = sayWith(root.dataset.words && t.lang === 'en' ? (JSON.parse(root.dataset.words) as RoleWords) : null);
   /** Our sentence with something somebody typed in it: only the sentence takes the owner's words. `text` has `SLOT` in it. */
   const sayWithValue = (text: string, value: string) => say(text).replace(SLOT, () => value);
   // A banner that is gone from the storage leaves no broken picture.
