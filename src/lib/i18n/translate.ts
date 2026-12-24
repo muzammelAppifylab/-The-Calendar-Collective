@@ -1,7 +1,11 @@
 import type {browser} from './en/browser';
 import type {emails} from './en/emails';
 import type {errors} from './en/errors';
+import type {otherEmails} from './en/other-emails';
+import type {otherErrors} from './en/other-errors';
+import type {otherPages} from './en/other-pages';
 import type {pages} from './en/pages';
+import type {scripts} from './en/scripts';
 import {dirOf, type Lang, LANGUAGES, SOURCE} from './languages';
 
 /** A text with a number in it: one wording per plural form of the language (`Intl.PluralRules`), picked by `{count}`. */
@@ -16,11 +20,11 @@ type Names<S> = S extends `${string}{${infer V}}${infer Rest}` ? V | Names<Rest>
 type VarsOf<E> = E extends string ? Names<E> : E extends {other: infer O} ? Names<O> | 'count' : never;
 type Args<E> = [VarsOf<E>] extends [never] ? [] : [vars: Record<VarsOf<E>, string | number>];
 
-/** Every text there is, by key: the English ones (types only; what a browser gets is one language of `browser`). */
-type Texts = typeof browser & typeof pages & typeof emails & typeof errors;
+/** Every text there is, by key: the English ones (types only; what a browser gets is one language of `browser` and `scripts`). */
+type Texts = typeof browser & typeof scripts & typeof pages & typeof emails & typeof errors & typeof otherPages & typeof otherEmails & typeof otherErrors;
 export type Key = keyof Texts & string;
 /** The texts the page's own scripts say, and the ones they share with the server. */
-export type BrowserKey = keyof typeof browser & string;
+export type BrowserKey = keyof (typeof browser & typeof scripts) & string;
 
 /** Says a text in one language: `t('cal.goTo', {date})`. What its variables are comes from the English text. */
 export interface Say<K0 extends Key = Key> {
@@ -47,6 +51,8 @@ export const cut = (text: string): string[] => text.replace(/[\u2068\u2069]?\uE0
 export interface LanguageTexts {
   all: Catalogue;
   browser: Catalogue;
+  /** Those of the other pages' scripts: a page gets only the groups it names. */
+  scripts?: Catalogue;
   roles?: Roles;
   /** The owner's word for one guest, for several. */
   many: (word: string) => string;

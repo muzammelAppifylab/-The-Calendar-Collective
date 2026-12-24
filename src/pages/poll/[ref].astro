@@ -10,8 +10,10 @@ import ContactLine from '../../components/booking/ContactLine.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
-import {pollDays, pollWhen, POLL_LIMITS, POLL_PLACE_WORDS, type PollPage} from '../../lib/polls';
+import {cut, SLOT} from '../../lib/i18n/translate';
+import {pollDays, pollWhen, POLL_LIMITS, type PollPage} from '../../lib/polls';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -34,27 +36,32 @@ if (!poll) {
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
 const open = poll?.state === 'open';
-const label = !poll ? 'Meeting' : open ? 'Which times suit you?' : 'Meeting';
-const title = poll ? poll.title : missing ? 'This poll doesn’t work' : 'Not available right now';
-const facts = poll ? [durationText(poll.durationMin), POLL_PLACE_WORDS[poll.place], poll.host && `with ${poll.host}`].filter(Boolean).join(' · ') : '';
-const ended = {over: 'The time to answer has passed.', closed: 'This poll is closed. No meeting was made of it.', cancelled: 'This meeting was cancelled.'} as const;
+const language = pageLanguage(Astro.request, contact, null, ['comma', 'length', 'cal.slot', 'form', 'find.sending', 'poll']);
+const {t} = language;
+const title = poll ? poll.title : missing ? t('poll.broken') : t('page.unavailable');
+const place = poll && (poll.place === 'IN_PERSON' ? t('where.inPerson') : poll.place === 'PHONE_HOST' ? t('poll.phone') : t('where.online'));
+const facts = poll ? [durationText(poll.durationMin, t), place, poll.host && t('summary.with', {name: poll.host})].filter(Boolean).join(' · ') : '';
+const ended = {over: t('poll.over'), closed: t('poll.closed'), cancelled: t('poll.cancelled')};
+const [beforeTime, afterTime] = cut(t('poll.set', {time: SLOT}));
+const [beforeZone, afterZone] = cut(t('poll.zone', {zone: SLOT}));
+const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section poll" data-poll={poll ? ref : undefined} data-state={poll?.state}>
-      <p class="t-label">{label}</p>
+      <p class="t-label">{open ? t('poll.label') : t('poll.meeting')}</p>
       <h1 class="t-display-m">{title}</h1>
-      {poll ? <p class="lede">{facts}</p> : <p class="lede">{missing ? 'The link may have been cut off, or the poll was deleted. Ask for the link again.' : 'Something went wrong on our side. Try again in a minute.'}</p>}
+      {poll ? <p class="lede">{facts}</p> : <p class="lede">{missing ? t('poll.missing') : t('page.ourSide')}</p>}
 
       {
         poll?.state === 'booked' && poll.chosen && (
           <div class="notice" role="status">
             <p>
-              The time is set: <strong><time datetime={poll.chosen} data-poll-when>{pollWhen(poll.chosen, poll.timezone)}</time></strong>
+              {beforeTime}<strong><time datetime={poll.chosen} data-poll-when>{pollWhen(poll.chosen, poll.timezone, t)}</time></strong>{afterTime}
             </p>
             <p data-poll-links hidden>
-              <a class="button" data-poll-join hidden>Join online</a> <a class="button button-secondary" data-poll-calendar hidden>Add to calendar</a>
+              <a class="button" data-poll-join hidden>{t('where.join')}</a> <a class="button button-secondary" data-poll-calendar hidden>{t('done.addCalendar')}</a>
             </p>
           </div>
         )
@@ -67,20 +74,20 @@ const ended = {over: 'The time to answer has passed.', closed: 'This poll is clo
             <p class="notice" role="status" data-poll-saved tabindex="-1" hidden />
             <form class="form poll-form" data-poll-form novalidate>
               <fieldset class="field" data-group id="timeIds">
-                <legend>Tick every time you can come</legend>
+                <legend>{t('poll.every')}</legend>
                 <p class="field-hint">
-                  Times in <span data-poll-zone>{poll.timezone}</span>.
+                  {beforeZone}<span data-poll-zone dir={language.dir === 'rtl' ? 'ltr' : undefined}>{poll.timezone}</span>{afterZone}
                 </p>
                 <div data-poll-days>
-                  {pollDays(poll.times, poll.timezone).map(day => (
+                  {pollDays(poll.times, poll.timezone, t).map(day => (
                     <div class="poll-day">
                       <h2 class="poll-date">{day.date}</h2>
                       <div class="bk-choices">
-                        {day.times.map(t => (
+                        {day.times.map(time => (
                           <label class="bk-choice poll-time">
-                            <input type="checkbox" name="timeIds" value={t.id} disabled={Date.parse(t.startsAt) <= Date.now()} />
-                            <span class="num">{t.label}</span>
-                            <span class="muted poll-count">{t.count}</span>
+                            <input type="checkbox" name="timeIds" value={time.id} disabled={Date.parse(time.startsAt) <= Date.now()} />
+                            <span class="num">{time.label}</span>
+                            <span class="muted poll-count">{time.count}</span>
                           </label>
                         ))}
                       </div>
@@ -89,30 +96,30 @@ const ended = {over: 'The time to answer has passed.', closed: 'This poll is clo
                 </div>
                 <label class="bk-choice poll-none">
                   <input type="checkbox" name="none" value="1" />
-                  <span>None of these suit me</span>
+                  <span>{t('poll.none')}</span>
                 </label>
               </fieldset>
               <div class="field">
-                <label for="poll-name">Your name</label>
+                <label for="poll-name">{t('form.nameLabel')}</label>
                 <input id="poll-name" name="name" type="text" autocomplete="name" maxlength={POLL_LIMITS.name} required />
               </div>
               <div class="field">
-                <label for="poll-email">Your email</label>
+                <label for="poll-email">{t('form.yourEmail')}</label>
                 <input id="poll-email" name="email" type="email" autocomplete="email" maxlength="254" required aria-describedby="poll-email-hint" />
-                <p class="field-hint" id="poll-email-hint">{poll.showNames ? 'To tell you which time is chosen. The others see your name, never your address.' : 'To tell you which time is chosen. The others see neither your name nor your address.'}</p>
+                <p class="field-hint" id="poll-email-hint">{poll.showNames ? t('poll.names') : t('poll.private')}</p>
               </div>
               <p class="field-error" role="alert" data-poll-error tabindex="-1" hidden />
-              <button class="button button-lg" type="submit">Send my answer</button>
+              <button class="button button-lg" type="submit">{t('poll.send')}</button>
               {poll.closesAt && (
                 <p class="muted">
-                  You can answer until <time datetime={poll.closesAt} data-poll-when>{pollWhen(poll.closesAt, poll.timezone)}</time>.
+                  {beforeUntil}<time datetime={poll.closesAt} data-poll-when>{pollWhen(poll.closesAt, poll.timezone, t)}</time>{afterUntil}
                 </p>
               )}
             </form>
           </>
         )
       }
-      <ContactLine contact={contact} />
+      <ContactLine contact={contact} t={t} />
     </div>
   </main>
 </Base>

@@ -7,7 +7,7 @@ import {texts as en} from '../lib/i18n/en';
 import {texts as es} from '../lib/i18n/es';
 import {chooseLanguage, dirOf, englishOnly, type Lang, LANG_HEADER, LANG_PARAM, type LanguageSettings, offered, offeredOne, SOURCE} from '../lib/i18n/languages';
 import type {PageTexts} from '../lib/i18n/page';
-import {type LanguageTexts, type Roles, type Say, translator} from '../lib/i18n/translate';
+import {type Catalogue, type LanguageTexts, type Roles, type Say, translator} from '../lib/i18n/translate';
 
 /**
  * The language a client reads: a page, an answer to their browser, an email to them. The server holds every language; a page
@@ -65,21 +65,32 @@ export interface PageLanguage extends ClientLanguage {
   plain: boolean;
   /** For the page's own scripts. */
   texts: PageTexts;
+  /** Which of them, by the start of their keys; null = the booking page's (`browser.ts`). */
+  scripts: readonly string[] | null;
 }
 
-/** `known`: what a booking is in already; else their own choice, the browser's language, the default. */
-export function pageLanguage(request: Request, settings: (LanguageSettings & OwnWords) | null | undefined, known?: string | null): PageLanguage {
+/** The texts whose key is one of `groups`, or starts with one (`form` = `form.name`, …). */
+const only = (texts: Catalogue, groups: readonly string[]): Catalogue => Object.fromEntries(Object.entries(texts).filter(([key]) => groups.some(g => key === g || key.startsWith(`${g}.`))));
+
+/**
+ * `known`: what a booking is in already; else their own choice, the browser's language, the default. `scripts`: the groups of
+ * texts the page's own scripts say (`[]` = it has none that say any); left out = the booking page's.
+ */
+export function pageLanguage(request: Request, settings: (LanguageSettings & OwnWords) | null | undefined, known?: string | null, scripts: readonly string[] | null = null): PageLanguage {
   const langs = offered(settings);
   const lang =
     offeredOne(known, langs) ??
     chooseLanguage({param: new URL(request.url).searchParams.get(LANG_PARAM), cookies: request.headers.get('cookie'), header: request.headers.get('accept-language')}, langs);
   const roles = rolesOf(lang, settings);
+  const {browser} = TEXTS[lang];
+  const texts = scripts ? only({...en.browser, ...en.scripts, ...browser, ...TEXTS[lang].scripts}, scripts) : {...en.browser, ...browser};
   return {
     ...clientLanguage(lang, settings),
     dir: dirOf(lang),
     langs,
     plain: englishOnly(langs),
-    texts: {lang, texts: {...en.browser, ...TEXTS[lang].browser}, ...(roles ? {roles} : {})},
+    texts: {lang, texts, ...(roles ? {roles} : {})},
+    scripts,
   };
 }
 

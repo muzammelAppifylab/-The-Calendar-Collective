@@ -1,5 +1,6 @@
 import {siteFetch} from '../platform/browser';
 import {postJson} from './form';
+import {languageHeader, t as say} from './i18n/page';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {pollDays, type PollPage, pollWhen} from './polls';
 
@@ -35,7 +36,7 @@ export function bindPoll(root: HTMLElement): void {
   let vote = REF.test(own) ? own : stored(keep);
   if (vote && !REF.test(vote)) vote = null;
 
-  for (const time of root.querySelectorAll<HTMLTimeElement>('[data-poll-when]')) time.textContent = pollWhen(time.dateTime, zone);
+  for (const time of root.querySelectorAll<HTMLTimeElement>('[data-poll-when]')) time.textContent = pollWhen(time.dateTime, zone, say);
   const form = root.querySelector<HTMLFormElement>('[data-poll-form]');
   const zoneName = root.querySelector('[data-poll-zone]');
   if (zoneName) zoneName.textContent = zone.replaceAll('_', ' ');
@@ -51,7 +52,7 @@ export function bindPoll(root: HTMLElement): void {
     const box = root.querySelector('[data-poll-days]');
     if (!box) return;
     box.replaceChildren(
-      ...pollDays(page.times, zone).map(day => {
+      ...pollDays(page.times, zone, say).map(day => {
         const part = document.createElement('div');
         part.className = 'poll-day';
         const date = document.createElement('h2');
@@ -89,7 +90,7 @@ export function bindPoll(root: HTMLElement): void {
       (form.elements.namedItem('name') as HTMLInputElement).value = mine.name;
       (form.elements.namedItem('email') as HTMLInputElement).value = mine.email;
       if (none) none.checked = !mine.timeIds.length;
-      button.textContent = 'Save my answer';
+      button.textContent = say('poll.save');
     }
     const links = root.querySelector<HTMLElement>('[data-poll-links]');
     if (links && (mine.calendarUrl || mine.joinUrl)) {
@@ -105,7 +106,7 @@ export function bindPoll(root: HTMLElement): void {
 
   // The page as it is, in this zone; then with their own answer.
   void (async () => {
-    const {res, data} = await postJson(siteFetch, `${at}/mine`, {vote});
+    const {res, data} = await postJson(siteFetch, `${at}/mine`, {vote}, languageHeader());
     if (!res?.ok || !data) return;
     const page = data as unknown as PollPage;
     if (page.mine && vote) store(keep, vote);
@@ -134,27 +135,27 @@ export function bindPoll(root: HTMLElement): void {
     const name = String(data.get('name') ?? '').trim();
     const email = String(data.get('email') ?? '').trim();
     const timeIds = ticks().filter(t => t.checked).map(t => Number(t.value));
-    if (!timeIds.length && !none?.checked) return fail('Tick the times you can come, or “None of these suit me”.', ticks().find(t => !t.disabled));
-    if (!name) return fail('Enter your name.', form.querySelector<HTMLElement>('[name="name"]'));
-    if (!/^\S+@\S+\.\S+$/.test(email)) return fail('Enter an email address like name@example.com.', form.querySelector<HTMLElement>('[name="email"]'));
+    if (!timeIds.length && !none?.checked) return fail(say('poll.tick'), ticks().find(t => !t.disabled));
+    if (!name) return fail(say('form.name'), form.querySelector<HTMLElement>('[name="name"]'));
+    if (!/^\S+@\S+\.\S+$/.test(email)) return fail(say('form.anyEmail'), form.querySelector<HTMLElement>('[name="email"]'));
     const words = button.textContent;
     button.disabled = true;
     button.setAttribute('aria-busy', 'true');
-    button.textContent = 'Sending…';
+    button.textContent = say('find.sending');
     const body = {name, email, timezone: zone, timeIds, vote};
     const attempt = ['poll', ref, body];
-    const {res, data: answer, result} = await postJson(siteFetch, `${at}/votes`, body, {'idempotency-key': attemptKey(attempt)});
+    const {res, data: answer, result} = await postJson(siteFetch, `${at}/votes`, body, {'idempotency-key': attemptKey(attempt), ...languageHeader()});
     if (res && res.status < 500) forgetAttempt(attempt);
     button.disabled = false;
     button.removeAttribute('aria-busy');
     button.textContent = words;
-    if (!res?.ok || !answer) return fail((!result.ok && result.message) || 'That did not work. Try again in a moment.');
+    if (!res?.ok || !answer) return fail((!result.ok && result.message) || say('form.failed'));
     if (typeof answer.vote === 'string') {
       vote = answer.vote;
       store(keep, vote);
     }
     show(answer.page as PollPage);
-    saved.textContent = 'Thank you, your answer is saved. We email you when a time is chosen. You can change it here until then.';
+    saved.textContent = say('poll.saved');
     saved.hidden = false;
     saved.focus();
   });

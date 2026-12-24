@@ -5,6 +5,7 @@
  */
 import {TEXTS_ID} from '../../lib/i18n/page';
 import type {PageLanguage} from '../../server/client-language';
+import EnglishAllTexts from './EnglishAllTexts.astro';
 import EnglishTexts from './EnglishTexts.astro';
 
 interface Props {
@@ -15,4 +16,6 @@ const {language} = Astro.props;
 const json = language.plain ? '' : JSON.stringify(language.texts).replace(/</g, '\\u003c');
 ---
 
-{language.plain ? <EnglishTexts /> : <script is:inline type="application/json" id={TEXTS_ID} set:html={json} />}
+{language.plain && !language.scripts && <EnglishTexts />}
+{language.plain && !!language.scripts?.length && <EnglishAllTexts />}
+{!language.plain && <script is:inline type="application/json" id={TEXTS_ID} set:html={json} />}

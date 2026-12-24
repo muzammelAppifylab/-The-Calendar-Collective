@@ -18,9 +18,11 @@ export interface PageTexts {
 export const TEXTS_ID = 'client-texts';
 
 let english: BrowserSay | null = null;
-/** The English texts, with dates as the visitor's browser writes them. */
+let englishTexts: Catalogue = {};
+/** The English texts, with dates as the visitor's browser writes them. Added to what an earlier page loaded: a script runs once. */
 export function useEnglish(texts: Catalogue): void {
-  english = translator<BrowserKey>('en', texts, null, {tag: ''});
+  englishTexts = {...englishTexts, ...texts};
+  english = translator<BrowserKey>('en', englishTexts, null, {tag: ''});
 }
 
 let shown: {from: Element; say: BrowserSay} | null = null;
