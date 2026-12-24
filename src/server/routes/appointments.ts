@@ -94,6 +94,7 @@ import {
   type YearCounts,
   zonedToUtc,
 } from '../slots';
+import {slotsQuery} from '../slots-query';
 import {awayNotice} from '../colleagues';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
 import {loadBookingSettings} from './booking-settings';
@@ -1523,28 +1524,6 @@ const listQuery = validator('query', value => ({
   type: typeof value.type === 'string' && (value.type === ONE_OFF || (APPOINTMENT_TYPES as readonly string[]).includes(value.type)) ? value.type : '',
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
-
-export const slotsQuery = validator('query', (value, c) => {
-  const from = typeof value.from === 'string' ? value.from : '';
-  const to = typeof value.to === 'string' ? value.to : '';
-  const tz = typeof value.tz === 'string' ? value.tz : '';
-  // One of the appointment's durations (checked against it in the route); none = its default.
-  const duration = value.duration === undefined || value.duration === '' ? null : Number(value.duration);
-  const fields: Fields = {};
-  if (duration !== null && (!Number.isSafeInteger(duration) || duration < L.durationMin.min || duration > L.durationMin.max)) {
-    fields.duration = 'Choose one of the durations offered.';
-  }
-  if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
-  if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
-  if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
-  if (!Object.keys(fields).length) {
-    const span = daysBetween(from, to);
-    if (span < 0 || span >= L.slotRangeDays) fields.to = `Ask for 1 to ${L.slotRangeDays} days at a time.`;
-  }
-  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  // `first`: what the booking page shows before anybody turns a page (counted when it is empty).
-  return {from, to, tz, duration, first: value.first === '1'};
-});
 
 const idOf = (value: unknown) => {
   const n = Number(value);

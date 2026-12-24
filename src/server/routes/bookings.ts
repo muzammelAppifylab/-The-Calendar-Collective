@@ -75,6 +75,7 @@ import {formatMoney} from '../../lib/format';
 import {isPriced, type PaidHow, pricesOf} from '../../lib/prices';
 import {type Due, dueOf, dueText, refundOwed} from '../booking-money';
 import {addDays, bookingSpan, daysBetween, dateIn, freeHostsAt, groupByDate, hasLimit, hasMinuteLimit, isCalendarDate, isStart, isTimeZone, periodsOf, rankHosts, zonedToUtc} from '../slots';
+import {slotsQuery} from '../slots-query';
 import {linkUsesBack} from '../link-uses';
 import {packageProblem, takeVisit, visitsBack} from '../packages';
 import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
@@ -101,7 +102,6 @@ import {
   poolMembers,
   slotRulesOf,
   slotsOf,
-  slotsQuery,
 } from './appointments';
 import {handleOf} from '../contact-queries';
 import {contactScope, detailsOf, followAddress, lockContacts} from '../contact-store';
