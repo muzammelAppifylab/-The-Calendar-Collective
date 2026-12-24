@@ -13,7 +13,7 @@ const tokenFor = async (id: number, startsAt: Date) => (await signedToken(`${id}
 /** The page's path for this booking at this time; null without the site's secret (a local run). */
 export const comingPath = async (id: number, startsAt: Date): Promise<string | null> => (config.jwtSecret ? `/book/coming/${id}.${await tokenFor(id, startsAt)}/` : null);
 
-const select = {id: true, status: true, startsAt: true, endsAt: true, timezone: true, attendingAt: true, appointment: {select: {title: true, tag: true, allowCancel: true, allowMove: true}}} as const;
+const select = {id: true, status: true, startsAt: true, endsAt: true, timezone: true, locale: true, attendingAt: true, appointment: {select: {title: true, tag: true, allowCancel: true, allowMove: true}}} as const;
 
 /** The booking a link is for, while it is at the time the link was made for; else null. */
 export async function comingBooking(db: Pick<PrismaClient, 'booking'>, ref: string) {

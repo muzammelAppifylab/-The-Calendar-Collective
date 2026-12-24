@@ -5,6 +5,7 @@ import {
   isLocationKind,
   maskPhone,
 } from '../lib/booking';
+import type {Say} from '../lib/i18n/translate';
 
 /**
  * Where a booking meets (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.4). An appointment lists 1 to 5
@@ -82,9 +83,11 @@ export function forInvitee(location: StoredLocation, confirmed: boolean, hideAdd
 /**
  * The email line saying where, or how to join. `platform`: the booking has a platform meeting; `join`:
  * the absolute link to our join page (only the confirmation has the token for it). `forHost`: the hosts'
- * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email.
+ * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email; `t`: in the
+ * client's language instead (with those words, `ClientLanguage.own`).
  */
-export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false, say: (text: string) => string = text => text): string {
+export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false, say: (text: string) => string = text => text, t?: Say): string {
+  if (t && !forHost) return whereIn(location, meeting, t);
   switch (location.kind) {
     case 'IN_PERSON':
       return location.value ? `Where: ${location.value}` : say('Where: in person (the host will tell you where).');
@@ -101,21 +104,37 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
   }
 }
 
+function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string}, t: Say): string {
+  switch (location.kind) {
+    case 'IN_PERSON':
+      return location.value ? t('mail.where', {place: location.value}) : t('mail.whereAsk');
+    case 'PHONE_HOST':
+      return t('mail.callHost', {number: location.value ?? ''});
+    case 'PHONE_INVITEE':
+      return location.value ? t('mail.hostCallsOn', {digits: location.value.slice(-4)}) : t('mail.hostCalls');
+    case 'LINK':
+      return t('mail.join', {link: location.value ?? ''});
+    default:
+      if (meeting.platform) return meeting.join ? t('mail.join', {link: meeting.join}) : t('mail.joinEmail');
+      return t('mail.joinLater');
+  }
+}
+
 /**
  * The calendar's location field (the invitee's file, Google's add link): the address, the host's number,
  * the host's link, our join page; the invitee's own number never (anyone the file is shared with sees it).
  */
-export function calendarLocation(location: StoredLocation, joinUrl: string | null, say: (text: string) => string = text => text): string | null {
+export function calendarLocation(location: StoredLocation, joinUrl: string | null, say: (text: string) => string = text => text, t?: Say): string | null {
   switch (location.kind) {
     case 'IN_PERSON':
-      return location.value ?? 'In person';
+      return location.value ?? (t ? t('place.IN_PERSON') : 'In person');
     case 'PHONE_HOST':
-      return `Phone: ${location.value}`;
+      return t ? t('where.phone', {number: location.value ?? ''}) : `Phone: ${location.value}`;
     case 'PHONE_INVITEE':
-      return say('Phone call: the host calls you');
+      return t ? t('place.PHONE_INVITEE') : say('Phone call: the host calls you');
     case 'LINK':
       return location.value;
     default:
-      return joinUrl ?? 'Online';
+      return joinUrl ?? (t ? t('where.online') : 'Online');
   }
 }

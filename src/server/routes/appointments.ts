@@ -116,6 +116,7 @@ import {repeatMax} from '../booking-sets';
 import {chainSlots, chosenExtras, comboViews, extrasOf, linksOf} from '../chains';
 import {comboProblem, comboRows, comboSelect, parseComboIds} from '../combo-settings';
 import {chooseOf, publicHostKey, withChosen} from '../choose-hosts';
+import {answerIn} from '../client-language';
 import {slotsQuery} from '../slots-query';
 import {hostNameFor, joinNames} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
@@ -2706,22 +2707,23 @@ export const appointmentRoutes = new Hono()
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
     const {from, to, tz, duration, hosts, extras: added, first, match} = c.req.valid('query');
+    const t = answerIn(c);
     const live = await loadLiveAppointment(c.var.db, c.req.param('slug'));
-    if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', 'No such appointment.'), 404);
-    const chosen = withChosen(live, hosts);
+    if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', t('err.noSuch')), 404);
+    const chosen = withChosen(live, hosts, t);
     if ('error' in chosen) return c.json(invalid({hosts: chosen.error}), 422);
     const durationMin = duration ?? chosen.durationMin;
-    if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: t('err.durationOffered')}), 422);
     c.header('Cache-Control', 'no-store');
     const started = await startedBy(c.var.db, c.req.header(START_HEADER), chosen.id);
-    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask);
+    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask, t);
     if ('nobody' in matched) return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody: matched.nobody} satisfies SlotsAnswer);
     const appointment = matched.a;
     const now = new Date();
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
     // Services added to it: the starts where all of them fit, one after the other.
     if (added.length) {
-      const extras = await chosenExtras(c.var.db, appointment, added);
+      const extras = await chosenExtras(c.var.db, appointment, added, false, t);
       if ('error' in extras) return c.json(invalid({extras: extras.error}), 422);
       const slots = await chainSlots(c.var.db, linksOf(appointment, durationMin, extras), range, now, {withHolds: true});
       c.header('Cache-Control', 'no-store');

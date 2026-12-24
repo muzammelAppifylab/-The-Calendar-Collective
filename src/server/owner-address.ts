@@ -1,4 +1,6 @@
 import {OWNER_EMAIL_DOMAIN} from '../platform/auth/owner';
+import {SOURCE} from '../lib/i18n/languages';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
 
 /**
@@ -13,8 +15,9 @@ const PLACEHOLDER_NAME = 'Site owner';
 /** A host's name as a client may read it: null while the owner hasn't given theirs. */
 export const hostNameFor = (name: string | null | undefined): string | null => (name && name !== PLACEHOLDER_NAME ? name : null);
 
-/** "Ana", "Ana and Ben", "Ana, Ben and Chris". */
-export const joinNames = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
+/** "Ana", "Ana and Ben", "Ana, Ben and Chris"; `t`: as a client's language joins them. */
+export const joinNames = (list: string[], t?: Pick<Say, 'lang' | 'tag'>): string =>
+  t && t.lang !== SOURCE ? new Intl.ListFormat(t.tag).format(list) : (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
 /** The address the site owner gave for their own emails, else the business's; `''` when there is none yet. */
 export async function ownerAddress(db: Pick<PrismaClient, 'platformSetting'>): Promise<string> {

@@ -13,7 +13,8 @@ import {guestLinks, guestPlaces, saveGuests} from '../booking-guests';
 import {sendMoveAsk} from '../booking-notices';
 import {maskEmail, staffScopeSql} from '../booking-queries';
 import {can} from '../can';
-import {CHAIN_GONE, chainMoveSlots, chainOf} from '../chain-moves';
+import {answerIn, answerWith} from '../client-language';
+import {chainMoveSlots, chainOf} from '../chain-moves';
 import {withOwnHosts} from '../choose-hosts';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
@@ -22,6 +23,7 @@ import {addDays, groupByDate, zonedToUtc} from '../slots';
 import {narrowMove} from '../match';
 import {slotsQuery} from '../slots-query';
 import {loadBookableAppointment, loadIntervals, slotsOf} from './appointments';
+import {loadBookingSettings} from './booking-settings';
 import {
   approveRequest,
   cancelBody,
@@ -52,12 +54,11 @@ import {
  *   POST /admin/bulk                                 {ids, action, reason?} one action on many bookings
  */
 
-const LINK_GONE = 'This link does not work. Use the link in your latest email.';
 const NO_BOOKING = 'No such booking.';
 
 /** `{guests}`: the whole list as it should be now. */
 const guestsBody = validator('json', (value, c) => {
-  const list = parseGuests((value as {guests?: unknown} | null)?.guests ?? null);
+  const list = parseGuests((value as {guests?: unknown} | null)?.guests ?? null, answerIn(c));
   return 'guests' in list ? list : c.json(invalid(list.fields), 422);
 });
 
@@ -100,15 +101,16 @@ const bulkBody = validator('json', (value, c) => {
 /** The free times this client's own booking may move to: its own time isn't in its way (nor offered: it has it), and it needs no public page. */
 async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: string; to: string; tz: string}) {
   c.header('Cache-Control', 'private, no-store');
-  if (!changesOf(row, row.appointment).canMove) return noMove(c, row);
+  const t = await answerWith(c, () => loadBookingSettings(db));
+  if (!changesOf(row, row.appointment).canMove) return noMove(c, row, t);
   const live = await loadBookableAppointment(db, row.appointment.slug);
   const own = live && (await withOwnHosts(db, live, row.id));
-  if (!own || own.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  if (!own || own.id !== row.appointmentId) return c.json(problem('not_bookable', t('err.notBookable')), 409);
   const a = await narrowMove(db, own, row.id, row.hostId);
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
   const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));
-  if (chain === 'gone') return c.json(problem('not_bookable', CHAIN_GONE), 409);
+  if (chain === 'gone') return c.json(problem('not_bookable', t('err.chainGone')), 409);
   const free = async () => (chain ? chainMoveSlots(db, chain, range, now, true) : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)));
   const slots = range.end.getTime() <= now.getTime() ? [] : (await free()).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
   const answer: SlotsAnswer = {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
@@ -118,13 +120,14 @@ async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: st
 /** The booking's own client changes the list, until the cutoff (as moving it); new addresses count as when booking. */
 async function editMine(c: Context, db: PrismaClient, where: Prisma.BookingWhereUniqueInput, wanted: string[], missing: string, account?: number) {
   c.header('Cache-Control', 'private, no-store');
+  const t = await answerWith(c, () => loadBookingSettings(db));
   const row = await db.booking.findUnique({where, select: {...viewSelect, guests: {select: {position: true, email: true}, orderBy: {position: 'asc'}, take: L.guests}}});
   if (!row) return c.json(problem('not_found', missing), 404);
   if (!changesOf(row, row.appointment).canEditGuests) {
-    return c.json(problem('not_allowed', row.appointment.allowGuests && row.appointment.capacity === 1 ? 'It’s too late to change the guests online. Contact the host.' : 'This appointment doesn’t take guests.'), 409);
+    return c.json(problem('not_allowed', row.appointment.allowGuests && row.appointment.capacity === 1 ? t('err.guestsLate') : t('err.noGuests')), 409);
   }
   const booker = normalizeEmail(row.email ?? (row.userId ? ((await db.user.findUnique({where: {id: row.userId}, select: {email: true}}))?.email ?? '') : ''));
-  if (booker && wanted.includes(booker)) return c.json(invalid({guests: 'You are on the booking already: add other people as guests.'}), 422);
+  if (booker && wanted.includes(booker)) return c.json(invalid({guests: t('err.yourself')}), 422);
   const had = new Set(row.guests.map(g => g.email));
   const added = wanted.filter(email => !had.has(email));
   if (
@@ -141,7 +144,7 @@ async function editMine(c: Context, db: PrismaClient, where: Prisma.BookingWhere
   const remove = row.guests.filter(g => !wanted.includes(g.email)).map(g => g.position);
   if (added.length || remove.length) {
     const places = guestPlaces(row.guests.map(g => g.position), remove, added.length);
-    if (!places) return c.json(invalid({guests: `Add at most ${L.guests} guests.`}), 422);
+    if (!places) return c.json(invalid({guests: t('form.guestsMax', {max: L.guests})}), 422);
     const until = Prisma.sql`b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))`;
     if (!(await saveGuests(db, row, remove, added.map((email, i) => ({position: places[i]!, email})), until))) return changed(c);
     background(c, kickEffects(c.req.url));
@@ -164,7 +167,7 @@ const BULK_SQL: Record<Exclude<BulkAction, 'approve'>, {run: (db: PrismaClient, 
 export const bookingToolRoutes = new Hono()
   .get('/by-token/:token/slots', tokenParam, slotsQuery, withDb, async c => {
     const row = await c.var.db.booking.findUnique({where: {manageTokenHash: await sha256Hex(c.req.valid('param').token)}, select: viewSelect});
-    if (!row) return c.json(problem('not_found', LINK_GONE), 404);
+    if (!row) return c.json(problem('not_found', answerIn(c)('err.linkDead')), 404);
     return ownSlots(c, c.var.db, row, c.req.valid('query'));
   })
   .get('/mine/:id/slots', slotsQuery, withViewer, requireAuth, withDb, async c => {
@@ -175,7 +178,7 @@ export const bookingToolRoutes = new Hono()
   })
 
   .put('/by-token/:token/guests', tokenParam, guestsBody, withDb, async c =>
-    editMine(c, c.var.db, {manageTokenHash: await sha256Hex(c.req.valid('param').token)}, c.req.valid('json').guests, LINK_GONE)
+    editMine(c, c.var.db, {manageTokenHash: await sha256Hex(c.req.valid('param').token)}, c.req.valid('json').guests, answerIn(c)('err.linkDead'))
   )
   .put('/mine/:id/guests', withViewer, requireAuth, refuseDemo, guestsBody, withDb, async c => {
     const id = idOf(c.req.param('id'));

@@ -1,11 +1,13 @@
 import {Prisma} from '../generated/prisma/client';
-import {answersIn, answerTag, type Condition, conditionsMet, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
-import {sayWith} from '../lib/booking-page';
+import {answersIn, answerTag, type Condition, conditionsMet, DEFAULT_TEXTS, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
+import type {BookingSettings} from '../lib/booking';
+import {SOURCE} from '../lib/i18n/languages';
 import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
-import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink} from './booking-notices';
+import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
+import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {comingPath} from './attending';
@@ -254,6 +256,7 @@ const noticeSelect = {
       endsAt: true,
       attendingAt: true,
       timezone: true,
+      locale: true,
       firstName: true,
       lastName: true,
       email: true,
@@ -335,7 +338,7 @@ interface Batch {
   replyTo: string | null;
   /** Clients are asked how a visit was (Booking settings › Ratings). */
   ratings: boolean;
-  say: (text: string) => string;
+  settings: BookingSettings;
 }
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
@@ -367,7 +370,7 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
     noReminders: new Set(toHosts.filter(id => !choices(id, 'reminder'))),
     replyTo: settings.contactEmail,
     ratings: settings.ratingsEnabled,
-    say: sayWith(settings),
+    settings,
   };
 }
 
@@ -396,12 +399,17 @@ export function noticeVerdict(
   return null;
 }
 
-/** Each `{{tag}}`'s value for this booking, as one reader (the guest, or the hosts) gets it. */
-export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reader: Recipient, say: (text: string) => string = text => text): Record<VariableName, string> {
+/**
+ * Each `{{tag}}`'s value for this booking, as one reader (the guest, or the hosts) gets it. `language`: the client's; hosts
+ * and fixed addresses read English.
+ */
+export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reader: Recipient, language: ClientLanguage): Record<VariableName, string> {
   const b = n.booking;
   const a = b.appointment;
   // A fixed address reads what a host does; the client's own number only when the rule's author may see it.
   const forHost = reader !== 'guest';
+  const {t, own} = language;
+  const nobody = language.lang === SOURCE ? 'there' : '';
   const account = b.userId ? people.get(b.userId) : undefined;
   const full = [b.firstName, b.lastName].filter(Boolean).join(' ') || account?.name || '';
   const first = b.firstName || full.split(' ')[0] || '';
@@ -411,14 +419,14 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
   const where = reader === 'address' && !n.rule.showsContact && chosen.kind === 'PHONE_INVITEE' ? {...chosen, value: null} : chosen;
   const platform = isPlatformMeeting(where) && b.syncs[0]?.status !== 'skipped';
   return {
-    invitee_name: full || 'there',
-    invitee_first_name: first || 'there',
+    invitee_name: full || nobody,
+    invitee_first_name: first || nobody,
     event: a.title,
-    when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone),
-    duration: `${minutesOf(b)} minutes`,
-    location: whereLine(where, {platform}, forHost, say),
+    when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone, whenTag(language)),
+    duration: t('mail.duration', {count: minutesOf(b)}),
+    location: whereLine(where, {platform}, forHost, undefined, own),
     // The owner who hasn't given their name yet is "your host" to a client.
-    host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || (hosts.length ? (forHost ? 'your host' : say('your host')) : ''),
+    host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? []), t) || (hosts.length ? (forHost ? 'your host' : own('mail.aHost')) : ''),
     booking_url: siteLink(a.oneOff ? '/' : `/book/${a.slug}/`),
   };
 }
@@ -439,10 +447,20 @@ export function answerValues(n: LoadedNotice): Record<string, string> {
   );
 }
 
-/** The button of a reminder that asks. */
-const COMING = 'Yes, I’m coming';
 /** The button of the email after a visit (Booking settings › Ratings). */
 const RATE = 'Rate your visit';
+
+/** The rule's text; a reminder to the client that nobody rewrote (`DEFAULT_TEXTS`) is said in their language. Pure. */
+export function ruleText({rule, booking}: Pick<LoadedNotice, 'rule' | 'booking'>, {lang, t}: ClientLanguage): {subject: string; body: string} {
+  const ours = DEFAULT_TEXTS.guest;
+  if (lang === SOURCE || rule.recipient !== 'guest') return rule;
+  const title = '{{event}}';
+  const hi = booking.firstName || booking.lastName ? t('mail.hi', {name: '{{invitee_name}}'}) : t('mail.hiThere');
+  return {
+    subject: rule.subject === ours.subject ? t('mail.reminder.subject', {title}) : rule.subject,
+    body: rule.body === ours.body ? `${hi}\n\n${t('mail.reminder', {title})}\n${t('mail.when', {when: '{{when}}'})}\n{{location}}` : rule.body,
+  };
+}
 
 /** The template every automation email declares: every variable (values always sent, empty or not). */
 const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
@@ -452,7 +470,10 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null): Promise<void> {
+async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage): Promise<void> {
+  const {subject, body} = ruleText(n, language);
+  // Each language of a template has a ref of its own.
+  const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}`;
   const answers = answerValues(n);
   const variables = {...values, ...answers};
   const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name}))];
@@ -462,19 +483,19 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
   // each booking's own: a value.
   const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
-  const ask = coming ? {name: 'coming', label: COMING, path: coming} : rate ? {name: 'rating', label: RATE, path: rate} : null;
+  const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: RATE, path: rate} : null;
   const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
-  const text = !link ? n.rule.body : `${n.rule.body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
+  const text = !link ? body : `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
       to,
-      subject: n.rule.subject,
+      subject,
       text,
-      html: noticeHtml(n.rule.body, [], link, ask?.label),
+      html: noticeHtml(body, [], link, ask?.label, language.lang),
       template: ask
-        ? {ref: `automation-${n.rule.id}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
-        : {ref: `automation-${n.rule.id}`, variables: declared},
+        ? {ref: `${ref}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
+        : {ref, variables: declared},
       variables: ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables,
       tags: ['booking', 'automation'],
       // A client's reply goes to the service's own address, or the business (Booking settings › Contact details).
@@ -498,7 +519,7 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
 
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
 async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: number): Promise<Settle | null> {
-  const {people, replyTo, say} = batch;
+  const {people, replyTo, settings} = batch;
   const verdict = noticeVerdict({trigger: n.rule.trigger as Trigger, active: n.rule.active, armedFor: n.armedFor}, n.booking, now);
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
   if (verdict === 'wait') return attempts >= NOTICE_MAX_ATTEMPTS ? 'cancelled' : null;
@@ -516,7 +537,8 @@ async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: 
     : [b.email ?? (b.userId ? people.get(b.userId)?.email : undefined)].filter((e): e is string => Boolean(e));
   if (!to.length) return 'skipped';
   try {
-    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, say), forHost, replyTo);
+    const language = n.rule.recipient === 'guest' ? bookingLanguage(b.locale, settings) : clientLanguage(SOURCE, settings);
+    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';

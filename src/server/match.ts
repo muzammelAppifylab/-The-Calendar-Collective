@@ -1,6 +1,8 @@
 import {isRotating, type QuestionKind, type ShowIf} from '../lib/booking';
 import type {MatchSettings, Nobody} from '../lib/host-tags';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
+import {english} from './client-language';
 import type {LiveAppointment} from './routes/appointments';
 
 /**
@@ -54,13 +56,11 @@ export function matchAnswer(a: LiveAppointment, answers: readonly {questionId: n
 /** The same, from the place of the answer in the question's list (what the times are asked with). Pure. */
 export const matchOption = (a: LiveAppointment, place: number | null): string | null => (a.match && place !== null ? (a.match.options[place] ?? null) : null);
 
-const NOBODY_TEXT = 'Nobody who matches your answers takes bookings right now. Contact us instead.';
-
 /**
  * `a` with only the hosts who have every tag asked for. No query for a service that matches nothing. An answer no tag is
  * named after asks for nothing ("I don't mind"). Nobody has them all: everybody, or the owner's message.
  */
-export async function narrow(db: Raw, a: LiveAppointment, answer: string | null, routed: RoutedAsk | null = null): Promise<Narrowed> {
+export async function narrow(db: Raw, a: LiveAppointment, answer: string | null, routed: RoutedAsk | null = null, t: Say = english): Promise<Narrowed> {
   const pooled = a.pool ?? [];
   if (!isRotating(a.assignment) || (!answer && !routed?.tags.length)) return {a, tags: []};
   const rows = await db.$queryRaw<{id: number; hosts: number[] | null}[]>`
@@ -73,7 +73,7 @@ export async function narrow(db: Raw, a: LiveAppointment, answer: string | null,
   const pool = pooled.filter(p => turns.includes(p) || !turnsOf(a).includes(p));
   if (turns.length) return {a: {...a, pool}, tags: rows.map(r => r.id)};
   const said = a.match?.nobody === 'MESSAGE' && answer ? a.match.text : routed?.nobody === 'MESSAGE' ? routed.text : null;
-  return said === null ? {a, tags: []} : {nobody: said || NOBODY_TEXT};
+  return said === null ? {a, tags: []} : {nobody: said || t('err.nobody')};
 }
 
 /** What was asked of the hosts of a booking just made, in its transaction. A tag deleted meanwhile is left out. */

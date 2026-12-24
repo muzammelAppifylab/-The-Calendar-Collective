@@ -109,7 +109,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
       o AS (UPDATE "orders" SET "email" = NULL, "user_id" = NULL, "updated_at" = now() WHERE "checkout_id" = ANY(${checkouts}::text[]))
       UPDATE "bookings" SET
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,
-        "utm" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
+        "utm" = NULL, "locale" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
         "location_value" = CASE WHEN "location_kind" = 'PHONE_INVITEE' THEN '' ELSE "location_value" END,
         "attending_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "id" = ANY(${ids}::int[])`;

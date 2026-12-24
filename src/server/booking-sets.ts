@@ -1,7 +1,9 @@
+import type {Say} from '../lib/i18n/translate';
 import {isPriced} from '../lib/prices';
 import {type BookedSet, type Every, isEvery, type RepeatAnswer, SERIES_LIMITS, seriesDates} from '../lib/series';
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
+import {english} from './client-language';
 import {lockAll} from './host-locks';
 import {calendarKeysOf, hostKeyOf, isPooled, type LiveAppointment, loadIntervals, offersAllowed, poolMembers, slotRulesOf, slotsOf} from './routes/appointments';
 import {backstop, insertIfFree, LOCK_WAIT, lockClient, type NewBooking, Refused} from './routes/bookings';
@@ -92,14 +94,14 @@ export interface BookingSet {
 }
 
 /** What a booking asks for besides its one time: several visits; null = nothing. The times themselves are checked with the others. */
-export function planSet(a: LiveAppointment, input: {start: Date; repeat: {every: Every; starts: Date[]} | null; offers: Date[]; guests: string[]}, durationMin: number): BookingSet | null | {fields: Record<string, string>} {
+export function planSet(a: LiveAppointment, input: {start: Date; repeat: {every: Every; starts: Date[]} | null; offers: Date[]; guests: string[]}, durationMin: number, t: Say = english): BookingSet | null | {fields: Record<string, string>} {
   const {repeat} = input;
   if (!repeat) return null;
   const max = repeatMax(a);
-  if (!max) return {fields: {repeat: 'This service can’t be repeated. Book one time.'}};
-  if (repeat.starts.length > max) return {fields: {repeat: `Book at most ${max} visits at once.`}};
-  if (repeat.starts[0]!.getTime() !== input.start.getTime() || input.offers.length) return {fields: {repeat: 'Choose the dates again.'}};
-  if (input.guests.length) return {fields: {guests: 'Guests can be added to one booking, not to a repeat.'}};
+  if (!max) return {fields: {repeat: t('err.noRepeat')}};
+  if (repeat.starts.length > max) return {fields: {repeat: t('err.maxVisits', {count: max})}};
+  if (repeat.starts[0]!.getTime() !== input.start.getTime() || input.offers.length) return {fields: {repeat: t('err.datesAgain')}};
+  if (input.guests.length) return {fields: {guests: t('err.repeatGuests')}};
   return {kind: 'SERIES', every: repeat.every, visits: repeat.starts.map(start => ({a, start, end: new Date(start.getTime() + durationMin * MINUTE)}))};
 }
 
@@ -111,12 +113,12 @@ export const setView = (set: BookingSet): BookedSet => ({
 });
 
 /** Why nothing of the set was booked, for the client. */
-export function setProblem(set: BookingSet, refused: Refused, timeZone: string): string {
-  if (refused.reason === 'nobody') return 'Nobody is free at all of these times. Nothing was booked: leave some out, or choose other times.';
-  if (!refused.at) return 'One of these times was just taken. Nothing was booked: choose again.';
-  if (set.kind === 'CHAIN') return `“${refused.at.title}” no longer fits at that time. Nothing was booked: choose another time.`;
-  const when = new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone}).format(refused.at.start);
-  return refused.reason === 'limit' ? `No more meetings can be booked around ${when}. Nothing was booked: leave it out, or choose another time.` : `${when} was just taken. Nothing was booked: leave it out, or choose another time.`;
+export function setProblem(set: BookingSet, refused: Refused, timeZone: string, t: Say = english): string {
+  if (refused.reason === 'nobody') return t('err.setNobody');
+  if (!refused.at) return t('err.setTaken');
+  if (set.kind === 'CHAIN') return t('err.setChain', {title: refused.at.title});
+  const when = new Intl.DateTimeFormat(t.tag, {weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone}).format(refused.at.start);
+  return refused.reason === 'limit' ? t('err.setLimit', {when}) : t('err.setWhen', {when});
 }
 
 /** Hosts of a taking-turns service tried for a whole series (each may mean as many statements as it has visits). */

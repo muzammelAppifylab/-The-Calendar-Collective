@@ -1,6 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import {formatMoney} from '../lib/format';
-import {toPayText} from '../lib/prices';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
 import {sellingCatalogue} from './payments/settings';
 
@@ -21,24 +21,23 @@ export async function dueOf(db: Pick<PrismaClient, 'providerSettings' | 'provide
 
 type DueRow = {dueMinor: number | null; dueCurrency: string | null};
 
-/** "£45.00": what is (or was) to pay at the location; null = it isn't paid there. */
-export const dueText = (row: DueRow): string | null => (row.dueMinor === null || !row.dueCurrency ? null : formatMoney(row.dueMinor, row.dueCurrency, 'en-GB'));
+/** "£45.00": what is (or was) to pay at the location; null = it isn't paid there. `tag`: written as that language does. */
+export const dueText = (row: DueRow, tag = 'en-GB'): string | null => (row.dueMinor === null || !row.dueCurrency ? null : formatMoney(row.dueMinor, row.dueCurrency, tag));
 
 /**
  * What a booking's emails say about money: what was paid, and where. Read from the payment itself (the order, or the
  * checkout at the owner's own provider), never worked out again from today's prices. The same words on every retry of an
- * email: its key is fixed, so its text must be too. Null for a free booking.
+ * email: its key is fixed, so its text must be too. Null for a free booking. Read once, said in any language.
  */
-export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null} & DueRow): Promise<string | null> {
-  const due = dueText(booking);
-  if (due) return toPayText(due);
-  if (booking.clientPackageId) return 'Paid with a visit from a package.';
+export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null} & DueRow): Promise<((t: Say) => string) | null> {
+  if (dueText(booking)) return t => t('pay.toPay', {amount: dueText(booking, t.tag)!});
+  if (booking.clientPackageId) return t => t('mail.paidPackage');
   if (!booking.checkoutId) return null;
   const own = /^ppc_(\d{1,9})$/.exec(booking.checkoutId);
   if (own) {
     const row = await db.providerCheckout.findUnique({where: {id: Number(own[1])}, select: {price: {select: {amountMinor: true, currency: true}}}});
-    return row && `Paid: ${formatMoney(row.price.amountMinor, row.price.currency, 'en-GB')}`;
+    return row && (t => t('mail.paid', {amount: formatMoney(row.price.amountMinor, row.price.currency, t.tag)}));
   }
   const order = await db.order.findUnique({where: {checkoutId: booking.checkoutId}, select: {amountCents: true, currency: true}});
-  return order && `Paid: ${formatMoney(order.amountCents, order.currency, 'en-GB')}`;
+  return order && (t => t('mail.paid', {amount: formatMoney(order.amountCents, order.currency, t.tag)}));
 }

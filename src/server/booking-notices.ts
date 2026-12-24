@@ -6,10 +6,12 @@ import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
-import {BOOKING_LIMITS, type BookingSettings, changesAllowed, changeWindowText, contactLine, entryNote} from '../lib/booking';
-import {calendarWords, sayWith} from '../lib/booking-page';
+import {BOOKING_LIMITS, type BookingSettings, changeKind, changeWindowText, contactLine, entryNote} from '../lib/booking';
+import {calendarWords} from '../lib/booking-page';
+import {dirOf, SOURCE} from '../lib/i18n/languages';
 import {moneyLine} from './booking-money';
 import type {NoticeTopic} from '../lib/notice-choices';
+import {bookingLanguage, type ClientLanguage, english} from './client-language';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {tellEmptySearches} from './empty-searches';
@@ -61,6 +63,8 @@ export {whereLine};
  * The cancel reason (`cancel_note`) goes to the hosts in their cancelled email, and to the invitee when a
  * host cancelled; those emails are templates whose every value (`{{reason}}`, names, title, time) the
  * platform fills in and escapes.
+ * A client's emails are in the language their booking was made in (`bookings.locale`, client-language.ts), else the owner's
+ * default; the hosts' stay English. Each language of a template has a ref of its own.
  */
 
 export const NOTICE_KINDS = ['confirmed', 'rescheduled', 'cancelled', 'no-show'] as const;
@@ -136,13 +140,15 @@ interface Notice {
    * are the values, filled in and escaped by the platform (`email.md` "Each person's own values").
    */
   template?: {ref: string; variables: Record<string, string>};
+  /** The language a client's email is in; none = English (a host's). */
+  language?: ClientLanguage;
 }
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[ch]!);
 
 /** The text, as paragraphs, the extra links, and the main link as a button: every value escaped, inline styles only. */
-export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open'): string {
+export function noticeHtml(text: string, links: NonNullable<Notice['links']>, link: string | null, label = 'Open', lang = SOURCE): string {
   const paragraphs = text
     .split(/\n{2,}/)
     // `{{message}}`: what a person wrote, filled in by the platform; its line breaks are kept.
@@ -156,7 +162,7 @@ export function noticeHtml(text: string, links: NonNullable<Notice['links']>, li
   const button = link
     ? `<p style="margin:24px 0 0"><a href="${escapeHtml(link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#111827;color:#ffffff;text-decoration:none">${escapeHtml(label)}</a></p>`
     : '';
-  return `<div style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
+  return `<div${lang === SOURCE ? '' : ` lang="${lang}" dir="${dirOf(lang)}"`} style="font-family:system-ui,-apple-system,sans-serif;font-size:15px;color:#111827">${paragraphs}${extra}${button}</div>`;
 }
 
 /** Problems a later try can get past (`email.md` "Problems to handle"); the rest won't change by retrying. */
@@ -174,7 +180,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
   if (!notice.to) return;
   const link = notice.path ? siteLink(notice.path) : null;
   const links = notice.links ?? [];
-  const body = [notice.text, notice.contact && contactLine(notice.contact)].filter(Boolean).join('\n\n');
+  const body = [notice.text, notice.contact && contactLine(notice.contact, notice.language?.t)].filter(Boolean).join('\n\n');
   const text = [body, links.map(l => `${l.label}: ${l.url}`).join('\n'), link].filter(Boolean).join('\n\n');
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
@@ -182,10 +188,10 @@ export async function sendNotice(notice: Notice): Promise<void> {
       to: notice.to,
       subject: notice.subject.slice(0, 150),
       text,
-      html: noticeHtml(body, links, link),
+      html: noticeHtml(body, links, link, notice.language?.t('mail.open'), notice.language?.lang),
       ...(replyOf(notice.contact) ? {replyTo: replyOf(notice.contact)!} : {}),
       ...(notice.template
-        ? {template: {ref: notice.template.ref, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
+        ? {template: {ref: `${notice.template.ref}${notice.language && notice.language.lang !== SOURCE ? `-${notice.language.lang}` : ''}`, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
         : {}),
       tags: ['booking'],
       idempotencyKey: notice.key,
@@ -226,17 +232,20 @@ export async function bestEffort(notice: Notice, what: string): Promise<void> {
   await sendNotice(notice).catch(error => console.warn(`[bookings] ${what}: ${(error as Error).message}`));
 }
 
-/** `Monday, November 2, 2026 at 9:30 AM (Europe/London)` */
-export function formatWhen(instant: Date, timeZone: string): string {
+/** `Monday, November 2, 2026 at 9:30 AM (Europe/London)`; `tag`: as a client's language says it (`whenTag`). */
+export function formatWhen(instant: Date, timeZone: string, tag = 'en-US'): string {
   let text: string;
   try {
-    text = new Intl.DateTimeFormat('en-US', {dateStyle: 'full', timeStyle: 'short', timeZone}).format(instant);
+    text = new Intl.DateTimeFormat(tag, {dateStyle: 'full', timeStyle: 'short', timeZone}).format(instant);
   } catch {
-    text = new Intl.DateTimeFormat('en-US', {dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC'}).format(instant);
+    text = new Intl.DateTimeFormat(tag, {dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC'}).format(instant);
     timeZone = 'UTC';
   }
   return `${text} (${timeZone})`;
 }
+
+/** English emails always wrote their dates the American way, and still do. */
+export const whenTag = ({lang, t}: Pick<ClientLanguage, 'lang' | 't'>): string => (lang === SOURCE ? 'en-US' : t.tag);
 
 /* --------------------------- loading for emails --------------------------- */
 
@@ -249,6 +258,7 @@ const bookingForEmail = {
   startsAt: true,
   endsAt: true,
   timezone: true,
+  locale: true,
   firstName: true,
   lastName: true,
   email: true,
@@ -347,26 +357,33 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
     return u ? [{id, email: u.email, name: u.name, synced: synced.has(id), wants: (topic: NoticeTopic) => wants(id, topic)}] : [];
   });
   const previous = previousId ? byId.get(previousId) : undefined;
+  const language = bookingLanguage(booking.locale, settings);
+  const name = [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || null;
   const contact: Contact = {contactEmail: settings.contactEmail, contactPhone: settings.contactPhone, replyTo: booking.appointment.replyTo};
   return {
     booking,
     contact,
-    /** Our own sentences in the owner's words, for the client's emails (never for what a person typed). */
-    say: sayWith(settings),
+    /** What the client reads: `t`, and `own` for our own sentences in the owner's words (never for what a person typed). */
+    language,
+    /** The client's name is known: greeted by it. */
+    named: name !== null,
     handedOver,
     previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name, wants: (topic: NoticeTopic) => wants(previous.id, topic)} : null,
     inviteeEmail: booking.email ?? (invitee?.email || null),
-    inviteeName: [booking.firstName, booking.lastName].filter(Boolean).join(' ') || invitee?.name || 'there',
+    inviteeName: name ?? 'there',
     host: hosts[0] ? {email: hosts[0].email, name: hosts[0].name} : null,
     hosts,
   };
 }
 
 /** `With: Ana and Ben`: who the client meets (nothing while the owner hasn't given their name). */
-export const withLine = (loaded: Pick<Loaded, 'hosts'>): string[] => {
-  const names = joinNames(loaded.hosts.flatMap(h => hostNameFor(h.name) ?? []));
-  return names ? [`With: ${names}`] : [];
+export const withLine = ({hosts, language: {t}}: Pick<Loaded, 'hosts' | 'language'>): string[] => {
+  const names = joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? []), t);
+  return names ? [t('mail.with', {names})] : [];
 };
+
+/** `Hi Ana,`; `name`: the tag, in a template. */
+export const hiLine = ({named, language: {t}}: Pick<Loaded, 'named' | 'language'>, name: string): string => (named ? t('mail.hi', {name}) : t('mail.hiThere'));
 
 /** A host notice's key: the booking's own host keeps the one-host key; another host's ends in its id. */
 export const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
@@ -401,19 +418,20 @@ const entryDetails = (text: string | null, ours: string) => (text ? `${text}\n\n
  */
 function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
+  const {t, own} = loaded.language;
   const words = wordsOf(loaded);
   const where = locationOf(b);
   const links: NonNullable<Notice['links']> = [];
-  if (token) links.push({label: 'Add to your calendar (Apple, Outlook)', url: siteLink(icsPath(token))});
+  if (token) links.push({label: t('mail.calendar'), url: siteLink(icsPath(token))});
   links.push({
-    label: 'Add to Google Calendar',
+    label: t('outcome.google'),
     url: googleCalendarUrl({
       title: words.title,
       startAt: b.startsAt,
       endAt: b.endsAt,
       timezone: b.timezone,
-      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null, loaded.say),
-      details: entryDetails(words.text, entryNote(b.appointment)),
+      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null, undefined, own),
+      details: entryDetails(words.text, entryNote(b.appointment, t)),
     }),
   });
   return links;
@@ -456,10 +474,12 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
     WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
   return [
     '',
-    loaded.say("Your guests (we don't email them: forward each one their own links; they can't change or cancel the booking):"),
+    loaded.language.own('mail.guests'),
     ...booking.guests.map((guest, i) => {
       const {token} = tokens[i]!;
-      return `- ${guest.email}: calendar file ${siteLink(icsPath(token))}${platform ? `, join ${siteLink(joinPath(token))}` : ''}`;
+      const {t} = loaded.language;
+      const file = siteLink(icsPath(token));
+      return platform ? t('mail.guestJoin', {email: guest.email, file, link: siteLink(joinPath(token))}) : t('mail.guest', {email: guest.email, file});
     }),
   ];
 }
@@ -481,12 +501,13 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
  * throws and nothing is marked; when it can't go (email not set up), it is logged and skipped.
  */
 export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, hosts, contact} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts, contact, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   const where = locationOf(booking);
   const platform = meetsOnPlatform(loaded);
   const startMs = booking.startsAt.getTime();
-  const when = formatWhen(booking.startsAt, booking.timezone);
+  const when = formatWhen(booking.startsAt, booking.timezone, whenTag(language));
   const hostWhen = formatWhen(booking.startsAt, a.timezone);
   const {handedOver, previousHost} = loaded;
 
@@ -497,7 +518,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   if (await sendSetNotice(db, loaded)) return;
 
   if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
-    const paid = [(await moneyLine(db, booking)) ?? []].flat();
+    const money = await moneyLine(db, booking);
     if (inviteeEmail) {
       // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once). An approved request
       // keeps the link its client has already (gone when staff corrected the address: that link went to somebody else).
@@ -514,18 +535,19 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         {
           to: inviteeEmail,
           contact,
-          subject: `Confirmed: ${a.title}`,
+          language,
+          subject: t('mail.confirmed.subject', {title: a.title}),
           // Fixed by the booking and its version: a retry is the same email, sent once.
           key: `booking-${booking.id}-confirmed-v${booking.version}`,
           text: [
-            `Hi ${inviteeName},`,
+            hiLine(loaded, inviteeName),
             '',
-            `Your booking is confirmed.`,
-            `${a.title} (${minutesOf(booking)} minutes)`,
-            `When: ${when}`,
+            t('mail.confirmed'),
+            t('mail.what', {title: a.title, count: minutesOf(booking)}),
+            t('mail.when', {when}),
             ...withLine(loaded),
-            whereLine(where, {platform, join: siteLink(joinPath(token))}, false, loaded.say),
-            ...paid,
+            whereLine(where, {platform, join: siteLink(joinPath(token))}, false, undefined, own),
+            ...(money ? [money(t)] : []),
             '',
             changeLine(loaded),
             ...guests,
@@ -573,7 +595,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
               booking.createdById ? `${a.title} (${minutesOf(booking)} minutes) was booked for ${inviteeName} by your team.` : `${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`,
               `When: ${hostWhen}`,
               whereLine(where, {platform}, true),
-              ...paid,
+              ...(money ? [money(english)] : []),
               '',
               'See it in your dashboard.',
             ].join('\n'),
@@ -625,14 +647,14 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   // A no-show can be undone and marked again: that is a new email, not the first one sent twice.
   const keyBase = `booking-${booking.id}-${kind}-${startMs}${kind === 'no-show' ? `-v${booking.version}` : ''}`;
   // Guests are never emailed (`email.md`): the invitee tells them; their calendar files follow the booking.
-  const tellGuests = booking.guests.length ? ['', loaded.say("We don't email your guests: please let them know. Their calendar files now show this too.")] : [];
+  const tellGuests = booking.guests.length ? ['', own('mail.tellGuestsFile')] : [];
   if (kind === 'cancelled') {
     // The reason typed when cancelling: the hosts read it, and the invitee when a host cancelled. Those
     // emails are templates: the text holds only tags, and the platform fills in and escapes every value.
     const reason = booking.cancelNote?.trim() || null;
     const byHost = booking.cancelReason === 'host';
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
-    const refund = booking.needsRefund ? ['Your payment will be refunded.'] : [];
+    const refund = booking.needsRefund ? [t('mail.refund')] : [];
     const refundOwed = booking.needsRefund ? ['', 'It was paid for, so a refund is owed. Refund it in your payment provider, then mark it as refunded in your dashboard.'] : [];
     // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
     if (inviteeEmail && a.notifyCancelled) {
@@ -641,17 +663,18 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           ? {
               to: inviteeEmail,
               contact,
-              subject: 'Cancelled: {{event}}',
+              language,
+              subject: t('mail.cancelled.subject', {title: '{{event}}'}),
               key: `${keyBase}-invitee`,
               text: [
-                'Hi {{invitee_name}},',
+                hiLine(loaded, '{{invitee_name}}'),
                 '',
-                loaded.say('Your booking for {{event}} on {{when}} is cancelled by the host.'),
-                'Their reason: {{reason}}',
+                own('mail.cancelledByHost', {title: '{{event}}', when: '{{when}}'}),
+                t('mail.reason', {reason: '{{reason}}'}),
                 ...refund,
-                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                t('mail.fileCancels'),
                 ...tellGuests,
-                ...anotherTime(a),
+                ...anotherTime(a, t),
               ].join('\n'),
               ...bookAgain(a),
               template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: a.title, when, reason}},
@@ -659,16 +682,17 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           : {
               to: inviteeEmail,
               contact,
-              subject: `Cancelled: ${a.title}`,
+              language,
+              subject: t('mail.cancelled.subject', {title: a.title}),
               key: `${keyBase}-invitee`,
               text: [
-                `Hi ${inviteeName},`,
+                hiLine(loaded, inviteeName),
                 '',
-                `Your booking for ${a.title} on ${when} is cancelled.`,
+                t('mail.cancelled', {title: a.title, when}),
                 ...refund,
-                'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
+                t('mail.fileCancels'),
                 ...tellGuests,
-                ...anotherTime(a),
+                ...anotherTime(a, t),
               ].join('\n'),
               ...bookAgain(a),
             }
@@ -696,16 +720,17 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       notices.push({
         to: inviteeEmail,
         contact,
-        subject: `Rescheduled: ${a.title}`,
+        language,
+        subject: t('mail.moved.subject', {title: a.title}),
         key: `${keyBase}-invitee`,
         text: [
-          `Hi ${inviteeName},`,
+          hiLine(loaded, inviteeName),
           '',
-          `Your booking for ${a.title} is now on ${when}.`,
-          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`${loaded.say('Your host is now')} ${hosts[0].name}.`] : withLine(loaded)),
-          whereLine(where, {platform}, false, loaded.say),
+          t('mail.moved', {title: a.title, when}),
+          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [own('mail.hostNow', {name: hosts[0].name})] : withLine(loaded)),
+          whereLine(where, {platform}, false, undefined, own),
           '',
-          'The calendar file in your confirmation email now has the new time.' + (a.allowMove ? ' To change it again, use the link in your confirmation email.' : ''),
+          t(a.allowMove ? 'mail.fileMovedChange' : 'mail.fileMoved'),
           ...tellGuests,
         ].join('\n'),
         links: calendarLinks(loaded, null),
@@ -717,9 +742,10 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     notices.push({
       to: inviteeEmail!,
       contact,
-      subject: `We missed you: ${a.title}`,
+      language,
+      subject: t('mail.missed.subject', {title: a.title}),
       key: `${keyBase}-invitee`,
-      text: [`Hi ${inviteeName},`, '', `You were marked as not attending ${a.title} on ${when}.`, ...anotherTime(a)].join('\n'),
+      text: [hiLine(loaded, inviteeName), '', t('mail.missed', {title: a.title, when}), ...anotherTime(a, t)].join('\n'),
       ...bookAgain(a),
     });
   }
@@ -744,12 +770,15 @@ type RequestEnd = 'declined' | 'withdrawn' | 'not_answered';
 export const isRequestEnd = (reason: string | null): reason is RequestEnd => reason === 'declined' || reason === 'withdrawn' || reason === 'not_answered';
 
 /** `When: …`, or the several times the client offered, one a line. */
-const timesLines = (booking: Loaded['booking'], timeZone: string, offered: string): string[] =>
-  booking.offers.length > 1 ? [offered, ...booking.offers.map(o => `- ${formatWhen(o.startsAt, timeZone)}`)] : [`When: ${formatWhen(booking.startsAt, timeZone)}`];
+const timesLines = (booking: Loaded['booking'], timeZone: string, offered: string, language?: ClientLanguage): string[] => {
+  const say = (at: Date) => formatWhen(at, timeZone, language && whenTag(language));
+  return booking.offers.length > 1 ? [offered, ...booking.offers.map(o => `- ${say(o.startsAt)}`)] : [(language?.t ?? english)('mail.when', {when: say(booking.startsAt)})];
+};
 
 /** A request came in: the client hears it isn't booked yet (with their link), the hosts that they have to answer. Once. */
 async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, hosts, contact, handedOver} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts, contact, handedOver, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   const told = booking.lastNotice?.startsWith('requested:') ?? false;
   if (!told) {
@@ -761,17 +790,18 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
         {
           to: inviteeEmail,
           contact,
-          subject: `Request sent: ${a.title}`,
+          language,
+          subject: t('mail.requested.subject', {title: a.title}),
           key: `booking-${booking.id}-requested-invitee`,
           text: [
-            `Hi ${inviteeName},`,
+            hiLine(loaded, inviteeName),
             '',
-            loaded.say('Your request is with the host. It is not booked yet: you get an email as soon as they answer.'),
-            `${a.title} (${minutesOf(booking)} minutes)`,
-            ...timesLines(booking, booking.timezone, 'Times you offered:'),
+            own('mail.requested'),
+            t('mail.what', {title: a.title, count: minutesOf(booking)}),
+            ...timesLines(booking, booking.timezone, t('mail.offered'), language),
             ...withLine(loaded),
             '',
-            'Changed your mind? Take the request back with the link in this email.',
+            t('mail.takeBack'),
           ].join('\n'),
           path: managePath(token),
         },
@@ -810,7 +840,8 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
 
 /** A request that didn't become a booking: whoever didn't do it is told, once. */
 async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEnd, at: {when: string; hostWhen: string}): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, hosts, contact} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts, contact, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   const startMs = booking.startsAt.getTime();
   const mark = `${end}:${startMs}`;
@@ -826,15 +857,18 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
       {
         to: inviteeEmail,
         contact,
-        subject: 'Not booked: {{event}}',
+        language,
+        subject: t('mail.notBooked.subject', {title: '{{event}}'}),
         key: `${keyBase}-invitee`,
         text: [
-          'Hi {{invitee_name}},',
+          hiLine(loaded, '{{invitee_name}}'),
           '',
-          loaded.say(end === 'declined' ? 'The host can’t take your request for {{event}}' : 'The host didn’t answer your request for {{event}} in time') + (many ? '.' : ' on {{when}}.'),
-          ...(reason ? ['Their reason: {{reason}}'] : []),
+          many
+            ? own(end === 'declined' ? 'mail.declinedMany' : 'mail.unansweredMany', {title: '{{event}}'})
+            : own(end === 'declined' ? 'mail.declined' : 'mail.unanswered', {title: '{{event}}', when: '{{when}}'}),
+          ...(reason ? [t('mail.reason', {reason: '{{reason}}'})] : []),
           '',
-          a.oneOff ? 'It is not booked.' : 'It is not booked. You are welcome to choose another time.',
+          t(a.oneOff ? 'mail.notBooked' : 'mail.notBookedAgain'),
         ].join('\n'),
         ...bookAgain(a),
         template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: a.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
@@ -915,22 +949,25 @@ function handedAway(loaded: Loaded, previous: NonNullable<Loaded['previousHost']
 
 /** Handed to another host at the same time: the invitee first (it is tried again when busy), then both hosts. */
 async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, hosts, previousHost} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts, previousHost, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   const host = hosts[0];
+  const change = changeKind(a);
   if (inviteeEmail && host) {
     await trySend(
       {
         to: inviteeEmail,
         contact: loaded.contact,
-        subject: `${loaded.say('Your host has changed')}: ${a.title}`,
+        language,
+        subject: own('mail.handover.subject', {title: a.title}),
         key: handoverKey(booking, 'invitee'),
         text: [
-          `Hi ${inviteeName},`,
+          hiLine(loaded, inviteeName),
           '',
-          `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? loaded.say('another host')}. The time is the same.`,
-          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, loaded.say),
-          ...(changeWord(a) ? ['', `To ${changeWord(a)} it, use the link in your confirmation email.`] : []),
+          t('mail.handover', {title: a.title, when: at.when, name: hostNameFor(host.name) ?? own('mail.anotherHost')}),
+          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, undefined, own),
+          ...(change ? ['', t(`mail.toChange.${change}`)] : []),
         ].join('\n'),
       },
       `handover notice ${booking.id}`
@@ -946,24 +983,21 @@ async function settleChanges(db: PrismaClient, booking: Loaded['booking']): Prom
   await db.booking.updateMany({where: {id: booking.id, version: booking.version}, data: {handedFromHostId: null, placeChanged: 0}});
 }
 
-type Allowed = {allowCancel: boolean; allowMove: boolean};
-/** What the client may do by themselves (K32), as a verb; null when nothing. */
-const changeWord = (a: Allowed) => (a.allowCancel ? (a.allowMove ? 'change or cancel' : 'cancel') : a.allowMove ? 'change' : null);
-
 /** Under a confirmation: what its link lets them change, and until when. Never a promise the service doesn't keep. */
 export const changeLine = (loaded: Loaded): string => {
   const a = loaded.booking.appointment;
-  const what = changesAllowed(a);
-  return what
-    ? `Need to ${what}? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`
-    : loaded.say('If your plans change, contact the host.');
+  const {t, own} = loaded.language;
+  const what = changeKind(a);
+  return what ? t(`mail.change.${what}`, {window: changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin, t)}) : own('mail.change.host');
 };
 
 /** Back to the service's page, and the line that says so: not after a one-off meeting, whose page is only its link's. */
 const bookAgain = (a: {oneOff: boolean; slug: string}): {path?: string} => (a.oneOff ? {} : {path: `/book/${a.slug}/`});
-const anotherTime = (a: {oneOff: boolean}): string[] => (a.oneOff ? [] : ['', 'You can book another time any day.']);
+const anotherTime = (a: {oneOff: boolean}, t: ClientLanguage['t']): string[] => (a.oneOff ? [] : ['', t('mail.again')]);
 
-/** What a changed place is called in an email. */
+/** Which of the texts about a changed place it takes. */
+const placeKind = (location: StoredLocation) => (location.kind === 'IN_PERSON' ? 'address' : location.kind === 'PHONE_HOST' ? 'number' : 'link');
+/** What a changed place is called in a host's email. */
 const placeWord = (location: StoredLocation) => (location.kind === 'IN_PERSON' ? 'address' : location.kind === 'PHONE_HOST' ? 'number to call' : 'joining link');
 
 /** To each host: the booking has another address, number or link. */
@@ -982,25 +1016,28 @@ function placeNotices(loaded: Loaded, hostWhen: string): Notice[] {
 
 /** Another address, number or link at the same time: the client first (it is tried again when busy), then the hosts. */
 async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
-  const {booking, inviteeEmail, inviteeName} = loaded;
+  const {booking, inviteeEmail, inviteeName, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   const where = locationOf(booking);
-  const word = placeWord(where);
+  const kind = placeKind(where);
+  const change = changeKind(a);
   if (inviteeEmail) {
     await trySend(
       {
         to: inviteeEmail,
         contact: loaded.contact,
-        subject: `New ${word}: ${a.title}`,
+        language,
+        subject: t(`mail.${kind}.subject`, {title: a.title}),
         key: `booking-${booking.id}-place-v${booking.version}-invitee`,
         text: [
-          `Hi ${inviteeName},`,
+          hiLine(loaded, inviteeName),
           '',
-          `Your booking for ${a.title} on ${at.when} has a new ${word}. The time is the same.`,
-          whereLine(where, {platform: meetsOnPlatform(loaded)}, false, loaded.say),
+          t(`mail.${kind}`, {title: a.title, when: at.when}),
+          whereLine(where, {platform: meetsOnPlatform(loaded)}, false, undefined, own),
           '',
-          'The calendar file in your confirmation email now has it too.' + (changeWord(a) ? ` To ${changeWord(a)} the booking, use the link in that email.` : ''),
-          ...(booking.guests.length ? ['', loaded.say("We don't email your guests: please let them know.")] : []),
+          t(change ? `mail.filePlace.${change}` : 'mail.filePlace'),
+          ...(booking.guests.length ? ['', own('mail.tellGuests')] : []),
         ].join('\n'),
       },
       `place notice ${booking.id}`
@@ -1013,16 +1050,18 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
 
 /** The client was told they missed it, and that was a mistake. Once: it marks the booking as confirmed again. */
 async function sendNoShowUndone(db: PrismaClient, loaded: Loaded, when: string): Promise<void> {
-  const {booking, inviteeEmail, inviteeName} = loaded;
+  const {booking, inviteeEmail, inviteeName, language} = loaded;
+  const {t} = language;
   const a = booking.appointment;
   if (inviteeEmail) {
     await trySend(
       {
         to: inviteeEmail,
         contact: loaded.contact,
-        subject: `Our mistake: ${a.title}`,
+        language,
+        subject: t('mail.mistake.subject', {title: a.title}),
         key: `booking-${booking.id}-attended-v${booking.version}`,
-        text: [`Hi ${inviteeName},`, '', `We told you that you missed ${a.title} on ${when}. That was our mistake, and it is put right. You don't need to do anything.`].join('\n'),
+        text: [hiLine(loaded, inviteeName), '', t('mail.mistake', {title: a.title, when})].join('\n'),
       },
       `no-show correction ${booking.id}`
     );
@@ -1037,22 +1076,24 @@ async function sendNoShowUndone(db: PrismaClient, loaded: Loaded, when: string):
 export async function sendClientMessage(db: PrismaClient, bookingId: number, from: string | null | undefined, message: string): Promise<'sent' | 'no_email' | 'not_sent'> {
   const loaded = await loadForEmail(db, bookingId);
   if (!loaded?.inviteeEmail) return 'no_email';
-  const {booking, contact} = loaded;
+  const {booking, contact, language} = loaded;
+  const {t, own} = language;
   try {
     await sendNotice({
       to: loaded.inviteeEmail,
       contact,
-      subject: 'About your booking: {{event}}',
+      language,
+      subject: t('mail.about.subject', {title: '{{event}}'}),
       // Pressed twice in a minute: one email.
       key: `booking-${booking.id}-message-${(await sha256Hex(message)).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
-      text: ['Hi {{invitee_name}},', '{{host}} wrote to you about {{event}} on {{when}}:', '{{message}}', ...(replyOf(contact) ? ['You can reply to this email.'] : [])].join('\n\n'),
+      text: [hiLine(loaded, '{{invitee_name}}'), t('mail.wrote', {name: '{{host}}', title: '{{event}}', when: '{{when}}'}), '{{message}}', ...(replyOf(contact) ? [t('mail.reply')] : [])].join('\n\n'),
       template: {
         ref: 'booking-message',
         variables: {
           invitee_name: loaded.inviteeName,
-          host: hostNameFor(from) ?? loaded.say('Your host'),
+          host: hostNameFor(from) ?? own('mail.yourHost'),
           event: booking.appointment.title,
-          when: formatWhen(booking.startsAt, booking.timezone),
+          when: formatWhen(booking.startsAt, booking.timezone, whenTag(language)),
           message,
         },
       },
@@ -1071,30 +1112,32 @@ export async function sendClientMessage(db: PrismaClient, bookingId: number, fro
 export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: string | null | undefined, message: string | null): Promise<'sent' | 'no_email' | 'not_sent'> {
   const [loaded, stored] = await Promise.all([loadForEmail(db, bookingId), db.booking.findUnique({where: {id: bookingId}, select: {manageTokenHash: true}})]);
   if (!loaded?.inviteeEmail) return 'no_email';
-  const {booking, contact} = loaded;
+  const {booking, contact, language} = loaded;
+  const {t, own} = language;
   const token = await manageLinkToken(db, {id: booking.id, version: booking.version, manageTokenHash: stored?.manageTokenHash ?? null});
   if (!token) return 'not_sent';
   try {
     await sendNotice({
       to: loaded.inviteeEmail,
       contact,
-      subject: 'Please choose a new time: {{event}}',
+      language,
+      subject: t('mail.askMove.subject', {title: '{{event}}'}),
       // Pressed twice in a minute: one email.
       key: `booking-${booking.id}-ask-move-${booking.startsAt.getTime()}-${(await sha256Hex(message ?? '')).slice(0, 16)}-${Math.floor(Date.now() / 60_000)}`,
       text: [
-        'Hi {{invitee_name}},',
-        '{{host}} asks you to choose a new time for {{event}} on {{when}}.',
+        hiLine(loaded, '{{invitee_name}}'),
+        t('mail.askMove', {name: '{{host}}', title: '{{event}}', when: '{{when}}'}),
         ...(message ? ['{{message}}'] : []),
-        'Your booking stays as it is until you choose. Use the link in this email to pick a time.',
+        t('mail.askMoveNote'),
       ].join('\n\n'),
       path: managePath(token),
       template: {
         ref: message ? 'booking-ask-move-message' : 'booking-ask-move',
         variables: {
           invitee_name: loaded.inviteeName,
-          host: hostNameFor(from) ?? loaded.say('Your host'),
+          host: hostNameFor(from) ?? own('mail.yourHost'),
           event: booking.appointment.title,
-          when: formatWhen(booking.startsAt, booking.timezone),
+          when: formatWhen(booking.startsAt, booking.timezone, whenTag(language)),
           ...(message ? {message} : {}),
         },
       },
@@ -1112,7 +1155,8 @@ export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: str
  * invitee's email marks `refund:<start>`, and every email's key is fixed by the booking.
  */
 async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string; startMs: number}): Promise<void> {
-  const {booking, inviteeEmail, inviteeName, hosts} = loaded;
+  const {booking, inviteeEmail, inviteeName, hosts, language} = loaded;
+  const {t} = language;
   const a = booking.appointment;
   const mark = `refund:${at.startMs}`;
   if (booking.lastNotice === mark) return;
@@ -1123,14 +1167,15 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
       {
         to: inviteeEmail,
         contact: loaded.contact,
-        subject: `Not booked: ${a.title}`,
+        language,
+        subject: t('mail.notBooked.subject', {title: a.title}),
         key: `${keyBase}-invitee`,
         text: [
-          `Hi ${inviteeName},`,
+          hiLine(loaded, inviteeName),
           '',
-          `Your payment for ${a.title} on ${at.when} arrived after your hold on that time ran out, and someone else had booked it by then.`,
-          'So it is not booked, and your payment will be refunded.',
-          ...anotherTime(a),
+          t('mail.paidLate', {title: a.title, when: at.when}),
+          t('mail.paidLateNote'),
+          ...anotherTime(a, t),
         ].join('\n'),
         ...bookAgain(a),
       },
@@ -1186,7 +1231,8 @@ export async function manageLinkToken(db: PrismaClient, booking: {id: number; ve
 export async function resendLink(db: PrismaClient, bookingId: number): Promise<'sent' | 'queued' | 'no_email' | 'not_sent'> {
   const [loaded, stored] = await Promise.all([loadForEmail(db, bookingId), db.booking.findUnique({where: {id: bookingId}, select: {manageTokenHash: true}})]);
   if (!loaded?.inviteeEmail) return 'no_email';
-  const {booking, inviteeName} = loaded;
+  const {booking, inviteeName, language} = loaded;
+  const {t, own} = language;
   const a = booking.appointment;
   if (!booking.confirmationSentAt) {
     await enqueueEffects(db, [bookingId]);
@@ -1198,17 +1244,18 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
     await sendNotice({
       to: loaded.inviteeEmail,
       contact: loaded.contact,
-      subject: `Your booking: ${a.title}`,
+      language,
+      subject: t('mail.again.subject', {title: a.title}),
       // Pressed twice in a minute: one email.
       key: `booking-${booking.id}-link-${Math.floor(Date.now() / 60_000)}`,
       text: [
-        `Hi ${inviteeName},`,
+        hiLine(loaded, inviteeName),
         '',
-        'Here is the link to your booking again.',
-        `${a.title} (${minutesOf(booking)} minutes)`,
-        `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
+        t('mail.linkAgain'),
+        t('mail.what', {title: a.title, count: minutesOf(booking)}),
+        t('mail.when', {when: formatWhen(booking.startsAt, booking.timezone, whenTag(language))}),
         ...withLine(loaded),
-        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, loaded.say),
+        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, undefined, own),
         '',
         changeLine(loaded),
       ].join('\n'),
@@ -1233,27 +1280,31 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
           {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
         ],
       },
-      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, seriesId: true, appointment: {select: {title: true}}},
+      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, locale: true, seriesId: true, appointment: {select: {title: true}}},
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
       take: 60,
     }),
     loadBookingSettings(db),
   ]);
+  // One email: in the language of the next of them.
+  const language = bookingLanguage(rows[0]?.locale, settings);
+  const {t} = language;
   const links: NonNullable<Notice['links']> = [];
   // Booked in one go: the next one's link shows them all.
   const each = rows.filter((row, i) => !row.seriesId || rows.findIndex(r => r.seriesId === row.seriesId) === i).slice(0, 10);
   for (const row of each) {
     const token = await manageLinkToken(db, row);
-    if (token) links.push({label: `${row.appointment.title}, ${formatWhen(row.startsAt, row.timezone)}`, url: siteLink(managePath(token))});
+    if (token) links.push({label: `${row.appointment.title}, ${formatWhen(row.startsAt, row.timezone, whenTag(language))}`, url: siteLink(managePath(token))});
   }
   if (!links.length) return;
   await bestEffort(
     {
       to: email,
       contact: settings,
-      subject: links.length === 1 ? 'The link to your booking' : 'The links to your bookings',
+      language,
+      subject: t('mail.find.subject', {count: links.length}),
       key: `booking-${rows[0]!.id}-find-${Math.floor(Date.now() / 60_000)}`,
-      text: ['Hi,', '', `You asked for the ${links.length === 1 ? 'link to your booking' : 'links to your bookings'}. Open one to see it and to change it.`, '', "If you didn't ask for this, you can ignore this email."].join('\n'),
+      text: [t('mail.hello'), '', t('mail.find', {count: links.length}), '', t('mail.ignore')].join('\n'),
       links,
     },
     'find links'

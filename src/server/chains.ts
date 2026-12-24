@@ -1,7 +1,9 @@
 import {emailRefusal} from '../lib/booking-page';
 import {COMBOS_MAX, type ComboService} from '../lib/combos';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
 import {type BookingSet, isPlain, type SetVisit} from './booking-sets';
+import {english} from './client-language';
 import {hostKeyOf, isPooled, type LiveAppointment, loadBookableAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotRulesOf, slotsOf} from './routes/appointments';
 import {addDays, bookingSpan, type ComputedSlot, dateIn, type Interval, limitHits, periodTally, type SlotRules, windowsOn} from './slots';
 
@@ -27,20 +29,18 @@ export async function extrasOf(db: PrismaClient, a: LiveAppointment, fresh = fal
 
 export const comboViews = (extras: readonly LiveAppointment[]): ComboService[] => extras.map(x => ({slug: x.slug, title: x.title, durationMin: x.durationMin}));
 
-export const EXTRAS_GONE = 'A service you added can’t be combined with this one any more. Choose again.';
-
 /** Those the client ticked, in the owner's order. */
-export async function chosenExtras(db: PrismaClient, a: LiveAppointment, slugs: readonly string[], fresh = false): Promise<LiveAppointment[] | {error: string}> {
+export async function chosenExtras(db: PrismaClient, a: LiveAppointment, slugs: readonly string[], fresh = false, t: Say = english): Promise<LiveAppointment[] | {error: string}> {
   if (!slugs.length) return [];
   const extras = (await extrasOf(db, a, fresh)).filter(x => slugs.includes(x.slug));
-  return extras.length === slugs.length ? extras : {error: EXTRAS_GONE};
+  return extras.length === slugs.length ? extras : {error: t('err.extrasGone')};
 }
 
 /** What a booking of several services can't have with it, said on the field it is about. */
-export function chainProblems(extras: readonly LiveAppointment[], input: {repeat: unknown; guests: readonly string[]}, email: string | null): Record<string, string> {
-  if (input.repeat) return {repeat: 'Book several services, or repeat one: not both at once.'};
-  if (input.guests.length) return {guests: 'Guests can be added to one service, not to several at once.'};
-  const refused = extras.map(x => emailRefusal(x.emailRule, x.emailDomains, email)).find(Boolean);
+export function chainProblems(extras: readonly LiveAppointment[], input: {repeat: unknown; guests: readonly string[]}, email: string | null, t: Say = english): Record<string, string> {
+  if (input.repeat) return {repeat: t('err.chainRepeat')};
+  if (input.guests.length) return {guests: t('err.chainGuests')};
+  const refused = extras.map(x => emailRefusal(x.emailRule, x.emailDomains, email, t)).find(Boolean);
   return refused ? {email: refused} : {};
 }
 
