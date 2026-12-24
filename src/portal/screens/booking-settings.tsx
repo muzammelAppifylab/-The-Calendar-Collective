@@ -1,4 +1,5 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useState} from 'react';
 
 import {BOOKING_LIMITS as L, type BookingSettings as Settings, normalizePhone} from '../../lib/booking';
 import {plural, sayWith} from '../../lib/booking-page';
@@ -8,6 +9,7 @@ import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
 import {ClientLanguages} from './client-languages';
+import {OtherLanguages} from './other-languages';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
@@ -270,20 +272,22 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
   const valuesOf = (s: Settings) => ({wordHost: s.wordHost ?? '', wordEvent: s.wordEvent ?? '', wordGuest: s.wordGuest ?? ''});
   const form = useForm(valuesOf(settings), {wordHost: [check], wordEvent: [check], wordGuest: [check]});
   const save = useMutation({
-    mutationFn: (body: Pick<Settings, 'wordHost' | 'wordEvent' | 'wordGuest'>) => bookingApi.saveSettings(body),
+    mutationFn: (body: Pick<Settings, 'wordHost' | 'wordEvent' | 'wordGuest' | 'texts'>) => bookingApi.saveSettings(body),
     onSuccess: data => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       form.reset(valuesOf(data.settings));
+      setTexts(data.settings.texts);
       toast.success('Saved. Clients now read your words.');
     },
     onError: error => {
       if (error instanceof ApiError) form.setServerErrors(error.fields);
     },
   });
+  const [texts, setTexts] = useState(settings.texts);
   const typed = {wordHost: form.values.wordHost.trim() || null, wordEvent: form.values.wordEvent.trim() || null, wordGuest: form.values.wordGuest.trim() || null};
   const say = sayWith(typed);
   return (
-    <form className="form-stack" onSubmit={form.submit(() => save.mutate(typed))} noValidate>
+    <form className="form-stack" onSubmit={form.submit(() => save.mutate({...typed, ...(texts ? {texts: Object.fromEntries(WORDS.map(w => [w.name, texts[w.name] ?? {}]))} : {})}))} noValidate>
       {WORDS.map(w => (
         <Field key={w.name} id={`f-${w.name}`} label={`Instead of “${w.label}”`} optional error={form.error(w.name)} hint={form.values[w.name].trim() ? `${w.hint} Several: ${plural(form.values[w.name].trim())}.` : w.hint}>
           <input {...form.field(w.name)} autoComplete="off" maxLength={L.word + 5} placeholder={w.placeholder} readOnly={readOnly} />
@@ -292,6 +296,12 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
       <p className="words-example" role="status">
         <span className="muted">Clients read:</span> {say('Book an appointment. The host calls you. Add guests.')}
       </p>
+      <OtherLanguages
+        alone
+        readOnly={readOnly}
+        errors={save.error instanceof ApiError ? save.error.fields : undefined}
+        parts={[{texts, onChange: setTexts, fields: WORDS.map(w => ({field: w.name, label: `Instead of “${w.label}”`, typed: form.values[w.name], max: L.word, empty: 'Our own word'}))}]}
+      />
       {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
       {!readOnly && (
         <div>

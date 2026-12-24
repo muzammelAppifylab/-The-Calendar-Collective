@@ -44,11 +44,14 @@ import {
   weeklyPayload,
 } from '../hours-editor';
 import {checkExtras, type Extra, ExtraHoursEditor, extrasOf, extrasPayload, LimitInputs, LIMIT_KEYS, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, limitValuesOf} from '../hours-extras';
+import {TAG_LIMITS} from '../../lib/host-tags';
 import {type ManagedPart, withoutLocked} from '../../lib/managed';
+import {choiceKey, keepChoices, type OwnTexts} from '../../lib/own-texts';
 import {checkPool, PoolEditor, poolPayload, type PoolRow, poolRows} from '../pool-editor';
 import {browserTimeZone, combosQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useHostChoices} from '../team-api';
 import {Locked} from './locked';
+import {OtherLanguages} from './other-languages';
 import {ServiceTeam} from './service-team';
 import {useMe} from '../shared';
 import {LengthPrices} from './length-prices';
@@ -113,7 +116,8 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
 
 /** `id`: the saved question's (kept on save, so answers and open booking pages keep pointing at it); none = new. */
 /** `showIf`: asked only after an earlier question (its `key`) has this answer. */
-export type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string; showIf: {key: number; answer: string} | null};
+/** `texts`: the question and its choices in other languages. */
+export type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string; showIf: {key: number; answer: string} | null; texts?: OwnTexts};
 /** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
 type Place = {key: number; kind: LocationKind; value: string};
 
@@ -446,8 +450,10 @@ function fromAppointment(a: AppointmentAdmin) {
         required: q.required,
         options: q.options.join('\n'),
         showIf: q.showIf && questionKeys[q.showIf.position] !== undefined ? {key: questionKeys[q.showIf.position]!, answer: q.showIf.answer} : null,
+        texts: q.texts,
       })
     ),
+    texts: a.texts,
     banner: a.banner,
     priceKeys: a.priceKeys,
     lengthPrices: a.lengthPrices,
@@ -559,6 +565,8 @@ export function AppointmentDrawer({
     setScheduleIdState(value);
   };
   const [questions, setQuestions] = useState<Question[]>([]);
+  // Its own texts in other languages; undefined = none, and nothing about them is sent.
+  const [texts, setTexts] = useState<OwnTexts | undefined>(undefined);
   const [places, setPlaces] = useState<Place[]>([]);
   // The durations offered besides the default (one-to-one only).
   const [extraDurations, setExtraDurations] = useState<number[]>([]);
@@ -606,6 +614,7 @@ export function AppointmentDrawer({
       setScheduleIdState(state.scheduleId);
       schedulePicked.current = true;
       setQuestions(state.questions);
+      setTexts(state.texts);
       setPlaces(state.places);
       setExtraDurations(state.extraDurations);
       setPriceKeys(state.priceKeys);
@@ -623,6 +632,7 @@ export function AppointmentDrawer({
       setScheduleIdState('');
       schedulePicked.current = false;
       setQuestions([]);
+      setTexts(undefined);
       setPlaces([{key: nextKey(), kind: 'PLATFORM_MEETING', value: ''}]);
       setExtraDurations([]);
       setPriceKeys([]);
@@ -812,7 +822,9 @@ export function AppointmentDrawer({
         required: q.required,
         options: isChoiceKind(q.kind) ? optionsOf(q) : [],
         showIf: q.showIf ? {position: questions.findIndex(x => x.key === q.showIf!.key), answer: q.showIf.answer} : null,
+        ...(q.texts ? {texts: q.texts} : {}),
       })),
+      ...(texts ? {texts} : {}),
       priceKeys,
       lengthPrices: keepOffered(lengthPrices, oneToOne ? [...new Set([durationMin, ...extraDurations])] : []),
     };
@@ -1398,7 +1410,7 @@ export function AppointmentDrawer({
                       One per line, 2 to {L.questionOptions}.
                     </InfoTip>
                   </div>
-                  <textarea id={`q-${q.key}-options`} rows={3} value={q.options} onChange={e => setQuestion(q.key, {options: e.target.value})} placeholder={'Morning\nAfternoon'} aria-describedby={`q-${q.key}-options-hint`} />
+                  <textarea id={`q-${q.key}-options`} rows={3} value={q.options} onChange={e => setQuestion(q.key, {options: e.target.value, texts: keepChoices(q.texts, optionsOf(q), optionsOf({...q, options: e.target.value}))})} placeholder={'Morning\nAfternoon'} aria-describedby={`q-${q.key}-options-hint`} />
                 </div>
               )}
               <FollowOn questions={questions} index={i} onChange={showIf => setQuestion(q.key, {showIf})} />
@@ -1858,6 +1870,33 @@ export function AppointmentDrawer({
           </Locked>
         </div>
       </FormGroup>
+
+      <OtherLanguages
+        readOnly={readOnly}
+        errors={save.error instanceof ApiError ? save.error.fields : undefined}
+        parts={[
+          {
+            texts,
+            onChange: setTexts,
+            fields: [
+              {field: 'title', label: 'Title', typed: String(v.title), max: L.title, locked: lock('title')},
+              {field: 'description', label: 'Description', typed: String(v.description), max: L.description, long: true, locked: lock('texts')},
+              {field: 'policyText', label: 'Your cancellation policy', typed: String(v.policyText), max: L.policyText, long: true, locked: lock('changes')},
+              {field: 'calendarTitle', label: 'Calendar entry title', typed: String(v.calendarTitle), max: L.calendarTitle, locked: lock('texts')},
+              {field: 'calendarText', label: 'Calendar entry text', typed: String(v.calendarText), max: L.calendarText, long: true, locked: lock('texts')},
+              {field: 'matchText', label: 'When no host fits their answer', typed: editing?.matchText ?? '', max: TAG_LIMITS.nobodyText, long: true},
+            ],
+          },
+          ...questions.map((q, i) => ({
+            texts: q.texts,
+            onChange: (next: OwnTexts) => setQuestion(q.key, {texts: next}),
+            fields: [
+              {field: 'label', label: `Question ${i + 1}`, typed: q.label, max: L.questionLabel, locked: lock('questions')},
+              ...(isChoiceKind(q.kind) ? optionsOf(q).map(o => ({field: choiceKey(o), label: `Question ${i + 1}, the choice “${o}”`, typed: o, max: L.optionLength, locked: lock('questions')})) : []),
+            ],
+          })),
+        ]}
+      />
     </div>
   );
 

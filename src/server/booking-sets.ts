@@ -1,4 +1,6 @@
+import type {Lang} from '../lib/i18n/languages';
 import type {Say} from '../lib/i18n/translate';
+import {titleIn} from '../lib/own-texts';
 import {isPriced} from '../lib/prices';
 import {type BookedSet, type Every, isEvery, type RepeatAnswer, SERIES_LIMITS, seriesDates} from '../lib/series';
 import {Prisma} from '../generated/prisma/client';
@@ -105,18 +107,18 @@ export function planSet(a: LiveAppointment, input: {start: Date; repeat: {every:
   return {kind: 'SERIES', every: repeat.every, visits: repeat.starts.map(start => ({a, start, end: new Date(start.getTime() + durationMin * MINUTE)}))};
 }
 
-/** What the page shows once it is booked. */
-export const setView = (set: BookingSet): BookedSet => ({
+/** What the page shows once it is booked, in its language. */
+export const setView = (set: BookingSet, lang: Lang): BookedSet => ({
   kind: set.kind,
   every: set.every,
-  visits: set.visits.map(v => ({title: v.a.title, start: v.start.toISOString(), end: v.end.toISOString()})),
+  visits: set.visits.map(v => ({title: titleIn(v.a, lang), start: v.start.toISOString(), end: v.end.toISOString()})),
 });
 
 /** Why nothing of the set was booked, for the client. */
 export function setProblem(set: BookingSet, refused: Refused, timeZone: string, t: Say = english): string {
   if (refused.reason === 'nobody') return t('err.setNobody');
   if (!refused.at) return t('err.setTaken');
-  if (set.kind === 'CHAIN') return t('err.setChain', {title: refused.at.title});
+  if (set.kind === 'CHAIN') return t('err.setChain', {title: titleIn(set.visits.find(v => v.a.title === refused.at!.title)?.a ?? refused.at, t.lang)});
   const when = new Intl.DateTimeFormat(t.tag, {weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone}).format(refused.at.start);
   return refused.reason === 'limit' ? t('err.setLimit', {when}) : t('err.setWhen', {when});
 }

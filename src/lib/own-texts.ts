@@ -10,11 +10,11 @@ import {isLang, type Lang, LANGS, type LanguageSettings, offered} from './i18n/l
 /** `{title: {es: 'Consulta'}}`: the field, the language, the text. A choice of a question is the field `choiceKey(choice)`. */
 export type OwnTexts = Readonly<Record<string, Readonly<Partial<Record<Lang, string>>>>>;
 
-/** The text of a field in this language; '' = not written. */
-export const ownText = (texts: OwnTexts | null | undefined, field: string, lang: Lang): string => (texts && Object.hasOwn(texts, field) ? (texts[field]![lang] ?? '') : '');
+/** The text of a field in this language; '' = not written. `texts`: as an answer or a row has them. */
+export const ownText = (texts: unknown, field: string, lang: Lang): string => (texts && Object.hasOwn(texts, field) ? ((texts as OwnTexts)[field]![lang] ?? '') : '');
 
 /** The same thing, with every field of it that is written in this language said in it; the rest as typed. */
-export function inLanguage<T extends object>(thing: T & {texts?: OwnTexts | null}, lang: Lang): T {
+export function inLanguage<T extends object>(thing: T & {texts?: unknown}, lang: Lang): T {
   const said = Object.keys(thing.texts ?? {}).flatMap(field => {
     const text = field in thing ? ownText(thing.texts, field, lang) : '';
     return text ? [[field, text]] : [];
@@ -27,7 +27,15 @@ export function inLanguage<T extends object>(thing: T & {texts?: OwnTexts | null
  * exports, "only if" and routing all read that one.
  */
 export const choiceKey = (choice: string) => `=${choice}`;
-export const choiceText = (question: {texts?: OwnTexts | null}, choice: string, lang: Lang): string => ownText(question.texts, choiceKey(choice), lang) || choice;
+export const choiceText = (question: {texts?: unknown}, choice: string, lang: Lang): string => ownText(question.texts, choiceKey(choice), lang) || choice;
+
+/** Only a title: for a sentence with it. */
+export const titleIn = (thing: {title: string; texts?: unknown}, lang: Lang): string => ownText(thing.texts, 'title', lang) || thing.title;
+
+/** A booking as its client reads it: its service, its calendar entry and its own fields. */
+export function bookingIn<T extends {appointment: object; calendar?: object}>(booking: T, lang: Lang): T {
+  return {...inLanguage(booking, lang), appointment: inLanguage(booking.appointment, lang), ...(booking.calendar ? {calendar: inLanguage(booking.calendar, lang)} : {})};
+}
 
 /** A service with its questions and the services that can be added to it. A question's choices: `choiceText`. */
 export function serviceIn<T extends {texts?: OwnTexts; questions?: object[]; combos?: object[]}>(service: T, lang: Lang): T {
@@ -55,6 +63,23 @@ export function otherLanguages(settings: LanguageSettings | null | undefined, te
 }
 
 /* ------------------------------ saving ------------------------------ */
+
+/**
+ * A question's texts after its list of choices was edited: a choice that was put in other words, in its own place, keeps what
+ * is written for it. (One that is gone loses it when the service is saved.)
+ */
+export function keepChoices(texts: OwnTexts | undefined, before: readonly string[], after: readonly string[]): OwnTexts | undefined {
+  if (!texts || before.length !== after.length) return texts;
+  const next = {...texts};
+  before.forEach((choice, i) => {
+    const now = after[i]!;
+    const written = texts[choiceKey(choice)];
+    if (choice === now || !written || after.includes(choice)) return;
+    delete next[choiceKey(choice)];
+    next[choiceKey(now)] = written;
+  });
+  return next;
+}
 
 /** What of a service can be written in other languages. Locked in a host's copy with the field itself (src/lib/managed.ts). */
 export const SERVICE_TEXTS = ['title', 'description', 'policyText', 'calendarTitle', 'calendarText', 'matchText'] as const;

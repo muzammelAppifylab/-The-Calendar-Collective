@@ -580,6 +580,8 @@ export interface BookingView {
   fromPackage: boolean;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
+  /** The policy in other languages; the service's title and the calendar entry have theirs. Read them all with `bookingIn`. */
+  texts?: OwnTexts;
   /** Booked with others in one go: just now (`POST /bookings`), each of them. */
   set?: BookedSet;
   /** The same, on its manage page: `GET /site-api/visits/:token` has them all. */
@@ -595,6 +597,8 @@ export interface BookingView {
 export interface CalendarWords {
   title: string;
   text: string | null;
+  /** Both in other languages, where something of them is written in one. */
+  texts?: OwnTexts;
 }
 
 export interface AppointmentSummary {
@@ -1278,6 +1282,8 @@ export interface ComingBooking {
   endsAt: string;
   timezone: string;
   title: string;
+  /** The title in other languages. */
+  texts?: OwnTexts;
   tag: number | null;
   /** They have said so already. */
   attending: boolean;

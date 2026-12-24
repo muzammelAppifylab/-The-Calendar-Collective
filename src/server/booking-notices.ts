@@ -8,7 +8,8 @@ import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changeKind, changeWindowText, contactLine, entryNote} from '../lib/booking';
 import {calendarWords} from '../lib/booking-page';
-import {dirOf, SOURCE} from '../lib/i18n/languages';
+import {dirOf, type Lang, SOURCE} from '../lib/i18n/languages';
+import {inLanguage, titleIn} from '../lib/own-texts';
 import {moneyLine} from './booking-money';
 import type {NoticeTopic} from '../lib/notice-choices';
 import {bookingLanguage, type ClientLanguage, english} from './client-language';
@@ -301,6 +302,7 @@ const bookingForEmail = {
     select: {
       slug: true,
       title: true,
+      texts: true,
       ...appointmentLocationSelect,
       hostId: true,
       timezone: true,
@@ -371,6 +373,8 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
     contact,
     /** What the client reads: `t`, and `own` for our own sentences in the owner's words (never for what a person typed). */
     language,
+    /** The service's title, for the client; the hosts read `booking.appointment.title`. */
+    title: titleIn(booking.appointment, language.lang),
     /** The client's name is known: greeted by it. */
     named: name !== null,
     handedOver,
@@ -409,10 +413,10 @@ export const minutesOf = (b: {startsAt: Date; endsAt: Date}) => Math.round((b.en
  */
 export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(loaded.booking)) && loaded.booking.syncs[0]?.status !== 'skipped';
 
-/** The owner's own title and text for this booking's calendar entries, or `usual` and no text. A group's names nobody. */
-export const wordsOf = (loaded: Pick<Loaded, 'booking' | 'hosts'>, usual?: string) => {
+/** The owner's own title and text for this booking's calendar entries, or `usual` and no text. A group's names nobody. `lang`: for the client's own. */
+export const wordsOf = (loaded: Pick<Loaded, 'booking' | 'hosts'>, usual?: string, lang?: Lang) => {
   const {booking: b, hosts} = loaded;
-  return calendarWords(b.appointment, {client: b.appointment.capacity > 1 ? null : b.firstName || null, host: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || null}, usual);
+  return calendarWords(lang ? inLanguage(b.appointment, lang) : b.appointment, {client: b.appointment.capacity > 1 ? null : b.firstName || null, host: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || null}, usual);
 };
 
 /** The owner's text first, then ours. */
@@ -425,7 +429,7 @@ const entryDetails = (text: string | null, ours: string) => (text ? `${text}\n\n
 function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
   const {t, own} = loaded.language;
-  const words = wordsOf(loaded);
+  const words = wordsOf(loaded, undefined, loaded.language.lang);
   const where = locationOf(b);
   const links: NonNullable<Notice['links']> = [];
   if (token) links.push({label: t('mail.calendar'), url: siteLink(icsPath(token))});
@@ -542,14 +546,14 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           to: inviteeEmail,
           contact,
           language,
-          subject: t('mail.confirmed.subject', {title: a.title}),
+          subject: t('mail.confirmed.subject', {title: loaded.title}),
           // Fixed by the booking and its version: a retry is the same email, sent once.
           key: `booking-${booking.id}-confirmed-v${booking.version}`,
           text: [
             hiLine(loaded, inviteeName),
             '',
             t('mail.confirmed'),
-            t('mail.what', {title: a.title, count: minutesOf(booking)}),
+            t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
             t('mail.when', {when}),
             ...withLine(loaded),
             whereLine(where, {platform, join: siteLink(joinPath(token))}, false, undefined, own),
@@ -683,18 +687,18 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
                 ...anotherTime(a, t),
               ].join('\n'),
               ...bookAgain(a),
-              template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: a.title, when, reason}},
+              template: {ref: 'booking-cancelled', variables: {invitee_name: inviteeName, event: loaded.title, when, reason}},
             }
           : {
               to: inviteeEmail,
               contact,
               language,
-              subject: t('mail.cancelled.subject', {title: a.title}),
+              subject: t('mail.cancelled.subject', {title: loaded.title}),
               key: `${keyBase}-invitee`,
               text: [
                 hiLine(loaded, inviteeName),
                 '',
-                t('mail.cancelled', {title: a.title, when}),
+                t('mail.cancelled', {title: loaded.title, when}),
                 ...refund,
                 t('mail.fileCancels'),
                 ...tellGuests,
@@ -727,12 +731,12 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
         to: inviteeEmail,
         contact,
         language,
-        subject: t('mail.moved.subject', {title: a.title}),
+        subject: t('mail.moved.subject', {title: loaded.title}),
         key: `${keyBase}-invitee`,
         text: [
           hiLine(loaded, inviteeName),
           '',
-          t('mail.moved', {title: a.title, when}),
+          t('mail.moved', {title: loaded.title, when}),
           ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [own('mail.hostNow', {name: hosts[0].name})] : withLine(loaded)),
           whereLine(where, {platform}, false, undefined, own),
           '',
@@ -749,9 +753,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
       to: inviteeEmail!,
       contact,
       language,
-      subject: t('mail.missed.subject', {title: a.title}),
+      subject: t('mail.missed.subject', {title: loaded.title}),
       key: `${keyBase}-invitee`,
-      text: [hiLine(loaded, inviteeName), '', t('mail.missed', {title: a.title, when}), ...anotherTime(a, t)].join('\n'),
+      text: [hiLine(loaded, inviteeName), '', t('mail.missed', {title: loaded.title, when}), ...anotherTime(a, t)].join('\n'),
       ...bookAgain(a),
     });
   }
@@ -797,13 +801,13 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
           to: inviteeEmail,
           contact,
           language,
-          subject: t('mail.requested.subject', {title: a.title}),
+          subject: t('mail.requested.subject', {title: loaded.title}),
           key: `booking-${booking.id}-requested-invitee`,
           text: [
             hiLine(loaded, inviteeName),
             '',
             own('mail.requested'),
-            t('mail.what', {title: a.title, count: minutesOf(booking)}),
+            t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
             ...timesLines(booking, booking.timezone, t('mail.offered'), language),
             ...withLine(loaded),
             '',
@@ -877,7 +881,7 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
           t(a.oneOff ? 'mail.notBooked' : 'mail.notBookedAgain'),
         ].join('\n'),
         ...bookAgain(a),
-        template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: a.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
+        template: {ref: `booking-${end}${reason ? '-reason' : ''}`, variables: {invitee_name: inviteeName, event: loaded.title, ...(many ? {} : {when: at.when}), ...(reason ? {reason} : {})}},
       },
       `${end} notice ${booking.id}`
     );
@@ -966,12 +970,12 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
         to: inviteeEmail,
         contact: loaded.contact,
         language,
-        subject: own('mail.handover.subject', {title: a.title}),
+        subject: own('mail.handover.subject', {title: loaded.title}),
         key: handoverKey(booking, 'invitee'),
         text: [
           hiLine(loaded, inviteeName),
           '',
-          t('mail.handover', {title: a.title, when: at.when, name: hostNameFor(host.name) ?? own('mail.anotherHost')}),
+          t('mail.handover', {title: loaded.title, when: at.when, name: hostNameFor(host.name) ?? own('mail.anotherHost')}),
           whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, undefined, own),
           ...(change ? ['', t(`mail.toChange.${change}`)] : []),
         ].join('\n'),
@@ -1034,12 +1038,12 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
         to: inviteeEmail,
         contact: loaded.contact,
         language,
-        subject: t(`mail.${kind}.subject`, {title: a.title}),
+        subject: t(`mail.${kind}.subject`, {title: loaded.title}),
         key: `booking-${booking.id}-place-v${booking.version}-invitee`,
         text: [
           hiLine(loaded, inviteeName),
           '',
-          t(`mail.${kind}`, {title: a.title, when: at.when}),
+          t(`mail.${kind}`, {title: loaded.title, when: at.when}),
           whereLine(where, {platform: meetsOnPlatform(loaded)}, false, undefined, own),
           '',
           t(change ? `mail.filePlace.${change}` : 'mail.filePlace'),
@@ -1065,9 +1069,9 @@ async function sendNoShowUndone(db: PrismaClient, loaded: Loaded, when: string):
         to: inviteeEmail,
         contact: loaded.contact,
         language,
-        subject: t('mail.mistake.subject', {title: a.title}),
+        subject: t('mail.mistake.subject', {title: loaded.title}),
         key: `booking-${booking.id}-attended-v${booking.version}`,
-        text: [hiLine(loaded, inviteeName), '', t('mail.mistake', {title: a.title, when})].join('\n'),
+        text: [hiLine(loaded, inviteeName), '', t('mail.mistake', {title: loaded.title, when})].join('\n'),
       },
       `no-show correction ${booking.id}`
     );
@@ -1098,7 +1102,7 @@ export async function sendClientMessage(db: PrismaClient, bookingId: number, fro
         variables: {
           invitee_name: loaded.inviteeName,
           host: hostNameFor(from) ?? own('mail.yourHost'),
-          event: booking.appointment.title,
+          event: loaded.title,
           when: formatWhen(booking.startsAt, booking.timezone, whenTag(language)),
           message,
         },
@@ -1142,7 +1146,7 @@ export async function sendMoveAsk(db: PrismaClient, bookingId: number, from: str
         variables: {
           invitee_name: loaded.inviteeName,
           host: hostNameFor(from) ?? own('mail.yourHost'),
-          event: booking.appointment.title,
+          event: loaded.title,
           when: formatWhen(booking.startsAt, booking.timezone, whenTag(language)),
           ...(message ? {message} : {}),
         },
@@ -1174,12 +1178,12 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
         to: inviteeEmail,
         contact: loaded.contact,
         language,
-        subject: t('mail.notBooked.subject', {title: a.title}),
+        subject: t('mail.notBooked.subject', {title: loaded.title}),
         key: `${keyBase}-invitee`,
         text: [
           hiLine(loaded, inviteeName),
           '',
-          t('mail.paidLate', {title: a.title, when: at.when}),
+          t('mail.paidLate', {title: loaded.title, when: at.when}),
           t('mail.paidLateNote'),
           ...anotherTime(a, t),
         ].join('\n'),
@@ -1251,14 +1255,14 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
       to: loaded.inviteeEmail,
       contact: loaded.contact,
       language,
-      subject: t('mail.again.subject', {title: a.title}),
+      subject: t('mail.again.subject', {title: loaded.title}),
       // Pressed twice in a minute: one email.
       key: `booking-${booking.id}-link-${Math.floor(Date.now() / 60_000)}`,
       text: [
         hiLine(loaded, inviteeName),
         '',
         t('mail.linkAgain'),
-        t('mail.what', {title: a.title, count: minutesOf(booking)}),
+        t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
         t('mail.when', {when: formatWhen(booking.startsAt, booking.timezone, whenTag(language))}),
         ...withLine(loaded),
         whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, undefined, own),
@@ -1286,7 +1290,7 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
           {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
         ],
       },
-      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, locale: true, seriesId: true, appointment: {select: {title: true}}},
+      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, locale: true, seriesId: true, appointment: {select: {title: true, texts: true}}},
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
       take: 60,
     }),
@@ -1300,7 +1304,7 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
   const each = rows.filter((row, i) => !row.seriesId || rows.findIndex(r => r.seriesId === row.seriesId) === i).slice(0, 10);
   for (const row of each) {
     const token = await manageLinkToken(db, row);
-    if (token) links.push({label: `${row.appointment.title}, ${formatWhen(row.startsAt, row.timezone, whenTag(language))}`, url: siteLink(managePath(token))});
+    if (token) links.push({label: `${titleIn(row.appointment, language.lang)}, ${formatWhen(row.startsAt, row.timezone, whenTag(language))}`, url: siteLink(managePath(token))});
   }
   if (!links.length) return;
   await bestEffort(

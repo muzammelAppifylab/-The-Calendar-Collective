@@ -118,7 +118,7 @@ import {repeatMax} from '../booking-sets';
 import {chainSlots, chosenExtras, comboViews, extrasOf, linksOf} from '../chains';
 import {comboProblem, comboRows, comboSelect, parseComboIds} from '../combo-settings';
 import {chooseOf, publicHostKey, withChosen} from '../choose-hosts';
-import {answerIn} from '../client-language';
+import {answerIn, answerWith} from '../client-language';
 import {slotsQuery} from '../slots-query';
 import {hostNameFor, joinNames} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
@@ -2777,7 +2777,11 @@ export const appointmentRoutes = new Hono()
     c.header('Cache-Control', 'no-store');
     const started = await startedBy(c.var.db, c.req.header(START_HEADER), chosen.id);
     const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask, t);
-    if ('nobody' in matched) return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody: matched.nobody} satisfies SlotsAnswer);
+    if ('nobody' in matched) {
+      // Ours: as the owner corrected it (read only now, and never for English).
+      const nobody = matched.nobody === t('err.nobody') ? (await answerWith(c, () => loadBookingSettings(c.var.db)))('err.nobody') : matched.nobody;
+      return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody} satisfies SlotsAnswer);
+    }
     const appointment = matched.a;
     const now = new Date();
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};

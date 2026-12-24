@@ -1,4 +1,5 @@
 import type {BookingStatus} from './booking';
+import type {OwnTexts} from './own-texts';
 
 /** A service whose clients may repeat a booking: how often, and on which days. Shared by the booking page and the server. */
 
@@ -38,6 +39,8 @@ export interface Visits {
   every: Every | null;
   visits: {
     title: string;
+    /** The title in other languages. */
+    texts?: OwnTexts;
     startsAt: string;
     endsAt: string;
     timezone: string;

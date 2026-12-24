@@ -65,7 +65,8 @@ import {markBooked, startedBy} from '../started';
 import {isLinkOf} from '../one-off-access';
 import {hostsOfBookings} from '../booking-hosts';
 import {keptAnswers} from '../../lib/routing';
-import {afterBookingUrl, calendarWords, cleanUtm, emailRefusal, isAsked} from '../../lib/booking-page';
+import {afterBookingUrl, calendarView, calendarWords, cleanUtm, emailRefusal, isAsked} from '../../lib/booking-page';
+import {inLanguage, ownText, textsOf, titleIn} from '../../lib/own-texts';
 import {hostNameFor, joinNames} from '../owner-address';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
@@ -1481,7 +1482,7 @@ export const viewSelect = {
   moveAskedAt: true,
   locationKind: true,
   locationValue: true,
-  appointment: {select: {slug: true, title: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, oneOff: true, capacity: true, policyText: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
+  appointment: {select: {slug: true, title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, oneOff: true, capacity: true, policyText: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
@@ -1544,7 +1545,7 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
     firstName: row.firstName,
-    appointment: {slug: a.slug, title: a.title, bookAgain: !a.oneOff, durationMin: minutesOf(row)},
+    appointment: {slug: a.slug, title: a.title, ...textsOf(a.texts, ['title']), bookAgain: !a.oneOff, durationMin: minutesOf(row)},
     location: forInvitee(bookingLocationOf(row, a), row.status === 'CONFIRMED', a.hideAddress),
     canChange: changeable(row, a.cancelCutoffMin),
     changesCloseAt: changesCloseAt(row, a.cancelCutoffMin).toISOString(),
@@ -1555,7 +1556,8 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
     toPay: row.status === 'CONFIRMED' && !row.duePaidAt ? dueText(row, tagOf(row.locale)) : null,
     fromPackage: row.clientPackageId !== null,
     policyText: a.policyText,
-    calendar: calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host}),
+    ...textsOf(a.texts, ['policyText']),
+    calendar: calendarView(a, {client: a.capacity > 1 ? null : row.firstName, host}),
     ...(row.locale ? {language: row.locale} : {}),
   };
 }
@@ -1563,7 +1565,7 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
 const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."locale", b."first_name", b."appointment_id", b."host_id", b."user_id", b."email", b."price_key", b."checkout_id", b."due_minor", b."due_currency", b."due_paid_at", b."client_package_id", b."released_at",
   b."location_kind" AS "booking_location_kind", b."location_value",
-  a."slug", a."title", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min", a."allow_cancel", a."allow_move", a."move_past_days", a."allow_repeat", a."allow_guests", a."one_off",
+  a."slug", a."title", a."texts", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min", a."allow_cancel", a."allow_move", a."move_past_days", a."allow_repeat", a."allow_guests", a."one_off",
   a."capacity", a."policy_text", a."calendar_title", a."calendar_text", a."hide_address",
   ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
   (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
@@ -1593,6 +1595,7 @@ type ViewSqlRow = {
   location_value: string | null;
   slug: string;
   title: string;
+  texts: Prisma.JsonValue;
   location_kind: string;
   location_text: string | null;
   meeting_url: string | null;
@@ -1642,6 +1645,7 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
   appointment: {
     slug: r.slug,
     title: r.title,
+    texts: r.texts,
     cancelCutoffMin: r.cancel_cutoff_min === null ? null : Number(r.cancel_cutoff_min),
     allowCancel: r.allow_cancel,
     allowMove: r.allow_move,
@@ -2120,7 +2124,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         for (const booked of ids) await keepTags(tx, booked, matched.tags);
         if (came) await markBooked(tx, came.id, ids[0]!);
         // The words are the owner's as they are now (or ours, in the page's language), not what the page says it showed.
-        if (input.news && settings.newsEnabled && bookerEmail) await sayYes(tx, {email: bookerEmail, kind: 'news', wording: settings.newsText || t('news.default'), source: 'booking'});
+        if (input.news && settings.newsEnabled && bookerEmail) await sayYes(tx, {email: bookerEmail, kind: 'news', wording: ownText(settings.texts, 'newsText', t.lang) || settings.newsText || t('news.default'), source: 'booking'});
         return {id: ids[0]!};
       }
     );
@@ -2128,7 +2132,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   } catch (error) {
     if (error instanceof Refused) {
       const about = together?.visits.find(v => v.a.title === error.at?.title)?.a ?? a;
-      if (error.reason === 'already') return about.id === a.id ? already() : c.json(problem('already_booked', t('err.alreadyOther', {title: about.title})), 409);
+      if (error.reason === 'already') return about.id === a.id ? already() : c.json(problem('already_booked', t('err.alreadyOther', {title: titleIn(about, t.lang)})), 409);
       if (error.reason === 'many') return c.json(problem('too_many_bookings', t('err.many', {count: about.maxUpcoming ?? 0})), 409);
       if (error.reason === 'busy') return busy(c);
       if (error.reason === 'package') {
@@ -2156,13 +2160,15 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     isRotating(a.assignment)
       ? ((await hostsOfBookings(db, [id])).get(id) ?? null)
       : joinNames((isPooled(a) ? a.pool.map(p => p.name) : [a.hostName]).flatMap(n => hostNameFor(n) ?? [])) || null;
+  /** The page shows its answer in the language it is in. */
+  const said = inLanguage({title: a.title, policyText: a.policyText, calendarTitle: a.calendarTitle, calendarText: a.calendarText, texts: a.texts}, t.lang);
   const view: BookingView = {
     status: draft.status,
     startsAt: input.start.toISOString(),
     endsAt: end.toISOString(),
     timezone: input.timezone,
     firstName,
-    appointment: {slug: a.slug, title: a.title, bookAgain: !a.oneOff, durationMin},
+    appointment: {slug: a.slug, title: said.title, bookAgain: !a.oneOff, durationMin},
     // The host's link only for a confirmed (free) booking; a paid one gets it once it is paid.
     location: forInvitee(place, draft.status === 'CONFIRMED', a.hideAddress),
     canChange: changeable({status: 'CONFIRMED', startsAt: input.start}, a.cancelCutoffMin),
@@ -2174,9 +2180,9 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     host,
     toPay: due ? formatMoney(due.minor, due.currency, t.tag) : null,
     fromPackage: packageId !== null,
-    policyText: a.policyText,
-    calendar: calendarWords(a, {client: a.capacity > 1 ? null : firstName, host}),
-    ...(together ? {set: setView(together)} : {}),
+    policyText: said.policyText,
+    calendar: calendarWords(said, {client: a.capacity > 1 ? null : firstName, host}),
+    ...(together ? {set: setView(together, t.lang)} : {}),
     ...(draft.locale ? {language: draft.locale} : {}),
   };
 
@@ -2413,6 +2419,7 @@ const comingView = (row: ComingRow): ComingBooking => ({
   endsAt: row.endsAt.toISOString(),
   timezone: row.timezone,
   title: row.appointment.title,
+  ...textsOf(row.appointment.texts, ['title']),
   tag: row.appointment.tag ?? null,
   attending: row.attendingAt !== null,
   allowCancel: row.appointment.allowCancel,
@@ -2590,7 +2597,7 @@ export const bookingRoutes = new Hono()
       locationKind: true,
       locationValue: true,
       firstName: true,
-      appointment: {select: {title: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
+      appointment: {select: {title: true, texts: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect}},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
       guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
     });
@@ -2604,10 +2611,11 @@ export const bookingRoutes = new Hono()
     // Our join page when it meets on the platform (unless meetings aren't set up), else the host's own link.
     const platform = isPlatformMeeting(where) && row.syncs[0]?.status !== 'skipped';
     const joinUrl = platform ? `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
+    const {lang, t} = bookingLanguage(row.locale, await loadBookingSettings(c.var.db));
+    const own = inLanguage(a, lang);
     // Asked for only when the owner's words name the host.
-    const named = `${a.calendarTitle}${a.calendarText}`.includes('{host}') ? ((await hostsOfBookings(c.var.db, [row.id])).get(row.id) ?? null) : null;
-    const words = calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host: named});
-    const {t} = bookingLanguage(row.locale, await loadBookingSettings(c.var.db));
+    const named = `${own.calendarTitle}${own.calendarText}`.includes('{host}') ? ((await hostsOfBookings(c.var.db, [row.id])).get(row.id) ?? null) : null;
+    const words = calendarWords(own, {client: a.capacity > 1 ? null : row.firstName, host: named});
     c.header('Content-Type', 'text/calendar; charset=utf-8');
     c.header('Content-Disposition', 'attachment; filename="booking.ics"');
     return c.body(

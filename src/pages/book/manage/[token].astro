@@ -27,6 +27,7 @@ import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingVi
 import {themeAttr} from '../../../lib/booking-page';
 import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {Visits as VisitsAnswer} from '../../../lib/series';
+import {bookingIn, serviceIn} from '../../../lib/own-texts';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageLanguage} from '../../../server/client-language';
@@ -46,15 +47,15 @@ const [{site, viewer}, answer, settings] = await Promise.all([
 ]);
 const contact = settings?.settings;
 const found = answer?.ok ? await read<{booking: BookingView; service: PublicAppointment | null}>(Promise.resolve(answer)) : null;
-const booking = found?.booking ?? null;
 // The booking's own language, as its emails have it; one made before there were languages: the visitor's.
-const language = pageLanguage(Astro.request, contact, booking?.language);
+const language = pageLanguage(Astro.request, contact, found?.booking.language);
+const booking = found ? bookingIn(found.booking, language.lang) : null;
 const {t, say} = language;
 /** Booked with others in one go: all of them. */
 const set = booking?.inSet ? await read<VisitsAnswer>(api.visits[':token'].$get({param: {token}})).catch(() => null) : null;
 const missing = !valid || answer?.status === 404;
 // The appointment's public view (calendar limits, host): only while the booking can still move.
-const appointment = found?.service ?? null;
+const appointment = found?.service ? serviceIn(found.service, language.lang) : null;
 if (!booking) {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');

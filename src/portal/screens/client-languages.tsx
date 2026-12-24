@@ -5,6 +5,7 @@ import {type Lang, languageOf, LANGS, offered} from '../../lib/i18n/languages';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery} from '../queries';
 import {ErrorNote, Field, FormGroup, Select, Switch, useToast} from '../ui';
+import {CorrectText} from './correct-text';
 
 /** In English, for the dashboard: "Spanish (Español)". */
 const nameOf = (lang: Lang) => {
@@ -36,8 +37,9 @@ export function ClientLanguages({settings, readOnly}: {settings: BookingSettings
       <FormGroup title="Languages for clients" summary={shown.map(nameOf).join(', ')}>
         <div className="form-stack">
           <p className="muted">
-            Your booking pages and booking emails, in the language each client chooses. What you write yourself (services, questions, your own words) stays as you wrote it, and your dashboard stays
-            English. These translations are made by a computer: ask somebody who speaks the language to read them.
+            Your booking pages and booking emails, in the language each client chooses. What you write yourself (services, questions, your own words, automations) you can write in each language too:
+            open “In other languages” where you wrote it. Until then clients read it as you typed it. Your dashboard stays English. These translations are made by a computer: ask somebody who speaks the
+            language to read them, and correct a text below.
           </p>
           <Field id="client-language" label="Default language" hint="For a client whose browser asks for none of the languages you offer.">
             <Select
@@ -63,6 +65,7 @@ export function ClientLanguages({settings, readOnly}: {settings: BookingSettings
           {save.error && <ErrorNote error={save.error} title="Not saved" />}
         </div>
       </FormGroup>
+      <CorrectText settings={settings} readOnly={readOnly} />
     </div>
   );
 }

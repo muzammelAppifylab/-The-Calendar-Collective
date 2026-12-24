@@ -55,6 +55,7 @@ import {type BookingSettings, durationText, locationsText, type PublicAppointmen
 import {bookingData, themeAttr} from '../../lib/booking-page';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
+import {ownText, serviceIn} from '../../lib/own-texts';
 import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
 import {listPrices} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -75,7 +76,10 @@ const [{site, viewer}, answer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
 const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.resolve(answer)) : null;
-const appointment = found?.appointment ?? null;
+const own = settings?.settings;
+const language = pageLanguage(Astro.request, own);
+const {t, say} = language;
+const appointment = found ? serviceIn(found.appointment, language.lang) : null;
 const missing = !appointment && answer?.status === 404;
 if (!appointment) {
   Astro.response.status = missing ? 404 : 503;
@@ -111,9 +115,6 @@ const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
 const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
-const own = settings?.settings;
-const language = pageLanguage(Astro.request, own);
-const {t, say} = language;
 const priceText = appointment ? priceTextOf(appointment, durations, byKey, t) : '';
 const costs = appointment ? lengthCosts(appointment, durations, byKey, t) : [];
 const places = appointment?.locations ?? [];
@@ -123,7 +124,7 @@ const description = appointment
       facts: [durations.map(min => durationText(min, t)).join(t('contact.or')), locationsText(places.map(p => p.kind), t).toLocaleLowerCase(t.tag), appointment.free ? t('price.free').toLocaleLowerCase(t.tag) : priceText].join(t('comma')),
     })
   : '';
-const newsWords = own?.newsEnabled ? own.newsText || t('news.default') : null;
+const newsWords = own?.newsEnabled ? ownText(own.texts, 'newsText', language.lang) || own.newsText || t('news.default') : null;
 const find = cut(t('page.findBooking', {link: SLOT}));
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;

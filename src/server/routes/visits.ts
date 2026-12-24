@@ -2,6 +2,7 @@ import {type Context, Hono} from 'hono';
 
 import {BOOKING_LIMITS as L, type BookingStatus} from '../../lib/booking';
 import {calendarWords} from '../../lib/booking-page';
+import {inLanguage, textsOf} from '../../lib/own-texts';
 import type {Every, StaffVisits, Visits} from '../../lib/series';
 import {bookingIcs, joinIcs} from '../../domain/ics';
 import {Prisma} from '../../generated/prisma/client';
@@ -57,7 +58,7 @@ const visitSelect = {
   locationKind: true,
   locationValue: true,
   appointment: {
-    select: {title: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
+    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
   },
   syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
 } as const;
@@ -130,7 +131,7 @@ export const visitRoutes = new Hono()
       set.rows.map(async r => {
         const token = await linkOf(db, r, set);
         const {canCancel, canMove} = changesOf(r, r.appointment);
-        return {title: r.appointment.title, startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), timezone: r.timezone, status: r.status as BookingStatus, current: r.id === set.id, path: token && managePath(token), canCancel, canMove};
+        return {title: r.appointment.title, ...textsOf(r.appointment.texts, ['title']), startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), timezone: r.timezone, status: r.status as BookingStatus, current: r.id === set.id, path: token && managePath(token), canCancel, canMove};
       })
     );
     return c.json({kind: set.kind, every: set.every, visits} satisfies Visits);
@@ -175,14 +176,14 @@ export const visitRoutes = new Hono()
     if (!rows.length) return c.json(notFound(c), 404);
     const site = new URL(config.siteUrl ?? c.req.url).origin;
     const [hosts, settings] = await Promise.all([hostsOfBookings(db, rows.map(r => r.id)), loadBookingSettings(db)]);
-    const {t} = bookingLanguage(rows[0]!.locale, settings);
+    const {lang, t} = bookingLanguage(rows[0]!.locale, settings);
     const files = await Promise.all(
       rows.map(async r => {
         const token = await linkOf(db, r, set!);
         const where = bookingLocationOf(r, r.appointment);
         const platform = isPlatformMeeting(where) && r.syncs[0]?.status !== 'skipped';
         const joinUrl = platform ? token && `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
-        const words = calendarWords(r.appointment, {client: r.firstName, host: hosts.get(r.id) ?? null});
+        const words = calendarWords(inLanguage(r.appointment, lang), {client: r.firstName, host: hosts.get(r.id) ?? null});
         return bookingIcs({
           id: r.id,
           status: r.status,

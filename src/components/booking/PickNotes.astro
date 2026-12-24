@@ -9,6 +9,7 @@ import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/bo
 import type {LengthCost} from '../../lib/prices';
 import {joinWords} from '../../lib/choose-hosts';
 import type {Say} from '../../lib/i18n/translate';
+import {choiceText} from '../../lib/own-texts';
 
 interface Props {
   appointment: PublicAppointment;
@@ -94,7 +95,7 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
       <select id="bk-match" data-asks={asked.id} data-place={appointment.questions.indexOf(asked) + 1} data-required={asked.required ? '1' : '0'} aria-describedby="bk-match-error">
         <option value="">{t('form.chooseDots')}</option>
         {asked.options.map(option => (
-          <option value={option}>{option}</option>
+          <option value={option} dir={t.lang === 'en' ? undefined : 'auto'}>{choiceText(asked, option, t.lang)}</option>
         ))}
       </select>
       <p class="field-error" id="bk-match-error" data-match-error role="alert" hidden></p>

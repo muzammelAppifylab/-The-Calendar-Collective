@@ -120,9 +120,11 @@ body[data-bare] .book-page {
   transform: scaleX(-1);
 }
 
-/* What the owner typed may be in a language read from the left: its full stop stays at its end, the lines at our side. */
-[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title) {
+/* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
+:is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title) {
   unicode-bidi: plaintext;
+}
+[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title) {
   text-align: right;
 }
 

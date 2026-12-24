@@ -37,6 +37,7 @@ import {bookingData} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {absoluteUrl} from '../../lib/seo';
+import {ownText, serviceIn} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 
@@ -59,7 +60,8 @@ const {t, say} = language;
 /** It depends on who asks as soon as there are languages to choose from. */
 const personal = language.langs.length > 1;
 const siteName = (siteAnswer?.ok ? (await read<{site: {name: string} | null}>(Promise.resolve(siteAnswer)))?.site?.name : null) || SITE.name;
-const appointment = answer?.ok ? ((await read<{appointment: PublicAppointment}>(Promise.resolve(answer)))?.appointment ?? null) : null;
+const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.resolve(answer)) : null;
+const appointment = found ? serviceIn(found.appointment, language.lang) : null;
 /** Booked here from start to finish; else the calendar only, and the booking page in a new tab. */
 const here = Boolean(appointment?.free && appointment.guestBookingAllowed);
 const missing = !appointment && answer?.status === 404;
@@ -163,7 +165,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
                     <div data-slots aria-live="polite" />
                   </div>
                 </section>
-                {here && <BookingForm appointment={appointment} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? own.newsText || t('news.default') : null} />}
+                {here && <BookingForm appointment={appointment} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? ownText(own.texts, 'newsText', language.lang) || own.newsText || t('news.default') : null} />}
                 {here && <BookingDone appointment={appointment} priceText={t('price.free')} say={say} t={t} />}
                 <p class="ms-embed-foot">
                   {bookedWith[0]}

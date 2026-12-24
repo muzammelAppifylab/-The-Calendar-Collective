@@ -2,10 +2,10 @@
  * Small rules of the booking page that the server, the page's script and the dashboard's forms share. Browser-safe and
  * pure: no database, no clock, no DOM.
  */
-import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, orList, type PublicAppointment, type QuestionKind, type Utm} from './booking';
-import type {Lang} from './i18n/languages';
+import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type CalendarWords, type EmailRule, type InviteeQuestion, orList, type PublicAppointment, type QuestionKind, type Utm} from './booking';
+import {type Lang, LANGS} from './i18n/languages';
 import type {Say} from './i18n/translate';
-import {ownText} from './own-texts';
+import {inLanguage, ownText, textsOf} from './own-texts';
 
 /* -------------------------- follow-on questions -------------------------- */
 
@@ -165,6 +165,15 @@ export function calendarWords(a: {title: string; calendarTitle: string; calendar
     title = title.replace(/^[\s·:|–-]+/, '').replace(/[\s·:|–-]+$/, '').replace(/\s+(?:with|for|and|by)$/i, '');
   }
   return {title: title || usual, text: fill(a.calendarText).trim() || null};
+}
+
+/** The same as an answer gives them: with what they are in the languages something of it is written in (`inLanguage`). */
+export function calendarView(a: {title: string; calendarTitle: string; calendarText: string; texts?: unknown}, who: {client: string | null; host: string | null}): CalendarWords {
+  const words = calendarWords(a, who);
+  const {texts} = textsOf(a.texts, ['title', 'calendarTitle', 'calendarText']);
+  if (!texts) return words;
+  const each = LANGS.filter(lang => Object.values(texts).some(by => by[lang])).map(lang => [lang, calendarWords(inLanguage(a, lang), who)] as const);
+  return {...words, ...textsOf({title: Object.fromEntries(each.map(([lang, w]) => [lang, w.title])), text: Object.fromEntries(each.map(([lang, w]) => [lang, w.text ?? '']))})};
 }
 
 /* ------------------------------ the owner's own words ------------------------------ */

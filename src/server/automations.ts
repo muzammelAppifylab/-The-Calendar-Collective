@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {answersIn, answerTag, type Condition, conditionsMet, DEFAULT_TEXTS, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
 import {englishOnly, type Lang, offered, SOURCE} from '../lib/i18n/languages';
-import {choiceText, ownText, type OwnTexts, textsOf} from '../lib/own-texts';
+import {choiceText, ownText, textsOf, titleIn} from '../lib/own-texts';
 import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
@@ -341,7 +341,7 @@ interface Batch {
   ratings: boolean;
   settings: BookingSettings;
   /** The other languages of the questions whose answers a client's email tells: a choice is told in theirs. */
-  choices: ReadonlyMap<number, OwnTexts>;
+  choices: ReadonlyMap<number, unknown>;
 }
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
@@ -377,7 +377,7 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
     replyTo: settings.contactEmail,
     ratings: settings.ratingsEnabled,
     settings,
-    choices: new Map(questions.map(q => [q.id, textsOf(q.texts).texts ?? {}])),
+    choices: new Map(questions.map(q => [q.id, q.texts])),
   };
 }
 
@@ -428,7 +428,7 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
   return {
     invitee_name: full || nobody,
     invitee_first_name: first || nobody,
-    event: (forHost ? '' : ownText(textsOf(a.texts).texts, 'title', language.lang)) || a.title,
+    event: (forHost ? '' : titleIn(a, language.lang)) || a.title,
     when: formatWhen(b.startsAt, forHost ? a.timezone : b.timezone, whenTag(language)),
     duration: t('mail.duration', {count: minutesOf(b)}),
     location: whereLine(where, {platform}, forHost, undefined, own),
@@ -451,7 +451,7 @@ const everyText = ({subject, body, texts}: {subject: string; body: string; texts
  */
 export function answerValues(n: LoadedNotice, lang: Lang = SOURCE, choices: Batch['choices'] = new Map()): Record<string, string> {
   const toClient = n.rule.recipient === 'guest';
-  const fallback = (toClient && ownText(textsOf(n.rule.texts).texts, 'answerFallback', lang)) || n.rule.answerFallback;
+  const fallback = (toClient && ownText(n.rule.texts, 'answerFallback', lang)) || n.rule.answerFallback;
   const hidden = n.rule.recipient === 'address' && !n.rule.showsContact;
   const said = answersOf(n);
   return Object.fromEntries(
@@ -476,9 +476,8 @@ export function ruleText(
 ): {subject: string; body: string; written: Lang} {
   if (rule.recipient !== 'guest') return {subject: rule.subject, body: rule.body, written: SOURCE};
   const ours = rule.askRating ? ASK : DEFAULT_TEXTS.guest;
-  const {texts} = textsOf(rule.texts);
-  const subject = ownText(texts, 'subject', lang);
-  const body = ownText(texts, 'body', lang);
+  const subject = ownText(rule.texts, 'subject', lang);
+  const body = ownText(rule.texts, 'body', lang);
   // Ours, unless it is said in another language, is in English.
   if (lang === SOURCE) return {subject: subject || rule.subject, body: body || rule.body, written: body || rule.body === ours.body ? SOURCE : typedIn};
   const title = '{{event}}';

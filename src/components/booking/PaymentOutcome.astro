@@ -10,6 +10,7 @@ import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
 import {cut, SLOT} from '../../lib/i18n/translate';
+import {titleIn} from '../../lib/own-texts';
 import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
 import type {PageLanguage} from '../../server/client-language';
 import Icon from '../home/Icon.astro';
@@ -83,7 +84,7 @@ const reload = Astro.url.pathname + Astro.url.search;
             <dl class="bk-pass-grid">
               <div class="bk-pass-wide">
                 <dt>{say(t('word.appointment'))}</dt>
-                <dd><span class="bk-pass-strong"><span class="type-dot"></span>{booking.appointment.title}</span></dd>
+                <dd><span class="bk-pass-strong"><span class="type-dot"></span>{titleIn(booking.appointment, t.lang)}</span></dd>
               </div>
               <div class="bk-pass-wide">
                 <dt>{t('word.dateTime')}</dt>

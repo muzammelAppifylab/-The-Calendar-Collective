@@ -11,6 +11,7 @@ import ContactLine from '../../../components/booking/ContactLine.astro';
 import Base from '../../../layouts/Base.astro';
 import {type BookingSettings, changeKind, type ComingBooking} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
+import {inLanguage} from '../../../lib/own-texts';
 import {backend, read} from '../../../server/backend';
 import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
@@ -26,9 +27,10 @@ const [{site, viewer}, answer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const contact = settings?.settings;
-const booking = answer?.ok ? ((await read<{booking: ComingBooking}>(Promise.resolve(answer)))?.booking ?? null) : null;
+const found = answer?.ok ? await read<{booking: ComingBooking}>(Promise.resolve(answer)) : null;
 // Theirs is the booking's language, whoever opens the link.
-const language = pageLanguage(Astro.request, contact, booking?.language);
+const language = pageLanguage(Astro.request, contact, found?.booking.language);
+const booking = found ? inLanguage(found.booking, language.lang) : null;
 const {t, say} = language;
 const missing = !valid || answer?.status === 404;
 if (!booking) {

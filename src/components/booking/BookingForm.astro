@@ -6,6 +6,7 @@
 import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeKind, changeWindowText, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {cut, type Say, SLOT} from '../../lib/i18n/translate';
+import {choiceText} from '../../lib/own-texts';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
 import {EVERY, SERIES_LIMITS} from '../../lib/series';
 import Icon from '../home/Icon.astro';
@@ -31,6 +32,8 @@ interface Props {
 
 const {appointment, prices: byKey = new Map(), costs = [], say, t, privacyUrl, loginHref, registerHref, news = null, unfinished = false} = Astro.props;
 const L = BOOKING_LIMITS;
+/** A choice may be written from the other side than the page. It is sent as it was typed, whatever it is shown as. */
+const auto = t.lang === 'en' ? undefined : 'auto';
 const asUser = cut(t('form.bookingAs', {name: SLOT}));
 const privacy = cut(t('privacy.note', {link: SLOT}));
 const money = (p: ShownPrice) => formatMoney(p.amountCents, p.currency, t.tag);
@@ -166,7 +169,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             {q.options.map((option, i) => (
               <label class="bk-choice" for={`bk-q-${q.id}-${i}`}>
                 <input id={`bk-q-${q.id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
-                <span>{option}</span>
+                <span dir={auto}>{choiceText(q, option, t.lang)}</span>
               </label>
             ))}
           </fieldset>
@@ -181,7 +184,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
               <select id={`bk-q-${q.id}`} name={`answers.${q.id}`}>
                 <option value="">{t('form.chooseDots')}</option>
                 {q.options.map(option => (
-                  <option value={option}>{option}</option>
+                  <option value={option} dir={auto}>{choiceText(q, option, t.lang)}</option>
                 ))}
               </select>
             ) : (

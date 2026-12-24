@@ -3,6 +3,7 @@
  * On the manage page of a booking made with others in one go (a repeat, several services back to back): all of them, each
  * with the page to change it on, and "Cancel all that are left". `src/server/routes/visits.ts`.
  */
+import {titleIn} from '../../lib/own-texts';
 import type {Say} from '../../lib/i18n/translate';
 import type {Visits} from '../../lib/series';
 
@@ -33,12 +34,12 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
       set.visits.map(v => (
         <li data-left-out={v.status === 'CANCELLED' ? '' : undefined}>
           <span class="bk-visit-when">
-            {chain && <strong>{v.title}: </strong>}
+            {chain && <strong>{titleIn(v, t.lang)}: </strong>}
             {when(v)}
           </span>
           <span class="bk-visit-state">{t(v.current ? 'visits.this' : v.status === 'CONFIRMED' && new Date(v.endsAt).getTime() < now ? 'visits.over' : `status.${v.status}`)}</span>
           {!v.current && v.path && (
-            <a href={v.path} aria-label={t('visits.openOne', {title: v.title, when: when(v)})}>
+            <a href={v.path} aria-label={t('visits.openOne', {title: titleIn(v, t.lang), when: when(v)})}>
               {t('visits.open')}
             </a>
           )}
