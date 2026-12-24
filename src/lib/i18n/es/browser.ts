@@ -61,7 +61,7 @@ export const browser: Same<typeof source> = {
   'away.link': 'Reserva con {name}',
   'time.gone': 'Ese horario ya no está libre. Elige otro.',
   'time.taken': 'Alguien acaba de reservar ese horario. Elige otro.',
-  'hold.until': 'Te guardamos este horario hasta las {time}.',
+  'hold.until': 'Te guardamos este horario. Límite: {time}',
   'hold.over': 'Ya no te guardamos este horario, pero puedes reservarlo si sigue libre.',
 
   'match.first': 'Responde primero a esto para que podamos mostrarte quién encaja.',
@@ -79,7 +79,7 @@ export const browser: Same<typeof source> = {
   'repeat.reading': 'Consultando estas fechas…',
   'repeat.failed': 'No pudimos consultar estas fechas. Vuelve a elegir «Con qué frecuencia» para intentarlo otra vez.',
   'repeat.monthly': 'El mismo día de cada mes; en los meses más cortos, el último día.',
-  'repeat.firstGone': 'El primer horario ya no está libre: usa «Cambiar horario» arriba.',
+  'repeat.firstGone': 'El primer horario ya no está libre: usa «Cambiar la hora» arriba.',
   'repeat.notFree': {
     one: 'Una fecha no está libre: quítala o elige otro horario de ese día.',
     many: '{count} fechas no están libres: quítalas o elige otro horario.',
@@ -101,7 +101,7 @@ export const browser: Same<typeof source> = {
   'repeat.choose': 'Elige un horario',
   'repeat.wait': 'Un momento: seguimos consultando las fechas.',
   'repeat.unread': 'No pudimos consultar las fechas. Vuelve a elegir «Con qué frecuencia» o «Solo esta vez».',
-  'repeat.firstTaken': 'El primer horario ya no está libre. Usa «Cambiar horario» para elegir otro.',
+  'repeat.firstTaken': 'El primer horario ya no está libre. Usa «Cambiar la hora» para elegir otro.',
   'repeat.fix': 'Quita las fechas que no están libres o elige otro horario para ellas.',
 
   'link.openAgain': 'Vuelve a abrir el enlace de un solo uso que recibiste: esta página ya no lo tiene.',

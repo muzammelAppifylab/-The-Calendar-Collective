@@ -113,7 +113,7 @@ export const pages: Same<typeof source> = {
   'signIn.free': 'Inicia sesión o crea una cuenta para reservar esta hora.',
   'signIn.back': 'Después volverás aquí, con tu hora ya elegida.',
 
-  'summary.about': 'Sobre esta {@appointment}',
+  'summary.about': 'Detalles',
   'summary.with': 'con {name}',
   'summary.choose': 'Eliges dónde al reservar',
   'summary.hostCalls': 'Tu {@host} te llama al número que indiques',
@@ -136,7 +136,7 @@ export const pages: Same<typeof source> = {
   'wait.until': 'Hasta',
   'pick.length': '¿Cuánto tiempo?',
   'pick.title': 'Elige día y hora',
-  'choose.title': '¿Con quién quieres la {@appointment}?',
+  'choose.title': '¿Con quién quieres reservar?',
   'choose.exactly': {one: 'Elige {count} persona.', many: 'Elige {count} personas.', other: 'Elige {count} personas.'},
   'choose.between': {one: 'Elige de {min} a {count} persona.', many: 'Elige de {min} a {count} personas.', other: 'Elige de {min} a {count} personas.'},
   'combine.title': '¿Quieres añadir algo?',

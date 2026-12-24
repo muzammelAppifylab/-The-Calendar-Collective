@@ -17,7 +17,7 @@ export const errors: Same<typeof source> = {
   'err.answers': 'No hemos podido leer las respuestas.',
   'err.placeOffered': 'Elige uno de los lugares disponibles.',
   'err.durationOffered': 'Elige una de las duraciones disponibles.',
-  'err.guestEmails': 'Escribe el correo de cada persona, como name@example.com.',
+  'err.guestEmails': 'Escribe el correo de cada persona, como nombre@ejemplo.com.',
   'err.reasonText': 'Escribe el motivo como texto.',
   'err.timesAgain': 'Vuelve a elegir las horas.',
   'err.packageAgain': 'Vuelve a elegir el bono.',
@@ -97,7 +97,7 @@ export const errors: Same<typeof source> = {
   'err.linkUsed': 'Este enlace de un solo uso ya se ha usado. Pide otro a tu {@host}.',
   'err.linkExpired': 'Este enlace de un solo uso ha caducado. Pide otro a tu {@host}.',
 
-  'err.findEmail': 'Escribe el correo con el que reservaste, como name@example.com.',
+  'err.findEmail': 'Escribe el correo con el que reservaste, como nombre@ejemplo.com.',
   'err.findSent': 'Si {email} tiene una próxima reserva aquí, su enlace ya va de camino. Mira también en la carpeta de spam.',
 
   'err.noList': 'Aquí no hay lista de espera.',
