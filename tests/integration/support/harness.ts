@@ -401,7 +401,7 @@ export async function resetDatabase() {
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false, "news_enabled" = false, "news_text" = \'\', "unfinished_enabled" = false, "unfinished_hours" = 24');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false, "news_enabled" = false, "news_text" = \'\', "unfinished_enabled" = false, "unfinished_hours" = 24, "client_language" = \'en\', "client_languages" = \'[]\', "texts" = \'{}\', "corrections" = \'{}\'');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;
