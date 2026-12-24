@@ -75,7 +75,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
       sl AS (UPDATE "sales" SET "email" = NULL, "user_id" = NULL, "erased_at" = now(), "updated_at" = now() WHERE "id" = ANY(${saleIds}::int[])),
       -- The seat stays counted, without the person; an email that was still due has nobody to go to.
       es AS (
-        UPDATE "event_signups" SET "name" = 'Erased client', "email" = NULL, "user_id" = NULL, "tell" = NULL, "tell_at" = NULL, "erased_at" = now(), "updated_at" = now()
+        UPDATE "event_signups" SET "name" = 'Erased client', "email" = NULL, "user_id" = NULL, "locale" = NULL, "tell" = NULL, "tell_at" = NULL, "erased_at" = now(), "updated_at" = now()
         WHERE "id" = ANY(${tickets.map(t => t.id)}::int[])
       ),
       pl AS (UPDATE "pay_links" SET "email" = NULL, "updated_at" = now() WHERE "email" = ANY(${emails}::text[])),
@@ -125,7 +125,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
 export async function forgetTickets(db: Pick<PrismaClient, '$executeRaw'>, {id, email}: {id: number; email: string | null}): Promise<void> {
   await db.$executeRaw`
     WITH es AS (
-      UPDATE "event_signups" SET "name" = 'Erased client', "email" = NULL, "user_id" = NULL, "tell" = NULL, "tell_at" = NULL, "erased_at" = now(), "updated_at" = now()
+      UPDATE "event_signups" SET "name" = 'Erased client', "email" = NULL, "user_id" = NULL, "locale" = NULL, "tell" = NULL, "tell_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "erased_at" IS NULL AND ("user_id" = ${id} OR "email" = ${email}::text)
       RETURNING "id", "event_id"
     ),

@@ -1490,6 +1490,8 @@ model UnfinishedBooking {
   email         String    @db.VarChar(254)
   firstName     String    @default("") @map("first_name") @db.VarChar(80)
   lastName      String    @default("") @map("last_name") @db.VarChar(80)
+  /// The language they started in; null = the default.
+  locale        String?   @db.VarChar(8)
   dueAt         DateTime  @map("due_at") @db.Timestamptz(3)
   sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -2208,6 +2210,8 @@ model PollVote {
   name      String   @db.VarChar(160)
   email     String   @db.VarChar(254)
   timezone  String   @db.VarChar(64)
+  /// The language they answered in; null = the default.
+  locale    String?   @db.VarChar(8)
   /// Which booking and time they were last emailed about (`<booking>:<start ms>`, `<booking>:x` = cancelled).
   told      String?  @db.VarChar(40)
   /// They come at the time chosen, but the booking has no place left for one more guest: no link of their own.
@@ -2268,6 +2272,8 @@ model ConnectRequest {
   name          String   @db.VarChar(80)
   email         String   @db.VarChar(254)
   timezone      String   @db.VarChar(64)
+  /// The language they asked in; null = the default.
+  locale        String?   @db.VarChar(8)
   /// `waiting`, `taken`, `left`.
   status        String   @default("waiting") @db.VarChar(10)
   /// The booking it became (`bookings.id`, no foreign key).
@@ -2289,6 +2295,8 @@ model WaitlistEntry {
   name          String    @db.VarChar(80)
   email         String    @db.VarChar(254)
   timezone      String    @db.VarChar(64)
+  /// The language they joined in; null = the default.
+  locale        String?   @db.VarChar(8)
   /// The days that suit them, in the service's zone.
   fromDate      DateTime  @map("from_date") @db.Date
   untilDate     DateTime  @map("until_date") @db.Date
@@ -2586,6 +2594,8 @@ model EventSignup {
   userId        Int?      @map("user_id")
   name          String    @db.VarChar(80)
   email         String?   @db.VarChar(254)
+  /// The language it was taken in; null = the default.
+  locale        String?   @db.VarChar(8)
   quantity      Int
   /// `HELD` (being paid), `CONFIRMED` or `CANCELLED`.
   status        String    @db.VarChar(9)
