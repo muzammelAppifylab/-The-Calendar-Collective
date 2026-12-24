@@ -1859,6 +1859,7 @@ const joinSelect = {
   status: true,
   startsAt: true,
   timezone: true,
+  locale: true,
   userId: true,
   firstName: true,
   lastName: true,
@@ -1870,12 +1871,14 @@ const joinSelect = {
 
 /** A fresh link into the booking's meeting, for its client or one of their guests; only while it is CONFIRMED. */
 async function joinAnswer(c: Context, row: Prisma.BookingGetPayload<{select: typeof joinSelect}>, guest: {position: number} | null) {
-  if (row.status !== 'CONFIRMED') return c.json(problem('not_active', 'This booking is not active, so there is no meeting to join.'), 409);
+  // The page says it in the booking's language (`/b/<token>/join`), by the code.
+  const language = row.locale ? {language: row.locale} : {};
+  if (row.status !== 'CONFIRMED') return c.json({...problem('not_active', 'This booking is not active, so there is no meeting to join.'), ...language}, 409);
   // The host's own link (as the manage page shows it).
   const where = bookingLocationOf(row, row.appointment);
   if (where.kind === 'LINK' && where.value) return c.json({url: where.value, expiresAt: null});
   const meeting = row.syncs[0]?.externalId;
-  if (!meeting) return c.json(problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), 409);
+  if (!meeting) return c.json({...problem('no_meeting', 'This booking has no online meeting here. The host will send the joining link.'), ...language}, 409);
   // A guest joins as themselves (their own participant id), never as the invitee.
   const name = guest ? 'Guest' : [row.firstName, row.lastName].filter(Boolean).join(' ') || 'Guest';
   const participant = guest ? `guest-${row.id}-${guest.position}` : row.userId ? `user-${row.userId}` : `booking-${row.id}`;
@@ -1883,12 +1886,12 @@ async function joinAnswer(c: Context, row: Prisma.BookingGetPayload<{select: typ
   try {
     link = await meetingLink(c.req.url, meeting, {id: participant, name: name.slice(0, 80)}, 'attendee');
   } catch {
-    return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+    return c.json({...problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), ...language}, 503);
   }
   if (link.ok) return c.json({url: link.data.url, expiresAt: link.data.expiresAt});
-  if (link.code === 'E_MEETING_NOT_LIVE') return c.json({...problem('not_live', 'The session hasn’t started yet.'), startsAt: row.startsAt.toISOString(), timezone: row.timezone}, 409);
-  if (link.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', 'This session has ended.'), 410);
-  return c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+  if (link.code === 'E_MEETING_NOT_LIVE') return c.json({...problem('not_live', 'The session hasn’t started yet.'), startsAt: row.startsAt.toISOString(), timezone: row.timezone, ...language}, 409);
+  if (link.code === 'E_MEETING_OVER') return c.json({...problem('meeting_over', 'This session has ended.'), ...language}, 410);
+  return c.json({...problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), ...language}, 503);
 }
 
 /** What staff move: the booking, when it is one of theirs to manage. */

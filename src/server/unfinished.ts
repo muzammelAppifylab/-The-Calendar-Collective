@@ -1,10 +1,12 @@
 import {Prisma} from '../generated/prisma/client';
-import {UNFINISHED_WORDING} from '../lib/news';
+import {LANG_PARAM, SOURCE} from '../lib/i18n/languages';
 import {SiteKeyMissing} from '../platform/api';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {baseUrl, noticeHtml, RETRY, siteLink} from './booking-notices';
+import {bookingLanguage, type ClientLanguage} from './client-language';
 import {sayYes, stopYes} from './consents';
+import {loadBookingSettings} from './routes/booking-settings';
 import {refHolds, refId, signedRef} from './signed-ref';
 
 /**
@@ -31,6 +33,8 @@ export interface UnfinishedInput {
   lastName: string;
   /** Unticked again: forget it. */
   on: boolean;
+  /** The language of the page; null = the default. */
+  locale?: string | null;
 }
 
 /** `account`: the signed-in person's id; their address is theirs. */
@@ -46,17 +50,18 @@ export async function noteUnfinished(db: PrismaClient, input: UnfinishedInput, a
       : Prisma.sql`EXISTS (SELECT 1 FROM "bookings" b WHERE b."user_id" IS NULL AND b."email" = ${email} AND b."confirmation_sent_at" IS NOT NULL)`;
   // Ticked again for the same service: the time starts over, and one that was emailed about it isn't again.
   const [row] = await db.$queryRaw<{id: number}[]>`
-    INSERT INTO "unfinished_bookings" AS u ("appointment_id", "email", "first_name", "last_name", "due_at")
-    SELECT a."id", ${email}, ${input.firstName}, ${input.lastName}, now() + make_interval(hours => p."unfinished_hours"::int)
+    INSERT INTO "unfinished_bookings" AS u ("appointment_id", "email", "first_name", "last_name", "due_at", "locale")
+    SELECT a."id", ${email}, ${input.firstName}, ${input.lastName}, now() + make_interval(hours => p."unfinished_hours"::int), ${input.locale ?? null}
     FROM "appointments" a JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
     WHERE a."slug" = ${input.slug} AND a."status" = 'LIVE' AND NOT a."one_off" AND ${known}
-    ON CONFLICT ("appointment_id", "email") DO UPDATE SET "first_name" = excluded."first_name", "last_name" = excluded."last_name", "due_at" = excluded."due_at"
+    ON CONFLICT ("appointment_id", "email") DO UPDATE SET "first_name" = excluded."first_name", "last_name" = excluded."last_name", "due_at" = excluded."due_at", "locale" = excluded."locale"
     WHERE u."sent_at" IS NULL
     RETURNING u."id"`;
-  if (row) await sayYes(db, {email, kind: 'unfinished', wording: UNFINISHED_WORDING, source: 'booking'});
+  // The sentence they ticked, in the words they read.
+  if (row) await sayYes(db, {email, kind: 'unfinished', wording: bookingLanguage(input.locale, await loadBookingSettings(db)).t('unfinished.offer'), source: 'booking'});
 }
 
-type Due = {id: number; email: string; first_name: string; slug: string; title: string};
+type Due = {id: number; email: string; first_name: string; slug: string; title: string; locale: string | null};
 
 /** The 15-minute cleanup's part: who booked meanwhile is dropped, the rest are emailed once, old rows go. */
 export async function sendUnfinished(db: PrismaClient): Promise<number> {
@@ -67,15 +72,16 @@ export async function sendUnfinished(db: PrismaClient): Promise<number> {
         OR EXISTS (SELECT 1 FROM "users" x JOIN "bookings" b ON b."user_id" = x."id" WHERE x."email" = u."email" AND b."appointment_id" = u."appointment_id" AND b."created_at" >= u."created_at")))`;
   // Off again, or the service is closed: nothing is sent. The email's key is the row's, so a second run sends nothing new.
   const due = await db.$queryRaw<Due[]>`
-    SELECT u."id", u."email", u."first_name", a."slug", a."title" FROM "unfinished_bookings" u
+    SELECT u."id", u."email", u."first_name", u."locale", a."slug", a."title" FROM "unfinished_bookings" u
     JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE'
     JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
     WHERE u."sent_at" IS NULL AND u."due_at" <= now() AND u."due_at" > now() - interval '20 hours'
       AND EXISTS (SELECT 1 FROM "email_consents" y WHERE y."email" = u."email" AND y."kind" = 'unfinished' AND y."stopped_at" IS NULL)
     ORDER BY u."due_at" LIMIT ${PER_RUN}`;
   const done: number[] = [];
+  const settings = due.length ? await loadBookingSettings(db) : null;
   for (let i = 0; i < due.length; i += AT_ONCE) {
-    const answers = await Promise.all(due.slice(i, i + AT_ONCE).map(async row => ((await sendOne(db, row)) ? [row.id] : [])));
+    const answers = await Promise.all(due.slice(i, i + AT_ONCE).map(async row => ((await sendOne(db, row, bookingLanguage(row.locale, settings))) ? [row.id] : [])));
     done.push(...answers.flat());
   }
   if (done.length) await db.unfinishedBooking.updateMany({where: {id: {in: done}}, data: {sentAt: new Date()}});
@@ -83,18 +89,21 @@ export async function sendUnfinished(db: PrismaClient): Promise<number> {
 }
 
 /** False: try it again in the next run. */
-async function sendOne(db: PrismaClient, row: Due): Promise<boolean> {
+async function sendOne(db: PrismaClient, row: Due, {lang, t}: ClientLanguage): Promise<boolean> {
   const ref = await signedRef(row.id, refMessage(row.id, row.email));
-  const link = siteLink(`/book/${encodeURIComponent(row.slug)}/${ref ? `#again=${ref}` : ''}`);
-  const text = 'Hi {{first_name}},\n\nYou started to book {{service}} but didn’t finish. Your details are still there: choose a time and it is booked.\n\nThis is the only email about it.';
+  const link = siteLink(`/book/${encodeURIComponent(row.slug)}/${row.locale ? `?${LANG_PARAM}=${row.locale}` : ''}${ref ? `#again=${ref}` : ''}`);
+  const service = '{{service}}';
+  // English has a word for somebody without a name (`default`); another language has a sentence of its own.
+  const nameless = lang !== SOURCE && !row.first_name;
+  const text = [nameless ? t('mail.hiThere') : t('mail.hi', {name: '{{first_name}}'}), t('mail.unfinished', {title: service}), t('mail.unfinished.once')].join('\n\n');
   try {
     const sent = await sendEmail(baseUrl(), {
       to: row.email,
       stream: 'marketing',
-      subject: 'Finish booking {{service}}?',
+      subject: t('mail.unfinished.subject', {title: service}),
       text: `${text}\n\n{{link}}`,
-      html: noticeHtml(text, [], 'https://link.invalid/', 'Choose a time').replace('https://link.invalid/', '{{link}}'),
-      template: {ref: 'unfinished-booking', variables: [{name: 'first_name', default: 'there'}, {name: 'service'}, {name: 'link', required: true, url: true}]},
+      html: noticeHtml(text, [], 'https://link.invalid/', t('mail.unfinished.open'), lang).replace('https://link.invalid/', '{{link}}'),
+      template: {ref: `unfinished-booking${lang === SOURCE ? '' : `-${lang}`}${nameless ? '-nameless' : ''}`, variables: [{name: 'first_name', default: 'there'}, {name: 'service'}, {name: 'link', required: true, url: true}]},
       variables: {first_name: row.first_name, service: row.title, link},
       tags: ['booking'],
       idempotencyKey: `unfinished-${row.id}`,

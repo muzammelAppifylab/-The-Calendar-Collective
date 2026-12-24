@@ -28,4 +28,9 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Este bono no está a la venta.',
   'err.sale.none': 'No existe ese pago.',
   'err.sale.bought': 'Acabas de comprar este bono. Recarga la página para verlo.',
+
+  'err.talk.gone': 'Esta página ya no funciona. Vuelve a pedirlo desde la página de reserva.',
+  'err.wait.gone': 'Ya no estás en esta lista de espera.',
+  'err.room.gone': 'Esta sala no existe. Pide el enlace otra vez.',
+  'err.room.down': 'Las reuniones no responden. Inténtalo de nuevo en un minuto.',
 };

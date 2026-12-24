@@ -16,4 +16,12 @@ export const scripts: Same<typeof source> = {
   'sale.notLoaded': 'No se ha podido cargar la ventana de pago. Revisa tu conexión o desactiva el bloqueador de contenido e inténtalo de nuevo.',
   'checkout.failed': 'No se ha podido abrir el pago. Inténtalo de nuevo.',
   'checkout.offline': 'No se ha podido abrir el pago. Revisa tu conexión e inténtalo de nuevo.',
+
+  'talk.ready': 'Ya hay alguien listo para atenderte',
+  'talk.readyText': 'La reunión se abre ahora. Si no se abre, pulsa el botón.',
+  'talk.nobody': 'Nadie ha podido responder ahora',
+  'talk.nobodyText': 'Lo sentimos. Elige una hora que te venga bien.',
+  'waiting.left': 'Has salido de la lista de espera',
+  'waiting.leftText': 'Ya no te escribiremos sobre esto.',
+  'address.done': 'Esta dirección recibe correos de reservas',
 };

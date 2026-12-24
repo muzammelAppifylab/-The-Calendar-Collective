@@ -22,4 +22,13 @@ export const scripts = {
   'sale.notLoaded': 'The payment window could not be loaded. Check your connection or turn off any content blocker, then try again.',
   'checkout.failed': 'Checkout did not open. Try again.',
   'checkout.offline': 'Checkout did not open. Check your connection and try again.',
+
+  // Waiting for somebody to answer (connect-wait.ts), a place on a waiting list, a room, an address.
+  'talk.ready': 'Somebody is ready for you',
+  'talk.readyText': 'The meeting opens now. If it doesn’t, press the button.',
+  'talk.nobody': 'Nobody could answer just now',
+  'talk.nobodyText': 'Sorry about that. Choose a time that suits you instead.',
+  'waiting.left': 'You left the waiting list',
+  'waiting.leftText': 'We won’t email you about it any more.',
+  'address.done': 'This address gets booking emails',
 } as const satisfies Catalogue;

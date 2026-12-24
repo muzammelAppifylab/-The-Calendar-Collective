@@ -8,7 +8,7 @@ import {background} from '../../platform/auth/kit';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {isBlocked} from '../blocked';
 import {can} from '../can';
-import {answerIn} from '../client-language';
+import {answerIn, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, readReachOf, servicesOfWho} from '../reach';
@@ -32,8 +32,6 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  *   GET    /site-api/waiting-list?appointmentId=
  *   DELETE /site-api/waiting-list/:id
  */
-const NOT_FOUND = 'You are not on this waiting list any more.';
-
 const joinBody = validator('json', (value, c) => {
   const t = answerIn(c);
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -81,7 +79,7 @@ export const waitlistRoutes = new Hono()
     if (await isBlocked(db, email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
     const [free] = await openTimes(db, a, input.from, input.until);
     if (free) return c.json({...problem('times_free', t('err.timesFree')), start: free.start}, 409);
-    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until});
+    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until, locale: localeOf(c, settings)});
     if (!id) return c.json(problem('list_full', t('err.listFull')), 409);
     if (signedIn) return c.json({path: await waitPath(id)}, 201);
     background(c, tellJoined(db, id));
@@ -92,13 +90,13 @@ export const waitlistRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const id = await entryId(c.req.param('ref'));
     const page = id && (await waitingPage(c.var.db, id));
-    return page ? c.json(page) : c.json(problem('not_found', NOT_FOUND), 404);
+    return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.wait.gone')), 404);
   })
 
   .post('/by-link/:ref/leave', withDb, async c => {
     const db = c.var.db;
     const id = await entryId(c.req.param('ref'));
-    if (!id) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!id) return c.json(problem('not_found', answerIn(c)('err.wait.gone')), 404);
     const services = await leaveList(db, {id});
     // The time kept for them goes to the next one now.
     background(c, Promise.all(services.map(s => offerTimes(db, s))).then(() => undefined));

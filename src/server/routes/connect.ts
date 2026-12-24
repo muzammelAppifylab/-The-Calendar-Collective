@@ -7,7 +7,7 @@ import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {isBlocked} from '../blocked';
-import {answerIn} from '../client-language';
+import {answerIn, localeOf} from '../client-language';
 import {anybodyThere, askNow, connectMessage, connectMine, connectPage, connectPath, lockRequest, setPresence} from '../connect';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects, runBookingEffects} from '../effects';
@@ -33,8 +33,6 @@ import {checkCalendars, idOf, insertIfFree, invalid, overLimit, Refused, tooMany
  *   POST /site-api/connect/mine                     {on}
  *   POST /site-api/connect/requests/:id/accept      the first one gets it: a booking that starts now → {bookingId}
  */
-const NOT_FOUND = 'This page does not work any more. Ask again from the booking page.';
-
 const askBody = validator('json', (value, c) => {
   const t = answerIn(c);
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -75,7 +73,7 @@ export const connectRoutes = new Hono()
     if (refused) return c.json(invalid({email: refused}), 422);
     if (await isBlocked(db, input.email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
     if (!(await anybodyThere(db, a.id))) return c.json(problem('nobody_free', t('err.nobodyFree')), 409);
-    const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone});
+    const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone, locale: localeOf(c, settings)});
     const path = asked && (await connectPath(asked));
     return path ? c.json({path}, 201) : c.json(problem('try_again', t('err.twice')), 409);
   })
@@ -84,12 +82,12 @@ export const connectRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const id = await requestId(c.req.param('ref'));
     const page = id && (await connectPage(c.var.db, id));
-    return page ? c.json(page) : c.json(problem('not_found', NOT_FOUND), 404);
+    return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.talk.gone')), 404);
   })
 
   .post('/by-link/:ref/leave', withDb, async c => {
     const id = await requestId(c.req.param('ref'));
-    if (!id) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!id) return c.json(problem('not_found', answerIn(c)('err.talk.gone')), 404);
     await c.var.db.connectRequest.updateMany({where: {id, status: 'waiting'}, data: {status: 'left'}});
     return c.json({ok: true});
   })
@@ -136,6 +134,7 @@ export const connectRoutes = new Hono()
           lastName: lastName.join(' ').slice(0, BOOKING_LIMITS.lastName),
           status: 'CONFIRMED',
           timezone: r.timezone,
+          locale: r.locale,
           answers: [],
           priceKey: null,
           holdExpiresAt: null,

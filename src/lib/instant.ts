@@ -22,6 +22,8 @@ export interface ConnectPage {
   joinPath: string | null;
   /** When it stops waiting. */
   until: string;
+  /** What they asked in; missing = the site's default. */
+  language?: string;
 }
 
 /** The host's side: whether they are available, and who asks. */
@@ -48,6 +50,8 @@ export interface WaitingPage {
   until: string;
   /** The time kept for them now. */
   offer: {start: string; until: string; path: string} | null;
+  /** What they joined in; missing = the site's default. */
+  language?: string;
 }
 
 export interface WaitingRow {

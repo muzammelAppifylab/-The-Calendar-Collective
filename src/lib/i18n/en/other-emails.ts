@@ -27,4 +27,16 @@ export const otherEmails = {
   'mail.greet': 'Hello,',
   'mail.paylink.subject': 'To pay: {title}',
   'mail.paylink': 'Here is the link to pay for {title}. The page shows the amount before you pay.',
+
+  // The waiting list (waitlist.ts), and a booking somebody didn’t finish (unfinished.ts).
+  'mail.wait.subject': 'You are on the waiting list: {title}',
+  'mail.wait': 'You are on the waiting list for {title}, from {from} to {until}. We email you when a time opens on these days.',
+  'mail.wait.page': 'Open the page below to see your place or to leave the list. If you didn’t ask for this, leave it there.',
+  'mail.offer.subject': 'A time opened: {title}',
+  'mail.offer': 'A time opened for {title}: {when}.',
+  'mail.offer.keep': 'We keep it for you until {until}. Open the page below to book it, or to leave the waiting list. After that it goes to the next person.',
+  'mail.unfinished.subject': 'Finish booking {title}?',
+  'mail.unfinished': 'You started to book {title} but didn’t finish. Your details are still there: choose a time and it is booked.',
+  'mail.unfinished.once': 'This is the only email about it.',
+  'mail.unfinished.open': 'Choose a time',
 } as const satisfies Catalogue;

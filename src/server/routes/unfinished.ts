@@ -4,8 +4,10 @@ import {validator} from 'hono/validator';
 import {BOOKING_LIMITS as L} from '../../lib/booking';
 import {normalizeEmail} from '../../platform/auth';
 import {problem, withDb, withViewer} from '../../platform/guards';
+import {localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {noteUnfinished, readUnfinished} from '../unfinished';
+import {loadBookingSettings} from './booking-settings';
 import {overLimit, tooMany} from './bookings';
 
 /**
@@ -34,7 +36,7 @@ export const unfinishedRoutes = new Hono()
     const account = viewer.state === 'user' && viewer.id !== null && viewer.emailVerified ? viewer.id : null;
     const email = account !== null ? normalizeEmail(viewer.email) : input.email;
     if (await overLimit(c, c.var.db, {kind: 'unfinished'})) return tooMany(c);
-    if (email) await noteUnfinished(c.var.db, {...input, email}, account);
+    if (email) await noteUnfinished(c.var.db, {...input, email, locale: localeOf(c, await loadBookingSettings(c.var.db))}, account);
     return c.json({ok: true}, 202);
   })
   .post('/open', openBody, withDb, async c => {

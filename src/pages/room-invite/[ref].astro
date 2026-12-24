@@ -12,6 +12,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {ROOM_LIMITS, type RoomPage} from '../../lib/rooms';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -33,40 +34,43 @@ if (!room) {
 } else if (!room.open) Astro.response.status = 410;
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const title = !room ? (missing ? 'This link doesn’t work' : 'Not available right now') : room.title;
+const language = pageLanguage(Astro.request, contact, null, ['form', 'wait.joining']);
+const {t} = language;
+const title = !room ? (missing ? t('join.broken') : t('page.unavailable')) : room.title;
 const lede = !room
-  ? missing ? 'It may have been cut off. Ask for the link again.' : 'Something went wrong on our side. Try again in a minute.'
-  : !room.open ? 'This room has ended.'
-  : room.host ? `${room.host} invites you to an online meeting.` : 'You are invited to an online meeting.';
+  ? missing ? t('paylink.missing') : t('page.ourSide')
+  : !room.open ? t('room.ended')
+  : room.host ? t('room.invites', {name: room.host}) : t('room.invited');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">Online meeting</p>
+      <p class="t-label">{t('place.PLATFORM_MEETING')}</p>
       <h1 class="t-display-m">{title}</h1>
       <p class="lede">{lede}</p>
       {
         room?.open && (
           <form class="form rate-form" data-room={ref} novalidate>
             <div class="field">
-              <label for="room-name">Your name</label>
+              <label for="room-name">{t('form.nameLabel')}</label>
               <input id="room-name" name="name" type="text" autocomplete="name" maxlength={ROOM_LIMITS.name} required />
             </div>
             <p class="notice notice-error" data-form-status role="alert" hidden />
             <button class="button button-lg" type="submit">
-              Join
+              {t('room.join')}
             </button>
           </form>
         )
       }
-      <ContactLine contact={contact} />
+      <ContactLine contact={contact} t={t} />
     </div>
   </main>
 </Base>
 
 <script>
   import {bindForm, postJson} from '../../lib/form';
+  import {languageHeader, t} from '../../lib/i18n/page';
   import {rules} from '../../lib/rules';
   import {siteFetch} from '../../platform/browser';
 
@@ -74,10 +78,10 @@ const lede = !room
     const form = document.querySelector<HTMLFormElement>('[data-room]');
     if (!form) return;
     bindForm(form, {
-      rules: {name: [rules.required('Enter your name.')]},
-      pendingLabel: 'Joining…',
+      rules: {name: [rules.required(t('form.name'))]},
+      pendingLabel: () => t('wait.joining'),
       submit: async ({name}) => {
-        const {data, result} = await postJson(siteFetch, `/site-api/rooms/by-link/${form.dataset.room}/join`, {name});
+        const {data, result} = await postJson(siteFetch, `/site-api/rooms/by-link/${form.dataset.room}/join`, {name}, languageHeader());
         return result.ok && typeof data?.url === 'string' && /^https?:\/\//.test(data.url) ? {ok: true, redirect: data.url} : result.ok ? {ok: false} : result;
       },
     });

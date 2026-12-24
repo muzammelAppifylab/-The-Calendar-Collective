@@ -11,8 +11,10 @@ import '../../../styles/book-page.css';
 
 import Base from '../../../layouts/Base.astro';
 import type {BookingSettings} from '../../../lib/booking';
-import {sayWith, themeAttr} from '../../../lib/booking-page';
+import {themeAttr} from '../../../lib/booking-page';
+import {dateTag} from '../../../lib/i18n/dates';
 import {backend, read} from '../../../server/backend';
+import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
 
 export const prerender = false;
@@ -21,7 +23,7 @@ const token = Astro.params.token ?? '';
 const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-type Answer = {url?: unknown; error?: unknown; startsAt?: unknown; timezone?: unknown};
+type Answer = {url?: unknown; error?: unknown; startsAt?: unknown; timezone?: unknown; language?: unknown};
 const ip = Astro.request.headers.get('cf-connecting-ip');
 const res = valid
   ? await backend(Astro.request)
@@ -37,7 +39,8 @@ const [{site, viewer}, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
-const say = sayWith(settings?.settings);
+const language = pageLanguage(Astro.request, settings?.settings, typeof answer?.language === 'string' ? answer.language : null, []);
+const {t, own} = language;
 const status = !valid ? 404 : (res?.status ?? 503);
 const code = typeof answer?.error === 'string' ? answer.error : '';
 const startsAt = typeof answer?.startsAt === 'string' ? answer.startsAt : null;
@@ -45,57 +48,57 @@ const zone = typeof answer?.timezone === 'string' ? answer.timezone : 'UTC';
 const startsText = (() => {
   if (!startsAt) return null;
   try {
-    const text = new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZone: zone}).format(new Date(startsAt));
+    const text = new Intl.DateTimeFormat(dateTag(t), {weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZone: zone}).format(new Date(startsAt));
     return `${text} (${zone.replaceAll('_', ' ')})`;
   } catch {
     return startsAt;
   }
 })();
 
-let heading = 'Meetings aren’t answering';
-let lede = 'Try again in a minute.';
+let heading = t('join.down');
+let lede = t('join.downText');
 let again = true;
 if (status === 404) {
-  heading = 'This link doesn’t work';
-  lede = 'It may be old or mistyped. Use the Join link in your latest booking email.';
+  heading = t('join.broken');
+  lede = t('join.brokenText');
   again = false;
 } else if (code === 'not_live') {
-  heading = 'Your session hasn’t started yet';
-  lede = startsText ? `It starts ${startsText}. ${say('Come back then: this page opens it once the host has started it.')}` : say('Come back at the start time: this page opens it once the host has started it.');
+  heading = t('join.early');
+  lede = startsText ? own('join.starts', {time: startsText}) : own('join.back');
 } else if (code === 'not_active') {
-  heading = 'This booking isn’t active';
-  lede = 'It was cancelled or has ended, so there is no meeting to join.';
+  heading = t('join.off');
+  lede = t('join.offText');
   again = false;
 } else if (code === 'no_meeting') {
-  heading = 'No online meeting here';
-  lede = say('The host will send you the joining link before the start.');
+  heading = t('join.none');
+  lede = own('join.noneText');
   again = false;
 } else if (status === 410) {
-  heading = 'This session has ended';
-  lede = say('You can book another time from the host’s booking page.');
+  heading = t('join.over');
+  lede = own('join.overText');
   again = false;
 } else if (status === 429) {
-  heading = 'Too many tries';
-  lede = 'Wait a few minutes, then try again.';
+  heading = t('join.many');
+  lede = t('join.manyText');
 }
 Astro.response.status = status === 404 ? 404 : status === 410 ? 410 : status === 409 ? 200 : status === 429 ? 429 : 503;
 if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60');
 ---
 
-<Base site={site} viewer={viewer} title="Join your session" noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)}>
+<Base site={site} viewer={viewer} title={t('join.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">Your booking</p>
+      <p class="t-label">{t('manage.title')}</p>
       <h1 class="t-display-m">{heading}</h1>
       <p class="lede">{lede}</p>
       <p>
         {again ? (
           <a class="button" href={`/b/${token}/join`}>
-            Try again
+            {t('tryAgain')}
           </a>
         ) : (
           <a class="button" href="/">
-            Home
+            {t('page.home')}
           </a>
         )}
       </p>

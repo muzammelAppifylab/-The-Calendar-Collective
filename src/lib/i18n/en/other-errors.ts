@@ -33,4 +33,10 @@ export const otherErrors = {
   'err.sale.package': 'This package isn’t for sale.',
   'err.sale.none': 'No such payment.',
   'err.sale.bought': 'You have just bought this package. Reload the page to see it.',
+
+  // Talk now, the waiting list, a room.
+  'err.talk.gone': 'This page does not work any more. Ask again from the booking page.',
+  'err.wait.gone': 'You are not on this waiting list any more.',
+  'err.room.gone': 'This room does not exist. Ask for the link again.',
+  'err.room.down': 'Meetings aren’t answering. Try again in a minute.',
 } as const satisfies Catalogue;

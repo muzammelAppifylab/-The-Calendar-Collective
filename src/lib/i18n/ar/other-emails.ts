@@ -22,4 +22,15 @@ export const otherEmails: Same<typeof source> = {
   'mail.greet': 'مرحبًا،',
   'mail.paylink.subject': 'للدفع: {title}',
   'mail.paylink': 'هذا رابط الدفع مقابل {title}. تعرض الصفحة المبلغ قبل أن تدفع.',
+
+  'mail.wait.subject': 'أنت على قائمة الانتظار: {title}',
+  'mail.wait': 'أنت على قائمة انتظار {title} من {from} إلى {until}. سنراسلك عندما يتوفر وقت في هذه الأيام.',
+  'mail.wait.page': 'افتح الصفحة أدناه لرؤية مكانك أو للخروج من القائمة. إن لم تطلب ذلك فاخرج منها هناك.',
+  'mail.offer.subject': 'توفّر وقت: {title}',
+  'mail.offer': 'توفّر وقت لـ {title}: {when}.',
+  'mail.offer.keep': 'نحتفظ لك به حتى {until}. افتح الصفحة أدناه لحجزه أو للخروج من قائمة الانتظار. بعد ذلك ينتقل إلى الشخص التالي.',
+  'mail.unfinished.subject': 'هل تكمل حجز {title}؟',
+  'mail.unfinished': 'بدأت حجز {title} ولم تكمله. بياناتك ما زالت محفوظة: اختر وقتًا وسيتم الحجز.',
+  'mail.unfinished.once': 'هذه هي الرسالة الوحيدة بشأنه.',
+  'mail.unfinished.open': 'اختر وقتًا',
 };

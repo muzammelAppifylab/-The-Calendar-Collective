@@ -1,4 +1,5 @@
 import {siteFetch} from '../platform/browser';
+import {t} from './i18n/page';
 import {CONNECT_LIMITS as L, type ConnectPage} from './instant';
 
 /** BROWSER: `/connect/<ref>/`: asks until somebody answers, or until nobody did. */
@@ -19,14 +20,14 @@ export function bindConnect(root: HTMLElement): void {
   };
   const show = () => {
     if (page.state === 'taken' && page.joinPath) {
-      say('Somebody is ready for you', 'The meeting opens now. If it doesn’t, press the button.');
+      say(t('talk.ready'), t('talk.readyText'));
       const join = $<HTMLAnchorElement>('join');
       join.href = page.joinPath;
       join.hidden = false;
       join.focus();
       window.location.assign(page.joinPath);
     } else if (page.state === 'nobody') {
-      say('Nobody could answer just now', 'Sorry about that. Choose a time that suits you instead.');
+      say(t('talk.nobody'), t('talk.nobodyText'));
       $('times').hidden = false;
       $('title').focus();
     }
