@@ -21,6 +21,7 @@ export const LANGUAGES = {
   ar: {name: 'العربية', dir: 'rtl', tag: 'ar-u-ca-gregory-nu-latn', ext: 'u-ca-gregory-nu-latn', narrowDays: true},
   fr: {name: 'Français', dir: 'ltr', tag: 'fr'},
   de: {name: 'Deutsch', dir: 'ltr', tag: 'de'},
+  'pt-BR': {name: 'Português do Brasil', dir: 'ltr', tag: 'pt-BR'},
 } as const satisfies Record<string, Language>;
 
 export type Lang = keyof typeof LANGUAGES;
@@ -68,8 +69,10 @@ export function fromHeader(header: string | null | undefined, langs: readonly La
     })
     .sort((a, b) => b.weight - a.weight);
   for (const {tag} of wanted) {
-    // The whole tag first (`pt-br`), then the language alone (`es-mx` → `es`).
-    const found = langs.find(l => l.toLowerCase() === tag) ?? langs.find(l => l === tag.split('-')[0]);
+    // The whole tag first (`pt-br`), then the language alone (`es-mx` → `es`), then the same language of another country
+    // (`pt-pt`, `pt` → `pt-BR`).
+    const [base] = tag.split('-');
+    const found = langs.find(l => l.toLowerCase() === tag) ?? langs.find(l => l === base) ?? langs.find(l => l.split('-')[0] === base);
     if (found) return found;
   }
   return null;

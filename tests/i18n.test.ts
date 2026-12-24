@@ -13,12 +13,13 @@ import {texts as de} from '../src/lib/i18n/de';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
 import {texts as fr} from '../src/lib/i18n/fr';
+import {texts as ptBR} from '../src/lib/i18n/pt-BR';
 import {chooseLanguage, fromHeader, LANGS, type Lang, languageOf, offered, offeredOne} from '../src/lib/i18n/languages';
 import {type Entry, fill, type LanguageTexts, translator} from '../src/lib/i18n/translate';
 import {toPayText} from '../src/lib/prices';
 import {bookingLanguage, clientLanguage, english, pageLanguage} from '../src/server/client-language';
 
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR};
 const OTHERS = LANGS.filter(lang => lang !== 'en');
 const keys = Object.keys(en.all);
 const wordings = (entry: Entry) => (typeof entry === 'string' ? [entry] : Object.values(entry));
@@ -166,6 +167,14 @@ describe('saying a text', () => {
       days: {0: '0 Tage', 1: '1 Tag', 2: '2 Tage'},
       date: '4. Januar 2027',
     },
+    {
+      lang: 'pt-BR',
+      own: {wordHost: 'terapeuta', wordGuest: 'acompanhante'},
+      host: 'Agora quem atende você é Ben (terapeuta).',
+      guests: 'Acompanhantes',
+      days: {0: '0 dia', 1: '1 dia', 2: '2 dias'},
+      date: '4 de janeiro de 2027',
+    },
   ] as const)('says a role word, a number and a date in $lang', ({lang, own, host, guests, days, date}) => {
     const {t} = clientLanguage(lang, {...own, wordEvent: null});
     expect(t('mail.hostNow', {name: 'Ben'})).toBe(host);
@@ -230,6 +239,18 @@ describe('which language', () => {
     expect(fromHeader('es;q=0, en', langs)).toBe('en');
     expect(fromHeader('es;q=abc, ar', langs)).toBe('ar');
     for (const odd of [null, undefined, '', '*', ';;;,,,', 'fr', '<script>', '__proto__', 'constructor;q=1', 'e'.repeat(9000), `${'xx,'.repeat(400)}es`]) expect(fromHeader(odd, langs)).toBeNull();
+  });
+
+  it('gives Brazilian Portuguese to anybody who reads Portuguese, and only to them', () => {
+    const offer: Lang[] = ['en', 'pt-BR', 'es'];
+    for (const header of ['pt-BR', 'pt-br', 'pt', 'pt-PT', 'pt-PT,en;q=0.8', 'fr, pt-AO;q=0.5, es;q=0.4']) expect(fromHeader(header, offer), header).toBe('pt-BR');
+    expect(fromHeader('en-GB, pt-BR;q=0.9', offer)).toBe('en');
+    expect(fromHeader('pt-PT', ['en', 'es'])).toBeNull();
+    // Whatever a code with a country goes through: the address, the cookie, the settings, a booking.
+    expect(chooseLanguage({param: 'pt-BR'}, offer)).toBe('pt-BR');
+    expect(chooseLanguage({cookies: 'a=b; client_language=pt-BR; c=d', header: 'es'}, offer)).toBe('pt-BR');
+    expect(offered({clientLanguage: 'en', clientLanguages: ['pt-BR', 'pt']})).toEqual(['en', 'pt-BR']);
+    expect(bookingLanguage('pt-BR', {wordHost: null, wordGuest: null, wordEvent: null, clientLanguage: 'en', clientLanguages: ['pt-BR']}).lang).toBe('pt-BR');
   });
 
   it('takes their own choice first, then the browser, then the default', () => {
