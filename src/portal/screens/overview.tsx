@@ -3,6 +3,7 @@ import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminRow} from '../../lib/booking';
 import {backendOnly} from '../../platform/backend-only';
+import {ConnectCard} from '../connect-now';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
   attentionQuery,
@@ -237,6 +238,8 @@ export function Overview() {
           This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
         </Notice>
       )}
+
+      <ConnectCard />
 
       {me.data && (
         <section className="overview-section" aria-labelledby="overview-quick-title">

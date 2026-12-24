@@ -1,5 +1,6 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
+import {CONNECT_LIMITS} from '../lib/instant';
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
 import type {ContactFilter} from '../lib/contacts';
@@ -387,6 +388,30 @@ export const oneOffLinksQuery = (appointmentId: number) =>
     queryKey: ['one-off-links', appointmentId],
     queryFn: () => bookingApi.oneOffLinks(appointmentId),
   });
+
+/** Meeting polls, one of them, and the free times of whoever hosts a new one. */
+export const pollsQuery = infiniteQueryOptions({
+  queryKey: ['polls', 'list'],
+  initialPageParam: undefined as string | undefined,
+  queryFn: ({pageParam}) => bookingApi.polls(pageParam),
+  getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
+});
+export const pollQuery = (id: number) => queryOptions({queryKey: ['polls', 'one', id], queryFn: () => bookingApi.poll(id)});
+export const pollFreeQuery = (days: {from: string; to: string; tz: string}, durationMin: number, hostId: number | null) =>
+  queryOptions({queryKey: ['polls', 'free', days, durationMin, hostId], queryFn: () => bookingApi.pollFree(days, durationMin, hostId), staleTime: 0});
+
+/** The rooms I have open now, without a booking. */
+export const roomsQuery = queryOptions({queryKey: ['rooms'], queryFn: () => bookingApi.rooms(), staleTime: 0});
+
+/** Whether this person is available now, and who asks. Asked again and again only while they are (it also says they are there). */
+export const connectQuery = queryOptions({
+  queryKey: ['connect'],
+  queryFn: () => bookingApi.connect(),
+  staleTime: 60_000,
+  refetchInterval: q => (q.state.data?.until ? CONNECT_LIMITS.askSec * 1000 : false),
+  refetchIntervalInBackground: true,
+});
+export const waitingQuery = (appointmentId: number) => queryOptions({queryKey: ['waiting', appointmentId], queryFn: () => bookingApi.waiting(appointmentId), staleTime: 0});
 
 /** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */
 export type AnalyticsSearch = {from?: string; to?: string; appointment?: number; host?: number};

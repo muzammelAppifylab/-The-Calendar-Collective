@@ -19,6 +19,7 @@ import {
   type QuestionKind,
   SLUG_RE,
   MOVE_PAST_DAYS,
+  durationText,
 } from '../../lib/booking';
 import type {ApprovalRule} from '../../lib/approval';
 import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
@@ -188,6 +189,8 @@ const EMPTY = {
   /** '0' = one time only. */
   offerTimes: '0',
   holdMin: '0',
+  waitMin: '0',
+  connectNow: false,
   payWhere: 'ONLINE',
   bookingLayout: 'MONTH',
   bookingWindowDays: String(L.bookingWindowDays.default),
@@ -380,6 +383,8 @@ function fromAppointment(a: AppointmentAdmin) {
       approvalNoticeMin: String(a.approvalNoticeMin),
       offerTimes: String(a.offerTimes),
       holdMin: String(a.holdMin),
+      waitMin: String(a.waitMin),
+      connectNow: a.connectNow,
       payWhere: a.payWhere,
       bookingLayout: a.bookingLayout,
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
@@ -750,6 +755,8 @@ export function AppointmentDrawer({
       approvalNoticeMin: Number(v.approvalNoticeMin),
       offerTimes: Number(v.offerTimes),
       holdMin: Number(v.holdMin),
+      waitMin: Number(v.waitMin),
+      connectNow: Boolean(v.connectNow),
       payWhere: v.payWhere as PayWhere,
       bookingLayout: v.bookingLayout as BookingLayout,
       bannerFileId: banner?.fileId ?? null,
@@ -1262,6 +1269,8 @@ export function AppointmentDrawer({
   /** Never on a paid service or a group session (the server's rule: `offersAllowed`). */
   const lengths = oneToOne ? [...new Set([durationMin, ...extraDurations])] : [];
   const paid = isPriced({priceKeys, lengthPrices: keepOffered(lengthPrices, lengths)});
+  // As the server decides (`connectAllowed`): free, one client, one host, the site's own room, no account.
+  const connectPossible = !paid && !v.group && v.assignment !== 'COLLECTIVE' && !v.requireAccount && places.some(p => p.kind === 'PLATFORM_MEETING');
   const offersPossible = !paid && !(v.group && !pooled);
   const cutoffMin = String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : L.changeCutoffMin;
   const domains = parseDomains(String(v.emailDomains)).domains;
@@ -1638,8 +1647,10 @@ export function AppointmentDrawer({
           offersPossible && v.offerTimes !== '0' && `clients may offer ${v.offerTimes} times`,
           v.requireAccount && 'clients sign in',
           v.holdMin !== '0' && `times kept ${v.holdMin} minutes`,
+          v.waitMin !== '0' && 'waiting list',
+          connectPossible && v.connectNow && 'clients may talk to you now',
         ])}
-        invalid={invalid('approval', 'approvalNoticeMin', 'offerTimes', 'holdMin')}>
+        invalid={invalid('approval', 'approvalNoticeMin', 'offerTimes', 'holdMin', 'waitMin')}>
         <div className="form-stack">
           {paid ? (
             <p className="field-hint">Paying books it, so nobody waits for your approval while it has a price.</p>
@@ -1672,6 +1683,17 @@ export function AppointmentDrawer({
           <Field id="f-holdMin" label="Keep the time while they fill in the form" error={err('holdMin')} hint={v.holdMin === '0' ? undefined : 'Nobody else can choose that time meanwhile.'}>
             <Select {...fld('holdMin')} options={withSaved(HOLD_MINUTES, v.holdMin).map(n => ({value: String(n), label: n ? `${n} minutes` : 'No'}))} />
           </Field>
+          <Field id="f-waitMin" label="Waiting list" error={err('waitMin')} hint={v.waitMin === '0' ? undefined : 'When a time opens, the first person it suits gets an email. Not booked in that time, it goes to the next one.'}>
+            <Select {...fld('waitMin')} options={L.waitMin.map(n => ({value: String(n), label: n ? `Yes, keep a time for ${durationText(n)}` : 'No'}))} />
+          </Field>
+          {connectPossible && (
+            <Checkbox
+              label="Clients can ask to talk now"
+              description="Shown only while a host has pressed “I’m available now” on the Overview."
+              checked={Boolean(v.connectNow)}
+              onChange={on => form.set('connectNow', on)}
+            />
+          )}
         </div>
       </FormGroup>
 

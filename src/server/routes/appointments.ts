@@ -94,6 +94,7 @@ import {
   type YearCounts,
   zonedToUtc,
 } from '../slots';
+import {slotsQuery} from '../slots-query';
 import {awayNotice} from '../colleagues';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
 import {loadBookingSettings} from './booking-settings';
@@ -156,6 +157,8 @@ const pageSelect = {
   approvalNoticeMin: true,
   offerTimes: true,
   holdMin: true,
+  connectNow: true,
+  waitMin: true,
   bookingLayout: true,
   payWhere: true,
   oneOff: true,
@@ -192,6 +195,8 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   approvalNoticeMin: row.approvalNoticeMin,
   offerTimes: row.offerTimes,
   holdMin: row.holdMin,
+  connectNow: row.connectNow,
+  waitMin: row.waitMin,
   bookingLayout: row.bookingLayout as BookingLayout,
   payWhere: row.payWhere as PayWhere,
   oneOff: row.oneOff,
@@ -270,6 +275,10 @@ export interface LiveAppointment {
   approvalNoticeMin: number;
   offerTimes: number;
   holdMin: number;
+  /** Clients may ask to talk to whoever is free now (connect.ts). */
+  connectNow: boolean;
+  /** Minutes a time that opens is kept for the first on the waiting list; 0 = no list (waitlist.ts). */
+  waitMin: number;
   bookingLayout: BookingLayout;
   payWhere: PayWhere;
   /** Made for one meeting: books only through a working single-use link (`one-off-access.ts`). */
@@ -322,8 +331,8 @@ export interface LivePoolHost {
   groups: LimitGroupRule[];
 }
 
-/** `v32`: entries from before a length could have a price of its own are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v32:${slug}`;
+/** `v34`: entries from before the waiting list and "Connect now" are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v34:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -785,6 +794,8 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     approvalNoticeMin: a.approvalNoticeMin,
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
+    connectNow: connectAllowed(a, settings),
+    waitMin: a.waitMin,
     bookingLayout: a.bookingLayout,
   };
 }
@@ -792,6 +803,13 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
 /** Somebody without an account may book it: the site and the service allow it, and, when it is paid online, paying as a guest too. */
 export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
   s.guestBookingEnabled && !a.requireAccount && (!isPriced(a) || a.payWhere === 'LOCATION' || s.guestPayEnabled);
+
+/**
+ * "Connect now" is offered: one host talks to one client, free of charge, in the site's own room, without signing in first.
+ * Whether anybody is there is asked each time (connect.ts).
+ */
+export const connectAllowed = (a: LiveAppointment, s: Pick<BookingSettings, 'guestBookingEnabled'>) =>
+  a.connectNow && !a.oneOff && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
 export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
@@ -880,6 +898,8 @@ export interface AppointmentInput {
   approvalNoticeMin?: number;
   offerTimes?: number;
   holdMin?: number;
+  connectNow?: boolean;
+  waitMin?: number;
   bookingLayout?: BookingLayout;
   payWhere?: PayWhere;
   /** An uploaded banner (`/site-api/banners`), null = none. */
@@ -1308,6 +1328,11 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     const n = L.offerTimes;
     input.offerTimes = v.offerTimes === 0 ? 0 : int('offerTimes', n.min, n.max, `Clients may offer ${n.min} to ${n.max} times.`, 0);
   }
+  if (has('connectNow')) input.connectNow = v.connectNow === true;
+  if (has('waitMin')) {
+    if ((L.waitMin as readonly number[]).includes(v.waitMin as number)) input.waitMin = v.waitMin as number;
+    else fields.waitMin = 'Choose how long the time is kept.';
+  }
   if (has('holdMin')) input.holdMin = int('holdMin', L.holdMin.min, L.holdMin.max, `Keep a time for at most ${L.holdMin.max} minutes.`, 0);
   if (has('bookingLayout')) {
     if ((BOOKING_LAYOUTS as readonly unknown[]).includes(v.bookingLayout)) input.bookingLayout = v.bookingLayout as BookingLayout;
@@ -1500,28 +1525,6 @@ const listQuery = validator('query', value => ({
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
 
-export const slotsQuery = validator('query', (value, c) => {
-  const from = typeof value.from === 'string' ? value.from : '';
-  const to = typeof value.to === 'string' ? value.to : '';
-  const tz = typeof value.tz === 'string' ? value.tz : '';
-  // One of the appointment's durations (checked against it in the route); none = its default.
-  const duration = value.duration === undefined || value.duration === '' ? null : Number(value.duration);
-  const fields: Fields = {};
-  if (duration !== null && (!Number.isSafeInteger(duration) || duration < L.durationMin.min || duration > L.durationMin.max)) {
-    fields.duration = 'Choose one of the durations offered.';
-  }
-  if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
-  if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
-  if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
-  if (!Object.keys(fields).length) {
-    const span = daysBetween(from, to);
-    if (span < 0 || span >= L.slotRangeDays) fields.to = `Ask for 1 to ${L.slotRangeDays} days at a time.`;
-  }
-  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  // `first`: what the booking page shows before anybody turns a page (counted when it is empty).
-  return {from, to, tz, duration, first: value.first === '1'};
-});
-
 const idOf = (value: unknown) => {
   const n = Number(value);
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
@@ -1596,6 +1599,7 @@ const summarySelect = {
   assignment: true,
   updatedAt: true,
   oneOff: true,
+  waitMin: true,
   // The payment plans, in the same query (a join).
   ...priceSelect,
 } satisfies Prisma.AppointmentSelect;
@@ -1620,6 +1624,7 @@ type SummaryRow = {
   assignment: string;
   updatedAt: Date;
   oneOff: boolean;
+  waitMin: number;
   prices: {priceKey: string}[];
   lengthPrices: {durationMin: number; priceKey: string}[];
 };
@@ -1641,6 +1646,7 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   assignment: row.assignment as Assignment,
   updatedAt: row.updatedAt.toISOString(),
   oneOff: row.oneOff,
+  waitMin: row.waitMin,
   priceKeys: row.prices.map(p => p.priceKey),
   lengthPrices: lengthPricesOf(row),
 });
@@ -2109,7 +2115,8 @@ export const appointmentRoutes = new Hono()
         ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!}),
         ...(cursor ? {id: {lt: cursor}} : {}),
         ...(status ? {status} : {}),
-        oneOff: type === ONE_OFF,
+        // A meeting poll's own service is seen in the poll.
+        ...(type === ONE_OFF ? {oneOff: true, poll: {is: null}} : {oneOff: false}),
         ...(type && type !== ONE_OFF ? {type} : {}),
         ...(search ? {title: {contains: search, mode: 'insensitive' as const}} : {}),
       },

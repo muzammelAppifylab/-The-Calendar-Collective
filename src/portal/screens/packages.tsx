@@ -160,7 +160,7 @@ function BoughtDrawer({id, canManage, onClose}: {id: number | null; canManage: b
       ) : !b ? (
         <LoadingBlock rows={4} />
       ) : (
-        <div className="booking-detail">
+        <div className="form-stack">
           <Card title="Details">
             <DefinitionList
               items={[

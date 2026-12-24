@@ -1,0 +1,23 @@
+---
+/** "Talk to somebody now" above the calendar: shown by `src/lib/booking-extras.ts` only while somebody is there. */
+import {CONNECT_LIMITS as L} from '../../lib/instant';
+---
+
+<div class="bk-extra" data-connect-box hidden>
+  <p class="bk-extra-line">
+    <span><strong>Somebody is free right now.</strong> No need to wait for a time.</span>
+    <button class="button button-secondary small-button" type="button" aria-expanded="false" aria-controls="connect-form" data-extra-open>Talk now</button>
+  </p>
+  <form class="form bk-extra-form" id="connect-form" novalidate hidden>
+    <div class="field">
+      <label for="connect-name">Your name</label>
+      <input id="connect-name" name="name" type="text" autocomplete="name" maxlength={L.name} required />
+    </div>
+    <div class="field">
+      <label for="connect-email">Your email</label>
+      <input id="connect-email" name="email" type="email" autocomplete="email" maxlength="254" required />
+    </div>
+    <p class="notice notice-error" data-form-status role="alert" hidden></p>
+    <div><button class="button" type="submit">Ask to talk now</button></div>
+  </form>
+</div>

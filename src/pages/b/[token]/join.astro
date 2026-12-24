@@ -6,6 +6,9 @@
  * booking's meeting only, then this page redirects there. Nothing is cached or stored: a link is
  * personal and short-lived. Rendered on request, `noindex`, no Referer (`secretInUrl`).
  */
+import '../../../styles/booking.css';
+import '../../../styles/book-page.css';
+
 import Base from '../../../layouts/Base.astro';
 import type {BookingSettings} from '../../../lib/booking';
 import {sayWith, themeAttr} from '../../../lib/booking-page';

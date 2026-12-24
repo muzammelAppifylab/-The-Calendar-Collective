@@ -136,6 +136,11 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
       data: {meeting: full(meeting), endsAt: new Date(Date.now() + 3600_000).toISOString(), link: {url: `${PLATFORM}/room/${meeting.id}?host=${encodeURIComponent(String(host?.id ?? ''))}`, expiresAt: new Date(Date.now() + 60_000).toISOString()}},
     });
   }
+  if (method === 'POST' && action === '/end') {
+    if (meeting.status !== 'live') return error(409, meeting.status === 'scheduled' ? 'E_MEETING_NOT_LIVE' : 'E_MEETING_OVER');
+    meeting.status = 'ended';
+    return json(200, {data: {meeting: full(meeting), usedMinutes: 1}});
+  }
   if (method === 'GET' && action === '') return json(200, {data: {meeting: full(meeting)}});
   return error(404, 'E_NOT_FOUND');
 }
@@ -391,7 +396,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients" RESTART IDENTITY CASCADE'
+    'TRUNCATE "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients", "quick_rooms", "host_presence" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');

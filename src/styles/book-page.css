@@ -1593,3 +1593,140 @@ body:has(.book-page) {
 section + section > .bk-step-title {
   margin-top: var(--space-5);
 }
+
+/* "Which times suit you?" (/poll/…): the times by day, two across where there is room. */
+.poll-form {
+  margin-top: var(--space-5);
+}
+
+.poll-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.poll-form legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* These pages are as plain as a notice: a line around it says it is one. */
+.book-page > .wrap.narrow .notice:not(.notice-error) {
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.poll-day + .poll-day {
+  margin-top: var(--space-4);
+}
+
+.poll-date {
+  margin: 0 0 var(--space-2);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.poll-day .bk-choices {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+}
+
+.poll-time,
+.poll-none {
+  font-weight: 400;
+}
+
+.poll-none {
+  margin-top: var(--space-4);
+}
+
+.poll-count {
+  margin-inline-start: auto;
+  font-size: 0.8125rem;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+
+/* Beside the calendar: "Talk now" above it, the waiting list under it. One line until opened. */
+.bk-extra {
+  margin: var(--space-4) var(--space-5) 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.bk-extra[hidden],
+.bk-extra-form[hidden] {
+  display: none;
+}
+
+.bk-extra-below {
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.bk-extra-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+.bk-extra-below .bk-extra-line {
+  justify-content: flex-start;
+}
+
+.bk-extra-form {
+  max-width: 28rem;
+  margin-top: var(--space-4);
+}
+
+.bk-extra-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: var(--space-4);
+}
+
+/* Waiting for somebody to answer: three quiet dots. */
+.bk-waiting {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-block: var(--space-5);
+}
+
+.bk-waiting[hidden] {
+  display: none;
+}
+
+.bk-waiting span {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: bk-waiting 1.2s ease-in-out infinite;
+}
+
+.bk-waiting span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.bk-waiting span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes bk-waiting {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bk-waiting span {
+    animation: none;
+  }
+}

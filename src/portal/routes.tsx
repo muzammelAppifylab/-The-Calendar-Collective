@@ -59,6 +59,7 @@ import {
   usersQuery,
   webhooksQuery,
 } from './queries';
+import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
 import {visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
@@ -430,6 +431,7 @@ function Shell() {
 
       <div className="app-main">
         <main className="app-content" id="main">
+          <ConnectBar />
           <Outlet />
         </main>
       </div>

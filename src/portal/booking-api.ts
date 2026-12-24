@@ -53,6 +53,9 @@ import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
+import type {ConnectMine, WaitingRow} from '../lib/instant';
+import type {QuickRoom} from '../lib/rooms';
+import type {PollDetail, PollSummary} from '../lib/polls';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
@@ -158,6 +161,8 @@ export interface AppointmentPayload extends LimitFields {
   offerTimes?: number;
   /** Minutes; 0 = not kept. */
   holdMin?: number;
+  connectNow?: boolean;
+  waitMin?: number;
   bookingLayout?: BookingLayout;
   calendarTitle?: string;
   calendarText?: string;
@@ -254,6 +259,19 @@ export interface OneOffMeetingPayload {
   lastDay: string;
 }
 
+export interface PollPayload {
+  title: string;
+  durationMin: number;
+  location: AppointmentLocationInput;
+  hostId?: number;
+  timezone: string;
+  times: string[];
+  /** The end of the last day to answer, as an instant. */
+  closesOn: string | null;
+  showNames: boolean;
+  keepFree: boolean;
+}
+
 type SlotDays = {from: string; to: string; tz: string};
 
 export interface AppointmentFilter {
@@ -313,6 +331,33 @@ export const bookingApi = {
     const init = json('POST', body);
     return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
+  // ---- rooms without a booking ----
+  rooms: () => read<{rooms: QuickRoom[]}>(siteFetch(`${BASE}/rooms`)),
+  startRoom: (body: {title: string; durationMin: number}, key: string) => {
+    const init = json('POST', body);
+    return read<{room: QuickRoom}>(siteFetch(`${BASE}/rooms`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  openRoom: (id: number) => read<{url: string}>(siteFetch(`${BASE}/rooms/${id}/open`, json('POST', {}))),
+  endRoom: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/rooms/${id}/end`, json('POST', {}))),
+  // ---- "I'm available now" ----
+  connect: () => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`)),
+  setConnect: (on: boolean) => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`, json('POST', {on}))),
+  acceptConnect: (id: number) => read<{bookingId: number}>(siteFetch(`${BASE}/connect/requests/${id}/accept`, json('POST', {}))),
+  // ---- waiting list ----
+  waiting: (appointmentId: number) => read<{items: WaitingRow[]}>(siteFetch(`${BASE}/waiting-list${qs({appointmentId: String(appointmentId)})}`)),
+  removeWaiting: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/waiting-list/${id}`, json('DELETE', {}))),
+  // ---- meeting polls ----
+  polls: (before?: string) => read<{items: PollSummary[]; nextBefore: number | null}>(siteFetch(`${BASE}/polls${qs({before})}`)),
+  poll: (id: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}`)),
+  pollFree: (days: SlotDays, durationMin: number, hostId: number | null) => read<SlotsAnswer>(siteFetch(`${BASE}/polls/free${qs({...days, durationMin: String(durationMin), hostId: hostId ? String(hostId) : undefined})}`)),
+  makePoll: (body: PollPayload, key: string) => {
+    const init = json('POST', body);
+    return read<{poll: PollDetail}>(siteFetch(`${BASE}/polls`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
+  choosePollTime: (id: number, timeId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/choose`, json('POST', {timeId}))),
+  closePoll: (id: number, closed: boolean) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed}))),
+  removePollAnswer: (id: number, voteId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/votes/${voteId}`, json('DELETE'))),
+  deletePoll: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/polls/${id}`, json('DELETE'))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
     read<{appointment: AppointmentAdmin; places: (PlaceChange & {bookings: number})[]}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
   // ---- a service's picture: ask, send it to the storage (`putFile`), have it checked ----

@@ -261,6 +261,8 @@ export const BOOKING_LIMITS = {
   offerTimes: {min: 2, max: 10},
   /** Minutes a time is kept for somebody filling in the form (0 = off). */
   holdMin: {min: 0, max: 15},
+  /** Minutes a time that opens is kept for the first on the waiting list; 0 = no list. */
+  waitMin: [0, 15, 30, 60, 120],
   /** People who may not book online: how many the site keeps, and the note on one. */
   blockedClients: 1000,
   /** Upcoming bookings one client may have, for a service they may book several times (`maxUpcoming`; null = no limit). */
@@ -435,6 +437,10 @@ export interface PublicAppointment {
   offerTimes: number;
   /** Minutes a chosen time is kept while the form is filled in (0 = not kept). */
   holdMin: number;
+  /** "Talk to somebody now" may be asked (whether anybody is there is asked each time). */
+  connectNow: boolean;
+  /** A waiting list, and the minutes a time that opens is kept (0 = none). */
+  waitMin: number;
   /** How its times are laid out. */
   bookingLayout: BookingLayout;
   /** What its clients gave it, on its own page only: null while the owner doesn't show it, or too few rated. */
@@ -561,6 +567,8 @@ export interface AppointmentSummary {
   host: {id: number; name: string} | null;
   assignment: Assignment;
   updatedAt: string;
+  /** It has a waiting list (minutes a time is kept; 0 = none). */
+  waitMin: number;
   /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
   oneOff: boolean;
   /** Payment plans (catalogue price keys); [] = free, but for the lengths below. */
@@ -637,6 +645,7 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   approvalNoticeMin: number;
   offerTimes: number;
   holdMin: number;
+  connectNow: boolean;
   bookingLayout: BookingLayout;
   payWhere: PayWhere;
   calendarTitle: string;

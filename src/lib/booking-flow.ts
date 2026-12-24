@@ -23,6 +23,7 @@ import {openPicker} from './booking-picker-views';
 import {offerReminder, openAgain} from './booking-unfinished';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
+import {type HeldTime, forgetHeld, takeHeld} from './held-time';
 import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
 import {type LengthCost, payLabel} from './prices';
 import {rules, type Rule} from './rules';
@@ -42,7 +43,7 @@ const isoTime = (text: string | null): string | null => {
 const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
 
 /** The visitor as the server sees them (the editor Preview fills it in in the browser). */
-async function me(): Promise<{name: string | null; email: string | null} | null> {
+export async function me(): Promise<{name: string | null; email: string | null} | null> {
   try {
     const res = await siteFetch('/site-api/me', {headers: {accept: 'application/json'}});
     const body = (await res.json()) as {viewer?: {state?: string; name?: string | null; email?: string | null}};
@@ -95,7 +96,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   // The time kept for this browser: its token, and the line that says until when.
   const holdMin = Number(root.dataset.hold) || 0;
   const holdNote = $('[data-hold-note]', root);
-  let hold: string | null = null;
+  // From the waiting list: a time kept for this person already (its email's link). It outlives this page.
+  const held: HeldTime | null = framed ? null : takeHeld(slug);
+  let hold: string | null = held?.token ?? null;
   let holdTimer = 0;
   let holding: Promise<void> = Promise.resolve();
   let gatewaysShown = false;
@@ -290,6 +293,20 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (step === details) pickStatus.hidden = true;
   };
 
+  function onSelect(slot: Slot | null, tz: string) {
+    zone = tz;
+    if (slot) pickStatus.hidden = true;
+    // Another time to offer: the one chosen first stays.
+    if (adding) return;
+    chosen = slot;
+    when.hidden = !slot;
+    if (slot) {
+      $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
+      $('[data-when-tz]', when).textContent = tz.replaceAll('_', ' ');
+    }
+    setLinks();
+  }
+
   const picker = openPicker({
     root,
     slug,
@@ -300,7 +317,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     firstDay: root.dataset.from,
     lastDay: root.dataset.until,
     fixedZone: root.dataset.zone,
-    initialStart,
+    initialStart: held ? null : initialStart,
     linkToken: () => linkToken,
     onInitial(slot) {
       if (emailed === null) {
@@ -311,19 +328,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     duration: () => (durationInputs.length ? chosenDuration() : null),
     tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
     twoColumns: framed,
-    onSelect(slot, tz) {
-      zone = tz;
-      if (slot) pickStatus.hidden = true;
-      // Another time to offer: the one chosen first stays.
-      if (adding) return;
-      chosen = slot;
-      when.hidden = !slot;
-      if (slot) {
-        $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
-        $('[data-when-tz]', when).textContent = tz.replaceAll('_', ' ');
-      }
-      setLinks();
-    },
+    onSelect,
     async onNext(slot, tz) {
       zone = tz;
       if (adding) {
@@ -338,6 +343,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     },
   });
   if (picker) zone = picker.timezone();
+  // Their kept time isn't in the calendar (it is taken, by them): straight to the details.
+  if (held && initialStart) {
+    onSelect({start: initialStart, end: new Date(Date.parse(initialStart) + (Number(initialDuration) || Number(root.dataset.minutes)) * 60_000).toISOString()} as Slot, zone);
+    void openDetails();
+  }
   // Another duration: other times (a chosen time is let go: it may not fit).
   for (const input of durationInputs) {
     input.addEventListener('change', () => {
@@ -409,6 +419,15 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   /** One after the other: letting go never overtakes keeping. */
   const queueHold = (step: () => Promise<void>) => (holding = holding.then(step, step));
   function keepTime(slot: Slot) {
+    if (held && slot.start === held.start && Date.now() < held.until) {
+      hold = held.token;
+      window.clearTimeout(holdTimer);
+      holdNote.textContent = `We’re keeping this time for you until ${timeOf(new Date(held.until).toISOString(), zone)}.`;
+      holdNote.hidden = false;
+      return;
+    }
+    // Another time than the one kept from the waiting list: that one stays theirs meanwhile.
+    if (hold === held?.token) hold = null;
     if (!holdMin || !mode) return;
     void queueHold(async () => {
       const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, hold, ...(linkToken ? {link: linkToken} : {})});
@@ -435,7 +454,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     holdNote.hidden = true;
     if (!holdMin) return;
     void queueHold(async () => {
-      if (!hold) return;
+      if (!hold || hold === held?.token) return;
       const token = hold;
       hold = null;
       await post(framed, '/hold', {appointment: slug, start: null, hold: token});
@@ -444,7 +463,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   /** Leaving the page (to sign in, say): their own time must not look taken when they come back. */
   const leave = () => {
-    if (!hold) return;
+    if (!hold || hold === held?.token) return;
     const token = hold;
     hold = null;
     const url = framed ? '/site-api/embed-bookings/hold' : '/site-api/bookings/hold';
@@ -642,6 +661,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       hold = null;
       window.clearTimeout(holdTimer);
       holdNote.hidden = true;
+      if (held) forgetHeld(slug);
       // The link's use is spent: this tab forgets it.
       if (linkToken) forgetLinkToken(slug);
       const checkout = data.checkout as {redirectUrl?: unknown} | null;

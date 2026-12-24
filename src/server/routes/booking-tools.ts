@@ -17,7 +17,8 @@ import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
 import {addDays, groupByDate, zonedToUtc} from '../slots';
-import {loadBookableAppointment, loadIntervals, slotsOf, slotsQuery} from './appointments';
+import {slotsQuery} from '../slots-query';
+import {loadBookableAppointment, loadIntervals, slotsOf} from './appointments';
 import {
   approveRequest,
   cancelBody,
