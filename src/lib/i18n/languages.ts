@@ -23,6 +23,7 @@ export const LANGUAGES = {
   de: {name: 'Deutsch', dir: 'ltr', tag: 'de'},
   'pt-BR': {name: 'Português do Brasil', dir: 'ltr', tag: 'pt-BR'},
   it: {name: 'Italiano', dir: 'ltr', tag: 'it'},
+  nl: {name: 'Nederlands', dir: 'ltr', tag: 'nl'},
 } as const satisfies Record<string, Language>;
 
 export type Lang = keyof typeof LANGUAGES;
