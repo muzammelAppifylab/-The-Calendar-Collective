@@ -137,6 +137,7 @@ export const otherPages = {
   'waiting.off': 'You are not on the list',
   'waiting.book': 'Book it now: after that it goes to the next person.',
   'waiting.text': 'We email you when a time opens between {from} and {until}, and keep it for you for a while.',
+  'waiting.textDay': 'We email you when a time opens on {day}, and keep it for you for a while.',
   'waiting.gone': 'You booked already, left the list, or its days have passed.',
   'waiting.kept': 'Kept for you until {time}.',
   'waiting.bookThis': 'Book this time',

@@ -1537,7 +1537,7 @@ const tagOf = (locale: string | null) => languageOf(isLang(locale) ? locale : SO
 /** A booking's own length in minutes (the duration it was booked for). */
 export const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
 
-function toView(row: ViewRow, host: string | null = null): BookingView {
+function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale)): BookingView {
   const a = row.appointment;
   return {
     status: row.status as BookingStatus,
@@ -1553,7 +1553,7 @@ function toView(row: ViewRow, host: string | null = null): BookingView {
     guests: row.guests.map(g => g.email),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
     host: host || null,
-    toPay: row.status === 'CONFIRMED' && !row.duePaidAt ? dueText(row, tagOf(row.locale)) : null,
+    toPay: row.status === 'CONFIRMED' && !row.duePaidAt ? dueText(row, tag) : null,
     fromPackage: row.clientPackageId !== null,
     policyText: a.policyText,
     ...textsOf(a.texts, ['policyText']),
@@ -2511,7 +2511,8 @@ export const bookingRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', answerIn(c)('err.linkDead')), 404);
     const offers = row.status === 'PENDING_APPROVAL' && row.offers.length ? {offers: row.offers.map(o => o.startsAt.toISOString())} : {};
-    const booking: BookingView = {...toView(row, (await hostsOfBookings(c.var.db, [row.id])).get(row.id)), ...offers, ...(row.seriesId ? {inSet: true} : {})};
+    const [hosts, settings] = await Promise.all([hostsOfBookings(c.var.db, [row.id]), loadBookingSettings(c.var.db)]);
+    const booking: BookingView = {...toView(row, hosts.get(row.id), bookingLanguage(row.locale, settings).t.tag), ...offers, ...(row.seriesId ? {inSet: true} : {})};
     // The service it moves within, for the calendar: read here, since a one-off meeting's own page answers nobody without its link.
     const a = booking.canMove ? await loadBookableAppointment(c.var.db, row.appointment.slug) : null;
     const service = a && a.id === row.appointmentId ? publicAppointment(a, await loadBookingSettings(c.var.db)) : null;

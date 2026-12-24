@@ -129,6 +129,7 @@ export const otherPages: Same<typeof source> = {
   'waiting.off': 'Você não está na lista',
   'waiting.book': 'Agende agora: depois disso, ele passa para a próxima pessoa.',
   'waiting.text': 'Enviamos um e-mail quando um horário for liberado entre {from} e {until} e o guardamos para você por um tempo.',
+  'waiting.textDay': 'Enviamos um e-mail quando um horário for liberado em {day} e o guardamos para você por um tempo.',
   'waiting.gone': 'Você já agendou, saiu da lista ou os dias escolhidos já passaram.',
   'waiting.kept': 'Guardado para você até {time}.',
   'waiting.bookThis': 'Agendar este horário',

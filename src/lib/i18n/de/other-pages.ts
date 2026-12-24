@@ -129,6 +129,7 @@ export const otherPages: Same<typeof source> = {
   'waiting.off': 'Sie stehen nicht auf der Liste',
   'waiting.book': 'Buchen Sie sie jetzt, sonst geht sie an die nächste Person.',
   'waiting.text': 'Wir schreiben Ihnen, sobald zwischen {from} und {until} eine Zeit frei wird, und halten sie eine Weile für Sie frei.',
+  'waiting.textDay': 'Wir schreiben Ihnen, sobald am {day} eine Zeit frei wird, und halten sie eine Weile für Sie frei.',
   'waiting.gone': 'Sie haben bereits gebucht oder Ihren Eintrag gelöscht, oder die Tage sind vorbei.',
   'waiting.kept': 'Für Sie freigehalten bis {time}.',
   'waiting.bookThis': 'Diese Zeit buchen',

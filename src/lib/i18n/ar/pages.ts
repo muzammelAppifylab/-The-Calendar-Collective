@@ -76,7 +76,7 @@ export const pages: Same<typeof source> = {
   'pay.toPay': 'المبلغ المستحق في المكان: {amount}',
 
   'guests.add': 'إضافة {@guests}',
-  'guests.emails': 'البريد الإلكتروني لـ{@guests}',
+  'guests.emails': 'بريد {@guests} الإلكتروني',
   'guests.hint': 'حتى {max}، مفصولة بفواصل أو كل عنوان في سطر. لا نراسلهم: في رسالة التأكيد رابط لكل شخص لتعيد توجيهه. أنت وحدك من يمكنه تغيير الحجز.',
   'guests.title': '{@Guests}',
   'guests.saveBelow': 'لا نراسل {@guests}: احفظهم أدناه لتحصل على رابط لكل شخص',
@@ -90,7 +90,7 @@ export const pages: Same<typeof source> = {
   },
   'guests.bringing': 'هل سيحضر أحد معك؟',
   'guests.change': 'تغيير {@guests}',
-  'guests.addresses': 'عناوين البريد الإلكتروني لـ{@guests}',
+  'guests.addresses': 'عناوين بريد {@guests} الإلكتروني',
   'guests.editHint': 'عنوان في كل سطر، بحد أقصى {max}. لا نراسل {@guests}: ستحصل على رابط لترسله إلى كل شخص.',
   'guests.save': 'حفظ',
 

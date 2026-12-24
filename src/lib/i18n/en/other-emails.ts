@@ -31,6 +31,7 @@ export const otherEmails = {
   // The waiting list (waitlist.ts), and a booking somebody didn’t finish (unfinished.ts).
   'mail.wait.subject': 'You are on the waiting list: {title}',
   'mail.wait': 'You are on the waiting list for {title}, from {from} to {until}. We email you when a time opens on these days.',
+  'mail.waitDay': 'You are on the waiting list for {title} on {day}. We email you when a time opens on that day.',
   'mail.wait.page': 'Open the page below to see your place or to leave the list. If you didn’t ask for this, leave it there.',
   'mail.offer.subject': 'A time opened: {title}',
   'mail.offer': 'A time opened for {title}: {when}.',

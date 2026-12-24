@@ -25,6 +25,7 @@ export const otherEmails: Same<typeof source> = {
 
   'mail.wait.subject': 'Vous êtes sur la liste d’attente : {title}',
   'mail.wait': 'Vous êtes sur la liste d’attente pour {title}, du {from} au {until}. Nous vous écrirons dès qu’un créneau se libère ces jours-là.',
+  'mail.waitDay': 'Vous êtes sur la liste d’attente pour {title}, le {day}. Nous vous écrirons dès qu’un créneau se libère ce jour-là.',
   'mail.wait.page': 'Ouvrez la page ci-dessous pour voir votre inscription ou quitter la liste. Si vous n’êtes pas à l’origine de cette demande, quittez la liste sur cette page.',
   'mail.offer.subject': 'Un créneau s’est libéré : {title}',
   'mail.offer': 'Un créneau s’est libéré pour {title} : {when}.',

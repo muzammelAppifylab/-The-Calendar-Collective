@@ -30,8 +30,8 @@ export const starsWord = (stars: number) => STARS.find(s => s.value === stars)?.
 /** `4 of 5 · Good` */
 export const starsText = (stars: number) => `${stars} of 5 · ${starsWord(stars)}`;
 
-/** `4.8` (a whole number stays whole: `5`). */
-export const averageText = (average: number) => String(Math.round(average * 10) / 10);
+/** `4.8` (a whole number stays whole: `5`); `4,8` where a language writes it so. */
+export const averageText = (average: number, tag = 'en-GB') => new Intl.NumberFormat(tag, {maximumFractionDigits: 1}).format(average);
 
 const DAY = 86_400_000;
 

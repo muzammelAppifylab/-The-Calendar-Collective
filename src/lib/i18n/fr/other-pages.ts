@@ -129,6 +129,7 @@ export const otherPages: Same<typeof source> = {
   'waiting.off': 'Vous n’êtes pas sur la liste',
   'waiting.book': 'Réservez-le maintenant : après ce délai, il sera proposé à la personne suivante.',
   'waiting.text': 'Nous vous écrirons dès qu’un créneau se libère entre le {from} et le {until}, et nous vous le garderons un moment.',
+  'waiting.textDay': 'Nous vous écrirons dès qu’un créneau se libère le {day}, et nous vous le garderons un moment.',
   'waiting.gone': 'Vous avez déjà réservé, vous avez quitté la liste ou les jours choisis sont passés.',
   'waiting.kept': 'Nous vous le gardons jusqu’à {time}.',
   'waiting.bookThis': 'Réserver ce créneau',

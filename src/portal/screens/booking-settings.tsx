@@ -3,6 +3,7 @@ import {useState} from 'react';
 
 import {BOOKING_LIMITS as L, type BookingSettings as Settings, normalizePhone} from '../../lib/booking';
 import {plural, sayWith} from '../../lib/booking-page';
+import type {OwnTexts} from '../../lib/own-texts';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
@@ -276,18 +277,20 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
     onSuccess: data => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       form.reset(valuesOf(data.settings));
-      setTexts(data.settings.texts);
+      setWritten(undefined);
       toast.success('Saved. Clients now read your words.');
     },
     onError: error => {
       if (error instanceof ApiError) form.setServerErrors(error.fields);
     },
   });
-  const [texts, setTexts] = useState(settings.texts);
+  // The words in other languages, once somebody writes them here; until then, as they are saved (a language may be added above).
+  const [written, setWritten] = useState<OwnTexts | undefined>(undefined);
+  const texts = written ?? settings.texts;
   const typed = {wordHost: form.values.wordHost.trim() || null, wordEvent: form.values.wordEvent.trim() || null, wordGuest: form.values.wordGuest.trim() || null};
   const say = sayWith(typed);
   return (
-    <form className="form-stack" onSubmit={form.submit(() => save.mutate({...typed, ...(texts ? {texts: Object.fromEntries(WORDS.map(w => [w.name, texts[w.name] ?? {}]))} : {})}))} noValidate>
+    <form className="form-stack" onSubmit={form.submit(() => save.mutate({...typed, ...(written ? {texts: Object.fromEntries(WORDS.map(w => [w.name, written[w.name] ?? {}]))} : {})}))} noValidate>
       {WORDS.map(w => (
         <Field key={w.name} id={`f-${w.name}`} label={`Instead of “${w.label}”`} optional error={form.error(w.name)} hint={form.values[w.name].trim() ? `${w.hint} Several: ${plural(form.values[w.name].trim())}.` : w.hint}>
           <input {...form.field(w.name)} autoComplete="off" maxLength={L.word + 5} placeholder={w.placeholder} readOnly={readOnly} />
@@ -300,7 +303,7 @@ function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}
         alone
         readOnly={readOnly}
         errors={save.error instanceof ApiError ? save.error.fields : undefined}
-        parts={[{texts, onChange: setTexts, fields: WORDS.map(w => ({field: w.name, label: `Instead of “${w.label}”`, typed: form.values[w.name], max: L.word, empty: 'Our own word'}))}]}
+        parts={[{texts, onChange: setWritten, fields: WORDS.map(w => ({field: w.name, label: `Instead of “${w.label}”`, typed: form.values[w.name], max: L.word, empty: 'Our own word'}))}]}
       />
       {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
       {!readOnly && (

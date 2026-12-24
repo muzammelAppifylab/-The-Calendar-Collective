@@ -17,7 +17,7 @@
  */
 import type {AwayNotice, Slot, SlotDay, SlotsAnswer} from './booking';
 import {showNobody} from './booking-ask';
-import {languageOf} from './i18n/languages';
+import {LANG_PARAM, languageOf} from './i18n/languages';
 import {isRtl, languageHeader, pageTag, SLOT, t, withNodes} from './i18n/page';
 import {LINK_HEADER} from './one-off-link';
 import {START_HEADER} from './routing';
@@ -330,6 +330,7 @@ function showAway(away: AwayNotice | null) {
   if (window.location.pathname.startsWith('/embed/')) {
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
+    if (Object.keys(languageHeader()).length) link.search = `?${LANG_PARAM}=${t.lang}`;
   }
   line.replaceChildren(...withNodes(said, link));
 }

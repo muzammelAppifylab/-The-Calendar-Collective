@@ -129,6 +129,7 @@ export const otherPages: Same<typeof source> = {
   'waiting.off': 'Non è in lista d’attesa',
   'waiting.book': 'Lo prenoti adesso, altrimenti passerà alla persona successiva.',
   'waiting.text': 'Le scriveremo quando si libera un orario tra {from} e {until} e lo terremo da parte per lei per un po’.',
+  'waiting.textDay': 'Le scriveremo se {day} si libera un orario, e lo terremo da parte per lei per un po’.',
   'waiting.gone': 'Ha già prenotato, ha lasciato la lista o i giorni scelti sono passati.',
   'waiting.kept': 'Lo teniamo da parte per lei fino alle ore {time}.',
   'waiting.bookThis': 'Prenota questo orario',

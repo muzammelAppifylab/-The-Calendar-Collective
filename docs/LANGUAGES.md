@@ -1,18 +1,22 @@
 # Languages for clients
 
 The owner can offer the pages for clients and the emails to them in more than one language (Booking settings › Languages for
-clients). Off until they do: with English alone, pages, emails and answers are what they were, with no choice on the page. The
+clients). Off until they do: with English alone, pages, emails and answers are what they were, with no choice on the page (the HTML has a few `<bdi>` around the owner's words, which show nothing). The
 dashboard, and every email to staff and hosts, is in English.
 
 **The translations are made by a machine.** Somebody who speaks the language should read them before a site offers it.
 
 Languages: English (the source), Spanish (speaks to the client as *tú*), Arabic (written from the right; Gregorian dates and
-the digits 0 to 9, as the clocks and prices on the page).
+the digits 0 to 9, as the clocks and prices on the page), French, German, Brazilian Portuguese (for every Portuguese reader),
+Italian, Dutch and Bangla (the digits 0 to 9 too).
+
+In English only: the dashboard with "My bookings", signing in and the account, the home, blog and privacy pages, and the error pages.
 
 ## Which language a client gets
 
 1. What was made in a language keeps it, while it is offered: a booking's own pages (manage, coming, joining), a ticket, a
-   rating, a place on the waiting list, a request to talk now.
+   rating, a place on the waiting list, a request to talk now. Such a page has no choice of language, but for the booking's own,
+   where a choice is kept on the booking.
 2. Their own choice on the page (a cookie the page's script sets, `client_language`; an embed keeps it in its address, `?lang=`).
 3. Their browser's language (`Accept-Language`), when it is offered.
 4. The owner's default.

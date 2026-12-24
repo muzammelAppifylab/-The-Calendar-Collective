@@ -1,6 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import {dateTag} from '../lib/i18n/dates';
-import {LANG_PARAM} from '../lib/i18n/languages';
+import {LANG_PARAM, SOURCE} from '../lib/i18n/languages';
 import {WAIT_LIMITS as L, type WaitingPage, type WaitingRow} from '../lib/instant';
 import {DontRetry} from '../platform/background';
 import {sha256Hex} from '../platform/auth/encoding';
@@ -66,10 +66,11 @@ export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
     contact: {...settings, replyTo: e.appointment.replyTo},
     language,
     subject: t('mail.wait.subject', {title: '{{title}}'}),
-    text: [t('mail.dear', {name: '{{name}}'}), t('mail.wait', {title: '{{title}}', from: '{{from}}', until: '{{until}}'}), t('mail.wait.page')].join('\n\n'),
+    text: [t('mail.dear', {name: '{{name}}'}), from === until ? t('mail.waitDay', {title: '{{title}}', day: '{{from}}'}) : t('mail.wait', {title: '{{title}}', from: '{{from}}', until: '{{until}}'}), t('mail.wait.page')].join('\n\n'),
     path,
-    key: `waiting-joined-${id}-${from}-${until}`,
-    template: {ref: 'waiting-joined', variables: {name: e.name, title: titleIn(e.appointment, language.lang), from: say(e.fromDate), until: say(e.untilDate)}},
+    // Asked again on the page in another language: that email goes too.
+    key: `waiting-joined-${id}-${from}-${until}${language.lang === SOURCE ? '' : `-${language.lang}`}`,
+    template: {ref: from === until ? 'waiting-joined-day' : 'waiting-joined', variables: {name: e.name, title: titleIn(e.appointment, language.lang), from: say(e.fromDate), ...(from === until ? {} : {until: say(e.untilDate)})}},
   });
 }
 

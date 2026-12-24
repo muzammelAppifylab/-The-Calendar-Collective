@@ -175,6 +175,8 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
     const [request] = ((await owner.get('/site-api/connect/mine')).json as Json).requests as Json[];
     expect((await owner.post(`/site-api/connect/requests/${request!.id}/accept`)).status).toBe(201);
     expect(await db.booking.findMany({select: {locale: true}})).toEqual([{locale: 'es'}]);
+    await runEffectsJob(db, {});
+    expect(mail('maria').map(m => m.subject)).toEqual(['Confirmada: Yoga']);
     for (const m of mail('maria')) expect(m.text).not.toMatch(ENGLISH);
   });
 

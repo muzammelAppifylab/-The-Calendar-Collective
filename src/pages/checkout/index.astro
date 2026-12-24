@@ -156,6 +156,7 @@ const words =
             result={{id: checkout.id, mode: checkout.mode, embedded}}
             payLabel={t('sale.pay', {amount: total})}
             words={words}
+            lang={language.plain ? undefined : language.lang}
           />
         </>
       ) : ask ? (
@@ -169,6 +170,7 @@ const words =
               successPath={ask.successPath}
               cancelPath={ask.cancelPath}
               words={words}
+              lang={language.plain ? undefined : language.lang}
             />
           )}
           {ask.trialUsed && <p class="lede">{t('checkout.trialUsed')}</p>}

@@ -129,6 +129,7 @@ export const otherPages: Same<typeof source> = {
   'waiting.off': 'لست على القائمة',
   'waiting.book': 'احجزه الآن: بعد ذلك ينتقل إلى الشخص التالي.',
   'waiting.text': 'سنراسلك عندما يتوفر وقت بين {from} و{until}، ونحتفظ لك به مدة قصيرة.',
+  'waiting.textDay': 'سنراسلك عندما يتوفر وقت يوم {day}، ونحتفظ لك به مدة قصيرة.',
   'waiting.gone': 'لقد حجزت بالفعل أو خرجت من القائمة أو انقضت أيامها.',
   'waiting.kept': 'محفوظ لك حتى {time}.',
   'waiting.bookThis': 'احجز هذا الوقت',

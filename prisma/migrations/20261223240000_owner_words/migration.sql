@@ -5,6 +5,8 @@
 --                                   deleted with its row, and read with it. What is in it is checked in src/lib/own-texts.ts.
 -- `platform_settings.corrections`   our translations, corrected: {language: {key: text}}.
 --
+-- A service may save 40,000 bytes; a template's copy holds the template's and its host's own together, so its limit is higher.
+--
 -- Locks: columns with a constant default (no rewrite). The CHECKs scan the services, their questions and the automations of
 -- one site: a few hundred short rows.
 BEGIN;
@@ -17,7 +19,7 @@ ALTER TABLE "platform_settings"
 
 ALTER TABLE "appointments"
     ADD COLUMN "texts" JSONB NOT NULL DEFAULT '{}',
-    ADD CONSTRAINT "appointments_texts_check" CHECK (jsonb_typeof("texts") = 'object' AND octet_length("texts"::text) <= 65536);
+    ADD CONSTRAINT "appointments_texts_check" CHECK (jsonb_typeof("texts") = 'object' AND octet_length("texts"::text) <= 100000);
 
 ALTER TABLE "invitee_questions"
     ADD COLUMN "texts" JSONB NOT NULL DEFAULT '{}',

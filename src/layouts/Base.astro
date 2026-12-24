@@ -232,7 +232,7 @@ const structured = indexable
           <span data-brand-text={schedulingBy}>{schedulingBy.replace('{name}', () => name)}</span>
         </a>
         {privacyUrl && <a href={privacyUrl} rel="noopener noreferrer" target="_blank">{language ? language.t('page.privacy') : 'Privacy'}</a>}
-        {language && language.langs.length > 1 && <LanguageSelect language={language} save={languageSave} />}
+        {language && language.langs.length > 1 && (languageSave || !language.kept) && <LanguageSelect language={language} save={languageSave} />}
       </footer>
     ) : (
     <MeadowRiseFooter

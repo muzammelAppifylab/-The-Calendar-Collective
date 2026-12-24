@@ -50,14 +50,14 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
               <label class="bk-check" for={id}>
                 <input id={id} name={`answers.${q.id}`} type="checkbox" value="true" />
                 <span>
-                  {q.label} {must}
+                  <bdi>{q.label}</bdi> {must}
                 </span>
               </label>
             </div>
           ) : q.kind === 'radio' || q.kind === 'checkboxes' ? (
             <fieldset class="field bk-choices bk-options" id={id} data-group {...at} hidden={Boolean(q.showIf)} aria-describedby={q.kind === 'checkboxes' ? `${id}-hint` : undefined}>
               <legend>
-                {q.label} {must}
+                <bdi>{q.label}</bdi> {must}
               </legend>
               {q.kind === 'checkboxes' && (
                 <p class="field-hint" id={`${id}-hint`}>
@@ -67,14 +67,14 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
               {q.options.map((option, i) => (
                 <label class="bk-choice" for={`${id}-${i}`}>
                   <input id={`${id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
-                  <span>{option}</span>
+                  <span><bdi>{option}</bdi></span>
                 </label>
               ))}
             </fieldset>
           ) : (
             <div class="field" {...at} hidden={Boolean(q.showIf)}>
               <label for={id}>
-                {q.label} {must}
+                <bdi>{q.label}</bdi> {must}
               </label>
               {q.kind === 'long_text' ? (
                 <textarea id={id} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />

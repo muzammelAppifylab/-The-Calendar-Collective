@@ -1,5 +1,5 @@
 import {siteFetch} from '../../platform/browser';
-import {isLang, LANG_COOKIE, LANG_PARAM} from './languages';
+import {fromHeader, isLang, LANG_COOKIE, LANG_PARAM} from './languages';
 
 /**
  * BROWSER: the language select (`LanguageSelect.astro`). The choice is a cookie this script sets, so no answer of the site
@@ -23,7 +23,8 @@ export function bindLanguage(): void {
   const url = new URL(window.location.href);
   const named = url.searchParams.get(LANG_PARAM);
   if (named !== null && !embedded) {
-    if (isLang(named) && named === select.dataset.language) keep(named);
+    const shown = select.dataset.language;
+    if (isLang(shown) && fromHeader(named, [shown])) keep(shown);
     url.searchParams.delete(LANG_PARAM);
     // As typed otherwise: `?link` stays without a `=`.
     const rest = url.searchParams.toString().replace(/(^|&)link=(&|$)/, '$1link$2');

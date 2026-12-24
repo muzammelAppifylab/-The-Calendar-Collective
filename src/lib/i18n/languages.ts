@@ -92,5 +92,6 @@ export const langCookieOf = (cookies: string | null | undefined): string | null 
 
 /** Their own choice (the address, then the cookie), else the browser's language, else the owner's default. */
 export function chooseLanguage(ask: {param?: string | null; cookies?: string | null; header?: string | null}, langs: readonly Lang[]): Lang {
-  return offeredOne(ask.param, langs) ?? offeredOne(langCookieOf(ask.cookies), langs) ?? fromHeader(ask.header, langs) ?? langs[0] ?? SOURCE;
+  // The address may be typed by hand, on another website: `pt`, `ES` and `es-MX` are understood as the browser's are.
+  return fromHeader(ask.param, langs) ?? offeredOne(langCookieOf(ask.cookies), langs) ?? fromHeader(ask.header, langs) ?? langs[0] ?? SOURCE;
 }

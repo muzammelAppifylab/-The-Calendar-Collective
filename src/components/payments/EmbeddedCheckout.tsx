@@ -1,4 +1,4 @@
-import {loadStripe, type Stripe, type StripeElements} from '@stripe/stripe-js';
+import {loadStripe, type Stripe, type StripeElementLocale, type StripeElements} from '@stripe/stripe-js';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {ALREADY_PAID_CODE, type CheckoutError, type CheckoutResult, CheckoutSession, type CheckoutState, NOT_LOADED, type PaymentStep, TRIAL_USED_CODE, TRIAL_USED_MESSAGE} from '../../lib/checkout-session';
@@ -30,6 +30,8 @@ export interface EmbeddedCheckoutProps {
   payLabel?: string;
   /** What it says, on a page in another language; none = English. */
   words?: CheckoutWords;
+  /** The page's language, for the provider's own form; none = the browser's. */
+  lang?: string;
 }
 
 const ENGLISH = {
@@ -73,6 +75,9 @@ const problemOf = (error: CheckoutError, words: CheckoutWords | undefined): stri
     ? words.notLoaded
     : words.notOpened;
 
+/** Stripe's form has no Bangla: it then follows the browser. */
+const stripeLocale = (lang: string) => (lang === 'bn' ? 'auto' : lang) as StripeElementLocale;
+
 /** The site's accent colour, so the provider's form matches (falls back to the provider's own). */
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || undefined;
 
@@ -114,7 +119,7 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
       </p>
     );
   }
-  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} words={words} />;
+  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} words={words} lang={props.lang} />;
   if (state.status === 'redirecting' && step?.kind === 'window') {
     return (
       <div className="embedded-checkout" aria-live="polite">
@@ -169,7 +174,7 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
   );
 }
 
-function ElementForm({step, payLabel, words}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string; words: CheckoutWords}) {
+function ElementForm({step, payLabel, words, lang}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string; words: CheckoutWords; lang?: string}) {
   const mountRef = useRef<HTMLDivElement>(null);
   const stripeRef = useRef<{stripe: Stripe; elements: StripeElements} | null>(null);
   const [ready, setReady] = useState(false);
@@ -182,7 +187,7 @@ function ElementForm({step, payLabel, words}: {step: Extract<PaymentStep, {kind:
       setError(words.cantShow);
       return;
     }
-    loadStripe(step.publishableKey, step.gatewayAccountId ? {stripeAccount: step.gatewayAccountId} : undefined)
+    loadStripe(step.publishableKey, {...(step.gatewayAccountId ? {stripeAccount: step.gatewayAccountId} : {}), ...(lang ? {locale: stripeLocale(lang)} : {})})
       .then(stripe => {
         if (cancelled || !stripe || !mountRef.current) return;
         const color = accent();
@@ -196,7 +201,7 @@ function ElementForm({step, payLabel, words}: {step: Extract<PaymentStep, {kind:
     return () => {
       cancelled = true;
     };
-  }, [step.gateway, step.clientSecret, step.publishableKey, step.gatewayAccountId]);
+  }, [step.gateway, step.clientSecret, step.publishableKey, step.gatewayAccountId, lang]);
 
   async function pay() {
     if (pending || !ready || !stripeRef.current) return;

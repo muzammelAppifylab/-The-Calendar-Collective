@@ -112,7 +112,7 @@ const paragraphs = a.description
             <span class="visually-hidden">{t('word.rating')}</span>
           </dt>
           <dd>
-            {rating[0]}<span class="num">{averageText(a.rating.average)}</span>{rating[1]}<span class="fact-hint">{t('rating.from', {count: a.rating.count})}</span>
+            {rating[0]}<span class="num">{averageText(a.rating.average, t.tag)}</span>{rating[1]}<span class="fact-hint">{t('rating.from', {count: a.rating.count})}</span>
           </dd>
         </div>
       )

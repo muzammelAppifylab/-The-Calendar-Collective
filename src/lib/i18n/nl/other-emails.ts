@@ -25,6 +25,7 @@ export const otherEmails: Same<typeof source> = {
 
   'mail.wait.subject': 'U staat op de wachtlijst: {title}',
   'mail.wait': 'U staat op de wachtlijst voor {title}, van {from} tot en met {until}. We mailen u als er op deze dagen een tijd vrijkomt.',
+  'mail.waitDay': 'U staat op de wachtlijst voor {title} op {day}. We mailen u als er die dag een tijd vrijkomt.',
   'mail.wait.page': 'Open de pagina hieronder om uw plek te bekijken of u af te melden. Hebt u hier niet om gevraagd? Meld u daar dan af.',
   'mail.offer.subject': 'Er is een tijd vrijgekomen: {title}',
   'mail.offer': 'Er is een tijd vrijgekomen voor {title}: {when}.',

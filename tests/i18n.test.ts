@@ -291,6 +291,11 @@ describe('which language', () => {
     expect(chooseLanguage({header: 'es'}, ['en'])).toBe('en');
   });
 
+  it('understands a language typed by hand in the address', () => {
+    const asked = (param: string) => chooseLanguage({param, header: 'ar'}, ['en', 'es', 'ar', 'pt-BR']);
+    expect(['es', 'ES', 'es-MX', 'pt', 'pt-br', 'fr', '<b>', ''].map(asked)).toEqual(['es', 'es', 'es', 'pt-BR', 'pt-BR', 'ar', 'ar', 'ar']);
+  });
+
   it('knows only its own languages in the settings', () => {
     expect(offered(null)).toEqual(['en']);
     expect(offered({})).toEqual(['en']);

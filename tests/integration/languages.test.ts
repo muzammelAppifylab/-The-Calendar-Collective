@@ -79,8 +79,8 @@ describe.skipIf(!DATABASE_URL)('languages for clients (integration, real Postgre
     expect(confirmed!.text).toContain(formatWhen(b.startsAt, 'Europe/Madrid', 'es'));
     expect(confirmed!.html).toContain('lang="es"');
     expect(confirmed!.text).not.toMatch(/Your booking|When:|Join:|Hi Maria/);
-    // The host reads the dashboard's language.
-    expect(emails.filter(e => e.to !== 'maria@example.test' && /booking/i.test(e.subject ?? '')).every(e => !/reserva/i.test(`${e.subject}${e.text}`))).toBe(true);
+    // Nobody else is written to here; that a host reads English is in owner-words.test.ts.
+    expect(emails.filter(e => e.to !== 'maria@example.test' && e.path?.startsWith('/book'))).toEqual([]);
 
     // The booking's own page reads what it was made in, for anybody who opens the link.
     const view = await visitor().get(`/site-api/bookings/by-token/${tokenOf('maria@example.test')}`);

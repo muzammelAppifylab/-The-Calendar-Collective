@@ -62,7 +62,7 @@ export const otherErrors: Same<typeof source> = {
   'err.event.letGo': 'لم تعد هذه المقاعد محجوزة لك. سجّل مرة أخرى من صفحة الفعالية.',
   'err.event.noRoom': 'هذه التذكرة لا تفتح غرفة.',
   'err.event.early': 'لم تبدأ بعد. حاول مرة أخرى بعد دقيقة.',
-  'err.event.roomClosed': 'أُغلقت الغرفة. يمكن لـ{@host} فتحها من جديد.',
+  'err.event.roomClosed': 'أُغلقت الغرفة. بإمكان {@host} فتحها من جديد.',
   'err.event.roomDown': 'الغرفة لا تستجيب. حاول مرة أخرى بعد دقيقة.',
   'err.event.cantLeave': 'لا يمكن إعادة هذه التذكرة من هنا. تواصل معنا بدلًا من ذلك.',
 };

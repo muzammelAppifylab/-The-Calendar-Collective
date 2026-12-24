@@ -84,6 +84,8 @@ export interface PageLanguage extends ClientLanguage {
   dir: 'ltr' | 'rtl';
   /** All offered, the default first: more than one = there is something to choose. */
   langs: Lang[];
+  /** What the page is about has its language already: a choice here would change nothing, unless it is kept there (`save`). */
+  kept: boolean;
   /** English and nothing else offered: the page is as it was without languages. */
   plain: boolean;
   /** For the page's own scripts. */
@@ -101,8 +103,9 @@ const only = (texts: Catalogue, groups: readonly string[]): Catalogue => Object.
  */
 export function pageLanguage(request: Request, settings: (LanguageSettings & OwnWords) | null | undefined, known?: string | null, scripts: readonly string[] | null = null): PageLanguage {
   const langs = offered(settings);
+  const kept = offeredOne(known, langs);
   const lang =
-    offeredOne(known, langs) ??
+    kept ??
     chooseLanguage({param: new URL(request.url).searchParams.get(LANG_PARAM), cookies: request.headers.get('cookie'), header: request.headers.get('accept-language')}, langs);
   const roles = rolesOf(lang, settings);
   const {browser} = TEXTS[lang];
@@ -113,6 +116,7 @@ export function pageLanguage(request: Request, settings: (LanguageSettings & Own
     ...clientLanguage(lang, settings),
     dir: dirOf(lang),
     langs,
+    kept: kept !== null,
     plain: englishOnly(langs),
     texts: {lang, texts, ...(roles ? {roles} : {})},
     scripts,

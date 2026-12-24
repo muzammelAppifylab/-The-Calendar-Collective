@@ -44,7 +44,9 @@ const title = page ? (page.offer ? t('waiting.opened') : t('waiting.on')) : miss
 const lede = page
   ? page.offer
     ? t('waiting.book')
-    : t('waiting.text', {from: day(page.from), until: day(page.until)})
+    : page.from === page.until
+      ? t('waiting.textDay', {day: day(page.from)})
+      : t('waiting.text', {from: day(page.from), until: day(page.until)})
   : missing
     ? t('waiting.gone')
     : t('page.ourSide');

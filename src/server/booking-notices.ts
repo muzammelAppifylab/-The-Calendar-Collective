@@ -214,6 +214,8 @@ export async function sendNotice(notice: Notice): Promise<void> {
   // The owner hears of a problem only they can fix (the dashboard's notice).
   await noteEmailProblem(sent.problem);
   // The problem only: the message can hold an address.
+  // This key went out already, and its words changed between two tries (a title, a language): it was sent.
+  if (sent.problem === 'conflict') return console.warn('[bookings] this email was sent before, in other words');
   if (RETRY.has(sent.problem)) throw new Error(`A booking email was not sent yet (${sent.problem}).`);
   throw new DontRetry(`A booking email was not sent (${sent.problem}).`);
 }
