@@ -2,7 +2,11 @@ import type {LanguageTexts} from '../translate';
 import {browser} from './browser';
 import {emails} from './emails';
 import {errors} from './errors';
+import {otherEmails} from './other-emails';
+import {otherErrors} from './other-errors';
+import {otherPages} from './other-pages';
 import {pages} from './pages';
+import {scripts} from './scripts';
 
 /** `coach` → `coachs`, `neveu` → `neveux`, `compagnon de voyage` → `compagnons de voyage`. */
 function many(word: string): string {
@@ -11,8 +15,9 @@ function many(word: string): string {
 }
 
 export const texts: LanguageTexts = {
-  all: {...browser, ...pages, ...emails, ...errors},
+  all: {...browser, ...pages, ...emails, ...errors, ...scripts, ...otherPages, ...otherEmails, ...otherErrors},
   browser,
+  scripts,
   roles: {host: 'hôte', guest: 'invité', guests: 'invités', appointment: 'rendez-vous'},
   many,
 };
