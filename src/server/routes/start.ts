@@ -66,7 +66,8 @@ export async function start(c: Context, db: PrismaClient, input: {form: string; 
         answers: answers as unknown as Prisma.InputJsonValue,
         email: answers.find(a => a.kind === 'email' && a.value)?.value.toLowerCase() ?? null,
         ruleId: d.won.id || null,
-        ruleName: d.won.name,
+        // A rule without a name goes by its place at that moment ('' = "otherwise").
+        ruleName: d.won.name || (d.at === null ? '' : `Rule ${d.at + 1}`),
         toKind: d.answer.to === 'PAGE' ? d.used.to : d.answer.to,
         toLabel: d.label,
         ...(d.answer.to === 'SERVICE' ? {appointmentId: d.appointmentId, tagIds: d.used.tags, nobody: d.used.nobody, nobodyText: d.used.nobodyText} : {}),

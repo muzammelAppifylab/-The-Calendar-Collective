@@ -302,6 +302,13 @@ describe.skipIf(!DATABASE_URL)('forms that send people to the right place (integ
   describe('the history', () => {
     const history = async (query = '', who = admin) => (await who.get(`/site-api/routing/${form.id}/history${query}`)).json as {items: {id: string; rule: string; label: string; email: string | null; bookingId: number | null; answers: {label: string; value: string}[]}[]; nextBefore: string | null};
 
+    it('a rule without a name goes by its place, never as "otherwise"', async () => {
+      await db.routingRule.update({where: {id: form.rules[1]!.id}, data: {name: ''}});
+      await sent({Topic: 'Tax', Email: 'ann@example.test'});
+      await sent({Topic: 'Other'});
+      expect((await history()).items.map(r => r.rule)).toEqual(['', 'Rule 2']);
+    });
+
     it('who, which rule, where to, booked or not; filters, pages, numbers; addresses hidden without the permission', async () => {
       const {token} = await sent({Topic: 'Tax', Email: 'ann@example.test'});
       await sent({Topic: 'Law', Email: 'bea@example.test'});

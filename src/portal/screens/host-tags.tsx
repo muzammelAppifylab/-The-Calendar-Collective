@@ -67,7 +67,7 @@ function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; kinds: s
           </Button>
         </>
       }>
-      <div className="form-stack">
+      <div className="form-stack appt-form">
         <Field id="f-kind" label="Kind" error={form.error('kind')} hint="Like Language, Skill or Region.">
           <input {...form.field('kind')} type="text" autoComplete="off" maxLength={L.kind} list="tag-kinds" />
         </Field>

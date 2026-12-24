@@ -3647,6 +3647,11 @@ legend > .field-label-row {
   overflow-y: auto;
 }
 
+/* A short list that is always seen whole. */
+.limit-services[data-whole] {
+  max-height: none;
+}
+
 .limit-group {
   display: flex;
   align-items: flex-start;
@@ -3733,20 +3738,6 @@ legend > .field-label-row {
   margin-top: var(--space-3);
 }
 
-/* ---- Users: the people of a team ---- */
-.team-form .pool-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-}
-
-.team-form .pool-row > span:first-child {
-  flex: 1 1 10rem;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-
 /* ---- Appointment form: a part the admin set in the template ---- */
 .appt-form .form-locked {
   display: grid;
@@ -3772,6 +3763,12 @@ legend > .field-label-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
+}
+
+.screen-appointments .tab-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
 }
 
 /* ---- Users: what hosts speak or know, under the teams ---- */

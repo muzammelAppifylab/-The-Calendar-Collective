@@ -333,6 +333,10 @@
   margin: 0;
 }
 
+.appt-form :is(.form-section, .form-stack, .question-row) > p.muted {
+  margin: 0;
+}
+
 .appt-form .field > label,
 .appt-form .field-label {
   font-weight: 600;
@@ -376,6 +380,11 @@
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.appt-form .pool-actions {
+  display: flex;
+  align-items: center;
 }
 
 .appt-form .pool-controls {

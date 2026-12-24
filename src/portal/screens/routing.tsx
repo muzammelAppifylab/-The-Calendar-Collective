@@ -152,12 +152,12 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
     onError: error => toast.danger(error.message),
   });
   const columns: Column<HistoryRow>[] = [
-    {key: 'when', header: 'When', width: 'shrink', cell: r => <span className="num">{formatWhen(r.at)}</span>},
     {
       key: 'answers',
       header: 'Answers',
       cell: r => (
         <ul className="routing-answers">
+          <li className="muted num">{formatWhen(r.at)}</li>
           {r.answers.map((a, i) => (
             <li key={i}>
               <span className="muted">{a.label}:</span> {a.value || <span className="muted">no answer</span>}

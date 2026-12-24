@@ -42,26 +42,32 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
         <p className="muted">An admin looks after this team’s services, bookings, hours and clients. They can’t change the team or reach anything outside it.</p>
         {members.map((m, i) => (
           <div key={m.userId} className="pool-row">
-            <span>
+            <span className="pool-name">
               {m.name} {!m.active && <Badge tone="warning">Suspended</Badge>}
             </span>
-            <Checkbox label="Admin of this team" checked={m.isAdmin} onChange={isAdmin => change(m.userId, {isAdmin})} />
-            <IconButton icon="arrow-up" size="sm" label={`Move ${m.name} up`} disabled={i === 0} onClick={() => up(i)} />
-            <Button variant="ghost" onClick={() => setMembers(members.filter(x => x.userId !== m.userId))} aria-label={`Remove ${m.name}`}>
-              Remove
-            </Button>
+            <span className="pool-actions">
+              <IconButton icon="arrow-up" size="sm" label={`Move ${m.name} up`} disabled={i === 0} onClick={() => up(i)} />
+              <Button variant="ghost" size="sm" onClick={() => setMembers(members.filter(x => x.userId !== m.userId))} aria-label={`Remove ${m.name}`}>
+                Remove
+              </Button>
+            </span>
+            <div className="pool-controls">
+              <Checkbox label="Admin of this team" checked={m.isAdmin} onChange={isAdmin => change(m.userId, {isAdmin})} />
+            </div>
           </div>
         ))}
         {people.error ? (
           <ErrorNote error={people.error} title="The people could not load" />
         ) : (
-          <Select
-            aria-label="Add somebody"
-            value=""
-            onChange={event => add(event.target.value)}
-            disabled={people.isPending || members.length >= L.members}
-            options={[{value: '', label: people.isPending ? 'Loading…' : members.length >= L.members ? `At most ${L.members} people` : 'Add somebody…'}, ...free.map(p => ({value: String(p.id), label: p.name}))]}
-          />
+          <div className="pool-add">
+            <Select
+              aria-label="Add somebody"
+              value=""
+              onChange={event => add(event.target.value)}
+              disabled={people.isPending || members.length >= L.members}
+              options={[{value: '', label: people.isPending ? 'Loading…' : members.length >= L.members ? `At most ${L.members} people` : 'Add somebody…'}, ...free.map(p => ({value: String(p.id), label: p.name}))]}
+            />
+          </div>
         )}
         {stuck.length > 0 && (
           <Notice tone="warning">{`${stuck.map(m => m.name).join(', ')} can’t see bookings yet, so being an admin here does nothing. Give them a role like Host first.`}</Notice>
@@ -136,7 +142,7 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
       ) : loading ? (
         <LoadingBlock rows={4} />
       ) : (
-        <div className="form-stack team-form">
+        <div className="form-stack appt-form">
           <Field id="f-name" label="Name" error={form.error('name')}>
             <input {...form.field('name')} type="text" autoComplete="off" maxLength={L.name} placeholder="Sales" />
           </Field>

@@ -91,7 +91,7 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
         <LoadingBlock rows={5} />
       ) : (
         <ReadOnlyFields readOnly={readOnly}>
-          <div className="form-stack">
+          <div className="form-stack appt-form">
             <fieldset className="form-section">
               <legend>Who has it</legend>
               <div className="form-stack">
@@ -135,7 +135,7 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
             <fieldset className="form-section">
               <legend>The same for everybody</legend>
               <p className="muted">Ticked: only the template changes it, on every copy at once. Not ticked: each host sets their own.</p>
-              <div className="limit-services" role="group" aria-label="What is the same for everybody">
+              <div className="limit-services" data-whole="" role="group" aria-label="What is the same for everybody">
                 {MANAGED_PARTS.map(p => (
                   <Checkbox key={p.part} label={p.label} checked={locks.includes(p.part)} onChange={on => setLocks(current => (on ? [...current, p.part] : current.filter(x => x !== p.part)))} />
                 ))}
