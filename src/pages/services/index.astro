@@ -17,6 +17,7 @@ import type {EventCard} from '../../lib/events';
 import {priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
 import {listPrices} from '../../platform/payments';
+import {inLanguage} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
@@ -35,7 +36,7 @@ const [{site, viewer}, found, selling, events, settings] = await Promise.all([
 // No script of this page says anything.
 const language = pageLanguage(Astro.request, settings?.settings, null, []);
 const {t} = language;
-const services = found?.services ?? null;
+const services = found?.services.map(s => inLanguage(s, language.lang)) ?? null;
 if (!services) {
   Astro.response.status = 503;
   Astro.response.headers.set('Retry-After', '60');

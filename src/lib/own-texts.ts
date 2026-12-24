@@ -53,6 +53,13 @@ export function textsOf(texts: unknown, fields?: readonly string[]): {texts?: Ow
   return kept.length ? {texts: Object.fromEntries(kept)} : {};
 }
 
+/** What a list of services tells of one, as much of its description as the list shows. */
+export function listTexts(texts: unknown, length = 200): {texts?: OwnTexts} {
+  const kept = textsOf(texts, ['title', 'description']).texts;
+  if (!kept) return {};
+  return {texts: {...kept, ...(kept.description ? {description: Object.fromEntries(Object.entries(kept.description).map(([lang, text]) => [lang, text.slice(0, length)]))} : {})}};
+}
+
 /** "Spanish", "Brazilian Portuguese": for the dashboard. */
 export const englishName = (lang: Lang): string => new Intl.DisplayNames('en', {type: 'language'}).of(lang) ?? lang;
 

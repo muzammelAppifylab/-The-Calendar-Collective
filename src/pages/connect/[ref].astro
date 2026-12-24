@@ -12,6 +12,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import type {ConnectPage} from '../../lib/instant';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
@@ -43,7 +44,7 @@ const lede = page ? t('talk.keepOpen') : missing ? t('talk.askAgain') : t('page.
 <Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-connect={page ? ref : undefined} data-page={page ? JSON.stringify(page) : undefined}>
-      <p class="t-label">{page ? page.title : t('place.PLATFORM_MEETING')}</p>
+      <p class="t-label">{page ? titleIn(page, language.lang) : t('place.PLATFORM_MEETING')}</p>
       <h1 class="t-display-m" tabindex="-1" data-title>{title}</h1>
       <p class="lede" role="status" data-lede>{lede}</p>
       {

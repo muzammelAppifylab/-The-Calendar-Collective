@@ -8,6 +8,7 @@ import {bookingLanguage, type ClientLanguage} from './client-language';
 import {sayYes, stopYes} from './consents';
 import {loadBookingSettings} from './routes/booking-settings';
 import {refHolds, refId, signedRef} from './signed-ref';
+import {titleIn} from '../lib/own-texts';
 
 /**
  * "Email me once if I don't finish booking" (`platform_settings.unfinished_enabled`, off by default; FEATURE-LIST C36). It
@@ -61,7 +62,7 @@ export async function noteUnfinished(db: PrismaClient, input: UnfinishedInput, a
   if (row) await sayYes(db, {email, kind: 'unfinished', wording: bookingLanguage(input.locale, await loadBookingSettings(db)).t('unfinished.offer'), source: 'booking'});
 }
 
-type Due = {id: number; email: string; first_name: string; slug: string; title: string; locale: string | null};
+type Due = {id: number; email: string; first_name: string; slug: string; title: string; texts: unknown; locale: string | null};
 
 /** The 15-minute cleanup's part: who booked meanwhile is dropped, the rest are emailed once, old rows go. */
 export async function sendUnfinished(db: PrismaClient): Promise<number> {
@@ -72,7 +73,7 @@ export async function sendUnfinished(db: PrismaClient): Promise<number> {
         OR EXISTS (SELECT 1 FROM "users" x JOIN "bookings" b ON b."user_id" = x."id" WHERE x."email" = u."email" AND b."appointment_id" = u."appointment_id" AND b."created_at" >= u."created_at")))`;
   // Off again, or the service is closed: nothing is sent. The email's key is the row's, so a second run sends nothing new.
   const due = await db.$queryRaw<Due[]>`
-    SELECT u."id", u."email", u."first_name", u."locale", a."slug", a."title" FROM "unfinished_bookings" u
+    SELECT u."id", u."email", u."first_name", u."locale", a."slug", a."title", a."texts" FROM "unfinished_bookings" u
     JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE'
     JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
     WHERE u."sent_at" IS NULL AND u."due_at" <= now() AND u."due_at" > now() - interval '20 hours'
@@ -104,7 +105,7 @@ async function sendOne(db: PrismaClient, row: Due, {lang, t}: ClientLanguage): P
       text: `${text}\n\n{{link}}`,
       html: noticeHtml(text, [], 'https://link.invalid/', t('mail.unfinished.open'), lang).replace('https://link.invalid/', '{{link}}'),
       template: {ref: `unfinished-booking${lang === SOURCE ? '' : `-${lang}`}${nameless ? '-nameless' : ''}`, variables: [{name: 'first_name', default: 'there'}, {name: 'service'}, {name: 'link', required: true, url: true}]},
-      variables: {first_name: row.first_name, service: row.title, link},
+      variables: {first_name: row.first_name, service: titleIn(row, lang), link},
       tags: ['booking'],
       idempotencyKey: `unfinished-${row.id}`,
     });

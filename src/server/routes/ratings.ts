@@ -10,6 +10,7 @@ import {clearPublicRating, ratedBookingId, saveRating, tellLowRatings} from '../
 import {answerIn} from '../client-language';
 import {loadBookingSettings} from './booking-settings';
 import {invalid, overLimit, tooMany} from './bookings';
+import {textsOf} from '../../lib/own-texts';
 
 /**
  * A client rates one visit, from the link in the email after it (docs/API.md; src/server/ratings.ts). PUBLIC: the signed
@@ -37,7 +38,7 @@ async function pageOf(db: PrismaClient, ref: string): Promise<{id: number; appoi
   if (!id || !(await loadBookingSettings(db)).ratingsEnabled) return null;
   const b = await db.booking.findFirst({
     where: {id, status: 'CONFIRMED', erasedAt: null},
-    select: {appointmentId: true, startsAt: true, endsAt: true, timezone: true, locale: true, appointment: {select: {title: true}}, rating: {select: {stars: true, comment: true, createdAt: true}}},
+    select: {appointmentId: true, startsAt: true, endsAt: true, timezone: true, locale: true, appointment: {select: {title: true, texts: true}}, rating: {select: {stars: true, comment: true, createdAt: true}}},
   });
   const state = b && rateState({endsAt: b.endsAt, ratedAt: b.rating?.createdAt ?? null});
   if (!b || !state || state === 'early') return null;
@@ -46,6 +47,7 @@ async function pageOf(db: PrismaClient, ref: string): Promise<{id: number; appoi
     appointmentId: b.appointmentId,
     page: {
       title: b.appointment.title,
+      ...textsOf(b.appointment.texts, ['title']),
       startsAt: b.startsAt.toISOString(),
       timezone: b.timezone,
       state,

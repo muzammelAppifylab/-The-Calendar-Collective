@@ -3,6 +3,7 @@ import {CONNECT_LIMITS as L, type ConnectMine, type ConnectPage} from '../lib/in
 import type {PrismaClient} from '../platform/db';
 import {joinPath, manageLinkToken} from './booking-notices';
 import {signedRef} from './signed-ref';
+import {textsOf} from '../lib/own-texts';
 
 /**
  * "Connect now" (routes/connect.ts): a client asks to talk to whoever is free. A host says "I'm available now" in the
@@ -88,10 +89,10 @@ export async function connectPath(id: number): Promise<string | null> {
 /** The waiting page; asking keeps it alive. Null: no such request. */
 export async function connectPage(db: PrismaClient, id: number): Promise<ConnectPage | null> {
   await db.$executeRaw`UPDATE "connect_requests" SET "seen_at" = now() WHERE "id" = ${id} AND "status" = 'waiting' AND "created_at" > ${WAITED}`;
-  const r = await db.connectRequest.findUnique({where: {id}, select: {status: true, bookingId: true, createdAt: true, locale: true, appointment: {select: {title: true, slug: true}}}});
+  const r = await db.connectRequest.findUnique({where: {id}, select: {status: true, bookingId: true, createdAt: true, locale: true, appointment: {select: {title: true, texts: true, slug: true}}}});
   if (!r) return null;
   const until = new Date(r.createdAt.getTime() + L.waitSec * 1000);
-  const page = {title: r.appointment.title, slug: r.appointment.slug, until: until.toISOString(), ...(r.locale ? {language: r.locale} : {})};
+  const page = {title: r.appointment.title, ...textsOf(r.appointment.texts, ['title']), slug: r.appointment.slug, until: until.toISOString(), ...(r.locale ? {language: r.locale} : {})};
   if (r.status === 'taken' && r.bookingId) {
     const b = await db.booking.findUnique({where: {id: r.bookingId}, select: {id: true, version: true, status: true, manageTokenHash: true}});
     const token = b?.status === 'CONFIRMED' ? await manageLinkToken(db, b) : null;

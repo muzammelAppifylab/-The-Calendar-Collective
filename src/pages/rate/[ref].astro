@@ -13,6 +13,7 @@ import {themeAttr} from '../../lib/booking-page';
 import {dateTag} from '../../lib/i18n/dates';
 import {RATING_LIMITS, type RatePage, STARS} from '../../lib/ratings';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
@@ -59,7 +60,7 @@ const given = said && STARS.find(s => s.value === said.stars);
       {
         page ? (
           <p class="lede">
-            {page.title}
+            {titleIn(page, language.lang)}
             <br />
             {day(page.startsAt, page.timezone)}
           </p>

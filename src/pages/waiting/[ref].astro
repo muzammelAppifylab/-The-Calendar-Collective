@@ -14,6 +14,7 @@ import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {WaitingPage} from '../../lib/instant';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
@@ -53,7 +54,7 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
 <Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-waitlist={page ? ref : undefined}>
-      <p class="t-label">{page ? page.title : t('waiting.list')}</p>
+      <p class="t-label">{page ? titleIn(page, language.lang) : t('waiting.list')}</p>
       <h1 class="t-display-m" tabindex="-1" data-title>{title}</h1>
       <p class="lede" role="status" data-lede>{lede}</p>
       {

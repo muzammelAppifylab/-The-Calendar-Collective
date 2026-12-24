@@ -2,6 +2,7 @@
 /** The services of a host's or a team's page (`/u/<slug>/`, `/team/<slug>/`), each linking to its booking page. */
 import {durationsText, type HostPageAppointment, locationIcon, locationsText} from '../../lib/booking';
 import type {Say} from '../../lib/i18n/translate';
+import {inLanguage} from '../../lib/own-texts';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -20,7 +21,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
     <section aria-labelledby="host-list-title">
       <h2 id="host-list-title" class="visually-hidden">{title}</h2>
       <ul class="host-list">
-        {items.map(a => (
+        {items.map(a => inLanguage(a, t.lang)).map(a => (
           <li class:list={['host-item', tagOf(a.tag)]}>
             <a class="host-link" href={`/book/${encodeURIComponent(a.slug)}/`} data-astro-prefetch>
               <span class="host-item-head">

@@ -1,4 +1,5 @@
 import type {Say} from './i18n/translate';
+import type {OwnTexts} from './own-texts';
 
 /** Payment links and packages: what the pages, the dashboard and the Site API share. Browser-safe. */
 
@@ -103,7 +104,7 @@ export interface PackageOffer {
   validUnit: ValidUnit;
   price: Money;
   /** The services it covers that can be booked now; `slug` null = only with its own link. */
-  services: {title: string; slug: string | null}[];
+  services: {title: string; texts?: OwnTexts; slug: string | null}[];
 }
 
 /** One of the viewer's own packages. */

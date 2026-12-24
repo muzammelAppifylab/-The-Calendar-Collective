@@ -2,6 +2,7 @@ import type {Assignment, LocationKind} from './booking';
 import {dateTag} from './i18n/dates';
 import type {Say} from './i18n/translate';
 import type {LengthPrice} from './prices';
+import type {OwnTexts} from './own-texts';
 
 /** The most services `/services/` lists (one page, one query; a business has a handful). */
 export const SERVICES_MAX = 200;
@@ -10,6 +11,8 @@ export const SERVICES_MAX = 200;
 export interface ServiceListItem {
   slug: string;
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   /** Colour tag 1–6; null = the accent. */
   tag: number | null;
   /** The first 200 characters. */

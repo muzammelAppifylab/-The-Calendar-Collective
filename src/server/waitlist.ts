@@ -13,6 +13,7 @@ import {loadBookingSettings} from './routes/booking-settings';
 import {keepSeat} from './routes/bookings';
 import {signedRef} from './signed-ref';
 import {addDays, dateIn, zonedToUtc} from './slots';
+import {textsOf, titleIn} from '../lib/own-texts';
 
 /**
  * The waiting list of a service that is full (routes/waitlist.ts; `appointments.wait_min`, 0 = none).
@@ -52,7 +53,7 @@ export async function joinList(db: Pick<PrismaClient, '$queryRaw'>, e: {appointm
 
 /** "You are on the list", with their page: how somebody without an account sees or leaves it. The same days again: one email. */
 export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
-  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, replyTo: true}}}});
+  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, texts: true, replyTo: true}}}});
   const path = e && (await waitPath(id));
   if (!e || !path) return;
   const [from, until] = [dayText(e.fromDate), dayText(e.untilDate)];
@@ -68,7 +69,7 @@ export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
     text: [t('mail.dear', {name: '{{name}}'}), t('mail.wait', {title: '{{title}}', from: '{{from}}', until: '{{until}}'}), t('mail.wait.page')].join('\n\n'),
     path,
     key: `waiting-joined-${id}-${from}-${until}`,
-    template: {ref: 'waiting-joined', variables: {name: e.name, title: e.appointment.title, from: say(e.fromDate), until: say(e.untilDate)}},
+    template: {ref: 'waiting-joined', variables: {name: e.name, title: titleIn(e.appointment, language.lang), from: say(e.fromDate), until: say(e.untilDate)}},
   });
 }
 
@@ -83,11 +84,12 @@ export async function leaveList(db: PrismaClient, where: Prisma.WaitlistEntryWhe
 }
 
 export async function waitingPage(db: PrismaClient, id: number): Promise<WaitingPage | null> {
-  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, slug: true, durationMin: true}}}});
+  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, texts: true, slug: true, durationMin: true}}}});
   if (!e) return null;
   const open = e.offerStart && e.offerUntil && e.offerUntil > new Date();
   return {
     title: e.appointment.title,
+    ...textsOf(e.appointment.texts, ['title']),
     from: dayText(e.fromDate),
     until: dayText(e.untilDate),
     offer: open
@@ -163,7 +165,7 @@ export async function offerTimes(db: PrismaClient, appointmentId: number): Promi
 async function tellOffers(db: PrismaClient, appointmentId?: number): Promise<void> {
   const rows = await db.waitlistEntry.findMany({
     where: {told: false, offerUntil: {gt: new Date()}, ...(appointmentId ? {appointmentId} : {})},
-    include: {appointment: {select: {title: true, replyTo: true}}},
+    include: {appointment: {select: {title: true, texts: true, replyTo: true}}},
     orderBy: {id: 'asc'},
     take: 50,
   });
@@ -184,7 +186,7 @@ async function tellOffers(db: PrismaClient, appointmentId?: number): Promise<voi
         text: [t('mail.dear', {name: '{{name}}'}), t('mail.offer', {title: '{{title}}', when: '{{when}}'}), t('mail.offer.keep', {until: '{{until}}'})].join('\n\n'),
         path,
         key: `waiting-${e.id}-${e.offers}`,
-        template: {ref: 'waiting-offer', variables: {name: e.name, title: e.appointment.title, when: formatWhen(e.offerStart!, e.timezone, whenTag(language)), until: formatWhen(e.offerUntil!, e.timezone, whenTag(language))}},
+        template: {ref: 'waiting-offer', variables: {name: e.name, title: titleIn(e.appointment, language.lang), when: formatWhen(e.offerStart!, e.timezone, whenTag(language)), until: formatWhen(e.offerUntil!, e.timezone, whenTag(language))}},
       });
     } catch (error) {
       console.warn(`[waiting list] entry ${e.id}: ${(error as Error).message}`);

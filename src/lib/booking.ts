@@ -774,6 +774,8 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
 export interface HostPageAppointment {
   slug: string;
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   tag: number | null;
   /** The first 200 characters. */
   description: string;

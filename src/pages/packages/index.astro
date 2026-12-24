@@ -18,6 +18,7 @@ import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {type Money, type MyPackage, type PackageOffer, type SaleStatus, validText, visitsText} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
@@ -135,7 +136,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                       {p.services.map((s, i) => (
                         <>
                           {i > 0 && t('comma')}
-                          {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{s.title}</a> : s.title}
+                          {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a> : titleIn(s, language.lang)}
                         </>
                       ))}
                       {afterServices}

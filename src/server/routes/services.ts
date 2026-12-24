@@ -8,6 +8,7 @@ import {withDb} from '../../platform/guards';
 import {legacyLocation} from '../locations';
 import {hostNameFor} from '../owner-address';
 import {durationsOf} from './appointments';
+import {listTexts} from '../../lib/own-texts';
 
 /**
  * What a client can book here, for the public `/services/` page (docs/API.md).
@@ -27,6 +28,7 @@ import {durationsOf} from './appointments';
 type ServiceRow = {
   slug: string;
   title: string;
+  texts: Prisma.JsonValue;
   tag: number | null;
   description: string;
   durationMin: number;
@@ -44,7 +46,7 @@ type ServiceRow = {
 
 export const serviceRoutes = new Hono().get('/', withDb, async c => {
   const rows = await c.var.db.$queryRaw<ServiceRow[]>`
-    SELECT a."slug", a."title", a."tag", left(a."description", 200) AS "description",
+    SELECT a."slug", a."title", a."texts", a."tag", left(a."description", 200) AS "description",
       a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity", a."assignment",
       CASE a."assignment"
         WHEN 'SINGLE' THEN CASE WHEN h."id" IS NOT NULL THEN ARRAY[h."name"::text] END
@@ -74,6 +76,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
     return {
       slug: a.slug,
       title: a.title,
+      ...listTexts(a.texts),
       tag: a.tag ?? null,
       description: a.description,
       durationOptions,

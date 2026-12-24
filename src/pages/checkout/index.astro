@@ -23,6 +23,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {paidWhen, type PaidBooking} from '../../lib/paid-booking';
 import {allowEmbeddedCheckout, type EmbeddedCheckout as Embedded, type PaymentGateway} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
@@ -141,7 +142,7 @@ const words =
           <h1>{t('checkout.title')}</h1>
           {booking && when && (
             <p class="lede">
-              {booking.host && beforeTitle}<strong>{booking.appointment.title}</strong>{booking.host && afterTitle}<br />
+              {booking.host && beforeTitle}<strong>{titleIn(booking.appointment, language.lang)}</strong>{booking.host && afterTitle}<br />
               <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone})
             </p>
           )}
@@ -186,7 +187,7 @@ const words =
         <>
           <h1>{t('checkout.letGo')}</h1>
           <p class="lede">
-            {letGoText[0]}<strong>{booking.appointment.title}</strong>{letGoText[1]}<time datetime={booking.startsAt}>{when.date} · {when.time}</time>{letGoText[2]}
+            {letGoText[0]}<strong>{titleIn(booking.appointment, language.lang)}</strong>{letGoText[1]}<time datetime={booking.startsAt}>{when.date} · {when.time}</time>{letGoText[2]}
           </p>
           <p>
             <a class="button" href={`/book/${booking.appointment.slug}/`}>{t('checkout.choose')}</a> <a href="/dashboard/my-bookings">{t('checkout.bookings')}</a>

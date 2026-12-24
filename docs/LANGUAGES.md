@@ -80,6 +80,7 @@ typed them (not there with one language). A text left empty is what they typed.
   `choiceText` for a choice, `bookingIn` for a booking).
 - It may be in another direction than its page: give its paragraph `dir="auto"`, a name in a sentence `<bdi>`. An email with an
   owner's text says which language that text is in (`noticeHtml`).
+- A list shows part of a description: `listTexts` cuts each language the same (the services, a host's and a team's page).
 - Several of an owner's word ("coaches") follow the rule of the language it was written for.
 - After a change of the default language, what was typed counts as the new default: the group then has the old texts of that
   language too, so they can be put right.

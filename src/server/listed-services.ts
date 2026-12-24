@@ -3,9 +3,11 @@ import {type HostPageAppointment, isLocationKind} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {legacyLocation} from './locations';
 import {durationsOf} from './routes/appointments';
+import {listTexts} from '../lib/own-texts';
 
-type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds'> & {
+type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds' | 'texts'> & {
   paid: boolean;
+  texts: Prisma.JsonValue;
   durationOptions: Prisma.JsonValue;
   /** Null when it has none (saved between Migrate and Deploy): `legacy`. */
   locationKinds: string[] | null;
@@ -23,7 +25,7 @@ export const LISTED = Prisma.sql`a."status" = 'LIVE' AND a."visibility" = 'PUBLI
 /** The listed services `which` says (SQL on `a`), as a host page shows them, in the owner's order. ONE query. */
 export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit: number): Promise<HostPageAppointment[]> {
   const rows = await db.$queryRaw<Row[]>`
-    SELECT a."slug", a."title", a."tag", left(a."description", 200) AS "description", a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions",
+    SELECT a."slug", a."title", a."texts", a."tag", left(a."description", 200) AS "description", a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions",
       a."capacity",
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
@@ -32,6 +34,7 @@ export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit:
   return rows.map(a => ({
     slug: a.slug,
     title: a.title,
+    ...listTexts(a.texts),
     tag: a.tag ?? null,
     description: a.description,
     durationMin: a.durationMin,

@@ -1,3 +1,5 @@
+import type {OwnTexts} from './own-texts';
+
 /**
  * What clients say after a visit (Booking settings › Ratings, off by default): 1 to 5 stars and an optional comment. Shared
  * by the Site API (src/server/ratings.ts), the rating page and the dashboard. Browser-safe: no server imports.
@@ -43,6 +45,8 @@ export function rateState(v: {endsAt: Date; ratedAt: Date | null}, now = Date.no
 /** What the rating page shows (`GET /site-api/ratings/:ref`): the visit, and what this client said. */
 export interface RatePage {
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   startsAt: string;
   timezone: string;
   state: 'open' | 'over';

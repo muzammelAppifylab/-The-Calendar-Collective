@@ -6,7 +6,9 @@ import {pageLanguage} from '../../src/server/client-language';
 import {runEffectsJob} from '../../src/server/effects';
 import {loadBookingSettings} from '../../src/server/routes/booking-settings';
 import {addDays} from '../../src/server/slots';
+import {sendUnfinished} from '../../src/server/unfinished';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {resetMoney} from './support/money';
 
 /**
  * What the owner writes in the languages they offer, and their corrections of ours, against a real Postgres
@@ -54,12 +56,13 @@ describe.skipIf(!DATABASE_URL)('the owner’s words in each language (integratio
   afterAll(() => db.$disconnect());
   beforeEach(async () => {
     await resetDatabase();
+    resetMoney();
     owner = await ownerSignedIn(app, undefined, '203.0.113.1');
     host = await signedIn(app, 'host@example.test', undefined, '203.0.113.2');
     member = await signedIn(app, 'member@example.test', undefined, '203.0.113.3');
     await owner.get('/site-api/me');
     const role = await db.role.upsert({where: {slug: 'host'}, create: {slug: 'host', name: 'host'}, update: {}, select: {id: true}});
-    const perms = await db.permission.findMany({where: {codename: {in: ['site:appointment:manage_own', 'site:booking:read_own', 'site:booking:manage_own']}}, select: {id: true}});
+    const perms = await db.permission.findMany({where: {codename: {in: ['site:appointment:manage_own', 'site:booking:read_own', 'site:booking:manage_own', 'site:host_profile:manage_own']}}, select: {id: true}});
     await db.rolePermission.createMany({data: perms.map(p => ({roleId: role.id, permissionId: p.id})), skipDuplicates: true});
     await db.userRole.create({data: {userId: await userId('host@example.test'), roleId: role.id}});
   });
@@ -226,5 +229,68 @@ describe.skipIf(!DATABASE_URL)('the owner’s words in each language (integratio
     // The template changes: the locked part follows, what the host wrote stays.
     expect((await edit(t.id, {texts: {title: {es: 'La primera'}, description: {es: 'Otra cosa'}}})).status).toBe(200);
     expect((await read()).texts).toEqual({title: {es: 'La primera'}, description: {es: 'Yo'}});
+  });
+
+  it('the pages that list services: every service, the host’s, the team’s and the packages; its description no longer than the list shows', async () => {
+    await offer('es', 'ar');
+    const long = 'Relájate '.repeat(40).trim();
+    const team = (await owner.post('/site-api/groups', {name: 'Sales', slug: 'sales', pageOn: true, members: [{userId: await userId('host@example.test'), isAdmin: false}]})).json.group as {id: number};
+    expect((await host.request('PUT', '/site-api/hosts/manage', {slug: 'host-one', bio: '', timezone: 'UTC'})).status).toBe(200);
+    const mine = await make({description: 'Relax', texts: {title: {es: 'Primera llamada', ar: 'المكالمة الأولى'}, description: {es: long}}}, host);
+    await make({title: 'Plain'}, host);
+    await db.appointment.update({where: {id: mine.id}, data: {groupId: team.id}});
+    const wanted = {title: 'Intro call', texts: {title: {es: 'Primera llamada', ar: 'المكالمة الأولى'}, description: {es: long.slice(0, 200)}}};
+    const lists: [string, (json: any) => any[]][] = [['/site-api/services', j => j.services], ['/site-api/hosts/host-one', j => j.host.appointments], ['/site-api/groups/page/sales', j => j.team.appointments]];
+    for (const [path, of] of lists) {
+      const found = await visitor().get(path);
+      expect(found.status, path).toBe(200);
+      const items = of(found.json);
+      expect(items.find(a => a.slug === 'intro-call'), path).toMatchObject(wanted);
+      const plain = items.find(a => a.slug === 'plain');
+      if (plain) expect(plain, path).not.toHaveProperty('texts');
+    }
+    const pack = await owner.post('/site-api/packages/admin', {name: '3 calls', description: '', visits: 3, priceKey: 'long-50', validFor: 6, validUnit: 'MONTHS', serviceIds: [mine.id], onSale: true});
+    expect(pack.status, JSON.stringify(pack.json)).toBe(201);
+    expect(((await visitor().get('/site-api/packages')).json.items as any[])[0].services).toEqual([{title: 'Intro call', texts: {title: wanted.texts.title}, slug: 'intro-call'}]);
+  });
+
+  it('the waiting list, talk now, a booking not finished and "how was it": the page has the title in each language, the email is in the client’s', async () => {
+    await offer('es');
+    expect((await owner.request('PUT', SETTINGS, {guestBookingEnabled: true, unfinishedEnabled: true, unfinishedHours: 3, ratingsEnabled: true})).status).toBe(200);
+    const weeklyHours = Array.from({length: 7}, (_, weekday) => ({weekday, start: '10:00', end: '11:00'}));
+    await make({meetingUrl: undefined, weeklyHours, waitMin: 30, connectNow: true, texts: {title: {es: 'Primera llamada'}}});
+    const both = {title: 'Intro call', texts: {title: {es: 'Primera llamada'}}};
+    const first = await book({email: 'one@example.test'}, 'es');
+    expect(first.status, JSON.stringify(first.json)).toBe(201);
+    const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+
+    const [on] = slot().split('T');
+    const ask = (name: string, lang?: string) => visitor().request('POST', '/site-api/waiting-list', {appointment: 'intro-call', name, email: `${name.toLowerCase()}@example.test`, timezone: 'UTC', from: on, until: on}, lang ? said(lang) : {});
+    expect((await ask('Maria', 'es')).status).toBe(201);
+    expect((await ask('Ben')).status).toBe(201);
+    await runEffectsJob(db, {});
+    expect(mailTo('maria@example.test').map(m => m.subject)).toEqual(['Estás en la lista de espera: Primera llamada']);
+    expect(mailTo('ben@example.test').map(m => m.subject)).toEqual([expect.stringMatching(/Intro call$/)]);
+    const waiting = /\/waiting\/([^/\s]+)/.exec(mailTo('maria@example.test')[0]!.text!)![1]!;
+    expect((await visitor().get(`/site-api/waiting-list/by-link/${waiting}`)).json).toMatchObject(both);
+
+    expect((await owner.post('/site-api/connect/mine', {on: true})).status).toBe(200);
+    const talk = await visitor().request('POST', '/site-api/connect/requests', {appointment: 'intro-call', name: 'Eva', email: 'eva@example.test', timezone: 'UTC'}, said('es'));
+    expect(talk.status, JSON.stringify(talk.json)).toBe(201);
+    expect((await visitor().get(`/site-api/connect/by-link/${String(talk.json.path).split('/')[2]}`)).json).toMatchObject(both);
+
+    expect((await visitor().request('POST', '/site-api/unfinished-bookings', {appointment: 'intro-call', on: true, email: 'one@example.test', firstName: 'One', lastName: 'B'}, said('es'))).status).toBe(202);
+    await db.$executeRaw`UPDATE "unfinished_bookings" SET "due_at" = now() - interval '1 minute'`;
+    emails.length = 0;
+    expect(await sendUnfinished(db)).toBe(1);
+    expect(mailTo('one@example.test').map(m => m.subject)).toEqual(['¿Terminas tu reserva de Primera llamada?']);
+
+    emails.length = 0;
+    await makeDue();
+    await runEffectsJob(db, {});
+    const rated = mailTo('one@example.test').find(m => /\/rate\//.test(m.text ?? ''));
+    expect(rated?.subject).toBe('¿Qué tal fue Primera llamada?');
+    await db.booking.update({where: {id}, data: {startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000)}});
+    expect((await visitor().get(`/site-api/ratings/${/\/rate\/([^/\s]+)/.exec(rated!.text!)![1]!}`)).json).toMatchObject(both);
   });
 });

@@ -19,6 +19,7 @@ import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToP
 import {clearAppointmentCaches} from './appointments';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
 import {gatewayBody, saleItem, saleSelect} from './pay-links';
+import {textsOf} from '../../lib/own-texts';
 
 /**
  * Packages: visits paid for in advance (docs/API.md, src/server/packages.ts).
@@ -156,14 +157,14 @@ export const packageRoutes = new Hono()
         take: L.packages,
         select: {
           id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
-          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
         },
       }),
       pricesNow(c, db),
     ]);
     const items = rows.flatMap(({priceKey, services, ...p}): PackageOffer[] => {
       const price = prices.get(priceKey);
-      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
+      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
     });
     return c.json({items});
   })
