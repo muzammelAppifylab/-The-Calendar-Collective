@@ -80,9 +80,9 @@ describe('parseAppointment', () => {
 
 describe('parseAnswers', () => {
   const questions = [
-    {id: 1, label: 'Topic', kind: 'select' as const, required: true, options: ['A', 'B']},
-    {id: 2, label: 'Phone', kind: 'phone' as const, required: false, options: []},
-    {id: 3, label: 'Terms', kind: 'checkbox' as const, required: true, options: []},
+    {id: 1, label: 'Topic', kind: 'select' as const, required: true, options: ['A', 'B'], showIf: null},
+    {id: 2, label: 'Phone', kind: 'phone' as const, required: false, options: [], showIf: null},
+    {id: 3, label: 'Terms', kind: 'checkbox' as const, required: true, options: [], showIf: null},
   ];
 
   it('keeps a snapshot with the labels', () => {
@@ -96,12 +96,12 @@ describe('parseAnswers', () => {
   });
 
   const more = [
-    {id: 4, label: 'Interests', kind: 'checkboxes' as const, required: true, options: ['Yoga', 'Pilates', 'Running']},
-    {id: 5, label: 'Level', kind: 'radio' as const, required: false, options: ['New', 'Regular']},
-    {id: 6, label: 'Work email', kind: 'email' as const, required: false, options: []},
-    {id: 7, label: 'Group size', kind: 'number' as const, required: false, options: []},
-    {id: 8, label: 'Start date', kind: 'date' as const, required: false, options: []},
-    {id: 9, label: 'Website', kind: 'url' as const, required: false, options: []},
+    {id: 4, label: 'Interests', kind: 'checkboxes' as const, required: true, options: ['Yoga', 'Pilates', 'Running'], showIf: null},
+    {id: 5, label: 'Level', kind: 'radio' as const, required: false, options: ['New', 'Regular'], showIf: null},
+    {id: 6, label: 'Work email', kind: 'email' as const, required: false, options: [], showIf: null},
+    {id: 7, label: 'Group size', kind: 'number' as const, required: false, options: [], showIf: null},
+    {id: 8, label: 'Start date', kind: 'date' as const, required: false, options: [], showIf: null},
+    {id: 9, label: 'Website', kind: 'url' as const, required: false, options: [], showIf: null},
   ];
 
   it('keeps several ticked choices in the host order, each once', () => {

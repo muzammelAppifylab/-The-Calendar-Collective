@@ -18,6 +18,7 @@ import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
 import {appointmentRoutes, clearHostCaches} from './routes/appointments';
 import {automationRoutes} from './routes/automations';
+import {bannerRoutes} from './routes/banners';
 import {bookingSettingsRoutes} from './routes/booking-settings';
 import {bookingRoutes} from './routes/bookings';
 import {calendarRoutes} from './routes/calendars';
@@ -57,6 +58,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
+ *   POST /banners/...   the picture above a service's booking page routes/banners.ts
  *   *    /hosts/...     host pages (/u/<slug>/), own profile     routes/hosts.ts
  *   GET  /services      what clients can book (/services/)      routes/services.ts
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
@@ -137,6 +139,7 @@ export const app = new Hono()
   .route('/provider-checkout', providerCheckoutRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
+  .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
   .route('/schedules', scheduleRoutes)
   .route('/time-off', timeOffRoutes)

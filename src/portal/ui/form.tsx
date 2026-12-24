@@ -4,6 +4,7 @@ import {
   type ReactElement,
   type ReactNode,
   type SelectHTMLAttributes,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -294,6 +295,30 @@ export function Checkbox({
         {description && <span className="checkbox-description">{description}</span>}
       </span>
     </label>
+  );
+}
+
+/**
+ * A part of a long form that starts closed: its name, one line saying what it is set to now, and its fields once opened.
+ * It opens by itself while something in it is wrong (`invalid`), and stays open after. A native `<details>`, so it opens
+ * in a read-only form too. Stack several in a `.form-groups`.
+ */
+export function FormGroup({title, summary, invalid = false, children}: {title: ReactNode; summary: ReactNode; invalid?: boolean; children: ReactNode}) {
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (invalid) setOpen(true);
+  }, [invalid]);
+  return (
+    <details className="form-group" open={open || invalid} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>
+        <span className="form-group-text">
+          <span className="form-group-title">{title}</span>
+          <span className="form-group-summary">{summary}</span>
+        </span>
+        <Icon name="chevron-down" size={18} />
+      </summary>
+      <div className="form-group-body">{children}</div>
+    </details>
   );
 }
 

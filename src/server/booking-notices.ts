@@ -7,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changeWindowText, contactLine} from '../lib/booking';
+import {calendarWords, sayWith} from '../lib/booking-page';
 import {enqueueEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {calendarKey} from './google-calendar';
@@ -266,6 +267,9 @@ const bookingForEmail = {
       notifyCancelled: true,
       notifyNoShow: true,
       cancelCutoffMin: true,
+      capacity: true,
+      calendarTitle: true,
+      calendarText: true,
     },
   },
   // Who it is booked with: one host, the round-robin host it was given to, or every collective host.
@@ -314,6 +318,8 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
   return {
     booking,
     contact,
+    /** Our own sentences in the owner's words, for the client's emails (never for what a person typed). */
+    say: sayWith(settings),
     handedOver,
     previousHost: previous ? {id: previous.id, email: previous.email, name: previous.name} : null,
     inviteeEmail: booking.email ?? (invitee?.email || null),
@@ -347,25 +353,34 @@ export const minutesOf = (b: {startsAt: Date; endsAt: Date}) => Math.round((b.en
  */
 export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(loaded.booking)) && loaded.booking.syncs[0]?.status !== 'skipped';
 
+/** The owner's own title and text for this booking's calendar entries, or `usual` and no text. A group's names nobody. */
+export const wordsOf = (loaded: Pick<Loaded, 'booking' | 'hosts'>, usual?: string) => {
+  const {booking: b, hosts} = loaded;
+  return calendarWords(b.appointment, {client: b.appointment.capacity > 1 ? null : b.firstName || null, host: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || null}, usual);
+};
+
+/** The owner's text first, then ours. */
+const entryDetails = (text: string | null, ours: string) => (text ? `${text}\n\n${ours}` : ours);
+
 /**
  * "Add to calendar" links: the calendar file (only with the token: the confirmation) and Google's add
  * link. No token goes to Google: the details point back to the confirmation email.
  */
 function calendarLinks(loaded: Loaded, token: string | null): NonNullable<Notice['links']> {
   const {booking: b} = loaded;
-  const a = b.appointment;
+  const words = wordsOf(loaded);
   const where = locationOf(b);
   const links: NonNullable<Notice['links']> = [];
   if (token) links.push({label: 'Add to your calendar (Apple, Outlook)', url: siteLink(icsPath(token))});
   links.push({
     label: 'Add to Google Calendar',
     url: googleCalendarUrl({
-      title: a.title,
+      title: words.title,
       startAt: b.startsAt,
       endAt: b.endsAt,
       timezone: b.timezone,
-      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null),
-      details: 'Join, change or cancel this booking from your confirmation email.',
+      location: where.kind === 'PLATFORM_MEETING' ? null : calendarLocation(where, null, loaded.say),
+      details: entryDetails(words.text, 'Join, change or cancel this booking from your confirmation email.'),
     }),
   });
   return links;
@@ -376,17 +391,18 @@ function hostLinks(loaded: Loaded, host: {synced: boolean}, label = 'Add to Goog
   if (host.synced) return [];
   const {booking: b, inviteeName} = loaded;
   const where = locationOf(b);
+  const words = wordsOf(loaded, `${b.appointment.title}: ${inviteeName}`);
   return [
     {
       label,
       url: googleCalendarUrl({
-        title: `${b.appointment.title}: ${inviteeName}`,
+        title: words.title,
         startAt: b.startsAt,
         endAt: b.endsAt,
         timezone: b.appointment.timezone,
         // Never the client's own number (it would be in the link).
         location: where.kind === 'PLATFORM_MEETING' ? null : where.kind === 'PHONE_INVITEE' ? 'Phone call: you call the client' : calendarLocation(where, null),
-        details: `See this booking in your dashboard: ${siteLink('/dashboard/bookings')}`,
+        details: entryDetails(words.text, `See this booking in your dashboard: ${siteLink('/dashboard/bookings')}`),
       }),
     },
   ];
@@ -407,7 +423,7 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
     WHERE g."booking_id" = ${booking.id} AND g."position" = u."position"`;
   return [
     '',
-    "Your guests (we don't email them: forward each one their own links; they can't change or cancel the booking):",
+    loaded.say("Your guests (we don't email them: forward each one their own links; they can't change or cancel the booking):"),
     ...booking.guests.map((guest, i) => {
       const {token} = tokens[i]!;
       return `- ${guest.email}: calendar file ${siteLink(icsPath(token))}${platform ? `, join ${siteLink(joinPath(token))}` : ''}`;
@@ -464,7 +480,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             `${a.title} (${minutesOf(booking)} minutes)`,
             `When: ${when}`,
             ...withLine(loaded),
-            whereLine(where, {platform, join: siteLink(joinPath(token))}),
+            whereLine(where, {platform, join: siteLink(joinPath(token))}, false, loaded.say),
             '',
             `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
             ...guests,
@@ -563,7 +579,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   // A no-show can be undone and marked again: that is a new email, not the first one sent twice.
   const keyBase = `booking-${booking.id}-${kind}-${startMs}${kind === 'no-show' ? `-v${booking.version}` : ''}`;
   // Guests are never emailed (`email.md`): the invitee tells them; their calendar files follow the booking.
-  const tellGuests = booking.guests.length ? ['', "We don't email your guests: please let them know. Their calendar files now show this too."] : [];
+  const tellGuests = booking.guests.length ? ['', loaded.say("We don't email your guests: please let them know. Their calendar files now show this too.")] : [];
   if (kind === 'cancelled') {
     // The reason typed when cancelling: the hosts read it, and the invitee when a host cancelled. Those
     // emails are templates: the text holds only tags, and the platform fills in and escapes every value.
@@ -584,7 +600,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
               text: [
                 'Hi {{invitee_name}},',
                 '',
-                'Your booking for {{event}} on {{when}} is cancelled by the host.',
+                loaded.say('Your booking for {{event}} on {{when}} is cancelled by the host.'),
                 'Their reason: {{reason}}',
                 ...refund,
                 'If you added it to your calendar, the calendar file in your confirmation email now cancels it.',
@@ -640,8 +656,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} is now on ${when}.`,
-          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`Your host is now ${hosts[0].name}.`] : withLine(loaded)),
-          whereLine(where, {platform}),
+          ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [`${loaded.say('Your host is now')} ${hosts[0].name}.`] : withLine(loaded)),
+          whereLine(where, {platform}, false, loaded.say),
           '',
           'The calendar file in your confirmation email now has the new time. To change it again, use the link in your confirmation email.',
           ...tellGuests,
@@ -729,13 +745,13 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
       {
         to: inviteeEmail,
         contact: loaded.contact,
-        subject: `Your host has changed: ${a.title}`,
+        subject: `${loaded.say('Your host has changed')}: ${a.title}`,
         key: handoverKey(booking, 'invitee'),
         text: [
           `Hi ${inviteeName},`,
           '',
-          `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? 'another host'}. The time is the same.`,
-          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}),
+          `Your booking for ${a.title} on ${at.when} is now with ${hostNameFor(host.name) ?? loaded.say('another host')}. The time is the same.`,
+          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, loaded.say),
           '',
           'To change or cancel it, use the link in your confirmation email.',
         ].join('\n'),
@@ -787,10 +803,10 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
           `Hi ${inviteeName},`,
           '',
           `Your booking for ${a.title} on ${at.when} has a new ${word}. The time is the same.`,
-          whereLine(where, {platform: meetsOnPlatform(loaded)}),
+          whereLine(where, {platform: meetsOnPlatform(loaded)}, false, loaded.say),
           '',
           'The calendar file in your confirmation email now has it too. To change or cancel the booking, use the link in that email.',
-          ...(booking.guests.length ? ['', "We don't email your guests: please let them know."] : []),
+          ...(booking.guests.length ? ['', loaded.say("We don't email your guests: please let them know.")] : []),
         ].join('\n'),
       },
       `place notice ${booking.id}`
@@ -840,7 +856,7 @@ export async function sendClientMessage(db: PrismaClient, bookingId: number, fro
         ref: 'booking-message',
         variables: {
           invitee_name: loaded.inviteeName,
-          host: hostNameFor(from) ?? 'Your host',
+          host: hostNameFor(from) ?? loaded.say('Your host'),
           event: booking.appointment.title,
           when: formatWhen(booking.startsAt, booking.timezone),
           message,
@@ -955,7 +971,7 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
         `${a.title} (${minutesOf(booking)} minutes)`,
         `When: ${formatWhen(booking.startsAt, booking.timezone)}`,
         ...withLine(loaded),
-        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}),
+        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, loaded.say),
         '',
         `Need to cancel or reschedule? Use the link in this email (${changeWindowText(a.cancelCutoffMin ?? BOOKING_LIMITS.changeCutoffMin)}).`,
       ].join('\n'),

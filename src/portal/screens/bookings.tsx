@@ -2,7 +2,8 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE} from '../../lib/booking';
+import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE, type Utm} from '../../lib/booking';
+import {UTM_KEYS} from '../../lib/booking-page';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import {bookingApi} from '../booking-api';
 import {
@@ -113,6 +114,9 @@ const answerDate = (value: string) =>
         timeZone: 'UTC',
       })
     : value;
+
+/** `google · spring sale`: the tags of the link they booked through, in the order people read them. */
+const utmText = (utm: Utm) => UTM_KEYS.flatMap(key => utm[key] ?? []).join(' · ');
 
 /** One saved answer, shown by the kind of question it answered (old answers have no kind: plain text). */
 function AnswerValue({answer}: {answer: BookingAnswer}) {
@@ -772,6 +776,7 @@ export function Bookings() {
                 // The full address only reaches holders of `site:booking:emails` (masked otherwise, by the server).
                 ...(d.invitee.email ? [{label: 'Email', value: d.invitee.email}] : []),
                 {label: 'Booked as', value: d.bookedBy ? `Booked by staff (${d.bookedBy})` : d.invitee.kind === 'guest' ? 'Guest (no account)' : 'Signed-in account'},
+                ...(d.utm ? [{label: 'Came from', value: <span className="answer-text">{utmText(d.utm)}</span>}] : []),
                 {label: 'When', value: <span className="num">{`${formatDay(d.startsAt)}, ${formatTimeRange(d.startsAt, d.endsAt)}`}</span>},
                 {label: 'Guest time zone', value: d.timezone.replaceAll('_', ' ')},
                 {

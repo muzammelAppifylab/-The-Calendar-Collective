@@ -154,6 +154,8 @@ export interface BookingIcsInput {
   /** +1 on every reschedule and cancel: the file's SEQUENCE. */
   version: number;
   title: string;
+  /** The owner's own text for the entry, before the links; null = none. */
+  text?: string | null;
   location: string | null;
   /** Where to join (our join page, or the host's own link); null in person. */
   joinUrl: string | null;
@@ -169,7 +171,7 @@ export interface BookingIcsInput {
 /** The calendar file of one booking, as its invitee's link (or a guest's) serves it. */
 export function bookingIcs(b: BookingIcsInput): string {
   const cancelled = b.status === 'CANCELLED';
-  const description = [!cancelled && b.joinUrl ? `Join: ${b.joinUrl}` : null, b.manageUrl ? `Change or cancel: ${b.manageUrl}` : null].filter(Boolean).join('\n');
+  const description = [!cancelled && b.text ? `${b.text}\n` : null, !cancelled && b.joinUrl ? `Join: ${b.joinUrl}` : null, b.manageUrl ? `Change or cancel: ${b.manageUrl}` : null].filter(Boolean).join('\n');
   return buildIcs({
     uid: bookingUid(b.id, b.siteHost),
     title: b.title,

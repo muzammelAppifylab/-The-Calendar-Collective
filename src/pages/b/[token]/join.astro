@@ -7,7 +7,9 @@
  * personal and short-lived. Rendered on request, `noindex`, no Referer (`secretInUrl`).
  */
 import Base from '../../../layouts/Base.astro';
-import {backend} from '../../../server/backend';
+import type {BookingSettings} from '../../../lib/booking';
+import {sayWith, themeAttr} from '../../../lib/booking-page';
+import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
 
 export const prerender = false;
@@ -28,7 +30,11 @@ if (res?.ok && typeof answer?.url === 'string' && /^https?:\/\//.test(answer.url
   return Astro.redirect(answer.url, 303);
 }
 
-const {site, viewer} = await pageContext(Astro.request, Astro.response);
+const [{site, viewer}, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const say = sayWith(settings?.settings);
 const status = !valid ? 404 : (res?.status ?? 503);
 const code = typeof answer?.error === 'string' ? answer.error : '';
 const startsAt = typeof answer?.startsAt === 'string' ? answer.startsAt : null;
@@ -52,18 +58,18 @@ if (status === 404) {
   again = false;
 } else if (code === 'not_live') {
   heading = 'Your session hasn’t started yet';
-  lede = startsText ? `It starts ${startsText}. Come back then: this page opens it once the host has started it.` : 'Come back at the start time: this page opens it once the host has started it.';
+  lede = startsText ? `It starts ${startsText}. ${say('Come back then: this page opens it once the host has started it.')}` : say('Come back at the start time: this page opens it once the host has started it.');
 } else if (code === 'not_active') {
   heading = 'This booking isn’t active';
   lede = 'It was cancelled or has ended, so there is no meeting to join.';
   again = false;
 } else if (code === 'no_meeting') {
   heading = 'No online meeting here';
-  lede = 'The host will send you the joining link before the start.';
+  lede = say('The host will send you the joining link before the start.');
   again = false;
 } else if (status === 410) {
   heading = 'This session has ended';
-  lede = 'You can book another time from the host’s booking page.';
+  lede = say('You can book another time from the host’s booking page.');
   again = false;
 } else if (status === 429) {
   heading = 'Too many tries';
@@ -73,7 +79,7 @@ Astro.response.status = status === 404 ? 404 : status === 410 ? 410 : status ===
 if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60');
 ---
 
-<Base site={site} viewer={viewer} title="Join your session" noindex secretInUrl bare>
+<Base site={site} viewer={viewer} title="Join your session" noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">Your booking</p>

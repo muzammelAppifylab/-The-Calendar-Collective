@@ -10,6 +10,8 @@
 import PaymentOutcome from '../../components/booking/PaymentOutcome.astro';
 import Base from '../../layouts/Base.astro';
 import {formatDate, formatMoney} from '../../lib/format';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
 import {type PaidBooking, paymentState} from '../../lib/paid-booking';
 import {backend, read} from '../../server/backend';
 import {pageContext} from '../../server/page';
@@ -30,9 +32,10 @@ type Answer = {
 };
 
 const id = Astro.url.searchParams.get('checkout') ?? '';
-const [{site, viewer}, found] = await Promise.all([
+const [{site, viewer}, found, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   id ? read<Answer>(backend(Astro.request).checkout[':id'].$get({param: {id}})) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
 const checkout = found?.checkout ?? null;
 const booking = found?.booking ?? null;
@@ -40,10 +43,11 @@ if (!checkout) Astro.response.status = 404;
 const state = paymentState(checkout, booking);
 ---
 
-<Base site={site} viewer={viewer} title={state === 'booked' ? 'You’re booked' : state === 'paid' ? 'Thank you' : 'Payment'} noindex>
+<Base site={site} viewer={viewer} title={state === 'booked' ? 'You’re booked' : state === 'paid' ? 'Thank you' : 'Payment'} noindex theme={themeAttr(settings?.settings.bookingTheme)}>
   <PaymentOutcome
     checkout={checkout}
     booking={booking}
+    own={settings?.settings}
     amount={checkout ? formatMoney(checkout.amountCents, checkout.currency) : ''}
     renewsOn={formatDate(checkout?.subscription?.currentPeriodEnd ?? null)}
   />

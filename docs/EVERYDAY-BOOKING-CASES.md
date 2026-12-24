@@ -2,7 +2,7 @@
 
 What ordinary people run into when they book, host or run appointments, and what this template does about it.
 
-- **Goal:** a reusable template for many small businesses, with the booking features they need. Not a copy of Calendly.
+- **Goal:** a reusable template for many small businesses, with every Calendly and Cal.com feature that EzyStudio supports, kept simple: a setting nobody turned on is never seen by a client. The full list and what comes next: [FEATURE-LIST.md](FEATURE-LIST.md).
 - **Where it stands (22 December 2026):** every Must item, 1 to 16, is built, each with tests. So are the 16 gaps found by walking through it as a user ([USER-JOURNEY-AUDIT.md](USER-JOURNEY-AUDIT.md)). Google Calendar has not been tried on a real calendar yet.
 - **The first check:** commit `dc4aa22` (21 December 2026), by reading the code. Rows marked "Works" without "Item" come from that check, and their line numbers are from that commit.
 - **Need:** Must = a normal business gets stuck or loses trust without it. Nice = helpful later. Skip = leave out.
@@ -130,15 +130,10 @@ What ordinary people run into when they book, host or run appointments, and what
 | Clocks change | Must | Works | 9:00 stays 9:00 local time (`src/server/slots.ts:158`). The tests cover it (`tests/slots.test.ts:319`), but were not run for this check. |
 | Spam bookings | Nice | Partly | 10 tries in 10 minutes per connection, 3 an hour per email (`bookings.ts:143`). The owner can also require an account. No robot check, no block list. |
 
-## Leave out of the template
+## Not in the template yet
 
-- SMS and WhatsApp messages
-- Zoom and Teams (built-in rooms, or the host's own link, cover video)
-- Salesforce, HubSpot and similar (webhooks already send bookings out)
-- Routing forms, meeting polls, recurring bookings, waiting lists and coupons
-- AI phone agent, mobile apps and company single sign-on
-
-Add one later only when several owners ask for it.
+This used to be a "leave out" list. [FEATURE-LIST.md](FEATURE-LIST.md) replaces it: what is built, what comes next, what
+EzyStudio needs first, and the few things that are not a fit.
 
 ## How this compares with Calendly and Cal.com
 

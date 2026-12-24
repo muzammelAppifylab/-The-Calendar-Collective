@@ -607,6 +607,51 @@ body:has(.book-page) {
   margin: 0 var(--space-5) var(--space-4);
 }
 
+/* The service's own picture above the panel, as wide as it. */
+.bk-banner {
+  display: block;
+  width: 100%;
+  max-width: 1060px;
+  height: auto;
+  max-height: 200px;
+  aspect-ratio: 4 / 1;
+  margin: 0 auto var(--space-3);
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+
+@media (max-width: 640px) {
+  .bk-banner {
+    aspect-ratio: 5 / 2;
+  }
+}
+
+/* The owner's own cancellation policy, as they typed it. */
+.bk-policy {
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  font-size: 0.875rem;
+}
+
+.bk-policy-title {
+  margin: 0 0 var(--space-1);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.bk-policy p,
+.bk-policy-text {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--muted);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 .confirm-redirect {
   margin-top: var(--space-2);
   text-align: center;

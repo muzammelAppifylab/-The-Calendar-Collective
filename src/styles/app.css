@@ -2116,6 +2116,8 @@ legend > .field-label-row {
 }
 
 .drawer-body {
+  /* Holds its own hidden labels: against the drawer they made it scroll as well. */
+  position: relative;
   display: grid;
   gap: 1.125rem;
   align-content: start;
@@ -2914,6 +2916,99 @@ legend > .field-label-row {
 
 .appt-form .form-section > legend + * {
   clear: both;
+}
+
+/* Closed parts of a long form (`FormGroup`): name + what it is set to, a chevron; the fields once open. */
+.form-groups {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.form-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.form-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: 44px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.form-group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.form-group > summary:hover {
+  background: var(--surface);
+}
+
+.form-group > summary svg {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.15s ease;
+}
+
+.form-group[open] > summary svg {
+  transform: rotate(180deg);
+}
+
+.form-group-text {
+  display: grid;
+  min-width: 0;
+}
+
+.form-group-title {
+  font-weight: 600;
+}
+
+.form-group-summary {
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.form-group-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-4) var(--space-4);
+}
+
+.form-group-body .form-section {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.banner-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 1;
+  object-fit: cover;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.words-example {
+  margin: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .form-group > summary svg {
+    transition: none;
+  }
 }
 
 .appt-type-option,

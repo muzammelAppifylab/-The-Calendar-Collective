@@ -1,11 +1,12 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 
 import {BOOKING_LIMITS as L, type BookingSettings as Settings, normalizePhone} from '../../lib/booking';
+import {plural, sayWith} from '../../lib/booking-page';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
-import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, ReadOnlyBadge, Switch, useForm, useToast} from '../ui';
+import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
@@ -89,6 +90,14 @@ export function BookingSettings() {
         </Card>
       )}
 
+      <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
+        {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
+      </Card>
+
+      <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
+        {settings.data ? <WordsForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={3} /> : <p className="muted">Load the settings above first.</p>}
+      </Card>
+
       <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
         {settings.data ? (
           <OneSetting
@@ -147,6 +156,87 @@ function OneSetting(p: {
         <div>
           <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
             Save
+          </Button>
+        </div>
+      )}
+    </form>
+  );
+}
+
+/** Applies at once, like a switch. */
+function LookSetting({theme, readOnly}: {theme: Settings['bookingTheme']; readOnly: boolean}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: (bookingTheme: Settings['bookingTheme']) => bookingApi.saveSettings({bookingTheme}),
+    onSuccess: data => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
+      toast.success('Saved. Your booking pages have the new look.');
+    },
+  });
+  return (
+    <div className="form-stack">
+      <ReadOnlyFields readOnly={readOnly || save.isPending}>
+        <RadioCards
+          legend="Colours"
+          name="booking-theme"
+          value={save.isPending ? save.variables : theme}
+          onChange={value => save.mutate(value)}
+          columns={3}
+          options={[
+            {value: 'LIGHT', title: 'Light'},
+            {value: 'DARK', title: 'Dark'},
+            {value: 'AUTO', title: 'Automatic', description: 'As each visitor’s device is set.'},
+          ]}
+        />
+      </ReadOnlyFields>
+      {save.error && <ErrorNote error={save.error} title="Not saved" />}
+    </div>
+  );
+}
+
+const WORDS = [
+  {name: 'wordHost', label: 'Host', placeholder: 'Coach', hint: 'The person who gives the appointment.'},
+  {name: 'wordEvent', label: 'Appointment', placeholder: 'Session', hint: 'What people book.'},
+  {name: 'wordGuest', label: 'Guest', placeholder: 'Companion', hint: 'Somebody a client brings along.'},
+] as const;
+
+/** One of each word; empty = ours. The example shows them in our own sentences as they are typed. */
+function WordsForm({settings, readOnly}: {settings: Settings; readOnly: boolean}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const check = (value: string) =>
+    !value.trim() || (/^\p{L}[\p{L}\p{M}'’ -]*$/u.test(value.trim()) && value.trim().length <= L.word) ? null : `Use a word of letters, at most ${L.word} characters.`;
+  const valuesOf = (s: Settings) => ({wordHost: s.wordHost ?? '', wordEvent: s.wordEvent ?? '', wordGuest: s.wordGuest ?? ''});
+  const form = useForm(valuesOf(settings), {wordHost: [check], wordEvent: [check], wordGuest: [check]});
+  const save = useMutation({
+    mutationFn: (body: Pick<Settings, 'wordHost' | 'wordEvent' | 'wordGuest'>) => bookingApi.saveSettings(body),
+    onSuccess: data => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
+      form.reset(valuesOf(data.settings));
+      toast.success('Saved. Clients now read your words.');
+    },
+    onError: error => {
+      if (error instanceof ApiError) form.setServerErrors(error.fields);
+    },
+  });
+  const typed = {wordHost: form.values.wordHost.trim() || null, wordEvent: form.values.wordEvent.trim() || null, wordGuest: form.values.wordGuest.trim() || null};
+  const say = sayWith(typed);
+  return (
+    <form className="form-stack" onSubmit={form.submit(() => save.mutate(typed))} noValidate>
+      {WORDS.map(w => (
+        <Field key={w.name} id={`f-${w.name}`} label={`Instead of “${w.label}”`} optional error={form.error(w.name)} hint={form.values[w.name].trim() ? `${w.hint} Several: ${plural(form.values[w.name].trim())}.` : w.hint}>
+          <input {...form.field(w.name)} autoComplete="off" maxLength={L.word + 5} placeholder={w.placeholder} readOnly={readOnly} />
+        </Field>
+      ))}
+      <p className="words-example" role="status">
+        <span className="muted">Clients read:</span> {say('Book an appointment. The host calls you. Add guests.')}
+      </p>
+      {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} title="Not saved" />}
+      {!readOnly && (
+        <div>
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+            Save words
           </Button>
         </div>
       )}

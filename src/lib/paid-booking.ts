@@ -23,6 +23,8 @@ export interface PaidBooking {
   heldUntil: string | null;
   /** Google's "add to calendar" link; null unless the booking is confirmed. */
   googleUrl: string | null;
+  /** The owner's own thank-you page, with the booking's details when they asked for them; null = none, or not confirmed. */
+  nextUrl: string | null;
 }
 
 /** What a payment came to, for the person who paid. */
@@ -61,14 +63,14 @@ export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'
 }
 
 /** Where, in words, for the client. */
-export function paidWhere(location: BookingLocation): string {
+export function paidWhere(location: BookingLocation, say: (text: string) => string = text => text): string {
   switch (location.kind) {
     case 'IN_PERSON':
-      return location.value || 'In person: the host will tell you where';
+      return location.value || (location.later ? 'In person: you’ll get the address after booking' : say('In person: the host will tell you where'));
     case 'PHONE_HOST':
-      return location.value ? `Phone call: call the host on ${location.value}` : 'Phone call: you call the host';
+      return location.value ? `${say('Phone call: call the host on')} ${location.value}` : say('Phone call: you call the host');
     case 'PHONE_INVITEE':
-      return `Phone call: the host calls you${location.value ? ` on ${location.value}` : ''}`;
+      return `${say('Phone call: the host calls you')}${location.value ? ` on ${location.value}` : ''}`;
     default:
       return 'Online: the joining link is in your confirmation email';
   }

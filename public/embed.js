@@ -42,6 +42,12 @@
   var params = new URLSearchParams();
   if (accent) params.set('accent', accent);
   params.set('theme', theme);
+  // The campaign that brought the visitor to this page goes with the booking.
+  var pageQuery = new URLSearchParams(window.location.search);
+  ['source', 'medium', 'campaign', 'term', 'content'].forEach(function (key) {
+    var value = pageQuery.get('utm_' + key);
+    if (value) params.set('utm_' + key, value.slice(0, 100));
+  });
   var frameSrc = origin + '/embed/' + encodeURIComponent(slug) + '/?' + params.toString();
 
   var SVG = 'http://www.w3.org/2000/svg';

@@ -20,6 +20,7 @@ import ContactLine from '../../../components/booking/ContactLine.astro';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
 import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, cutoffText, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {sayWith, themeAttr} from '../../../lib/booking-page';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -37,6 +38,7 @@ const [{site, viewer}, answer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const contact = settings?.settings;
+const say = sayWith(contact);
 const booking = answer?.ok ? ((await read<{booking: BookingView}>(Promise.resolve(answer)))?.booking ?? null) : null;
 const missing = !valid || answer?.status === 404;
 // The appointment's public view (calendar limits, host) only when the booking can still move.
@@ -78,11 +80,11 @@ const meeting = booking?.platformMeeting
 const placeText = !place
   ? ''
   : place.kind === 'IN_PERSON'
-    ? place.value || 'In person'
+    ? place.value || (place.later ? 'In person: you’ll get the address after booking' : 'In person')
     : place.kind === 'PHONE_HOST'
-      ? place.value ? `Phone call: call the host on ${place.value}` : 'Phone call'
+      ? place.value ? `${say('Phone call: call the host on')} ${place.value}` : 'Phone call'
       : place.kind === 'PHONE_INVITEE'
-        ? `Phone call: the host calls you${place.value ? ` on ${place.value}` : ''}`
+        ? `${say('Phone call: the host calls you')}${place.value ? ` on ${place.value}` : ''}`
         : 'Online';
 // The picker reads times for this booking's own length, when the appointment still offers it.
 const keepDuration = booking && appointment?.durationOptions?.includes(booking.appointment.durationMin) ? booking.appointment.durationMin : null;
@@ -92,12 +94,12 @@ const calendar =
     ? {
         ics: `/site-api/bookings/by-token/${token}/invite.ics`,
         google: googleCalendarUrl({
-          title: booking.appointment.title,
+          title: booking.calendar.title,
           startAt: new Date(booking.startsAt),
           endAt: new Date(booking.endsAt),
           timezone: booking.timezone,
           location: place?.kind === 'IN_PERSON' ? (place.value ?? 'In person') : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? `Phone: ${place.value}` : null,
-          details: 'Join, change or cancel this booking from your confirmation email.',
+          details: [booking.calendar.text, 'Join, change or cancel this booking from your confirmation email.'].filter(Boolean).join('\n\n'),
         }),
       }
     : null;
@@ -130,7 +132,7 @@ const closes = (() => {
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
 
-<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare privacyUrl={contact?.privacyUrl}>
+<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {
@@ -141,6 +143,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-slug={booking.appointment.slug}
           data-capacity={appointment?.capacity ?? 1}
           data-window={appointment?.bookingWindowDays ?? 60}
+          data-from={appointment?.bookingFrom ?? undefined}
+          data-until={appointment?.bookingUntil ?? undefined}
+          data-zone={appointment?.lockTimezone ? appointment.timezone : undefined}
           data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
@@ -213,11 +218,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     <div class="fact">
                       <dt>
                         <Icon name="users" size={16} />
-                        <span class="visually-hidden">Guests</span>
+                        <span class="visually-hidden">{say('Guests')}</span>
                       </dt>
                       <dd>
                         <span>{booking.guests.join(', ')}</span>
-                        <span class="fact-hint">We don’t email {booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link'} in your confirmation email</span>
+                        <span class="fact-hint">We don’t email {say(booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link')} in your confirmation email</span>
                       </dd>
                     </div>
                   )}
@@ -240,6 +245,13 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
               <p class="notice" data-manage-status role="status" hidden></p>
 
+              {booking.policyText && (booking.status === 'CONFIRMED' || booking.status === 'PENDING_PAYMENT') && (
+                <div class="bk-details-add">
+                  <span class="bk-details-label">Cancellation policy</span>
+                  <p class="bk-policy-text">{booking.policyText}</p>
+                </div>
+              )}
+
               {canChange ? (
                 <>
                   <div class="bk-details-add" data-manage-actions>
@@ -255,12 +267,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                   </div>
                   <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
                     <p id="cancel-q">
-                      <strong>Cancel this booking?</strong> The host is told and the time goes back on the calendar. This can’t be undone.
+                      <strong>Cancel this booking?</strong> {say('The host is told and the time goes back on the calendar. This can’t be undone.')}
                     </p>
                     <div class="field">
                       <label for="bk-cancel-reason">Reason for cancelling (optional)</label>
                       <textarea id="bk-cancel-reason" rows="2" maxlength={BOOKING_LIMITS.cancelNote} data-cancel-reason aria-describedby="bk-cancel-reason-hint"></textarea>
-                      <p class="field-hint" id="bk-cancel-reason-hint">The host sees it.</p>
+                      <p class="field-hint" id="bk-cancel-reason-hint">{say('The host sees it.')}</p>
                     </div>
                     <p class="field-error" data-cancel-error role="alert" hidden></p>
                     <div class="bk-actions">
@@ -278,7 +290,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </>
               ) : booking.status === 'CONFIRMED' ? (
                 <p class="bk-details-foot">
-                  Changes online closed {closes?.text} ({closes?.before}). {contact?.contactEmail || contact?.contactPhone ? 'Contact us' : 'Contact the host'} if your plans change.
+                  Changes online closed {closes?.text} ({closes?.before}). {contact?.contactEmail || contact?.contactPhone ? 'Contact us' : say('Contact the host')} if your plans change.
                 </p>
               ) : booking.status === 'PENDING_PAYMENT' ? (
                 <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
@@ -319,7 +331,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               </button>
             </section>
           )}
-          {canChange && !appointment && <p class="muted">Rescheduling online isn’t available for this appointment right now. You can still cancel.</p>}
+          {canChange && !appointment && <p class="muted">{say('Rescheduling online isn’t available for this appointment right now. You can still cancel.')}</p>}
         </div>
       ) : missing ? (
         <div class="wrap narrow section center">
@@ -458,6 +470,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           slug: root.dataset.slug ?? '',
           capacity: Number(root.dataset.capacity) || 1,
           windowDays: Number(root.dataset.window) || 60,
+          firstDay: root.dataset.from,
+          lastDay: root.dataset.until,
+          fixedZone: root.dataset.zone,
           duration: () => Number(root.dataset.duration) || null,
           nextLabel: 'Choose',
           onSelect(slot, tz) {

@@ -8,7 +8,8 @@
  *      links one; the caller resolves which hours apply): the date overrides
  *      for that date when there are any (closed = none), else the weekly hours of that weekday.
  *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range.
- *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`.
+ *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`, or only from `bookingFrom` to
+ *      `bookingUntil` (whole days in `timezone`) when it has dates, at most a year from now.
  *   3. Inside the requested range [rangeStart, rangeEnd).
  *   4. Capacity: intervals with the SAME seat (this appointment, this start) take seats;
  *      `remaining` = capacity − taken, and a full slot is left out.
@@ -32,6 +33,8 @@
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
+/** Nothing is bookable further ahead than this, whatever dates a service has (`BOOKING_LIMITS.bookingWindowDays.max`). */
+const MAX_AHEAD_DAYS = 365;
 
 export interface WeeklyRange {
   weekday: number;
@@ -79,6 +82,9 @@ export interface SlotRules {
   capacity: number;
   minNoticeMin: number;
   bookingWindowDays: number;
+  /** The first and last day it can be booked, in `timezone`: both set, they replace `bookingWindowDays`. */
+  bookingFrom?: string | null;
+  bookingUntil?: string | null;
   /** IANA zone the hours (and the limits' days, weeks and months) are written in. */
   timezone: string;
   weekly: WeeklyRange[];
@@ -346,6 +352,16 @@ function candidatesOf(rules: SlotRules, earliest: number, latest: number): Array
   return out.sort((x, y) => x.start - y.start);
 }
 
+/** When bookings of `rules` may start, seen from `now` (epoch ms, `closes` itself excluded): the notice, then the days ahead or its own dates. */
+export function bookingSpan(rules: Pick<SlotRules, 'minNoticeMin' | 'bookingWindowDays' | 'bookingFrom' | 'bookingUntil' | 'timezone'>, now: Date): {opens: number; closes: number} {
+  const opens = now.getTime() + rules.minNoticeMin * MINUTE;
+  if (!rules.bookingFrom || !rules.bookingUntil) return {opens, closes: now.getTime() + rules.bookingWindowDays * DAY + 1};
+  return {
+    opens: Math.max(opens, zonedToUtc(rules.bookingFrom, 0, rules.timezone).getTime()),
+    closes: Math.min(zonedToUtc(addDays(rules.bookingUntil, 1), 0, rules.timezone).getTime(), now.getTime() + MAX_AHEAD_DAYS * DAY + 1),
+  };
+}
+
 /**
  * Every bookable slot of `rules` that starts in [rangeStart, rangeEnd), with the seats left.
  * `intervals` = the host's active booked time (this appointment's and every other one's) and busy
@@ -359,8 +375,9 @@ export function computeSlots(
   limit = 5000
 ): ComputedSlot[] {
   const duration = rules.durationMin * MINUTE;
-  const earliest = Math.max(range.start.getTime(), now.getTime() + rules.minNoticeMin * MINUTE);
-  const latest = Math.min(range.end.getTime(), now.getTime() + rules.bookingWindowDays * DAY + 1);
+  const span = bookingSpan(rules, now);
+  const earliest = Math.max(range.start.getTime(), span.opens);
+  const latest = Math.min(range.end.getTime(), span.closes);
   if (!(duration > 0) || earliest >= latest) return [];
 
   const before = rules.bufferBeforeMin * MINUTE;

@@ -3,7 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts`, `src/lib/automations.ts` and `src/lib/contacts.ts` (browser-safe: import
 them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
-`booking-settings.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `contacts.ts`,
+`booking-settings.ts`, `banners.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `contacts.ts`,
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
 in `src/server/automations.ts`.
 
@@ -64,7 +64,8 @@ A host with `_own` and a read codename SEES everyone's rows and still CHANGES on
 ## Public: appointments
 
 ### `GET /site-api/appointments/:slug`
-Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link. An `UNLISTED` one
+Auth: none. A LIVE appointment (DRAFT → 404). Never contains the meeting link, a hidden address, or which email
+domains may book (a refusal says so). An `UNLISTED` one
 answers too (its link is how people reach it, and it books), with `X-Robots-Tag: noindex` and
 `Cache-Control: private, no-store`; `/book/<slug>/` then renders `<Base noindex>` with the same headers.
 ```jsonc
@@ -76,19 +77,24 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "locations": [                                 // the places offered, in order (1 to 5); `value` only for an address
     {"position": 0, "kind": "PLATFORM_MEETING", "value": null},
     {"position": 1, "kind": "PHONE_INVITEE", "value": null},
-    {"position": 2, "kind": "IN_PERSON", "value": "12 High St, London"}
+    {"position": 2, "kind": "IN_PERSON", "value": "12 High St, London"} // with `hideAddress`: value null and "later": true
   ],
   "timezone": "Europe/London", "capacity": 1, "bookingWindowDays": 60, "minNoticeMin": 240,
   "host": {"name": "Ana"},                       // or null; round robin: null (not known until booked); collective: the organizer
   "assignment": "SINGLE",                        // or "ROUND_ROBIN" / "COLLECTIVE"
   "hosts": [],                                   // collective: every host's {name}; otherwise []
   "visibility": "PUBLIC",                        // or "UNLISTED"
-  "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
+  "questions": [{"id": 7, "label": "Topic", "kind": "select", "required": true, "options": ["A", "B"],
+                 "showIf": null}],               // or {"position": 0, "answer": "A"}: asked only when that earlier question has that answer
   "priceKeys": ["consult-50"],                   // [] = free
   "free": false,
   "guestBookingAllowed": false,                  // free AND guest booking on
   "allowGuests": true,                           // the invitee may add up to 10 guests (one-to-one appointments that allow it)
-  "cancelCutoffMin": 240                         // the invitee's own cancel / reschedule close this many minutes before the start
+  "cancelCutoffMin": 240,                        // the invitee's own cancel / reschedule close this many minutes before the start
+  "bookingFrom": null, "bookingUntil": null,     // the first and last day it can be booked, in `timezone`; null = `bookingWindowDays`
+  "lockTimezone": false,                         // true: show its times in `timezone`, whatever the visitor's own zone
+  "policyText": "",                              // the owner's cancellation policy, plain text; "" = none
+  "bannerUrl": null                              // the picture above the page
 }}
 // 404 not_found
 ```
@@ -100,7 +106,7 @@ Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, 
 each `duration` long (one of `durationOptions`; default `durationMin`; one not offered → 422
 `fields.duration`). With no slot step set, slots start every `duration` minutes.
 Respects weekly hours and date overrides (its schedule's when it links one, else its own), the
-booking window, minimum notice, buffers, the host's other bookings, the host's time off, capacity
+booking window (or the service's own dates, at most a year from now), minimum notice, buffers, the host's other bookings, the host's time off, capacity
 (group slots), unpaid holds and meeting limits (per appointment and per host, a day / week from
 Monday / month in the appointment's zone; a seat in a group slot that already has a booking is not
 a new meeting; time off is never a meeting). One query: `booking_hosts` ∪ `busy_blocks`, each on
@@ -180,6 +186,7 @@ the same key again is a fresh try (the reschedule route answers the same).
   "phone": "+44 20 7946 0000",               // the invitee's number, required for PHONE_INVITEE (E.164: + and 7–15 digits; spaces, ( ) - . and a leading 00 are fine)
   "duration": 60,                            // one of `durationOptions`; default `durationMin`
   "guests": ["ana@example.com"],             // optional, ≤ 10 addresses (11 → 422 fields.guests); lower-cased, a repeat dropped, blanks skipped; never the booker's own (422); only when `allowGuests` (422)
+  "utm": {"source": "google", "campaign": "spring"}, // optional: the link's campaign tags (source, medium, campaign, term, content; ≤ 100 each). Cleaned, never refused
   "successPath": "/thanks/",                 // paid only: where the payment returns (a site path); default /thanks/
   "cancelPath": "/book/intro-call/"          // paid only; default /book/<slug>/
 }
@@ -197,8 +204,21 @@ Answers:
 ```
 `BookingView` = `{status, startsAt, endsAt, timezone, firstName, appointment: {slug, title,
 durationMin /* this booking's own */}, location: {kind, value}, canChange, changesCloseAt, guests,
-platformMeeting}`. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
+platformMeeting, host, policyText, calendar: {title, text}}`. `calendar`: its calendar entry's words. `changesCloseAt`: when the invitee's own cancel and reschedule close (the start minus
 the appointment's `cancelCutoffMin`); `guests`: the addresses the invitee added, in order.
+
+**Which addresses may book.** With an `emailRule`, an address it refuses answers 422 `fields.email` (signed in: the
+account's own address counts). A listed domain covers its subdomains. Staff booking for a client are not bound by it.
+
+**Follow-on questions.** A question whose `showIf` isn't met was not asked: an answer sent for it is dropped, and it is
+never missed. One that follows a question that wasn't asked isn't asked either.
+
+**`redirectUrl`** is the service's own thank-you page. With `redirectDetails`, its address also gets `service`, `start`,
+`end`, `timezone`, `host`, `first_name`, `last_name`, `email` and the `utm_…` tags; what it already had stays.
+
+**Links that fill the form in** (`src/lib/booking-prefill.ts`, in the browser): `/book/<slug>/?name=&first_name=&last_name=&email=&phone=&guests=&a1=…&a20=`
+(`a1` = the first question; several ticks with commas) and `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
+`utm_content`. Kept for the tab, and what is about the person leaves the address at once. `embed.js` passes the host page's `utm_…` on.
 
 **Guests** (step 2.5) are inserted by the booking's own statement (`booking_guests`). They are
 **never emailed**: their addresses were typed by the visitor for someone else, on a form anyone can
@@ -213,7 +233,7 @@ whoever adds it) and 20 guests an hour per IP (`guests`), counted in the same ra
 the booking (`429 rate_limited`).
 `location` is the place chosen when booking (kept by the booking: a later edit of the appointment
 does not move it): `IN_PERSON` the address, `PHONE_HOST` the host's number, `LINK` the host's link
-(only when CONFIRMED, else `null`), `PHONE_INVITEE` the invitee's own number MASKED (`•••• 0000`;
+(only when CONFIRMED, else `null`; an address with `hideAddress` too, `later: true`), `PHONE_INVITEE` the invitee's own number MASKED (`•••• 0000`;
 whole only to hosts and staff), `PLATFORM_MEETING` `null`. `platformMeeting`: the booking has a
 platform meeting (it chose `PLATFORM_MEETING`): join through `/b/<token>/join`, never a stored link.
 422 `fields.location` (several offered and none chosen, or one not offered), `fields.phone` (missing
@@ -334,9 +354,9 @@ location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`
 
 | Method + path | Auth | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl}}` (null until set; public: the booking pages show them) |
+| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, contactEmail, contactPhone, privacyUrl, bookingTheme, wordHost, wordGuest, wordEvent}}` (`bookingTheme` LIGHT, DARK or AUTO; the rest null until set; public: the booking pages show them) |
 | `GET /site-api/booking-settings/owner` | `site:booking:settings` | — | `{ownerEmail}`: where the site owner's own booking emails go (null: the contact email). Never in the public answer |
-| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{guestBookingEnabled: boolean, contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
+| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{guestBookingEnabled: boolean, contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, bookingTheme: "LIGHT" \| "DARK" \| "AUTO", wordHost / wordGuest / wordEvent: string \| null (one of each, letters, ≤ 30: "Coach"), ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
@@ -395,6 +415,15 @@ Body (create; every field optional on PATCH):
   "capacity": 1,                      // seats per slot, 1–1000 (1 = one-to-one)
   "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, // meeting limits, 1–9999; null = none
   "confirmationRedirectUrl": null,    // https only
+  "redirectDetails": false,           // true: that page's address gets the booking's details
+  "bookingFrom": null, "bookingUntil": null, // both dates (≤ a year apart) instead of `bookingWindowDays`, or both null
+  "lockTimezone": false,              // its times are always shown in its own zone
+  "policyText": "",                   // the cancellation policy clients read, ≤ 1000
+  "emailRule": "ANY",                 // or "ALLOW" (only these domains) / "BLOCK" (any but these); sent together with
+  "emailDomains": [],                 // ≤ 50 domains ("example.com"); needed unless "ANY"
+  "hideAddress": false,               // an IN_PERSON address is given only once the booking is confirmed
+  "calendarTitle": "", "calendarText": "", // the calendar entry, ≤ 120 / ≤ 1000; {service}, {client} (first name; empty in a group), {host}; "" = ours
+  "bannerFileId": null,               // a picture from POST /site-api/banners that no other service has; answers carry `banner: {fileId, url}`
   "notifyCancelled": true, "notifyNoShow": true,
   "allowGuests": true,                // the invitee may add up to 10 guests; default true (as Calendly); never on a group appointment (capacity > 1)
   "allowRepeat": false,               // true: one person may hold several upcoming bookings of it (lessons, treatments)
@@ -407,7 +436,8 @@ Body (create; every field optional on PATCH):
   "weeklyHours": [{"weekday": 1, "start": "09:00", "end": "17:00"}], // 0 = Sunday; ranges of a day must not overlap
   "dateOverrides": [{"date": "2026-12-24", "closed": true},
                     {"date": "2026-12-27", "closed": false, "start": "10:00", "end": "14:00"}],
-  "questions": [{"label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]}],
+  "questions": [{"label": "Topic", "kind": "select", "required": true, "options": ["A", "B"]},
+                {"label": "Which one?", "kind": "text", "showIf": {"position": 0, "answer": "A"}}], // an EARLIER select, radio, checkboxes or checkbox ("Yes" / "No")
                // kind: text | long_text | email | phone | number | date | url | select, radio, checkboxes (2–20 different options) | checkbox; ≤ 20 questions
   "priceKeys": ["consult-50"]         // ≤ 5 one-time catalogue prices; [] = free
 }
@@ -419,6 +449,16 @@ with their new `id`s, `host: {id, name}`, `scheduleId`, `createdAt`, `updatedAt`
 appointment keeps its own hours (unused until `scheduleId` is set back to null).
 `AppointmentSummary` carries `assignment`. `AppointmentAdmin.locations` = `[{kind, value}]` with every
 value (staff); `durationOptions` as stored (`[]` = no choice).
+
+### A service's picture
+
+| Method + path | Answer |
+| --- | --- |
+| `POST /site-api/banners` | body `{name, contentType, size}` (JPG, PNG or WebP, ≤ 5 MB) → 201 `{fileId, upload}`: `putFile(upload, file)` (`src/platform/files-browser.ts`). 422; 429 over 20 waiting; 402 / 503 storage |
+| `POST /site-api/banners/:fileId/complete` | the uploader's own → `{banner: {fileId, url}}`; 404; 409 not uploaded yet; 422 not a picture |
+
+A public file. It shows once a service is saved with its `bannerFileId`. Replaced, removed or its service deleted, the
+file goes too; one never saved goes at that person's next upload, a day later.
 
 **Who gets a round-robin meeting.** The free hosts (after the `EQUAL` rule) by priority, then the
 one given a meeting least recently (never first), then at random. The booking tries them in that
@@ -650,7 +690,7 @@ with `site:booking:emails`); `cursor`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}}], truncated}` (names only: no addresses, no answers; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`); 404 |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`); 404 |
 | `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | body `{reason?}` (≤ 500: kept, and in the invitee's cancelled email); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: it is marked "Refund owed" (`needsRefund`), the client's email says so, and staff refund it at the provider. |
@@ -751,7 +791,7 @@ carriage return gets a leading `'` (so a spreadsheet never runs it as a formula)
 (`+` then only digits, spaces, dashes, parentheses and dots, as `+44 20 7946 0000`), which can't run anything.
 Times are UTC. Bookings columns: Booking ID, Status, Starts, Ends, Guest time zone, Appointment, Hosts, Name,
 Email, Booked as, Where, Where (details), Guests, Price, Cancelled by, Cancel reason, Host note, Answers, Booked
-at. Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next booking.
+at, Campaign (`source=google; campaign=spring`). Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next booking.
 
 The job reads 1,000 rows a statement on the list's own keyset (bookings: the page and its hosts, 2 statements;
 contacts: 1), builds the file in memory and stores it in one upload (a platform file needs its size up front).

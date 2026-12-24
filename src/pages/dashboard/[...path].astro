@@ -15,6 +15,7 @@ import {SITE} from '../../content/site';
 import App from '../../layouts/App.astro';
 import {backendOnly} from '../../platform/backend-only';
 import {config} from '../../platform/config';
+import {allowFileUploads} from '../../platform/files';
 import PortalApp from '../../portal/PortalApp';
 import {pageContext} from '../../server/page';
 
@@ -26,6 +27,8 @@ const back = encodeURIComponent(`${Astro.url.pathname}${Astro.url.search}`);
 // session there: the app starts anyway and asks `/site-api/me` itself (its
 // shell sends a signed-out visitor to sign in).
 const open = viewer.state === 'user' || config.preview;
+// A service's picture is sent straight to the site's storage (src/portal/banner-picker.tsx): this page only.
+if (open) await allowFileUploads(Astro.csp, Astro.url);
 const name = site?.name ?? SITE.name;
 // Somebody opened the invitation they were sent, and isn't signed in yet.
 const invited = /^\/dashboard\/invite\/?$/.test(Astro.url.pathname);

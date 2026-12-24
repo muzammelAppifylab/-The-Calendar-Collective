@@ -10,6 +10,7 @@ import type {
   BookingStatus,
   CalendarBookings,
   DateOverrideInput,
+  EmailRule,
   HandoverHosts,
   HostLeaving,
   HostLimits,
@@ -21,6 +22,7 @@ import type {
   QuestionKind,
   ScheduleDetail,
   ScheduleSummary,
+  ShowIf,
   SlotsAnswer,
   StaffService,
   CalendarConnection,
@@ -36,6 +38,7 @@ import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
+import type {UploadGrant} from '../platform/files-browser';
 import {read} from './api';
 
 /**
@@ -112,6 +115,21 @@ export interface AppointmentPayload {
   minNoticeMin: number;
   capacity: number;
   confirmationRedirectUrl: string | null;
+  /** That page's address gets the booking's details. */
+  redirectDetails?: boolean;
+  /** Both dates (`YYYY-MM-DD`), or both null for `bookingWindowDays`. */
+  bookingFrom?: string | null;
+  bookingUntil?: string | null;
+  lockTimezone?: boolean;
+  policyText?: string;
+  /** Sent together: which email addresses may book. */
+  emailRule?: EmailRule;
+  emailDomains?: string[];
+  hideAddress?: boolean;
+  calendarTitle?: string;
+  calendarText?: string;
+  /** An uploaded picture (`startBanner`, `completeBanner`); null = none. */
+  bannerFileId?: string | null;
   notifyCancelled: boolean;
   notifyNoShow: boolean;
   /** The person booking may add guests (one-to-one only). */
@@ -132,7 +150,7 @@ export interface AppointmentPayload {
   /** Its own hours: left out while a schedule is linked (the stored ones are kept). */
   weeklyHours?: WeeklyHoursInput[];
   dateOverrides?: DateOverrideInput[];
-  questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]}[];
+  questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf?: ShowIf | null}[];
   priceKeys: string[];
 }
 
@@ -226,6 +244,9 @@ export const bookingApi = {
     read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
     read<{appointment: AppointmentAdmin; places: (PlaceChange & {bookings: number})[]}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
+  // ---- a service's picture: ask, send it to the storage (`putFile`), have it checked ----
+  startBanner: (file: {name: string; contentType: string; size: number}) => read<{fileId: string; upload: UploadGrant['upload']}>(siteFetch(`${BASE}/banners`, json('POST', file))),
+  completeBanner: (fileId: string) => read<{banner: {fileId: string; url: string}}>(siteFetch(`${BASE}/banners/${encodeURIComponent(fileId)}/complete`, json('POST'))),
   /** Bookings still to come: a new host takes them all over. */
   upcomingBookings: (id: number) => read<{bookings: number}>(siteFetch(`${BASE}/appointments/manage/${id}/upcoming`)),
   /** Brings the bookings still at an old address, number or link to the service's new one. */

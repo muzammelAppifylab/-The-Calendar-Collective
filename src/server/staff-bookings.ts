@@ -6,7 +6,7 @@ import {durationsOf, isPooled, type LiveAppointment} from './routes/appointments
 
 /**
  * What staff need to book for a client, and to move a booking or hand it to another host (the routes are in
- * `routes/bookings.ts`). The client's own rules on WHEN to book (minimum notice, how far ahead) don't bind
+ * `routes/bookings.ts`). The client's own rules on WHEN to book (minimum notice, how far ahead, its dates) don't bind
  * staff; the hours, other bookings, time off and meeting limits still do.
  */
 
@@ -16,7 +16,7 @@ export const STAFF_SERVICES_MAX = 100;
 export const HOST_CHOICES_MAX = 100;
 
 /** The appointment by staff's rules: bookable from now, as far ahead as any appointment may allow. Pure. */
-export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max});
+export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max, bookingFrom: null, bookingUntil: null});
 
 /** Round robin narrowed to one of its hosts; null when they aren't in its pool now. Pure. */
 export function onlyHost(a: LiveAppointment, hostId: number): LiveAppointment | null {
