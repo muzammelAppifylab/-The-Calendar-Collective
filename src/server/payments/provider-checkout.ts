@@ -54,6 +54,8 @@ export type ProviderCheckoutRow = {
   providerRef: string | null;
   status: string;
   price: ProviderPriceRow;
+  /** An event's tickets are the one thing sold several at a time. */
+  sale: {eventSignup: {quantity: number} | null} | null;
 };
 
 export const checkoutSelect = {
@@ -66,7 +68,11 @@ export const checkoutSelect = {
   providerRef: true,
   status: true,
   price: {select: {id: true, provider: true, mode: true, providerPriceId: true, amountMinor: true, currency: true, interval: true}},
+  sale: {select: {eventSignup: {select: {quantity: true}}}},
 } as const;
+
+/** What the whole checkout costs. */
+const dueOf = (row: ProviderCheckoutRow) => row.price.amountMinor * (row.sale?.eventSignup?.quantity ?? 1);
 
 const storedOf = (p: ProviderPriceRow): StoredPrice => ({
   provider: p.provider as Provider,
@@ -126,7 +132,7 @@ export async function startProviderCheckout(
 /** Opens a `provider_checkouts` row at its provider, for the STORED price. Asked again, the provider answers with the same checkout. */
 export async function openAtProvider(
   db: Pick<PrismaClient, 'providerCheckout'>,
-  {checkoutId, price, gateway, successUrl, cancelUrl}: {checkoutId: number; price: ProviderPriceRow; gateway?: string | null; successUrl: string; cancelUrl: string}
+  {checkoutId, price, quantity = 1, gateway, successUrl, cancelUrl}: {checkoutId: number; price: ProviderPriceRow; quantity?: number; gateway?: string | null; successUrl: string; cancelUrl: string}
 ): Promise<Started> {
   const provider = price.provider as Provider;
   const ref = String(checkoutId);
@@ -134,13 +140,13 @@ export async function openAtProvider(
   const stored = storedOf(price);
   let started: {ok: true; providerRef: string | null; step: CheckoutStep} | {ok: false; status: number; code: string};
   if (provider === 'stripe') {
-    const res = await createStripeCheckout({price: stored, ref, idempotencyKey: key, successUrl, cancelUrl});
+    const res = await createStripeCheckout({price: stored, quantity, ref, idempotencyKey: key, successUrl, cancelUrl});
     started = res.ok ? {ok: true, providerRef: res.data.sessionId, step: res.data.step} : res;
   } else if (provider === 'ezypay') {
     const res = await startEzypayCheckout({price: stored, ref, idempotencyKey: key, successUrl, cancelUrl, gateway: gateway ?? null});
     started = res.ok ? {ok: true, providerRef: res.data.paymentId, step: res.data.step} : res;
   } else {
-    const res = await createPaypalOrder({price, ref, idempotencyKey: key, returnUrl: successUrl, cancelUrl});
+    const res = await createPaypalOrder({price: {...price, amountMinor: price.amountMinor * quantity}, ref, idempotencyKey: key, returnUrl: successUrl, cancelUrl});
     started = res.ok ? {ok: true, providerRef: res.data.orderId, step: res.data.step} : res;
   }
   if (!started.ok) {
@@ -174,7 +180,7 @@ async function readFromProvider(row: ProviderCheckoutRow): Promise<Read> {
     if (!res.ok || res.data.ref !== ref) return {outcome: 'open'};
     const p = res.data;
     // The price and the amount the provider charged must be the stored ones.
-    const same = p.priceId === row.price.providerPriceId && (p.amountMinor === null || p.amountMinor === row.price.amountMinor) && (p.currency === null || p.currency === row.price.currency);
+    const same = p.priceId === row.price.providerPriceId && (p.amountMinor === null || p.amountMinor === dueOf(row)) && (p.currency === null || p.currency === row.price.currency);
     if (p.status === 'paid') return same ? {outcome: 'paid', paymentId: p.id} : {outcome: 'open'};
     if (p.status === 'refunded') return same ? {outcome: 'refunded'} : {outcome: 'open'};
     return p.status === 'failed' ? {outcome: 'failed'} : {outcome: 'open'};
@@ -187,7 +193,7 @@ async function readFromProvider(row: ProviderCheckoutRow): Promise<Read> {
     if (!res.ok || res.data.ref !== ref) return {outcome: 'open'};
   }
   const o = res.data;
-  const same = o.amountMinor === row.price.amountMinor && o.currency === row.price.currency;
+  const same = o.amountMinor === dueOf(row) && o.currency === row.price.currency;
   if (o.status === 'paid') return same ? {outcome: 'paid', paymentId: o.captureId} : {outcome: 'open'};
   if (o.status === 'refunded') return same ? {outcome: 'refunded'} : {outcome: 'open'};
   return o.status === 'failed' ? {outcome: 'failed'} : {outcome: 'open'};
@@ -203,7 +209,7 @@ export async function confirmProviderCheckout(db: PrismaClient, row: ProviderChe
   const read = await readFromProvider(row);
   if (read.outcome === 'paid') {
     if (row.bookingId !== null) await settleBookingPayment(db, row.bookingId, bookingCheckoutId(row.id));
-    else await settleSale(db, {checkoutId: bookingCheckoutId(row.id), saleId: row.saleId, amountMinor: row.price.amountMinor, currency: row.price.currency});
+    else await settleSale(db, {checkoutId: bookingCheckoutId(row.id), saleId: row.saleId, amountMinor: dueOf(row), currency: row.price.currency});
     await db.providerCheckout.updateMany({where: {id: row.id, status: 'open'}, data: {status: 'paid', paidAt: new Date(), providerPaymentId: read.paymentId}});
     return 'paid';
   }

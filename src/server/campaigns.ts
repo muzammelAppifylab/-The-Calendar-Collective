@@ -7,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {MAX_EMAIL_BATCH, sendEmailBatch} from '../platform/email';
 import {baseUrl, noticeHtml} from './booking-notices';
 import type {Handle} from './contact-store';
+import {type EventNews, eventNews} from './event-notices';
 
 /**
  * One email to many contacts, only to those with a saved yes (docs/agent/email.md › Sending to a list; FEATURE-LIST C45),
@@ -101,7 +102,7 @@ export async function startCampaign(
       // Two presses at once: the second sees the first.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(7::int, 2)`;
       const again = await tx.campaign.findFirst({
-        where: {subject: input.subject, body: input.body, messageId: null, createdAt: {gt: new Date(Date.now() - 10 * 60_000)}},
+        where: {subject: input.subject, body: input.body, messageId: null, eventId: null, createdAt: {gt: new Date(Date.now() - 10 * 60_000)}},
         select: {id: true},
       });
       if (again) return 'twice' as const;
@@ -135,20 +136,23 @@ export const newsContent = (subject: string, body: string, ref: string) => ({
   template: {ref, variables: [{name: 'first_name', default: 'there'}]},
 });
 
-type Part = {position: number; email: string | null; first_name: string; yes: boolean};
+type Part = {position: number; email: string | null; first_name: string; signup_id: number | null; yes: boolean};
 
 /** One `contact-emails` job: parts of one campaign until its time is up, then another job. */
 export async function runCampaign(db: PrismaClient, data: unknown): Promise<void> {
   const id = (data as {id?: unknown} | null)?.id;
   if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) return;
   const started = Date.now();
-  const claimed = await db.$queryRaw<{subject: string; body: string; message_id: number | null; tries: number}[]>`
+  const claimed = await db.$queryRaw<{subject: string; body: string; message_id: number | null; event_id: number | null; event_notice: string | null; tries: number}[]>`
     UPDATE "campaigns" SET "next_at" = now() + make_interval(mins => ${CLAIM_MINUTES})
     WHERE "id" = ${id} AND "status" = 'sending' AND "next_at" <= now()
-    RETURNING "subject", "body", "message_id", "tries"`;
+    RETURNING "subject", "body", "message_id", "event_id", "event_notice", "tries"`;
   const campaign = claimed[0];
   if (!campaign) return;
-  const content = newsContent(campaign.subject, campaign.body, campaign.message_id ? `contact-message-${campaign.message_id}` : `contact-news-${id}`);
+  // News of an event goes to who has a ticket: no yes to news is needed for it (event-notices.ts).
+  const event: EventNews | null = campaign.event_id ? await eventNews(db, campaign.event_id, campaign.event_notice) : null;
+  const content = event?.content ?? newsContent(campaign.subject, campaign.body, campaign.message_id ? `contact-message-${campaign.message_id}` : `contact-news-${id}`);
+  const may = event?.may ?? yesOf(Prisma.sql`"campaign_recipients"."email"`);
   for (;;) {
     const [next] = await db.$queryRaw<{part: number | null}[]>`
       SELECT (min("position") - 1) / ${MAX_EMAIL_BATCH}::int AS part FROM "campaign_recipients" WHERE "campaign_id" = ${id} AND "status" = 'waiting'`;
@@ -166,7 +170,7 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
     if (!held) return;
     const range = Prisma.sql`"campaign_id" = ${id} AND "position" BETWEEN ${part * MAX_EMAIL_BATCH + 1} AND ${(part + 1) * MAX_EMAIL_BATCH} AND "status" = 'waiting'`;
     const people = await db.$queryRaw<Part[]>`
-      SELECT "position", "email", "first_name", ("email" IS NOT NULL AND ${yesOf(Prisma.sql`"campaign_recipients"."email"`)}) AS yes
+      SELECT "position", "email", "first_name", "signup_id", ("email" IS NOT NULL AND ${may}) AS yes
       FROM "campaign_recipients" WHERE ${range} ORDER BY "position"`;
     const to = people.filter(p => p.yes);
     const settle = (status: 'sent' | 'left_out', rows: Part[]) =>
@@ -177,7 +181,7 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
         sent = await sendEmailBatch(baseUrl(), {
           ...content,
           idempotencyKey: `news-${id}-part-${part + 1}`,
-          recipients: to.map(p => ({email: p.email!, variables: {first_name: p.first_name}})),
+          recipients: event ? await event.recipients(to) : to.map(p => ({email: p.email!, variables: {first_name: p.first_name}})),
         });
       } catch (error) {
         // A bare local checkout, as the other emails: counted as sent.

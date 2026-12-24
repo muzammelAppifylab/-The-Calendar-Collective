@@ -1,0 +1,144 @@
+/* The Events tab of Appointments (src/portal/screens/events.tsx, event-form.tsx, event-people.tsx). Tokens only. */
+
+/* Two short fields beside each other; under each other on a phone. */
+.ev-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+
+.ev-pair .field,
+.ev-pair input {
+  min-width: 0;
+}
+
+.ev-pair input {
+  width: 100%;
+}
+
+/* One event, open: its parts under each other. */
+.screen-appointments .booking-detail {
+  display: grid;
+  gap: var(--space-4);
+}
+
+/* Tickets and programme lines in the form: one box each. */
+.ev-rows {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ev-rows > legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ev-row {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.ev-row .field-error {
+  margin: 0;
+}
+
+.ev-row-head {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.ev-row-head .field {
+  flex: 1;
+  min-width: 0;
+}
+
+/* One event. */
+.ev-kinds {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.875rem;
+}
+
+.ev-kinds li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.ev-kinds li + li {
+  border-top: 1px solid var(--line);
+}
+
+.ev-check {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.ev-check .field {
+  flex: 1 1 12rem;
+}
+
+.ev-check:has(.field-error) {
+  align-items: center;
+}
+
+.ev-check + .notice-box {
+  margin-top: var(--space-3);
+}
+
+.ev-code-input {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ev-people-tools {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) 1.25rem;
+}
+
+.ev-people-tools form {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ev-people-tools form > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.ev-export {
+  padding: var(--space-3) 1.25rem;
+  border-top: 1px solid var(--line);
+}
+
+/* On a phone the badges go under the words. */
+@media (max-width: 560px) {
+  .ev-event,
+  .ev-person {
+    flex-wrap: wrap;
+  }
+
+  .ev-event .list-row-text,
+  .ev-person .list-row-text {
+    flex: 1 0 70%;
+  }
+}

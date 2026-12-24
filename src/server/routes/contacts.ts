@@ -23,7 +23,7 @@ import {contactSetupRoutes} from './contact-setup';
  *
  *   GET /site-api/contacts?search=&list=&company=&favourites=1&cursor=   a page of contacts (25), keyset
  *   GET /site-api/contacts/:id?cursor=          one contact and their bookings (25 a page, newest first)
- *   POST /site-api/contacts/:id/erase           `site:booking:manage`: they asked to be forgotten (src/server/erase.ts)
+ *   POST /site-api/contacts/:id/erase           `site:booking:manage`: they asked to be forgotten (src/server/erase.ts); `t<id>`: whoever has that event ticket
  *
  *   the card (own fields, notes, lists, reminders, favourites), adding somebody, companies: contact-people.ts
  *   the owner's fields, lists and stages: contact-setup.ts; CSV import: contact-import.ts; deals: contact-deals.ts;
@@ -90,12 +90,14 @@ export const contactRoutes = new Hono()
 
   // Every host's bookings with them, so only `site:booking:manage` itself, never `_own`. There is no undo.
   .post('/:id/erase', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
-    const handle = handleOf(c.req.param('id'));
+    const id = c.req.param('id');
+    const ticket = /^t([1-9]\d{0,8})$/.exec(id);
+    const handle = ticket ? {kind: 't' as const, id: Number(ticket[1])} : handleOf(id);
     const outcome = handle ? await eraseClient(c.var.db, handle) : null;
     if (!outcome) return c.json(problem('not_found', 'No such contact.'), 404);
     if ('refused' in outcome) {
       return outcome.refused === 'upcoming'
-        ? c.json(problem('has_upcoming', 'This client has a booking still to come. Cancel it first.'), 409)
+        ? c.json(problem('has_upcoming', 'This client has a booking or a ticket still to come. Cancel it first.'), 409)
         : outcome.refused === 'prepaid'
         ? c.json(problem('has_visits', 'This client still has prepaid visits. Refund their package first, on Payments, Packages.'), 409)
         : c.json(problem('refund_owed', 'This client is still owed a refund. Refund them and mark it as refunded first.'), 409);

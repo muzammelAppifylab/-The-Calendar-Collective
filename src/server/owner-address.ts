@@ -16,13 +16,18 @@ export const hostNameFor = (name: string | null | undefined): string | null => (
 /** "Ana", "Ana and Ben", "Ana, Ben and Chris". */
 export const joinNames = (list: string[]) => (list.length <= 1 ? (list[0] ?? '') : `${list.slice(0, -1).join(', ')} and ${list.at(-1)}`);
 
+/** The address the site owner gave for their own emails, else the business's; `''` when there is none yet. */
+export async function ownerAddress(db: Pick<PrismaClient, 'platformSetting'>): Promise<string> {
+  const row = await db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, contactEmail: true}});
+  return row?.ownerEmail ?? row?.contactEmail ?? '';
+}
+
 /**
  * These people, with the owner's placeholder address replaced by one that reaches them; `''` when there is none yet
  * (an email to nobody is skipped). One small read, and only when the owner is among them.
  */
 export async function withOwnerAddress<T extends {email: string}>(db: Pick<PrismaClient, 'platformSetting'>, people: T[]): Promise<T[]> {
   if (!people.some(p => isPlaceholder(p.email))) return people;
-  const row = await db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, contactEmail: true}});
-  const email = row?.ownerEmail ?? row?.contactEmail ?? '';
+  const email = await ownerAddress(db);
   return people.map(p => (isPlaceholder(p.email) ? {...p, email} : p));
 }

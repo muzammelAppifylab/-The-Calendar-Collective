@@ -4,6 +4,7 @@ import {cleanUtm} from '../lib/booking-page';
 import {EXPORT_LIMITS as L, type ExportKind, type ExportState, type ExportStatus} from '../lib/exports';
 import {PAID_HOW_LABELS, type PaidHow} from '../lib/prices';
 import {audit} from '../platform/auth';
+import {toDecimal} from '../platform/payment-providers';
 import {DontRetry, type JobInfo} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {completeUpload, createUpload, deleteFile} from '../platform/files';
@@ -23,6 +24,8 @@ import {
   storedAnswers,
   userEmails,
 } from './booking-queries';
+import {codeText, type EventPerson} from '../lib/events';
+import {peopleOf} from './event-store';
 import {handleOf, listContacts, parseContactFilter} from './contact-queries';
 import type {Handle} from './contact-store';
 import {asReach, reachKey, readReach, type Reach, serviceSql, type Who} from './reach';
@@ -98,7 +101,7 @@ const LOCATION_WORDS: Record<LocationKind, string> = {
 const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed', declined: 'Host declined', withdrawn: 'Guest took it back', not_answered: 'Not answered'};
 
 /** The file's name: the list and today (UTC). */
-export const exportFileName = (kind: ExportKind, now: Date) => `${kind} ${now.toISOString().slice(0, 10)}.csv`;
+export const exportFileName = (kind: ExportKind, now: Date, name = '') => `${kind}${name && ` ${name.slice(0, 60)}`} ${now.toISOString().slice(0, 10)}.csv`;
 
 /** A `booking_exports` row, as SQL names it. */
 export type ExportRow = Row;
@@ -363,6 +366,32 @@ async function* contactBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
   }
 }
 
+const EVENT_HEADER = ['Name', 'Email', 'Ticket', 'Seats', 'Code', 'Status', 'Arrived', 'Arrived at (UTC)', 'Paid', 'Currency', 'Refund', 'Signed up (UTC)'];
+const REFUND_WORDS = {owed: 'Owed', sent: 'Sent back'} as const;
+const LEFT_WORDS: Record<string, string> = {staff: 'Cancelled by staff', event: 'Event cancelled', full: 'Paid too late', left: 'Given back', expired: 'Not paid in time'};
+const personCells = (p: EventPerson): CsvCell[] => [
+  p.name, p.email ?? '', p.ticket, p.quantity, codeText(p.code), p.status === 'CONFIRMED' ? 'Coming' : LEFT_WORDS[p.reason ?? ''] ?? 'Cancelled', p.arrived, p.arrivedAt ? new Date(p.arrivedAt) : null,
+  p.paid ? toDecimal(p.paid.amountMinor, p.paid.currency) : '', p.paid?.currency ?? '', p.refund ? REFUND_WORDS[p.refund] : '', new Date(p.createdAt),
+];
+
+/** Who has a ticket of one event, then whose ticket was cancelled, 1,000 a batch. `own`: only of an event the requester made. */
+async function* eventBatches(db: PrismaClient, r: Row, limit: number): AsyncGenerator<Batch> {
+  const id = Number((r.filter as {eventId?: unknown} | null)?.eventId);
+  const event = Number.isSafeInteger(id) && id > 0 ? await db.event.findFirst({where: {id, ...(r.scope === 'all' ? {} : {createdById: r.user_id})}, select: {id: true}}) : null;
+  if (!event) throw new ExportRefused('This event is not there any more.');
+  let left = limit;
+  for (const show of ['coming', 'cancelled'] as const) {
+    let before: number | null = null;
+    while (left > 0) {
+      const page: Awaited<ReturnType<typeof peopleOf>> = await peopleOf(db, event.id, {show, search: '', before, full: r.full_emails, take: Math.min(L.batch, left)});
+      if (page.items.length) yield page.items.map(personCells);
+      left -= page.items.length;
+      if (!page.next) break;
+      before = page.next;
+    }
+  }
+}
+
 export interface ExportResult {
   rows: number;
   bytes: number;
@@ -387,9 +416,9 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   // Whose rows: the requester's own, and the teams they look after NOW (kept on the row: the download asks again).
   const who = await readReach(db, r.user_id);
   const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
-  const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : BOOKING_HEADER))];
+  const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : r.kind === 'event' ? EVENT_HEADER : BOOKING_HEADER))];
   const seen = new Set<number>();
-  const batches = r.kind === 'contacts' ? contactBatches(db, r, who, L.maxRows + 1, own) : bookingBatches(db, r, who, L.maxRows + 1, seen);
+  const batches = r.kind === 'contacts' ? contactBatches(db, r, who, L.maxRows + 1, own) : r.kind === 'event' ? eventBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, who, L.maxRows + 1, seen);
   const batchMs: number[] = [];
   let rows = 0;
   let bytes = chunks[0]!.byteLength;
@@ -460,6 +489,7 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
 function filterFacts(r: Row): Record<string, string | number | boolean | null> {
   const f = (r.filter ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof f[key] === 'string' && f[key] ? String(f[key]).slice(0, 40) : null);
+  if (r.kind === 'event') return {eventId: text('eventId')};
   return r.kind === 'contacts'
     ? {search: Boolean(text('search')), list: text('list'), company: Boolean(text('company')), favourites: Boolean(text('favourites'))}
     : {when: text('when') ?? 'upcoming', from: text('from'), to: text('to'), status: text('status'), type: text('type'), appointmentId: text('appointmentId'), search: Boolean(text('search'))};

@@ -124,7 +124,7 @@ export const contactEmailRoutes = new Hono()
     >`
       SELECT p.*, u."name" AS by_name, n.sent, n.left_out FROM (
         SELECT "id", "subject", "body", "on_day", "status", "problem", "total", "created_by_id", "created_at", "finished_at" FROM "campaigns"
-        WHERE "total" > 0 AND "id" < ${before ?? 2_147_483_647} ORDER BY "id" DESC LIMIT ${L.page + 1}
+        WHERE "total" > 0 AND "event_id" IS NULL AND "id" < ${before ?? 2_147_483_647} ORDER BY "id" DESC LIMIT ${L.page + 1}
       ) p LEFT JOIN "users" u ON u."id" = p."created_by_id"
       CROSS JOIN LATERAL (
         SELECT count(*) FILTER (WHERE r."status" = 'sent')::int AS sent, count(*) FILTER (WHERE r."status" = 'left_out')::int AS left_out
@@ -201,7 +201,7 @@ export const contactEmailRoutes = new Hono()
 
   .post('/emails/:id/stop', withViewer, requireAuth, refuseDemo, manage, emails, withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const done = id ? await c.var.db.campaign.updateMany({where: {id, status: 'sending'}, data: {status: 'stopped', problem: null, finishedAt: new Date()}}) : null;
+    const done = id ? await c.var.db.campaign.updateMany({where: {id, eventId: null, status: 'sending'}, data: {status: 'stopped', problem: null, finishedAt: new Date()}}) : null;
     if (!done?.count) return c.json(problem('not_sending', 'This email isn’t being sent any more.'), 409);
     return c.json({ok: true});
   })
@@ -210,7 +210,7 @@ export const contactEmailRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     // Its parts keep their keys: nobody gets it twice.
     const done = id
-      ? await c.var.db.campaign.updateMany({where: {id, status: 'stopped', recipients: {some: {status: 'waiting'}}}, data: {status: 'sending', problem: null, finishedAt: null, tries: 0, nextAt: new Date()}})
+      ? await c.var.db.campaign.updateMany({where: {id, eventId: null, status: 'stopped', recipients: {some: {status: 'waiting'}}}, data: {status: 'sending', problem: null, finishedAt: null, tries: 0, nextAt: new Date()}})
       : null;
     if (!done?.count) return c.json(problem('nothing_left', 'There is nothing left to send of this email.'), 409);
     background(c, kickCampaign(c.req.url, id!));

@@ -35,6 +35,7 @@ import {AppointmentDrawer} from './appointment-form';
 import {HostLimitsDrawer} from './host-limits';
 import {MatchHostsDrawer} from './match-hosts';
 import {EmailTimesDrawer} from './email-times';
+import {Events} from './events';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
 import {PollsDrawer} from './polls';
@@ -63,12 +64,14 @@ function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
  * Name (colour tile, title, meta), Booking page (path + copy), Status (the Live
  * switch) and the row's open / ⋯ actions. Create and edit in the wizard drawer;
  * `?new=1` (the sidebar's "+ Create" menu) opens the create drawer once. A viewer with only `seeSetup`
- * (the store demo) sees every appointment read-only: no create, edit, live switch or delete.
+ * (the store demo) sees every appointment read-only: no create, edit, live switch or delete. Who only has bookings gets the
+ * Events tab alone: who comes, and the door.
  */
 export function Appointments() {
   const me = useMe();
   const abilities = me.data?.abilities;
   const readOnly = Boolean(abilities && !abilities.manageAppointments && !abilities.manageOwnAppointments);
+  const eventsOnly = readOnly && !abilities?.seeSetup;
   const canMagic = Boolean(abilities?.manageMagicSlots);
   // A read-only viewer may open (view) a Magic Slot; only an editor without the Magic Slot permission can't.
   const canOpenMagic = canMagic || readOnly;
@@ -87,7 +90,7 @@ export function Appointments() {
 
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
   const [search, setSearch] = useState('');
-  const list = useInfiniteQuery(appointmentsQuery(filter));
+  const list = useInfiniteQuery({...appointmentsQuery(filter), enabled: !eventsOnly});
   const rows = list.data?.pages.flatMap(page => page.items);
   const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(isPriced))});
 
@@ -100,6 +103,8 @@ export function Appointments() {
   const [matchFor, setMatchFor] = useState<Row | null>(null);
   const [oneOffOpen, setOneOffOpen] = useState(false);
   const [pollsOpen, setPollsOpen] = useState(false);
+  const onEvents = eventsOnly || params.tab === 'events';
+  const [newEvent, setNewEvent] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
 
@@ -424,35 +429,67 @@ export function Appointments() {
   return (
     <div className="app-page screen-appointments">
       <PageHeader
-        title="Appointments"
-        description="What people can book: each one has its own booking page, hours and questions."
+        title={eventsOnly ? 'Events' : 'Appointments'}
+        description={eventsOnly ? 'Who comes to each event, and letting them in.' : 'What people can book: each one has its own booking page, hours and questions.'}
         actions={
-          <>
-            {readOnly && <ReadOnlyBadge />}
-            <Menu
-              label="More: polls, one-off meetings and limits"
-              items={[
-                {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
-                ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
-                {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
-              ]}
-            />
-            {!readOnly && view === 'services' && (
-              <Button icon="plus" onClick={() => setDrawer('new')}>
-                New appointment
+          onEvents ? (
+            eventsOnly ? undefined : readOnly ? (
+              <ReadOnlyBadge />
+            ) : (
+              <Button icon="plus" onClick={() => setNewEvent(true)}>
+                New event
               </Button>
-            )}
-          </>
+            )
+          ) : (
+            <>
+              {readOnly && <ReadOnlyBadge />}
+              <Menu
+                label="More: polls, one-off meetings and limits"
+                items={[
+                  {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
+                  ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
+                  {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
+                ]}
+              />
+              {!readOnly && view === 'services' && (
+                <Button icon="plus" onClick={() => setDrawer('new')}>
+                  New appointment
+                </Button>
+              )}
+            </>
+          )
         }
       />
-
-      {seesTemplates ? (
-        <Tabs label="What to see" items={[{value: 'services', label: 'Services'}, {value: 'templates', label: 'Templates'}, ...(seesForms ? [{value: 'forms' as const, label: 'Forms'}] : [])]} value={view} onChange={setView}>
-          {view === 'templates' ? <Templates readOnly={readOnly} teams={mine.data?.items ?? []} /> : view === 'forms' ? <RoutingForms readOnly={readOnly} /> : services}
-        </Tabs>
-      ) : (
-        services
-      )}
+      <Tabs
+        label="What to see"
+        value={onEvents ? 'events' : view}
+        onChange={tab => {
+          if (tab !== 'events') setView(tab);
+          if (onEvents || tab === 'events') void navigate({to: '/appointments', search: tab === 'events' ? {tab} : {}});
+        }}
+        items={[
+          ...(eventsOnly ? [] : [{value: 'services', label: 'Services'} as const]),
+          {value: 'events', label: 'Events'},
+          ...(!eventsOnly && seesTemplates ? [{value: 'templates', label: 'Templates'} as const] : []),
+          ...(!eventsOnly && seesForms ? [{value: 'forms', label: 'Forms'} as const] : []),
+        ]}>
+        {onEvents ? (
+          <Events
+            readOnly={readOnly}
+            eventId={params.event ?? null}
+            code={params.code ?? ''}
+            creating={newEvent}
+            onCreating={setNewEvent}
+            onOpen={event => void navigate({to: '/appointments', search: {tab: 'events', ...(event ? {event} : {})}})}
+          />
+        ) : view === 'templates' ? (
+          <Templates readOnly={readOnly} teams={mine.data?.items ?? []} />
+        ) : view === 'forms' ? (
+          <RoutingForms readOnly={readOnly} />
+        ) : (
+          services
+        )}
+      </Tabs>
 
       <AppointmentDrawer
         open={drawer !== null}

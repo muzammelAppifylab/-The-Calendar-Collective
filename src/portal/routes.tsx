@@ -17,6 +17,7 @@ import {useEffect, useRef, useState} from 'react';
 
 import {SITE} from '../content/site';
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
+import {readCode} from '../lib/events';
 import type {Abilities} from '../lib/types';
 import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
@@ -160,7 +161,8 @@ const allowed = (item: NavItem, abilities: Abilities | undefined) =>
  */
 const NAV_ITEMS: NavItem[] = [
   {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
-  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup']},
+  // Who only has bookings finds the events there: the list of people and the door.
+  {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
   {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
   {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup']},
   {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile', 'seeSetup']},
@@ -507,8 +509,14 @@ const appointmentsRoute = createRoute({
   path: '/appointments',
   staticData: {title: 'Appointments'},
   // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1} => {
+  // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
+  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events'; event?: number; code?: string} => {
     const edit = Number(search.edit);
+    if (search.tab === 'events') {
+      const event = Number(search.event);
+      const code = readCode(String(search.code ?? ''));
+      return {tab: 'events', ...(Number.isSafeInteger(event) && event > 0 ? {event, ...(code ? {code} : {})} : {})};
+    }
     return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {})};
   },
   loader: ({context: {queryClient}}) =>

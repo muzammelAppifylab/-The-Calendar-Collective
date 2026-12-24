@@ -89,7 +89,7 @@ export const meetings = new Map<number, FakeMeeting>();
 export const meetingMode: {current: 'ok' | 'needs_package' | 'down'} = {current: 'ok'};
 /** The app's own email (`sendEmail`): `ok`, or a problem code every send answers (`E_EMAIL_NOT_SET_UP`, …). */
 export const appEmailMode: {current: 'ok' | string} = {current: 'ok'};
-/** The package's people cap (null: none): a create asking for more answers 422 E_MEETING_TOO_MANY_PEOPLE, as the platform does. */
+/** The package's people cap (null: none): a create asking for more answers 422 E_MEETING_TOO_MANY_PEOPLE, as the platform does, and `/usage` says it. */
 export const meetingCap: {current: number | null} = {current: null};
 
 function fakeMeetings(method: string, path: string, body: Record<string, unknown> | null): Response {
@@ -114,6 +114,7 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
     meetings.set(meeting.id, meeting);
     return json(201, {data: {meeting: full(meeting)}});
   }
+  if (method === 'GET' && path === '/usage') return json(200, {data: {available: true, blocked: null, package: null, maxPeople: meetingCap.current ?? 300, maxMinutes: 300}});
   const match = /^\/(\d+)(\/[a-z]+)?$/.exec(path);
   const meeting = match ? meetings.get(Number(match[1])) : undefined;
   if (!meeting) return error(404, 'E_MEETING_NOT_FOUND');
@@ -396,7 +397,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "host_groups", "host_group_members", "managed_templates", "host_tags", "host_tag_people", "booking_match_tags", "routing_forms", "routing_questions", "routing_rules", "routing_rule_tags", "routing_entries", "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_series", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients", "quick_rooms", "host_presence" RESTART IDENTITY CASCADE'
+    'TRUNCATE "host_groups", "host_group_members", "managed_templates", "host_tags", "host_tag_people", "booking_match_tags", "routing_forms", "routing_questions", "routing_rules", "routing_rule_tags", "routing_entries", "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_series", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients", "quick_rooms", "host_presence", "events", "event_agenda", "event_ticket_kinds", "event_signups" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');

@@ -9,12 +9,14 @@ export function useEraseClient() {
   const confirm = useConfirm();
   const toast = useToast();
   const erase = useMutation({mutationFn: (id: string) => bookingApi.eraseContact(id)});
-  /** `saved`: they never booked. `only`: this one booking (nothing ties a client without an address to their others). */
-  return ({id, name, account = false, saved = false, only = false, onErased}: {id: string; name: string; account?: boolean; saved?: boolean; only?: boolean; onErased?: () => void}) =>
+  /** `ticket`: from their event ticket. `saved`: they never booked. `only`: this one booking (nothing ties a client without an address to their others). */
+  return ({id, name, account = false, saved = false, only = false, ticket = false, onErased}: {id: string; name: string; account?: boolean; saved?: boolean; only?: boolean; ticket?: boolean; onErased?: () => void}) =>
     void confirm({
       title: `Erase ${name}'s details?`,
       body: saved ? (
         'For a person who asks to be forgotten. Their details, notes, reminders, lists and deals go, for every staff member. This can’t be undone.'
+      ) : ticket ? (
+        'For a person who asks to be forgotten. Their name and email leave this ticket and every other ticket, booking and payment of theirs, and what staff saved about them goes. Seats and amounts stay. This can’t be undone.'
       ) : (
         <>
           For a client who asks to be forgotten. Their name, email, phone, answers, notes and guests leave {only ? 'this booking' : 'every booking, for every host'}.{' '}

@@ -1086,11 +1086,12 @@ scope). TWO statements, side by side.
 ### `POST /site-api/contacts/:id/erase`
 `site:booking:manage`. For a client who asks to be forgotten → `{ok: true, bookings: n}`. Their name, address, phone, answers,
 notes, reasons and guests leave every booking they made, with every host, and their address the bookings they were a
-guest of and these bookings' orders. What they paid for links and packages keeps its amount without them, and what they wrote about a visit is cleared. Everything saved about them goes too: their contact row with its fields, lists,
+guest of and these bookings' orders. What they paid for links, packages and tickets keeps its amount without them, their tickets of events stay counted without a name or address, and what they wrote about a visit is cleared. Everything saved about them goes too: their contact row with its fields, lists,
 notes, deals, and every staff member's reminders and favourites (`c…`: that is all there is). An account (`u…`): also the bookings staff or they made with its address without
 signing in. A guest (`g…`): every guest booking with that address, and those of the account that has it; a client staff booked without one isn't in Contacts, and is
 erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
-too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. 409 `has_upcoming` (cancel it first) /
+too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. `t<id>`: whoever has that
+ticket of an event (`people[].id`), who may be in no contact; the same everywhere. 409 `has_upcoming` (a booking or a ticket still to come: cancel it first) /
 `refund_owed` (settle it first) / `has_visits` (prepaid visits are left: refund the package first); 404; audited `contact_erased` with the number of bookings, never whose. Emails already
 sent, CSV files made before (kept 24 hours) and what a webhook already delivered are out of reach.
 
@@ -1144,7 +1145,7 @@ requester reaches it (anyone else, the owner included, gets a 404).
 
 | Route | Answer |
 | --- | --- |
-| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search`, `list`, `company`, `favourites` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts" \| "event", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search`, `list`, `company`, `favourites` for contacts; `eventId`, whose people are exported, for event), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
 | `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
@@ -1311,6 +1312,45 @@ choose who joins, or where their answer picks the host: nor is "talk now".
 `POST /site-api/rooms` starts an online meeting now and answers with a link to share, `/room-invite/<id>.<token>/`. Whoever opens it gives a
 name and gets a joining link of their own, while the room is open (`src/server/routes/rooms.ts`). At most 3 open per person; the
 minutes are the owner's meetings package's.
+
+## Events: a sign-up page, a programme and tickets
+
+Seats: `src/server/events.ts`. Requests and answers: the headers of `src/server/routes/events.ts` (people) and `event-admin.ts` (staff).
+Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, no booking.
+
+- **Seats** are counted under the event's row lock, for the event and for the kind of ticket, so none is sold twice. A paid
+  ticket is kept for 30 minutes while somebody pays; what is not paid by then goes back on sale by itself.
+- **Paying** is a sale (`sales.event_signup_id`) with a quantity, by the rules of payment links: only the provider's word makes it
+  paid. Paid after the seats went back: they get them if there is still room, else `needsRefund`. With Ezypay one ticket per payment.
+- **A full refund** (from the provider, or marked by staff) of what pays for a ticket cancels it (`reason: "refunded"`), frees its
+  seats and tells them. It stays when only a second payment went back, for a part of the amount, and once the event is over.
+- **Guests** sign up by the booking rules (`guestBookingEnabled`; `guestPayEnabled` for a paid ticket). The site owner's account has no
+  address: their ticket goes to the one in Booking settings, or by no email. `emails: false` on an event's page: emails aren't going out.
+
+| Route | Who |
+| --- | --- |
+| `GET /site-api/events`, `GET …/by-slug/:slug`, `POST …/by-slug/:slug/sign-up` (Idempotency-Key) | everybody; a draft is a 404 |
+| `GET …/by-link/:ref?checkout=`, `/status`, `/event.ics`, `POST …/checkout`, `/join`, `/leave` | whoever has the signed link of the ticket |
+| `GET /site-api/events/admin`, `/:id` | `site:appointment:manage`, or `_own` for events they made; look only: `site:setup:read`; for the door: `site:booking:read` or `_own`, without the owner's own link of an online event (`form.place.value` is empty) |
+| `POST`, `PUT`, `DELETE`, `/:id/cancel`, `/:id/notice/again`, `/:id/room` | `site:appointment:manage` or `_own` |
+| `GET …/:id/people?show=&search=&before=` | `site:booking:read` or `_own`; addresses in full only with `site:booking:emails` |
+| `POST …/:id/check-in`, `PUT …/people/:person/arrived`, `POST …/people/:person/cancel`, `/send` | `site:booking:manage` or `_own` |
+
+- Saving another time or place of a public event answers 409 `confirm_move` with how many people have tickets; sent again with
+  `tell: true` it is saved and each of them gets one email. A form somebody else saved in between is a 409 `changed`.
+- `/send` emails somebody their ticket again → `{ok: true}`; three an hour for one ticket (429); 409 `not_allowed` (cancelled, or over),
+  `no_email`; 503 `email_not_sent`.
+- A kind of ticket keeps its price, and can't be removed, while somebody has it, is paying for it or there is a payment for it. `seats`:
+  as many as are taken, 0 included, stops selling it. Removing one takes the sign-ups with it that never came to anything.
+- An event somebody ever signed up for (`used`) can't be deleted; it can be cancelled, as a draft too.
+- Cancelling the event cancels every ticket, marks paid ones as refund owed and sends one email to each address. Both emails go out
+  as a list send (`campaigns.event_id`), a part at a time; `notice/again` sends what was left when one stopped.
+- The link of an online event is only in `by-link` answers of a ticket that is theirs. The site's own room gives a fresh link for
+  each press (`/join`), saved nowhere; staff open it from an hour before the start, later for an event over four hours, as a room lasts
+  five (409 `too_early`). It closed while the event goes on: 409 `room_closed`, and staff can open it again. Cancelling or moving the
+  event ends it. A public event there sells at most 299 tickets, or one less than the meetings package holds (422 `seats`).
+- `/events/` is a 404, and not in the sitemap, while there is no public event to come. The QR of a ticket is drawn by the site and
+  opens `/dashboard/appointments?tab=events&event=…&code=…`.
 
 ## Also served (each file's header has its requests and answers)
 
