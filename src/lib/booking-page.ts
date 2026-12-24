@@ -2,7 +2,8 @@
  * Small rules of the booking page that the server, the page's script and the dashboard's forms share. Browser-safe and
  * pure: no database, no clock, no DOM.
  */
-import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, type PublicAppointment, type QuestionKind, type Utm} from './booking';
+import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, orList, type PublicAppointment, type QuestionKind, type Utm} from './booking';
+import type {Say} from './i18n/translate';
 
 /* -------------------------- follow-on questions -------------------------- */
 
@@ -49,10 +50,14 @@ export function parseDomains(text: string): {domains: string[]; bad: string | nu
 }
 
 /** Why this address may not book, in the client's words; null when it may. A listed domain covers its subdomains. */
-export function emailRefusal(rule: EmailRule, domains: readonly string[], email: string | null): string | null {
+export function emailRefusal(rule: EmailRule, domains: readonly string[], email: string | null, t?: Say): string | null {
   if (rule === 'ANY' || !domains.length) return null;
   const host = email?.slice(email.lastIndexOf('@') + 1).toLowerCase() ?? '';
   const listed = domains.some(d => host === d || host.endsWith(`.${d}`));
+  if (t) {
+    if (rule === 'BLOCK') return listed ? t('err.emailBlocked', {domain: host}) : null;
+    return listed ? null : domains.length > 3 ? t('err.emailWork') : t('err.emailOnly', {names: orList(domains.slice(0, 3), t)});
+  }
   if (rule === 'BLOCK') return listed ? `Bookings with a ${host} address aren’t taken here. Use another address, like your work email.` : null;
   if (listed) return null;
   const names = domains.slice(0, 3).join(', ');

@@ -4,6 +4,7 @@
  * rules the forms mirror. Browser-safe: no server code. Every route is documented in
  * `docs/API.md`.
  */
+import type {BrowserSay, Say} from './i18n/translate';
 import type {ApprovalRule} from './approval';
 import type {LengthPrice, PaidHow, PayWhere} from './prices';
 import type {BookingRating, PublicRating} from './ratings';
@@ -124,19 +125,27 @@ export const locationIcon = (kind: LocationKind): 'map-pin' | 'phone' | 'video' 
 const shortLocation = (kind: LocationKind) => (kind === 'IN_PERSON' ? 'In person' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'Phone' : 'Online');
 
 /** `["IN_PERSON", "LINK", "PLATFORM_MEETING"]` → `In person or online` (each word once). */
-export function locationsText(kinds: readonly LocationKind[]): string {
+export function locationsText(kinds: readonly LocationKind[], t?: Say): string {
+  if (t) return orList([...new Set(kinds.map(kind => t(kind === 'IN_PERSON' ? 'where.inPerson' : kind === 'PHONE_HOST' || kind === 'PHONE_INVITEE' ? 'where.phoneWord' : 'where.online')))].map((word, i) => (i ? word.toLocaleLowerCase(t.tag) : word)), t) || t('where.online');
   const words = [...new Set(kinds.map(shortLocation))];
   if (words.length <= 1) return words[0] ?? 'Online';
   return `${words.slice(0, -1).join(', ')} or ${words.at(-1)!.toLowerCase()}`.replace(/, (\w)/g, (_, c: string) => `, ${c.toLowerCase()}`);
 }
 
-/** `45` → `45 min`, `60` → `1 h`, `90` → `1 h 30 min`. */
-export const durationText = (min: number): string =>
-  min >= 60 && min % 60 === 0 ? `${min / 60} h` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+/** `45` → `45 min`, `60` → `1 h`, `90` → `1 h 30 min`. `t`: in a client's language (the dashboard has none). */
+export const durationText = (min: number, t?: BrowserSay): string =>
+  t ? inLanguage(min, t) : min >= 60 && min % 60 === 0 ? `${min / 60} h` : min > 60 ? `${Math.floor(min / 60)} h ${min % 60} min` : `${min} min`;
+
+const inLanguage = (min: number, t: BrowserSay): string =>
+  min >= 60 && min % 60 === 0 ? t('length.h', {count: min / 60}) : min > 60 ? t('length.hm', {h: Math.floor(min / 60), m: min % 60}) : t('length.min', {count: min});
+
+/** "a, b or c", as the language says it. */
+export const orList = (items: readonly string[], t: Say): string => new Intl.ListFormat(t.tag, {type: 'disjunction'}).format(items);
 
 /** `[30, 60]` → `30 min or 1 h`; one duration → its text. */
-export function durationsText(list: readonly number[]): string {
-  const texts = list.map(durationText);
+export function durationsText(list: readonly number[], t?: Say): string {
+  if (t) return orList(list.map(min => durationText(min, t)), t);
+  const texts = list.map(min => durationText(min));
   return texts.length <= 1 ? (texts[0] ?? '') : `${texts.slice(0, -1).join(', ')} or ${texts.at(-1)}`;
 }
 
@@ -294,9 +303,12 @@ export const MOVE_PAST_DAYS = [0, 1, 3, 7, 14, 30] as const;
 export const changesAllowed = (a: {allowCancel: boolean; allowMove: boolean}): 'cancel or reschedule' | 'cancel' | 'reschedule' | null =>
   a.allowCancel ? (a.allowMove ? 'cancel or reschedule' : 'cancel') : a.allowMove ? 'reschedule' : null;
 
+/** Which of the texts about changing a booking it takes (`…both`, `…cancel`, `…move`); null = nothing by themselves. Pure. */
+export const changeKind = (a: {allowCancel: boolean; allowMove: boolean}): 'both' | 'cancel' | 'move' | null => (a.allowCancel ? (a.allowMove ? 'both' : 'cancel') : a.allowMove ? 'move' : null);
+
 /** The same as the note of a calendar entry the client adds. Pure. */
-export const entryNote = (a: {allowCancel: boolean; allowMove: boolean}): string =>
-  `${a.allowCancel ? (a.allowMove ? 'Join, change or cancel' : 'Join or cancel') : a.allowMove ? 'Join or change' : 'Join'} this booking from your confirmation email.`;
+export const entryNote = (a: {allowCancel: boolean; allowMove: boolean}, t?: Say): string =>
+  t ? t(`entry.${changeKind(a) ?? 'join'}`) : `${a.allowCancel ? (a.allowMove ? 'Join, change or cancel' : 'Join or cancel') : a.allowMove ? 'Join or change' : 'Join'} this booking from your confirmation email.`;
 
 /**
  * A cutoff in words: `0` → "the start", `90` → "90 minutes", `240` → "4 hours", `1440` → "1 day",
@@ -310,8 +322,12 @@ export function cutoffText(min: number): string {
   return plural(min, 'minute');
 }
 
+/** The same in a client's language. Pure. */
+export const cutoffIn = (min: number, t: Say): string =>
+  min <= 0 ? t('span.start') : min % 1440 === 0 ? t('span.days', {count: min / 1440}) : min % 60 === 0 ? t('span.hours', {count: min / 60}) : t('span.minutes', {count: min});
+
 /** "up to 4 hours before the start", or "until the start" (a cutoff of 0). Pure. */
-export const changeWindowText = (min: number) => (min > 0 ? `up to ${cutoffText(min)} before the start` : 'until the start');
+export const changeWindowText = (min: number, t?: Say): string => (t ? (min > 0 ? t('window.before', {length: cutoffIn(min, t)}) : t('window.start')) : min > 0 ? `up to ${cutoffText(min)} before the start` : 'until the start');
 
 /** A single-use link's token in a booking page's address (`/book/<slug>/?link#<token>`): 43 base64url characters. */
 export const LINK_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
@@ -566,6 +582,8 @@ export interface BookingView {
   calendar: CalendarWords;
   /** A request that offers several times: every start, `startsAt` first. Read with its link only. */
   offers?: string[];
+  /** The language it was booked in (`bookings.locale`), when it kept one. */
+  language?: string;
 }
 
 export interface CalendarWords {
@@ -1191,6 +1209,9 @@ export interface BookingSettings {
   /** The form offers one email to somebody who doesn't finish booking, this many hours later. */
   unfinishedEnabled: boolean;
   unfinishedHours: number;
+  /** Languages for clients (src/lib/i18n/languages.ts): what they read when nothing says otherwise, and the others offered. Both left out while it is English alone. */
+  clientLanguage?: string;
+  clientLanguages?: string[];
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */
@@ -1250,6 +1271,8 @@ export interface ComingBooking {
   /** What the service lets them do by themselves. */
   allowCancel: boolean;
   allowMove: boolean;
+  /** The language it was booked in, when it kept one. */
+  language?: string;
 }
 
 export interface BookingAttention {
@@ -1309,7 +1332,11 @@ export interface OneOffMeeting {
 }
 
 /** How a client reaches the business, one sentence; null when nobody filled it in (Booking settings). */
-export function contactLine(c: Pick<BookingSettings, 'contactEmail' | 'contactPhone'>): string | null {
+export function contactLine(c: Pick<BookingSettings, 'contactEmail' | 'contactPhone'>, t?: Say): string | null {
+  if (t) {
+    if (c.contactEmail && c.contactPhone) return t('contact.both', {email: c.contactEmail, phone: c.contactPhone});
+    return c.contactEmail ? t('contact.email', {email: c.contactEmail}) : c.contactPhone ? t('contact.phone', {phone: c.contactPhone}) : null;
+  }
   const ways = [c.contactEmail && `email ${c.contactEmail}`, c.contactPhone && `call ${c.contactPhone}`].filter(Boolean);
   return ways.length ? `Questions? You can ${ways.join(' or ')}.` : null;
 }

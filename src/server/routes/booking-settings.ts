@@ -3,6 +3,7 @@ import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
+import {isLang, LANGS, SOURCE} from '../../lib/i18n/languages';
 import {NEWS_LIMITS} from '../../lib/news';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
@@ -19,7 +20,8 @@ import {requireReadOr} from '../read-access';
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
  *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic,
- *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours}}
+ *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours, and once clients may read
+ *                                       another language than English: clientLanguage, clientLanguages}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
@@ -30,8 +32,8 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v8`: with the ratings, the yes to news emails and the email about an unfinished booking. */
-const SETTINGS_KEY = 'booking:settings:v8';
+/** `v9`: with the languages for clients. */
+const SETTINGS_KEY = 'booking:settings:v9';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -68,10 +70,17 @@ const select = {
   newsText: true,
   unfinishedEnabled: true,
   unfinishedHours: true,
+  clientLanguage: true,
+  clientLanguages: true,
 } as const;
 
-/** A row as the site reads it (`booking_theme` is checked by the database). */
-const settingsOf = (row: Omit<BookingSettings, 'bookingTheme'> & {bookingTheme: string}): BookingSettings => ({...row, bookingTheme: row.bookingTheme as BookingTheme});
+type SettingsRow = Omit<BookingSettings, 'bookingTheme' | 'clientLanguage' | 'clientLanguages'> & {bookingTheme: string; clientLanguage: string; clientLanguages: unknown};
+
+/** A row as the site reads it (`booking_theme` is checked by the database). English alone: nothing about languages. */
+function settingsOf({clientLanguage, clientLanguages, ...row}: SettingsRow): BookingSettings {
+  const others = Array.isArray(clientLanguages) ? clientLanguages.filter(isLang) : [];
+  return {...row, bookingTheme: row.bookingTheme as BookingTheme, ...(clientLanguage === SOURCE && !others.length ? {} : {clientLanguage, clientLanguages: others})};
+}
 
 /** One or a few words people read in our sentences: letters, spaces, hyphens and apostrophes. */
 const WORD_RE = /^\p{L}[\p{L}\p{M}'’ -]*$/u;
@@ -161,6 +170,18 @@ const settingsBody = validator('json', (value, c) => {
   if (v.weekStartsOn !== undefined) {
     if (typeof v.weekStartsOn === 'number' && Number.isInteger(v.weekStartsOn) && v.weekStartsOn >= 0 && v.weekStartsOn <= 6) input.weekStartsOn = v.weekStartsOn;
     else fields.weekStartsOn = 'Choose a day of the week.';
+  }
+  if (v.clientLanguage !== undefined) {
+    if (isLang(v.clientLanguage)) input.clientLanguage = v.clientLanguage;
+    else fields.clientLanguage = 'Choose one of the languages in the list.';
+  }
+  if (v.clientLanguages !== undefined) {
+    const list = Array.isArray(v.clientLanguages) && v.clientLanguages.length <= LANGS.length && v.clientLanguages.every(isLang) ? v.clientLanguages : null;
+    // Sent without the default: it is offered anyway, and leaves the list when the default becomes another one.
+    if (!list) fields.clientLanguages = 'Choose from the languages in the list.';
+    else if (new Set(list).size !== list.length) fields.clientLanguages = 'Choose each language once.';
+    else if (v.clientLanguage === undefined) fields.clientLanguage = 'Choose the default language too.';
+    else input.clientLanguages = LANGS.filter(l => list.includes(l) && l !== v.clientLanguage);
   }
   for (const key of ['wordHost', 'wordGuest', 'wordEvent'] as const) {
     if (v[key] === undefined) continue;

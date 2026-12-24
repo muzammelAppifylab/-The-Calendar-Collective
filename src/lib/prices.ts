@@ -4,6 +4,7 @@
  * catalogue's. Browser-safe and pure.
  */
 import {formatMoney} from './format';
+import type {BrowserSay} from './i18n/translate';
 
 /** The one price of a length (one of the service's `durationOptions`). */
 export interface LengthPrice {
@@ -44,15 +45,25 @@ export interface ShownPrice {
 }
 
 /** What these prices come to: "£45.00", "From £30.00", "Free" for none; null when the catalogue can't be read right now. */
-function fromText(keys: readonly string[], byKey: ReadonlyMap<string, ShownPrice>): string | null {
-  if (!keys.length) return 'Free';
+function fromText(keys: readonly string[], byKey: ReadonlyMap<string, ShownPrice>, t?: BrowserSay): string | null {
+  if (!keys.length) return t ? t('price.free') : 'Free';
+  const lowest = lowestOf(keys, byKey, t);
+  return lowest && (lowest.several ? (t ? t('price.from', {price: lowest.price}) : `From ${lowest.price}`) : lowest.price);
+}
+
+function lowestOf(keys: readonly string[], byKey: ReadonlyMap<string, ShownPrice>, t?: BrowserSay): {price: string; several: boolean} | null {
   const shown = keys.flatMap(key => byKey.get(key) ?? []);
   const cheapest = [...shown].sort((x, y) => x.amountCents - y.amountCents)[0];
-  return cheapest ? `${shown.length > 1 ? 'From ' : ''}${formatMoney(cheapest.amountCents, cheapest.currency, 'en-GB')}` : null;
+  return cheapest ? {price: formatMoney(cheapest.amountCents, cheapest.currency, t?.tag || 'en-GB'), several: shown.length > 1} : null;
 }
 
 /** A service's price in a few words: "Free", "£45.00", "From £30.00", "Free or from £30.00", "Paid" when it can't be read. */
-export function priceText(a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>): string {
+export function priceText(a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>, t?: BrowserSay): string {
+  if (t) {
+    if (!partlyFree(a, lengths)) return fromText(allPrices(a, lengths), byKey, t) ?? t('price.paid');
+    const lowest = lowestOf(allPrices(a, lengths), byKey, t);
+    return !lowest ? t('price.freeOrPaid') : lowest.several ? t('price.freeOrFrom', {price: lowest.price}) : t('price.freeOr', {price: lowest.price});
+  }
   const text = fromText(allPrices(a, lengths), byKey) ?? 'Paid';
   return partlyFree(a, lengths) ? `Free or ${text === 'Paid' ? 'paid' : text.replace(/^From/, 'from')}` : text;
 }
@@ -66,15 +77,19 @@ export interface LengthCost {
   keys: string[];
 }
 
-export const lengthCosts = (a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>): LengthCost[] =>
+export const lengthCosts = (a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>, t?: BrowserSay): LengthCost[] =>
   lengths.map(minutes => {
     const keys = pricesOf(a, minutes);
-    return {minutes, text: fromText(keys, byKey) ?? 'Paid', keys};
+    return {minutes, text: fromText(keys, byKey, t) ?? (t ? t('price.paid') : 'Paid'), keys};
   });
 
 /** The booking form's button for a price: it says the amount when there is only one. `later`: they pay at the location. */
-export const payLabel = (cost: Pick<LengthCost, 'text' | 'keys'>, later = false): string =>
-  !cost.keys.length || later ? 'Confirm booking' : cost.keys.length === 1 && cost.text !== 'Paid' ? `Continue to payment · ${cost.text}` : 'Continue to payment';
+export function payLabel(cost: Pick<LengthCost, 'text' | 'keys'>, later = false, t?: BrowserSay): string {
+  const known = cost.keys.length === 1 && cost.text !== (t ? t('price.paid') : 'Paid');
+  if (!cost.keys.length || later) return t ? t('book.confirm') : 'Confirm booking';
+  if (!t) return known ? `Continue to payment · ${cost.text}` : 'Continue to payment';
+  return known ? t('book.payAmount', {amount: cost.text}) : t('book.pay');
+}
 
 /** Where a priced service is paid: on the site when booking, at the visit, or as the client picks (`appointments.pay_where`). */
 export const PAY_WHERE = ['ONLINE', 'LOCATION', 'CHOICE'] as const;

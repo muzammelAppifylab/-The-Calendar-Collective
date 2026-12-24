@@ -1,11 +1,11 @@
 /** Small presentation helpers. No data access here. */
 
 /** "9 September 2026". Locale-fixed so the server and every visitor agree. */
-export function formatDate(value: string | null): string {
+export function formatDate(value: string | null, locale = 'en-GB'): string {
   if (!value) return '';
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-GB', {
+  return new Intl.DateTimeFormat(locale, {
     day: 'numeric',
     month: 'long',
     year: 'numeric',

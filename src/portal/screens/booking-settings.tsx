@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
+import {ClientLanguages} from './client-languages';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
@@ -127,6 +128,8 @@ export function BookingSettings() {
       <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
         {settings.data ? <WordsForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={3} /> : <p className="muted">Load the settings above first.</p>}
       </Card>
+
+      {settings.data && <ClientLanguages settings={settings.data.settings} readOnly={readOnly} />}
 
       <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
         {settings.data ? (

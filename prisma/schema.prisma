@@ -894,6 +894,8 @@ model Booking {
   status             String    @db.VarChar(16)
   /// The booker's IANA zone (emails, the manage page).
   timezone           String    @default("UTC") @db.VarChar(64)
+  /// The language it was booked in (`en`, `es`, …), for its emails and its own page; null = the owner's default.
+  locale             String?   @db.VarChar(8)
   /// SHA-256 of the manage link's token (the token itself is only ever emailed).
   manageTokenHash    String?   @unique @map("manage_token_hash") @db.Char(64)
   /// Snapshot of the form: [{questionId, label, kind, value, values?}] (`values`: ticked checkboxes). Never filtered on.
@@ -1348,6 +1350,10 @@ model PlatformSetting {
   /// A tick box on the booking form: one email this many hours (1..48) later when they don't finish.
   unfinishedEnabled   Boolean   @default(false) @map("unfinished_enabled")
   unfinishedHours     Int       @default(24) @map("unfinished_hours") @db.SmallInt
+  /// Languages for clients (src/lib/i18n): what they read when nothing says otherwise, and the others offered (a JSON array
+  /// of codes). CHECKs in the migration.
+  clientLanguage      String    @default("en") @map("client_language") @db.VarChar(8)
+  clientLanguages     Json      @default("[]") @map("client_languages")
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
