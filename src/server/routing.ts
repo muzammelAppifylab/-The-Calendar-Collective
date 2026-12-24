@@ -6,7 +6,7 @@ import type {PrismaClient} from '../platform/db';
 import {maskEmail} from './booking-queries';
 import {narrow} from './match';
 import {hostNameFor} from './owner-address';
-import {isPooled, loadLiveAppointment, questionOf, questionSelect} from './routes/appointments';
+import {isPooled, loadLiveAppointment, plainQuestionSelect, questionOf} from './routes/appointments';
 
 /**
  * Forms that send people to the right place (src/lib/routing.ts has the rules themselves): reading one, deciding where a
@@ -38,7 +38,7 @@ export const formSelect = {
   intro: true,
   status: true,
   version: true,
-  questions: {select: questionSelect, orderBy: {position: 'asc' as const}, take: L.questions},
+  questions: {select: plainQuestionSelect, orderBy: {position: 'asc' as const}, take: L.questions},
   rules: {select: ruleSelect, orderBy: [{isLast: 'asc' as const}, {position: 'asc' as const}], take: L.rules + 1},
 } satisfies Prisma.RoutingFormSelect;
 

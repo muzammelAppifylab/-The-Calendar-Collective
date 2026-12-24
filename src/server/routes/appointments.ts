@@ -240,9 +240,12 @@ const priceSelect = {
 const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
   row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
 
-export const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true, texts: true} as const;
+/** What every question has: a service's, and a start form's (src/server/routing.ts). */
+export const plainQuestionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
+/** A service's question, with what the owner wrote in other languages. */
+export const questionSelect = {...plainQuestionSelect, texts: true} as const;
 
-export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
+export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof plainQuestionSelect}> & {texts?: Prisma.JsonValue}): InviteeQuestion => ({
   id: q.id,
   label: q.label,
   kind: q.kind as QuestionKind,
