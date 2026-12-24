@@ -342,6 +342,18 @@ describe.skipIf(!DATABASE_URL)('teams and their admins (integration, real Postgr
         for (const word of ['Support call', 'Bob', 'bob', 'House call']) expect(text, `${path} ${word}`).not.toContain(word);
       }
 
+      // What clients said: the visits of the team's services and people, nobody else's.
+      for (const [i, name] of [...w.yes, ...w.no].entries()) {
+        const visit = {bookingId: w.bookings[name], appointmentId: w.services[name], stars: (w.yes as readonly string[]).includes(name) ? 5 : 1};
+        await db.$executeRaw`UPDATE "bookings" SET "starts_at" = now() - make_interval(hours => ${30 + i}), "ends_at" = now() - make_interval(hours => ${30 + i}) + interval '30 minutes' WHERE "id" = ${visit.bookingId}`;
+        await db.bookingRating.create({data: visit});
+      }
+      const said = await lena.get('/site-api/analytics/ratings');
+      expect(said.status, JSON.stringify(said.json)).toBe(200);
+      expect(said.json.ratings).toMatchObject({average: 5, count: 2, low: 0, hosts: [{id: id.sara, average: 5, count: 2}]});
+      expect((said.json.ratings as {services: {name: string}[]}).services.map(s => s.name).sort()).toEqual(['Loose call', 'Team call']);
+      expect((await admin.get('/site-api/analytics/ratings')).json.ratings).toMatchObject({count: 6});
+
       // The file, as built, holds what the list holds, and closes when the team changes.
       const file = await lena.post('/site-api/exports', {kind: 'bookings', filter: {when: 'all', tz: 'UTC'}});
       expect(file.status, JSON.stringify(file.json)).toBe(202);

@@ -10,6 +10,7 @@ import {hostOfSql} from './booking-queries';
 import {formatWhen, sendNotice, signedToken} from './booking-notices';
 import {withOwnerAddress} from './owner-address';
 import {signedId} from './pay-links';
+import {peopleOf} from './reach';
 
 /**
  * Ratings: after a visit its client gets one email (the site's own automation, `notification_rules.ask_rating`) with a link
@@ -148,7 +149,7 @@ const ROWS = 50;
 
 /**
  * Analytics, "Ratings": of the visits that took place `from`..`to` (analytics zone). ONE statement. A visit with several
- * hosts counts for each; with `_own` the viewer's own visits, and only themselves among the hosts.
+ * hosts counts for each; with `_own` the viewer's own visits and their teams', and only themselves and their teams' people among the hosts.
  */
 export async function readRatings(
   db: Pick<PrismaClient, '$queryRaw'>,
@@ -160,7 +161,7 @@ export async function readRatings(
       ? Prisma.empty
       : Prisma.sql`AND (b."host_id" = ${q.hostId} OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${q.hostId}))`;
   const scope = q.scope.all ? Prisma.empty : Prisma.sql`AND ${hostOfSql(q.scope.me)}`;
-  const only = q.scope.all ? Prisma.empty : Prisma.sql`WHERE h."host_id" = ${q.scope.me}`;
+  const only = q.scope.all ? Prisma.empty : Prisma.sql`WHERE h."host_id" = ANY(${peopleOf(q.scope.me)}::int[])`;
   const rows = await db.$queryRaw<{kind: 'all' | 'service' | 'host'; id: number | null; name: string | null; average: number | null; count: number; low: number}[]>`
     WITH r AS (
       SELECT b."id", b."appointment_id", COALESCE(b."host_id", a."host_id") AS "host_id", a."title", s."stars"
