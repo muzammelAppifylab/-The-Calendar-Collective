@@ -37,4 +37,12 @@ export const scripts = {
   'start.sending': 'One moment…',
   'start.failed': 'Something went wrong. Try again.',
   'start.found': 'We found the right place for you. It opens in a new tab.',
+
+  // An event, and a ticket (event-form.ts, events.ts).
+  'event.when': '{date}, {from} to {until}',
+  'event.days': '{date}, {from} to {last}, {until}',
+  'event.yours': 'On your clock: {when}',
+  'event.choose': 'Choose a ticket.',
+  'event.get': 'Get my ticket',
+  'event.pay': 'Go on to pay',
 } as const satisfies Catalogue;

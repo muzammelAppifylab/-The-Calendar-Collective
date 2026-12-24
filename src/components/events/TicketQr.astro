@@ -2,8 +2,11 @@
 /** The QR code of a ticket, drawn here: nobody else is asked for it. Dark on light, in dark mode too. */
 import {encode} from 'uqr';
 
+import type {Say} from '../../lib/i18n/translate';
+
 interface Props {
   text: string;
+  t: Say;
 }
 const {data, size} = encode(Astro.props.text, {border: 2});
 /** One stroke for each run of dark squares in a row. */
@@ -21,7 +24,7 @@ const path = data
   .join('');
 ---
 
-<svg class="ev-qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label="QR code of your ticket" shape-rendering="crispEdges">
+<svg class="ev-qr" viewBox={`0 0 ${size} ${size}`} role="img" aria-label={Astro.props.t('ticket.qr')} shape-rendering="crispEdges">
   <rect width={size} height={size} fill="white"></rect>
   <path d={path} fill="black"></path>
 </svg>

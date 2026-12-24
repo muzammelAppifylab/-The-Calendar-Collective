@@ -29,4 +29,11 @@ export const scripts: Same<typeof source> = {
   'start.sending': 'لحظة من فضلك…',
   'start.failed': 'حدث خطأ ما. حاول مرة أخرى.',
   'start.found': 'وجدنا المكان المناسب لك. يُفتح في علامة تبويب جديدة.',
+
+  'event.when': '{date}، من {from} إلى {until}',
+  'event.days': 'من {date}، {from} إلى {last}، {until}',
+  'event.yours': 'بتوقيتك: {when}',
+  'event.choose': 'اختر تذكرة.',
+  'event.get': 'احصل على تذكرتي',
+  'event.pay': 'المتابعة إلى الدفع',
 };

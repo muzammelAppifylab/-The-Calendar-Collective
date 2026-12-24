@@ -1,8 +1,9 @@
 import {siteFetch} from '../platform/browser';
 import {eventHour, eventWhen} from './events';
 import {bindForm, postJson} from './form';
+import {languageHeader, t} from './i18n/page';
 import {attemptKey, forgetAttempt} from './idempotency';
-import {AUTH_RULES} from './rules';
+import {rules} from './rules';
 
 /** BROWSER: `/events/<slug>/` and `/ticket/<ref>/`. The server decides about seats, prices and who may; nothing here is trusted. */
 const myZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
@@ -11,9 +12,9 @@ const myZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 export function showLocalTimes(root: ParentNode = document): void {
   for (const line of root.querySelectorAll<HTMLElement>('[data-local-from]')) {
     const {localFrom: from = '', localTo: to = '', localZone: zone = 'UTC'} = line.dataset;
-    const mine = eventWhen(from, to, myZone());
-    if (mine === eventWhen(from, to, zone)) continue;
-    line.textContent = `On your clock: ${mine}`;
+    const mine = eventWhen(from, to, myZone(), t);
+    if (mine === eventWhen(from, to, zone, t)) continue;
+    line.textContent = t('event.yours', {when: mine});
     line.hidden = false;
   }
 }
@@ -52,7 +53,7 @@ export function bindEventForm(form: HTMLFormElement): void {
   const kept = keptOf(slug);
   const note = document.querySelector<HTMLElement>('[data-kept]');
   if (kept && note) {
-    note.querySelector('[data-kept-until]')!.textContent = eventHour(kept.until, myZone());
+    note.querySelector('[data-kept-until]')!.textContent = eventHour(kept.until, myZone(), t);
     note.querySelector<HTMLAnchorElement>('[data-kept-link]')!.href = kept.path;
     note.hidden = false;
   }
@@ -68,7 +69,7 @@ export function bindEventForm(form: HTMLFormElement): void {
     for (const option of quantity.options) option.hidden = option.disabled = Number(option.value) > max;
     if (Number(quantity.value) > max || !quantity.value) quantity.value = '1';
     count.hidden = max < 2;
-    button.textContent = kind?.dataset.paid === undefined ? 'Get my ticket' : 'Go on to pay';
+    button.textContent = kind?.dataset.paid === undefined ? t('event.get') : t('event.pay');
   };
   form.addEventListener('change', follow);
   // The browser may bring back an earlier choice.
@@ -76,14 +77,14 @@ export function bindEventForm(form: HTMLFormElement): void {
 
   const guest = form.elements.namedItem('email') !== null;
   bindForm(form, {
-    rules: {kindId: [value => (value ? null : 'Choose a ticket.')], ...(guest ? {name: AUTH_RULES.name, email: AUTH_RULES.email} : {})},
-    pendingLabel: 'One moment…',
+    rules: {kindId: [value => (value ? null : t('event.choose'))], ...(guest ? {name: [rules.required(t('form.name')), rules.maxLength(80, t('form.max', {max: 80}))], email: [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), rules.maxLength(254, t('form.max', {max: 254}))]} : {})},
+    pendingLabel: t('start.sending'),
     submit: async values => {
       const body = {kindId: Number(values.kindId), quantity: Number(values.quantity ?? 1), ...(guest ? {name: values.name, email: values.email} : {})};
       const attempt = ['event', slug, body];
-      const {res, data, result} = await postJson(siteFetch, `/site-api/events/by-slug/${encodeURIComponent(slug)}/sign-up`, body, {'idempotency-key': attemptKey(attempt)});
+      const {res, data, result} = await postJson(siteFetch, `/site-api/events/by-slug/${encodeURIComponent(slug)}/sign-up`, body, {'idempotency-key': attemptKey(attempt), ...languageHeader()});
       if (res && res.status < 500) forgetAttempt(attempt);
-      if (!result.ok || typeof data?.path !== 'string' || !data.path.startsWith('/ticket/')) return result.ok ? {ok: false, message: 'That did not work. Try again in a moment.'} : result;
+      if (!result.ok || typeof data?.path !== 'string' || !data.path.startsWith('/ticket/')) return result.ok ? {ok: false, message: t('form.failed')} : result;
       if (data.pay && typeof data.heldUntil === 'string') keep(slug, {path: data.path, until: data.heldUntil});
       return {ok: true, redirect: data.pay ? `${data.path}?pay` : data.path};
     },
@@ -96,7 +97,7 @@ export function bindTicket(root: HTMLElement): void {
   root.dataset.bound = 'true';
   const api = `/site-api/events/by-link/${root.dataset.ticket}`;
   const until = root.querySelector<HTMLTimeElement>('[data-until]');
-  if (until) until.textContent = eventHour(until.dateTime, myZone());
+  if (until) until.textContent = eventHour(until.dateTime, myZone(), t);
   if (root.dataset.status !== 'HELD') forgetSeats(root.dataset.slug!);
 
   const press = (name: string, path: string, body: () => unknown, done: (data: Record<string, unknown> | null) => void) => {
@@ -108,11 +109,11 @@ export function bindTicket(root: HTMLElement): void {
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
       error.hidden = true;
-      const {data, result} = await postJson(siteFetch, `${api}/${path}`, body());
+      const {data, result} = await postJson(siteFetch, `${api}/${path}`, body(), languageHeader());
       if (result.ok) return done(data);
       button.disabled = false;
       button.removeAttribute('aria-busy');
-      error.textContent = result.message ?? 'That did not work. Try again in a moment.';
+      error.textContent = result.message ?? t('form.failed');
       error.hidden = false;
     });
   };

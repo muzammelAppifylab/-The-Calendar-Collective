@@ -136,7 +136,7 @@ export const newsContent = (subject: string, body: string, ref: string) => ({
   template: {ref, variables: [{name: 'first_name', default: 'there'}]},
 });
 
-type Part = {position: number; email: string | null; first_name: string; signup_id: number | null; yes: boolean};
+type Part = {position: number; email: string | null; first_name: string; signup_id: number | null; locale: string | null; yes: boolean};
 
 /** One `contact-emails` job: parts of one campaign until its time is up, then another job. */
 export async function runCampaign(db: PrismaClient, data: unknown): Promise<void> {
@@ -151,7 +151,7 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
   if (!campaign) return;
   // News of an event goes to who has a ticket: no yes to news is needed for it (event-notices.ts).
   const event: EventNews | null = campaign.event_id ? await eventNews(db, campaign.event_id, campaign.event_notice) : null;
-  const content = event?.content ?? newsContent(campaign.subject, campaign.body, campaign.message_id ? `contact-message-${campaign.message_id}` : `contact-news-${id}`);
+  const news = newsContent(campaign.subject, campaign.body, campaign.message_id ? `contact-message-${campaign.message_id}` : `contact-news-${id}`);
   const may = event?.may ?? yesOf(Prisma.sql`"campaign_recipients"."email"`);
   for (;;) {
     const [next] = await db.$queryRaw<{part: number | null}[]>`
@@ -170,39 +170,40 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
     if (!held) return;
     const range = Prisma.sql`"campaign_id" = ${id} AND "position" BETWEEN ${part * MAX_EMAIL_BATCH + 1} AND ${(part + 1) * MAX_EMAIL_BATCH} AND "status" = 'waiting'`;
     const people = await db.$queryRaw<Part[]>`
-      SELECT "position", "email", "first_name", "signup_id", ("email" IS NOT NULL AND ${may}) AS yes
+      SELECT "position", "email", "first_name", "signup_id", (SELECT s."locale" FROM "event_signups" s WHERE s."id" = "campaign_recipients"."signup_id") AS locale, ("email" IS NOT NULL AND ${may}) AS yes
       FROM "campaign_recipients" WHERE ${range} ORDER BY "position"`;
     const to = people.filter(p => p.yes);
     const settle = (status: 'sent' | 'left_out', rows: Part[]) =>
       rows.length ? db.$executeRaw`UPDATE "campaign_recipients" SET "status" = ${status} WHERE "campaign_id" = ${id} AND "position" = ANY(${rows.map(p => p.position)}::int[])` : 0;
-    let sent: Awaited<ReturnType<typeof sendEmailBatch>> | null = null;
-    if (to.length) {
+    // News of an event is one email for each language its people read, each with a key of its own and settled by itself.
+    for (const letter of event ? event.letters(to) : to.length ? [{rows: to, suffix: '', content: news}] : []) {
+      let sent: Awaited<ReturnType<typeof sendEmailBatch>> | null = null;
       try {
         sent = await sendEmailBatch(baseUrl(), {
-          ...content,
-          idempotencyKey: `news-${id}-part-${part + 1}`,
-          recipients: event ? await event.recipients(to) : to.map(p => ({email: p.email!, variables: {first_name: p.first_name}})),
+          ...letter.content,
+          idempotencyKey: `news-${id}-part-${part + 1}${letter.suffix}`,
+          recipients: event ? await event.recipients(letter.rows) : letter.rows.map(p => ({email: p.email!, variables: {first_name: p.first_name}})),
         });
       } catch (error) {
         // A bare local checkout, as the other emails: counted as sent.
         if (!(error instanceof SiteKeyMissing)) throw error;
         console.warn('[news] email not sent: no Site Key here');
       }
-    }
-    if (sent && !sent.ok && sent.problem !== 'conflict') {
-      const waits = sent.problem === 'daily_limit' || (sent.problem === 'try_later' && campaign.tries < MAX_TRIES);
-      if (!waits) {
-        await db.$executeRaw`UPDATE "campaigns" SET "status" = 'stopped', "problem" = ${sent.problem}, "finished_at" = now() WHERE "id" = ${id} AND "status" = 'sending'`;
+      if (sent && !sent.ok && sent.problem !== 'conflict') {
+        const waits = sent.problem === 'daily_limit' || (sent.problem === 'try_later' && campaign.tries < MAX_TRIES);
+        if (!waits) {
+          await db.$executeRaw`UPDATE "campaigns" SET "status" = 'stopped', "problem" = ${sent.problem}, "finished_at" = now() WHERE "id" = ${id} AND "status" = 'sending'`;
+          return;
+        }
+        const seconds = Math.min(2 * 86_400, Math.max(60, Math.trunc(sent.retryAfter ?? 300)));
+        // `wakeCampaigns` asks for the next run once this passed.
+        await db.$executeRaw`
+          UPDATE "campaigns" SET "problem" = ${sent.problem}, "next_at" = now() + make_interval(secs => ${seconds}), "tries" = CASE WHEN ${sent.problem} = 'daily_limit' THEN 0 ELSE "tries" + 1 END
+          WHERE "id" = ${id} AND "status" = 'sending'`;
         return;
       }
-      const seconds = Math.min(2 * 86_400, Math.max(60, Math.trunc(sent.retryAfter ?? 300)));
-      // `wakeCampaigns` asks for the next run once this passed.
-      await db.$executeRaw`
-        UPDATE "campaigns" SET "problem" = ${sent.problem}, "next_at" = now() + make_interval(secs => ${seconds}), "tries" = CASE WHEN ${sent.problem} = 'daily_limit' THEN 0 ELSE "tries" + 1 END
-        WHERE "id" = ${id} AND "status" = 'sending'`;
-      return;
+      await settle('sent', letter.rows);
     }
-    await settle('sent', to);
     await settle('left_out', people.filter(p => !p.yes));
     if (campaign.tries) await db.$executeRaw`UPDATE "campaigns" SET "tries" = 0, "problem" = NULL WHERE "id" = ${id}`;
   }

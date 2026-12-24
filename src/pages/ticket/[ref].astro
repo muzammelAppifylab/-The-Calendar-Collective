@@ -15,10 +15,13 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
-import {codeText, eventHour, eventWhen, type LostReason, type TicketPage, zoneText} from '../../lib/events';
+import {codeText, eventHour, eventWhen, type LostReason, placeText, type TicketPage, zoneText} from '../../lib/events';
 import {formatMoney} from '../../lib/format';
+import {dateTag} from '../../lib/i18n/dates';
+import {cut, SLOT} from '../../lib/i18n/translate';
 import type {Money} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -41,14 +44,16 @@ if (!ticket) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const money = (m: Money) => formatMoney(m.amountMinor, m.currency, 'en-GB');
+const language = pageLanguage(Astro.request, own, ticket?.language, ['comma', 'form', 'book.opening', 'pay', 'sale', 'event']);
+const {t} = language;
+const money = (m: Money) => formatMoney(m.amountMinor, m.currency, dateTag(t));
 const LOST: Record<LostReason, string> = {
-  expired: 'These seats weren’t paid for in time, so they went back on sale.',
-  left: 'You gave this ticket back.',
-  full: 'Your payment came in too late, so we couldn’t give you this ticket.',
-  refunded: 'This ticket was refunded, so it can’t be used any more.',
-  staff: 'This ticket was cancelled.',
-  event: 'This event was cancelled.',
+  expired: t('ticket.expired'),
+  left: t('ticket.left'),
+  full: t('ticket.full'),
+  refunded: t('ticket.refunded'),
+  staff: t('ticket.staff'),
+  event: t('event.cancelled'),
 };
 const event = ticket?.event;
 const held = ticket?.status === 'HELD';
@@ -56,38 +61,39 @@ const mine = ticket?.status === 'CONFIRMED' && !event!.cancelled;
 const lost = ticket && !held && !mine ? (event!.cancelled ? 'event' : (ticket.reason ?? 'staff')) : null;
 /** They came back from a payment nobody confirmed yet; also when their seats ran out meanwhile. */
 const paidWait = ticket?.payment?.status === 'open' && (held || lost === 'expired');
-const title = !ticket ? (missing ? 'This link doesn’t work' : 'Not available right now') : held ? 'Pay for your seats' : paidWait ? 'Waiting for your payment' : lost ? (lost === 'event' ? 'This event is off' : 'This ticket isn’t valid') : event!.over ? 'Thank you for coming' : 'You’re coming';
+const title = !ticket ? t(missing ? 'paylink.broken' : 'page.unavailable') : t(held ? 'ticket.pay' : paidWait ? 'ticket.wait' : lost ? (lost === 'event' ? 'ticket.off' : 'ticket.invalid') : event!.over ? 'ticket.thanks' : 'ticket.coming');
 const again = lost && lost !== 'event' && !event!.over;
+const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-ticket={ticket ? ref : undefined} data-status={ticket?.status} data-slug={event?.slug}>
-      {held && <TestModeBadge />}
-      <p class="t-label">Ticket</p>
+      {held && <TestModeBadge t={t} />}
+      <p class="t-label">{t('ticket.label')}</p>
       <h1 class="t-display-m">{title}</h1>
-      {!ticket && <p class="lede">{missing ? 'It may have been cut off. Use the whole link, or ask us to send it again.' : 'Something went wrong on our side. Try again in a minute.'}</p>}
+      {!ticket && <p class="lede">{t(missing ? 'ticket.missing' : 'page.ourSide')}</p>}
       {lost && !paidWait && <p class="lede" role="status">{LOST[lost]}</p>}
       {paidWait && (
         <p class="notice" role="status" data-pay-waiting={`/site-api/events/by-link/${ref}/status?checkout=${encodeURIComponent(checkout)}`}>
-          If you have just paid, your ticket shows here in a few seconds.{lost && ' If you did not pay, your seats went back on sale and you can sign up again.'}
+          {t('ticket.paid')}{lost && ` ${t('ticket.unpaid')}`}
         </p>
       )}
 
-      {ticket?.refund === 'owed' && <p class="notice" role="status">{mine ? 'You paid twice. The second payment will be sent back.' : 'Your money will be sent back. Nothing to do for you.'}</p>}
-      {ticket?.refund === 'sent' && <p class="notice" role="status">{mine ? 'One of your payments was sent back.' : 'Your money was sent back.'}</p>}
+      {ticket?.refund === 'owed' && <p class="notice" role="status">{t(mine ? 'ticket.twice' : 'ticket.owed')}</p>}
+      {ticket?.refund === 'sent' && <p class="notice" role="status">{t(mine ? 'ticket.twiceSent' : 'ticket.sent')}</p>}
 
       {
         held && (
           <>
-            {ticket.payment?.status === 'failed' && <p class="notice notice-error" role="alert">The payment did not go through. Nothing was charged. You can try again.</p>}
+            {ticket.payment?.status === 'failed' && <p class="notice notice-error" role="alert">{t('sale.again')}</p>}
             <p class="lede">
-              We keep {ticket.quantity === 1 ? 'your seat' : `your ${ticket.quantity} seats`} until <time datetime={ticket.heldUntil} data-until>{eventHour(ticket.heldUntil!, event!.timezone)}</time>.
+              {keep[0]}<time datetime={ticket.heldUntil} data-until>{eventHour(ticket.heldUntil!, event!.timezone, t)}</time>{keep[1]}
             </p>
             {ticket.price ? (
-              <PayForm action={`/site-api/events/by-link/${ref}/checkout`} status={`/site-api/events/by-link/${ref}/status`} back={`/ticket/${ref}/`} label={`Pay ${money(ticket.price)}`} />
+              <PayForm action={`/site-api/events/by-link/${ref}/checkout`} status={`/site-api/events/by-link/${ref}/status`} back={`/ticket/${ref}/`} label={t('sale.pay', {amount: money(ticket.price)})} t={t} />
             ) : (
-              <p class="notice notice-error" role="alert">It can’t be paid right now. Try again in a few minutes.</p>
+              <p class="notice notice-error" role="alert">{t('ticket.cantPay')}</p>
             )}
           </>
         )
@@ -98,46 +104,46 @@ const again = lost && lost !== 'event' && !event!.over;
           <div class="bk-details-card ev-ticket">
             <h2 class="ev-ticket-title">{event!.title}</h2>
             <dl class="ev-ticket-facts">
-              <div><dt>When</dt><dd>{eventWhen(event!.startsAt, event!.endsAt, event!.timezone)} ({zoneText(event!.timezone)})</dd></div>
-              <div><dt>Where</dt><dd>{event!.place.text ?? 'Online'}</dd></div>
-              <div><dt>Ticket</dt><dd>{ticket.quantity} × {ticket.ticket}</dd></div>
-              <div><dt>Name</dt><dd>{ticket.name}</dd></div>
+              <div><dt>{t('word.when')}</dt><dd>{t('when.zone', {when: eventWhen(event!.startsAt, event!.endsAt, event!.timezone, t), zone: zoneText(event!.timezone, t)})}</dd></div>
+              <div><dt>{t('word.where')}</dt><dd>{placeText(event!.place, t)}</dd></div>
+              <div><dt>{t('ticket.label')}</dt><dd>{ticket.quantity} × {ticket.ticket}</dd></div>
+              <div><dt>{t('ticket.name')}</dt><dd>{ticket.name}</dd></div>
             </dl>
             {event!.place.kind !== 'ADDRESS' && !lost && <p class="ev-local muted" data-local-from={event!.startsAt} data-local-to={event!.endsAt} data-local-zone={event!.timezone} hidden />}
             {ticket.code && ticket.scan && !event!.over && (
               <div class="ev-door">
-                <TicketQr text={ticket.scan} />
-                <p class="ev-code num">{codeText(ticket.code)}</p>
-                <p class="muted">{event!.place.kind === 'ADDRESS' ? 'Show this at the door.' : 'Your ticket code.'}{ticket.quantity > 1 && ` It lets ${ticket.quantity} people in.`}</p>
+                <TicketQr text={ticket.scan} t={t} />
+                <p class="ev-code num" dir={language.dir === 'rtl' ? 'ltr' : undefined}>{codeText(ticket.code)}</p>
+                <p class="muted">{t(event!.place.kind === 'ADDRESS' ? 'ticket.door' : 'ticket.code')}{ticket.quantity > 1 && ` ${t('ticket.lets', {count: ticket.quantity})}`}</p>
               </div>
             )}
           </div>
         )
       }
 
-      {ticket?.link && <p><a class="button button-lg" href={ticket.link} rel="noreferrer noopener" target="_blank">Open the event</a></p>}
+      {ticket?.link && <p><a class="button button-lg" href={ticket.link} rel="noreferrer noopener" target="_blank">{t('ticket.open')}</a></p>}
       {
         ticket?.room && (
           <div class="ev-join">
             {ticket.quantity > 1 && (
               <div class="field">
-                <label for="ev-seat">Who is joining?</label>
+                <label for="ev-seat">{t('ticket.who')}</label>
                 <select id="ev-seat" data-seat>
-                  {Array.from({length: ticket.quantity}, (_, i) => <option value={i + 1}>{i === 0 ? ticket.name : `Person ${i + 1}`}</option>)}
+                  {Array.from({length: ticket.quantity}, (_, i) => <option value={i + 1}>{i === 0 ? ticket.name : t('ticket.person', {n: i + 1})}</option>)}
                 </select>
               </div>
             )}
-            <button class="button button-lg" type="button" data-join>Join online</button>
+            <button class="button button-lg" type="button" data-join>{t('where.join')}</button>
             <p class="notice notice-error" role="alert" data-join-error hidden />
-            {ticket.room === 'waiting' && <p class="muted">The room opens shortly before the start.</p>}
+            {ticket.room === 'waiting' && <p class="muted">{t('ticket.soon')}</p>}
           </div>
         )
       }
       {
         mine && !event!.over && (
           <p class="ev-add">
-            {ticket!.calendarUrl && <a class="button button-secondary" href={ticket!.calendarUrl} target="_blank" rel="noreferrer noopener">Add to Google Calendar</a>}
-            <a class="button button-secondary" href={`/site-api/events/by-link/${ref}/event.ics`} download data-astro-reload>Other calendars</a>
+            {ticket!.calendarUrl && <a class="button button-secondary" href={ticket!.calendarUrl} target="_blank" rel="noreferrer noopener">{t('outcome.google')}</a>}
+            <a class="button button-secondary" href={`/site-api/events/by-link/${ref}/event.ics`} download data-astro-reload>{t('ticket.calendars')}</a>
           </p>
         )
       }
@@ -145,19 +151,19 @@ const again = lost && lost !== 'event' && !event!.over;
         ticket?.canLeave && (
           <>
             <p class="notice notice-error" role="alert" data-leave-error hidden />
-            <p><button class="button button-ghost" type="button" data-ask-leave>{held ? 'I don’t want these seats' : 'I can’t come'}</button></p>
+            <p><button class="button button-ghost" type="button" data-ask-leave>{t(held ? 'ticket.dontWant' : 'ticket.cant')}</button></p>
             <div class="notice" data-sure hidden>
-              <p>{held ? 'Let these seats go?' : 'Give this ticket back? Somebody else can have the seat then.'}</p>
+              <p>{t(held ? 'ticket.askSeats' : 'ticket.askBack')}</p>
               <p class="ev-add">
-                <button class="button" type="button" data-stay>{held ? 'Keep them' : 'Keep it'}</button>
-                <button class="button button-secondary" type="button" data-leave>{held ? 'Let them go' : 'Give it back'}</button>
+                <button class="button" type="button" data-stay>{t(held ? 'ticket.keepSeats' : 'ticket.keepIt')}</button>
+                <button class="button button-secondary" type="button" data-leave>{t(held ? 'ticket.letGo' : 'ticket.giveBack')}</button>
               </p>
             </div>
           </>
         )
       }
-      {again && <p><a class="button" href={`/events/${encodeURIComponent(event!.slug)}/`}>See the event</a></p>}
-      <ContactLine contact={own} />
+      {again && <p><a class="button" href={`/events/${encodeURIComponent(event!.slug)}/`}>{t('ticket.see')}</a></p>}
+      <ContactLine contact={own} t={t} />
     </div>
   </main>
 </Base>

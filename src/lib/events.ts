@@ -1,3 +1,6 @@
+import {dateTag} from './i18n/dates';
+import {SOURCE} from './i18n/languages';
+import type {BrowserSay, Say} from './i18n/translate';
 import type {Money, SaleStatus} from './sales';
 
 /** Events with a sign-up page, an agenda and tickets (docs/FEATURE-LIST.md K16): what the pages, the Site API and the dashboard share. Browser-safe. */
@@ -37,14 +40,6 @@ export type EventStatus = 'DRAFT' | 'LIVE' | 'CANCELLED';
 
 /** What the page of an event says about signing up. */
 export type SignUpState = 'open' | 'soon' | 'full' | 'closed' | 'over' | 'cancelled';
-export const SIGN_UP_WORDS: Record<SignUpState, string> = {
-  open: 'Sign-up is open',
-  soon: 'Sign-up opens later',
-  full: 'Fully booked',
-  closed: 'Sign-up is closed',
-  over: 'This event is over',
-  cancelled: 'This event was cancelled',
-};
 
 /** Whether anybody can sign up now, leaving seats aside. Pure. */
 export function signUpState(e: {status: string; startsAt: Date | string; endsAt: Date | string; opensAt: Date | string | null; closesAt: Date | string | null}, now = Date.now()): Exclude<SignUpState, 'full'> {
@@ -163,6 +158,8 @@ export interface TicketPage {
   calendarUrl: string | null;
   /** They can give it back themselves. */
   canLeave: boolean;
+  /** What they signed up in, when that was kept. */
+  language?: string;
 }
 
 /* ------------------------------- the dashboard ------------------------------- */
@@ -276,34 +273,40 @@ export type PeopleFilter = (typeof PEOPLE_FILTERS)[number];
 
 /* ------------------------------- in words ------------------------------- */
 
-const format = (options: Intl.DateTimeFormatOptions, timeZone: string) => {
+const format = (options: Intl.DateTimeFormatOptions, timeZone: string, tag = dateTag()) => {
   try {
-    return new Intl.DateTimeFormat('en-GB', {...options, timeZone});
+    return new Intl.DateTimeFormat(tag, {...options, timeZone});
   } catch {
-    return new Intl.DateTimeFormat('en-GB', {...options, timeZone: 'UTC'});
+    return new Intl.DateTimeFormat(tag, {...options, timeZone: 'UTC'});
   }
 };
 const DAY = {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'} as const;
 const HOUR = {hour: '2-digit', minute: '2-digit'} as const;
 
-/** `Monday 2 November 2026`: put together here, as browsers disagree on the comma. */
-export function eventDay(at: string, timeZone: string): string {
+/** `Monday 2 November 2026`: put together here, as browsers disagree on the comma. `t`, here and below: in a client's language. */
+export function eventDay(at: string, timeZone: string, t?: BrowserSay): string {
+  if (t && t.lang !== SOURCE) return format(DAY, timeZone, t.tag).format(new Date(at));
   const parts = format(DAY, timeZone).formatToParts(new Date(at));
   return (['weekday', 'day', 'month', 'year'] as const).map(type => parts.find(p => p.type === type)?.value ?? '').join(' ');
 }
-export const eventHour = (at: string, timeZone: string) => format(HOUR, timeZone).format(new Date(at));
+export const eventHour = (at: string, timeZone: string, t?: BrowserSay) => format(HOUR, timeZone, dateTag(t)).format(new Date(at));
 
 /** `Monday 2 November 2026, 10:00 to 12:00`, or with both days when it ends on another one. Pure. */
-export function eventWhen(startsAt: string, endsAt: string, timeZone: string): string {
-  const [from, to] = [eventDay(startsAt, timeZone), eventDay(endsAt, timeZone)];
-  const [start, end] = [eventHour(startsAt, timeZone), eventHour(endsAt, timeZone)];
+export function eventWhen(startsAt: string, endsAt: string, timeZone: string, t?: BrowserSay): string {
+  const [from, to] = [eventDay(startsAt, timeZone, t), eventDay(endsAt, timeZone, t)];
+  const [start, end] = [eventHour(startsAt, timeZone, t), eventHour(endsAt, timeZone, t)];
+  if (t) return from === to ? t('event.when', {date: from, from: start, until: end}) : t('event.days', {date: from, from: start, last: to, until: end});
   return from === to ? `${from}, ${start} to ${end}` : `${from}, ${start} to ${to}, ${end}`;
 }
 
 /** `Europe/London` → `London time`: beside the hours, as everybody sees the event's own clock. */
-export const zoneText = (timeZone: string) => (timeZone === 'UTC' ? 'UTC' : `${timeZone.split('/').at(-1)!.replace(/_/g, ' ')} time`);
+export function zoneText(timeZone: string, t?: Say): string {
+  if (timeZone === 'UTC') return 'UTC';
+  const city = timeZone.split('/').at(-1)!.replace(/_/g, ' ');
+  return t ? t('event.zone', {city}) : `${city} time`;
+}
 
-export const placeText = (place: EventPlace) => place.text ?? 'Online';
+export const placeText = (place: EventPlace, t: Say) => place.text ?? t('where.online');
 export const seatsText = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`;
 export const ticketsText = (n: number) => `${n} ${n === 1 ? 'ticket' : 'tickets'}`;
 

@@ -29,4 +29,11 @@ export const scripts: Same<typeof source> = {
   'start.sending': 'Un momento…',
   'start.failed': 'Algo ha fallado. Vuelve a intentarlo.',
   'start.found': 'Hemos encontrado el lugar adecuado para ti. Se abre en una pestaña nueva.',
+
+  'event.when': '{date}, de {from} a {until}',
+  'event.days': 'del {date}, {from}, al {last}, {until}',
+  'event.yours': 'En tu hora: {when}',
+  'event.choose': 'Elige una entrada.',
+  'event.get': 'Conseguir mi entrada',
+  'event.pay': 'Continuar al pago',
 };

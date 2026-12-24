@@ -1,6 +1,8 @@
 import {Prisma} from '../generated/prisma/client';
 import {CODE_LENGTH, CODE_LETTERS, EVENT_LIMITS as L, type LostReason, seatsLeft, signUpState, type SignUpStatus} from '../lib/events';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
+import {english} from './client-language';
 import {signedRef} from './signed-ref';
 
 /**
@@ -59,13 +61,6 @@ export async function takenSeats(db: Pick<PrismaClient, '$queryRaw'>, eventId: n
   return {all: rows.reduce((sum, r) => sum + r.n, 0), of: id => map.get(id) ?? 0};
 }
 
-const CLOSED: Record<Exclude<ReturnType<typeof signUpState>, 'open'>, string> = {
-  soon: 'Sign-up isn’t open yet.',
-  closed: 'Sign-up is closed.',
-  over: 'This event is over.',
-  cancelled: 'This event was cancelled.',
-};
-
 export interface NewSignUp {
   eventId: number;
   kindId: number;
@@ -74,35 +69,37 @@ export interface NewSignUp {
   /** Null: the site owner's account, while no address is saved for them (owner-address.ts). */
   email: string | null;
   userId: number | null;
+  /** The language they signed up in; null = the site's default. */
+  locale?: string | null;
 }
 
-/** Takes the seats, or throws an `EventStop`. Free: theirs at once. Paid: kept until `heldUntil`. */
-export async function takeSeats(tx: Tx, input: NewSignUp): Promise<{id: number; paid: boolean; heldUntil: string | null}> {
+/** Takes the seats, or throws an `EventStop` (said with `t`). Free: theirs at once. Paid: kept until `heldUntil`. */
+export async function takeSeats(tx: Tx, input: NewSignUp, t: Say = english): Promise<{id: number; paid: boolean; heldUntil: string | null}> {
   const event = await lockEvent(tx, input.eventId);
-  if (!event || event.status === 'DRAFT') throw new EventStop('not_found', 'No such event.', 404);
+  if (!event || event.status === 'DRAFT') throw new EventStop('not_found', t('err.event.none'), 404);
   const state = signUpState({status: event.status, startsAt: event.starts_at, endsAt: event.ends_at, opensAt: event.opens_at, closesAt: event.closes_at});
-  if (state !== 'open') throw new EventStop(`sign_up_${state}`, CLOSED[state], state === 'soon' ? 409 : 410);
+  if (state !== 'open') throw new EventStop(`sign_up_${state}`, t(`err.event.${state}`), state === 'soon' ? 409 : 410);
   const kind = await tx.eventTicketKind.findFirst({where: {id: input.kindId, eventId: event.id}});
-  if (!kind) throw new EventStop('invalid_input', 'These tickets changed. Reload the page and choose again.', 422, {kindId: 'Choose a ticket.'});
+  if (!kind) throw new EventStop('invalid_input', t('err.event.changed'), 422, {kindId: t('err.event.choose')});
   const own = await tx.$queryRaw<{status: string; n: number}[]>`
     SELECT "status", sum("quantity")::int AS n FROM "event_signups" WHERE "event_id" = ${event.id} AND "kind_id" = ${kind.id} AND ("email" = ${input.email} OR "user_id" = ${input.userId}::int) AND ${TAKEN} GROUP BY "status"`;
   const mine = own.reduce((sum, r) => sum + r.n, 0);
   if (mine + input.quantity > kind.maxPerPerson) {
-    const whose = input.userId ? 'You have' : 'This address has';
-    if (input.quantity > kind.maxPerPerson) throw new EventStop('invalid_input', `At most ${kind.maxPerPerson} for one person.`, 422, {quantity: `Choose at most ${kind.maxPerPerson}.`});
-    if (own.some(r => r.status === 'HELD')) throw new EventStop('already_started', `${whose} tickets waiting to be paid. If they aren’t paid, they are let go within ${L.holdMin} minutes, and you can try again.`);
-    throw new EventStop('already_signed_up', kind.maxPerPerson === 1 ? `${whose} a ticket already. If you can’t find it, contact us.` : `${whose} ${mine} already, and one person can have ${kind.maxPerPerson}.`);
+    const you = Boolean(input.userId);
+    if (input.quantity > kind.maxPerPerson) throw new EventStop('invalid_input', t('err.event.max', {max: kind.maxPerPerson}), 422, {quantity: t('err.event.maxField', {max: kind.maxPerPerson})});
+    if (own.some(r => r.status === 'HELD')) throw new EventStop('already_started', t(you ? 'err.event.waitingYou' : 'err.event.waitingAddress', {minutes: L.holdMin}));
+    throw new EventStop('already_signed_up', kind.maxPerPerson === 1 ? t(you ? 'err.event.oneYou' : 'err.event.oneAddress') : t(you ? 'err.event.someYou' : 'err.event.someAddress', {mine, max: kind.maxPerPerson}));
   }
   const taken = await takenSeats(tx, event.id);
   const left = seatsLeft({seats: event.seats, taken: taken.all}, {seats: kind.seats, taken: taken.of(kind.id)});
   if (left !== null && left < input.quantity) {
-    throw new EventStop(left ? 'few_left' : 'sold_out', left ? `Only ${left} left. Choose fewer.` : 'Somebody was faster: there are no seats left for this ticket.');
+    throw new EventStop(left ? 'few_left' : 'sold_out', left ? t('err.event.left', {count: left}) : t('err.event.full'));
   }
   const paid = kind.priceKey !== null;
   const heldUntil = paid ? new Date(Date.now() + L.holdMin * 60_000) : null;
   const row = await tx.eventSignup.create({
     data: {
-      eventId: event.id, kindId: kind.id, userId: input.userId, name: input.name, email: input.email, quantity: input.quantity, code: newCode(),
+      eventId: event.id, kindId: kind.id, userId: input.userId, name: input.name, email: input.email, quantity: input.quantity, code: newCode(), locale: input.locale ?? null,
       status: paid ? 'HELD' : 'CONFIRMED', holdExpiresAt: heldUntil, ...(paid ? {} : {tell: 'confirmed', tellAt: new Date()}),
     },
     select: {id: true},
