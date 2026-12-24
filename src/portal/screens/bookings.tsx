@@ -648,7 +648,7 @@ export function Bookings() {
                     )}
                     {b.set && (
                       <p className="bk-mark">
-                        <Badge icon="calendar">{b.set.position === 1 ? 'Booked with others' : `Booked with others, no. ${b.set.position}`}</Badge>
+                        <Badge icon="calendar">{`Part of a set, no. ${b.set.position}`}</Badge>
                       </p>
                     )}
                     {b.moveAsked && (

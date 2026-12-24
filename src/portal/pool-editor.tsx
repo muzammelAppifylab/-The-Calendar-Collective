@@ -134,6 +134,7 @@ export function PoolEditor({
   const taken = new Set(pool.map(h => h.userId));
   const total = pool.reduce((sum, h) => sum + (h.active && turns(h) && shareOk(h) ? shareOf(h) : 0), 0);
   let words: ReactNode = 'Guests see a time only when every host is free; all of them join the meeting.';
+  if (assignment === 'COLLECTIVE' && choose.min) words = 'Clients see a time when everyone they chose is free; those hosts join the meeting.';
   if (beside) words = 'Guests see a time when everyone who is always there is free, and one of the others; the meeting goes to them together. Changing who is in the pool starts the counts over.';
   else if (rotating) words = 'Guests see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.';
 
@@ -147,41 +148,45 @@ export function PoolEditor({
         </p>
         {pool.map(h => (
           <div key={h.userId} className="pool-row">
-            <span>{h.name}</span>
-            {beside && <Checkbox label="Always there" checked={h.fixed} onChange={on => setRow(h.userId, {fixed: on})} />}
-            {turns(h) && !byShare && (
-              <Select aria-label={`Priority of ${h.name}`} value={String(h.priority)} onChange={event => setRow(h.userId, {priority: Number(event.target.value)})} options={PRIORITY_OPTIONS} />
-            )}
-            {turns(h) && byShare && (
-              <span className="pool-share">
-                <input
-                  aria-label={`Share of ${h.name}`}
-                  inputMode="numeric"
-                  maxLength={3}
-                  value={h.share}
-                  aria-invalid={shareOk(h) ? undefined : true}
-                  onChange={event => setRow(h.userId, {share: event.target.value})}
-                />
-                <span className="muted num">{h.active && shareOk(h) && total ? `= ${Math.round((shareOf(h) / total) * 100)}%` : ''}</span>
-              </span>
-            )}
-            <Checkbox label="Takes bookings" checked={h.active} onChange={on => setRow(h.userId, {active: on})} />
-            <Button type="button" variant="ghost" onClick={() => setPool(current => current.filter(x => x.userId !== h.userId))}>
+            <span className="pool-name">{h.name}</span>
+            <Button type="button" variant="ghost" size="sm" aria-label={`Remove ${h.name}`} onClick={() => setPool(current => current.filter(x => x.userId !== h.userId))}>
               Remove
             </Button>
+            <div className="pool-controls">
+              {beside && <Checkbox label="Always there" checked={h.fixed} onChange={on => setRow(h.userId, {fixed: on})} />}
+              {turns(h) && !byShare && (
+                <Select aria-label={`Priority of ${h.name}`} value={String(h.priority)} onChange={event => setRow(h.userId, {priority: Number(event.target.value)})} options={PRIORITY_OPTIONS} />
+              )}
+              {turns(h) && byShare && (
+                <span className="pool-share">
+                  <input
+                    aria-label={`Share of ${h.name}`}
+                    inputMode="numeric"
+                    maxLength={3}
+                    value={h.share}
+                    aria-invalid={shareOk(h) ? undefined : true}
+                    onChange={event => setRow(h.userId, {share: event.target.value})}
+                  />
+                  <span className="muted num">{h.active && shareOk(h) && total ? `= ${Math.round((shareOf(h) / total) * 100)}%` : ''}</span>
+                </span>
+              )}
+              <Checkbox label="Takes bookings" checked={h.active} onChange={on => setRow(h.userId, {active: on})} />
+            </div>
             <OwnPlaces host={h} kinds={turns(h) ? ownKinds : []} onChange={place => setRow(h.userId, {place})} />
           </div>
         ))}
-        <Select
-          aria-label="Add a host"
-          value=""
-          onChange={event => add(event.target.value)}
-          options={[
-            {value: '', label: pool.length >= L.poolHosts ? `At most ${L.poolHosts} hosts` : 'Add a host…'},
-            ...people.filter(u => !taken.has(u.id)).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`})),
-          ]}
-          disabled={loading || pool.length >= L.poolHosts}
-        />
+        <div className="pool-add">
+          <Select
+            aria-label="Add a host"
+            value=""
+            onChange={event => add(event.target.value)}
+            options={[
+              {value: '', label: pool.length >= L.poolHosts ? `At most ${L.poolHosts} hosts` : 'Add a host…'},
+              ...people.filter(u => !taken.has(u.id)).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`})),
+            ]}
+            disabled={loading || pool.length >= L.poolHosts}
+          />
+        </div>
         {error && (
           <p className="field-error editor-error" id="f-hosts-error" role="alert" tabIndex={-1}>
             {error}

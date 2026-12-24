@@ -1279,6 +1279,11 @@ body:has(.book-page) {
   margin: 0 0 var(--space-4);
 }
 
+/* In line with the calendar under them. */
+.book-pane :is(.bk-durations, .bk-ticks) {
+  margin: var(--space-5) var(--space-5) 0;
+}
+
 /* Who joins, what goes with it: small ticks above the calendar. */
 .bk-ticks-hint {
   color: var(--muted);
@@ -1812,4 +1817,18 @@ section + section > .bk-step-title {
   margin: var(--space-2) 0 0;
   padding-inline-start: 1.25rem;
   font-size: 0.875rem;
+}
+
+@media (max-width: 640px) {
+  .book-pane :is(.bk-durations, .bk-ticks) {
+    margin-inline: var(--space-4);
+  }
+
+  .bk-extra:not(.bk-extra-below) {
+    margin-inline: var(--space-4);
+  }
+
+  .bk-extra-below {
+    padding-inline: var(--space-4);
+  }
 }

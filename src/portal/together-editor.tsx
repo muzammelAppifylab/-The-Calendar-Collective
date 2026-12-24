@@ -51,7 +51,7 @@ export function ComboField({value, onChange, why, choices, error}: {value: strin
   return (
     <fieldset className="staff-times">
       <legend>Can be combined with</legend>
-      <p className="muted">
+      <p className="field-hint">
         {why && chosen.length ? why : 'Clients can add these and have them one after the other, in one booking. Only the questions of this service are asked, and all meet at the place chosen for it.'}
       </p>
       {choices.map(c => (
