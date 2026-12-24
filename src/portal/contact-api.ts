@@ -2,6 +2,7 @@ import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ImportPart, ImportResult} from '../lib/contact-import';
 import type {CompaniesPage, ContactCard, ContactSetup, Deal, DealBoard, DealChoices, FieldKind, NotesPage, TodoPage} from '../lib/contacts';
+import type {Audience, AudienceCount, CampaignItem, Moment, NewsOverview} from '../lib/news';
 import {siteFetch} from '../platform/browser';
 import {read} from './api';
 
@@ -32,7 +33,17 @@ export interface CardPatch {
   values?: Record<string, string>;
 }
 
+export interface MessagePayload {
+  moment: Moment;
+  days?: number;
+  fieldId?: number;
+  subject: string;
+  body: string;
+  active: boolean;
+}
+
 type Done = {ok: true};
+type NewsText = {subject: string; body: string};
 
 export const contactApi = {
   add: (body: {firstName: string; lastName: string; email: string; phone: string; company: string}) => send<{id: string}>('POST', '', body),
@@ -59,6 +70,16 @@ export const contactApi = {
   addDeal: (contact: string, body: DealPayload) => send<{id: number}>('POST', `/${contact}/deals`, body),
   editDeal: (id: number, version: number, body: DealPayload) => send<Done>('PATCH', `/deals/${id}`, {...body, version}),
   deleteDeal: (id: number) => send<Done>('DELETE', `/deals/${id}`),
+  // ---- emails to those who said yes ----
+  previewNews: (body: NewsText) => send<{preview: {subject: string; text: string}}>('POST', '/emails/preview', body),
+  testNews: (body: NewsText) => send<{to: string}>('POST', '/emails/test', body),
+  sendNews: (body: NewsText & {audience: Audience}) => send<{id: number; total: number}>('POST', '/emails', body),
+  actOnNews: (id: number, what: 'stop' | 'again') => send<Done>('POST', `/emails/${id}/${what}`),
+  addMessage: (body: MessagePayload) => send<{id: number}>('POST', '/emails/messages', body),
+  editMessage: (id: number, body: MessagePayload | {active: boolean}) => send<Done>('PATCH', `/emails/messages/${id}`, body),
+  deleteMessage: (id: number) => send<Done>('DELETE', `/emails/messages/${id}`),
+  newsOf: (id: string) => get<{yes: boolean; since: string | null; stopped: string | null}>(`/${id}/news`),
+  stopNews: (id: string) => send<Done>('DELETE', `/${id}/news`),
 };
 
 /** The owner's fields and lists, and whether deals are on. */
@@ -80,3 +101,16 @@ export const todoQuery = infiniteQueryOptions({
 });
 export const dealBoardQuery = (mine: boolean) => queryOptions({queryKey: ['contacts', 'deals', mine], queryFn: () => get<DealBoard>(`/deals${mine ? '?mine=1' : ''}`)});
 export const dealChoicesQuery = queryOptions({queryKey: ['contacts', 'deal-choices'], queryFn: () => get<DealChoices>('/deals/choices')});
+
+/** How many said yes to news emails, and the automatic ones. */
+export const newsQuery = queryOptions({queryKey: ['contacts', 'news'], queryFn: () => get<NewsOverview>('/emails')});
+/** What was sent; looked at again while one is on its way. */
+export const newsSentQuery = infiniteQueryOptions({
+  queryKey: ['contacts', 'news', 'sent'],
+  initialPageParam: undefined as string | undefined,
+  queryFn: ({pageParam}) => get<{items: CampaignItem[]; nextCursor: string | null}>(`/emails/sent${after(pageParam)}`),
+  getNextPageParam: last => last.nextCursor ?? undefined,
+  refetchInterval: query => (query.state.data?.pages.some(p => p.items.some(i => i.status === 'sending' && !i.problem)) ? 5000 : false),
+});
+export const newsAudienceQuery = (audience: Audience | null) =>
+  queryOptions({queryKey: ['contacts', 'news', 'audience', audience], enabled: audience !== null, staleTime: 10_000, queryFn: () => send<AudienceCount>('POST', '/emails/audience', {audience})});

@@ -141,15 +141,15 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C36 | Remind people who didn't finish booking | Missing | M | Only people who agreed to marketing email |
-| [ ] | C45 | Email many contacts | Partly | M | Studio list email. Only people who agreed |
-| [ ] | C47 | Automatic messages for contacts | Missing | M |  |
-| [ ] | K38 | Message flows with "only if" steps | Missing | L |  |
-| [ ] | K39 | More triggers, and a fixed address | Partly | S | 7 triggers exist |
-| [ ] | K40 | Put booking answers in a message | Missing | S |  |
-| [ ] | K44 | Reply address per service | Partly | S | Today one for the whole site |
-| [ ] | K45 | Each host picks which notices they get | Missing | M | Switches exist for clients only |
-| [ ] | K46 | Monthly summary email | Missing | S |  |
+| [ ] | C36 | Remind people who didn't finish booking | Missing | M | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | C45 | Email many contacts | Partly | M | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | C47 | Automatic messages for contacts | Missing | M | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K38 | Message flows with "only if" steps | Missing | L | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K39 | More triggers, and a fixed address | Partly | S | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K40 | Put booking answers in a message | Missing | S | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K44 | Reply address per service | Partly | S | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K45 | Each host picks which notices they get | Missing | M | Built on `feat/messages`, not merged or tried on a real site yet |
+| [ ] | K46 | Monthly summary email | Missing | S | Built on `feat/messages`, not merged or tried on a real site yet |
 
 ### B7. Money that works today (4)
 

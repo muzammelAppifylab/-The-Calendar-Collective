@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {describeWhen, templateProblem} from '../src/lib/automations';
+import {type ConditionFacts, conditionsMet, describeConditions, describeWhen, parseConditions, templateProblem} from '../src/lib/automations';
 import {noticePlan, noticeVerdict} from '../src/server/automations';
 import {parseRule} from '../src/server/routes/automations';
 
@@ -45,6 +45,17 @@ describe('noticePlan', () => {
   });
 });
 
+describe('"paid online"', () => {
+  it('is said of an online payment only, when it is booked', () => {
+    const b = {id: 1, status: 'CONFIRMED', startsAt: new Date('2027-01-04T10:00:00Z'), confirmationSentAt: null, cancelReason: null, lastNotice: null};
+    expect(noticePlan({...b, checkoutId: 'pcs_1'}).arms).toContain('paid');
+    // Free, with a package, or to pay at the location: no checkout.
+    expect(noticePlan({...b, checkoutId: null}).arms).not.toContain('paid');
+    // Not again when it moves.
+    expect(noticePlan({...b, checkoutId: 'pcs_1', confirmationSentAt: new Date()}).arms).not.toContain('paid');
+  });
+});
+
 describe('noticeVerdict', () => {
   const at = start.getTime();
   it('sends a due notice for the start it was armed for; waits when the booking moved; settles the rest', () => {
@@ -63,7 +74,7 @@ describe('noticeVerdict', () => {
 describe('parseRule', () => {
   it('checks a create field by field and keeps trigger and appointment fixed on an edit', () => {
     expect(parseRule({trigger: 'booked', subject: ' Hi ', body: 'Thanks\r\nagain'}, false)).toEqual({
-      input: {appointmentId: null, trigger: 'booked', offsetMin: 0, recipient: 'guest', subject: 'Hi', body: 'Thanks\nagain', active: true},
+      input: {appointmentId: null, trigger: 'booked', offsetMin: 0, recipient: 'guest', addressId: null, subject: 'Hi', body: 'Thanks\nagain', active: true},
       fields: {},
     });
     expect(Object.keys(parseRule({trigger: 'nope', recipient: 'boss', subject: '', body: 'x'.repeat(4001), offsetMin: -1}, false).fields).sort()).toEqual([
@@ -84,5 +95,30 @@ describe('describeWhen', () => {
     expect(describeWhen({trigger: 'before_start', offsetMin: 2880})).toBe('2 days before it starts');
     expect(describeWhen({trigger: 'ended', offsetMin: 0})).toBe('When it ends');
     expect(describeWhen({trigger: 'booked', offsetMin: 0})).toBe('When it is booked');
+  });
+});
+
+describe('only if', () => {
+  const facts: ConditionFacts = {appointmentId: 1, hostIds: [7, 8], minutes: 30, place: 'LINK', paid: false, byStaff: false, coming: false, came: false, again: false, answers: [{questionId: 4, value: 'Tax ', values: null}, {questionId: 5, value: '', values: ['Red', 'Blue']}]};
+  const met = (...conditions: Parameters<typeof conditionsMet>[0]) => conditionsMet(conditions, facts);
+
+  it('is true only when every condition is, and never for one it does not know', () => {
+    expect(met()).toBe(true);
+    expect(met({kind: 'host', ids: [8]}, {kind: 'visit', is: 'first'})).toBe(true);
+    expect(met({kind: 'host', ids: [8]}, {kind: 'visit', is: 'again'})).toBe(false);
+    expect(met({kind: 'answer', questionId: 4, is: true, value: 'tax'})).toBe(true);
+    expect(met({kind: 'answer', questionId: 5, is: true, value: 'blue'})).toBe(true);
+    // Not answered is "is not".
+    expect(met({kind: 'answer', questionId: 9, is: false, value: 'x'})).toBe(true);
+    expect(met({kind: 'moon'} as never)).toBe(false);
+  });
+
+  it('is stored clean, and said in words', () => {
+    expect(parseConditions([{kind: 'service', ids: [2, 2], more: 1}], false)).toEqual({conditions: [{kind: 'service', ids: [2]}]});
+    expect(parseConditions([{kind: 'length', minutes: [0]}], false)).toHaveProperty('error');
+    expect(parseConditions([{kind: 'price', is: 'cheap'}], false)).toHaveProperty('error');
+    const names = {service: () => 'Intro call', host: () => undefined, question: () => 'Topic'};
+    expect(describeConditions([{kind: 'visit', is: 'first'}, {kind: 'answer', questionId: 1, is: false, value: 'tax'}], names)).toBe('only if it is their first visit and “Topic” is not “tax”');
+    expect(describeConditions([], names)).toBe('');
   });
 });

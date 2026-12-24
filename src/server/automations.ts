@@ -1,5 +1,5 @@
 import {Prisma} from '../generated/prisma/client';
-import {TIMED_TRIGGERS, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
+import {answersIn, answerTag, type Condition, conditionsMet, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
 import {sayWith} from '../lib/booking-page';
 import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
@@ -12,6 +12,7 @@ import {comingPath} from './attending';
 import {ratePath} from './ratings';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {wantsNotice} from './notice-choices';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 
 /**
@@ -31,6 +32,8 @@ import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
  *              guest was last told, `last_notice`)
  *   CANCELLED  cancelled (a booking that was confirmed or cancelled by a person); the rest: cancelled
  *   NO_SHOW    no_show; the rest: cancelled
+ *   PENDING_APPROVAL  requested. An approved one: approved, with booked. Paid online: paid, with booked.
+ *   refund_owed  whatever the state, while `needs_refund`; guests_changed: each time the list changes (`guests_changed`)
  * A before-start or at-start notice already due (less than a minute ahead) when it is armed is
  * `skipped`: the confirmation or the rescheduled email says it all (the old reminder did the same).
  *
@@ -44,6 +47,10 @@ import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
  * A rule's `guest` recipient is the invitee only: the guests an invitee adds (`booking_guests`, step 2.5)
  * get the booking's own confirmation, rescheduled and cancelled emails, never automations (as Calendly's
  * workflows), so a booking with 10 guests never multiplies every reminder by 11.
+ *
+ * "Only if" (`conditions`) is checked when the email is sent, not when it is armed: a reminder that goes only to who
+ * hasn't said they are coming, a follow-up only to who hasn't booked again. A fixed address (`address`) gets it only once
+ * it confirmed (notice-addresses.ts), and answers that are an address or a number only when the rule's author may see them.
  */
 
 /** Claimed per statement. */
@@ -71,12 +78,18 @@ export interface NoticeBooking {
   confirmationSentAt: Date | null;
   cancelReason: string | null;
   lastNotice: string | null;
+  approvedAt?: Date | null;
+  /** Its online payment; null: free, or paid some other way. */
+  checkoutId?: string | null;
+  needsRefund?: boolean;
+  guestsChanged?: boolean;
 }
 
 const CONFIRMED_TRIGGERS: Trigger[] = ['booked', 'before_start', 'at_start', 'rescheduled', 'ended'];
 
 /** The triggers that apply in this state, and those whose rows may be (re-)armed now. Pure. */
 export function noticePlan(b: NoticeBooking): {applies: Trigger[]; arms: Trigger[]} {
+  const refund: Trigger[] = b.needsRefund ? ['refund_owed'] : [];
   if (b.status === 'CONFIRMED') {
     const startMs = b.startsAt.getTime();
     const fresh = !b.confirmationSentAt;
@@ -85,14 +98,20 @@ export function noticePlan(b: NoticeBooking): {applies: Trigger[]; arms: Trigger
     const arms: Trigger[] = ['before_start', 'at_start', 'ended'];
     if (fresh) arms.push('booked');
     if (moved) arms.push('rescheduled');
-    return {applies: CONFIRMED_TRIGGERS, arms};
+    if (fresh && b.approvedAt) arms.push('approved');
+    if (fresh && b.checkoutId) arms.push('paid');
+    if (b.guestsChanged) arms.push('guests_changed');
+    if (b.needsRefund) arms.push('refund_owed');
+    return {applies: [...CONFIRMED_TRIGGERS, 'approved', 'paid', 'guests_changed', ...refund], arms};
   }
+  if (b.status === 'PENDING_APPROVAL') return {applies: ['requested'], arms: ['requested']};
   if (b.status === 'CANCELLED') {
     // An unpaid hold that ran out was never confirmed to anyone (as the built-in cancelled email).
     const told = Boolean(b.confirmationSentAt) || b.cancelReason === 'invitee' || b.cancelReason === 'host';
-    return told ? {applies: ['cancelled'], arms: ['cancelled']} : {applies: [], arms: []};
+    const now: Trigger[] = [...(told ? (['cancelled'] as const) : []), ...(b.cancelReason === 'declined' ? (['declined'] as const) : []), ...refund];
+    return {applies: now, arms: now};
   }
-  if (b.status === 'NO_SHOW') return {applies: ['no_show'], arms: ['no_show']};
+  if (b.status === 'NO_SHOW') return {applies: ['no_show', ...refund], arms: ['no_show', ...refund]};
   return {applies: [], arms: []};
 }
 
@@ -134,12 +153,19 @@ export async function syncNotices(db: Pick<PrismaClient, '$queryRaw'>, b: Notice
         "status" = EXCLUDED."status", "attempts" = 0, "claimed_at" = NULL, "sent_at" = NULL
       WHERE n."status" = 'cancelled'
         OR (EXCLUDED."armed_for" IS NOT NULL AND n."armed_for" IS DISTINCT FROM EXCLUDED."armed_for")
+        -- Again for each change of the guest list; one still waiting tells the newest anyway.
+        OR (n."status" <> 'pending' AND n."version" <> EXCLUDED."version" AND EXISTS (SELECT 1 FROM r WHERE r."id" = EXCLUDED."rule_id" AND r."trigger" = 'guests_changed'))
       RETURNING n."status"
     ),
     cx AS (
       UPDATE "booking_notices" n SET "status" = 'cancelled', "claimed_at" = NULL
       WHERE n."booking_id" = ${b.id} AND n."status" = 'pending' AND n."rule_id" NOT IN (SELECT "id" FROM r)
       RETURNING n."id"
+    ),
+    gc AS (
+      UPDATE "bookings" x SET "guests_changed" = false FROM b
+      WHERE ${Boolean(b.guestsChanged)} AND x."id" = b."id" AND x."version" = b."version" AND x."guests_changed"
+      RETURNING 1
     )
     SELECT (SELECT count(*) FROM up WHERE "status" = 'pending')::int AS "armed", (SELECT count(*) FROM cx)::int AS "cancelled"`;
   return {armed: Number(row?.armed ?? 0), cancelled: Number(row?.cancelled ?? 0)};
@@ -211,7 +237,12 @@ const noticeSelect = {
   id: true,
   version: true,
   armedFor: true,
-  rule: {select: {id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true, askRating: true}},
+  rule: {
+    select: {
+      id: true, trigger: true, recipient: true, subject: true, body: true, active: true, askAttending: true, askRating: true, conditions: true, answerFallback: true, showsContact: true,
+      address: {select: {email: true, confirmedAt: true}},
+    },
+  },
   booking: {
     select: {
       id: true,
@@ -227,8 +258,14 @@ const noticeSelect = {
       hostId: true,
       locationKind: true,
       locationValue: true,
+      appointmentId: true,
+      answers: true,
+      priceKey: true,
+      clientPackageId: true,
+      createdById: true,
+      needsRefund: true,
       appointment: {
-        select: {slug: true, oneOff: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true},
+        select: {slug: true, oneOff: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true, replyTo: true},
       },
       hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, orderBy: {id: 'asc'}, take: 1},
@@ -238,9 +275,68 @@ const noticeSelect = {
 
 type LoadedNotice = Prisma.BookingNoticeGetPayload<{select: typeof noticeSelect}>;
 type Person = {email: string; name: string};
+/** Whether a client came before this booking, and whether they have a later one. */
+type Visits = Map<number, {came: boolean; again: boolean}>;
+
+const conditionsOf = (n: LoadedNotice) => n.rule.conditions as unknown as Condition[];
+
+/** Read only for the bookings whose rule asks. The same person: their account, or their address (as Contacts does). */
+async function visitsOf(db: PrismaClient, notices: LoadedNotice[]): Promise<Visits> {
+  const ids = [...new Set(notices.filter(n => conditionsOf(n).some(c => c.kind === 'visit' || c.kind === 'not_rebooked')).map(n => n.booking.id))];
+  if (!ids.length) return new Map();
+  const rows = await db.$queryRaw<{id: number; came: boolean; again: boolean}[]>`
+    WITH me AS (
+      SELECT b."id", b."starts_at", b."user_id", COALESCE(b."email", lower(u."email")) AS "email",
+        COALESCE(b."user_id", (SELECT a."id" FROM "users" a WHERE a."email" = b."email")) AS "account"
+      FROM "bookings" b LEFT JOIN "users" u ON u."id" = b."user_id" WHERE b."id" = ANY(${ids}::int[])
+    ),
+    x AS (
+      SELECT me."id", o."starts_at" < me."starts_at" AS "before", o."status" FROM me JOIN "bookings" o ON o."user_id" = me."account" AND o."id" <> me."id"
+      UNION ALL
+      SELECT me."id", o."starts_at" < me."starts_at", o."status" FROM me JOIN "bookings" o ON o."email" = me."email" AND o."user_id" IS NULL AND o."id" <> me."id"
+    )
+    SELECT me."id",
+      EXISTS (SELECT 1 FROM x WHERE x."id" = me."id" AND x."before" AND x."status" = 'CONFIRMED') AS "came",
+      EXISTS (SELECT 1 FROM x WHERE x."id" = me."id" AND NOT x."before" AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL')) AS "again"
+    FROM me`;
+  return new Map(rows.map(r => [r.id, {came: r.came, again: r.again}]));
+}
+
+type Answered = {questionId?: number | null; kind?: string; value?: string | null; values?: string[] | null};
+const answersOf = (n: LoadedNotice): Answered[] => (Array.isArray(n.booking.answers) ? (n.booking.answers as Answered[]) : []);
+
+/** Whether the rule's "only if" holds for this booking now. */
+function holds(n: LoadedNotice, visits: Visits): boolean {
+  const b = n.booking;
+  const seen = visits.get(b.id);
+  return conditionsMet(conditionsOf(n), {
+    appointmentId: b.appointmentId,
+    hostIds: hostIdsOf(b),
+    minutes: minutesOf(b),
+    place: bookingLocationOf(b, b.appointment).kind,
+    paid: Boolean(b.priceKey || b.clientPackageId),
+    byStaff: b.createdById !== null,
+    coming: b.attendingAt !== null,
+    came: seen?.came ?? false,
+    again: seen?.again ?? false,
+    answers: answersOf(n),
+  });
+}
+
+interface Batch {
+  notices: LoadedNotice[];
+  people: Map<number, Person>;
+  visits: Visits;
+  /** Hosts who asked not to be sent reminders. */
+  noReminders: ReadonlySet<number>;
+  replyTo: string | null;
+  /** Clients are asked how a visit was (Booking settings › Ratings). */
+  ratings: boolean;
+  say: (text: string) => string;
+}
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
-async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: LoadedNotice[]; people: Map<number, Person>; replyTo: string | null; ratings: boolean; say: (text: string) => string}> {
+async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
   const [notices, settings] = await Promise.all([
     db.bookingNotice.findMany({where: {id: {in: ids}}, select: noticeSelect, take: ids.length}),
     loadBookingSettings(db),
@@ -252,11 +348,24 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<{notices: Loa
     // Every email names its hosts (`{{host_name}}`), so they are read for a guest's email too.
     for (const id of hostIdsOf(b)) userIds.add(id);
   }
-  const users = userIds.size
-    ? await db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
-    : [];
+  const toHosts = [...new Set(notices.filter(n => n.rule.recipient === 'host').flatMap(n => hostIdsOf(n.booking)))];
+  const [users, visits, choices] = await Promise.all([
+    userIds.size
+      ? db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
+      : [],
+    visitsOf(db, notices),
+    wantsNotice(db, toHosts),
+  ]);
   const reached = await withOwnerAddress(db, users);
-  return {notices, people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])), replyTo: settings.contactEmail, ratings: settings.ratingsEnabled, say: sayWith(settings)};
+  return {
+    notices,
+    people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])),
+    visits,
+    noReminders: new Set(toHosts.filter(id => !choices(id, 'reminder'))),
+    replyTo: settings.contactEmail,
+    ratings: settings.ratingsEnabled,
+    say: sayWith(settings),
+  };
 }
 
 /** Everyone it is booked with: the booking's own host first, then every other host (collective). */
@@ -265,15 +374,18 @@ function hostIdsOf(b: LoadedNotice['booking']): number[] {
   return [...new Set([primary, ...b.hosts.map(h => h.hostId)].filter((id): id is number => typeof id === 'number' && id > 0))];
 }
 
+/** The state a trigger speaks of; the rest: `CONFIRMED`. */
+const STATUS_FOR: Partial<Record<Trigger, string>> = {cancelled: 'CANCELLED', declined: 'CANCELLED', no_show: 'NO_SHOW', requested: 'PENDING_APPROVAL'};
+
 /** Why this notice should not go now (it settles as that), or null to send it. Pure. */
 export function noticeVerdict(
   n: {trigger: Trigger; active: boolean; armedFor: Date | null},
-  b: {status: string; startsAt: Date},
+  b: {status: string; startsAt: Date; needsRefund?: boolean},
   now: number
 ): Settle | 'wait' | null {
   if (!n.active) return 'cancelled';
-  const want = n.trigger === 'cancelled' ? 'CANCELLED' : n.trigger === 'no_show' ? 'NO_SHOW' : 'CONFIRMED';
-  if (b.status !== want) return 'cancelled';
+  const want = STATUS_FOR[n.trigger] ?? 'CONFIRMED';
+  if (n.trigger === 'refund_owed' ? !b.needsRefund : b.status !== want) return 'cancelled';
   // Moved since it was armed: the drain re-arms it for the new start (its outbox row is on its way).
   if (n.armedFor && n.armedFor.getTime() !== b.startsAt.getTime()) return 'wait';
   if (n.trigger === 'before_start' && now >= b.startsAt.getTime()) return 'skipped';
@@ -282,15 +394,18 @@ export function noticeVerdict(
 }
 
 /** Each `{{tag}}`'s value for this booking, as one reader (the guest, or the hosts) gets it. */
-export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHost: boolean, say: (text: string) => string = text => text): Record<VariableName, string> {
+export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reader: Recipient, say: (text: string) => string = text => text): Record<VariableName, string> {
   const b = n.booking;
   const a = b.appointment;
+  // A fixed address reads what a host does; the client's own number only when the rule's author may see it.
+  const forHost = reader !== 'guest';
   const account = b.userId ? people.get(b.userId) : undefined;
   const full = [b.firstName, b.lastName].filter(Boolean).join(' ') || account?.name || '';
   const first = b.firstName || full.split(' ')[0] || '';
   const hosts = hostIdsOf(b).flatMap(id => people.get(id) ?? []);
   // The location the booking chose; the guest never reads their own number in full (`whereLine`).
-  const where = bookingLocationOf(b, a);
+  const chosen = bookingLocationOf(b, a);
+  const where = reader === 'address' && !n.rule.showsContact && chosen.kind === 'PHONE_INVITEE' ? {...chosen, value: null} : chosen;
   const platform = isPlatformMeeting(where) && b.syncs[0]?.status !== 'skipped';
   return {
     invitee_name: full || 'there',
@@ -303,6 +418,22 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
     host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || (hosts.length ? (forHost ? 'your host' : say('your host')) : ''),
     booking_url: siteLink(a.oneOff ? '/' : `/book/${a.slug}/`),
   };
+}
+
+/** Kinds of answer that reach the client: an address or a number. */
+const CONTACT_ANSWERS = new Set(['email', 'phone']);
+
+/** The answers the rule's text asks for, by tag; what wasn't answered (or may not be told) is the owner's own words. Pure. */
+export function answerValues(n: LoadedNotice): Record<string, string> {
+  const hidden = n.rule.recipient === 'address' && !n.rule.showsContact;
+  const said = answersOf(n);
+  return Object.fromEntries(
+    answersIn(`${n.rule.subject}\n${n.rule.body}`).map(id => {
+      const a = said.find(x => x.questionId === id);
+      const text = a && !(hidden && CONTACT_ANSWERS.has(a.kind ?? '')) ? (a.values?.length ? a.values.join(', ') : (a.value ?? '')) : '';
+      return [answerTag(id), text.trim() || n.rule.answerFallback];
+    })
+  );
 }
 
 /** The button of a reminder that asks. */
@@ -318,11 +449,16 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<string, string>, forHost: boolean, replyTo: string | null): Promise<void> {
+async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null): Promise<void> {
+  const answers = answerValues(n);
+  const variables = {...values, ...answers};
+  const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name}))];
+  const toClient = n.rule.recipient === 'guest';
+  const replyTo = n.booking.appointment.replyTo ?? siteReply;
   // A client's button: "Yes, I'm coming" on a reminder that asks (until they said so), "Rate your visit" after one. The link is
   // each booking's own: a value.
-  const coming = !forHost && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
-  const rate = !forHost && n.rule.askRating ? await ratePath(n.booking.id) : null;
+  const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
+  const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
   const ask = coming ? {name: 'coming', label: COMING, path: coming} : rate ? {name: 'rating', label: RATE, path: rate} : null;
   const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
   const text = !link ? n.rule.body : `${n.rule.body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
@@ -334,13 +470,13 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
       text,
       html: noticeHtml(n.rule.body, [], link, ask?.label),
       template: ask
-        ? {ref: `automation-${n.rule.id}-${ask.name}`, variables: [...TEMPLATE_VARIABLES, {name: `${ask.name}_url`, url: true}]}
-        : {ref: `automation-${n.rule.id}`, variables: TEMPLATE_VARIABLES},
+        ? {ref: `automation-${n.rule.id}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
+        : {ref: `automation-${n.rule.id}`, variables: declared},
       variables: ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables,
       tags: ['booking', 'automation'],
-      // A client's reply goes to the business (Booking settings › Contact details).
-      ...(replyTo && !forHost ? {replyTo} : {}),
-      idempotencyKey: `booking-${n.booking.id}-notice-${n.rule.id}-v${n.version}-${forHost ? 'hosts' : 'guest'}`,
+      // A client's reply goes to the service's own address, or the business (Booking settings › Contact details).
+      ...(replyTo && toClient ? {replyTo} : {}),
+      idempotencyKey: `booking-${n.booking.id}-notice-${n.rule.id}-v${n.version}-${forHost ? 'hosts' : toClient ? 'guest' : 'address'}`,
     });
   } catch (error) {
     if (error instanceof SiteKeyMissing) {
@@ -358,21 +494,26 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], variables: Record<st
 }
 
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
-async function workNotice(n: LoadedNotice, people: Map<number, Person>, attempts: number, now: number, {replyTo, ratings, say}: {replyTo: string | null; ratings: boolean; say: (text: string) => string}): Promise<Settle | null> {
+async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: number): Promise<Settle | null> {
+  const {people, replyTo, say} = batch;
   const verdict = noticeVerdict({trigger: n.rule.trigger as Trigger, active: n.rule.active, armedFor: n.armedFor}, n.booking, now);
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
   if (verdict === 'wait') return attempts >= NOTICE_MAX_ATTEMPTS ? 'cancelled' : null;
   if (verdict) return verdict;
   // Its page answers nobody while ratings are off.
-  if (n.rule.askRating && !ratings) return 'cancelled';
+  if (n.rule.askRating && !batch.ratings) return 'cancelled';
+  if (!holds(n, batch.visits)) return 'skipped';
   const forHost = n.rule.recipient === 'host';
+  const reminds = n.rule.trigger === 'before_start' || n.rule.trigger === 'at_start';
   const b = n.booking;
   const to = forHost
-    ? hostIdsOf(b).flatMap(id => people.get(id)?.email || [])
+    ? hostIdsOf(b).flatMap(id => (reminds && batch.noReminders.has(id) ? [] : people.get(id)?.email || []))
+    : n.rule.recipient === 'address'
+    ? n.rule.address?.confirmedAt ? [n.rule.address.email] : []
     : [b.email ?? (b.userId ? people.get(b.userId)?.email : undefined)].filter((e): e is string => Boolean(e));
   if (!to.length) return 'skipped';
   try {
-    await sendRuleEmail(n, to, variablesFor(n, people, forHost, say), forHost, replyTo);
+    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, say), forHost, replyTo);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';
@@ -417,14 +558,15 @@ export async function drainNotices(db: PrismaClient, opts: NoticeDrainOptions = 
     started += claimed.length;
     if (!claimed.length) break;
     const attemptsOf = new Map(claimed.map(c => [String(c.id), Number(c.attempts)]));
-    const {notices, people, ...how} = await loadBatch(db, claimed.map(c => c.id));
+    const loaded = await loadBatch(db, claimed.map(c => c.id));
+    const {notices} = loaded;
     const settled: Array<{id: bigint; version: number; status: Settle}> = [];
     let next = 0;
     const worker = async () => {
       while (next < notices.length) {
         const n = notices[next++]!;
         const attempts = attemptsOf.get(String(n.id)) ?? 1;
-        const status = await workNotice(n, people, attempts, now(), how);
+        const status = await workNotice(n, loaded, attempts, now());
         if (status) settled.push({id: n.id, version: n.version, status});
         if (status === 'sent') out.sent++;
         else if (status) out.settled++;

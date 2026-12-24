@@ -52,6 +52,7 @@ import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
+import {DEFAULT_WORDING} from '../../lib/news';
 import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
 import {listPrices} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -115,6 +116,7 @@ const description = appointment
   : '';
 const own = settings?.settings;
 const say = sayWith(own);
+const newsWords = own?.newsEnabled ? own.newsText || DEFAULT_WORDING : null;
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
@@ -157,7 +159,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             </section>
 
             <!-- Step 2: your details (or sign in) -->
-            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} />
+            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />
           </div>
         </div>
 

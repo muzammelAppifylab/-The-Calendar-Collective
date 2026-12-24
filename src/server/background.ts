@@ -4,9 +4,12 @@ import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
 import {askForCalendarSync, runCalendarSync} from './calendar-sync';
+import {purgeCampaigns, runCampaign, startAutoMessages, wakeCampaigns} from './campaigns';
 import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
+import {sendMonthly} from './monthly';
+import {sendUnfinished} from './unfinished';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
@@ -26,7 +29,8 @@ import {purgeExports, runExportJob} from './exports';
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
  *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
- *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due
+ *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due;
+ *                      automatic emails to contacts, the one about an unfinished booking, the monthly summary
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
@@ -36,6 +40,8 @@ import {purgeExports, runExportJob} from './exports';
  *                      booking-cleanup, only on a site whose owner added the key and with a calendar connected
  *   booking-exports    one CSV export a person asked for (src/server/exports.ts): reads their list in batches
  *                      of 1,000 and stores the file; sent by POST /site-api/exports, keyed `export-<id>`
+ *   contact-emails     {id}: one email to many contacts who said yes, a part of 1,000 at a time (src/server/campaigns.ts);
+ *                      asked for by "Send" and, when it waits, by booking-cleanup
  */
 
 function database() {
@@ -61,6 +67,10 @@ export const background = defineBackground({
     await askForCalendarSync(db);
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
+    // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns]) {
+      await step(db).catch((error: Error) => console.warn(`[news] ${step.name}: ${error.message}`.slice(0, 200)));
+    }
   },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);
@@ -70,5 +80,8 @@ export const background = defineBackground({
   },
   'booking-exports': async (data, job) => {
     await runExportJob(database(), data, job);
+  },
+  'contact-emails': async data => {
+    await runCampaign(database(), data);
   },
 });

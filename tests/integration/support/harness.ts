@@ -251,6 +251,24 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const messages = body.to.map((to, i) => ({id: `msg_${appEmailKeys.size}_${i}`, to, kind: 'to', status: 'queued'}));
     return new Response(JSON.stringify({data: {messages, test: false}}), {status: 202});
   }
+  // One email to a list (`sendEmailBatch`): each recipient's own copy, their values filled in.
+  if (url === `${PLATFORM}/api/site/v1/email/batches`) {
+    const key = new Headers(init?.headers).get('idempotency-key');
+    if (new Headers(init?.headers).get('authorization') !== `Bearer ${env.SITE_KEY}` || !key) throw new Error('a list email without the Site Key or a key');
+    if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
+    const raw = String(init?.body ?? '{}');
+    const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {stream?: string; recipients: {email: string; variables?: Record<string, string>}[]};
+    const seen = appEmailKeys.get(key);
+    if (seen !== undefined && seen !== raw) return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
+    if (seen === undefined) {
+      appEmailKeys.set(key, raw);
+      for (const r of body.recipients) {
+        const values = {...Object.fromEntries((body.template?.variables ?? []).map(v => [v.name, (v as {default?: string}).default ?? ''])), ...Object.fromEntries(Object.entries(r.variables ?? {}).filter(([, v]) => v))};
+        emails.push({kind: 'app', to: r.email, subject: fillTemplate(body.subject, values, false)!, key, text: fillTemplate(body.text, values, false), html: fillTemplate(body.html, values, true), sent: body});
+      }
+    }
+    return new Response(JSON.stringify({data: {batch: {id: `batch_${appEmailKeys.size}`, stream: body.stream, status: 'queued', total: body.recipients.length}, test: false}}), {status: 202});
+  }
   // A template email's preview (`previewEmail`): filled in as the platform would.
   if (url === `${PLATFORM}/api/site/v1/email/previews`) {
     const body = JSON.parse(String(init?.body ?? '{}')) as NonNullable<SentEmail['sent']>;
@@ -373,11 +391,11 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings" RESTART IDENTITY CASCADE'
+    'TRUNCATE "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false, "news_enabled" = false, "news_text" = \'\', "unfinished_enabled" = false, "unfinished_hours" = 24');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;

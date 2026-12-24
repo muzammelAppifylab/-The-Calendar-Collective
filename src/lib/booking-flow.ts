@@ -20,6 +20,7 @@ import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './book
 import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
+import {offerReminder, openAgain} from './booking-unfinished';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
@@ -124,6 +125,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       if (LINK_CODES.has(code)) linkFailed(typeof data?.message === 'string' ? say(data.message) : 'This single-use link does not work.');
     });
   }
+
+  // The email about a booking they didn't finish: its names and address again.
+  if (!framed) void openAgain(form);
 
   // What the link fills in, and its campaign: read (and taken out of the address) before anything rewrites it.
   const linked = takeLinkValues(slug);
@@ -263,6 +267,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   };
   prefillForm(form, linked);
   if (initialChoice) showCost();
+  offerReminder(form, slug);
   showQuestions();
   form.addEventListener('change', showQuestions);
 
@@ -608,6 +613,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(utm ? {utm} : {}),
       ...(others.length ? {offers: others.map(o => o.start)} : {}),
       ...(hold ? {hold} : {}),
+      ...(form.querySelector<HTMLInputElement>('input[name="news"]')?.checked ? {news: true} : {}),
       successPath: '/thanks/',
       cancelPath: `/book/${encodeURIComponent(slug)}/`,
     };

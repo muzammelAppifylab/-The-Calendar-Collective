@@ -180,6 +180,7 @@ const EMPTY = {
   hideAddress: false,
   calendarTitle: '',
   calendarText: '',
+  replyTo: '',
   redirectDetails: false,
   requireAccount: false,
   approval: 'OFF',
@@ -258,6 +259,7 @@ const RULES = {
   policyText: [rules.maxLength(L.policyText)],
   calendarTitle: [rules.maxLength(L.calendarTitle)],
   calendarText: [rules.maxLength(L.calendarText)],
+  replyTo: [rules.email(), rules.maxLength(254)],
   position: [rules.required('Enter 0 to put it first.'), intIn(L.position.min, L.position.max, `Choose a place from ${L.position.min} to ${L.position.max}.`)],
 };
 
@@ -371,6 +373,7 @@ function fromAppointment(a: AppointmentAdmin) {
       hideAddress: a.hideAddress,
       calendarTitle: a.calendarTitle,
       calendarText: a.calendarText,
+      replyTo: a.replyTo ?? '',
       redirectDetails: a.redirectDetails,
       requireAccount: a.requireAccount,
       approval: a.approval,
@@ -740,6 +743,7 @@ export function AppointmentDrawer({
       hideAddress: Boolean(v.hideAddress) && places.some(p => p.kind === 'IN_PERSON'),
       calendarTitle: String(v.calendarTitle).trim(),
       calendarText: String(v.calendarText).trim(),
+      replyTo: String(v.replyTo).trim() || null,
       redirectDetails: Boolean(v.redirectDetails) && Boolean(String(v.confirmationRedirectUrl).trim()),
       requireAccount: Boolean(v.requireAccount),
       approval: v.approval as ApprovalRule,
@@ -1728,8 +1732,8 @@ export function AppointmentDrawer({
 
       <FormGroup
         title="Emails and calendar"
-        summary={words([isNew ? (v.reminder ? `Reminder ${v.reminderMin} minutes before` : 'No reminder') : 'Cancellation and no-show emails', (v.calendarTitle || v.calendarText) && 'your own calendar entry'])}
-        invalid={invalid('reminderMin', 'calendarTitle', 'calendarText')}>
+        summary={words([isNew ? (v.reminder ? `Reminder ${v.reminderMin} minutes before` : 'No reminder') : 'Cancellation and no-show emails', (v.calendarTitle || v.calendarText) && 'your own calendar entry', v.replyTo && 'its own reply address'])}
+        invalid={invalid('reminderMin', 'calendarTitle', 'calendarText', 'replyTo')}>
         <div className="form-stack">
           <Checkbox label="Email the guest when a booking is cancelled" checked={Boolean(v.notifyCancelled)} onChange={on => form.set('notifyCancelled', on)} />
           <Checkbox label="Email the guest when marked as a no-show" checked={Boolean(v.notifyNoShow)} onChange={on => form.set('notifyNoShow', on)} />
@@ -1757,6 +1761,9 @@ export function AppointmentDrawer({
               .
             </p>
           )}
+          <Field id="f-replyTo" label="Replies go to" optional error={err('replyTo')} hint="When a client replies to an email about this service. Empty: the contact address in Booking settings.">
+            <input {...fld('replyTo')} type="email" autoComplete="off" placeholder="name@example.com" />
+          </Field>
           <Field
             id="f-calendarTitle"
             label="Calendar entry title"

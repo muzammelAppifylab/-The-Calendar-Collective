@@ -585,8 +585,8 @@ const contactsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/contacts',
   staticData: {title: 'Contacts'},
-  validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals'} => {
-    const tab = (['companies', 'todo', 'deals'] as const).find(item => item === search.tab);
+  validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals' | 'emails'} => {
+    const tab = (['companies', 'todo', 'deals', 'emails'] as const).find(item => item === search.tab);
     return tab ? {tab} : {};
   },
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(contactSetupQuery), queryClient.ensureInfiniteQueryData(contactsQuery({}))),

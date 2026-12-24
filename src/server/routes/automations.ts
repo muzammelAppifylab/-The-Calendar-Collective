@@ -3,8 +3,12 @@ import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {
+  answersIn,
+  answerTag,
   AUTOMATION_LIMITS as L,
   type AutomationRule,
+  type Condition,
+  parseConditions,
   RECIPIENTS,
   type Recipient,
   templateProblem,
@@ -19,6 +23,7 @@ import {previewEmail} from '../../platform/email';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
 import {noticeHtml, siteLink} from '../booking-notices';
+import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {loadBookingSettings} from './booking-settings';
@@ -38,6 +43,8 @@ import {loadBookingSettings} from './booking-settings';
  *   DELETE /site-api/automations/:id
  *   PUT    /site-api/automations/order             {appointmentId, ids}: the scope's rules in their new order
  *   POST   /site-api/automations/preview           {subject, body, recipient}: as a reader gets it, sample values
+ * Every one also takes `addressId` (recipient `address`: a confirmed fixed address; holders of `manage` only), `conditions`
+ * ("only if", at most 3) and `answerFallback` (written where a question of the service has no answer).
  * A rule's trigger and appointment are fixed once made (make another instead): its pending notices are
  * timed from them. A new offset moves its pending notices; switching it off cancels them.
  */
@@ -56,6 +63,10 @@ interface RuleInput {
   offsetMin?: number;
   recipient?: Recipient;
   askAttending?: boolean;
+  addressId?: number | null;
+  /** Checked once the rule's appointment is known (`parseConditions`). */
+  conditions?: unknown;
+  answerFallback?: string;
   subject?: string;
   body?: string;
   active?: boolean;
@@ -82,13 +93,24 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
   if (need('offsetMin')) {
     const n = v.offsetMin ?? 0;
     if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < L.offsetMin.min || n > L.offsetMin.max) {
-      fields.offsetMin = `Give 0 to ${L.offsetMin.max} minutes (7 days).`;
+      fields.offsetMin = `Give 0 to ${L.offsetMin.max} minutes (30 days).`;
     } else input.offsetMin = n;
   }
   if (need('recipient')) {
     const r = v.recipient ?? 'guest';
     if (RECIPIENTS.includes(r as Recipient)) input.recipient = r as Recipient;
-    else fields.recipient = 'Choose the guest or the host.';
+    else fields.recipient = 'Choose who gets it.';
+    // A fixed address goes with its recipient, so one never stays behind the other.
+    if (r === 'address') {
+      if (typeof v.addressId === 'number' && idOf(v.addressId)) input.addressId = v.addressId;
+      else fields.addressId = 'Choose an address.';
+    } else input.addressId = null;
+  }
+  if (has('conditions')) input.conditions = v.conditions;
+  if (has('answerFallback')) {
+    const text = typeof v.answerFallback === 'string' ? v.answerFallback.trim().replace(/\s+/g, ' ') : null;
+    if (text === null || text.length > L.answerFallback || /\{\{|\}\}/.test(text)) fields.answerFallback = `At most ${L.answerFallback} characters, without variables.`;
+    else input.answerFallback = text;
   }
   for (const [key, max, empty] of [
     ['subject', L.subject, 'Write a subject.'],
@@ -100,7 +122,8 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
     if (!text) fields[key] = empty;
     else if (text.length > max) fields[key] = `At most ${max} characters.`;
     else {
-      const wrong = templateProblem(text);
+      // Answers are checked against the service's questions once it is known (`contentProblem`).
+      const wrong = templateProblem(text, new Set(answersIn(text)));
       if (wrong) fields[key] = wrong;
       else input[key] = text;
     }
@@ -127,6 +150,41 @@ function offsetProblem(trigger: Trigger, offsetMin: number): string | null {
 const ASK_ONLY = 'Only an email to the client before the start can ask this.';
 const asksWrongly = (ask: boolean | undefined, trigger: Trigger, recipient: Recipient) => ask === true && (trigger !== 'before_start' || recipient !== 'guest');
 
+/** What only the database knows: whose questions, services, hosts and address these are. Null: all fine. */
+async function contentProblem(
+  c: Context,
+  db: PrismaClient,
+  appointmentId: number | null,
+  scope: {all: boolean; me: number},
+  rule: {subject: string; body: string; recipient: Recipient; addressId?: number | null; conditions: Condition[]}
+): Promise<Fields | null> {
+  const asked = [...answersIn(rule.subject), ...answersIn(rule.body)];
+  const questionIds = [...new Set([...asked, ...rule.conditions.flatMap(x => (x.kind === 'answer' ? [x.questionId] : []))])];
+  const serviceIds = rule.conditions.flatMap(x => (x.kind === 'service' ? x.ids : []));
+  const hostIds = rule.conditions.flatMap(x => (x.kind === 'host' ? x.ids : []));
+  const [questions, services, hosts, address] = await Promise.all([
+    questionIds.length && appointmentId !== null ? db.inviteeQuestion.findMany({where: {appointmentId, id: {in: questionIds}}, select: {id: true}, take: questionIds.length}) : [],
+    serviceIds.length ? db.appointment.count({where: {id: {in: serviceIds}}}) : 0,
+    hostIds.length ? db.user.count({where: {id: {in: hostIds}, status: 'active'}}) : 0,
+    rule.recipient === 'address' && scope.all && rule.addressId ? db.noticeAddress.findUnique({where: {id: rule.addressId}, select: {confirmedAt: true}}) : null,
+  ]);
+  const known = new Set(questions.map(q => q.id));
+  for (const key of ['subject', 'body'] as const) {
+    const wrong = templateProblem(rule[key], known);
+    if (wrong) return {[key]: wrong};
+  }
+  if (rule.conditions.some(x => x.kind === 'answer' && !known.has(x.questionId))) return {conditions: 'Choose a question of this service.'};
+  if (services !== serviceIds.length) return {conditions: 'One of the services is gone. Choose again.'};
+  if (hosts !== hostIds.length) return {conditions: 'One of the hosts is gone. Choose again.'};
+  if (rule.recipient === 'address') {
+    // Clients' details leave the site for somebody without an account: whoever manages every service decides that.
+    if (!scope.all) return {recipient: 'Only somebody who manages every service can send to a fixed address.'};
+    if (!address) return {addressId: 'Choose an address.'};
+    if (!address.confirmedAt) return {addressId: 'This address has not confirmed yet.'};
+  }
+  return null;
+}
+
 const ruleBody = (partial: boolean) =>
   validator('json', (value, c) => {
     const {input, fields} = parseRule(value, partial);
@@ -145,6 +203,9 @@ const ruleSelect = {
   active: true,
   askAttending: true,
   askRating: true,
+  addressId: true,
+  conditions: true,
+  answerFallback: true,
   position: true,
   updatedAt: true,
 } satisfies Prisma.NotificationRuleSelect;
@@ -162,6 +223,9 @@ const toRule = (row: RuleRow): AutomationRule => ({
   active: row.active,
   askAttending: row.askAttending,
   askRating: row.askRating,
+  addressId: row.addressId,
+  conditions: row.conditions as unknown as Condition[],
+  answerFallback: row.answerFallback,
   position: row.position,
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -209,11 +273,12 @@ const orderBody = validator('json', (value, c) => {
 });
 
 const previewBody = validator('json', (value, c) => {
-  const {input, fields} = parseRule({...(value as object), trigger: 'booked'}, false);
+  // Seen only, so the address needn't be chosen yet.
+  const {input, fields} = parseRule({...(value as object), trigger: 'booked', addressId: 1}, false);
   const wanted: Fields = {};
   for (const key of ['subject', 'body', 'recipient'] as const) if (fields[key]) wanted[key] = fields[key];
   if (Object.keys(wanted).length) return c.json(invalid(wanted), 422);
-  return {subject: input.subject!, body: input.body!, recipient: input.recipient!};
+  return {subject: input.subject!, body: input.body!, recipient: input.recipient!, answerFallback: input.answerFallback ?? ''};
 });
 
 export const automationRoutes = new Hono()
@@ -233,14 +298,15 @@ export const automationRoutes = new Hono()
   })
 
   .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
-    const {subject, body, recipient} = c.req.valid('json');
+    const {subject, body, recipient, answerFallback} = c.req.valid('json');
     const link = recipient === 'host' ? siteLink('/dashboard/bookings') : null;
-    const sample = Object.fromEntries(VARIABLES.map(v => [v.name, v.sample]));
+    const answers = answersIn(`${subject}\n${body}`).map(answerTag);
+    const sample = Object.fromEntries([...VARIABLES.map(v => [v.name, v.sample]), ...answers.map(name => [name, answerFallback || '(their answer)'])]);
     const answer = await previewEmail(c.req.url, {
       subject,
       text: link ? `${body}\n\n${link}` : body,
       html: noticeHtml(body, [], link),
-      template: {ref: 'automation-preview', variables: VARIABLES.map(v => ({name: v.name}))},
+      template: {ref: 'automation-preview', variables: [...VARIABLES.map(v => v.name), ...answers].map(name => ({name}))},
       variables: sample,
     });
     if (!answer.ok) {
@@ -259,11 +325,15 @@ export const automationRoutes = new Hono()
     const wrongOffset = offsetProblem(input.trigger!, input.offsetMin!);
     if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
     if (asksWrongly(input.askAttending, input.trigger!, input.recipient!)) return c.json(invalid({askAttending: ASK_ONLY}), 422);
+    const parsed = parseConditions(input.conditions ?? [], appointmentId !== null);
+    if ('error' in parsed) return c.json(invalid({conditions: parsed.error}), 422);
     const [allowed, existing] = await Promise.all([
       scopeAllowed(db, appointmentId, scope),
       db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
     ]);
     if (!allowed) return c.json(problem('not_found', 'No such appointment.'), 404);
+    const wrong = await contentProblem(c, db, appointmentId, scope, {subject: input.subject!, body: input.body!, recipient: input.recipient!, addressId: input.addressId, conditions: parsed.conditions});
+    if (wrong) return c.json(invalid(wrong), 422);
     if (existing.length >= capOf(appointmentId)) {
       const where = appointmentId === null ? 'for every appointment' : 'per appointment';
       return c.json(problem('too_many_automations', `At most ${capOf(appointmentId)} automations ${where}. Delete one first.`), 409);
@@ -278,6 +348,10 @@ export const automationRoutes = new Hono()
         body: input.body!,
         active: input.active ?? true,
         askAttending: input.askAttending ?? false,
+        addressId: input.addressId ?? null,
+        conditions: parsed.conditions as unknown as Prisma.InputJsonValue,
+        answerFallback: input.answerFallback ?? '',
+        showsContact: await can(c, PERMISSIONS.BOOKING_EMAILS),
         position: Math.min((existing[0]?.position ?? -1) + 1, L.position.max),
       },
       select: ruleSelect,
@@ -310,10 +384,10 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, trigger: true, offsetMin: true, active: true, recipient: true, askRating: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, appointmentId: true, trigger: true, offsetMin: true, active: true, recipient: true, addressId: true, subject: true, body: true, conditions: true, askRating: true}}) : null;
     if (!found) return notFound(c);
     // The rating email: its words and its moment are staff's, who gets it and whether it runs at all are not.
-    if (found.askRating && input.recipient === 'host') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
+    if (found.askRating && input.recipient !== undefined && input.recipient !== 'guest') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
     if (found.askRating && input.active && !(await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_off', 'Turn on ratings in Booking settings first.'), 409);
     const trigger = found.trigger as Trigger;
     if (input.offsetMin !== undefined) {
@@ -321,13 +395,31 @@ export const automationRoutes = new Hono()
       if (wrongOffset) return c.json(invalid({offsetMin: wrongOffset}), 422);
     }
     if (asksWrongly(input.askAttending, trigger, input.recipient ?? (found.recipient as Recipient))) return c.json(invalid({askAttending: ASK_ONLY}), 422);
+    // Only what is sent is checked: switching one off or on never trips over a question deleted since.
+    const parsed = input.conditions === undefined ? null : parseConditions(input.conditions, found.appointmentId !== null);
+    if (parsed && 'error' in parsed) return c.json(invalid({conditions: parsed.error}), 422);
+    const rewritten = input.subject !== undefined || input.body !== undefined || input.recipient !== undefined || parsed !== null;
+    if (rewritten) {
+      const wrong = await contentProblem(c, db, found.appointmentId, scope, {
+        subject: input.subject ?? found.subject,
+        body: input.body ?? found.body,
+        recipient: input.recipient ?? (found.recipient as Recipient),
+        addressId: input.recipient ? input.addressId : found.addressId,
+        conditions: parsed ? parsed.conditions : (found.conditions as unknown as Condition[]),
+      });
+      if (wrong) return c.json(invalid(wrong), 422);
+    }
+    const showsContact = rewritten ? await can(c, PERMISSIONS.BOOKING_EMAILS) : undefined;
     const shift = input.offsetMin !== undefined ? input.offsetMin - found.offsetMin : 0;
     const off = input.active === false && found.active;
     const row = await db.notificationRule.update({
       where: {id: found.id},
       data: {
         ...(input.offsetMin !== undefined ? {offsetMin: input.offsetMin} : {}),
-        ...(input.recipient ? {recipient: input.recipient} : {}),
+        ...(input.recipient ? {recipient: input.recipient, addressId: input.addressId ?? null} : {}),
+        ...(parsed ? {conditions: parsed.conditions as unknown as Prisma.InputJsonValue} : {}),
+        ...(input.answerFallback !== undefined ? {answerFallback: input.answerFallback} : {}),
+        ...(showsContact !== undefined ? {showsContact} : {}),
         ...(input.subject ? {subject: input.subject} : {}),
         ...(input.body ? {body: input.body} : {}),
         ...(input.active !== undefined ? {active: input.active} : {}),

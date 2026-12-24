@@ -531,6 +531,8 @@ model Appointment {
   /// Its calendar entries' title and text, with `{service}`, `{client}`, `{host}` filled in; '' = the usual ones.
   calendarTitle           String    @default("") @map("calendar_title") @db.VarChar(120)
   calendarText            String    @default("") @map("calendar_text") @db.VarChar(1000)
+  /// Where a client's reply to this service's emails goes; null: the site's contact address.
+  replyTo                 String?   @map("reply_to") @db.VarChar(254)
   /// `confirmationRedirectUrl` gets the booking's details (service, time, name, email, campaign tags).
   redirectDetails         Boolean   @default(false) @map("redirect_details")
   /// Clients sign in to book it (the platform's own code checked their address).
@@ -581,6 +583,7 @@ model Appointment {
   bookings      Booking[]
   pool          AppointmentHost[]
   automations   NotificationRule[]
+  unfinished    UnfinishedBooking[]
   emptySearches EmptySearch[]
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
@@ -875,6 +878,8 @@ model Booking {
   /// Its address, number or link was changed after it was booked, and who still has to hear of it:
   /// 0 nobody, 1 the client, 2 the client and the hosts.
   placeChanged       Int       @default(0) @map("place_changed") @db.SmallInt
+  /// The guest list changed and the automations about it are not set up yet (the outbox clears it).
+  guestsChanged      Boolean   @default(false) @map("guests_changed")
   /// The staff member who booked it for the client (`users.id`, no foreign key); null = the client did.
   createdById        Int?      @map("created_by_id")
   /// The location the invitee chose (an `appointment_locations` kind), kept as it was then; `locationValue`
@@ -1255,6 +1260,12 @@ model PlatformSetting {
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
   /// The Contacts screen's Deals tab. Staff only: never in the public settings answer.
   dealsEnabled        Boolean  @default(false) @map("deals_enabled")
+  /// A tick box on the booking form: "yes, email me news". Its words are the owner's; empty = ours.
+  newsEnabled         Boolean  @default(false) @map("news_enabled")
+  newsText            String   @default("") @map("news_text") @db.VarChar(200)
+  /// A tick box on the booking form: one email this many hours (1..48) later when they don't finish.
+  unfinishedEnabled   Boolean  @default(false) @map("unfinished_enabled")
+  unfinishedHours     Int      @default(24) @map("unfinished_hours") @db.SmallInt
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1305,10 +1316,11 @@ model RoleInvite {
 model NotificationRule {
   id            Int      @id @default(autoincrement())
   appointmentId Int?     @map("appointment_id")
-  /// `booked`, `before_start`, `at_start`, `rescheduled`, `ended`, `cancelled` or `no_show`.
+  /// `booked`, `before_start`, `at_start`, `rescheduled`, `ended`, `cancelled`, `no_show`, `requested`, `approved`, `declined`,
+  /// `paid`, `refund_owed` or `guests_changed`.
   trigger       String   @db.VarChar(16)
   offsetMin     Int      @default(0) @map("offset_min")
-  /// `guest` or `host`.
+  /// `guest`, `host` or `address`.
   recipient     String   @default("guest") @db.VarChar(8)
   subject       String   @db.VarChar(150)
   body          String   @db.VarChar(4000)
@@ -1318,16 +1330,146 @@ model NotificationRule {
   /// The site's rating email (`ended`, to the client): one row at most, a partial unique index in the migration. Sent only
   /// while `platform_settings.ratings_enabled`.
   askRating     Boolean  @default(false) @map("ask_rating")
+  /// Recipient `address` only: who (`notice_addresses`; it must have confirmed).
+  addressId     Int?     @map("address_id")
+  /// "Only if": up to 3 conditions, all true when it is sent (`Condition` in src/lib/automations.ts).
+  conditions    Json     @default("[]") @db.JsonB
+  /// Written where a `{{answer_<question id>}}` has no answer.
+  answerFallback String  @default("") @map("answer_fallback") @db.VarChar(80)
+  /// Whoever saved it may see clients' addresses: only then does a fixed address get answers that are an email or a phone number.
+  showsContact  Boolean  @default(false) @map("shows_contact")
   /// Its place in the list, lowest first (0–9999).
   position      Int      @default(0) @db.SmallInt
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   appointment Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  address     NoticeAddress?  @relation(fields: [addressId], references: [id], onDelete: Restrict)
   notices     BookingNotice[]
 
   @@index([appointmentId, position])
   @@map("notification_rules")
+}
+
+/// An address that is nobody's account (the front desk), for automations. Nothing is sent to it before it confirmed by the
+/// link it was sent (src/server/notice-addresses.ts).
+model NoticeAddress {
+  id          Int       @id @default(autoincrement())
+  label       String    @db.VarChar(60)
+  email       String    @unique @db.VarChar(254)
+  askedAt     DateTime  @default(now()) @map("asked_at") @db.Timestamptz(3)
+  confirmedAt DateTime? @map("confirmed_at") @db.Timestamptz(3)
+  createdById Int       @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  rules NotificationRule[]
+
+  @@map("notice_addresses")
+}
+
+/// What one person wants to hear of (Your account › Emails); no row: everything, and no monthly summary.
+model NoticeChoice {
+  userId      Int       @id @map("user_id")
+  booked      Boolean   @default(true)
+  moved       Boolean   @default(true)
+  cancelled   Boolean   @default(true)
+  request     Boolean   @default(true)
+  reminder    Boolean   @default(true)
+  monthly     Boolean   @default(false)
+  /// The month (its first day) whose summary went out last.
+  monthlySent DateTime? @map("monthly_sent") @db.Date
+
+  @@map("notice_choices")
+}
+
+/// A yes to marketing email: who, to what (`news` or `unfinished`), when, and the words they said yes to. No row, no email.
+model EmailConsent {
+  email     String    @db.VarChar(254)
+  kind      String    @db.VarChar(10)
+  wording   String    @db.VarChar(300)
+  source    String    @db.VarChar(20)
+  saidAt    DateTime  @default(now()) @map("said_at") @db.Timestamptz(3)
+  stoppedAt DateTime? @map("stopped_at") @db.Timestamptz(3)
+
+  @@id([email, kind])
+  @@map("email_consents")
+}
+
+/// Somebody who ticked "Email me if I don't finish" and hasn't booked yet (src/server/unfinished.ts).
+model UnfinishedBooking {
+  id            Int       @id @default(autoincrement())
+  appointmentId Int       @map("appointment_id")
+  email         String    @db.VarChar(254)
+  firstName     String    @default("") @map("first_name") @db.VarChar(80)
+  lastName      String    @default("") @map("last_name") @db.VarChar(80)
+  dueAt         DateTime  @map("due_at") @db.Timestamptz(3)
+  sentAt        DateTime? @map("sent_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@unique([appointmentId, email])
+  @@index([email])
+  @@map("unfinished_bookings")
+}
+
+/// An automatic message to contacts: `days` after their first or last visit, or on a date staff keep about them.
+model ContactMessage {
+  id        Int      @id @default(autoincrement())
+  /// `after_first`, `after_last` or `date_field`.
+  moment    String   @db.VarChar(12)
+  days      Int      @default(0)
+  fieldId   Int?     @map("field_id")
+  subject   String   @db.VarChar(150)
+  body      String   @db.VarChar(8000)
+  active    Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  field     ContactField? @relation(fields: [fieldId], references: [id], onDelete: Cascade)
+  campaigns Campaign[]
+
+  @@map("contact_messages")
+}
+
+/// One email to many contacts who said yes (src/server/campaigns.ts). `messageId` and `onDay`: the automatic one it belongs to.
+model Campaign {
+  id          Int       @id @default(autoincrement())
+  messageId   Int?      @map("message_id")
+  onDay       DateTime? @map("on_day") @db.Date
+  subject     String    @db.VarChar(150)
+  body        String    @db.VarChar(8000)
+  /// `sending`, `sent` or `stopped`.
+  status      String    @default("sending") @db.VarChar(8)
+  /// Why it waits or stopped (the platform's `problem`).
+  problem     String?   @db.VarChar(40)
+  total       Int       @default(0)
+  nextAt      DateTime  @default(now()) @map("next_at") @db.Timestamptz(3)
+  tries       Int       @default(0) @db.SmallInt
+  createdById Int?      @map("created_by_id")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt  DateTime? @map("finished_at") @db.Timestamptz(3)
+
+  message    ContactMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  recipients CampaignRecipient[]
+
+  @@unique([messageId, onDay])
+  @@map("campaigns")
+}
+
+/// Who a campaign goes to, fixed when it is sent. Addresses are emptied after 90 days, or when the person is erased.
+model CampaignRecipient {
+  campaignId Int     @map("campaign_id")
+  position   Int
+  email      String? @db.VarChar(254)
+  firstName  String  @default("") @map("first_name") @db.VarChar(80)
+  /// `waiting`, `sent` or `left_out`.
+  status     String  @default("waiting") @db.VarChar(8)
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+
+  @@id([campaignId, position])
+  @@map("campaign_recipients")
 }
 
 /// One booking's email from one rule: the claim row the minute drain sends from (src/server/automations.ts).
@@ -1612,7 +1754,8 @@ model ContactField {
   position  Int
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  values ContactValue[]
+  values   ContactValue[]
+  messages ContactMessage[]
 
   @@map("contact_fields")
 }

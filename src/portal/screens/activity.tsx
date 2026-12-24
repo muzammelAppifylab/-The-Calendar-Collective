@@ -149,6 +149,10 @@ function describe(event: AuditRow): Line {
       return {who, what: `turned on automation #${id}`, icon: 'zap'};
     case 'automation_off':
       return {who, what: `turned off automation #${id}`, icon: 'zap'};
+    case 'notice_address_added':
+      return {who, what: 'added a fixed address for booking emails', icon: 'mail', tone: 'brand'};
+    case 'notice_address_removed':
+      return {who, what: 'removed a fixed address for booking emails', icon: 'mail'};
     case 'automation_deleted':
       return {who, what: `deleted automation #${id}`, icon: 'trash', tone: 'danger'};
     case 'one_off_link_created':
@@ -283,6 +287,14 @@ function describe(event: AuditRow): Line {
       return {who, what: `edited deal #${id}`, icon: 'pencil'};
     case 'deal_moved':
       return {who, what: `moved deal #${id} to another stage`, icon: 'briefcase'};
+    case 'contacts_emailed':
+      return {who, what: `emailed ${meta.people === 1 ? '1 contact' : `${Number(meta.people ?? 0).toLocaleString()} contacts`}`, icon: 'mail', tone: 'brand'};
+    case 'contact_message_saved':
+      return {who, what: `saved automatic email #${id} to contacts`, icon: 'mail'};
+    case 'contact_message_deleted':
+      return {who, what: `deleted automatic email #${id} to contacts`, icon: 'trash'};
+    case 'contact_news_stopped':
+      return {who, what: 'stopped news emails to a contact who asked for it', icon: 'mail'};
     case 'deal_deleted':
       return {who, what: `deleted deal #${id}`, icon: 'trash'};
     case 'role_invite_created':

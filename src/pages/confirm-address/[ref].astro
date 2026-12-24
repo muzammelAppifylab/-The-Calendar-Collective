@@ -1,0 +1,91 @@
+---
+/**
+ * `/confirm-address/<id>.<token>/`: somebody at a fixed address agrees to get booking emails there
+ * (src/server/notice-addresses.ts). Rendered on request, `noindex`, no Referer, never cached. Opening it changes nothing
+ * (mail scanners open every link): only the button does.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const ref = Astro.params.ref ?? '';
+const valid = /^\d{1,10}\.[A-Za-z0-9_-]{43}$/.test(ref);
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  valid ? api['notice-addresses'].confirm[':ref'].$get({param: {ref}}).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const missing = !valid || answer?.status === 404;
+const state = answer?.ok ? ((await answer.json()) as {confirmed: boolean}) : null;
+if (!state) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const title = !state ? (missing ? 'This link doesn’t work any more' : 'Not available right now') : state.confirmed ? 'This address gets booking emails' : 'Get booking emails here?';
+---
+
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">Booking emails</p>
+      <h1 class="t-display-m" data-address-title tabindex="-1">{title}</h1>
+      {
+        !state ? (
+          <p class="lede">{missing ? 'Ask whoever runs this site to send you a new one.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+        ) : state.confirmed ? (
+          <p class="lede">To stop them, ask whoever runs this site to remove the address.</p>
+        ) : (
+          <div data-address data-ref={ref}>
+            <p class="lede">This site would like to email you about its bookings. Nothing is sent until you agree.</p>
+            <p>
+              <button class="button button-lg" type="button" data-address-yes>
+                Yes, send them here
+              </button>
+            </p>
+            <p class="field-error" role="alert" data-address-error hidden />
+          </div>
+        )
+      }
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {postJson} from '../../lib/form';
+  import {siteFetch} from '../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const box = document.querySelector<HTMLElement>('[data-address]');
+    const yes = box?.querySelector<HTMLButtonElement>('[data-address-yes]');
+    const error = box?.querySelector<HTMLElement>('[data-address-error]');
+    if (!box || !yes || !error) return;
+    yes.addEventListener('click', async () => {
+      error.hidden = true;
+      yes.disabled = true;
+      yes.setAttribute('aria-busy', 'true');
+      const {res, result} = await postJson(siteFetch, `/site-api/notice-addresses/confirm/${encodeURIComponent(box.dataset.ref ?? '')}`, {});
+      if (res?.ok) {
+        const title = document.querySelector<HTMLElement>('[data-address-title]');
+        box.remove();
+        if (title) {
+          title.textContent = 'This address gets booking emails';
+          title.focus();
+        }
+        return;
+      }
+      yes.disabled = false;
+      yes.removeAttribute('aria-busy');
+      error.textContent = (!result.ok && result.message) || 'That did not work. Try again in a moment.';
+      error.hidden = false;
+    });
+  });
+</script>
