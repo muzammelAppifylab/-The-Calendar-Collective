@@ -4,12 +4,12 @@
 
 **We compared the template with Calendly and Cal.com and found 147 features. The template had 23 of them. We have now built 85 more, so it has 108.**
 
-They are finished in code but not live yet: they wait for review and merging, and then a try on a real site with real payments, emails and calendars.
+They are in the template's main version now. They are not on a live site yet: they still need a try with real payments, emails and calendars.
 
 | | Features |
 |---|---|
 | In the template before | 23 |
-| **Built now, waiting for review** | **85** |
+| **Built now** | **85** |
 | Phone app: a paid EzyStudio add-on, made separately | 1 |
 | Need the owner's own account elsewhere (SMS, Zoom, WhatsApp, Slack and more) | 16 |
 | Need work in EzyStudio first | 18 |
@@ -56,9 +56,9 @@ Almost all new options are off until the owner turns them on, so a simple busine
 
 ## What is left before owners get it
 
-1. Review and merge the pull requests, in order, from [number 3](https://github.com/muzammelAppifylab/-The-Calendar-Collective/pull/3) up.
-2. Try it on a real site: a real payment, email, online meeting and Google calendar. So far it has only run on a test copy.
-3. Ask a speaker of each language to read the translations. A machine made them.
+1. Try it on a real site: a real payment, email, online meeting and Google calendar. So far it has only run on a test copy.
+2. Ask a speaker of each language to read the translations. A machine made them.
+3. Publish the new version in the EzyStudio store.
 
 ## Decisions we need
 
