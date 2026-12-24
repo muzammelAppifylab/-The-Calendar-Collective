@@ -1,11 +1,12 @@
-import {readdirSync, readFileSync} from 'node:fs';
-import {join} from 'node:path';
+import {existsSync, readdirSync, readFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 
 import {describe, expect, it} from 'vitest';
 
 import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cutoffText, durationText, entryNote} from '../src/lib/booking';
 import {emailRefusal} from '../src/lib/booking-page';
 import {joinWords} from '../src/lib/choose-hosts';
+import {eventDay, eventHour, eventWhen, zoneText} from '../src/lib/events';
 import {texts as ar} from '../src/lib/i18n/ar';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
@@ -80,6 +81,38 @@ describe('the keys the code says', () => {
     expect(missing).toEqual([]);
     expect(seen).toBeGreaterThan(300);
   });
+
+  it('are sent with the page whose scripts say them', () => {
+    // Shared helpers that say more than these pages use of them; and what is in a file of two pages but belongs to the other one.
+    const shared = /\/(booking|booking-ask|booking-picker|events)\.ts$/;
+    const others = ['ticket: start.sending', 'waiting: cal.slot', 'waiting: poll.canCome'];
+    const known = {...en.browser, ...en.scripts};
+    const imported = (source: string, from: string) =>
+      [...source.matchAll(/^\s*import (?!type\b)[^;]*?from '(\.[^']+)'/gm)].map(([, path]) => join(dirname(from), path!)).flatMap(path => [path, `${path}.ts`].filter(p => /\.(astro|ts)$/.test(p) && !/i18n|platform/.test(p) && existsSync(p)));
+    const missing: string[] = [];
+    let pages = 0;
+    for (const page of files('src/pages').filter(f => f.endsWith('.astro'))) {
+      const groups = /pageLanguage\(.*, \[(.*)\]\)/.exec(readFileSync(page, 'utf8'))?.[1];
+      if (groups === undefined) continue;
+      pages++;
+      const sent = [...groups.matchAll(/'([^']+)'/g)].map(m => m[1]!);
+      const seen = new Set<string>();
+      const read = (file: string) => {
+        if (seen.has(file) || shared.test(file)) return;
+        seen.add(file);
+        const source = readFileSync(file, 'utf8');
+        const code = file.endsWith('.astro') ? [...source.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]!).join('\n') : source;
+        for (const [, key] of code.matchAll(/'([a-z]+\.[A-Za-z_.]+)'/g))
+          if (Object.hasOwn(known, key!) && !sent.some(g => key === g || key!.startsWith(`${g}.`)) && !others.includes(`${page.split('/')[2]}: ${key}`)) missing.push(`${page}: ${key} (${file})`);
+        imported(code, file).forEach(read);
+        // The scripts of the parts a page is made of.
+        if (file.endsWith('.astro')) imported(source, file).filter(f => f.endsWith('.astro')).forEach(read);
+      };
+      read(page);
+    }
+    expect(missing).toEqual([]);
+    expect(pages).toBeGreaterThan(15);
+  });
 });
 
 describe('saying a text', () => {
@@ -142,6 +175,15 @@ describe('English is what it was', () => {
     for (const domains of [['acme.com'], ['a.com', 'b.com'], ['a.com', 'b.com', 'c.com', 'd.com']])
       for (const rule of ['ALLOW', 'BLOCK'] as const) for (const email of ['x@a.com', 'x@z.com', null]) expect(emailRefusal(rule, domains, email, english)).toBe(emailRefusal(rule, domains, email));
   });
+
+  it('and so are an event’s day, hours and zone', () => {
+    const [start, end, later] = ['2026-12-24T18:00:00.000Z', '2026-12-24T20:00:00.000Z', '2026-12-25T01:30:00.000Z'];
+    expect(eventDay(start, 'UTC', english)).toBe(eventDay(start, 'UTC'));
+    expect(eventHour(start, 'Europe/Madrid', english)).toBe(eventHour(start, 'Europe/Madrid'));
+    expect(zoneText('Europe/Madrid', english)).toBe(zoneText('Europe/Madrid'));
+    for (const until of [end, later]) expect(eventWhen(start, until, 'UTC', english)).toBe(eventWhen(start, until, 'UTC'));
+    expect(eventWhen(start, end, 'UTC', clientLanguage('es').t)).toContain('24 de diciembre');
+  });
 });
 
 describe('which language', () => {
@@ -194,6 +236,14 @@ describe('which language', () => {
     expect(page.texts.texts['cal.nextMonth']).toBe(ar.browser['cal.nextMonth']);
     expect(JSON.stringify(page.texts)).not.toContain(es.browser['cal.nextMonth'] as string);
     expect(Object.keys(page.texts.texts)).not.toContain('manage.title');
+  });
+
+  it('gives a page only the groups its scripts say, from any file', () => {
+    const settings = {...own, clientLanguage: 'es', clientLanguages: []};
+    const page = pageLanguage(new Request('https://a.test/poll/x/'), settings, null, ['form.failed', 'poll']);
+    expect(Object.keys(page.texts.texts).sort()).toEqual(['form.failed', ...Object.keys(en.scripts!).filter(k => k.startsWith('poll.'))].sort());
+    expect(page.texts.texts['poll.save']).toBe(es.scripts!['poll.save']);
+    expect(pageLanguage(new Request('https://a.test/services/'), settings, null, []).texts.texts).toEqual({});
   });
 
   it('writes dates in ways Intl knows', () => {
