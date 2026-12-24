@@ -193,7 +193,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C17 | Booking page and emails in other languages | Missing | L | Built on `feat/languages`, not merged or tried on a real site yet. English, Spanish and Arabic, machine-made: a speaker should read them. Every page and email for clients but "My bookings" and the account (`docs/LANGUAGES.md`) |
+| [ ] | C17 | Booking page and emails in other languages | Missing | L | Built on `feat/languages`, not merged or tried on a real site yet. English, Spanish, Arabic, French, German, Brazilian Portuguese, Italian, Dutch and Bangla, machine-made: a speaker should read them. Every page and email for clients but "My bookings" and the account. The owner writes their own texts in each language and can correct a translation (`docs/LANGUAGES.md`) |
 | [ ] | K57 | Week and column views, own first day of the week | Missing | M | Built on `feat/calendar-views`, not merged or tried on a real site yet |
 
 ### B12. Phone app (1)

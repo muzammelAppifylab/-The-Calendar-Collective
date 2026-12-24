@@ -34,8 +34,8 @@ One person's language is never served to another:
 
 - A page is made for its visitor and is never shared (`private, no-store`). An embed (a booking page, a start form) is
   shared for a minute only while there is one language.
-- What is shared (`booking:settings:v9`, the services, `GET /site-api/booking-settings`) holds codes and the owner's words,
-  never one of our sentences.
+- What is shared (`booking:settings:v10`, the services, `GET /site-api/booking-settings`) holds codes, the owner's words in every language
+  and their corrections, never what one visitor gets. The page picks its own language out of it. A change clears it.
 - A page's script says its language with each request (`x-client-language`). Only answers that are `no-store` or an answer to
   a change use it.
 - No answer sets a cookie for it.
@@ -54,10 +54,41 @@ One person's language is never served to another:
   is shown in English.
 - A page is sent the texts its own scripts say, not all of them: the last argument of `pageLanguage` names the groups
   (`['form', 'poll']`; `[]` = none; left out = the booking page's `browser`). `tests/i18n.test.ts` finds a group left out.
-- What the owner or a client wrote (a service, a question, a policy, a note) stays as written.
+- What a client wrote stays as written. What the owner wrote: see below.
 - The owner's words for host, guest and appointment take the place of `{@host}`, `{@guest}`, `{@guests}` and `{@appointment}`.
   In English they replace the plain words, as before.
 - In styles use `inline-start` and `inline-end`, not left and right.
+
+## What the owner writes
+
+The owner writes their own texts in each language they offer, in the closed group "In other languages" of the form where they
+typed them (not there with one language). A text left empty is what they typed.
+
+| Of | Fields |
+|---|---|
+| a service | title, description, cancellation policy, calendar entry title and text, the text when no host fits |
+| its questions | the question, and each choice |
+| an automation to the client | subject, text, "when they didn't answer" |
+| the booking settings | the words for host, guest and appointment, the news tick box |
+
+- **Stored** in the `texts` column of the same row, as `{field: {language: text}}`, so nothing more is read for it. It is saved
+  with its form, by whoever may save that; in a host's copy of a template it is locked with its field.
+- **A choice has one stored value**, the one that was typed. Its texts are the field `=<choice>`, and only the page shows them:
+  staff, exports, conditions, routing and reports read what was typed.
+- **Read it** with `src/lib/own-texts.ts`: select `texts` with the row, answer it with `...textsOf(row.texts, FIELDS)`, and say the
+  thing in the reader's language with `inLanguage(thing, lang)` (`titleIn` for a title alone, `serviceIn` with its questions,
+  `choiceText` for a choice, `bookingIn` for a booking).
+- It may be in another direction than its page: give its paragraph `dir="auto"`, a name in a sentence `<bdi>`. An email with an
+  owner's text says which language that text is in (`noticeHtml`).
+- Several of an owner's word ("coaches") follow the rule of the language it was written for.
+- After a change of the default language, what was typed counts as the new default: the group then has the old texts of that
+  language too, so they can be put right.
+
+**Correct a text** (Booking settings › Languages for clients) changes the wording of one of our translations. It is kept in
+`platform_settings.corrections` (`{language: {key: text}}`) and checked when saved and again when read
+(`src/lib/i18n/corrections.ts`): the same variables, plain text, every plural form. One that no longer fits after an update is left
+out, and ours is used. English can't be corrected. Give the settings to `pageLanguage`, `bookingLanguage` or `clientLanguage`
+and the corrections are in `t`.
 
 ## Adding a language
 
@@ -73,5 +104,3 @@ One person's language is never served to another:
 - "My bookings" for a client who signed in, signing in and the account, the home page, the blog, and the page for an address
   that does not exist or a page that breaks (`404`, `500`).
 - Emails to staff, hosts and an address staff added for them (the page that confirms such an address is translated).
-- The owner's own words, which can't be written per language yet, their emails to contacts, and the site's description for
-  search engines. The owner can't correct a translation in the dashboard.
