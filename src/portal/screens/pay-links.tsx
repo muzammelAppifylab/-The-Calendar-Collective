@@ -219,7 +219,7 @@ export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canM
       ) : !link ? (
         <LoadingBlock rows={4} />
       ) : (
-        <div className="booking-detail">
+        <div className="form-stack">
           <Card
             title="Details"
             actions={

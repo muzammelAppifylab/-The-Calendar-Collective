@@ -1599,6 +1599,24 @@ section + section > .bk-step-title {
   margin-top: var(--space-5);
 }
 
+.poll-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.poll-form legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+/* These pages are as plain as a notice: a line around it says it is one. */
+.book-page > .wrap.narrow .notice:not(.notice-error) {
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
 .poll-day + .poll-day {
   margin-top: var(--space-4);
 }

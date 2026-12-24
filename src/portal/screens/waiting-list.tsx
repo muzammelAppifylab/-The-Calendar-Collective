@@ -48,7 +48,7 @@ export function WaitingListDrawer({service, readOnly, onClose}: {service: {id: n
                 <p className="list-row-title">{w.name}</p>
                 <p className="list-row-sub">{w.email}</p>
                 <p className="list-row-sub">
-                  {day(w.from)} to {day(w.until)}
+                  {w.from === w.until ? day(w.from) : `${day(w.from)} to ${day(w.until)}`}
                   {w.offerStart && w.offerUntil && ` · ${dayTime(w.offerStart)} is kept for them until ${formatTime(w.offerUntil)}`}
                 </p>
               </div>

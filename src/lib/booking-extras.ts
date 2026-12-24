@@ -80,7 +80,7 @@ export function startExtras(root: HTMLElement): void {
       submit: async ({name, email, from, until}) => {
         const {data, result} = await postJson(siteFetch, '/site-api/waiting-list', {appointment: slug, name, email, from, until, timezone: timezone()});
         if (!result.ok) return result;
-        return typeof data?.path === 'string' && data.path.startsWith('/waiting/') ? {ok: true, redirect: data.path} : {ok: true, message: `You are on the waiting list. We email ${email} when a time opens, and a link to see or leave the list.`};
+        return typeof data?.path === 'string' && data.path.startsWith('/waiting/') ? {ok: true, redirect: data.path} : {ok: true, message: `You are on the waiting list. We sent ${email} a link to see or leave it, and write again when a time opens.`};
       },
       done: message => {
         const line = wait.querySelector<HTMLElement>('.bk-extra-line')!;

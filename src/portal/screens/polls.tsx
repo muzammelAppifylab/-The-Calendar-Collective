@@ -366,7 +366,7 @@ function OnePoll({open, id, readOnly, onClose, onBack}: {open: boolean; id: numb
       ) : !poll ? (
         <LoadingBlock rows={5} />
       ) : (
-        <div className="booking-detail">
+        <div className="form-stack">
           <Card
             title={poll.chosen ? formatWhen(poll.chosen) : people(poll.answers)}
             description={
