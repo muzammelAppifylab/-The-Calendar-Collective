@@ -31,13 +31,16 @@ import {contactRoutes} from './routes/contacts';
 import {exportRoutes} from './routes/exports';
 import {embedBookingRoutes} from './routes/embed-bookings';
 import {hostRoutes} from './routes/hosts';
+import {limitGroupRoutes} from './routes/limit-groups';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {oneOffMeetingRoutes} from './routes/one-off-meetings';
 import {roleAccessRoutes} from './routes/role-access';
+import {scheduleHolidayRoutes} from './routes/schedule-holidays';
 import {scheduleRoutes} from './routes/schedules';
 import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
 import {timeOffRoutes} from './routes/time-off';
+import {whyNotRoutes} from './routes/why-not';
 import {webhookRoutes} from './routes/webhooks';
 
 /**
@@ -63,6 +66,9 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /bookings/...  book, manage link, mine, staff list       routes/bookings.ts
  *   *    /booking-settings  guest booking on/off                 routes/booking-settings.ts
  *   *    /schedules/... hosts' reusable availability             routes/schedules.ts
+ *   *    /schedules/holidays, /schedules/:id/holidays  public holidays as days off  routes/schedule-holidays.ts
+ *   GET  /why-not       why a time can't be booked               routes/why-not.ts
+ *   *    /limit-groups/... one limit over several services       routes/limit-groups.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
  *   *    /calendars     a host's Google calendar                 routes/calendars.ts
  *   *    /bookings/...  own times, guests, many at once          routes/booking-tools.ts
@@ -163,7 +169,11 @@ export const app = new Hono()
   .route('/blocked-clients', blockedClientRoutes)
   .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
+  // Before the schedules themselves: `/holidays` is no schedule's id.
+  .route('/schedules', scheduleHolidayRoutes)
   .route('/schedules', scheduleRoutes)
+  .route('/limit-groups', limitGroupRoutes)
+  .route('/why-not', whyNotRoutes)
   .route('/time-off', timeOffRoutes)
   .route('/calendars', calendarRoutes)
   .route('/hosts', hostRoutes)

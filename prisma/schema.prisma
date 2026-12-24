@@ -491,6 +491,13 @@ model Appointment {
   maxPerDay               Int?     @map("max_per_day") @db.SmallInt
   maxPerWeek              Int?     @map("max_per_week") @db.SmallInt
   maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
+  /// The same in minutes of meetings (buffers not counted), and meetings in a calendar year; null = none.
+  maxMinutesPerDay        Int?     @map("max_minutes_per_day")
+  maxMinutesPerWeek       Int?     @map("max_minutes_per_week")
+  maxMinutesPerMonth      Int?     @map("max_minutes_per_month")
+  maxPerYear              Int?     @map("max_per_year")
+  /// `STEP`: a start every `slotStepMin`. `FIT`: on a day with meetings, only starts that touch one, or the edge of the hours.
+  startTimes              String   @default("STEP") @map("start_times") @db.VarChar(4)
   /// The invitee may add up to 10 guests to a booking (one-to-one appointments only; step 2.5).
   allowGuests             Boolean  @default(true) @map("allow_guests")
   /// One person may have several upcoming bookings of it (a weekly client, a family on one address).
@@ -574,6 +581,9 @@ model Appointment {
   oneOffLinks   OneOffLink[]
   locations     AppointmentLocation[]
   slotHolds     SlotHold[]
+  extraHours    ExtraHours[]
+  limitGroups   LimitGroupService[]
+  calendarSkips CalendarSkip[]
 
   @@index([status, id])
   @@index([type, id])
@@ -615,9 +625,41 @@ model AvailabilitySchedule {
   weeklyHours   WeeklyHours[]
   dateOverrides DateOverride[]
   appointments  Appointment[]
+  trips         ScheduleTrip[]
 
   @@index([ownerId, id])
   @@map("availability_schedules")
+}
+
+/// Days a schedule's hours are read in another zone: its host is on a trip.
+model ScheduleTrip {
+  id         Int      @id @default(autoincrement())
+  scheduleId Int      @map("schedule_id")
+  fromDate   DateTime @map("from_date") @db.Date
+  /// The last day, included.
+  untilDate  DateTime @map("until_date") @db.Date
+  timezone   String   @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  schedule AvailabilitySchedule @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@index([scheduleId, fromDate])
+  @@map("schedule_trips")
+}
+
+/// A team service's own windows, on top of its schedule, for every host of its pool (minutes in the service's zone).
+model ExtraHours {
+  id            Int      @id @default(autoincrement())
+  appointmentId Int      @map("appointment_id")
+  date          DateTime @db.Date
+  startMin      Int      @map("start_min")
+  endMin        Int      @map("end_min")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId, date])
+  @@map("extra_hours")
 }
 
 /// One open range on a weekday (0 = Sunday … 6 = Saturday), in minutes after local midnight. It belongs
@@ -957,6 +999,10 @@ model HostProfile {
   maxPerDay    Int?     @map("max_per_day") @db.SmallInt
   maxPerWeek   Int?     @map("max_per_week") @db.SmallInt
   maxPerMonth  Int?     @map("max_per_month") @db.SmallInt
+  maxMinutesPerDay   Int? @map("max_minutes_per_day")
+  maxMinutesPerWeek  Int? @map("max_minutes_per_week")
+  maxMinutesPerMonth Int? @map("max_minutes_per_month")
+  maxPerYear         Int? @map("max_per_year")
   createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -976,12 +1022,17 @@ model BusyBlock {
   endsAt    DateTime @map("ends_at") @db.Timestamptz(3)
   /// A short private note ("Holiday"), shown only to the host and staff.
   note      String?  @db.VarChar(80)
+  /// Time off: the colleague clients are sent to meanwhile (`users.id`, no foreign key); null = nobody.
+  coverHostId Int?   @map("cover_host_id")
+  /// Kind 2: the `connected_calendars` row it was read from.
+  calendarRef Int?   @map("calendar_ref")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("busy_blocks")
 }
 
+/// RETIRED: `ConnectedCalendar` took over (several a host). Read by nothing; a host who disconnects leaves it too.
 /// The one Google calendar a host connected (`users.id`, no foreign key): its busy times are `busy_blocks` of kind 2, and
 /// with `can_write` their bookings are written into it (`booking_syncs`, `google_event`). No token is kept: the site uses
 /// the owner's own key, a site secret (src/server/google-calendar.ts).
@@ -999,6 +1050,83 @@ model HostCalendar {
 
   @@index([checkedAt])
   @@map("host_calendars")
+}
+
+/// A calendar of a host (at most 5; `users.id`, no foreign key): what is in it can block their services, and bookings
+/// are written into one of them. `GOOGLE`: shared with the site's own address. `LINK`: read from its secret iCal link.
+/// Partial unique index in the migration: one with `addsBookings` a host.
+model ConnectedCalendar {
+  id             Int       @id @default(autoincrement())
+  hostId         Int       @map("host_id")
+  kind           String    @db.VarChar(6)
+  /// Google: the address as its host typed it. Shown to them and to who manages schedules only.
+  calendarId     String?   @unique @map("calendar_id") @db.VarChar(254)
+  /// A link: a SECRET (it opens the calendar). Never leaves the server, never in a log.
+  link           String?   @db.VarChar(1000)
+  label          String    @default("") @db.VarChar(60)
+  /// What is in it makes the host busy.
+  blocks         Boolean   @default(true)
+  addsBookings   Boolean   @default(false) @map("adds_bookings")
+  /// Deleting a booking's entry in it cancels the booking.
+  cancelOnDelete Boolean   @default(false) @map("cancel_on_delete")
+  /// Too many entries were gone in one read: nothing was cancelled, and `cancelOnDelete` went off. How many.
+  vanished       Int?
+  canWrite       Boolean   @default(false) @map("can_write")
+  /// Why it can't be read now: `key`, `api_off`, `not_shared`, `link_gone`, `link_bad`, `link_big` (CHECK); null = fine.
+  problem        String?   @db.VarChar(16)
+  /// A link: events we couldn't make sense of at its last read.
+  unread         Int       @default(0)
+  checkedAt      DateTime  @default(now()) @map("checked_at") @db.Timestamptz(3)
+  /// The last time its busy times were read.
+  syncedAt       DateTime? @map("synced_at") @db.Timestamptz(3)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  skips CalendarSkip[]
+
+  @@index([hostId, id])
+  @@index([checkedAt])
+  @@map("connected_calendars")
+}
+
+/// This calendar does not block this service (none = it blocks every service of its host).
+model CalendarSkip {
+  calendarRef   Int @map("calendar_ref")
+  appointmentId Int @map("appointment_id")
+
+  calendar    ConnectedCalendar @relation(fields: [calendarRef], references: [id], onDelete: Cascade)
+  appointment Appointment       @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([calendarRef, appointmentId])
+  @@index([appointmentId])
+  @@map("calendar_skips")
+}
+
+/// One meeting limit over some of a host's services together (at most 10 a host; `users.id`, no foreign key).
+model LimitGroup {
+  id          Int      @id @default(autoincrement())
+  hostId      Int      @map("host_id")
+  maxPerDay   Int?     @map("max_per_day")
+  maxPerWeek  Int?     @map("max_per_week")
+  maxPerMonth Int?     @map("max_per_month")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  services LimitGroupService[]
+
+  @@index([hostId, id])
+  @@map("limit_groups")
+}
+
+model LimitGroupService {
+  groupId       Int @map("group_id")
+  appointmentId Int @map("appointment_id")
+
+  group       LimitGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, appointmentId])
+  @@index([appointmentId])
+  @@map("limit_group_services")
 }
 
 /// The times a client offered for the host to pick from, in their order (the booking itself is at the first).

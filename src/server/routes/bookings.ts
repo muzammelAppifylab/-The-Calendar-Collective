@@ -69,7 +69,7 @@ import {comingBooking} from '../attending';
 import {isBlocked} from '../blocked';
 import {claimCookie, claimedBooking} from '../claims';
 import {needsApproval} from '../../lib/approval';
-import {addDays, computeSlots, daysBetween, dateIn, freeHostsAt, groupByDate, isCalendarDate, isTimeZone, NO_LIMITS, periodsOf, rankHosts, zonedToUtc} from '../slots';
+import {addDays, bookingSpan, daysBetween, dateIn, freeHostsAt, groupByDate, hasLimit, hasMinuteLimit, isCalendarDate, isStart, isTimeZone, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
 import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
 import {pickedProvider} from '../payments/settings';
@@ -84,7 +84,9 @@ import {
   isOverlapError,
   isPooled,
   type LiveAppointment,
+  blocksService,
   loadIntervals,
+  memberOf,
   loadBookableAppointment,
   offersAllowed,
   parseLocations,
@@ -417,32 +419,64 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
   const live = Prisma.sql`h."host_id" = k."host" AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${except}`;
   const near = Prisma.sql`tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)`;
   const rules = slotRulesOf(a);
-  const hostLimits = isPooled(a) ? a.pool.map(p => p.hostLimits) : [rules.hostLimits];
-  const limited = [rules.limits ?? NO_LIMITS, ...hostLimits.map(l => l ?? NO_LIMITS)].some(l => l.day || l.week || l.month);
+  const hosts = isPooled(a) ? a.pool : [{hostLimits: rules.hostLimits ?? null, groups: a.groups}];
+  // Which limits there are comes from the cached rules; what they are is read fresh below.
+  const own = [rules.limits, ...hosts.map(h => h.hostLimits)];
+  const grouped = hosts.some(h => h.groups.length);
   let overLimitSql = Prisma.sql`false`;
-  if (limited) {
-    // Meetings (distinct seats) that START in the day, week and month of `start`, in the appointment's zone.
+  if (own.some(hasLimit) || grouped) {
+    const counts = {minutes: own.some(hasMinuteLimit), year: own.some(l => l?.year)};
+    // Meetings (distinct seats) that START in the day, week, month and year of `start`, in the appointment's zone.
     const p = periodsOf(dateIn(start, a.timezone), a.timezone);
     const min = (d: Date) => Math.floor(d.getTime() / MINUTE);
-    const from = new Date(Math.min(p.week.start.getTime(), p.month.start.getTime()));
-    const to = new Date(Math.max(p.week.end.getTime(), p.month.end.getTime()));
-    const n = (only: Prisma.Sql, period: {start: Date; end: Date}) =>
-      Prisma.sql`count(DISTINCT x."seat_key") FILTER (WHERE ${only} AND x."m" >= ${min(period.start)} AND x."m" < ${min(period.end)})`;
+    const spans = [p.week, p.month, ...(counts.year ? [p.year] : [])];
+    const from = new Date(Math.min(...spans.map(s => s.start.getTime())));
+    const to = new Date(Math.max(...spans.map(s => s.end.getTime())));
+    const within = (only: Prisma.Sql, period: {start: Date; end: Date}) => Prisma.sql`FILTER (WHERE ${only} AND x."m" >= ${min(period.start)} AND x."m" < ${min(period.end)})`;
+    const n = (only: Prisma.Sql, period: {start: Date; end: Date}) => Prisma.sql`count(*) ${within(only, period)}`;
+    const sum = (only: Prisma.Sql, period: {start: Date; end: Date}) => (counts.minutes ? Prisma.sql`COALESCE(sum(x."minutes") ${within(only, period)}, 0)` : Prisma.sql`0`);
     const mine = Prisma.sql`x."appt" = ${a.id}`;
     const all = Prisma.sql`true`;
+    const adds = Math.round((end.getTime() - start.getTime()) / MINUTE);
+    const minutes = counts.minutes
+      ? Prisma.sql`max((SELECT EXTRACT(EPOCH FROM b."ends_at" - b."starts_at") / 60 FROM "bookings" b WHERE b."id" = h."booking_id"))::int`
+      : Prisma.sql`0`;
+    // One limit over several services: this one is in it, and those services together are at its most.
+    const groups = grouped
+      ? Prisma.sql`OR EXISTS (
+        SELECT 1 FROM "limit_groups" g JOIN "limit_group_services" gs ON gs."group_id" = g."id" AND gs."appointment_id" = ${a.id}
+        CROSS JOIN LATERAL (
+          SELECT ${n(all, p.day)} AS g_day, ${n(all, p.week)} AS g_week, ${n(all, p.month)} AS g_month
+          FROM x WHERE x."appt" IN (SELECT o."appointment_id" FROM "limit_group_services" o WHERE o."group_id" = g."id")
+        ) c
+        WHERE g."host_id" = k."host" AND (c.g_day >= g."max_per_day" OR c.g_week >= g."max_per_week" OR c.g_month >= g."max_per_month")
+      )`
+      : Prisma.empty;
     overLimitSql = Prisma.sql`EXISTS (
+      WITH x AS MATERIALIZED (
+        SELECT h."seat_key" >> 32 AS "appt", h."seat_key" & ${MINUTE_MASK}::bigint AS "m", ${minutes} AS "minutes"
+        FROM "booking_hosts" h
+        WHERE ${live} AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${from}::timestamptz, ${to}::timestamptz)
+        GROUP BY h."seat_key"
+      )
       SELECT 1 FROM (
-        SELECT ${n(mine, p.day)} AS a_day, ${n(mine, p.week)} AS a_week, ${n(mine, p.month)} AS a_month,
-          ${n(all, p.day)} AS h_day, ${n(all, p.week)} AS h_week, ${n(all, p.month)} AS h_month
-        FROM (
-          SELECT h."seat_key", h."seat_key" >> 32 AS "appt", h."seat_key" & ${MINUTE_MASK}::bigint AS "m"
-          FROM "booking_hosts" h
-          WHERE ${live} AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${from}::timestamptz, ${to}::timestamptz)
-        ) x
+        SELECT ${n(mine, p.day)} AS a_day, ${n(mine, p.week)} AS a_week, ${n(mine, p.month)} AS a_month, ${n(mine, p.year)} AS a_year,
+          ${n(all, p.day)} AS h_day, ${n(all, p.week)} AS h_week, ${n(all, p.month)} AS h_month, ${n(all, p.year)} AS h_year,
+          ${sum(mine, p.day)} AS a_day_min, ${sum(mine, p.week)} AS a_week_min, ${sum(mine, p.month)} AS a_month_min,
+          ${sum(all, p.day)} AS h_day_min, ${sum(all, p.week)} AS h_week_min, ${sum(all, p.month)} AS h_month_min
+        FROM x
       ) n
       LEFT JOIN "host_profiles" hp ON hp."user_id" = k."host"
       WHERE n.a_day >= ap."max_per_day" OR n.a_week >= ap."max_per_week" OR n.a_month >= ap."max_per_month"
         OR n.h_day >= hp."max_per_day" OR n.h_week >= hp."max_per_week" OR n.h_month >= hp."max_per_month"
+        ${counts.year ? Prisma.sql`OR n.a_year >= ap."max_per_year" OR n.h_year >= hp."max_per_year"` : Prisma.empty}
+        ${
+          counts.minutes
+            ? Prisma.sql`OR n.a_day_min + ${adds}::int > ap."max_minutes_per_day" OR n.a_week_min + ${adds}::int > ap."max_minutes_per_week" OR n.a_month_min + ${adds}::int > ap."max_minutes_per_month"
+        OR n.h_day_min + ${adds}::int > hp."max_minutes_per_day" OR n.h_week_min + ${adds}::int > hp."max_minutes_per_week" OR n.h_month_min + ${adds}::int > hp."max_minutes_per_month"`
+            : Prisma.empty
+        }
+        ${groups}
     )`;
   }
   const dup = guestEmail
@@ -464,7 +498,8 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
       : Prisma.sql`(ap."host_id" IS NOT DISTINCT FROM ${a.hostId}::int
           AND (ap."host_id" IS NULL OR EXISTS (SELECT 1 FROM "users" u WHERE u."id" = ap."host_id" AND u."status" = 'active')))`;
   const ctes = Prisma.sql`
-    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "cancel_cutoff_min", "host_id", "allow_repeat", "max_upcoming", "allow_move", "move_past_days" FROM "appointments" WHERE "id" = ${a.id}),
+    ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "max_per_year",
+      "max_minutes_per_day", "max_minutes_per_week", "max_minutes_per_month", "cancel_cutoff_min", "host_id", "allow_repeat", "max_upcoming", "allow_move", "move_past_days" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
       SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
@@ -472,6 +507,7 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
           OR EXISTS (
             SELECT 1 FROM "busy_blocks" bb
             WHERE bb."host_id" = k."host" AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
+              AND ${blocksService(a.id, Prisma.sql`bb`)}
           ) ${heldClash} AS clash,
         ${held} AS held,
         ${overLimitSql} AS over,
@@ -690,12 +726,14 @@ const refusal = (row: CheckRow | undefined, viaLink = false): Refused =>
 async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, end: Date, now: Date, except = 0, keep: number | null = null): Promise<number[]> {
   const loaded = await loadIntervals(db as PrismaClient, a, {start, end}, except);
   const rules = slotRulesOf(a, Math.round((end.getTime() - start.getTime()) / MINUTE));
-  const free = new Set(freeHostsAt(rules, poolMembers(a, loaded.standings), loaded.intervals, start, now));
+  const free = new Set(freeHostsAt(rules, poolMembers(a, loaded), loaded.intervals, start, now));
   const ranked = rankHosts(loaded.standings.filter(s => free.has(s.userId))).map(s => s.userId);
   if (keep && isPooled(a) && a.pool.some(p => p.userId === keep)) {
     const member = a.pool.find(p => p.userId === keep)!;
-    if (freeHostsAt(rules, [{key: keep, hostLimits: member.hostLimits}], loaded.intervals, start, now).length) return [keep, ...ranked.filter(k => k !== keep)];
+    if (freeHostsAt(rules, [memberOf(member, loaded.years)], loaded.intervals, start, now).length) return [keep, ...ranked.filter(k => k !== keep)];
   }
+  // Chosen next to the booking's own old time (the client's page shows it as taken): `isOffered` allowed it, so do we.
+  if (!ranked.length && except && a.startTimes === 'FIT') return roundRobinOrder(db, a, start, end, now, 0, keep);
   return ranked;
 }
 
@@ -933,10 +971,26 @@ async function moveIfFree(
   if (!row?.id) throw refusal(row);
 }
 
-/** True when `start` is on the appointment's grid right now for a meeting of `durationMin` (hours, notice, window). Rules only: no database. */
-function onGrid(a: LiveAppointment, start: Date, now: Date, durationMin: number): boolean {
-  const slots = computeSlots({...slotRulesOf(a, durationMin), limits: NO_LIMITS, hostLimits: null}, [], {start, end: new Date(start.getTime() + 1)}, now, 1);
-  return slots.length === 1 && slots[0]!.start.getTime() === start.getTime();
+/**
+ * True when each of `starts` is one of the appointment's start times right now for a meeting of `durationMin` (hours,
+ * notice, window). From the rules alone, no database; except where start times fit around other meetings (`FIT`), which
+ * reads them once. `except`: a booking being moved, whose own time may or may not have been in the way when it was chosen.
+ */
+async function isOffered(db: PrismaClient, a: LiveAppointment, starts: readonly Date[], now: Date, durationMin: number, except = 0): Promise<boolean> {
+  const rules = slotRulesOf(a, durationMin);
+  if (a.startTimes !== 'FIT') return starts.every(s => isStart(rules, [], s, now));
+  const at = starts.map(s => s.getTime());
+  // Before anything is read: a start no rule could allow (its notice, or years away).
+  const {opens, closes} = bookingSpan(rules, now);
+  if (at.some(t => t < opens || t >= closes)) return false;
+  const range = {start: new Date(Math.min(...at)), end: new Date(Math.max(...at) + durationMin * MINUTE)};
+  const fits = async (skip: number) => {
+    const {intervals} = await loadIntervals(db, a, range, skip);
+    // Round robin: one of its hosts' own times. Collective: around everybody's meetings.
+    const around = a.assignment === 'ROUND_ROBIN' ? [...intervals.values()] : [[...intervals.values()].flat()];
+    return starts.every(s => around.some(list => isStart(rules, list, s, now)));
+  };
+  return (await fits(except)) || (except > 0 && (await fits(0)));
 }
 
 /* ------------------------------- input ------------------------------- */
@@ -1632,7 +1686,7 @@ async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date,
   if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
   // The same length as booked (and the same location: the move leaves both alone).
   const durationMin = minutesOf(row);
-  if (!onGrid(a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+  if (!(await isOffered(db, a, [start], new Date(), durationMin, row.id))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
   const end = new Date(start.getTime() + durationMin * MINUTE);
   try {
     // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
@@ -1773,9 +1827,9 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   const userId = signedIn ? viewer.id! : null;
   const email = signedIn ? null : input.email!;
   const now = new Date();
-  // In memory, from the cached rules: is this start on the grid (hours, notice, window)? Whether it is
+  // From the cached rules: is this one of its start times (hours, notice, window)? Whether it is
   // still free, and under the meeting limits, is decided in the transaction.
-  if (offers.some(o => !onGrid(a, o, now, durationMin))) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
+  if (!(await isOffered(db, a, offers, now, durationMin))) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
   const bookerEmail = signedIn ? viewer.email : email;
   // The same answer whatever the reason, and only once the form is right: it tells nobody who is on the list.
   if (await isBlocked(db, bookerEmail)) return c.json(problem('not_allowed', 'You can’t book this online. Please contact us instead.'), 403);
@@ -2062,7 +2116,7 @@ export async function keepTime(c: Context, db: PrismaClient, input: {appointment
   const start = input.start;
   const durationMin = input.duration ?? a.durationMin;
   const gone = () => c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
-  if (!a.durationOptions.includes(durationMin) || !onGrid(a, start, new Date(), durationMin)) return gone();
+  if (!a.durationOptions.includes(durationMin) || !(await isOffered(db, a, [start], new Date(), durationMin))) return gone();
   const end = new Date(start.getTime() + durationMin * MINUTE);
   const {token, hash} = input.hold ? {token: input.hold, hash: await sha256Hex(input.hold)} : await newManageToken();
   const until = new Date(Date.now() + a.holdMin * MINUTE);
@@ -2611,7 +2665,7 @@ export const bookingRoutes = new Hono()
     if (priceKey ? !a.priceKeys.includes(priceKey) : a.priceKeys.length > 0) fields.priceKey = 'Choose one of the prices.';
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
     const now = new Date();
-    if (!onGrid(a, input.start, now, durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    if (!(await isOffered(db, a, [input.start], now, durationMin))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
 
     const location = (where as {location: StoredLocation}).location;
     const draft: NewBooking = {
@@ -2728,7 +2782,7 @@ export const bookingRoutes = new Hono()
     const target = moves && input.outside ? {...found, a: outsideHours(found.a, start)} : found;
     const durationMin = minutesOf(row);
     // The same time stays allowed whatever the hours are now.
-    if (moves && !onGrid(target.a, start, new Date(), durationMin)) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    if (moves && !(await isOffered(db, target.a, [start], new Date(), durationMin, id))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
     const end = new Date(start.getTime() + durationMin * MINUTE);
     try {
       await checkCalendars(db, target.a, start, end);

@@ -3,7 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts`, `src/lib/automations.ts` and `src/lib/contacts.ts` (browser-safe: import
 them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
-`booking-settings.ts`, `banners.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `one-off-meetings.ts`, `booking-tools.ts`, `contacts.ts` (and `contact-people.ts`, `contact-setup.ts`, `contact-import.ts`, `contact-deals.ts`),
+`booking-settings.ts`, `banners.ts`, `schedules.ts` (and `schedule-holidays.ts`), `time-off.ts`, `calendars.ts`, `limit-groups.ts`, `why-not.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `one-off-meetings.ts`, `booking-tools.ts`, `contacts.ts` (and `contact-people.ts`, `contact-setup.ts`, `contact-import.ts`, `contact-deals.ts`),
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
 in `src/server/automations.ts`.
 
@@ -116,7 +116,9 @@ Respects weekly hours and date overrides (its schedule's when it links one, else
 booking window (or the service's own dates, at most a year from now), minimum notice, buffers, the host's other bookings, the host's time off, capacity
 (group slots), unpaid holds and meeting limits (per appointment and per host, a day / week from
 Monday / month in the appointment's zone; a seat in a group slot that already has a booking is not
-a new meeting; time off is never a meeting). One query: `booking_hosts` ∪ `busy_blocks`, each on
+a new meeting; time off is never a meeting; the limits may also be minutes, meetings a year, and one
+limit over several services). Also a schedule's trips (its hours read in another zone), a team
+service's extra hours, and `startTimes: "FIT"` (on a day something is booked, only starts next to it). One query: `booking_hosts` ∪ `busy_blocks`, each on
 its GiST index (that host's rows only).
 ```jsonc
 // 200
@@ -124,6 +126,9 @@ its GiST index (that host's rows only).
  "days": [{"date": "2026-11-03", "slots": [
    {"start": "2026-11-02T23:00:00.000Z", "end": "2026-11-02T23:30:00.000Z", "time": "08:00", "remaining": 1}
  ]}]}
+// "away": {"host": "Ana", "from": "2026-12-28", "until": "2027-01-05", "started": false, "colleague": "Ben",
+//   ...}: only when the one host has time off with a colleague chosen, in the days asked for, and that
+//   colleague has something people can book (`AwayNotice`: their service of the same name, or their page).
 // Days without a slot are left out. 404 no such LIVE appointment. 422 fields.from / to / tz.
 ```
 `remaining` = seats left (group slots); 1:1 slots show 1. Not cached: ask again after a 409.
@@ -436,8 +441,11 @@ Slots included); POST, PATCH, DELETE and the PUT need `manage` / `_own` as befor
 | `GET /site-api/appointments/manage/:id/upcoming` | `{bookings}`: how many are still to come with its host now (1,000 at most), before a new host takes them over; 404 |
 | `POST /site-api/appointments/manage/:id/places` | body `{kind, from: string[]}` → `{changed}`: its upcoming bookings still at an old address, number or link (`IN_PERSON`, `PHONE_HOST`, `LINK`) get the one the service has now, and each client is emailed. 409 `not_allowed` when it has none or several of that kind; 404; audited `booking_places_changed`. A PATCH that changes the locations answers `places: [{kind, from, to, bookings}]`: what to offer |
 | `DELETE /site-api/appointments/manage/:id` | `{ok: true}`; 409 `has_bookings` (set it to DRAFT instead); audited |
-| `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` or `site:setup:read` (else 404); 404 unknown host |
-| `PUT /site-api/appointments/host-limits` | body `{hostId?, maxPerDay, maxPerWeek, maxPerMonth}` (1–9999 or null): the host's meetings across all their appointments; `{limits}`; another host needs `site:appointment:manage` (never `site:setup:read`), else 404; 422; audited |
+| `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth, maxPerYear, maxMinutesPerDay, maxMinutesPerWeek, maxMinutesPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` or `site:setup:read` (else 404); 404 unknown host |
+| `PUT /site-api/appointments/host-limits` | body `{hostId?}` and those limits (within the bounds of an appointment's, or null): the host's meetings across all their appointments; `{limits}`; another host needs `site:appointment:manage` (never `site:setup:read`), else 404; 422; audited |
+| `GET /site-api/limit-groups?hostId=` | `{hostId, items: LimitGroup[], services}`: one limit over several of a host's services together, and the services to choose from; same people as `host-limits` |
+| `POST /site-api/limit-groups` | body `{hostId?, services: number[] (2–100, that host's), maxPerDay, maxPerWeek, maxPerMonth}` (one at least); 201 `{group}`; 409 `too_many_limits` (10 a host); 422; 404; audited |
+| `PUT /site-api/limit-groups/:id`, `DELETE …/:id` | the same body, all of it; `{group}` / `{ok: true}`; 404 another host's without `manage`; audited |
 
 Body (create; every field optional on PATCH):
 ```jsonc
@@ -472,7 +480,10 @@ Body (create; every field optional on PATCH):
   "bookingWindowDays": 60,            // 1–365, default 60
   "minNoticeMin": 240,                // 0–43200, default 240
   "capacity": 1,                      // seats per slot, 1–1000 (1 = one-to-one)
-  "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, // meeting limits, 1–9999; null = none
+  "maxPerDay": null, "maxPerWeek": null, "maxPerMonth": null, "maxPerYear": null, // meeting limits, 1–9999; null = none
+  "maxMinutesPerDay": null, "maxMinutesPerWeek": null, "maxMinutesPerMonth": null, // minutes of meetings, without the buffers; 5 to a whole day / week / 31 days
+  "startTimes": "STEP",               // or "FIT": on a day something is booked, only starts right next to it
+  "extraHours": [{"date": "2027-01-09", "start": "10:00", "end": "14:00"}], // round robin and collective only: on top of the hours, for every host, ≤ 50
   "confirmationRedirectUrl": null,    // https only
   "redirectDetails": false,           // true: that page's address gets the booking's details
   "bookingFrom": null, "bookingUntil": null, // both dates (≤ a year apart) instead of `bookingWindowDays`, or both null
@@ -729,27 +740,55 @@ GETs are also **read** (`site:setup:read`: any host's, read-only); the writes ne
 | --- | --- |
 | `GET /site-api/schedules?ownerId=` | `{items: ScheduleSummary[]}` (`id, ownerId, name, timezone, isDefault, appointmentCount, updatedAt`), the default first; at most 20 a host; default me; another host needs `manage` or `site:setup:read` (else 404) |
 | `GET /site-api/schedules/:id` | `{schedule: ScheduleDetail}` (+ `weeklyHours`, `dateOverrides` as on an appointment); 404 |
-| `POST /site-api/schedules` | body `{ownerId?, name (1–60), timezone, isDefault?, weeklyHours, dateOverrides}` (hours as on an appointment); 201 `{schedule}`; 409 `too_many_schedules` (20); 422; 404 another host without `manage`; audited |
+| `POST /site-api/schedules` | body `{ownerId?, name (1–60), timezone, isDefault?, weeklyHours, dateOverrides, trips?}` (hours as on an appointment; `trips`: ≤ 10 `{from, until, timezone}`, days its weekly hours are read in that zone); 201 `{schedule}`; 409 `too_many_schedules` (20); 422; 404 another host without `manage`; audited |
 | `PATCH /site-api/schedules/:id` | any of `name, timezone, isDefault: true, weeklyHours, dateOverrides`; a list REPLACES the whole list; clears every linked appointment's cached view; `{schedule}`; 422 `isDefault: false` on the default (make another the default instead); 404 |
 | `DELETE /site-api/schedules/:id` | `{ok: true}`; 409 `schedule_in_use` while an appointment links it; deleting the default makes the host's oldest other schedule the default; 404; audited |
-| `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` or `site:setup:read` (else 404) |
+| `GET /site-api/schedules/holidays?country=&years=` | without a country `{countries, from, to}`; with one, `{country, items: [{date, name, regions}]}` (1–3 years; a file in the site, `src/server/holidays/`: nobody is asked) |
+| `POST /site-api/schedules/:id/holidays` | body `{dates}`: each becomes a closed date override; `{added, skipped}`: a date the schedule already has is left as it is; 404; 422; audited |
+| `GET /site-api/time-off/colleagues?hostId=` | `{items: [{id, name}]}`: active hosts clients can be sent to while this one is away |
+| `GET /site-api/time-off?hostId=&cursor=` | `{items: TimeOff[], nextCursor}` (`id, hostId, startsAt, endsAt, note, cover: {id, name} or null`): blocks still to come, soonest first, 50 a page; default me; another host needs `manage` or `site:setup:read` (else 404) |
 | `GET /site-api/time-off/bookings?hostId=&startsAt=&endsAt=` | what is already booked with the host in that time: `{total, items: [{id, startsAt, endsAt, title, name}]}` (`total` counts to 100, the first 10 listed; `name` null without a right to read those bookings). Time off never moves or cancels them; 404 as above; 422 |
-| `POST /site-api/time-off` | body `{hostId?, startsAt, endsAt, note?}` (ISO 8601 instants with their zone; end after start, still to come, at most 366 days; note ≤ 80, private to the host and staff); 201 `{timeOff}`; 409 `too_much_time_off` (200 upcoming blocks); 422 |
-| `PATCH /site-api/time-off/:id` | any of `startsAt, endsAt, note`; `{timeOff}`; 422; 404 |
+| `POST /site-api/time-off` | body `{hostId?, startsAt, endsAt, note?, coverId?}` (ISO 8601 instants with their zone; end after start, still to come, at most 366 days; note ≤ 80, private to the host and staff); 201 `{timeOff}`; 409 `too_much_time_off` (200 upcoming blocks); 422 |
+| `PATCH /site-api/time-off/:id` | any of `startsAt, endsAt, note, coverId` (null = nobody); `{timeOff}`; 422; 404 |
 | `DELETE /site-api/time-off/:id` | `{ok: true}`; 404 |
 
-### A host's Google calendar
+### A host's calendars
 
-The same permissions as time off (the GET also `site:setup:read`). How it works: `src/server/google-calendar.ts`
-and `src/server/calendar-sync.ts`. The site signs in to Google as one service account (site secret
-`GOOGLE_CALENDAR_KEY`), and each host shares their calendar with that account's address: no host's Google login
-is ever asked for or stored. Busy times are kept as times only, never an event's title or guests.
+The same permissions as time off (the GET also `site:setup:read`). At most five a host. How it works:
+`src/server/calendar-sync.ts`, `google-calendar.ts`, `calendar-cancel.ts`, `calendar-links.ts` and `ics-read.ts`.
+
+- **Google**: the site signs in to Google as one service account (site secret `GOOGLE_CALENDAR_KEY`), and each host shares
+  their calendar with that account's address: no host's Google login is ever asked for or stored.
+- **A link** (`.ics`) of Google, iCloud, Outlook, Fastmail or Proton: only read, and works without the key. The link is
+  matched against that provider's own form and built again from its parts before every read; nothing else is ever
+  fetched. It is a secret: no answer has it.
+
+Busy times are kept as times only, never an event's title or guests. Every change answers what the GET answers.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/calendars?hostId=` | `CalendarConnection` (`src/lib/booking.ts`): `state` of the key, `shareWith` (the address to share with), and `calendar` (`calendarId, canWrite, problem, syncedAt`) or null; its address is masked for who only holds `site:setup:read`; another host needs `manage` or `site:setup:read` (else 404) |
-| `PUT /site-api/calendars` | body `{hostId?, calendarId}`: asks Google, reads its busy times, and writes the bookings to come when it may; the same answer as GET. 409 `calendar_not_set_up` / `calendar_not_shared` (also for a calendar somebody else connected, or another account's address: whose it is is never said) / `calendar_api_off` / `calendar_key_refused`; 503 `calendar_unreachable`; 422; 429; 404; audited |
-| `DELETE /site-api/calendars?hostId=` | disconnects it: its busy times stop counting here and our events in it are no longer kept up to date; the same answer as GET; 404; audited |
+| `GET /site-api/calendars?hostId=` | `CalendarConnection` (`src/lib/booking.ts`): `state` of the key, `shareWith` (the address to share with), `calendars` (`HostCalendar[]`: what each does, `problem`, `unread`, `vanished`, `syncedAt`) and `services` (what a calendar may skip); a Google address is masked for who only holds `site:setup:read`; another host needs `manage` or `site:setup:read` (else 404) |
+| `PUT /site-api/calendars` | body `{hostId?, calendarId}`: asks Google and reads its busy times; the first one also takes the bookings (those to come are written in). 409 `calendar_not_set_up` / `calendar_not_shared` (also for a calendar somebody else connected, or another account's address: whose it is is never said) / `calendar_api_off` / `calendar_key_refused` / `too_many_calendars`; 503 `calendar_unreachable`; 422; 429; 404; audited |
+| `POST /site-api/calendars/links` | body `{hostId?, link, label}`: read once before it is kept; 201; 409 `calendar_link_refused` / `calendar_connected` / `too_many_calendars`; 503; 422 not a link of theirs; 429; audited |
+| `POST /site-api/calendars/:id/read` | reads it now; 503; 404; 429 |
+| `PATCH /site-api/calendars/:id` | any of `label` (≤ 60), `blocks`, `skips` (services it doesn't block, all of them), `addsBookings` (Google; `true` takes it from the one that had it and moves the entries still to come), `cancelOnDelete` (only where bookings are added; also takes `site:booking:manage`, or `_own` for one's own); 403; 409 `calendar_read_only`; 422; 404; audited |
+| `DELETE /site-api/calendars/:id` | disconnects it: its busy times stop counting here and our events in it are no longer kept up to date; 404; audited |
+
+**`cancelOnDelete`** (off unless the host turns it on): when an entry the site wrote is deleted in Google, the booking is
+cancelled as its host would, within about 15 minutes. Only after a read of the whole calendar that worked, only when Google
+itself says that entry is `cancelled`, and never for one the site moved or removed. More than five gone at once cancels
+nothing: it is turned off and `vanished` says how many.
+
+### Why can't people book this time?
+
+`src/server/routes/why-not.ts`, on Availability. It reads what the booking page reads and asks the same slot code, now, not
+the cached copy. `site:schedule:manage` or `site:setup:read` for every service; `site:schedule:manage_own` for the ones they
+host or are in the team of. Of another host of the team, somebody with `_own` learns only that they can't.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/why-not/services` | `{items: [{id, title, status, durations, hosts}]}`, drafts too, at most 200 |
+| `GET /site-api/why-not?service=&start=&duration=&hostId=` | `WhyNot`: `offered`, the service's own `reasons`, and `hosts` with theirs (`WhyReason`); a client's name only for who may read that booking (`site:booking:read`); 404; 422 |
 
 ## Staff: bookings (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`)
 
@@ -1108,7 +1147,7 @@ Per booking, from its current state:
 | confirmation | CONFIRMED, not sent yet: invitee (when, the chosen place (their own number masked) or the join page, the calendar file with that place as `LOCATION`, Google Calendar, the manage link); host: "New booking" with the place in full |
 | automations | ONE statement (`syncNotices`): a `booking_notices` row per rule the booking's state calls for (above); a new start re-arms the timed ones (`due_at` moved, a sent reminder goes again for the new start), a cancel or no-show marks the pending ones `cancelled`. A before-start notice due within a minute when armed is `skipped` (the confirmation says it all) |
 | webhooks | the event this change is (`booking.created`, `.rescheduled`, `.cancelled`, `.no_show`) against what was last announced for the booking (`booking_syncs`, target `webhooks`): ONE statement queues a `webhook_deliveries` row per active webhook that wants it (each once per booking version) and records it. No webhook on: one read, nothing written |
-| Google calendars | each host with a connected calendar the site may write to: the booking's event is made, moved, or taken away (`booking_syncs`, target `google_event`); Google not answering: tried again later, the emails still go |
+| Google calendars | each host with a connected calendar that takes bookings: the booking's event is made, moved, or taken away (`booking_syncs`, target `google_event`, `calendar_id`: which calendar); Google not answering: tried again later, the emails still go |
 | guests | never emailed: the invitee's confirmation lists each guest's own calendar and join links to forward (only the hashes are saved, in ONE statement) |
 | rescheduled / cancelled / no-show | once per start, per the appointment's notification switches: invitee (+ the hosts for cancel and reschedule; guests are never emailed). A paid booking's cancelled email says the payment will be refunded (to the hosts: that a refund is owed). The cancel reason goes to the hosts, and to the invitee when a host cancelled, as a template value (`{{reason}}`: the platform fills it in and escapes it) |
 
@@ -1132,7 +1171,7 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 | --- | --- | --- |
 | `booking-effects` (list, no schedule) | a kick after each booking change, keyed continuations while rows are due, and one job at the minute the next row is due (asked for by every run and by the cleanup) | the table above |
 | `booking-cleanup` (every 15 min) | schedule | asks for the outbox's next run again (the backstop for a refused kick), frees unpaid holds, emails staff's own due contact reminders, sweeps the rate-limit ledger, queues confirmations that never went out again, ends requests nobody answered in time (`not_answered`), deletes kept times (`slot_holds`) that ran out, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
-| `calendar-sync` (list, no schedule) | asked for by the cleanup every 15 minutes, only when the owner has added the key and a calendar is connected | reads the Google calendars that are due and rewrites their busy times (`src/server/calendar-sync.ts`) |
+| `calendar-sync` (list, no schedule) | asked for by the cleanup every 15 minutes, only when a calendar is connected and due (Google ones only with the owner's key) | reads the calendars and links that are due, rewrites their busy times (`src/server/calendar-sync.ts`), and cancels bookings whose entry was deleted where a host turned that on |
 | `booking-exports` (retries 2, one at a time) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
 | `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |
 | `booking-reminders` | retired (step 2.2): old jobs only | arms its booking's notices (when the booking still starts then and wasn't reminded) and asks for a drain; nothing sends this list now |

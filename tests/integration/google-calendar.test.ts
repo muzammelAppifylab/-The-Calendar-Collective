@@ -4,7 +4,7 @@ import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from '
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
-import {runBookingCleanup} from '../../src/server/booking-notices';
+import {baseUrl, runBookingCleanup} from '../../src/server/booking-notices';
 import {runCalendarSync} from '../../src/server/calendar-sync';
 import {kickEffects} from '../../src/server/effects';
 import {calendarDeps, CALENDAR_SECRET, resetCalendarTokenForTests} from '../../src/server/google-calendar';
@@ -39,6 +39,7 @@ interface FakeEvent {
 const calendars = new Map<string, {role: 'reader' | 'writer'; events: Map<string, FakeEvent>}>();
 let google: 'up' | 'down' = 'up';
 let reads = 0;
+const asked: string[] = [];
 const realFetch = calendarDeps.fetch;
 const json = (body: unknown, status = 200) => new Response(status === 204 ? null : JSON.stringify(body), {status});
 const refuse = (status: number, reason: string) => json({error: {errors: [{reason}]}}, status);
@@ -48,17 +49,29 @@ async function fakeGoogle(url: string, init: RequestInit): Promise<Response> {
   const at = new URL(url);
   if (at.hostname === 'oauth2.googleapis.com') return json({access_token: 'tok', expires_in: 3600});
   expect(at.origin).toBe('https://www.googleapis.com');
+  asked.push(`${init.method} ${at.pathname}`);
   const [, id, eventId] = /^\/calendar\/v3\/calendars\/([^/]+)\/events(?:\/([^/]+))?$/.exec(at.pathname)!;
   const cal = calendars.get(decodeURIComponent(id!));
   if (!cal) return refuse(404, 'notFound');
+  if (init.method === 'GET' && eventId) {
+    const one = cal.events.get(eventId);
+    return one ? json({id: one.id, status: one.status ?? 'confirmed'}) : refuse(404, 'notFound');
+  }
   if (init.method === 'GET') {
     reads++;
     const [from, to] = [Date.parse(at.searchParams.get('timeMin')!), Date.parse(at.searchParams.get('timeMax')!)];
-    const items = [...cal.events.values()].filter(e => Date.parse(e.end.dateTime) > from && Date.parse(e.start.dateTime) < to);
+    const items = [...cal.events.values()].filter(e => e.status !== 'cancelled' && Date.parse(e.end.dateTime) > from && Date.parse(e.start.dateTime) < to);
     return json({accessRole: cal.role, timeZone: 'UTC', items});
   }
   if (cal.role !== 'writer') return refuse(403, 'requiredAccessLevel');
-  if (init.method === 'DELETE') return cal.events.delete(eventId!) ? json(null, 204) : refuse(410, 'deleted');
+  if (init.method === 'DELETE') {
+    const one = cal.events.get(eventId!);
+    if (!one) return refuse(404, 'notFound');
+    if (one.status === 'cancelled') return refuse(410, 'deleted');
+    // As Google does: kept, and answered as cancelled.
+    one.status = 'cancelled';
+    return json(null, 204);
+  }
   const event = JSON.parse(String(init.body)) as FakeEvent;
   expect(event.id).toMatch(/^[a-v0-9]{5,1024}$/);
   if (init.method === 'POST' && cal.events.has(event.id)) return refuse(409, 'duplicate');
@@ -66,7 +79,9 @@ async function fakeGoogle(url: string, init: RequestInit): Promise<Response> {
   return json(event);
 }
 const theirs = (id: string, start: string, end: string) => calendars.get('ana@gmail.com')!.events.set(id, {id, summary: 'Dentist', start: {dateTime: start}, end: {dateTime: end}});
-const inAna = () => [...calendars.get('ana@gmail.com')!.events.values()];
+const listOf = (res: {json: Record<string, unknown>}) => res.json.calendars as Record<string, unknown>[];
+const inside = (id: string) => [...(calendars.get(id)?.events.values() ?? [])].filter(e => e.status !== 'cancelled');
+const inAna = () => inside('ana@gmail.com');
 
 describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', () => {
   let owner: Browser;
@@ -86,6 +101,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     calendarDeps.fetch = fakeGoogle;
     google = 'up';
     reads = 0;
+    asked.length = 0;
     calendars.clear();
     calendars.set('ana@gmail.com', {role: 'writer', events: new Map()});
     owner = await ownerSignedIn(app, undefined, '203.0.113.1');
@@ -128,15 +144,16 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       ...over,
     });
   const busy = () => db.busyBlock.findMany({where: {kind: 2}, select: {startsAt: true, endsAt: true}, orderBy: {startsAt: 'asc'}});
-  const due = () => db.hostCalendar.updateMany({data: {checkedAt: new Date(0)}});
+  const calendarId = async (address = 'ana@gmail.com') => (await db.connectedCalendar.findFirstOrThrow({where: {calendarId: address}, select: {id: true}})).id;
+  const due = () => db.connectedCalendar.updateMany({data: {checkedAt: new Date(0)}});
 
   it('connects, blocks what is in it, and says nothing about what it is', async () => {
     theirs('d1', slot(10), slot(11));
     const before = await ana.get('/site-api/calendars');
-    expect(before.json).toMatchObject({state: 'ready', shareWith: 'site@my-project.iam.gserviceaccount.com', calendar: null});
+    expect(before.json).toMatchObject({state: 'ready', shareWith: 'site@my-project.iam.gserviceaccount.com', calendars: []});
     const res = await connect(ana, ' Ana@Gmail.com ');
     expect(res.status).toBe(200);
-    expect(res.json.calendar).toMatchObject({calendarId: 'ana@gmail.com', canWrite: true, problem: null});
+    expect(listOf(res)[0]).toMatchObject({calendarId: 'ana@gmail.com', canWrite: true, problem: null});
     expect(await busy()).toEqual([{startsAt: new Date(slot(10)), endsAt: new Date(slot(11))}]);
     expect((await book(10)).status).toBe(409);
     expect((await book(11)).status).toBe(201);
@@ -209,7 +226,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     const anaId = await userId('ana@example.test');
     expect((await ben.get(`/site-api/calendars?hostId=${anaId}`)).status).toBe(404);
     expect((await connect(ben, 'ben@gmail.com', {hostId: anaId})).status).toBe(404);
-    expect((await ben.request('DELETE', `/site-api/calendars?hostId=${anaId}`)).status).toBe(404);
+    expect((await ben.request('DELETE', `/site-api/calendars/${await calendarId()}`)).status).toBe(404);
     expect((await new Browser(app).get('/site-api/calendars')).status).toBe(401);
     expect((await connect(ana, 'not an address')).status).toBe(422);
   });
@@ -224,7 +241,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     await due();
     expect(await runCalendarSync(db, {})).toEqual({read: 0, failed: 1});
     expect(await busy()).toHaveLength(1);
-    expect((await ana.get('/site-api/calendars')).json.calendar).toMatchObject({problem: null});
+    expect(listOf(await ana.get('/site-api/calendars'))[0]).toMatchObject({problem: null});
     expect(await db.bookingFxQueue.count()).toBe(1);
   });
 
@@ -235,18 +252,18 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     calendars.delete('ana@gmail.com');
     await due();
     await runCalendarSync(db, {});
-    expect((await ana.get('/site-api/calendars')).json.calendar).toMatchObject({problem: 'not_shared'});
+    expect(listOf(await ana.get('/site-api/calendars'))[0]).toMatchObject({problem: 'not_shared'});
     expect(await busy()).toHaveLength(1);
     expect((await book(12)).status).toBe(201);
     calendars.set('ana@gmail.com', kept);
-    expect((await connect(ana)).json.calendar).toMatchObject({problem: null});
+    expect(listOf(await connect(ana))[0]).toMatchObject({problem: null});
     expect(inAna().filter(e => e.summary?.startsWith('Haircut'))).toHaveLength(1);
   });
 
   it('shared to look at only: it blocks, and nothing is written', async () => {
     theirs('d1', slot(10), slot(11));
     calendars.get('ana@gmail.com')!.role = 'reader';
-    expect((await connect(ana)).json.calendar).toMatchObject({canWrite: false, problem: null});
+    expect(listOf(await connect(ana))[0]).toMatchObject({canWrite: false, problem: null});
     expect((await book(10)).status).toBe(409);
     expect((await book(12)).status).toBe(201);
     expect(inAna()).toHaveLength(1);
@@ -262,16 +279,16 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     expect((await owner.post(`/site-api/contacts/g${booking.id}/erase`, {})).status).toBe(200);
     expect(inAna().map(e => e.id)).toEqual(['d1']);
 
-    const res = await ana.request('DELETE', '/site-api/calendars');
-    expect(res.json.calendar).toBeNull();
+    const res = await ana.request('DELETE', `/site-api/calendars/${await calendarId()}`);
+    expect(res.json.calendars).toEqual([]);
     expect(await busy()).toEqual([]);
     expect((await book(10)).status).toBe(201);
 
     await connect(ben, 'ana@gmail.com');
-    expect(await db.hostCalendar.count()).toBe(1);
+    expect(await db.connectedCalendar.count()).toBe(1);
     await db.user.delete({where: {id: await userId('ben@example.test')}});
     await runBookingCleanup(db);
-    expect(await db.hostCalendar.count()).toBe(0);
+    expect(await db.connectedCalendar.count()).toBe(0);
     expect(await busy()).toEqual([]);
   });
 
@@ -280,7 +297,7 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     expect((await book(9)).status).toBe(201);
     expect((await book(11)).status).toBe(201);
     const [first, second] = await db.booking.findMany({orderBy: {id: 'asc'}, select: {id: true}});
-    await db.hostCalendar.updateMany({data: {problem: 'key'}});
+    await db.connectedCalendar.updateMany({data: {problem: 'key'}});
     expect((await ana.post(`/site-api/bookings/admin/${first!.id}/cancel`, {})).status).toBe(200);
     expect((await ana.post(`/site-api/bookings/admin/${second!.id}/move`, {start: slot(15)})).status).toBe(200);
     expect(inAna().map(e => e.start.dateTime).sort()).toEqual([slot(9), slot(11)]);
@@ -309,13 +326,310 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     const looker = await signedIn(app, 'looker@example.test', undefined, '203.0.113.9');
     await db.userRole.create({data: {userId: await userId('looker@example.test'), roleId: role.id}});
     const res = await looker.get(`/site-api/calendars?hostId=${await userId('ana@example.test')}`);
-    expect(res.json.calendar).toMatchObject({calendarId: 'a•••@gmail.com'});
-    expect((await ana.get('/site-api/calendars')).json.calendar).toMatchObject({calendarId: 'ana@gmail.com'});
+    expect(listOf(res)[0]).toMatchObject({calendarId: 'a•••@gmail.com'});
+    expect(listOf(await ana.get('/site-api/calendars'))[0]).toMatchObject({calendarId: 'ana@gmail.com'});
+  });
+
+  const sync = async () => {
+    await due();
+    await runCalendarSync(db, {});
+    await kickEffects(null);
+  };
+  const change = (browser: Browser, id: number, body: Record<string, unknown>) => browser.request('PATCH', `/site-api/calendars/${id}`, body);
+
+  describe('several calendars', () => {
+    beforeEach(() => void calendars.set('family@group.calendar.google.com', {role: 'writer', events: new Map()}));
+    const FAMILY = 'family@group.calendar.google.com';
+    const put = (id: string, name: string, start: string, end: string) => calendars.get(id)!.events.set(name, {id: name, start: {dateTime: start}, end: {dateTime: end}});
+
+    it('each blocks, one takes the bookings, and choosing another moves what is still to come', async () => {
+      await connect(ana);
+      put(FAMILY, 'f1', slot(10), slot(11));
+      theirs('d1', slot(12), slot(13));
+      const both = await connect(ana, FAMILY);
+      expect((both.json.calendars as {addsBookings: boolean}[]).map(c => c.addsBookings)).toEqual([true, false]);
+      expect((await book(10)).status).toBe(409);
+      expect((await book(12)).status).toBe(409);
+      expect((await book(14)).status).toBe(201);
+      expect([inAna().length, inside(FAMILY).length]).toEqual([2, 1]);
+
+      const moved = await change(ana, await calendarId(FAMILY), {addsBookings: true});
+      expect([moved.status, (moved.json.calendars as {addsBookings: boolean}[]).map(c => c.addsBookings)]).toEqual([200, [false, true]]);
+      await kickEffects(null);
+      expect(inAna().map(e => e.id)).toEqual(['d1']);
+      expect(inside(FAMILY).filter(e => e.summary)).toHaveLength(1);
+      // Its own entry never blocks, in whichever calendar it is; and cancelling takes it out of the new one.
+      await sync();
+      expect(await busy()).toHaveLength(2);
+      const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+      await ana.post(`/site-api/bookings/admin/${id}/cancel`, {});
+      expect(inside(FAMILY).map(e => e.id)).toEqual(['f1']);
+    });
+
+    it('one that doesn’t block, one that skips a service, and what each forgets when it goes', async () => {
+      await service(ana, {title: 'Yoga'});
+      await connect(ana);
+      await connect(ana, FAMILY);
+      put(FAMILY, 'f1', slot(10), slot(11));
+      theirs('d1', slot(12), slot(13));
+      await sync();
+      const family = await calendarId(FAMILY);
+      const yoga = await db.appointment.findFirstOrThrow({where: {slug: 'yoga'}, select: {id: true}});
+      const res = await change(ana, family, {skips: [yoga.id], label: 'Family'});
+      expect([res.status, listOf(res)[1]]).toEqual([200, expect.objectContaining({skips: [yoga.id], label: 'Family'})]);
+      const offered = async (slug: string, hour: number) => {
+        const day = slot(hour).slice(0, 10);
+        const slots = await new Browser(app, '198.51.100.9').get(`/site-api/appointments/${slug}/slots?from=${day}&to=${day}&tz=UTC`);
+        return JSON.stringify(slots.json).includes(`"start":"${slot(hour)}"`);
+      };
+      expect([await offered('yoga', 10), await offered('haircut', 10), await offered('yoga', 12)]).toEqual([true, false, false]);
+      expect((await book(10)).status).toBe(409);
+      expect((await book(10, {appointment: 'yoga'})).status).toBe(201);
+
+      expect((await change(ana, await calendarId(), {blocks: false})).status).toBe(200);
+      expect(await offered('haircut', 12)).toBe(true);
+      expect((await book(12)).status).toBe(201);
+      expect((await ana.request('DELETE', `/site-api/calendars/${family}`)).status).toBe(200);
+      expect(await busy()).toEqual([]);
+      expect(await db.calendarSkip.count()).toBe(0);
+    });
+
+    it('at most five, also for two at once; someone else’s is not there', async () => {
+      for (let i = 0; i < 6; i++) calendars.set(`c${i}@gmail.com`, {role: 'writer', events: new Map()});
+      for (let i = 0; i < 4; i++) expect((await connect(ana, `c${i}@gmail.com`)).status).toBe(200);
+      const last = await Promise.all([connect(ana, 'c4@gmail.com'), connect(ana, 'c5@gmail.com')]);
+      expect(last.map(r => r.status).sort()).toEqual([200, 409]);
+      expect(await db.connectedCalendar.count({where: {addsBookings: true}})).toBe(1);
+      const id = await calendarId('c0@gmail.com');
+      for (const res of [await change(ben, id, {blocks: false}), await ben.request('DELETE', `/site-api/calendars/${id}`), await ben.post(`/site-api/calendars/${id}/read`, {})]) expect(res.status).toBe(404);
+      await service(ben, {title: 'Not hers'});
+      const other = await db.appointment.findFirstOrThrow({where: {title: 'Not hers'}, select: {id: true}});
+      expect((await change(ana, id, {skips: [other.id]})).status).toBe(422);
+      expect((await change(ana, id, {blocks: 'no'})).status).toBe(422);
+    });
+
+    it('two switches at once: still one calendar takes the bookings', async () => {
+      await connect(ana);
+      await connect(ana, FAMILY);
+      calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
+      await connect(ana, 'work@gmail.com');
+      const both = await Promise.all([change(ana, await calendarId(FAMILY), {addsBookings: true}), change(ana, await calendarId('work@gmail.com'), {addsBookings: true})]);
+      expect(both.map(r => r.status)).toEqual([200, 200]);
+      expect(await db.connectedCalendar.count({where: {addsBookings: true}})).toBe(1);
+    });
+  });
+
+  describe('deleting the entry cancels the booking', () => {
+    const gone = (e: FakeEvent) => void (calendars.get('ana@gmail.com')!.events.get(e.id)!.status = 'cancelled');
+    const statuses = async () => (await db.booking.findMany({orderBy: {id: 'asc'}, select: {status: true}})).map(b => b.status);
+    const setUp = async (on = true) => {
+      await connect(ana);
+      if (on) expect((await change(ana, await calendarId(), {cancelOnDelete: true})).status).toBe(200);
+    };
+
+    it('off unless the host turns it on', async () => {
+      await setUp(false);
+      await book(9);
+      gone(inAna()[0]!);
+      await sync();
+      expect(await statuses()).toEqual(['CONFIRMED']);
+    });
+
+    it('on: cancelled as the host, the client told once, a paid one owes a refund', async () => {
+      await setUp();
+      await book(9);
+      await book(12);
+      const [first] = await db.booking.findMany({orderBy: {id: 'asc'}, select: {id: true}});
+      await db.booking.update({where: {id: first!.id}, data: {checkoutId: 'chk_1'}});
+      emails.length = 0;
+      gone(inAna().find(e => e.start.dateTime === slot(9))!);
+      await sync();
+      await sync();
+      expect(await statuses()).toEqual(['CANCELLED', 'CONFIRMED']);
+      expect(await db.booking.findUniqueOrThrow({where: {id: first!.id}, select: {cancelReason: true, needsRefund: true}})).toEqual({cancelReason: 'host', needsRefund: true});
+      expect(emails.filter(e => e.to === 'maria9@example.test')).toHaveLength(1);
+      expect(await db.auditEvent.findFirst({where: {action: 'booking_cancelled'}, select: {meta: true}})).toEqual({meta: {via: 'calendar', bookings: 1}});
+      expect((await book(9)).status).toBe(201);
+    });
+
+    it('never when Google fails, answers only part, says "not found", or the booking was moved here', async () => {
+      await setUp();
+      await book(9);
+      const [event] = inAna();
+      google = 'down';
+      await sync();
+      google = 'up';
+      // Not there and not known either: a calendar that lost it, not a deletion.
+      calendars.get('ana@gmail.com')!.events.delete(event!.id);
+      await sync();
+      expect(await statuses()).toEqual(['CONFIRMED']);
+      // Pages without end: the read is not of the whole calendar.
+      calendars.get('ana@gmail.com')!.events.set(event!.id, {...event!, status: 'cancelled'});
+      calendarDeps.fetch = async (url, init) => {
+        const res = await fakeGoogle(url, init);
+        return init.method === 'GET' && url.includes('timeMin') ? json({...((await res.json()) as object), nextPageToken: 'more'}) : res;
+      };
+      await sync();
+      expect(await statuses()).toEqual(['CONFIRMED']);
+      calendarDeps.fetch = fakeGoogle;
+      const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+      expect((await ana.post(`/site-api/bookings/admin/${id}/move`, {start: slot(15)})).status).toBe(200);
+      await sync();
+      expect(await statuses()).toEqual(['CONFIRMED']);
+      expect(inAna().map(e => e.start.dateTime)).toEqual([slot(15)]);
+    });
+
+    it('moved to another calendar connected here: not a deletion', async () => {
+      calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
+      await setUp();
+      await connect(ana, 'work@gmail.com');
+      await book(9);
+      const [event] = inAna();
+      calendars.get('work@gmail.com')!.events.set(event!.id, {...event!});
+      gone(event!);
+      await sync();
+      expect(await statuses()).toEqual(['CONFIRMED']);
+    });
+
+    it('more than five at once: none is cancelled, it is turned off and the host sees why', async () => {
+      await setUp();
+      for (let hour = 8; hour < 14; hour++) expect((await book(hour)).status).toBe(201);
+      for (const e of inAna()) gone(e);
+      emails.length = 0;
+      await sync();
+      expect(new Set(await statuses())).toEqual(new Set(['CONFIRMED']));
+      expect(emails).toEqual([]);
+      expect(listOf(await ana.get('/site-api/calendars'))[0]).toMatchObject({vanished: 6, cancelOnDelete: false});
+      // Turned on again: every entry is written again first, so what was deleted before cancels nothing.
+      expect(listOf(await change(ana, await calendarId(), {cancelOnDelete: true}))[0]).toMatchObject({vanished: null, cancelOnDelete: true});
+      await kickEffects(null);
+      expect(inAna()).toHaveLength(6);
+      await sync();
+      expect(new Set(await statuses())).toEqual(new Set(['CONFIRMED']));
+    });
+
+    it('a group session’s one entry stands for everyone in it', async () => {
+      await service(ana, {title: 'Yoga', capacity: 5});
+      await setUp();
+      await book(9, {appointment: 'yoga', email: 'a@example.test'});
+      await book(9, {appointment: 'yoga', email: 'b@example.test'});
+      gone(inAna()[0]!);
+      await sync();
+      expect(await statuses()).toEqual(['CANCELLED', 'CANCELLED']);
+    });
+
+    it('takes the right to cancel bookings, and the calendar that has them', async () => {
+      calendars.set('work@gmail.com', {role: 'writer', events: new Map()});
+      await connect(ana);
+      await connect(ana, 'work@gmail.com');
+      expect((await change(ana, await calendarId('work@gmail.com'), {cancelOnDelete: true})).status).toBe(409);
+      const perm = await db.permission.findFirstOrThrow({where: {codename: 'site:booking:manage_own'}, select: {id: true}});
+      await db.rolePermission.deleteMany({where: {permissionId: perm.id, role: {slug: 'cal-host'}}});
+      expect((await change(ana, await calendarId(), {cancelOnDelete: true})).status).toBe(403);
+    });
+  });
+
+  describe('a calendar link', () => {
+    const LINK = 'https://p42-caldav.icloud.com/published/2/SECRETTOKEN';
+    const ics = (...events: [string, string, string][]) =>
+      ['BEGIN:VCALENDAR', 'VERSION:2.0', ...events.flatMap(([uid, from, to]) => ['BEGIN:VEVENT', `UID:${uid}`, `DTSTART:${stamp(from)}`, `DTEND:${stamp(to)}`, 'END:VEVENT']), 'END:VCALENDAR'].join('\r\n');
+    const stamp = (iso: string) => iso.replace(/[-:]/g, '').replace('.000', '');
+    let answer: () => Response | Promise<Response>;
+    const fetched: string[] = [];
+    beforeEach(() => {
+      fetched.length = 0;
+      answer = () => new Response(ics(['d1', slot(10), slot(11)]));
+      calendarDeps.fetch = (url, init) => {
+        if (url.includes('googleapis.com')) return fakeGoogle(url, init);
+        fetched.push(url);
+        expect(init.redirect).toBe('manual');
+        return Promise.resolve(answer());
+      };
+    });
+    const link = (browser: Browser, over: Record<string, unknown> = {}) => browser.post('/site-api/calendars/links', {link: LINK, label: 'Family', ...over});
+
+    it('blocks what is in it, without the site’s Google key; the link is never sent back or logged', async () => {
+      delete env[CALENDAR_SECRET];
+      const res = await link(ana);
+      expect([res.status, res.json.calendars]).toEqual([201, [expect.objectContaining({kind: 'LINK', provider: 'icloud', label: 'Family', calendarId: null, blocks: true, addsBookings: false, unread: 0})]]);
+      expect((await book(10)).status).toBe(409);
+      expect((await book(12)).status).toBe(201);
+      const seen = JSON.stringify([res.json, (await ana.get('/site-api/calendars')).json, (await owner.get(`/site-api/calendars?hostId=${await userId('ana@example.test')}`)).json, await db.auditEvent.findMany({select: {meta: true, targetId: true}})]);
+      expect(seen).not.toMatch(/SECRETTOKEN|published/);
+      expect((await link(ana)).status).toBe(409);
+    });
+
+    it('is read again when it is old, by the job and while somebody books; and not when it is fresh', async () => {
+      await link(ana);
+      expect(fetched).toHaveLength(1);
+      answer = () => new Response(ics(['d2', slot(14), slot(15)]));
+      expect((await book(9)).status).toBe(201);
+      expect(fetched).toHaveLength(1);
+      await due();
+      expect((await book(14)).status).toBe(409);
+      expect(fetched).toHaveLength(2);
+      expect((await book(10)).status).toBe(201);
+      answer = () => new Response(ics());
+      await sync();
+      expect(await busy()).toEqual([]);
+    });
+
+    it('its own bookings in the file don’t count twice', async () => {
+      await service(ana, {title: 'Yoga', capacity: 5});
+      await connect(ana);
+      await book(9, {appointment: 'yoga', email: 'a@example.test'});
+      const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+      const site = new URL(baseUrl()).host;
+      answer = () => new Response(ics([`${inAna()[0]!.id}@google.com`, slot(9), slot(10)], [`booking-${id}@${site}`, slot(9), slot(10)]));
+      await link(ana);
+      expect((await book(9, {appointment: 'yoga', email: 'b@example.test'})).status).toBe(201);
+    });
+
+    it('what goes wrong is said, and the times read last still count', async () => {
+      await link(ana);
+      const problemNow = async (next: typeof answer) => {
+        answer = next;
+        await sync();
+        return ((await ana.get('/site-api/calendars')).json.calendars as {problem: string | null}[])[0]!.problem;
+      };
+      expect(await problemNow(() => Promise.reject(new Error('away')))).toBeNull();
+      expect(await problemNow(() => new Response('', {status: 503}))).toBeNull();
+      expect(await problemNow(() => new Response(ics(['d1', slot(10), slot(11)]).slice(0, 60)))).toBeNull();
+      expect(await problemNow(() => new Response('', {status: 404}))).toBe('link_gone');
+      expect(await problemNow(() => new Response('', {status: 302, headers: {location: 'https://evil.test/published/2/x'}}))).toBe('link_gone');
+      expect(fetched.every(u => u.startsWith('https://p42-caldav.icloud.com/'))).toBe(true);
+      expect(await problemNow(() => new Response('<html>Sign in</html>'))).toBe('link_bad');
+      expect(await problemNow(() => new Response('x'.repeat(6 * 1024 * 1024)))).toBe('link_big');
+      expect(await busy()).toHaveLength(1);
+      expect(await problemNow(() => new Response(ics(['d1', slot(10), slot(11)])))).toBeNull();
+    });
+
+    it('a redirect to another address of the same kind is followed; a link that never worked is not kept', async () => {
+      let hop = 0;
+      answer = () => (hop++ ? new Response(ics()) : new Response(null, {status: 302, headers: {location: 'https://p50-caldav.icloud.com/published/2/SECRETTOKEN'}}));
+      expect((await link(ana)).status).toBe(201);
+      expect(fetched).toEqual([LINK, LINK.replace('p42', 'p50')]);
+      answer = () => new Response('no', {status: 403});
+      const res = await link(ana, {link: LINK.replace('SECRET', 'OTHER')});
+      expect([res.status, res.json.error]).toEqual([409, 'calendar_link_refused']);
+      expect(await db.connectedCalendar.count()).toBe(1);
+      const before = fetched.length;
+      for (const bad of ['https://evil.test/a.ics', 'http://p42-caldav.icloud.com/published/2/x', 'https://169.254.169.254/latest', 5]) expect((await link(ana, {link: bad})).status).toBe(422);
+      expect(fetched).toHaveLength(before);
+    });
+
+    it('takes no bookings and cancels none', async () => {
+      await link(ana);
+      const {id} = await db.connectedCalendar.findFirstOrThrow({select: {id: true}});
+      expect((await change(ana, id, {addsBookings: true})).status).toBe(409);
+      expect((await change(ana, id, {cancelOnDelete: true})).status).toBe(409);
+      expect((await change(ben, id, {label: 'x'})).status).toBe(404);
+    });
   });
 
   it('without a key it costs a booking nothing', async () => {
     delete env[CALENDAR_SECRET];
-    expect((await ana.get('/site-api/calendars')).json).toMatchObject({state: 'missing', shareWith: null, calendar: null});
+    expect((await ana.get('/site-api/calendars')).json).toMatchObject({state: 'missing', shareWith: null, calendars: []});
     expect((await connect(ana)).status).toBe(409);
     expect((await book(9)).status).toBe(201);
     expect(reads).toBe(0);

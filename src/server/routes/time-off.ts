@@ -2,9 +2,10 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {BOOKING_LIMITS as L, type TimeOff, type TimeOffBookings, type TimeOffPage} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type Colleagues, type TimeOff, type TimeOffBookings, type TimeOffPage} from '../../lib/booking';
 import {Prisma} from '../../generated/prisma/client';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {colleaguesOf, mayCover} from '../colleagues';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
 import {ownerFor, ownerQuery, ownScope} from './schedules';
@@ -19,8 +20,9 @@ import {ownerFor, ownerQuery, ownScope} from './schedules';
  * `site:setup:read` (every host's, read-only):
  *   GET    /site-api/time-off?hostId=&cursor=   a host's time off still to come (default: mine), by start
  *   GET    /site-api/time-off/bookings?hostId=&startsAt=&endsAt=   the bookings already in that time
- *   POST   /site-api/time-off                   {hostId?, startsAt, endsAt, note?}
- *   PATCH  /site-api/time-off/:id               any of startsAt, endsAt, note
+ *   GET    /site-api/time-off/colleagues?hostId=   who clients could be sent to meanwhile (src/server/colleagues.ts)
+ *   POST   /site-api/time-off                   {hostId?, startsAt, endsAt, note?, coverId?}
+ *   PATCH  /site-api/time-off/:id               any of startsAt, endsAt, note, coverId
  *   DELETE /site-api/time-off/:id
  * Another host's time off (without `manage`) is a 404, never a 403.
  */
@@ -49,6 +51,8 @@ interface TimeOffInput {
   startsAt?: Date;
   endsAt?: Date;
   note?: string | null;
+  /** Who clients are sent to meanwhile; null = nobody. */
+  coverId?: number | null;
 }
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
@@ -72,6 +76,10 @@ export function parseTimeOff(raw: unknown, partial: boolean): {input: TimeOffInp
     else if (typeof v.note !== 'string' || v.note.trim().length > L.timeOffNote) fields.note = `A note needs at most ${L.timeOffNote} characters.`;
     else input.note = v.note.trim() || null;
   }
+  if (v.coverId !== undefined) {
+    if (v.coverId !== null && !(typeof v.coverId === 'number' && idOf(v.coverId))) fields.coverId = 'Choose a colleague.';
+    else input.coverId = v.coverId;
+  }
   return {input, fields};
 }
 
@@ -91,7 +99,7 @@ const timeOffBody = (partial: boolean) =>
     return input;
   });
 
-type Row = {id: bigint; host_id: number; starts_at: Date; ends_at: Date; note: string | null};
+type Row = {id: bigint; host_id: number; starts_at: Date; ends_at: Date; note: string | null; cover_id: number | null; cover_name: string | null};
 
 const toTimeOff = (r: Row): TimeOff => ({
   id: Number(r.id),
@@ -99,11 +107,14 @@ const toTimeOff = (r: Row): TimeOff => ({
   startsAt: new Date(r.starts_at).toISOString(),
   endsAt: new Date(r.ends_at).toISOString(),
   note: r.note,
+  cover: r.cover_id ? {id: r.cover_id, name: r.cover_name ?? 'Somebody who has left'} : null,
 });
 
-const select = {id: true, hostId: true, startsAt: true, endsAt: true, note: true} as const;
-const fromPrisma = (r: {id: bigint; hostId: number; startsAt: Date; endsAt: Date; note: string | null}): TimeOff =>
-  toTimeOff({id: r.id, host_id: r.hostId, starts_at: r.startsAt, ends_at: r.endsAt, note: r.note});
+/** SQL: one block as the API shows it, with its colleague's name. */
+const columns = Prisma.sql`t."id", t."host_id", t."starts_at", t."ends_at", t."note", t."cover_host_id" AS "cover_id",
+  (SELECT u."name" FROM "users" u WHERE u."id" = t."cover_host_id") AS "cover_name"`;
+
+const NOT_A_COLLEAGUE = {coverId: 'Choose a colleague who has a public service of their own.'};
 
 /** `?cursor=<start ms>.<id>` (the last row of the previous page), or null. */
 function cursorOf(raw: string): {start: Date; id: bigint} | null {
@@ -150,6 +161,13 @@ export const timeOffRoutes = new Hono()
     return c.json(answer);
   })
 
+  .get('/colleagues', ownerQuery('hostId'), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
+    const host = await ownerFor(c, c.var.db, c.req.valid('query').owner);
+    if (!host) return c.json(problem('not_found', 'No such host.'), 404);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: await colleaguesOf(c.var.db, host)} satisfies Colleagues);
+  })
+
   .get('/', ownerQuery('hostId'), withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const {owner: asked, cursor: rawCursor} = c.req.valid('query');
     const host = await ownerFor(c, c.var.db, asked, true);
@@ -157,7 +175,7 @@ export const timeOffRoutes = new Hono()
     const cursor = cursorOf(rawCursor);
     // Keyset by (start, id) over the host's blocks still to come, on `busy_blocks_host_range_idx`.
     const rows = await c.var.db.$queryRaw<Row[]>`
-      SELECT "id", "host_id", "starts_at", "ends_at", "note" FROM "busy_blocks"
+      SELECT ${columns} FROM "busy_blocks" t
       WHERE "host_id" = ${host} AND "kind" = ${TIME_OFF} AND tstzrange("starts_at", "ends_at") && tstzrange(now(), NULL)
         ${cursor ? Prisma.sql`AND ("starts_at", "id") > (${cursor.start}::timestamptz, ${cursor.id}::bigint)` : Prisma.empty}
       ORDER BY "starts_at", "id"
@@ -173,10 +191,11 @@ export const timeOffRoutes = new Hono()
     const input = c.req.valid('json');
     const host = await ownerFor(c, c.var.db, input.hostId);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
+    if (input.coverId && !(await mayCover(c.var.db, host, input.coverId))) return c.json(invalid(NOT_A_COLLEAGUE), 422);
     // ONE statement: the per-host cap on blocks still to come is checked in the insert (bounded count).
     const [row] = await c.var.db.$queryRaw<Row[]>`
-      INSERT INTO "busy_blocks" ("host_id", "kind", "starts_at", "ends_at", "note", "updated_at")
-      SELECT ${host}, ${TIME_OFF}, ${input.startsAt}, ${input.endsAt}, ${input.note ?? null}, now()
+      INSERT INTO "busy_blocks" AS t ("host_id", "kind", "starts_at", "ends_at", "note", "cover_host_id", "updated_at")
+      SELECT ${host}, ${TIME_OFF}, ${input.startsAt}, ${input.endsAt}, ${input.note ?? null}, ${input.coverId ?? null}::int, now()
       WHERE (
         SELECT count(*) FROM (
           SELECT 1 FROM "busy_blocks"
@@ -184,7 +203,7 @@ export const timeOffRoutes = new Hono()
           LIMIT ${L.timeOffPerHost}
         ) x
       ) < ${L.timeOffPerHost}
-      RETURNING "id", "host_id", "starts_at", "ends_at", "note"`;
+      RETURNING ${columns}`;
     if (!row) return c.json(problem('too_much_time_off', `A host keeps at most ${L.timeOffPerHost} upcoming blocks of time off. Delete some first.`), 409);
     return c.json({timeOff: toTimeOff(row)}, 201);
   })
@@ -194,20 +213,19 @@ export const timeOffRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     const {all, me} = await ownScope(c);
     const where = {id: BigInt(id ?? 0), kind: TIME_OFF, ...(all ? {} : {hostId: me})};
-    const found = id ? await c.var.db.busyBlock.findFirst({where, select}) : null;
+    const found = id ? await c.var.db.busyBlock.findFirst({where, select: {id: true, hostId: true, startsAt: true, endsAt: true, coverHostId: true}}) : null;
     if (!found) return notFound(c);
     const problemFields = rangeProblem(input.startsAt ?? found.startsAt, input.endsAt ?? found.endsAt, new Date());
     if (problemFields) return c.json(invalid(problemFields), 422);
-    const row = await c.var.db.busyBlock.update({
-      where: {id: found.id},
-      data: {
-        ...(input.startsAt ? {startsAt: input.startsAt} : {}),
-        ...(input.endsAt ? {endsAt: input.endsAt} : {}),
-        ...(input.note !== undefined ? {note: input.note} : {}),
-      },
-      select,
-    });
-    return c.json({timeOff: fromPrisma(row)});
+    if (input.coverId && input.coverId !== found.coverHostId && !(await mayCover(c.var.db, found.hostId, input.coverId))) return c.json(invalid(NOT_A_COLLEAGUE), 422);
+    const [row] = await c.var.db.$queryRaw<Row[]>`
+      UPDATE "busy_blocks" t SET "starts_at" = ${input.startsAt ?? found.startsAt}, "ends_at" = ${input.endsAt ?? found.endsAt},
+        "note" = CASE WHEN ${input.note !== undefined} THEN ${input.note ?? null} ELSE t."note" END,
+        "cover_host_id" = CASE WHEN ${input.coverId !== undefined} THEN ${input.coverId ?? null}::int ELSE t."cover_host_id" END, "updated_at" = now()
+      WHERE t."id" = ${found.id} AND t."kind" = ${TIME_OFF}
+      RETURNING ${columns}`;
+    if (!row) return notFound(c);
+    return c.json({timeOff: toTimeOff(row)});
   })
 
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {

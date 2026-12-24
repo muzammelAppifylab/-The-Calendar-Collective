@@ -8,6 +8,9 @@
  *      links one; the caller resolves which hours apply): the date overrides
  *      for that date when there are any (closed = none), else the weekly hours of that weekday.
  *      Starts step by `slotStepMin` (default: the duration); the slot must END inside the range.
+ *      On a day of a trip (`trips`) the hours are read in the trip's zone. A team service's `extra` windows are added.
+ *      `startTimes: 'FIT'`: on a day something is already in the way of, only the starts that touch it, or an edge of the
+ *      hours, so no gap is left that nobody can book (`fitStarts`).
  *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`, or only from `bookingFrom` to
  *      `bookingUntil` (whole days in `timezone`) when it has dates, at most a year from now.
  *   3. Inside the requested range [rangeStart, rangeEnd).
@@ -16,9 +19,11 @@
  *   5. Clashes: any other interval of the host (buffers included) and any of their busy time (time
  *      off, `busy_blocks`) must not overlap this slot widened by the appointment's buffers.
  *   6. Meeting limits: a slot that would START a new meeting is left out when its day, week
- *      (from Monday) or month, in the appointment's zone, already holds the most meetings the
- *      appointment or the host allows. A seat in a group slot that already has people is not a
- *      new meeting.
+ *      (from Monday), month or year, in the appointment's zone, already holds the most meetings (or minutes of
+ *      meetings) the appointment, the host, or one of the host's limits over several services allows. A seat in a group
+ *      slot that already has people is not a new meeting. (On a trip, days stay the appointment's own.)
+ *
+ * `explainStart` answers why one start is not offered, from the same pieces the sweep uses.
  *
  * Pooled appointments (`computePoolSlots`, step 2.1): every host of the pool is swept on their own
  * intervals and limits, then round robin offers the UNION of their free starts and collective the
@@ -50,12 +55,40 @@ export interface OverrideRange {
   endMin: number | null;
 }
 
-/** Most meetings a day, a week (Monday to Sunday) and a month; null = no limit. */
+/** Most meetings a day, a week (Monday to Sunday), a month and a year, and most minutes of meetings; null = no limit. */
 export interface MeetingLimits {
   day: number | null;
   week: number | null;
   month: number | null;
+  year?: number | null;
+  dayMinutes?: number | null;
+  weekMinutes?: number | null;
+  monthMinutes?: number | null;
 }
+
+/** One limit of a host over some of their services together. */
+export interface LimitGroupRule {
+  id: number;
+  services: number[];
+  limits: MeetingLimits;
+}
+
+/** Days (both included) a schedule's hours are read in another zone. */
+export interface Trip {
+  from: string;
+  until: string;
+  timezone: string;
+}
+
+export interface ExtraRange {
+  /** `YYYY-MM-DD` */
+  date: string;
+  startMin: number;
+  endMin: number;
+}
+
+/** Meetings already in a year, of this appointment and of the host in all: counted by the database, a year is too many rows. */
+export type YearCounts = Record<number, {own: number; all: number}>;
 
 export const NO_LIMITS: MeetingLimits = {day: null, week: null, month: null};
 
@@ -71,6 +104,10 @@ export interface Interval {
   from: number;
   to: number;
   busy?: boolean;
+  /** Kept for somebody filling in the form: it blocks, but it is no meeting yet (no limit, nothing to fit next to). */
+  held?: boolean;
+  /** The meeting's own length (buffers not counted), when a limit counts minutes. */
+  minutes?: number;
 }
 
 export interface SlotRules {
@@ -93,6 +130,14 @@ export interface SlotRules {
   limits?: MeetingLimits;
   /** The host's meeting limits across all their appointments (default: none). */
   hostLimits?: MeetingLimits | null;
+  /** The host's limits over several services, those this appointment is one of. */
+  groups?: LimitGroupRule[];
+  /** Counted elsewhere (else from the intervals). */
+  years?: YearCounts;
+  trips?: Trip[];
+  extra?: ExtraRange[];
+  /** `STEP` (default) or `FIT`. */
+  startTimes?: 'STEP' | 'FIT';
 }
 
 export interface ComputedSlot {
@@ -224,6 +269,26 @@ export function rangesFor(rules: Pick<SlotRules, 'weekly' | 'overrides'>, date: 
     .sort((a, b) => a[0] - b[0]);
 }
 
+/** The zone the hours of `date` are read in: the trip's that covers it, else the rules' own. */
+export const zoneOn = (rules: Pick<SlotRules, 'timezone' | 'trips'>, date: string): string =>
+  rules.trips?.find(t => t.from <= date && date <= t.until)?.timezone ?? rules.timezone;
+
+/** The open windows of one date as instants, the extra ones joined to those they touch. */
+export function windowsOn(rules: Pick<SlotRules, 'weekly' | 'overrides' | 'timezone' | 'trips' | 'extra'>, date: string): Array<[number, number]> {
+  const zone = zoneOn(rules, date);
+  const own = rangesFor(rules, date).map(([from, to]): [number, number] => [zonedToUtc(date, from, zone).getTime(), zonedToUtc(date, to, zone).getTime()]);
+  const extra = (rules.extra ?? []).filter(e => e.date === date);
+  if (!extra.length) return own;
+  const all = [...own, ...extra.map((e): [number, number] => [zonedToUtc(date, e.startMin, rules.timezone).getTime(), zonedToUtc(date, e.endMin, rules.timezone).getTime()])].sort((a, b) => a[0] - b[0]);
+  const out: Array<[number, number]> = [];
+  for (const [from, to] of all) {
+    const last = out.at(-1);
+    if (last && from <= last[1]) last[1] = Math.max(last[1], to);
+    else out.push([from, to]);
+  }
+  return out;
+}
+
 /** The Monday of `date`'s week (weeks run Monday to Sunday). */
 export const weekOf = (date: string): string => addDays(date, -((weekdayOf(date) + 6) % 7));
 
@@ -235,37 +300,46 @@ const nextMonth = (first: string): string => {
   return m === 12 ? `${y! + 1}-01-01` : `${y}-${String(m! + 1).padStart(2, '0')}-01`;
 };
 
-/** The [start, end) instants of the day, week and month holding the local `date` in `timeZone`. */
+/** The [start, end) instants of the day, week, month and year holding the local `date` in `timeZone`. */
 export function periodsOf(date: string, timeZone: string) {
   const at = (d: string) => zonedToUtc(d, 0, timeZone);
   const week = weekOf(date);
   const month = monthOf(date);
+  const year = Number(date.slice(0, 4));
   return {
     day: {start: at(date), end: at(addDays(date, 1))},
     week: {start: at(week), end: at(addDays(week, 7))},
     month: {start: at(month), end: at(nextMonth(month))},
+    year: {start: at(`${year}-01-01`), end: at(`${year + 1}-01-01`)},
   };
 }
 
-const hasLimit = (l: MeetingLimits | null | undefined) => Boolean(l && (l.day || l.week || l.month));
+export const hasLimit = (l: MeetingLimits | null | undefined): l is MeetingLimits =>
+  Boolean(l && (l.day || l.week || l.month || l.year || l.dayMinutes || l.weekMinutes || l.monthMinutes));
+export const hasMinuteLimit = (l: MeetingLimits | null | undefined) => Boolean(l && (l.dayMinutes || l.weekMinutes || l.monthMinutes));
 
 /**
  * The instants whose intervals a slot read over `range` needs: a day either side (buffers and
  * durations reach at most 16 hours past a start), widened to whole weeks or months when a weekly or
- * monthly limit counts meetings outside the range.
+ * monthly limit counts meetings outside the range. (A yearly one is counted by the database: `YearCounts`.) `others`: more
+ * limits that count, those of a pool's hosts.
  */
-export function intervalWindow(rules: Pick<SlotRules, 'timezone' | 'limits' | 'hostLimits'>, range: {start: Date; end: Date}): {start: Date; end: Date} {
+export function intervalWindow(
+  rules: Pick<SlotRules, 'timezone' | 'limits' | 'hostLimits' | 'groups'>,
+  range: {start: Date; end: Date},
+  others: readonly (MeetingLimits | null)[] = []
+): {start: Date; end: Date} {
   let start = range.start.getTime() - DAY;
   let end = range.end.getTime() + DAY;
-  const limits = [rules.limits, rules.hostLimits].filter(hasLimit) as MeetingLimits[];
+  const limits = [rules.limits, rules.hostLimits, ...(rules.groups ?? []).map(g => g.limits), ...others].filter(hasLimit);
   if (limits.length) {
     const first = periodsOf(dateIn(range.start, rules.timezone), rules.timezone);
     const last = periodsOf(dateIn(range.end.getTime() - 1, rules.timezone), rules.timezone);
-    if (limits.some(l => l.week)) {
+    if (limits.some(l => l.week || l.weekMinutes)) {
       start = Math.min(start, first.week.start.getTime());
       end = Math.max(end, last.week.end.getTime());
     }
-    if (limits.some(l => l.month)) {
+    if (limits.some(l => l.month || l.monthMinutes)) {
       start = Math.min(start, first.month.start.getTime());
       end = Math.max(end, last.month.end.getTime());
     }
@@ -277,38 +351,67 @@ const seatOf = (appointmentId: number, startMs: number) => `${appointmentId}:${s
 /** The seat of busy time: no candidate's seat is ever this, so busy time always clashes. */
 const BUSY = 'busy';
 
-/** Meetings (distinct seats) per period: `a|d|2026-11-02`, `h|w|2026-11-02`, `h|m|2026-11-01`… */
-function countMeetings(rules: SlotRules, intervals: readonly Interval[]): Map<string, number> {
-  const counts = new Map<string, number>();
+type Tally = Map<string, {meetings: number; minutes: number}>;
+
+/** Meetings (distinct seats) and their minutes per period: `a|d|2026-11-02`, `h|w|2026-11-02`, `g7|m|2026-11-01`, `h|y|2026`… */
+function tallyMeetings(rules: SlotRules, intervals: readonly Interval[]): Tally {
+  const tally: Tally = new Map();
   const seen = new Set<string>();
-  const bump = (key: string) => counts.set(key, (counts.get(key) ?? 0) + 1);
+  const bump = (key: string, minutes: number) => {
+    const was = tally.get(key);
+    if (was) {
+      was.meetings++;
+      was.minutes += minutes;
+    } else tally.set(key, {meetings: 1, minutes});
+  };
   for (const iv of intervals) {
-    if (iv.busy) continue;
+    if (iv.busy || iv.held) continue;
     const seat = seatOf(iv.appointmentId, iv.startMs);
     if (seen.has(seat)) continue;
     seen.add(seat);
-    const date = dateIn(iv.startMs, rules.timezone);
-    const periods = [`d|${date}`, `w|${weekOf(date)}`, `m|${monthOf(date)}`];
-    for (const p of periods) {
-      bump(`h|${p}`);
-      if (iv.appointmentId === rules.appointmentId) bump(`a|${p}`);
-    }
+    const minutes = iv.minutes ?? Math.round((iv.to - iv.startMs) / MINUTE);
+    const who = ['h', ...(iv.appointmentId === rules.appointmentId ? ['a'] : []), ...(rules.groups ?? []).filter(g => g.services.includes(iv.appointmentId)).map(g => `g${g.id}`)];
+    for (const p of Object.values(periodKeys(dateIn(iv.startMs, rules.timezone)))) for (const w of who) bump(`${w}|${p}`, minutes);
   }
-  return counts;
+  return tally;
 }
 
-/** False when a new meeting on local `date` would pass a limit. */
-function underLimits(rules: SlotRules, counts: Map<string, number>, date: string): boolean {
-  const periods = {day: `d|${date}`, week: `w|${weekOf(date)}`, month: `m|${monthOf(date)}`};
-  for (const [who, limits] of [['a', rules.limits], ['h', rules.hostLimits]] as const) {
-    if (!limits) continue;
-    for (const period of ['day', 'week', 'month'] as const) {
-      const max = limits[period];
-      if (max && (counts.get(`${who}|${periods[period]}`) ?? 0) >= max) return false;
-    }
-  }
-  return true;
+const periodKeys = (date: string) => ({day: `d|${date}`, week: `w|${weekOf(date)}`, month: `m|${monthOf(date)}`, year: `y|${date.slice(0, 4)}`});
+
+/** A limit a new meeting would pass: whose, over which period, counted in meetings or in minutes. */
+export interface LimitHit {
+  who: 'service' | 'host' | 'group';
+  period: 'day' | 'week' | 'month' | 'year';
+  unit: 'meetings' | 'minutes';
+  max: number;
+  /** `group`: which one. */
+  group?: number;
 }
+
+/** The limits a new meeting on local `date` would pass (none = it may be booked). */
+function limitHits(rules: SlotRules, tally: Tally, date: string): LimitHit[] {
+  const keys = periodKeys(date);
+  const year = rules.years?.[Number(date.slice(0, 4))];
+  const hits: LimitHit[] = [];
+  const check = (who: LimitHit['who'], key: string, l: MeetingLimits | null | undefined, group?: number) => {
+    if (!l) return;
+    for (const period of ['day', 'week', 'month', 'year'] as const) {
+      const used = tally.get(`${key}|${keys[period]}`);
+      const of = group === undefined ? {} : {group};
+      const max = l[period];
+      const meetings = period === 'year' && rules.years ? ((who === 'service' ? year?.own : year?.all) ?? 0) : (used?.meetings ?? 0);
+      if (max && meetings >= max) hits.push({who, period, unit: 'meetings', max, ...of});
+      const minutes = period === 'year' ? null : l[`${period}Minutes`];
+      if (minutes && (used?.minutes ?? 0) + rules.durationMin > minutes) hits.push({who, period, unit: 'minutes', max: minutes, ...of});
+    }
+  };
+  check('service', 'a', rules.limits);
+  check('host', 'h', rules.hostLimits);
+  for (const g of rules.groups ?? []) check('group', `g${g.id}`, g.limits, g.id);
+  return hits;
+}
+
+const isLimited = (rules: SlotRules) => hasLimit(rules.limits) || hasLimit(rules.hostLimits) || Boolean(rules.groups?.length);
 
 interface Block {
   from: number;
@@ -329,25 +432,75 @@ function blocksOf(intervals: readonly Interval[]): Block[] {
   return blocks;
 }
 
-/** Every candidate start in [earliest, latest), ascending, with its local date. */
-function candidatesOf(rules: SlotRules, earliest: number, latest: number): Array<{start: number; date: string}> {
+/** This block is in the way of a meeting blocking [lo, hi) at `seat`. */
+const inTheWay = (block: Block, lo: number, hi: number, seat: string) => block.from < hi && block.to > lo && block.seat !== seat;
+
+const FIVE = 5 * MINUTE;
+const up5 = (at: number) => Math.ceil(at / FIVE) * FIVE;
+const down5 = (at: number) => Math.floor(at / FIVE) * FIVE;
+
+/**
+ * The starts of one date that leave no odd gap (`startTimes: 'FIT'`): for each free stretch of `windows`, right at its
+ * beginning and right at its end (to 5 minutes), and a group session that has begun to fill. Null when nothing is in the
+ * windows' way: that day has its usual times.
+ */
+function fitStarts(rules: SlotRules, windows: readonly [number, number][], taken: readonly Interval[]): number[] | null {
+  const duration = rules.durationMin * MINUTE;
+  const before = rules.bufferBeforeMin * MINUTE;
+  const after = rules.bufferAfterMin * MINUTE;
+  const out: number[] = [];
+  let any = false;
+  for (const [opens, closes] of windows) {
+    let from = opens;
+    /** A free stretch: a meeting may start from `from` and must be over by `until`; `cut`: something ends there, not the hours. */
+    const gap = (until: number, cutBefore: boolean, cutAfter: boolean) => {
+      if (from + duration > until) return;
+      const first = cutBefore ? up5(from) : from;
+      const last = cutAfter ? down5(until - duration) : until - duration;
+      if (first > last) out.push(from);
+      else out.push(first, last);
+    };
+    let cut = false;
+    for (const iv of taken) {
+      if (iv.to + before <= opens || iv.from - after >= closes) continue;
+      any = true;
+      if (!iv.busy && rules.capacity > 1 && iv.appointmentId === rules.appointmentId && iv.startMs >= opens && iv.startMs + duration <= closes) out.push(iv.startMs);
+      if (iv.from - after > from) gap(iv.from - after, cut, true);
+      if (iv.to + before > from) {
+        from = iv.to + before;
+        cut = true;
+      }
+    }
+    gap(closes, cut, false);
+  }
+  return any ? out : null;
+}
+
+/**
+ * Every candidate start in [earliest, latest), ascending, with its local date (the one limits count it on). `taken`: what a
+ * `FIT` service's starts fit around.
+ */
+function candidatesOf(rules: SlotRules, earliest: number, latest: number, taken: readonly Interval[]): Array<{start: number; date: string}> {
   const duration = rules.durationMin * MINUTE;
   const step = Math.max(5, rules.slotStepMin ?? rules.durationMin) * MINUTE;
   // Local dates that can hold a start inside [earliest, latest): one day of margin each side.
   const firstDate = addDays(dateIn(earliest, rules.timezone), -1);
   const lastDate = addDays(dateIn(latest, rules.timezone), 1);
+  const around = rules.startTimes === 'FIT' ? taken.filter(iv => !iv.held).sort((x, y) => x.from - y.from || x.to - y.to) : [];
   const out: Array<{start: number; date: string}> = [];
   const seen = new Set<number>();
   for (let date = firstDate, guard = 0; date <= lastDate && guard < 400; date = addDays(date, 1), guard++) {
-    for (const [from, to] of rangesFor(rules, date)) {
-      const windowStart = zonedToUtc(date, from, rules.timezone).getTime();
-      const windowEnd = zonedToUtc(date, to, rules.timezone).getTime();
-      for (let start = windowStart; start + duration <= windowEnd; start += step) {
-        if (start < earliest || start >= latest || seen.has(start)) continue;
-        seen.add(start);
-        out.push({start, date});
-      }
-    }
+    const windows = windowsOn(rules, date);
+    // On a trip a start can fall on another date in the appointment's own zone.
+    const own = zoneOn(rules, date) === rules.timezone;
+    const add = (start: number) => {
+      if (start < earliest || start >= latest || seen.has(start)) return;
+      seen.add(start);
+      out.push({start, date: own ? date : dateIn(start, rules.timezone)});
+    };
+    const fitting = around.length ? fitStarts(rules, windows, around) : null;
+    if (fitting) fitting.forEach(add);
+    else for (const [from, to] of windows) for (let start = from; start + duration <= to; start += step) add(start);
   }
   return out.sort((x, y) => x.start - y.start);
 }
@@ -365,14 +518,16 @@ export function bookingSpan(rules: Pick<SlotRules, 'minNoticeMin' | 'bookingWind
 /**
  * Every bookable slot of `rules` that starts in [rangeStart, rangeEnd), with the seats left.
  * `intervals` = the host's active booked time (this appointment's and every other one's) and busy
- * time, read over `intervalWindow(rules, range)`. Sorted by start; at most `limit` slots.
+ * time, read over `intervalWindow(rules, range)`. Sorted by start; at most `limit` slots. `around`: what a `FIT` service
+ * fits its starts to, when that is more than this host's own time (a collective's hosts together).
  */
 export function computeSlots(
   rules: SlotRules,
   intervals: readonly Interval[],
   range: {start: Date; end: Date},
   now: Date,
-  limit = 5000
+  limit = 5000,
+  around: readonly Interval[] = intervals
 ): ComputedSlot[] {
   const duration = rules.durationMin * MINUTE;
   const span = bookingSpan(rules, now);
@@ -388,13 +543,12 @@ export function computeSlots(
     const seat = seatOf(iv.appointmentId, iv.startMs);
     taken.set(seat, (taken.get(seat) ?? 0) + 1);
   }
-  const limited = hasLimit(rules.limits) || hasLimit(rules.hostLimits);
-  const counts = limited ? countMeetings(rules, intervals) : null;
+  const tally = isLimited(rules) ? tallyMeetings(rules, intervals) : null;
   const blocks = blocksOf(intervals);
 
   const out: ComputedSlot[] = [];
   let first = 0; // blocks before it end at or before every later candidate's window
-  for (const {start, date} of candidatesOf(rules, earliest, latest)) {
+  for (const {start, date} of candidatesOf(rules, earliest, latest, around)) {
     const seat = seatOf(rules.appointmentId, start);
     const seats = taken.get(seat) ?? 0;
     const remaining = rules.capacity - seats;
@@ -404,17 +558,70 @@ export function computeSlots(
     while (first < blocks.length && blocks[first]!.to <= lo) first++;
     let clash = false;
     for (let i = first; i < blocks.length && blocks[i]!.from < hi; i++) {
-      const block = blocks[i]!;
-      if (block.to > lo && block.seat !== seat) {
+      if (inTheWay(blocks[i]!, lo, hi, seat)) {
         clash = true;
         break;
       }
     }
     if (clash) continue;
-    if (counts && seats === 0 && !underLimits(rules, counts, date)) continue;
+    if (tally && seats === 0 && limitHits(rules, tally, date).length) continue;
     out.push({start: new Date(start), end: new Date(start + duration), remaining});
     if (out.length >= limit) break;
   }
+  return out;
+}
+
+/** True when `start` is one of the start times now (hours, trips, notice, window), whatever is booked there. `taken`: what a `FIT` service fits around. */
+export function isStart(rules: SlotRules, taken: readonly Interval[], start: Date, now: Date): boolean {
+  const at = start.getTime();
+  const {opens, closes} = bookingSpan(rules, now);
+  return at >= opens && at < closes && candidatesOf(rules, at, at + 1, taken).length === 1;
+}
+
+/** Why a start is not offered (`explainStart`). */
+export type Blocker =
+  /** Sooner than its notice, or before its first bookable day: from `opens`. */
+  | {kind: 'too_soon'; opens: number}
+  /** Later than people may book: until `closes`. */
+  | {kind: 'too_late'; closes: number}
+  /** The day has no hours at all (`closed`: a date set to closed), or the meeting doesn't fit inside them. */
+  | {kind: 'day_off'; closed: boolean}
+  | {kind: 'hours'}
+  /** Inside the hours, but not one of the start times (`fit`: that day only starts next to other meetings are). */
+  | {kind: 'start_times'; fit: boolean}
+  | {kind: 'full'}
+  | {kind: 'clash'}
+  | {kind: 'limit'; hits: LimitHit[]};
+
+/**
+ * Everything that keeps `start` from being offered on this host's calendar, first things first; none = `computeSlots` offers
+ * it. Same rules, same intervals, same functions as the sweep (tests/slots-hours.test.ts holds the two together).
+ */
+export function explainStart(rules: SlotRules, intervals: readonly Interval[], start: Date, now: Date, around: readonly Interval[] = intervals): Blocker[] {
+  const at = start.getTime();
+  const out: Blocker[] = [];
+  const duration = rules.durationMin * MINUTE;
+  const {opens, closes} = bookingSpan(rules, now);
+  if (at < opens) out.push({kind: 'too_soon', opens});
+  if (at >= closes) out.push({kind: 'too_late', closes});
+  const candidate = candidatesOf(rules, at, at + 1, around)[0];
+  const home = dateIn(at, rules.timezone);
+  if (!candidate) {
+    const dates = [addDays(home, -1), home, addDays(home, 1)].filter(date => dateIn(at, zoneOn(rules, date)) === date);
+    const date = dates[0] ?? home;
+    const windows = windowsOn(rules, date);
+    if (!windows.length) out.push({kind: 'day_off', closed: rules.overrides.some(o => o.date === date)});
+    else if (!dates.some(d => windowsOn(rules, d).some(([from, to]) => at >= from && at + duration <= to))) out.push({kind: 'hours'});
+    else out.push({kind: 'start_times', fit: candidatesOf({...rules, startTimes: 'STEP'}, at, at + 1, around).length > 0});
+  }
+  const seat = seatOf(rules.appointmentId, at);
+  const seats = intervals.filter(iv => !iv.busy && iv.appointmentId === rules.appointmentId && iv.startMs === at).length;
+  if (seats >= rules.capacity) out.push({kind: 'full'});
+  const lo = at - rules.bufferBeforeMin * MINUTE;
+  const hi = at + duration + rules.bufferAfterMin * MINUTE;
+  if (blocksOf(intervals).some(block => inTheWay(block, lo, hi, seat))) out.push({kind: 'clash'});
+  const hits = isLimited(rules) && seats === 0 ? limitHits(rules, tallyMeetings(rules, intervals), home) : [];
+  if (hits.length) out.push({kind: 'limit', hits});
   return out;
 }
 
@@ -439,7 +646,12 @@ export const EQUAL_AHEAD = 3;
 export interface PoolMember {
   key: number;
   hostLimits: MeetingLimits | null;
+  groups?: LimitGroupRule[];
+  years?: YearCounts;
 }
+
+/** The rules as one host of the pool is held to them. */
+export const rulesFor = (rules: SlotRules, m: PoolMember): SlotRules => ({...rules, hostLimits: m.hostLimits, groups: m.groups, years: m.years});
 
 /** A host's round-robin standing (`appointment_hosts`): read fresh, never from the cache. */
 export interface RrStanding {
@@ -507,8 +719,10 @@ export function computePoolSlots(
 ): ComputedSlot[] {
   if (!members.length) return [];
   const seen = new Map<number, {slot: ComputedSlot; hosts: number}>();
+  // Everyone has to be free: times fit around everybody's meetings, not each host's own.
+  const together = assignment === 'COLLECTIVE' && rules.startTimes === 'FIT' ? members.flatMap(m => intervals.get(m.key) ?? []) : undefined;
   for (const m of members) {
-    for (const slot of computeSlots({...rules, hostLimits: m.hostLimits}, intervals.get(m.key) ?? [], range, now)) {
+    for (const slot of computeSlots(rulesFor(rules, m), intervals.get(m.key) ?? [], range, now, 5000, together)) {
       const at = slot.start.getTime();
       const entry = seen.get(at);
       if (entry) entry.hosts++;
@@ -534,7 +748,7 @@ export function freeHostsAt(
   const range = {start, end: new Date(start.getTime() + 1)};
   return members
     .filter(m => {
-      const found = computeSlots({...rules, hostLimits: m.hostLimits}, intervals.get(m.key) ?? [], range, now, 1);
+      const found = computeSlots(rulesFor(rules, m), intervals.get(m.key) ?? [], range, now, 1);
       return found.length === 1 && found[0]!.start.getTime() === start.getTime();
     })
     .map(m => m.key);

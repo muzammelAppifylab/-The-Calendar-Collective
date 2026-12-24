@@ -1,40 +1,22 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useState} from 'react';
 
-import {BOOKING_LIMITS as L, type HostLimits} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
+import {LimitInputs, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, type LimitValues, limitValuesOf} from '../hours-extras';
 import {hostLimitsQuery, hostsQuery} from '../queries';
 import {useMe} from '../shared';
+import {LimitGroupsEditor} from './limit-groups';
 import {Button, Drawer, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, ReadOnlyFields, Select, useForm, useToast} from '../ui';
 
 /**
  * "Meeting limits", opened from the Appointments screen: the most meetings a host takes across EVERY
- * appointment they host, a day, a week and a month (`GET/PUT /site-api/appointments/host-limits`).
+ * appointment they host (`GET/PUT /site-api/appointments/host-limits`), and limits over several of them (limit-groups.tsx).
  * A host edits their own. Someone who picks hosts in the appointment form (`manageAppointments` +
  * `manageUsers`) can pick any host here too; the server checks both again.
  * Each appointment has its own limits too, in its form; whichever is reached first wins. `readOnly` (only
  * `seeSetup`, the store demo): any host's limits are shown, never saved.
  */
-
-const EMPTY = {maxPerDay: '', maxPerWeek: '', maxPerMonth: ''};
-type Values = typeof EMPTY;
-
-const limit = (period: string) => (value: string) => {
-  const s = value.trim();
-  if (!s) return null;
-  return /^\d+$/.test(s) && Number(s) >= L.meetingLimit.min && Number(s) <= L.meetingLimit.max
-    ? null
-    : `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`;
-};
-const RULES = {maxPerDay: [limit('a day')], maxPerWeek: [limit('a week')], maxPerMonth: [limit('a month')]};
-
-const valuesOf = (l: HostLimits): Values => ({
-  maxPerDay: l.maxPerDay === null ? '' : String(l.maxPerDay),
-  maxPerWeek: l.maxPerWeek === null ? '' : String(l.maxPerWeek),
-  maxPerMonth: l.maxPerMonth === null ? '' : String(l.maxPerMonth),
-});
-const numberOf = (value: string) => (value.trim() ? Number(value) : null);
 
 export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boolean; onClose: () => void; readOnly?: boolean}) {
   const me = useMe();
@@ -47,25 +29,19 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
   const [hostId, setHostId] = useState<number | null>(null);
   const hosts = useQuery({...hostsQuery, enabled: open && canPickHost});
   const limits = useQuery({...hostLimitsQuery(hostId), enabled: open});
-  const form = useForm<Values>(EMPTY, RULES);
+  const form = useForm<LimitValues>(LIMITS_EMPTY, LIMIT_RULES);
 
   useEffect(() => {
     if (!open) setHostId(null);
   }, [open]);
   useEffect(() => {
-    if (limits.data) form.reset(valuesOf(limits.data.limits));
+    if (limits.data) form.reset(limitValuesOf(limits.data.limits));
     // Refill only when another host's limits arrive.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [limits.data]);
 
   const save = useMutation({
-    mutationFn: (values: Values) =>
-      bookingApi.saveHostLimits({
-        ...(hostId ? {hostId} : {}),
-        maxPerDay: numberOf(values.maxPerDay),
-        maxPerWeek: numberOf(values.maxPerWeek),
-        maxPerMonth: numberOf(values.maxPerMonth),
-      }),
+    mutationFn: (values: LimitValues) => bookingApi.saveHostLimits({...(hostId ? {hostId} : {}), ...limitsPayload(values)}),
     onSuccess: data => {
       queryClient.setQueryData(hostLimitsQuery(hostId).queryKey, data);
       toast.success('Meeting limits saved.');
@@ -133,18 +109,11 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
           <>
             <p className="muted">Counted in each appointment's time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
             <ReadOnlyFields readOnly={readOnly}>
-              <div className="form-grid">
-                <Field id="f-maxPerDay" label="A day" optional error={form.error('maxPerDay')}>
-                  <input {...form.field('maxPerDay')} inputMode="numeric" placeholder="No limit" />
-                </Field>
-                <Field id="f-maxPerWeek" label="A week" optional error={form.error('maxPerWeek')}>
-                  <input {...form.field('maxPerWeek')} inputMode="numeric" placeholder="No limit" />
-                </Field>
-                <Field id="f-maxPerMonth" label="A month" optional error={form.error('maxPerMonth')}>
-                  <input {...form.field('maxPerMonth')} inputMode="numeric" placeholder="No limit" />
-                </Field>
+              <div className="form-stack">
+                <LimitInputs field={form.field} error={form.error} values={form.values} />
               </div>
             </ReadOnlyFields>
+            <LimitGroupsEditor key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
           </>
         )}
         {fieldError && <ErrorNote error={save.error} title="Not saved" />}

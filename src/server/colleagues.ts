@@ -1,0 +1,76 @@
+import {Prisma} from '../generated/prisma/client';
+import {type AwayNotice, BOOKING_LIMITS as L} from '../lib/booking';
+import type {PrismaClient} from '../platform/db';
+import {hostNameFor} from './owner-address';
+import {isPooled, type LiveAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotsOf} from './routes/appointments';
+import {dateIn} from './slots';
+
+/**
+ * Time off that sends clients to a colleague ("Ana is away until 5 January. Book with Ben"). The host picks them on the
+ * time off itself (`busy_blocks.cover_host_id`); the booking page says it only while that colleague can really be booked,
+ * and only ever links to what is public anyway. Nothing is handed over by itself.
+ */
+
+/** Colleagues offered at most, and services of one that are looked at for a free time. */
+const COLLEAGUES_MAX = 200;
+const SERVICES_LOOKED_AT = 5;
+/** How far into the time off a free time of the colleague is looked for. */
+const LOOK_AHEAD_MS = 42 * 86_400_000;
+
+/** SQL: `u` is an active person with a LIVE, public, one-host service of their own. */
+const BOOKABLE = Prisma.sql`u."status" = 'active' AND EXISTS (
+    SELECT 1 FROM "appointments" a
+    WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD' AND a."assignment" = 'SINGLE')`;
+
+/** Who may cover for `hostId`, by name. */
+export const colleaguesOf = (db: PrismaClient, hostId: number) =>
+  db.$queryRaw<{id: number; name: string}[]>`
+    SELECT u."id", u."name" FROM "users" u WHERE u."id" <> ${hostId} AND ${BOOKABLE} ORDER BY u."name", u."id" LIMIT ${COLLEAGUES_MAX}`;
+
+export async function mayCover(db: PrismaClient, hostId: number, coverId: number): Promise<boolean> {
+  if (hostId === coverId) return false;
+  const rows = await db.$queryRaw<{id: number}[]>`SELECT u."id" FROM "users" u WHERE u."id" = ${coverId} AND ${BOOKABLE}`;
+  return rows.length === 1;
+}
+
+/**
+ * What the booking page of `a` says about its host's time off in `range`, or null: the block that is on now or comes first,
+ * whose colleague can be booked then. Costs nothing unless a colleague was named (`loaded.covered`).
+ */
+export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: LoadedIntervals, range: {start: Date; end: Date}, now: Date): Promise<AwayNotice | null> {
+  if (isPooled(a) || a.type !== 'STANDARD') return null;
+  const block = loaded.covered
+    .filter(b => b.hostId === a.hostId && b.to > now.getTime() && b.from < range.end.getTime() && b.to > range.start.getTime())
+    .sort((x, y) => x.from - y.from)[0];
+  if (!block) return null;
+  const [user, services, profile] = await Promise.all([
+    db.user.findFirst({where: {id: block.by, status: 'active'}, select: {name: true}}),
+    db.appointment.findMany({
+      where: {hostId: block.by, status: 'LIVE', visibility: 'PUBLIC', type: 'STANDARD', assignment: 'SINGLE'},
+      select: {slug: true, title: true},
+      orderBy: [{position: 'asc'}, {id: 'asc'}],
+      take: L.hostPageAppointments,
+    }),
+    db.hostProfile.findUnique({where: {userId: block.by}, select: {slug: true}}),
+  ]);
+  const colleague = hostNameFor(user?.name);
+  if (!colleague) return null;
+  const start = Math.max(now.getTime(), block.from);
+  const span = {start: new Date(start), end: new Date(Math.min(block.to, start + LOOK_AHEAD_MS))};
+  const free = async (slug: string) => {
+    const other = await loadLiveAppointment(db, slug);
+    return other && !other.hostGone ? slotsOf(other, await loadIntervals(db, other, span, 0, true), span, now).length > 0 : false;
+  };
+  const same = services.find(s => s.title.trim().toLowerCase() === a.title.trim().toLowerCase());
+  const notice = {
+    host: hostNameFor(a.hostName),
+    from: dateIn(block.from, a.timezone),
+    until: dateIn(block.to - 1, a.timezone),
+    started: block.from <= now.getTime(),
+    colleague,
+  };
+  if (same && (await free(same.slug))) return {...notice, service: same.slug, page: null};
+  if (!profile?.slug) return null;
+  for (const s of services.filter(x => x !== same).slice(0, SERVICES_LOOKED_AT)) if (await free(s.slug)) return {...notice, service: null, page: profile.slug};
+  return null;
+}

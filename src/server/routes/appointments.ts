@@ -18,6 +18,9 @@ import {
   type AppointmentType,
   BOOKING_LIMITS as L,
   type HostLimits,
+  type LimitFields,
+  LIMIT_FIELDS,
+  limitMessage,
   type DateOverrideInput,
   type BookingSettings,
   EMAIL_RULES,
@@ -43,6 +46,8 @@ import {
   RR_MODES,
   type ShowIf,
   SLUG_RE,
+  START_TIMES,
+  type StartTimes,
   type SlotsAnswer,
   timeToMinutes,
   type WeeklyHoursInput,
@@ -68,20 +73,27 @@ import {
   computePoolSlots,
   computeSlots,
   countingHosts,
+  dateIn,
   daysBetween,
+  type ExtraRange,
   groupByDate,
+  hasMinuteLimit,
   type Interval,
   intervalWindow,
   isCalendarDate,
   isTimeZone,
+  type LimitGroupRule,
   type MeetingLimits,
   NO_LIMITS,
   poolChanged,
   type PoolMember,
   type RrStanding,
   type SlotRules,
+  type Trip,
+  type YearCounts,
   zonedToUtc,
 } from '../slots';
+import {awayNotice} from '../colleagues';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
 import {loadBookingSettings} from './booking-settings';
 import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredLocation} from '../locations';
@@ -106,7 +118,7 @@ import {mayOpen} from '../one-off-access';
  * Holders of `site:appointment:manage` (all) or `site:appointment:manage_own` (those they host):
  *   GET    /site-api/appointments/prices                   one-time prices of the catalogue (the price picker)
  *   GET    /site-api/appointments/host-limits?hostId=      a host's meeting limits (default: mine)
- *   PUT    /site-api/appointments/host-limits              {hostId?, maxPerDay, maxPerWeek, maxPerMonth}
+ *   PUT    /site-api/appointments/host-limits              {hostId?, ...LimitFields}
  *   GET    /site-api/appointments/manage?before=&status=&type=&search=   (one-off meetings only with `type=ONE_OFF`)
  *   GET    /site-api/appointments/manage/:id
  *   POST   /site-api/appointments/manage
@@ -150,6 +162,14 @@ const pageSelect = {
 } as const;
 
 const dayOf = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
+
+/** The limits a service and a host profile both have (`LimitFields`). */
+export const limitSelect = {maxPerDay: true, maxPerWeek: true, maxPerMonth: true, maxPerYear: true, maxMinutesPerDay: true, maxMinutesPerWeek: true, maxMinutesPerMonth: true} as const;
+export const limitFieldsOf = (row: LimitFields | null): LimitFields =>
+  Object.fromEntries(LIMIT_FIELDS.map(f => [f.key, row?.[f.key] ?? null])) as unknown as LimitFields;
+
+export const tripSelect = {fromDate: true, untilDate: true, timezone: true} as const;
+export const tripOf = (t: {fromDate: Date; untilDate: Date; timezone: string}): Trip => ({from: dayOf(t.fromDate)!, until: dayOf(t.untilDate)!, timezone: t.timezone});
 
 const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) => ({
   bookingFrom: dayOf(row.bookingFrom),
@@ -263,6 +283,13 @@ export interface LiveAppointment {
   pool?: LivePoolHost[];
   /** One host, and their account is no longer active: it takes no bookings until somebody else hosts it. */
   hostGone?: boolean;
+  /** Days its schedule's hours are read in another zone. */
+  trips: Trip[];
+  /** Pooled: its own windows, for every host of the pool. */
+  extra: ExtraRange[];
+  startTimes: StartTimes;
+  /** The host's limits over several services, those this one is in. */
+  groups: LimitGroupRule[];
 }
 
 export interface LivePoolHost {
@@ -270,10 +297,11 @@ export interface LivePoolHost {
   name: string;
   priority: number;
   hostLimits: MeetingLimits | null;
+  groups: LimitGroupRule[];
 }
 
-/** `v30`: entries from before the layouts, one-off meetings and what clients may change are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v30:${slug}`;
+/** `v31`: entries from before trips, extra hours and the later limits are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v31:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -305,7 +333,7 @@ export async function loadLiveAppointment(db: PrismaClient, slug: string): Promi
 }
 
 /** The read behind `loadLiveAppointment`, never cached itself. */
-async function readAppointment(db: PrismaClient, slug: string, statuses: AppointmentStatus[]): Promise<LiveAppointment | null> {
+export async function readAppointment(db: PrismaClient, slug: string, statuses: AppointmentStatus[]): Promise<LiveAppointment | null> {
   const since = new Date(Date.now() - 2 * DAY_SECONDS * 1000);
   const row = await db.appointment.findFirst({
     where: {slug, status: {in: statuses}},
@@ -334,9 +362,9 @@ async function readAppointment(db: PrismaClient, slug: string, statuses: Appoint
       cancelCutoffMin: true,
       ...pageSelect,
       bannerUrl: true,
-      maxPerDay: true,
-      maxPerWeek: true,
-      maxPerMonth: true,
+      ...limitSelect,
+      startTimes: true,
+      extraHours: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.extraHours},
       scheduleId: true,
       assignment: true,
       rrMode: true,
@@ -348,6 +376,7 @@ async function readAppointment(db: PrismaClient, slug: string, statuses: Appoint
           timezone: true,
           weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
           dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
+          trips: {where: {untilDate: {gte: since}}, select: tripSelect, orderBy: {fromDate: 'asc'}, take: L.trips},
         },
       },
       questions: {select: questionSelect, orderBy: {position: 'asc'}, take: L.questions},
@@ -357,20 +386,21 @@ async function readAppointment(db: PrismaClient, slug: string, statuses: Appoint
   if (!row) return null;
   const hours = row.schedule ?? row;
   const pooled = row.assignment !== 'SINGLE';
-  // The host's (and, pooled, every pool host's) name and limits: two reads, together.
+  // The host's (and, pooled, every pool host's) name and limits, their own and over several services: three reads, together.
   const ids = [...new Set([row.hostId, ...(pooled ? row.pool.map(p => p.userId) : [])].filter((id): id is number => typeof id === 'number'))];
-  const [users, profiles] = ids.length
+  const [users, profiles, groups] = ids.length
     ? await Promise.all([
         db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, name: true}, take: ids.length}),
-        db.hostProfile.findMany({where: {userId: {in: ids}}, select: {userId: true, maxPerDay: true, maxPerWeek: true, maxPerMonth: true}, take: ids.length}),
+        db.hostProfile.findMany({where: {userId: {in: ids}}, select: {userId: true, ...limitSelect}, take: ids.length}),
+        groupsOf(db, row.id, ids),
       ])
-    : [[], []];
+    : [[], [], new Map<number, LimitGroupRule[]>()];
   const names = new Map(users.map(u => [u.id, u.name]));
   const limitsBy = new Map(profiles.map(p => [p.userId, limitsOf(p)]));
   const profile = row.hostId ? limitsBy.get(row.hostId) : undefined;
   // A host who is no longer an active user is left out of the pool (never booked, never required).
   const pool: LivePoolHost[] = pooled
-    ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null}))
+    ? row.pool.filter(p => names.has(p.userId)).map(p => ({userId: p.userId, name: names.get(p.userId)!, priority: p.priority, hostLimits: limitsBy.get(p.userId) ?? null, groups: groups.get(p.userId) ?? []}))
     : [];
   return {
     id: row.id,
@@ -408,7 +438,27 @@ async function readAppointment(db: PrismaClient, slug: string, statuses: Appoint
     rrMode: row.rrMode as RrMode,
     pool,
     hostGone: !pooled && row.hostId !== null && !names.has(row.hostId),
+    trips: (row.schedule?.trips ?? []).map(tripOf),
+    extra: pooled ? row.extraHours.map(e => ({date: dayOf(e.date)!, startMin: e.startMin, endMin: e.endMin})) : [],
+    startTimes: row.startTimes as StartTimes,
+    groups: (!pooled && row.hostId && groups.get(row.hostId)) || [],
   } satisfies LiveAppointment;
+}
+
+/** Each host's limits over several services that service `appointmentId` is in. One read. */
+export async function groupsOf(db: PrismaClient, appointmentId: number, hostIds: number[]): Promise<Map<number, LimitGroupRule[]>> {
+  const rows = await db.limitGroup.findMany({
+    where: {hostId: {in: hostIds}, services: {some: {appointmentId}}},
+    select: {id: true, hostId: true, maxPerDay: true, maxPerWeek: true, maxPerMonth: true, services: {select: {appointmentId: true}, take: L.limitGroupServices}},
+    orderBy: {id: 'asc'},
+    take: L.limitGroups * hostIds.length,
+  });
+  const out = new Map<number, LimitGroupRule[]>();
+  for (const g of rows) {
+    const rule = {id: g.id, services: g.services.map(s => s.appointmentId), limits: {day: g.maxPerDay, week: g.maxPerWeek, month: g.maxPerMonth}};
+    out.set(g.hostId, [...(out.get(g.hostId) ?? []), rule]);
+  }
+  return out;
 }
 
 /**
@@ -436,10 +486,15 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
   return {...cached, priceKeys: fresh.prices.map(p => p.priceKey)};
 }
 
-const limitsOf = (row: {maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null}): MeetingLimits => ({
+/** A row's limits (a service's, or a host's) as the slot rules take them. */
+export const limitsOf = (row: LimitFields): MeetingLimits => ({
   day: row.maxPerDay,
   week: row.maxPerWeek,
   month: row.maxPerMonth,
+  year: row.maxPerYear,
+  dayMinutes: row.maxMinutesPerDay,
+  weekMinutes: row.maxMinutesPerWeek,
+  monthMinutes: row.maxMinutesPerMonth,
 });
 
 /**
@@ -470,6 +525,10 @@ export const slotRulesOf = (a: LiveAppointment, durationMin = a.durationMin): Sl
   // An entry cached before limits existed has none.
   limits: a.limits ?? NO_LIMITS,
   hostLimits: a.hostLimits ?? null,
+  groups: a.groups,
+  trips: a.trips,
+  extra: a.extra,
+  startTimes: a.startTimes,
 });
 
 /**
@@ -499,7 +558,7 @@ export function organizerOf(a: LiveAppointment): number | null {
  * The pool hosts a slot read sweeps: every active pool host; round robin in `EQUAL` mode only those
  * fewer than 3 meetings ahead (`countingHosts`, on the counts just read).
  */
-export function poolMembers(a: LiveAppointment, standings: readonly RrStanding[]): PoolMember[] {
+export function poolMembers(a: LiveAppointment, {standings, years}: Pick<LoadedIntervals, 'standings' | 'years'>): PoolMember[] {
   if (!isPooled(a)) return [];
   let pool = a.pool;
   if (a.assignment === 'ROUND_ROBIN') {
@@ -507,18 +566,23 @@ export function poolMembers(a: LiveAppointment, standings: readonly RrStanding[]
     const counting = countingHosts(a.rrMode ?? 'AVAILABILITY', known);
     pool = pool.filter(p => counting.has(p.userId));
   }
-  return pool.map(p => ({key: p.userId, hostLimits: p.hostLimits}));
+  return pool.map(p => memberOf(p, years));
 }
+
+/** One pool host as the sweep takes them. */
+export const memberOf = (p: LivePoolHost, years: LoadedIntervals['years']): PoolMember => ({key: p.userId, hostLimits: p.hostLimits, groups: p.groups, years: years.get(p.userId)});
 
 type IntervalRow = {
   host_id: number;
-  kind: 'b' | 'x' | 'r';
+  /** Booked, held, busy (`rr_count`: who covers it), a year's count (`rr_count`: in all, `priority`: of this service), a standing. */
+  kind: 'b' | 'h' | 'x' | 'y' | 'r';
   appointment_id: number | null;
   start_min: number | null;
   blocked_from: Date | null;
   blocked_to: Date | null;
   rr_count: number | null;
   priority: number | null;
+  minutes: number | null;
 };
 
 export interface LoadedIntervals {
@@ -526,7 +590,15 @@ export interface LoadedIntervals {
   intervals: Map<number, Interval[]>;
   /** Round robin: each active pool host's standing, fresh (empty otherwise). */
   standings: RrStanding[];
+  /** Meetings a year per calendar key, when a limit counts them (missing otherwise). */
+  years: Map<number, YearCounts>;
+  /** Time off for which the host named a colleague. */
+  covered: {hostId: number; from: number; to: number; by: number}[];
 }
+
+/** SQL: busy block `x` counts for service `id`: it isn't from a calendar set not to block it. */
+export const blocksService = (id: number | Prisma.Sql, x: Prisma.Sql) =>
+  Prisma.sql`(${x}."calendar_ref" IS NULL OR NOT EXISTS (SELECT 1 FROM "calendar_skips" cs WHERE cs."calendar_ref" = ${x}."calendar_ref" AND cs."appointment_id" = ${id}))`;
 
 /**
  * The calendars' active booked time over `intervalWindow` (every appointment of each host; holds that
@@ -536,27 +608,51 @@ export interface LoadedIntervals {
  * bookings the site has. `except`: a booking being moved.
  */
 export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0, withHolds = false): Promise<LoadedIntervals> {
-  const window = intervalWindow(slotRulesOf(a), range);
+  const rules = slotRulesOf(a);
+  const hosts = isPooled(a) ? a.pool : [];
+  // The pool's limits count too: the read has to reach as far back as any of them.
+  const window = intervalWindow(rules, range, hosts.flatMap(p => [p.hostLimits, ...p.groups.map(g => g.limits)]));
   const keys = calendarKeysOf(a);
+  const all = [rules.limits, rules.hostLimits, ...hosts.map(p => p.hostLimits)];
+  // The meetings' own lengths, only when a limit counts minutes.
+  const minutes = all.some(hasMinuteLimit)
+    ? Prisma.sql`(SELECT (EXTRACT(EPOCH FROM b."ends_at" - b."starts_at") / 60)::int FROM "bookings" b WHERE b."id" = "booking_id")`
+    : Prisma.sql`NULL::int`;
   const counts = a.assignment === 'ROUND_ROBIN'
     ? Prisma.sql`
       UNION ALL
-      SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int
+      SELECT "user_id", 'r', NULL, NULL, "last_assigned_at", NULL, "rr_count", "priority"::int, NULL
       FROM "appointment_hosts" WHERE "appointment_id" = ${a.id} AND "active"`
     : Prisma.empty;
   // What clients see: a time somebody is filling the form in for is not offered to others (a group keeps its other seats).
   const held = withHolds
     ? Prisma.sql`
       UNION ALL
-      SELECT "host_id", 'b', ("seat_key" >> 32)::int, ("seat_key" & 4294967295)::int, "blocked_from", "blocked_to", NULL, NULL
+      SELECT "host_id", 'h', ("seat_key" >> 32)::int, ("seat_key" & 4294967295)::int, "blocked_from", "blocked_to", NULL, NULL, NULL
       FROM "slot_holds" WHERE "host_id" = ANY(${keys}::int[]) AND "expires_at" > now()
         AND "blocked_from" < ${window.end}::timestamptz AND "blocked_to" > ${window.start}::timestamptz`
     : Prisma.empty;
+  // A limit a year: counted here, meeting by meeting it would be thousands of rows.
+  const [y1, y2] = [Number(dateIn(range.start, a.timezone).slice(0, 4)), Number(dateIn(range.end, a.timezone).slice(0, 4))];
+  const yearly = all.some(l => l?.year)
+    ? Prisma.sql`
+      UNION ALL
+      SELECT k."host", 'y', y."year", NULL, NULL, NULL, y."all", y."own", NULL
+      FROM unnest(${keys}::int[]) AS k("host")
+      CROSS JOIN LATERAL (
+        SELECT EXTRACT(YEAR FROM to_timestamp(("seat_key" & 4294967295) * 60) AT TIME ZONE ${a.timezone})::int AS "year",
+          count(DISTINCT "seat_key")::int AS "all", count(DISTINCT "seat_key") FILTER (WHERE "seat_key" >> 32 = ${a.id})::int AS "own"
+        FROM "booking_hosts"
+        WHERE "host_id" = k."host" AND "active" AND ("hold_until" IS NULL OR "hold_until" > now()) AND "booking_id" <> ${except}
+          AND tstzrange("blocked_from", "blocked_to") && tstzrange(${zonedToUtc(`${y1}-01-01`, 0, a.timezone)}::timestamptz, ${zonedToUtc(`${y2 + 1}-01-01`, 0, a.timezone)}::timestamptz)
+        GROUP BY 1
+      ) y`
+    : Prisma.empty;
   const rows = await db.$queryRaw<IntervalRow[]>`
-    SELECT k."host" AS host_id, 'b' AS kind, i."appointment_id", i."start_min", i."blocked_from", i."blocked_to", NULL::int AS rr_count, NULL::int AS priority
+    SELECT k."host" AS host_id, 'b' AS kind, i."appointment_id", i."start_min", i."blocked_from", i."blocked_to", NULL::int AS rr_count, NULL::int AS priority, i."minutes"
     FROM unnest(${keys}::int[]) AS k("host")
     CROSS JOIN LATERAL (
-      SELECT ("seat_key" >> 32)::int AS appointment_id, ("seat_key" & 4294967295)::int AS start_min, "blocked_from", "blocked_to"
+      SELECT ("seat_key" >> 32)::int AS appointment_id, ("seat_key" & 4294967295)::int AS start_min, "blocked_from", "blocked_to", ${minutes} AS "minutes"
       FROM "booking_hosts"
       WHERE "host_id" = k."host" AND "active" AND ("hold_until" IS NULL OR "hold_until" > now())
         AND tstzrange("blocked_from", "blocked_to") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
@@ -564,38 +660,50 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       LIMIT 5000
     ) i
     UNION ALL
-    SELECT k."host", 'x', 0, 0, x."starts_at", x."ends_at", NULL, NULL
+    SELECT k."host", 'x', 0, 0, x."starts_at", x."ends_at", x."cover_host_id", NULL, NULL
     FROM unnest(${keys}::int[]) AS k("host")
     CROSS JOIN LATERAL (
-      SELECT "starts_at", "ends_at" FROM "busy_blocks"
-      WHERE "host_id" = k."host" AND tstzrange("starts_at", "ends_at") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
+      SELECT bb."starts_at", bb."ends_at", bb."cover_host_id" FROM "busy_blocks" bb
+      WHERE bb."host_id" = k."host" AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${window.start}::timestamptz, ${window.end}::timestamptz)
+        AND ${blocksService(a.id, Prisma.sql`bb`)}
       LIMIT 5000
     ) x
     ${held}
+    ${yearly}
     ${counts}`;
   const intervals = new Map<number, Interval[]>(keys.map(k => [k, []]));
   const standings: RrStanding[] = [];
+  const years: LoadedIntervals['years'] = all.some(l => l?.year) ? new Map(keys.map(k => [k, {}])) : new Map();
+  const covered: LoadedIntervals['covered'] = [];
   for (const r of rows) {
     if (r.kind === 'r') {
       standings.push({userId: r.host_id, priority: Number(r.priority), rrCount: Number(r.rr_count), lastAssignedAt: r.blocked_from ? new Date(r.blocked_from).getTime() : null});
       continue;
     }
+    if (r.kind === 'y') {
+      years.get(r.host_id)![Number(r.appointment_id)] = {all: Number(r.rr_count), own: Number(r.priority)};
+      continue;
+    }
+    const [from, to] = [new Date(r.blocked_from!).getTime(), new Date(r.blocked_to!).getTime()];
+    if (r.kind === 'x' && r.rr_count) covered.push({hostId: r.host_id, from, to, by: Number(r.rr_count)});
     intervals.get(r.host_id)?.push({
       appointmentId: Number(r.appointment_id),
       startMs: Number(r.start_min) * 60_000,
-      from: new Date(r.blocked_from!).getTime(),
-      to: new Date(r.blocked_to!).getTime(),
-      ...(r.kind === 'x' ? {busy: true} : {}),
+      from,
+      to,
+      ...(r.kind === 'x' ? {busy: true} : r.kind === 'h' ? {held: true} : {}),
+      ...(r.minutes === null ? {} : {minutes: Number(r.minutes)}),
     });
   }
-  return {intervals, standings};
+  return {intervals, standings, years, covered};
 }
 
 /** The free slots of `a` in `range` from what `loadIntervals` read: its host's, or the pool's union / intersection. */
 export function slotsOf(a: LiveAppointment, loaded: LoadedIntervals, range: {start: Date; end: Date}, now: Date, durationMin = a.durationMin) {
   const rules = slotRulesOf(a, durationMin);
-  if (isPooled(a)) return computePoolSlots(rules, a.assignment, poolMembers(a, loaded.standings), loaded.intervals, range, now);
-  return computeSlots(rules, loaded.intervals.get(hostKeyOf(a)) ?? [], range, now);
+  if (isPooled(a)) return computePoolSlots(rules, a.assignment, poolMembers(a, loaded), loaded.intervals, range, now);
+  const key = hostKeyOf(a);
+  return computeSlots({...rules, years: loaded.years.get(key)}, loaded.intervals.get(key) ?? [], range, now);
 }
 
 /** Who the booking page names as the host: round robin none (picked per booking); collective its organizer. */
@@ -751,6 +859,13 @@ export interface AppointmentInput {
   maxPerDay?: number | null;
   maxPerWeek?: number | null;
   maxPerMonth?: number | null;
+  maxPerYear?: number | null;
+  maxMinutesPerDay?: number | null;
+  maxMinutesPerWeek?: number | null;
+  maxMinutesPerMonth?: number | null;
+  startTimes?: StartTimes;
+  /** A team service's own windows: replaces them all when sent. */
+  extraHours?: ExtraRange[];
   /** A schedule of the appointment's host; null = its own hours. */
   scheduleId?: number | null;
   assignment?: Assignment;
@@ -903,6 +1018,21 @@ export function parseDateOverrides(raw: unknown, fields: Fields): OverrideRow[] 
     if (fields.dateOverrides) return undefined;
   }
   return out;
+}
+
+/** A team service's extra windows as sent (`[{date, start, end}]`), checked as date changes with hours are. */
+export function parseExtraHours(raw: unknown, fields: Fields): ExtraRange[] | undefined {
+  if (!Array.isArray(raw) || raw.length > L.extraHours) {
+    fields.extraHours = `Add at most ${L.extraHours} extra times.`;
+    return undefined;
+  }
+  const problems: Fields = {};
+  const out = parseDateOverrides(raw.map(r => ({...(r as object), closed: false})), problems);
+  if (!out) {
+    fields.extraHours = /overlap/.test(problems.dateOverrides ?? '') ? 'Extra times on the same date must not overlap.' : 'Each extra time needs a date, and a start before its end.';
+    return undefined;
+  }
+  return out as ExtraRange[];
 }
 
 /** Stored hours back to the API's shape (`09:00`, `closed`). */
@@ -1181,8 +1311,14 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     }
     if (need('hostReminders')) input.hostReminders = bool('hostReminders', false);
   }
-  for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
-    if (has(key)) input[key] = optionalInt(key, L.meetingLimit.min, L.meetingLimit.max, `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`);
+  for (const f of LIMIT_FIELDS) if (has(f.key)) input[f.key] = optionalInt(f.key, f.min, f.max, limitMessage(f));
+  if (has('startTimes')) {
+    if (!(START_TIMES as readonly unknown[]).includes(v.startTimes)) fields.startTimes = 'Choose how the start times are set.';
+    else input.startTimes = v.startTimes as StartTimes;
+  }
+  if (has('extraHours')) {
+    const out = parseExtraHours(v.extraHours, fields);
+    if (out) input.extraHours = out;
   }
   if (has('scheduleId')) {
     if (v.scheduleId === null || v.scheduleId === '') input.scheduleId = null;
@@ -1371,9 +1507,9 @@ const adminSelect = {
   cancelCutoffMin: true,
   ...pageSelect,
   banner: {select: {fileId: true, url: true}},
-  maxPerDay: true,
-  maxPerWeek: true,
-  maxPerMonth: true,
+  ...limitSelect,
+  startTimes: true,
+  extraHours: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.extraHours},
   scheduleId: true,
   assignment: true,
   rrMode: true,
@@ -1483,9 +1619,9 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     cancelCutoffMin: row.cancelCutoffMin,
     ...pageOf(row),
     banner: row.banner?.url ? {fileId: row.banner.fileId, url: row.banner.url} : null,
-    maxPerDay: row.maxPerDay,
-    maxPerWeek: row.maxPerWeek,
-    maxPerMonth: row.maxPerMonth,
+    ...limitFieldsOf(row),
+    startTimes: row.startTimes as StartTimes,
+    extraHours: row.extraHours.map(e => ({date: dayOf(e.date)!, start: minutesToTime(e.startMin), end: minutesToTime(e.endMin)})),
     scheduleId: row.scheduleId,
     rrMode: row.rrMode as RrMode,
     hosts: row.pool.map(
@@ -1593,10 +1729,13 @@ function questionWrites(stored: readonly StoredQuestion[], sent: readonly SentQu
 /** A question's stored choices, as strings (anything else in the JSON is dropped). */
 const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? json.filter((c): c is string => typeof c === 'string') : []);
 
+type ExtraRow = {date: Date; startMin: number; endMin: number};
+
 export const childData = (input: AppointmentInput) => ({
   ...(input.hosts?.length && input.assignment && input.assignment !== 'SINGLE' ? {pool: {create: input.hosts}} : {}),
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
   ...(input.dateOverrides ? {dateOverrides: {create: overrideData(input.dateOverrides)}} : {}),
+  ...(input.extraHours?.length && input.assignment && input.assignment !== 'SINGLE' ? {extraHours: {create: overrideData(input.extraHours) as ExtraRow[]}} : {}),
   ...(input.questions ? {questions: {create: input.questions.map(questionRow)}} : {}),
   ...(input.priceKeys ? {prices: {create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}} : {}),
   ...(input.locations ? {locations: {create: locationRows(input.locations)}} : {}),
@@ -1624,6 +1763,7 @@ export function scalarData(input: AppointmentInput) {
   const {
     weeklyHours: _w,
     dateOverrides: _d,
+    extraHours: _e,
     questions: _q,
     priceKeys: _p,
     hosts: _h,
@@ -1702,6 +1842,7 @@ const editSelect = {
   pool: {select: {userId: true, priority: true, active: true}, take: L.poolHosts},
   weeklyHours: adminSelect.weeklyHours,
   dateOverrides: adminSelect.dateOverrides,
+  extraHours: adminSelect.extraHours,
   questions: {
     select: {...questionSelect, position: true},
     orderBy: [{position: 'asc' as const}, {id: 'asc' as const}],
@@ -1754,7 +1895,7 @@ async function takeOverBookings(tx: Prisma.TransactionClient, appointmentId: num
           WHERE x."host_id" = ${to} AND x."active" AND tstzrange(x."blocked_from", x."blocked_to") && up."span")
         OR EXISTS (
           SELECT 1 FROM "busy_blocks" y
-          WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span"))
+          WHERE y."host_id" = ${to} AND tstzrange(y."starts_at", y."ends_at") && up."span" AND ${blocksService(appointmentId, Prisma.sql`y`)}))
     ),
     moved AS (
       -- Who had it, until everyone was told (booking-notices.ts).
@@ -1815,23 +1956,22 @@ const PLACES_MAX = 2000;
 const limitsBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   const fields: Fields = {};
-  const out: {hostId?: number; maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null} = {maxPerDay: null, maxPerWeek: null, maxPerMonth: null};
+  const out: {hostId?: number} & LimitFields = limitFieldsOf(null);
   if (v.hostId !== undefined && v.hostId !== null) {
     if (typeof v.hostId !== 'number' || !Number.isSafeInteger(v.hostId) || v.hostId < 1) fields.hostId = 'Choose a host.';
     else out.hostId = v.hostId;
   }
-  for (const [key, period] of [['maxPerDay', 'a day'], ['maxPerWeek', 'a week'], ['maxPerMonth', 'a month']] as const) {
-    const n = v[key];
+  for (const f of LIMIT_FIELDS) {
+    const n = v[f.key];
     if (n === undefined || n === null || n === '') continue;
-    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < L.meetingLimit.min || n > L.meetingLimit.max) {
-      fields[key] = `Allow ${L.meetingLimit.min} to ${L.meetingLimit.max} meetings ${period}, or leave it empty.`;
-    } else out[key] = n;
+    if (typeof n !== 'number' || !Number.isSafeInteger(n) || n < f.min || n > f.max) fields[f.key] = limitMessage(f);
+    else out[f.key] = n;
   }
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return out;
 });
 
-const hostQuery = validator('query', (value, c) => {
+export const hostQuery = validator('query', (value, c) => {
   if (value.hostId === undefined || value.hostId === '') return {hostId: undefined};
   const hostId = idOf(value.hostId);
   return hostId ? {hostId} : c.json(problem('not_found', 'No such host.'), 404);
@@ -1842,7 +1982,7 @@ const hostQuery = validator('query', (value, c) => {
  * `site:appointment:manage` (all; on the GET, `reading`, `site:setup:read` too), and only an active user.
  * Anything else is a 404 (no oracle).
  */
-async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
+export async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
   if (asked === undefined || asked === me) return me;
   const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
@@ -1851,12 +1991,7 @@ async function limitsHost(c: Context, db: PrismaClient, asked: number | undefine
   return user?.id ?? null;
 }
 
-const hostLimitsOf = (hostId: number, row: {maxPerDay: number | null; maxPerWeek: number | null; maxPerMonth: number | null} | null): HostLimits => ({
-  hostId,
-  maxPerDay: row?.maxPerDay ?? null,
-  maxPerWeek: row?.maxPerWeek ?? null,
-  maxPerMonth: row?.maxPerMonth ?? null,
-});
+const hostLimitsOf = (hostId: number, row: LimitFields | null): HostLimits => ({hostId, ...limitFieldsOf(row)});
 
 export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
@@ -1871,7 +2006,7 @@ export const appointmentRoutes = new Hono()
   .get('/host-limits', hostQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const hostId = await limitsHost(c, c.var.db, c.req.valid('query').hostId, true);
     if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
-    const row = await c.var.db.hostProfile.findUnique({where: {userId: hostId}, select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true}});
+    const row = await c.var.db.hostProfile.findUnique({where: {userId: hostId}, select: limitSelect});
     c.header('Cache-Control', 'private, no-store');
     return c.json({limits: hostLimitsOf(hostId, row)});
   })
@@ -1886,7 +2021,7 @@ export const appointmentRoutes = new Hono()
         where: {userId: hostId},
         create: {userId: hostId, ...limits},
         update: limits,
-        select: {maxPerDay: true, maxPerWeek: true, maxPerMonth: true},
+        select: limitSelect,
       }),
       // Every cached appointment of this host, or with this host in its pool, carries its limits (bounded).
       db.appointment.findMany({where: {OR: [{hostId}, {pool: {some: {userId: hostId}}}]}, select: {slug: true}, orderBy: {id: 'desc'}, take: 500}),
@@ -2106,6 +2241,19 @@ export const appointmentRoutes = new Hono()
           )
             ? {dateOverrides: {deleteMany: {}, create: overrideData(input.dateOverrides)}}
             : {}),
+          // Only a team has them: a service that goes back to one host keeps none.
+          ...(assignment === 'SINGLE'
+            ? fresh.extraHours.length
+              ? {extraHours: {deleteMany: {}}}
+              : {}
+            : input.extraHours !== undefined &&
+                !sameRows(
+                  fresh.extraHours.map(o => ({...o, date: o.date.toISOString().slice(0, 10)})),
+                  input.extraHours,
+                  o => [o.date, o.startMin, o.endMin]
+                )
+              ? {extraHours: {deleteMany: {}, create: overrideData(input.extraHours) as ExtraRow[]}}
+              : {}),
           ...(questions ? {questions} : {}),
           ...(input.priceKeys !== undefined && !sameRows(fresh.prices.map(p => p.priceKey), input.priceKeys, k => [k], true)
             ? {prices: {deleteMany: {}, create: input.priceKeys.map((priceKey, position) => ({priceKey, position}))}}
@@ -2308,6 +2456,7 @@ export const appointmentRoutes = new Hono()
     // The page's first look, and nothing at all: counted for the owner who asked to hear of it, after the answer.
     if (first && !slots.length && range.end.getTime() > now.getTime()) background(c, noteEmptySearch(c.var.db, appointment.id));
     c.header('Cache-Control', 'no-store');
-    const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz)};
+    const away = loaded?.covered.length ? await awayNotice(c.var.db, appointment, loaded, range, now) : null;
+    const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz), ...(away ? {away} : {})};
     return c.json(answer);
   });

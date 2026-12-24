@@ -45,7 +45,7 @@ import {
   NO_APPOINTMENT_FILTER,
   firstUsersQuery,
   healthQuery,
-  googleCalendarQuery,
+  hostCalendarsQuery,
   hostProfileQuery,
   meQuery,
   paymentsQuery,
@@ -504,7 +504,11 @@ const appointmentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/appointments',
   staticData: {title: 'Appointments'},
-  validateSearch: newSearch,
+  // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
+  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1} => {
+    const edit = Number(search.edit);
+    return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {})};
+  },
   loader: ({context: {queryClient}}) =>
     warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
@@ -514,7 +518,7 @@ const availabilityRoute = createRoute({
   path: '/availability',
   staticData: {title: 'Availability'},
   loader: ({context: {queryClient}}) =>
-    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(googleCalendarQuery(null)), queryClient.ensureQueryData(meQuery)),
+    warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(hostCalendarsQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
 });
 const automationsRoute = createRoute({

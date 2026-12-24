@@ -1,7 +1,8 @@
 ---
 /**
  * Above the calendar (`/book/<slug>/`, `/embed/<slug>/`): how long, when there is a choice; and the lines
- * `src/lib/booking-flow.ts` shows there: why a time is gone, and that another time is being offered.
+ * `src/lib/booking-flow.ts` shows there: why a time is gone, and that another time is being offered; and, from
+ * `src/lib/booking-picker.ts`, that the host is away and who can be booked instead.
  */
 import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/booking';
 
@@ -14,6 +15,7 @@ const durations = appointment.durationOptions?.length ? appointment.durationOpti
 const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
 ---
 
+<p class="notice bk-pick-note" data-away role="status" hidden></p>
 <p class="notice notice-error bk-pick-note" data-pick-status role="alert" hidden></p>
 {
   offers && (

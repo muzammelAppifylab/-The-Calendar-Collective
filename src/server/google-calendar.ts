@@ -9,6 +9,7 @@ import {addDays, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
  *
  *   calendarKey()     is the key there, and the address hosts share with
  *   listEvents()      the busy times of one calendar (never a title, a guest or a description)
+ *   eventGone()       was one of OUR events deleted there
  *   putEvent()        write a booking's event (made again under the same id: updated, never a second one)
  *   deleteEvent()     take it out (already gone is fine)
  *
@@ -189,6 +190,10 @@ export interface CalendarRead {
   busy: BusyEvent[];
   /** We may write events in it. */
   canWrite: boolean;
+  /** Every event there that isn't cancelled, busy or not. */
+  ids: Set<string>;
+  /** All of it was read; false = there were more pages than we ask for. */
+  complete: boolean;
 }
 
 interface RawEvent {
@@ -221,6 +226,7 @@ export function busyOf(raw: RawEvent, timeZone: string): BusyEvent | null {
 /** The busy times of a calendar that touch [from, to). Only times are asked for: never what an event is about. */
 export async function listEvents(calendarId: string, from: Date, to: Date, timeoutMs = CALENDAR_TIMEOUT_MS): Promise<CalendarResult<CalendarRead>> {
   const busy: BusyEvent[] = [];
+  const ids = new Set<string>();
   let canWrite = false;
   let pageToken: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
@@ -240,13 +246,30 @@ export async function listEvents(calendarId: string, from: Date, to: Date, timeo
     const zone = isTimeZone(res.data.timeZone) ? res.data.timeZone : 'UTC';
     canWrite = res.data.accessRole === 'writer' || res.data.accessRole === 'owner' || res.data.accessRole === 'writerWithoutPrivateAccess';
     for (const raw of Array.isArray(res.data.items) ? (res.data.items as RawEvent[]) : []) {
+      if (typeof raw.id === 'string' && raw.status !== 'cancelled') ids.add(raw.id);
       const event = busyOf(raw, zone);
       if (event) busy.push(event);
     }
     pageToken = typeof res.data.nextPageToken === 'string' ? res.data.nextPageToken : null;
     if (!pageToken) break;
   }
-  return {ok: true, data: {busy, canWrite}};
+  return {ok: true, data: {busy, canWrite, ids, complete: !pageToken}};
+}
+
+/**
+ * Whether an event of OURS was deleted there. Google keeps a deleted event and answers it with the status `cancelled`
+ * (Calendar API, Events: get); only that counts. Not found, no longer allowed or no answer says nothing: false.
+ */
+export async function eventGone(calendarId: string, eventId: string): Promise<boolean> {
+  const res = await google('GET', `/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?fields=id,status`);
+  return res.ok && res.data.id === eventId && res.data.status === 'cancelled';
+}
+
+/** Whether the event is in this calendar, as far as Google says so. */
+export async function eventThere(calendarId: string, eventId: string): Promise<boolean> {
+  const res = await google('GET', `/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}?fields=id,status`);
+  // Not sure (Google away): as if it were, nothing is cancelled on a doubt.
+  return res.ok ? res.data.status !== 'cancelled' : passing(res);
 }
 
 export interface EventInput {

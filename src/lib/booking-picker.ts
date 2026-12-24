@@ -15,7 +15,7 @@
  * week, PageUp/PageDown previous/next month (same day, clamped), Enter/Space select. Moving
  * into another month loads it.
  */
-import type {Slot, SlotDay, SlotsAnswer} from './booking';
+import type {AwayNotice, Slot, SlotDay, SlotsAnswer} from './booking';
 import {LINK_HEADER} from './one-off-link';
 import {siteFetch} from '../platform/browser';
 
@@ -281,10 +281,29 @@ export async function readSlots(options: PickerOptions, range: {from: string; to
     if (!res.ok) return null;
     const answer = (await res.json()) as SlotsAnswer;
     applyTag(options.root, answer.tag);
+    showAway(answer.away ?? null);
     return answer.days.filter(day => day.slots.length > 0);
   } catch {
     return null;
   }
+}
+
+/** "Ana is away until 5 January. Book with Ben": where the page has a place for it, for the days being shown. */
+function showAway(away: AwayNotice | null) {
+  const line = document.querySelector<HTMLElement>('[data-away]');
+  if (!line) return;
+  line.hidden = !away;
+  if (!away) return line.replaceChildren();
+  const day = (iso: string) => fmt({day: 'numeric', month: 'long', timeZone: 'UTC'}).format(toDate(iso));
+  const when = away.from === away.until ? `on ${day(away.from)}` : away.started ? `until ${day(away.until)}` : `from ${day(away.from)} to ${day(away.until)}`;
+  const link = el('a', '', `Book with ${away.colleague}`);
+  link.href = away.service ? `/book/${encodeURIComponent(away.service)}/` : `/u/${encodeURIComponent(away.page ?? '')}/`;
+  // Inside another website's frame the other page opens on its own.
+  if (window.location.pathname.startsWith('/embed/')) {
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+  }
+  line.replaceChildren(`${away.host ?? 'Your host'} is away ${when}. `, link, '.');
 }
 
 /** The type's colour (`.tag-N`, booking.css) on the picker's root, unless it has one. */

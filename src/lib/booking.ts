@@ -207,9 +207,22 @@ export const BOOKING_LIMITS = {
   paymentHoldMin: 30,
   /** Meeting limits (a day, a week, a month): an empty field = no limit. */
   meetingLimit: {min: 1, max: 9999},
+  /** …and most minutes of meetings a day, a week and a month. */
+  minutesPerDay: {min: 5, max: 1440},
+  minutesPerWeek: {min: 5, max: 10080},
+  minutesPerMonth: {min: 5, max: 44640},
+  /** Limits over several of a host's services together, a host; and the services in one. */
+  limitGroups: 10,
+  /** Calendars a host may connect, links too. */
+  calendars: 5,
+  calendarLabel: 60,
+  limitGroupServices: 100,
   /** Availability schedules: a name's length, and most schedules one host keeps. */
   scheduleName: 60,
   schedulesPerHost: 20,
+  /** Trips a schedule holds, and the windows a team service adds of its own. */
+  trips: 10,
+  extraHours: 50,
   /** Time off: a note's length, the longest single block (days), most upcoming blocks per host. */
   timeOffNote: 80,
   timeOffMaxDays: 366,
@@ -440,6 +453,22 @@ export interface SlotsAnswer {
   from: string;
   to: string;
   days: SlotDay[];
+  /** Its host is away in these days and named a colleague who can be booked then. */
+  away?: AwayNotice | null;
+}
+
+export interface AwayNotice {
+  /** The host's name; null when they show none. */
+  host: string | null;
+  /** The first and last day away, in the service's zone. */
+  from: string;
+  until: string;
+  /** Already away now. */
+  started: boolean;
+  colleague: string;
+  /** The colleague's service of the same name; null = their page instead. */
+  service: string | null;
+  page: string | null;
 }
 
 /** What the booker sees of their own booking. */
@@ -543,8 +572,30 @@ export interface PoolHostInput {
   active?: boolean;
 }
 
-export interface AppointmentAdmin extends AppointmentSummary {
+/** How a service's start times are chosen: every so many minutes, or, on a day with meetings, right next to them. */
+export const START_TIMES = ['STEP', 'FIT'] as const;
+export type StartTimes = (typeof START_TIMES)[number];
+
+/** A team service's own window on one date, on top of its schedule. */
+export interface ExtraHoursInput {
+  /** `YYYY-MM-DD`, in the service's zone. */
+  date: string;
+  start: string;
+  end: string;
+}
+
+/** Days (both included) a schedule's hours are read in another zone. */
+export interface TripInput {
+  from: string;
+  until: string;
+  timezone: string;
+}
+
+export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   slotStepMin: number | null;
+  startTimes: StartTimes;
+  /** Round robin and collective only; else []. */
+  extraHours: ExtraHoursInput[];
   /** Its locations in order (1 to `locations`): addresses, the host's numbers and links in full. */
   locations: AppointmentLocationInput[];
   description: string;
@@ -588,10 +639,6 @@ export interface AppointmentAdmin extends AppointmentSummary {
   movePastDays: number;
   /** Minutes before the start the invitee's own cancel and reschedule close; null = `BOOKING_LIMITS.changeCutoffMin`. */
   cancelCutoffMin: number | null;
-  /** Meeting limits of this appointment, in its time zone (weeks from Monday); null = none. A group slot is one meeting. */
-  maxPerDay: number | null;
-  maxPerWeek: number | null;
-  maxPerMonth: number | null;
   /**
    * The availability schedule its hours come from; null = its own `weeklyHours` / `dateOverrides` in
    * `timezone`. Linked, the schedule's hours and time zone apply (and its own are kept, unused).
@@ -814,11 +861,98 @@ export interface PriceOption {
 }
 
 /** A host's meeting limits across every appointment they host (`GET/PUT /site-api/appointments/host-limits`); null = none. */
-export interface HostLimits {
+export interface HostLimits extends LimitFields {
   hostId: number;
+}
+
+/** What a service, or a host over all their services, takes at most; null = no limit. */
+export interface LimitFields {
   maxPerDay: number | null;
   maxPerWeek: number | null;
   maxPerMonth: number | null;
+  maxPerYear: number | null;
+  /** Minutes of meetings (a group session's once, buffers not counted). */
+  maxMinutesPerDay: number | null;
+  maxMinutesPerWeek: number | null;
+  maxMinutesPerMonth: number | null;
+}
+
+/** Each limit's own bounds and words, the same in the forms and on the server. `more`: under "More limits". */
+export const LIMIT_FIELDS = [
+  {key: 'maxPerDay', label: 'A day', ...BOOKING_LIMITS.meetingLimit, unit: 'meetings', period: 'a day', more: false},
+  {key: 'maxPerWeek', label: 'A week', ...BOOKING_LIMITS.meetingLimit, unit: 'meetings', period: 'a week', more: false},
+  {key: 'maxPerMonth', label: 'A month', ...BOOKING_LIMITS.meetingLimit, unit: 'meetings', period: 'a month', more: false},
+  {key: 'maxPerYear', label: 'Meetings a year', ...BOOKING_LIMITS.meetingLimit, unit: 'meetings', period: 'a year', more: true},
+  {key: 'maxMinutesPerDay', label: 'Minutes a day', ...BOOKING_LIMITS.minutesPerDay, unit: 'minutes of meetings', period: 'a day', more: true},
+  {key: 'maxMinutesPerWeek', label: 'Minutes a week', ...BOOKING_LIMITS.minutesPerWeek, unit: 'minutes of meetings', period: 'a week', more: true},
+  {key: 'maxMinutesPerMonth', label: 'Minutes a month', ...BOOKING_LIMITS.minutesPerMonth, unit: 'minutes of meetings', period: 'a month', more: true},
+] as const satisfies readonly {key: keyof LimitFields; label: string; min: number; max: number; unit: string; period: string; more: boolean}[];
+
+export const limitMessage = (f: (typeof LIMIT_FIELDS)[number]) => `Allow ${f.min} to ${f.max} ${f.unit} ${f.period}, or leave it empty.`;
+
+/** `GET /site-api/why-not/services`: what can be asked about, drafts too. */
+export interface WhyServices {
+  items: {id: number; title: string; status: AppointmentStatus; durations: number[]; hosts: {id: number; name: string}[]}[];
+}
+
+/** Something in the way of a time. `title`: the service, the time off's note, or the calendar. */
+export interface WhyThing {
+  kind: 'booking' | 'held' | 'time_off' | 'calendar';
+  startsAt: string;
+  endsAt: string;
+  title: string | null;
+  /** The client, for whoever may read that booking; else null. */
+  name: string | null;
+}
+
+/** Why a time can't be booked (`GET /site-api/why-not`). */
+export type WhyReason =
+  | {kind: 'draft' | 'host_gone' | 'no_hosts' | 'past' | 'hours' | 'full'}
+  | {kind: 'day_off'; closed: boolean}
+  | {kind: 'too_soon'; opens: string}
+  | {kind: 'too_late'; closes: string}
+  | {kind: 'start_times'; fit: boolean}
+  | {kind: 'clash'; things: WhyThing[]}
+  | {kind: 'limit'; hits: {who: 'service' | 'host' | 'group'; period: 'day' | 'week' | 'month' | 'year'; unit: 'meetings' | 'minutes'; max: number}[]}
+  /** Round robin with equal shares: this host waits until the others catch up. */
+  | {kind: 'ahead'}
+  /** Another host of the team can't, and this viewer may not see why. */
+  | {kind: 'busy'};
+
+export interface WhyHost {
+  id: number;
+  name: string;
+  /** [] = this host is free then. */
+  reasons: WhyReason[];
+}
+
+export interface WhyNot {
+  start: string;
+  end: string;
+  /** The booking page shows this time right now. */
+  offered: boolean;
+  service: {id: number; slug: string; title: string; assignment: Assignment; timezone: string};
+  /** The schedule its hours come from; null = its own hours. `open`: this viewer can open it. */
+  schedule: {id: number; name: string; open: boolean} | null;
+  /** The service's own reasons, first things first. */
+  reasons: WhyReason[];
+  hosts: WhyHost[];
+}
+
+/** One limit of a host over some of their services together (`/site-api/limit-groups`). */
+export interface LimitGroup {
+  id: number;
+  services: {id: number; title: string}[];
+  maxPerDay: number | null;
+  maxPerWeek: number | null;
+  maxPerMonth: number | null;
+}
+
+/** `GET /site-api/limit-groups`: those limits, and the services the host has to choose from. */
+export interface LimitGroups {
+  hostId: number;
+  items: LimitGroup[];
+  services: {id: number; title: string}[];
 }
 
 /** A host's reusable availability (`/site-api/schedules`): appointments link to it. */
@@ -838,6 +972,32 @@ export interface ScheduleSummary {
 export interface ScheduleDetail extends ScheduleSummary {
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
+  /** "I'm in another time zone from … to …", by start. */
+  trips: TripInput[];
+}
+
+/** `GET /site-api/schedules/holidays`: the countries (ISO codes) and the years there are dates for. */
+export interface HolidayCountries {
+  countries: string[];
+  from: number;
+  to: number;
+}
+
+/** …`?country=&years=`: those holidays, by date. */
+export interface HolidayList {
+  country: string;
+  items: {
+    date: string;
+    name: string;
+    /** The regions that keep it; [] = the whole country. */
+    regions: string[];
+  }[];
+}
+
+/** `POST /site-api/schedules/:id/holidays`: dates now closed, and those the schedule already had. */
+export interface HolidaysAdded {
+  added: number;
+  skipped: number;
 }
 
 /** Time a host can't be booked (`/site-api/time-off`): every appointment of that host skips it. */
@@ -848,6 +1008,13 @@ export interface TimeOff {
   endsAt: string;
   /** Private to the host and staff. */
   note: string | null;
+  /** Who clients are sent to meanwhile; null = nobody. */
+  cover: {id: number; name: string} | null;
+}
+
+/** `GET /site-api/time-off/colleagues`: active hosts with something public to book. */
+export interface Colleagues {
+  items: {id: number; name: string}[];
 }
 
 export interface TimeOffPage {
@@ -856,22 +1023,47 @@ export interface TimeOffPage {
   nextCursor: string | null;
 }
 
-/** A host's Google calendar (`GET /site-api/calendars`). */
+/** One calendar of a host: a Google one shared with the site, or a link that is only read. */
+export interface HostCalendar {
+  id: number;
+  kind: 'GOOGLE' | 'LINK';
+  /** Its address in Google (masked for who only looks); a link's is never sent. */
+  calendarId: string | null;
+  /** The name the host gave it, or `''`. */
+  label: string;
+  /** Where a link is from. */
+  provider: 'google' | 'icloud' | 'outlook' | 'fastmail' | 'proton' | null;
+  /** What is in it blocks bookings. */
+  blocks: boolean;
+  /** Services it doesn't block (`appointments.id`). */
+  skips: number[];
+  /** Bookings are added to it (one calendar a host). */
+  addsBookings: boolean;
+  /** Deleting a booking's entry in it cancels the booking. */
+  cancelOnDelete: boolean;
+  /** So many entries disappeared at once that nothing was cancelled and `cancelOnDelete` was turned off. */
+  vanished: number | null;
+  /** Bookings can be written into it (it is shared to make changes, not only to look). */
+  canWrite: boolean;
+  /** Why it can't be read now; the times read last still block bookings. */
+  problem: 'key' | 'api_off' | 'not_shared' | 'link_gone' | 'link_bad' | 'link_big' | null;
+  /** Events in a link that couldn't be understood, so they don't block. */
+  unread: number;
+  syncedAt: string | null;
+}
+
+/** A host's calendars (`GET /site-api/calendars`). */
 export interface CalendarConnection {
-  /** `ready`: the site's key is there, so calendars can be connected; `missing` or `invalid`: the owner adds it first. */
+  /** `ready`: the site's key is there, so Google calendars can be connected; `missing` or `invalid`: the owner adds it first. Links work without. */
   state: 'ready' | 'missing' | 'invalid';
   /** The address a host shares their calendar with. */
   shareWith: string | null;
   /** The site secret the owner adds. */
   secretName: string;
-  calendar: {
-    calendarId: string;
-    /** Bookings are written into it (it is shared to make changes, not only to look). */
-    canWrite: boolean;
-    /** Why it can't be read now; the times read last still block bookings. */
-    problem: 'key' | 'api_off' | 'not_shared' | null;
-    syncedAt: string | null;
-  } | null;
+  /** At most `BOOKING_LIMITS.calendars`, oldest first. */
+  calendars: HostCalendar[];
+  /** The services a calendar may skip: the host's own, and team services they are in. */
+  services: {id: number; title: string}[];
 }
 
 export interface BookingSettings {

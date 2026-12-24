@@ -90,10 +90,12 @@ export function Appointments() {
   // button below is always shown). Open the drawer, then drop the param so a reload
   // or Back does not open it again.
   useEffect(() => {
-    if (params.new !== 1) return;
-    if (!readOnly) setDrawer('new');
+    if (params.new !== 1 && !params.edit && !params.limits) return;
+    if (params.edit) setDrawer(params.edit);
+    else if (params.limits) setLimitsOpen(true);
+    else if (!readOnly) setDrawer('new');
     void navigate({to: '/appointments', search: {}, replace: true});
-  }, [params.new, navigate, readOnly]);
+  }, [params.new, params.edit, params.limits, navigate, readOnly]);
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['appointments']});
   const setStatus = useMutation({

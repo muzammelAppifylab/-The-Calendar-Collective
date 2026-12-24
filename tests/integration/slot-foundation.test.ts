@@ -176,7 +176,7 @@ describe.skipIf(!DATABASE_URL)('slot foundation (integration, real Postgres)', (
     expect(await startsOn('call-b', addDays(today(), 2))).toContain(slot(14));
     const saved = await host.request('PUT', '/site-api/appointments/host-limits', {maxPerDay: 1, maxPerWeek: null, maxPerMonth: ''});
     expect(saved.status).toBe(200);
-    expect(saved.json.limits).toEqual({hostId: await userId('host@example.test'), maxPerDay: 1, maxPerWeek: null, maxPerMonth: null});
+    expect(saved.json.limits).toEqual({hostId: await userId('host@example.test'), maxPerDay: 1, maxPerWeek: null, maxPerMonth: null, maxPerYear: null, maxMinutesPerDay: null, maxMinutesPerWeek: null, maxMinutesPerMonth: null});
     expect((await new Browser(app, '198.51.100.58').post('/site-api/bookings', guest({appointment: 'call-a'}))).status).toBe(201);
     expect(await startsOn('call-b', addDays(today(), 2))).toEqual([]);
     expect((await new Browser(app, '198.51.100.59').post('/site-api/bookings', guest({appointment: 'call-b', start: slot(15), email: 'b@example.test'}))).status).toBe(409);
@@ -195,7 +195,7 @@ describe.skipIf(!DATABASE_URL)('slot foundation (integration, real Postgres)', (
     // A host: their own only. Another host's id answers 404, as if there were none.
     const own = await host.get('/site-api/appointments/host-limits');
     expect(own.status).toBe(200);
-    expect(own.json.limits).toEqual({hostId, maxPerDay: null, maxPerWeek: null, maxPerMonth: null});
+    expect(own.json.limits).toEqual({hostId, maxPerDay: null, maxPerWeek: null, maxPerMonth: null, maxPerYear: null, maxMinutesPerDay: null, maxMinutesPerWeek: null, maxMinutesPerMonth: null});
     expect((await host.get(`/site-api/appointments/host-limits?hostId=${adminId}`)).status).toBe(404);
     expect((await host.request('PUT', '/site-api/appointments/host-limits', {hostId: adminId, maxPerDay: 2})).status).toBe(404);
     expect(await db.hostProfile.count()).toBe(0);

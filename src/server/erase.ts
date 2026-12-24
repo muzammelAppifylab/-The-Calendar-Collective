@@ -52,7 +52,7 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
       -- Only bookings of a host who connected one: an erased booking's run does that and nothing else (effects.ts).
       fx AS (${enqueueFrom(Prisma.sql`(
         SELECT b."id", b."version" FROM "bookings" b
-        WHERE b."id" IN (SELECT h."booking_id" FROM "booking_hosts" h JOIN "host_calendars" c ON c."host_id" = h."host_id" WHERE h."booking_id" = ANY(${ids}::int[]))
+        WHERE b."id" IN (SELECT h."booking_id" FROM "booking_hosts" h JOIN "connected_calendars" c ON c."host_id" = h."host_id" AND c."kind" = 'GOOGLE' WHERE h."booking_id" = ANY(${ids}::int[]))
       )`)}),
       o AS (UPDATE "orders" SET "email" = NULL, "user_id" = NULL, "updated_at" = now() WHERE "checkout_id" = ANY(${checkouts}::text[]))
       UPDATE "bookings" SET
