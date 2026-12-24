@@ -9,7 +9,7 @@ export interface Language {
   dir: 'ltr' | 'rtl';
   /** For dates, times, lists and money (Intl). */
   tag: string;
-  /** Added to a visitor's own tag of this language too: Arabic always with the calendar and digits its clocks and prices use. */
+  /** Added to a visitor's own tag of this language too: Arabic and Bangla always with the digits their clocks and prices use. */
   ext?: string;
   /** Its short names of the days don't fit the head of a month: one letter each. */
   narrowDays?: boolean;
@@ -24,6 +24,7 @@ export const LANGUAGES = {
   'pt-BR': {name: 'Português do Brasil', dir: 'ltr', tag: 'pt-BR'},
   it: {name: 'Italiano', dir: 'ltr', tag: 'it'},
   nl: {name: 'Nederlands', dir: 'ltr', tag: 'nl'},
+  bn: {name: 'বাংলা', dir: 'ltr', tag: 'bn-u-nu-latn', ext: 'u-nu-latn', narrowDays: true},
 } as const satisfies Record<string, Language>;
 
 export type Lang = keyof typeof LANGUAGES;

@@ -7,8 +7,9 @@ import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cut
 import {emailRefusal} from '../src/lib/booking-page';
 import {joinWords} from '../src/lib/choose-hosts';
 import {eventDay, eventHour, eventWhen, zoneText} from '../src/lib/events';
-import {formatDate} from '../src/lib/format';
+import {formatDate, formatMoney} from '../src/lib/format';
 import {texts as ar} from '../src/lib/i18n/ar';
+import {texts as bn} from '../src/lib/i18n/bn';
 import {texts as de} from '../src/lib/i18n/de';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
@@ -21,7 +22,7 @@ import {type Entry, fill, type LanguageTexts, translator} from '../src/lib/i18n/
 import {toPayText} from '../src/lib/prices';
 import {bookingLanguage, clientLanguage, english, pageLanguage} from '../src/server/client-language';
 
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR, it: itTexts, nl};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR, it: itTexts, nl, bn};
 const OTHERS = LANGS.filter(lang => lang !== 'en');
 const keys = Object.keys(en.all);
 const wordings = (entry: Entry) => (typeof entry === 'string' ? [entry] : Object.values(entry));
@@ -193,6 +194,14 @@ describe('saying a text', () => {
       days: {0: '0 dagen', 1: '1 dag', 2: '2 dagen'},
       date: '4 januari 2027',
     },
+    {
+      lang: 'bn',
+      own: {wordHost: 'প্রশিক্ষক', wordGuest: 'সঙ্গী'},
+      host: 'এখন আপনার প্রশিক্ষক হলেন Ben।',
+      guests: 'সঙ্গী',
+      days: {0: '0 দিন', 1: '1 দিন', 2: '2 দিন'},
+      date: '4 জানুয়ারি, 2027',
+    },
   ] as const)('says a role word, a number and a date in $lang', ({lang, own, host, guests, days, date}) => {
     const {t} = clientLanguage(lang, {...own, wordEvent: null});
     expect(t('mail.hostNow', {name: 'Ben'})).toBe(host);
@@ -316,6 +325,13 @@ describe('which language', () => {
     expect(Object.keys(page.texts.texts).sort()).toEqual(['form.failed', ...Object.keys(en.scripts!).filter(k => k.startsWith('poll.'))].sort());
     expect(page.texts.texts['poll.save']).toBe(es.scripts!['poll.save']);
     expect(pageLanguage(new Request('https://a.test/services/'), settings, null, []).texts.texts).toEqual({});
+  });
+
+  it('writes numbers, prices and clocks of Bangla in the same digits', () => {
+    const {t} = clientLanguage('bn');
+    const said = [t('span.days', {count: 14}), formatMoney(123450, 'BDT', t.tag), new Intl.DateTimeFormat(t.tag, {dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC'}).format(new Date(0))];
+    for (const text of said) expect(text).toMatch(/[0-9]/);
+    expect([...keys.flatMap(key => wordings(bn.all[key]!)), ...said].join(' ')).not.toMatch(/[০-৯]/);
   });
 
   it('writes dates in ways Intl knows', () => {

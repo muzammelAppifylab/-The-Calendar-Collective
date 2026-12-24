@@ -132,7 +132,7 @@ body[data-bare] .book-page {
 }
 
 /* Letters that join up fall apart when they are spaced or capitalised. */
-[lang='ar'] :is(h1, h2, h3, .t-label, .cal-weekday, .cal-week-name, .agenda-day, .date-ticket-wd, .ms-embed-foot, .bk-ticket-month, .bk-pass-grid dt) {
+:is([lang='ar'], [lang='bn']) :is(h1, h2, h3, .t-label, .cal-weekday, .cal-week-name, .agenda-day, .date-ticket-wd, .ms-embed-foot, .bk-ticket-month, .bk-pass-grid dt) {
   letter-spacing: normal;
 }
 
