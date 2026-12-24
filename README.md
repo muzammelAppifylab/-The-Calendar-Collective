@@ -15,14 +15,38 @@ It is a template for EzyStudio, built to match Calendly and Cal.com.
 
 | | Features |
 | --- | --- |
-| ✅ Built | **108** |
-| 📱 Phone app: a paid EzyStudio add-on, made separately | 1 |
-| 🔑 Needs the owner's account at another company (SMS, Zoom, WhatsApp and more) | 16 |
-| 🛠 Needs work in EzyStudio first (one-click Google and Outlook calendars, coupons and more) | 18 |
-| ➖ Left out: not a fit | 4 |
+| 🟩 Built | **108** |
+| 🟪 Phone app: a paid EzyStudio add-on, made separately | 1 |
+| 🟨 Needs the owner's account at another company (SMS, Zoom, WhatsApp and more) | 16 |
+| 🟥 Needs work in EzyStudio first (one-click Google and Outlook calendars, coupons and more) | 18 |
+| ⬜ Left out: not a fit | 4 |
 
 All 1,540 automatic tests pass. **It has not run on a real site yet:** a real payment, email, online meeting and
 Google calendar still need a try.
+
+**Jump to:** [the big chart](#the-big-chart) · [all 147 features](#all-147-features)
+
+## The big chart
+
+One square is one feature.
+
+🟩 built · 🟪 phone app, a paid add-on · 🟨 needs the owner's account at another company · 🟥 needs EzyStudio first · ⬜ left out
+
+| Topic | Built | Every feature |
+| --- | --- | --- |
+| [Ways to book](#ways-to-book) | 20 of 20 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+| [Booking page and form](#booking-page-and-form) | 18 of 19 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨 |
+| [Changes, limits and no-shows](#changes-limits-and-no-shows) | 12 of 12 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
+| [Time and calendars](#time-and-calendars) | 17 of 22 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟥🟥🟥🟥 |
+| [Online meetings](#online-meetings) | 2 of 8 | 🟩🟩🟨🟨🟥🟥🟥🟥 |
+| [Emails and messages](#emails-and-messages) | 11 of 15 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟥 |
+| [Payments](#payments) | 5 of 10 | 🟩🟩🟩🟩🟩🟥🟥🟥🟥🟥 |
+| [Teams and routing](#teams-and-routing) | 7 of 8 | 🟩🟩🟩🟩🟩🟩🟩🟨 |
+| [Contacts and reports](#contacts-and-reports) | 7 of 10 | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟥 |
+| [Connections and AI](#connections-and-ai) | 3 of 9 | 🟩🟩🟩🟨🟨🟨🟨🟨🟨 |
+| [Staff, sign-in and privacy](#staff-sign-in-and-privacy) | 6 of 10 | 🟩🟩🟩🟩🟩🟩🟥🟥🟥⬜ |
+| [Apps](#apps) | 0 of 4 | 🟪⬜⬜⬜ |
+| **All** | **108 of 147** | |
 
 ## What a business can do
 
@@ -40,13 +64,225 @@ Google calendar still need a try.
 
 *The screenshots use made-up people and bookings.*
 
+## All 147 features
+
+**EzyStudio** says if the platform gives what the feature needs. **To do** is what must happen before we have it.
+Everything marked ✅ is built, and still needs a try on a real site.
+
+### Ways to book
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 1 | One-to-one | ✅ Yes | ✅ Yes | – |
+| 2 | Group (many clients, one time) | ✅ Yes | ✅ Yes | – |
+| 3 | Collective (all hosts together) | ✅ Yes | ✅ Yes | – |
+| 4 | Round robin, by free time or equal share | ✅ Yes | ✅ Yes | – |
+| 5 | One fixed host plus one rotating host | ✅ Yes | ✅ Yes | – |
+| 6 | Single-use links | ✅ Yes | ✅ Yes | – |
+| 7 | One-off meeting with its own length and place | ✅ Yes | ✅ Yes | – |
+| 8 | Meeting polls | ✅ Yes | ✅ Yes | – |
+| 9 | Staff book outside working hours | ✅ Yes | ✅ Yes | – |
+| 10 | Offer times inside an email | ✅ Yes | ✅ Yes | – |
+| 11 | Book straight from a contact | ✅ Yes | ✅ Yes | – |
+| 12 | Recurring bookings (weekly, monthly) | ✅ Yes | ✅ Yes | – |
+| 13 | Host must approve a booking | ✅ Yes | ✅ Yes | – |
+| 14 | Host approves each seat in a group | ✅ Yes | ✅ Yes | – |
+| 15 | Client offers several times, host picks one | ✅ Yes | ✅ Yes | – |
+| 16 | Instant meeting: "Connect now" | ✅ Yes | ✅ Yes | – |
+| 17 | Several services back to back in one booking | ✅ Yes | ✅ Yes | – |
+| 18 | Client chooses several hosts in one link | ✅ Yes | ✅ Yes | – |
+| 19 | Waiting list | ✅ Yes | ✅ Yes | – |
+| 20 | Events with a sign-up page, agenda and tickets | ✅ Yes | ✅ Yes | – |
+
+### Booking page and form
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 21 | Several lengths, own link name, secret events | ✅ Yes | ✅ Yes | – |
+| 22 | Questions on the booking form | ✅ Yes | ✅ Yes | – |
+| 23 | Client proves their email with a code | ✅ Yes | ✅ Yes | – |
+| 24 | Booking page and emails in other languages | ✅ Yes | ✅ Yes | – |
+| 25 | Links with the client's name filled in | ✅ Yes | ✅ Yes | – |
+| 26 | Campaign (UTM) tags saved on the booking | ✅ Yes | ✅ Yes | – |
+| 27 | Finish the booking inside the embed | ✅ Yes | ✅ Yes | – |
+| 28 | Own logo and colours, no Calendly name | ✅ Yes | ✅ Yes | – |
+| 29 | Own thank-you page with booking details passed on | ✅ Yes | ✅ Yes | – |
+| 30 | Questions that show only after a certain answer | ✅ Yes | ✅ Yes | – |
+| 31 | Allow or refuse email domains per service | ✅ Yes | ✅ Yes | – |
+| 32 | Hide the address until the client has booked | ✅ Yes | ✅ Yes | – |
+| 33 | Hold a time while the client fills in the form | ✅ Yes | ✅ Yes | – |
+| 34 | Week and column views, own first day of the week | ✅ Yes | ✅ Yes | – |
+| 35 | Dark booking page, and a banner per service | ✅ Yes | ✅ Yes | – |
+| 36 | 12 or 24 hour switch for clients | ✅ Yes | ✅ Yes | – |
+| 37 | Show seats left | ✅ Yes | ✅ Yes | – |
+| 38 | Own words for "Organizer", "Guest", "Event" | ✅ Yes | ✅ Yes | – |
+| 39 | Book with a phone number, no email | ❌ No | 🔑 Allowed, with the owner's account | Build SMS first, then this |
+
+### Changes, limits and no-shows
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 40 | Block a person from booking | ✅ Yes | ✅ Yes | – |
+| 41 | Own cancellation policy text | ✅ Yes | ✅ Yes | – |
+| 42 | "Yes, I'm coming" button | ✅ Yes | ✅ Yes | – |
+| 43 | Limit how many upcoming bookings one client has | ✅ Yes | ✅ Yes | – |
+| 44 | Move a booking to another host; pick the host when staff book | ✅ Yes | ✅ Yes | – |
+| 45 | Ask the client to choose a new time | ✅ Yes | ✅ Yes | – |
+| 46 | Turn off cancelling or moving, each by itself | ✅ Yes | ✅ Yes | – |
+| 47 | Let a client move a visit that has passed | ✅ Yes | ✅ Yes | – |
+| 48 | Add or remove guests after booking | ✅ Yes | ✅ Yes | – |
+| 49 | Act on many bookings at once | ✅ Yes | ✅ Yes | – |
+| 50 | Drag a booking to a new time in the calendar | ✅ Yes | ✅ Yes | – |
+| 51 | No-show mark for each guest and for the host | ✅ Yes | ✅ Yes | – |
+
+### Time and calendars
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 52 | Fixed date range, and a locked time zone | ✅ Yes | ✅ Yes | – |
+| 53 | Hours, schedules, gaps, notice, special days | ✅ Yes | ✅ Yes | – |
+| 54 | Limits per day, week, month | ✅ Yes | ✅ Yes | – |
+| 55 | Holiday list per country | ✅ Yes | ✅ Yes | – |
+| 56 | Several calendars per host | ✅ Yes | ✅ Yes | – |
+| 57 | Deleting the calendar entry cancels the booking | ✅ Yes | ✅ Yes | – |
+| 58 | Time off sends clients to a colleague | ✅ Yes | ✅ Yes | – |
+| 59 | Travel schedule: another time zone for a trip | ✅ Yes | ✅ Yes | – |
+| 60 | Extra time window for a team service | ✅ Yes | ✅ Yes | – |
+| 61 | Start times that fit around busy gaps | ✅ Yes | ✅ Yes | – |
+| 62 | Limit total minutes, and limits per year | ✅ Yes | ✅ Yes | – |
+| 63 | Limit per host for a chosen set of services | ✅ Yes | ✅ Yes | – |
+| 64 | "Why can't people book this time?" tool | ✅ Yes | ✅ Yes | – |
+| 65 | Tell the owner when visitors find no free time | ✅ Yes | ✅ Yes | – |
+| 66 | Read busy times from a calendar link (ICS) | ✅ Yes | ✅ Yes | – |
+| 67 | Choose which calendars block which service | ✅ Yes | ✅ Yes | – |
+| 68 | Own title and text in calendar entries | ✅ Yes | ✅ Yes | – |
+| 69 | Connect the whole team's calendars at once | ❌ No | 🔑 Allowed, with the owner's account | Connect through the company's Google or Microsoft admin |
+| 70 | Real calendar invites for clients and guests | ❌ No | 🟡 Only a link to the calendar file | EzyStudio: email attachments, and a rule for emailing guests |
+| 71 | Google Calendar in one click | ❌ No | 🟡 By hand only: the host shares the calendar | EzyStudio: a Google connection |
+| 72 | Outlook and Microsoft 365 | ❌ No | 🟡 One company only, with its own key | EzyStudio: a Microsoft connection |
+| 73 | Apple and other calendars (CalDAV) | ❌ No | ❌ No | EzyStudio: a calendar connection |
+
+### Online meetings
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 74 | Each rotating host has their own place or link | ✅ Yes | ✅ Yes | – |
+| 75 | A room without a booking | ✅ Yes | ✅ Yes | – |
+| 76 | Zoom links | ❌ No | 🔑 Allowed, with the owner's account | Connect Zoom |
+| 77 | Webex and GoTo Meeting links | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
+| 78 | Google Meet links | ❌ No | 🟡 By hand only: the host pastes a link | EzyStudio: a Google connection |
+| 79 | Microsoft Teams links | ❌ No | 🟡 By hand only: the host pastes a link | EzyStudio: a Microsoft connection |
+| 80 | Notetaker: recording, transcript, recap | ❌ No | ❌ No. It can record, but makes no transcript | EzyStudio: transcripts |
+| 81 | Send people to a page after the call | ❌ No | ❌ No | EzyStudio: a setting on the meeting room |
+
+### Emails and messages
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 82 | Emails: booked, moved, cancelled | ✅ Yes | ✅ Yes | – |
+| 83 | Reminders and follow-ups with own text | ✅ Yes | ✅ Yes | – |
+| 84 | Remind people who didn't finish booking | ✅ Yes | ✅ Yes | – |
+| 85 | Email many contacts | ✅ Yes | ✅ Yes | – |
+| 86 | Automatic messages for contacts | ✅ Yes | ✅ Yes | – |
+| 87 | Message flows with "only if" steps | ✅ Yes | ✅ Yes | – |
+| 88 | More triggers, and a fixed address | ✅ Yes | ✅ Yes | – |
+| 89 | Put booking answers in a message | ✅ Yes | ✅ Yes | – |
+| 90 | Reply address per service | ✅ Yes | ✅ Yes | – |
+| 91 | Each host picks which notices they get | ✅ Yes | ✅ Yes | – |
+| 92 | Monthly summary email | ✅ Yes | ✅ Yes | – |
+| 93 | SMS | ❌ No | 🔑 Allowed, with the owner's account | Connect Twilio or a similar SMS company |
+| 94 | Notices in Slack or Teams chat | ❌ No | 🔑 Allowed, with the owner's account | Connect Slack. Check the rules for Teams chat |
+| 95 | WhatsApp reminders | ❌ No | 🔑 Allowed, with the owner's account | Connect WhatsApp Business. Reminder texts need approval |
+| 96 | Send from the host's own Gmail or Outlook | ❌ No | ❌ No | EzyStudio: Google and Microsoft connections |
+
+### Payments
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 97 | Pay without making an account | ✅ Yes | ✅ Yes | – |
+| 98 | Payment links for other work | ✅ Yes | ✅ Yes | – |
+| 99 | Packages of prepaid sessions | ✅ Yes | ✅ Yes | – |
+| 100 | A price for each length | ✅ Yes | ✅ Yes | – |
+| 101 | "Pay at the location" | ✅ Yes | ✅ Yes | – |
+| 102 | Coupons | ❌ No | 🟡 Some owners only: own Stripe, Ezypay or PayPal | EzyStudio: a changed amount at checkout |
+| 103 | Invoices | ❌ No | 🟡 Some owners only: own Stripe | EzyStudio: invoices for a site's customers |
+| 104 | No-show fee on a saved card | ❌ No | 🟡 Some owners only: own Stripe | EzyStudio: saved cards |
+| 105 | Refund by rule | ❌ No | 🟡 Some owners only: own Stripe or PayPal | EzyStudio: let a site refund |
+| 106 | Paid extras on the booking form | ❌ No | 🟡 Some owners only: own Stripe, Ezypay or PayPal | EzyStudio: a changed amount at checkout |
+
+### Teams and routing
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 107 | Routing forms | ✅ Yes | ✅ Yes | – |
+| 108 | Managed events: an admin template with locked parts | ✅ Yes | ✅ Yes | – |
+| 109 | Groups with their own admins | ✅ Yes | ✅ Yes | – |
+| 110 | Team page | ✅ Yes | ✅ Yes | – |
+| 111 | Give one host more bookings than another, by percent | ✅ Yes | ✅ Yes | – |
+| 112 | Match a client to staff by skill or language | ✅ Yes | ✅ Yes | – |
+| 113 | Routing checks and history | ✅ Yes | ✅ Yes | – |
+| 114 | Route by HubSpot or Salesforce owner | ❌ No | 🔑 Allowed, with the owner's account | Connect HubSpot or Salesforce first, then this |
+
+### Contacts and reports
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 115 | Contact profiles with history | ✅ Yes | ✅ Yes | – |
+| 116 | Own fields, lists and reminders on a contact | ✅ Yes | ✅ Yes | – |
+| 117 | Opportunities pipeline | ✅ Yes | ✅ Yes | – |
+| 118 | Popular times in the reports | ✅ Yes | ✅ Yes | – |
+| 119 | CSV download | ✅ Yes | ✅ Yes | – |
+| 120 | Client rates the visit | ✅ Yes | ✅ Yes | – |
+| 121 | Import contacts, group them by company | ✅ Yes | ✅ Yes | – |
+| 122 | AI summary of a contact | ❌ No | 🔑 Allowed, with the owner's account | Design it, choose an AI company |
+| 123 | Import from Calendly | ❌ No | 🔑 Allowed, with the owner's account | Check Calendly's rules, then build |
+| 124 | Google Analytics and Meta Pixel | ❌ No | 🟡 Partial numbers only | EzyStudio: allow these scripts |
+
+### Connections and AI
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 125 | Webhooks | ✅ Yes | ✅ Yes | – |
+| 126 | Public API with keys | ✅ Yes | ✅ Yes | – |
+| 127 | AI assistants can book (MCP) | ✅ Yes | ✅ Yes | – |
+| 128 | Zapier | ❌ No | 🔑 Allowed, with the owner's account | Check Zapier's rules, then connect |
+| 129 | HubSpot and Mailchimp | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
+| 130 | Salesforce, Marketo, Pardot | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
+| 131 | Microsoft Dynamics, Power Automate | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
+| 132 | AI helper | ❌ No | 🔑 Allowed, with the owner's account | Design it, choose an AI company |
+| 133 | AI phone agent | ❌ No | 🔑 Allowed, with the owner's account | Choose a phone AI company and check its rules |
+
+### Staff, sign-in and privacy
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 134 | Users and roles | ✅ Yes | ✅ Yes | – |
+| 135 | Audit log | ✅ Yes | ✅ Yes | – |
+| 136 | Delete a client's data | ✅ Yes | ✅ Yes | – |
+| 137 | Delete a client's data by API | ✅ Yes | ✅ Yes | – |
+| 138 | Two-step sign-in | ✅ Yes | ✅ Yes | – |
+| 139 | Sign out of every device | ✅ Yes | ✅ Yes | – |
+| 140 | Company sign-in (SAML) | ❌ No | ❌ No | EzyStudio: add it to sign-in |
+| 141 | Automatic staff accounts (SCIM) | ❌ No | ❌ No | EzyStudio: add it to sign-in |
+| 142 | Admin signs in as a staff member to help | ❌ No | ❌ No | EzyStudio: add it to sign-in |
+| 143 | Domain control | ➖ Left out | – | Nothing. Made for one shared service, not one site per business |
+
+### Apps
+
+| # | Feature | In our template | EzyStudio supports it | To do |
+| --- | --- | --- | --- | --- |
+| 144 | iPhone and Android app | ❌ No | ✅ Yes, a paid add-on | Decide if we offer it, then make the app |
+| 145 | Public marketplace of hosts | ➖ Left out | – | Nothing. Made for one shared service, not one site per business |
+| 146 | Mac app | ➖ Left out | – | Nothing. A separate product |
+| 147 | Browser extensions and Outlook add-in | ➖ Left out | – | Nothing. A separate product for each browser |
+
 ## Read more
 
 | Page | What it tells you |
 | --- | --- |
 | [What is new](docs/WHAT-IS-NEW.md) | What each new part does for a business, and the decisions we need |
 | [Status](docs/STATUS.md) | What is done, what is left, and what EzyStudio doesn't have yet |
-| [All 147 features](docs/FEATURE-LIST.md) | The full list, one by one |
+| [Feature list for the team](docs/FEATURE-LIST.md) | The same 147, with sizes, notes and sources |
 
 ---
 
