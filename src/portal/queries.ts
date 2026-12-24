@@ -423,6 +423,13 @@ export const popularTimesQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.popularTimes(f).then(r => r.popular),
   });
 
+/** What clients gave the visits of the same range and filters. */
+export const ratingsQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', 'ratings', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.ratings(f).then(r => r.ratings),
+  });
+
 /** `/dashboard/contacts`: the people who booked or were added, keyset paged, the filter in the key. */
 export const contactsQuery = (filter: ContactFilter) =>
   infiniteQueryOptions({
@@ -450,6 +457,29 @@ export const latestExportQuery = (kind: ExportKind) =>
   });
 
 /** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
+/** Payment links, newest first (the Payments screen). */
+export const payLinksQuery = (show: string) =>
+  infiniteQueryOptions({
+    queryKey: ['pay-links', 'list', show],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.payLinks(show, pageParam),
+    getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
+  });
+export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
+/** Packages of prepaid visits (the Payments screen), what one can cover, who bought it, and one that was bought. */
+export const packagesQuery = queryOptions({queryKey: ['packages', 'list'], queryFn: () => bookingApi.packages()});
+export const packageServicesQuery = queryOptions({queryKey: ['packages', 'services'], queryFn: () => bookingApi.packageServices()});
+export const packageBuyersQuery = (id: number) =>
+  infiniteQueryOptions({
+    queryKey: ['packages', 'buyers', id],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({pageParam}) => bookingApi.packageBuyers(id, pageParam),
+    getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
+  });
+export const boughtPackageQuery = (id: number) => queryOptions({queryKey: ['packages', 'bought', id], queryFn: () => bookingApi.boughtPackage(id)});
+export const myPackagesQuery = queryOptions({queryKey: ['my-packages'], queryFn: () => bookingApi.myPackages()});
+export const payLinkQuery = (id: number) => queryOptions({queryKey: ['pay-links', 'one', id], queryFn: () => bookingApi.payLink(id)});
+
 export const paymentsQuery = queryOptions({
   queryKey: ['payments'],
   queryFn: () => bookingApi.payments(),

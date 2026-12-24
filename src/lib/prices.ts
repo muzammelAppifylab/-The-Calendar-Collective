@@ -1,0 +1,89 @@
+/**
+ * What a service costs, from its price keys. A price for a length (`lengthPrices`) replaces the service's own prices
+ * for a booking of that length. Every place that shows or charges a price asks here; the amount itself is always the
+ * catalogue's. Browser-safe and pure.
+ */
+import {formatMoney} from './format';
+
+/** The one price of a length (one of the service's `durationOptions`). */
+export interface LengthPrice {
+  minutes: number;
+  priceKey: string;
+}
+
+export interface Priced {
+  priceKeys: readonly string[];
+  lengthPrices: readonly LengthPrice[];
+}
+
+/** The prices a booking of `minutes` may be charged: that length's own, else the service's; [] = that length is free. */
+export function pricesOf(a: Priced, minutes: number): string[] {
+  const own = a.lengthPrices.find(p => p.minutes === minutes);
+  return own ? [own.priceKey] : [...a.priceKeys];
+}
+
+/** It asks for money for at least one of its lengths. */
+export const isPriced = (a: Priced): boolean => a.priceKeys.length > 0 || a.lengthPrices.length > 0;
+
+/** Every price key any of its lengths can charge, each once (what a "from" price is the lowest of). */
+export const allPrices = (a: Priced, lengths: readonly number[]): string[] => [...new Set(lengths.flatMap(minutes => pricesOf(a, minutes)))];
+
+/** Whether some of its lengths cost nothing while others do. */
+export const partlyFree = (a: Priced, lengths: readonly number[]): boolean => isPriced(a) && lengths.some(minutes => !pricesOf(a, minutes).length);
+
+/** Only prices of lengths it offers, and only while there is a choice of lengths. */
+export const keepOffered = (list: readonly LengthPrice[], lengths: readonly number[]): LengthPrice[] =>
+  lengths.length > 1 ? lengths.flatMap(minutes => list.find(p => p.minutes === minutes) ?? []) : [];
+
+/** A price as the catalogue gives it. */
+export interface ShownPrice {
+  key: string;
+  name: string;
+  amountCents: number;
+  currency: string;
+}
+
+/** What these prices come to: "£45.00", "From £30.00", "Free" for none; null when the catalogue can't be read right now. */
+function fromText(keys: readonly string[], byKey: ReadonlyMap<string, ShownPrice>): string | null {
+  if (!keys.length) return 'Free';
+  const shown = keys.flatMap(key => byKey.get(key) ?? []);
+  const cheapest = [...shown].sort((x, y) => x.amountCents - y.amountCents)[0];
+  return cheapest ? `${shown.length > 1 ? 'From ' : ''}${formatMoney(cheapest.amountCents, cheapest.currency, 'en-GB')}` : null;
+}
+
+/** A service's price in a few words: "Free", "£45.00", "From £30.00", "Free or from £30.00", "Paid" when it can't be read. */
+export function priceText(a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>): string {
+  const text = fromText(allPrices(a, lengths), byKey) ?? 'Paid';
+  return partlyFree(a, lengths) ? `Free or ${text === 'Paid' ? 'paid' : text.replace(/^From/, 'from')}` : text;
+}
+
+/** What one length costs, for the booking page's script. */
+export interface LengthCost {
+  minutes: number;
+  /** "Free", "£45.00", "From £30.00" or "Paid". */
+  text: string;
+  /** Its price keys: [] = free, several = the client picks one. */
+  keys: string[];
+}
+
+export const lengthCosts = (a: Priced, lengths: readonly number[], byKey: ReadonlyMap<string, ShownPrice>): LengthCost[] =>
+  lengths.map(minutes => {
+    const keys = pricesOf(a, minutes);
+    return {minutes, text: fromText(keys, byKey) ?? 'Paid', keys};
+  });
+
+/** The booking form's button for a price: it says the amount when there is only one. `later`: they pay at the location. */
+export const payLabel = (cost: Pick<LengthCost, 'text' | 'keys'>, later = false): string =>
+  !cost.keys.length || later ? 'Confirm booking' : cost.keys.length === 1 && cost.text !== 'Paid' ? `Continue to payment · ${cost.text}` : 'Continue to payment';
+
+/** Where a priced service is paid: on the site when booking, at the visit, or as the client picks (`appointments.pay_where`). */
+export const PAY_WHERE = ['ONLINE', 'LOCATION', 'CHOICE'] as const;
+export type PayWhere = (typeof PAY_WHERE)[number];
+
+/** How a payment at the location was made. */
+export const PAID_HOW = ['cash', 'card', 'other'] as const;
+export type PaidHow = (typeof PAID_HOW)[number];
+export const PAID_HOW_LABELS: Record<PaidHow, string> = {cash: 'Cash', card: 'Card', other: 'Another way'};
+
+/** "Always the same words": the page, the emails and the dashboard say it alike. */
+export const toPayText = (amount: string) => `To pay at the location: ${amount}`;

@@ -25,7 +25,7 @@ export type SubmitResult =
 
 interface Options {
   rules: Record<string, Rule[]>;
-  pendingLabel: string;
+  pendingLabel: string | (() => string);
   submit: (values: Record<string, string>) => Promise<SubmitResult>;
   /** Called after a success that did not redirect (e.g. to swap the form for a message). */
   done?: (message: string | undefined) => void;
@@ -194,7 +194,7 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
       const spinner = document.createElement('span');
       spinner.className = 'spinner';
       spinner.setAttribute('aria-hidden', 'true');
-      button.append(spinner, document.createTextNode(options.pendingLabel));
+      button.append(spinner, document.createTextNode(typeof options.pendingLabel === 'string' ? options.pendingLabel : options.pendingLabel()));
     } else {
       button.removeAttribute('aria-busy');
       button.innerHTML = idle;

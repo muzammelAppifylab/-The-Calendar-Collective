@@ -9,6 +9,8 @@ import {bookingApi} from '../booking-api';
 import {copyText, formatMoney} from '../booking-shared';
 import {paymentsQuery, pricesQuery} from '../queries';
 import {when} from '../shared';
+import {PackagesPanel} from './packages';
+import {PayLinksPanel} from './pay-links';
 import {
   Badge,
   Button,
@@ -23,6 +25,7 @@ import {
   Notice,
   PageHeader,
   RadioCards,
+  Tabs,
   useConfirm,
   useForm,
   useToast,
@@ -199,6 +202,7 @@ export function Payments() {
   const {data, error, isLoading} = useQuery(paymentsQuery);
   const [choice, setChoice] = useState<PaymentChoice | null>(null);
   const [drawer, setDrawer] = useState(false);
+  const [tab, setTab] = useState<'setup' | 'links' | 'packages'>('setup');
 
   useEffect(() => {
     if (data) setChoice(data.provider);
@@ -268,11 +272,8 @@ export function Payments() {
     },
   ];
 
-  return (
-    <div className="app-page">
-      <PageHeader title="Payments" description="Choose how paid bookings are paid." />
-      {!canManage && <Notice tone="info">You can look at this page but not change it.</Notice>}
-
+  const setup = (
+    <div className="tab-stack">
       <Card
         title="Payment provider"
         description="New paid bookings use the provider picked here. Bookings already paid stay with the provider they were paid with."
@@ -319,6 +320,25 @@ export function Payments() {
       )}
 
       {data.provider === 'platform' && <PlatformPrices />}
+    </div>
+  );
+
+  return (
+    <div className="app-page">
+      <PageHeader title="Payments" description="How you are paid, payment links and packages." />
+      {!canManage && <Notice tone="info">You can look at this page but not change it.</Notice>}
+
+      <Tabs
+        label="Payments"
+        value={tab}
+        onChange={setTab}
+        items={[
+          {value: 'setup', label: 'Set up'},
+          {value: 'links', label: 'Payment links'},
+          {value: 'packages', label: 'Packages'},
+        ]}>
+        {tab === 'links' ? <PayLinksPanel canManage={canManage} /> : tab === 'packages' ? <PackagesPanel canManage={canManage} /> : setup}
+      </Tabs>
 
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}
     </div>

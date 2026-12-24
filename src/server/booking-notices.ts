@@ -8,6 +8,7 @@ import {sendEmail} from '../platform/email';
 import {googleCalendarUrl} from '../domain/ics';
 import {BOOKING_LIMITS, type BookingSettings, changesAllowed, changeWindowText, contactLine, entryNote} from '../lib/booking';
 import {calendarWords, sayWith} from '../lib/booking-page';
+import {moneyLine} from './booking-money';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {tellEmptySearches} from './empty-searches';
@@ -16,6 +17,7 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatfo
 import {linkUsesBack} from './link-uses';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
+import {tellLowRatings} from './ratings';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
 
@@ -255,6 +257,10 @@ const bookingForEmail = {
   manageTokenHash: true,
   holdExpiresAt: true,
   needsRefund: true,
+  checkoutId: true,
+  dueMinor: true,
+  clientPackageId: true,
+  dueCurrency: true,
   handedFromHostId: true,
   placeChanged: true,
   erasedAt: true,
@@ -470,6 +476,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   if (booking.status === 'CANCELLED' && isRequestEnd(booking.cancelReason)) return sendRequestEnded(db, loaded, booking.cancelReason, {when, hostWhen});
 
   if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
+    const paid = [(await moneyLine(db, booking)) ?? []].flat();
     if (inviteeEmail) {
       // The manage link: only its hash is kept. A retry makes the SAME one (same email key: sent once). An approved request
       // keeps the link its client has already (gone when staff corrected the address: that link went to somebody else).
@@ -497,6 +504,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             `When: ${when}`,
             ...withLine(loaded),
             whereLine(where, {platform, join: siteLink(joinPath(token))}, false, loaded.say),
+            ...paid,
             '',
             changeLine(loaded),
             ...guests,
@@ -544,6 +552,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
               booking.createdById ? `${a.title} (${minutesOf(booking)} minutes) was booked for ${inviteeName} by your team.` : `${inviteeName} booked ${a.title} (${minutesOf(booking)} minutes).`,
               `When: ${hostWhen}`,
               whereLine(where, {platform}, true),
+              ...paid,
               '',
               'See it in your dashboard.',
             ].join('\n'),
@@ -1349,4 +1358,6 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     )`;
   // 10. Services visitors found no free time for: the site is told, when it asked to be.
   await tellEmptySearches(db, now);
+  // 11. Low ratings the hosts could not be told of at the time.
+  await tellLowRatings(db);
 }

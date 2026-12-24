@@ -8,6 +8,7 @@ import type {Viewer} from '../../platform/types';
 import {type AnalyticsScope, rangeLength, readAnalytics, statsToday} from '../analytics';
 import {PERMISSIONS} from '../permissions';
 import {readPopularTimes} from '../popular-times';
+import {readRatings} from '../ratings';
 import {addDays, isCalendarDate} from '../slots';
 
 /**
@@ -20,6 +21,9 @@ import {addDays, isCalendarDate} from '../slots';
  *
  *   GET /site-api/analytics/popular-times   the same query: when meetings take place, by weekday and hour
  *       (src/server/popular-times.ts)
+ *
+ *   GET /site-api/analytics/ratings   the same query: what clients gave the visits of these days, by service and by host
+ *       (src/server/ratings.ts)
  *
  * Holders of `site:booking:read` see every booking; `site:booking:read_own` only the bookings of appointments
  * they host or were booked with (as the bookings list), and only themselves in the per-host table. With
@@ -89,4 +93,13 @@ export const analyticsRoutes = new Hono()
     const popular = await readPopularTimes(c.var.db, {...q, scope});
     c.header('Cache-Control', 'private, no-store');
     return c.json({popular});
+  })
+
+  .get('/ratings', analyticsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const q = c.req.valid('query');
+    const scope = await scopeOf(c, q.hostId);
+    if (!scope) return noHost(c);
+    const ratings = await readRatings(c.var.db, {...q, scope});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({ratings});
   });

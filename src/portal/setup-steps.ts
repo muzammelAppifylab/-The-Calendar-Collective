@@ -1,5 +1,6 @@
 import {queryOptions, useQuery} from '@tanstack/react-query';
 
+import {isPriced} from '../lib/prices';
 import {bookingApi} from './booking-api';
 import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, schedulesQuery} from './queries';
 import type {Me} from './shared';
@@ -37,7 +38,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
   const email = useQuery({...emailProblemQuery, enabled: settings});
   const owner = useQuery({...ownerSettingsQuery, enabled: settings && isOwner});
   const items = live.data?.items;
-  const paid = Boolean(items?.some(a => a.priceKeys.length));
+  const paid = Boolean(items?.some(isPriced));
   const payments = useQuery({...paymentsQuery, enabled: paid && Boolean(abilities?.managePayments)});
   const meetings = useQuery({...meetingsReadyQuery, enabled: settings && Boolean(items?.some(a => a.locationKinds.includes('PLATFORM_MEETING')))});
 

@@ -1,6 +1,7 @@
 import {Hono} from 'hono';
 
 import {type Assignment, BOOKING_LIMITS as L, isLocationKind} from '../../lib/booking';
+import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
 import {type ServiceListItem, SERVICES_MAX} from '../../lib/services';
 import type {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
@@ -20,7 +21,7 @@ import {durationsOf} from './appointments';
  *
  * ONE query and no cache: suspending a host must take their services off at once, and nothing about a
  * suspension could clear a cached list. Indexes: appointments(status, id), users_pkey, and the
- * appointment's own rows by its id (appointment_hosts, appointment_locations, appointment_prices).
+ * appointment's own rows by its id (appointment_hosts, appointment_locations, appointment_prices, appointment_length_prices).
  */
 
 type ServiceRow = {
@@ -34,6 +35,7 @@ type ServiceRow = {
   assignment: Assignment;
   hosts: string[] | null;
   priceKeys: string[] | null;
+  lengthPrices: LengthPrice[] | null;
   /** Its locations' kinds in order; null when it has none (saved between Migrate and Deploy): `legacy`. */
   locationKinds: string[] | null;
   legacyKind: string;
@@ -49,6 +51,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
         WHEN 'COLLECTIVE' THEN pool."names"
       END AS "hosts",
       (SELECT array_agg(p."price_key"::text ORDER BY p."position") FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "priceKeys",
+      (SELECT json_agg(json_build_object('minutes', p."duration_min", 'priceKey', p."price_key")) FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id") AS "lengthPrices",
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl"
     FROM "appointments" a
@@ -65,12 +68,14 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
     LIMIT ${SERVICES_MAX}`;
   const services = rows.map((a): ServiceListItem => {
     const priceKeys = (a.priceKeys ?? []).slice(0, L.priceKeys);
+    const durationOptions = durationsOf(a);
+    const lengthPrices = keepOffered(a.lengthPrices ?? [], durationOptions);
     return {
       slug: a.slug,
       title: a.title,
       tag: a.tag ?? null,
       description: a.description,
-      durationOptions: durationsOf(a),
+      durationOptions,
       locationKinds: a.locationKinds?.length
         ? a.locationKinds.filter(isLocationKind)
         : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
@@ -78,7 +83,8 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       assignment: a.assignment,
       hosts: (a.hosts ?? []).filter(name => hostNameFor(name)),
       priceKeys,
-      free: priceKeys.length === 0,
+      lengthPrices,
+      free: !isPriced({priceKeys, lengthPrices}),
     };
   });
   return c.json({services});

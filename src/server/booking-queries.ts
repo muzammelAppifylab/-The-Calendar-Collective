@@ -124,6 +124,11 @@ export const adminSelect = {
   firstName: true,
   lastName: true,
   priceKey: true,
+  dueMinor: true,
+  dueCurrency: true,
+  duePaidAt: true,
+  duePaidHow: true,
+  clientPackageId: true,
   cancelReason: true,
   cancelNote: true,
   needsRefund: true,
@@ -243,6 +248,8 @@ export async function adminBookingsWhere(
       q.type ? {appointment: {type: q.type}} : {},
       q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},
       q.needs === 'refund' ? {needsRefund: true} : {},
+      // On its partial index (`bookings_to_pay_idx`).
+      q.needs === 'payment' ? {status: 'CONFIRMED', dueMinor: {not: null}, duePaidAt: null} : {},
       q.needs === 'host' ? {status: 'CONFIRMED', endsAt: {gt: o.now}, hostId: {in: goneHosts}, hosts: {none: {active: true, hostId: {notIn: goneHosts}}}} : {},
       // Asked now, whatever the window: the first of several offered times may be behind us.
       q.needs === 'answer' ? {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: o.now}} : {},

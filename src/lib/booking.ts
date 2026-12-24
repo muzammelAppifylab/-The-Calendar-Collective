@@ -5,6 +5,8 @@
  * `docs/API.md`.
  */
 import type {ApprovalRule} from './approval';
+import type {LengthPrice, PaidHow, PayWhere} from './prices';
+import type {BookingRating, PublicRating} from './ratings';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -148,8 +150,8 @@ export type BookingStatus = (typeof BOOKING_STATUSES)[number];
 export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', 'past', 'all'] as const;
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 
-/** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, or answer a request. */
-export const BOOKING_NEEDS = ['refund', 'host', 'answer'] as const;
+/** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, answer a request, or take a payment at the location. */
+export const BOOKING_NEEDS = ['refund', 'host', 'answer', 'payment'] as const;
 export type BookingNeed = (typeof BOOKING_NEEDS)[number];
 
 /** Which email addresses may book: any, only those at the domains listed, or any but those. */
@@ -397,8 +399,15 @@ export interface PublicAppointment {
   /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
   visibility: AppointmentVisibility;
   questions: InviteeQuestion[];
-  /** Price keys of the payments catalogue; empty = free. */
+  /** Price keys of the payments catalogue; empty = free, but for the lengths below. */
   priceKeys: string[];
+  /** Lengths with a price of their own, instead of `priceKeys` (src/lib/prices.ts). */
+  lengthPrices: LengthPrice[];
+  /** Where it is paid: here, at the visit, or as the client picks. */
+  payWhere: PayWhere;
+  /** Nothing about it costs money, whatever the length. */
+  /** A package that covers it is on sale (`/packages/`). */
+  packages: boolean;
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
@@ -428,6 +437,8 @@ export interface PublicAppointment {
   holdMin: number;
   /** How its times are laid out. */
   bookingLayout: BookingLayout;
+  /** What its clients gave it, on its own page only: null while the owner doesn't show it, or too few rated. */
+  rating?: PublicRating | null;
 }
 
 export interface Slot {
@@ -512,6 +523,10 @@ export interface BookingView {
   platformMeeting: boolean;
   /** Who it is with ("Ana and Ben"); null when nobody is named. */
   host: string | null;
+  /** What they still pay at the location ("£45.00"); null = nothing. */
+  toPay: string | null;
+  /** A visit of a package they bought paid for it. */
+  fromPackage: boolean;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
   /** Its calendar entry's title and text, as the owner wrote them; `text` null = nothing of their own. */
@@ -548,8 +563,10 @@ export interface AppointmentSummary {
   updatedAt: string;
   /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
   oneOff: boolean;
-  /** Payment plans (catalogue price keys); [] = free. */
+  /** Payment plans (catalogue price keys); [] = free, but for the lengths below. */
   priceKeys: string[];
+  /** Lengths with a price of their own. */
+  lengthPrices: LengthPrice[];
 }
 
 /** One host of a pooled appointment (`AppointmentAdmin.hosts`). */
@@ -621,6 +638,7 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   offerTimes: number;
   holdMin: number;
   bookingLayout: BookingLayout;
+  payWhere: PayWhere;
   calendarTitle: string;
   calendarText: string;
   banner: {fileId: string; url: string} | null;
@@ -721,6 +739,10 @@ export interface BookingAdminRow {
     email: string | null;
   };
   priceKey: string | null;
+  /** Paid at the location, not online: what it costs, and when and how staff took it (`paidAt` null = still to pay). */
+  /** Paid with a visit of a package the client bought. */
+  fromPackage: boolean;
+  due: {amountMinor: number; currency: string; paidAt: string | null; how: PaidHow | null} | null;
   /** Who cancelled: `invitee`, `host`, `payment_failed`, `payment_timeout`, or `paid_slot_taken` (paid after the hold ran out and its time was gone: refund owed); of a request: `declined`, `withdrawn` (by the client) or `not_answered`. */
   cancelReason: string | null;
   /** The reason typed when cancelling (plain text: shown as text, never as markup). */
@@ -761,6 +783,7 @@ export interface StaffService {
   /** Round robin: leave the host to the usual order (false: only with yourself). */
   anyHost: boolean;
   priceKeys: string[];
+  lengthPrices: LengthPrice[];
 }
 
 /** Who a booking may be handed to (`GET /site-api/bookings/admin/:id/hosts`). */
@@ -777,8 +800,12 @@ export interface BookingAdminDetail extends BookingAdminRow {
   guestList: {position: number; email: string; noShow: boolean}[];
   /** Guests may be added or removed now (the service allows them, and it isn't over). */
   canEditGuests: boolean;
+  /** Who marked the payment at the location as made. */
+  paidBy: string | null;
   /** Staff marked that the host didn't come. */
   hostNoShowAt: string | null;
+  /** What the client said after the visit; null = nothing. */
+  rating: BookingRating | null;
   /** The viewer may say so: staff who manage every booking. */
   canMarkHost: boolean;
   /** `value`: the answer as text; `values`: the ticked choices of a `checkboxes` question. */
@@ -1083,6 +1110,10 @@ export interface BookingSettings {
   wordEvent: string | null;
   /** The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. */
   weekStartsOn: number;
+  /** Clients are asked how a visit was, by email after it. */
+  ratingsEnabled: boolean;
+  /** A service with enough ratings shows its average on its booking page (only while `ratingsEnabled`). */
+  ratingsPublic: boolean;
 }
 
 /** Who may change them reads this too: where the site owner's own booking emails go (never public). */

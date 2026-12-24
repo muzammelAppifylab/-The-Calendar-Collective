@@ -1,0 +1,22 @@
+---
+/** The "Pay" button with the ways to pay (shown when there are several) and what went wrong. Sent by `src/lib/sale-flow.ts`. */
+interface Props {
+  /** POST: starts the checkout. */
+  action: string;
+  /** GET: the recorded status of a checkout. */
+  status: string;
+  /** The page the payment comes back to. */
+  back: string;
+  label: string;
+}
+const {action, status, back, label} = Astro.props;
+---
+
+<form data-pay={action} data-status={status} data-back={back} novalidate>
+  <fieldset class="bk-choices" data-gateways hidden>
+    <legend>How would you like to pay?</legend>
+    <div class="bk-choices" data-gateway-list></div>
+  </fieldset>
+  <p class="notice" data-pay-note hidden></p>
+  <button class="button button-lg" type="submit">{label}</button>
+</form>

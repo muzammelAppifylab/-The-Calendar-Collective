@@ -66,7 +66,7 @@ export const providerCheckoutRoutes = new Hono()
       // The payment stands at the provider; the webhook (or the next look) records it.
       console.error(`[provider-checkout] confirm ${id}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300));
     }
-    const booking = await paidBookingFor(db, {id: row.bookingId}, {id: c.var.viewer.id, email: c.var.viewer.email, claimed: c.var.claimed});
+    const booking = row.bookingId === null ? null : await paidBookingFor(db, {id: row.bookingId}, {id: c.var.viewer.id, email: c.var.viewer.email, claimed: c.var.claimed});
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       checkout: {id: row.id, provider: row.provider, mode: row.mode, status, amountCents: row.price.amountMinor, currency: row.price.currency},

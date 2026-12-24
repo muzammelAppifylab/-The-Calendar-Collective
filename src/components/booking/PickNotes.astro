@@ -5,12 +5,15 @@
  * `src/lib/booking-picker.ts`, that the host is away and who can be booked instead.
  */
 import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/booking';
+import type {LengthCost} from '../../lib/prices';
 
 interface Props {
   appointment: PublicAppointment;
+  /** What each length costs: shown beside it when they differ. */
+  costs?: LengthCost[];
 }
 
-const {appointment} = Astro.props;
+const {appointment, costs = []} = Astro.props;
 const durations = appointment.durationOptions?.length ? appointment.durationOptions : [appointment.durationMin];
 const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
 ---
@@ -35,6 +38,7 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
         <label class="bk-choice">
           <input type="radio" name="duration" value={d} checked={i === 0} />
           <span>{durationText(d)}</span>
+          {appointment.lengthPrices.length > 0 && costs[i] && <span class="bk-choice-price">{costs[i].text}</span>}
         </label>
       ))}
     </fieldset>

@@ -15,6 +15,7 @@ import {ImportContacts} from './contact-import';
 import {ContactSetupDrawer} from './contact-setup';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
+import {NewPayLink, PayLinkDrawer} from './pay-links';
 import {type BookFor, NewBooking} from './staff-booking';
 import {
   Badge,
@@ -85,6 +86,9 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
   const saved = useQuery(contactCardQuery(id));
   const setup = useQuery(contactSetupQuery);
   const [editing, setEditing] = useState(false);
+  const [paying, setPaying] = useState(false);
+  const [payLink, setPayLink] = useState<number | null>(null);
+  const abilities = useMe().data?.abilities;
   const contact = detail.data?.pages[0]?.contact;
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
   const card = saved.data;
@@ -125,6 +129,11 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
             actions={
               <>
                 {!rights.demo && <Favourite contact={contact} size="sm" />}
+                {abilities?.managePayments && contact.email && (
+                  <Button variant="secondary" size="sm" icon="credit-card" onClick={() => setPaying(true)}>
+                    Payment link
+                  </Button>
+                )}
                 {card?.canEdit && (
                   <Button variant="secondary" size="sm" icon="pencil" disabled={!setup.data} onClick={() => setEditing(true)}>
                     Edit
@@ -182,6 +191,16 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
           </Card>
           {detail.error && <ErrorNote error={detail.error} />}
           <LoadMore query={detail} />
+          <NewPayLink
+            open={paying}
+            person={{id, name: contact.name}}
+            onClose={() => setPaying(false)}
+            onMade={made => {
+              setPaying(false);
+              setPayLink(made);
+            }}
+          />
+          <PayLinkDrawer id={payLink} canManage onClose={() => setPayLink(null)} />
           {editing && card && <EditContact contact={contact} card={card} hidden={!rights.emails} onClose={() => setEditing(false)} />}
         </div>
       )}

@@ -155,10 +155,10 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C38 | Payment links for other work | Missing | S | Studio checkout |
-| [ ] | C39 | Packages of prepaid sessions | Missing | M |  |
-| [ ] | K49 | A price for each length | Partly | S | Several prices exist, not tied to length |
-| [ ] | K51 | "Pay at the location" | Missing | S |  |
+| [ ] | C38 | Payment links for other work | Missing | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
+| [ ] | C39 | Packages of prepaid sessions | Missing | M | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
+| [ ] | K49 | A price for each length | Partly | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
+| [ ] | K51 | "Pay at the location" | Missing | S | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
 
 ### B8. Teams and routing (6)
 
@@ -178,7 +178,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | [ ] | C43 | Own fields, lists and reminders on a contact | Partly | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C46 | Opportunities pipeline | Missing | L | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C55 | Popular times in the reports | Partly | S | Built on `feat/calendar-views`, not merged or tried on a real site yet |
-| [ ] | K52 | Client rates the visit | Missing | M |  |
+| [ ] | K52 | Client rates the visit | Missing | M | Built on `feat/money-and-ratings`, not merged or tried on a real site yet |
 | [ ] | K53 | Import contacts, group them by company | Missing | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 
 ### B10. API and AI assistants (3)

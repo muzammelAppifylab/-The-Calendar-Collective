@@ -2,11 +2,13 @@ import {Prisma} from '../generated/prisma/client';
 import {type BookingStatus, type LocationKind, maskPhone} from '../lib/booking';
 import {cleanUtm} from '../lib/booking-page';
 import {EXPORT_LIMITS as L, type ExportKind, type ExportState, type ExportStatus} from '../lib/exports';
+import {PAID_HOW_LABELS, type PaidHow} from '../lib/prices';
 import {audit} from '../platform/auth';
 import {DontRetry, type JobInfo} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {completeUpload, createUpload, deleteFile} from '../platform/files';
 import {SiteKeyMissing} from '../platform/api';
+import {dueText} from './booking-money';
 import {baseUrl} from './booking-notices';
 import {CSV_BOM, type CsvCell, csvRow} from './csv';
 import {putFromServer} from './storage-put';
@@ -225,6 +227,11 @@ const BOOKING_HEADER = [
   'Campaign',
   'Guests who didn’t come',
   'Host didn’t come',
+  'To pay at the location',
+  'Paid at the location',
+  'Paid with a package',
+  'Rating',
+  'What the client said',
 ];
 
 /** Then the owner's own fields, by name. The importer reads the names back (`src/lib/contact-import.ts`). */
@@ -233,7 +240,7 @@ const BOOKED_AS = {user: 'Account', guest: 'Guest', saved: 'Not booked yet'} as 
 
 type Batch = CsvCell[][];
 
-const exportSelect = {...adminSelect, hostNote: true, utm: true, hostNoShowAt: true, guests: {select: {email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: 10}} as const;
+const exportSelect = {...adminSelect, hostNote: true, utm: true, hostNoShowAt: true, rating: {select: {stars: true, comment: true}}, guests: {select: {email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: 10}} as const;
 type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
 
 /**
@@ -292,6 +299,11 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Se
         Object.entries(cleanUtm(b.utm) ?? {}).map(([key, value]) => `${key}=${value}`).join('; '),
         b.guests.filter(g => g.noShowAt).map(g => (full ? g.email : maskEmail(g.email))).join('; '),
         b.hostNoShowAt ? 'Yes' : '',
+        dueText(b) ?? '',
+        b.duePaidHow ? PAID_HOW_LABELS[b.duePaidHow as PaidHow] : '',
+        b.clientPackageId ? 'Yes' : '',
+        b.rating?.stars ?? '',
+        b.rating?.comment ?? '',
       ];
     });
     left -= rows.length;

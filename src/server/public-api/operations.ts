@@ -109,6 +109,8 @@ const serviceOut = (s: StaffService) => ({
   /** To choose from; empty: the service decides. */
   hosts: s.hosts.map(h => ({id: h.id, name: h.name})),
   prices: s.priceKeys,
+  /** A length that costs something of its own, instead of `prices`. */
+  lengthPrices: s.lengthPrices.map(p => ({duration: p.minutes, price: p.priceKey})),
 });
 
 const bookingOut = (b: BookingAdminRow) => ({

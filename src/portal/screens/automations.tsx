@@ -199,8 +199,12 @@ function RuleDrawer({
               <input {...form.field('offsetMin')} inputMode="numeric" />
             </Field>
           )}
-          <Field id="f-recipient" label="To">
-            <Select {...form.field('recipient')} options={(['guest', 'host'] as const).map(r => ({value: r, label: RECIPIENT_LABELS[r]}))} />
+          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Booking settings.' : undefined}>
+            <Select
+              {...form.field('recipient')}
+              disabled={editing?.askRating}
+              options={(['guest', 'host'] as const).map(r => ({value: r, label: RECIPIENT_LABELS[r]}))}
+            />
           </Field>
           <Field id="f-subject" label="Subject" error={form.error('subject')}>
             <input {...form.field('subject')} autoComplete="off" />
@@ -347,7 +351,7 @@ export function Automations() {
       header: 'When',
       cell: rule => (
         <span className="cell-title">
-          {describeWhen(rule)} {!rule.active && <Badge>Off</Badge>}
+          {describeWhen(rule)} {rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {!rule.active && <Badge>Off</Badge>}
         </span>
       ),
     },

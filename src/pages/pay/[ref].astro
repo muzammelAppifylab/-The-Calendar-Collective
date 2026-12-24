@@ -1,0 +1,85 @@
+---
+/**
+ * `/pay/<id>.<token>/`: pay for something agreed with the business (a payment link, src/server/pay-links.ts). Rendered on
+ * request, `noindex`, no Referer, never cached. The amount is the catalogue's; what was paid is only ever what the payment
+ * provider says (`GET /site-api/pay/:ref?checkout=…`, this page's own return address).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import PayForm from '../../components/payments/PayForm.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {formatMoney} from '../../lib/format';
+import type {Money, PayPage} from '../../lib/sales';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const ref = Astro.params.ref ?? '';
+const valid = /^\d{1,10}\.[A-Za-z0-9_-]{43}$/.test(ref);
+const checkout = Astro.url.searchParams.get('checkout') ?? '';
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  valid ? api.pay[':ref'].$get({param: {ref}, query: checkout ? {checkout} : {}} as {param: {ref: string}}).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const page = answer?.ok ? await read<PayPage>(Promise.resolve(answer)) : null;
+const missing = !valid || answer?.status === 404;
+if (!page) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const money = (m: Money) => formatMoney(m.amountMinor, m.currency, 'en-GB');
+const mine = page?.payment ?? null;
+const paid = mine?.status === 'paid';
+const open = page?.state === 'open' && !paid;
+const waiting = open && mine?.status === 'open';
+const title = !page
+  ? missing ? 'This link doesn’t work' : 'Not available right now'
+  : paid || page.state === 'paid' ? 'Paid. Thank you.'
+  : page.state === 'refunded' ? 'This was paid back'
+  : page.state === 'stopped' || page.state === 'expired' ? 'This link is closed'
+  : page.title;
+const lede = !page
+  ? missing ? 'It may have been cut off. Ask for the link again.' : 'Something went wrong on our side. Try again in a minute.'
+  : paid ? `${money(mine!.amount)} for ${page.title}.`
+  : page.state === 'paid' ? `${page.title} is paid. Nothing more is owed.`
+  : page.state === 'refunded' ? `The payment for ${page.title} was sent back.`
+  : page.state === 'stopped' || page.state === 'expired' ? 'It can’t be paid any more. Ask for a new link.'
+  : page.price ? 'You pay on the next step.' : 'It can’t be paid right now. Try again later.';
+const until = page?.validUntil && open ? new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(page.validUntil)) : null;
+---
+
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">Payment</p>
+      <h1 class="t-display-m">{title}</h1>
+      {open && page?.price && <p class="t-display-m num">{money(page.price)}</p>}
+      <p class="lede">{lede}</p>
+      {waiting && <p class="notice" role="status" data-pay-waiting={`/site-api/pay/${ref}/status?checkout=${encodeURIComponent(checkout)}`}>If you have just paid, this page says so in a few seconds.</p>}
+      {mine?.status === 'failed' && open && <p class="notice notice-error" role="alert">The payment did not go through. Nothing was charged. You can try again.</p>}
+      {open && page?.price && <PayForm action={`/site-api/pay/${ref}/checkout`} status={`/site-api/pay/${ref}/status`} back={`/pay/${ref}/`} label={`Pay ${money(page.price)}`} />}
+      {until && <p class="muted">You can pay until {until}.</p>}
+      <ContactLine contact={contact} />
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {awaitPayment, bindPayForms} from '../../lib/sale-flow';
+
+  document.addEventListener('astro:page-load', () => {
+    bindPayForms();
+    const waiting = document.querySelector<HTMLElement>('[data-pay-waiting]');
+    if (waiting) awaitPayment(waiting.dataset.payWaiting!);
+  });
+</script>

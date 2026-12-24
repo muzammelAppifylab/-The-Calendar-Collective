@@ -100,8 +100,8 @@ const checkoutBody = createMiddleware<{Variables: {input: CheckoutForm; form: bo
     if (!pairs || pairs.length > 20 || pairs.some(([k, v]) => typeof v !== 'string' || k.length > 40 || v.length > 500)) {
       fields.metadata = 'Notes are up to 20 short text pairs.';
     } else {
-      // Which booking a payment is for is written by the booking route only (payments-hooks.ts trusts it).
-      metadata = Object.fromEntries(pairs.filter(([key]) => key !== 'bookingId')) as Record<string, string>;
+      // What a payment is for is written by our own routes only (payments-hooks.ts trusts it).
+      metadata = Object.fromEntries(pairs.filter(([key]) => key !== 'bookingId' && key !== 'saleId')) as Record<string, string>;
     }
   }
   if (Object.keys(fields).length) {

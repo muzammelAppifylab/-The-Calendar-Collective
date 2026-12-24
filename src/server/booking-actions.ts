@@ -2,6 +2,8 @@ import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
 import {enqueueFrom} from './effects';
 import {linkUsesBack} from './link-uses';
+import {visitsBack} from './packages';
+import {refundOwed} from './booking-money';
 import {releaseHosts} from './pool';
 
 /**
@@ -34,11 +36,12 @@ export const cancelBookings = (db: PrismaClient, ids: readonly number[], reason:
     WITH ${targets(ids, Prisma.sql`b."status" = 'CONFIRMED'`, scope)},
     c AS (
       UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
-        "move_asked_at" = NULL, "needs_refund" = b."needs_refund" OR (b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
+        "move_asked_at" = NULL, "needs_refund" = b."needs_refund" OR ${refundOwed}, "version" = b."version" + 1, "updated_at" = now()
       FROM t WHERE b."id" = t."id" AND b."status" = 'CONFIRMED'
       RETURNING b."id", b."version"
     ),
     ${releaseHosts(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     ${answer(ids, Prisma.sql`c`, scope)}`;
 

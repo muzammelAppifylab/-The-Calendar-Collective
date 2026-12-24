@@ -22,6 +22,7 @@ import {
 } from '../../lib/booking';
 import type {ApprovalRule} from '../../lib/approval';
 import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '../../lib/booking-page';
+import {isPriced, keepOffered, type LengthPrice, type PayWhere} from '../../lib/prices';
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
@@ -43,6 +44,7 @@ import {
 import {checkExtras, type Extra, ExtraHoursEditor, extrasOf, extrasPayload, LimitInputs, LIMIT_KEYS, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, limitValuesOf} from '../hours-extras';
 import {browserTimeZone, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
 import {useMe} from '../shared';
+import {LengthPrices} from './length-prices';
 import {
   Button,
   Checkbox,
@@ -185,6 +187,7 @@ const EMPTY = {
   /** '0' = one time only. */
   offerTimes: '0',
   holdMin: '0',
+  payWhere: 'ONLINE',
   bookingLayout: 'MONTH',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
@@ -269,6 +272,11 @@ const withSaved = (list: readonly number[], saved: string) => (list.includes(Num
 const SOON_MINUTES = [120, 240, 720, 1440, 2880, 4320, 10080] as const;
 /** How many upcoming bookings one client may have (`maxUpcoming`). */
 const MAX_UPCOMING = [2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50];
+const PAY_WHERE_OPTIONS: {value: PayWhere; label: string}[] = [
+  {value: 'ONLINE', label: 'Online, when they book'},
+  {value: 'LOCATION', label: 'At the location'},
+  {value: 'CHOICE', label: 'The client chooses'},
+];
 const HOLD_MINUTES = [0, 5, 10, 15] as const;
 
 /** Fields on step 2 (create): a server error on one of them sends the wizard back there. */
@@ -369,6 +377,7 @@ function fromAppointment(a: AppointmentAdmin) {
       approvalNoticeMin: String(a.approvalNoticeMin),
       offerTimes: String(a.offerTimes),
       holdMin: String(a.holdMin),
+      payWhere: a.payWhere,
       bookingLayout: a.bookingLayout,
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
@@ -417,6 +426,7 @@ function fromAppointment(a: AppointmentAdmin) {
     ),
     banner: a.banner,
     priceKeys: a.priceKeys,
+    lengthPrices: a.lengthPrices,
     places: a.locations.map((l): Place => ({key: nextKey(), kind: l.kind, value: l.value ?? ''})),
     extraDurations: a.durationOptions.slice(1),
   };
@@ -517,6 +527,7 @@ export function AppointmentDrawer({
   // The durations offered besides the default (one-to-one only).
   const [extraDurations, setExtraDurations] = useState<number[]>([]);
   const [priceKeys, setPriceKeys] = useState<string[]>([]);
+  const [lengthPrices, setLengthPrices] = useState<LengthPrice[]>([]);
   const [pool, setPool] = useState<PoolRow[]>([]);
   const [banner, setBanner] = useState<AppointmentAdmin['banner']>(null);
   // Its picture is on its way up: saving now would leave it out.
@@ -563,6 +574,7 @@ export function AppointmentDrawer({
       setPlaces(state.places);
       setExtraDurations(state.extraDurations);
       setPriceKeys(state.priceKeys);
+      setLengthPrices(state.lengthPrices);
       setPool(state.pool);
       setBanner(state.banner);
       setTag(tagOf(editing));
@@ -734,6 +746,7 @@ export function AppointmentDrawer({
       approvalNoticeMin: Number(v.approvalNoticeMin),
       offerTimes: Number(v.offerTimes),
       holdMin: Number(v.holdMin),
+      payWhere: v.payWhere as PayWhere,
       bookingLayout: v.bookingLayout as BookingLayout,
       bannerFileId: banner?.fileId ?? null,
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
@@ -753,6 +766,7 @@ export function AppointmentDrawer({
         showIf: q.showIf ? {position: questions.findIndex(x => x.key === q.showIf!.key), answer: q.showIf.answer} : null,
       })),
       priceKeys,
+      lengthPrices: keepOffered(lengthPrices, oneToOne ? [...new Set([durationMin, ...extraDurations])] : []),
     };
   };
 
@@ -803,7 +817,7 @@ export function AppointmentDrawer({
       const arrays: Record<string, string> = {};
       for (const [key, message] of Object.entries(error.fields)) {
         const name = SERVER_FIELD[key] ?? key;
-        if (['weeklyHours', 'dateOverrides', 'extraHours', 'questions', 'priceKeys', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions', 'banner'].includes(name)) arrays[name] = message;
+        if (['weeklyHours', 'dateOverrides', 'extraHours', 'questions', 'priceKeys', 'lengthPrices', 'tag', 'scheduleId', 'hosts', 'locations', 'durationOptions', 'banner'].includes(name)) arrays[name] = message;
         else scalar[name] = message;
       }
       form.setServerErrors(scalar as Partial<Record<keyof Values, string>>);
@@ -1242,7 +1256,9 @@ export function AppointmentDrawer({
   const words = (parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' · ');
   const amount = (value: unknown, unit: unknown) => cutoffText(Number(value) * NOTICE_UNITS[unit as NoticeUnit]);
   /** Never on a paid service or a group session (the server's rule: `offersAllowed`). */
-  const offersPossible = !priceKeys.length && !(v.group && !pooled);
+  const lengths = oneToOne ? [...new Set([durationMin, ...extraDurations])] : [];
+  const paid = isPriced({priceKeys, lengthPrices: keepOffered(lengthPrices, lengths)});
+  const offersPossible = !paid && !(v.group && !pooled);
   const cutoffMin = String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : L.changeCutoffMin;
   const domains = parseDomains(String(v.emailDomains)).domains;
   const invalid = (...names: string[]) => names.some(name => Boolean(err(name)));
@@ -1555,7 +1571,11 @@ export function AppointmentDrawer({
         </div>
       </FormGroup>
 
-      <FormGroup title="Payment" summary={priceKeys.length ? `${priceKeys.length} ${priceKeys.length === 1 ? 'price' : 'prices'}` : 'Free'} invalid={invalid('priceKeys')}>
+      <FormGroup title="Payment" summary={words([
+          priceKeys.length ? `${priceKeys.length} ${priceKeys.length === 1 ? 'price' : 'prices'}` : paid ? '' : 'Free',
+          keepOffered(lengthPrices, lengths).length > 0 && 'a price for each length',
+          paid && v.payWhere !== 'ONLINE' && (v.payWhere === 'LOCATION' ? 'paid at the location' : 'paid online or at the location'),
+        ])} invalid={invalid('priceKeys', 'lengthPrices', 'payWhere')}>
         {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
         {prices.isPending ? (
           <LoadingBlock rows={1} />
@@ -1593,19 +1613,31 @@ export function AppointmentDrawer({
             {err('priceKeys')}
           </p>
         )}
+        {lengths.length > 1 && (oneTimePrices.length > 0 || lengthPrices.length > 0) && (
+          <LengthPrices lengths={lengths} prices={oneTimePrices} value={lengthPrices} onChange={setLengthPrices} error={err('lengthPrices')} />
+        )}
+        {paid && (
+          <Field
+            id="f-payWhere"
+            label="Where clients pay"
+            error={err('payWhere')}
+            hint={v.payWhere === 'ONLINE' ? undefined : 'Paid at the location, it is booked at once. Mark it as paid in the booking.'}>
+            <Select {...fld('payWhere')} options={PAY_WHERE_OPTIONS} />
+          </Field>
+        )}
       </FormGroup>
 
       <FormGroup
         title="Before it is booked"
         summary={words([
-          !priceKeys.length && v.approval !== 'OFF' ? (v.approval === 'ALWAYS' ? 'You approve every booking' : v.approval === 'SHORT_NOTICE' ? 'You approve last-minute bookings' : 'You approve free email addresses') : 'Booked at once',
+          !paid && v.approval !== 'OFF' ? (v.approval === 'ALWAYS' ? 'You approve every booking' : v.approval === 'SHORT_NOTICE' ? 'You approve last-minute bookings' : 'You approve free email addresses') : 'Booked at once',
           offersPossible && v.offerTimes !== '0' && `clients may offer ${v.offerTimes} times`,
           v.requireAccount && 'clients sign in',
           v.holdMin !== '0' && `times kept ${v.holdMin} minutes`,
         ])}
         invalid={invalid('approval', 'approvalNoticeMin', 'offerTimes', 'holdMin')}>
         <div className="form-stack">
-          {priceKeys.length > 0 ? (
+          {paid ? (
             <p className="field-hint">Paying books it, so nobody waits for your approval while it has a price.</p>
           ) : (
             <>

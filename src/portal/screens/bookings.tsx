@@ -38,7 +38,9 @@ import {AskMove} from './ask-move';
 import {BookingCalendar} from './booking-calendar';
 import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
+import {PayAtLocation, paymentText, refundNote} from './booking-pay';
 import {BookingGuests, HostAbsence} from './booking-guests';
+import {BookingRatingCard} from './ratings';
 import {BulkBar, useBulk} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
@@ -82,11 +84,13 @@ const NEEDS_OPTIONS: {value: '' | BookingNeed; label: string}[] = [
   {value: '', label: 'All bookings'},
   {value: 'answer', label: 'Requests to answer'},
   {value: 'refund', label: 'Refund owed'},
+  {value: 'payment', label: 'To pay at the location'},
   {value: 'host', label: 'Host has left'},
 ];
 const NEEDS_EMPTY: Record<BookingNeed, {title: string; text: string}> = {
   answer: {title: 'No requests to answer', text: 'When a service asks for your approval, its requests wait here.'},
   refund: {title: 'No refunds owed', text: 'A paid booking that is cancelled shows here until its payment has gone back.'},
+  payment: {title: 'Nothing left to pay', text: 'Bookings that are paid at the location show here until you mark them as paid.'},
   host: {title: 'Every booking has a host', text: 'Upcoming bookings of a host whose account is suspended show here, to hand over or cancel.'},
 };
 
@@ -298,8 +302,7 @@ export function Bookings() {
     return price ? formatMoney(price.amountCents, price.currency) : 'Paid';
   };
 
-  /** Staff who book for a client take the money themselves: never shown as if it was paid here. */
-  const paymentOf = (b: Row) => (!b.priceKey ? 'Free' : b.staffMade ? `${priceName(b.priceKey)}, not paid online` : priceName(b.priceKey));
+  const paymentOf = (b: Row) => paymentText(b, priceName);
 
   const [viewing, setViewing] = useState<number | null>(null);
   const details = useQuery({...bookingQuery(viewing ?? 0), enabled: viewing !== null});
@@ -351,7 +354,7 @@ export function Bookings() {
       body: (
         <>
           {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the guest is told if cancellation emails are on.`}
-          {b.priceKey && !b.staffMade && !b.refundedAt && ' They paid online, so you will owe them a refund: send it in your payment provider.'}
+          {refundNote(b) && ` ${refundNote(b)}`}
           <span className="field">
             <label htmlFor="staff-cancel-reason">Reason (optional, the guest sees it)</label>
             <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
@@ -372,7 +375,7 @@ export function Bookings() {
       body: (
         <>
           {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled, and told if cancellation emails are on. The time can then be booked again: add time off if nobody is there.`}
-          {b.priceKey && ' Whoever paid online is owed a refund: send it in your payment provider.'}
+          {b.priceKey && ' Whoever has paid is owed a refund: send it back the way they paid.'}
           <span className="field">
             <label htmlFor="session-cancel-reason">Reason (optional, everyone sees it)</label>
             <textarea id="session-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
@@ -399,7 +402,7 @@ export function Bookings() {
   const askRefunded = (b: Row) =>
     void confirm({
       title: `Mark ${b.invitee.name}'s payment as refunded?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it: send the money back in your payment provider first.`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it: send the money back ${b.due ? 'the way they paid' : 'in your payment provider'} first.`,
       confirmLabel: 'Mark as refunded',
       pendingLabel: 'Saving…',
       tone: 'primary',
@@ -884,7 +887,7 @@ export function Bookings() {
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
                 ...(d.attending ? [{label: 'Coming?', value: 'Yes, they said so in the reminder.'}] : []),
                 {label: 'Payment', value: paymentOf(d)},
-                ...(d.needsRefund ? [{label: 'Refund', value: 'Refund owed: send it in your payment provider, then mark it as refunded.'}] : []),
+                ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed: send it ${d.due ? 'back the way they paid' : 'in your payment provider'}, then mark it as refunded.`}] : []),
                 ...(d.refundedAt ? [{label: 'Refunded', value: when(d.refundedAt)}] : []),
                 ...(d.moveAsked ? [{label: 'New time', value: 'The client was asked to choose one, and hasn’t yet.'}] : []),
                 ...(d.cancelReason ? [{label: 'What happened', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
@@ -895,6 +898,8 @@ export function Bookings() {
                 {label: 'Booked on', value: when(d.createdAt)},
               ]}
             />
+            <PayAtLocation key={`pay-${d.id}`} booking={d} canManage={canManage} />
+            <BookingRatingCard booking={d} />
             <HostAbsence booking={d} />
             <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />
             <HostNote key={`note-${d.id}`} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />

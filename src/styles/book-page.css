@@ -1568,3 +1568,28 @@ body:has(.book-page) {
     width: 100%;
   }
 }
+
+/* "How was your visit?": the page is centred, its form reads from the start. */
+.rate-form {
+  max-width: 28rem;
+  margin: var(--space-5) auto 0;
+  text-align: start;
+}
+
+.rate-form .field > label:not(.bk-choice) {
+  display: block;
+}
+
+/* In a plain form too, a choice is one row: the circle, then its words. */
+.form .bk-choice {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.bk-step-title + .host-list {
+  margin-top: var(--space-3);
+}
+
+section + section > .bk-step-title {
+  margin-top: var(--space-5);
+}

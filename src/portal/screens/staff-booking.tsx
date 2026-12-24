@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import {BOOKING_LIMITS as L, type BookingAdminDetail, durationText, normalizePhone} from '../../lib/booking';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import {attemptKey, forgetAttempt} from '../../lib/idempotency';
+import {isPriced, pricesOf} from '../../lib/prices';
 import {ApiError} from '../api';
 import {bookingApi, type StaffBookingPayload} from '../booking-api';
 import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking-shared';
@@ -56,7 +57,9 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
   const chosen = service(values.service);
   const place = chosen?.locations.find(l => String(l.position) === values.location);
   const callsClient = place?.kind === 'PHONE_INVITEE';
-  const prices = useQuery({...pricesQuery, enabled: open && Boolean(chosen?.priceKeys.length)});
+  const prices = useQuery({...pricesQuery, enabled: open && Boolean(chosen && isPriced(chosen))});
+  /** What the chosen length costs. */
+  const priceKeys = chosen ? pricesOf(chosen, Number(values.duration)) : [];
   const priceLabel = (key: string) => {
     const p = prices.data?.prices.find(x => x.key === key);
     return p ? `${p.name}, ${formatMoney(p.amountCents, p.currency)}` : key;
@@ -69,7 +72,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
     form.set('duration', String(s?.durations[0] ?? ''));
     form.set('location', String(s?.locations[0]?.position ?? ''));
     form.set('host', s && !s.anyHost ? String(s.hosts[0]?.id ?? '') : '');
-    form.set('price', s?.priceKeys[0] ?? '');
+    form.set('price', (s && pricesOf(s, s.durations[0]!)[0]) ?? '');
     setStart('');
   };
 
@@ -177,6 +180,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
                     {...form.field('duration')}
                     onChange={event => {
                       form.set('duration', event.target.value);
+                      form.set('price', pricesOf(chosen, Number(event.target.value))[0] ?? '');
                       setStart('');
                     }}
                     options={chosen.durations.map(d => ({value: String(d), label: durationText(d)}))}
@@ -235,11 +239,11 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
                   />
                 </>
               )}
-              {chosen.priceKeys.length > 0 && (
+              {priceKeys.length > 0 && (
                 <>
-                  {chosen.priceKeys.length > 1 && (
+                  {priceKeys.length > 1 && (
                     <Field id="f-price" label="Price" error={form.error('price')}>
-                      <Select {...form.field('price')} options={chosen.priceKeys.map(key => ({value: key, label: priceLabel(key)}))} />
+                      <Select {...form.field('price')} options={priceKeys.map(key => ({value: key, label: priceLabel(key)}))} />
                     </Field>
                   )}
                   <Notice tone="warning" title="This is a paid service">

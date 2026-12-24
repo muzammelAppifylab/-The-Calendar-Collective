@@ -33,7 +33,7 @@ export const NEW_BOOKING = object(
     place: int('The `position` of one of the service’s places. The first when left out and there is only one.', {minimum: 0}),
     duration: int('One of the service’s `durations`, in minutes. The first when left out.'),
     hostId: int('One of the service’s `hosts`. Left out: the service decides.'),
-    price: text('One of the service’s `prices`, when it has more than one. Nothing is charged: it is what the client owes.'),
+    price: text('One of the service’s `prices` (or the price of that length in `lengthPrices`), when it has more than one. Nothing is charged: it is what the client owes.'),
     note: text('A private note for the hosts. The client never sees it.', {maxLength: CONTACT_LIMITS.hostNote}),
   },
   ['serviceId', 'start', 'firstName']
@@ -41,7 +41,7 @@ export const NEW_BOOKING = object(
 export const MOVE = object({start: instant('The new start.'), hostId: int('Hand it to another host. Needs permission to manage every booking.')}, []);
 export const CANCEL = object({reason: text('Told to the client.', {maxLength: L.cancelNote})}, []);
 
-const service = object({id: int('Its id.'), slug: text('Its address on the site: `/book/<slug>/`.'), title: text('Its name.'), durations: list({type: 'integer'}, 'Minutes, the usual one first.'), places: list(object({position: int('What a booking names it by.'), kind: {type: 'string', enum: [...LOCATION_KINDS]}, value: nullable('string', 'The address, number or link, when it has one.')})), hosts: list(ref('Person'), 'The hosts to choose from; empty when the service decides.'), prices: list({type: 'string'}, 'Empty when it is free.')});
+const service = object({id: int('Its id.'), slug: text('Its address on the site: `/book/<slug>/`.'), title: text('Its name.'), durations: list({type: 'integer'}, 'Minutes, the usual one first.'), places: list(object({position: int('What a booking names it by.'), kind: {type: 'string', enum: [...LOCATION_KINDS]}, value: nullable('string', 'The address, number or link, when it has one.')})), hosts: list(ref('Person'), 'The hosts to choose from; empty when the service decides.'), prices: list({type: 'string'}, 'Empty when it is free.'), lengthPrices: list(object({duration: int('Minutes.'), price: text('Its price key.')}), 'Lengths with a price of their own, instead of `prices`.')});
 const booking = {
   id: int('Its id.'),
   status: {type: 'string', enum: [...BOOKING_STATUSES]},

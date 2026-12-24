@@ -1,11 +1,11 @@
-import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
 
 import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/booking';
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
-import {myBookingsQuery} from '../queries';
-import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, PageHeader, Tabs, useConfirm, useToast} from '../ui';
+import {myBookingsQuery, myPackagesQuery} from '../queries';
+import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, Notice, PageHeader, Tabs, useConfirm, useToast} from '../ui';
 import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
 
@@ -34,6 +34,24 @@ const joinable = (b: MyBooking) => b.status === 'CONFIRMED' && (b.platformMeetin
 const cancellable = (b: MyBooking) => b.canCancel || (b.status === 'PENDING_PAYMENT' && new Date(b.startsAt).getTime() > Date.now());
 /** Confirmed, still ahead, and too late to change here. */
 const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canCancel && !b.canMove && new Date(b.startsAt).getTime() > Date.now();
+
+/** Prepaid visits they still have; nothing at all without any. */
+function MyPackages() {
+  const {data} = useQuery(myPackagesQuery);
+  const open = data?.items.filter(p => p.state === 'open') ?? [];
+  if (!open.length) return null;
+  return (
+    <Notice
+      title={open.length === 1 ? 'You have a package' : 'You have packages'}
+      action={
+        <a className={buttonClass({variant: 'secondary', size: 'sm'})} href="/packages/">
+          See them
+        </a>
+      }>
+      {open.map(p => `${p.name}: ${p.left} of ${p.visits} visits left, until ${formatDay(p.expiresAt)}`).join('. ')}. Choose it when you book.
+    </Notice>
+  );
+}
 
 /**
  * `/dashboard/my-bookings`: the signed-in person's own bookings (`GET /site-api/bookings/mine`), the next one first (or
@@ -100,6 +118,7 @@ export function MyBookings() {
   return (
     <>
       <PageHeader title="Your bookings" description="The times you booked while signed in." />
+      <MyPackages />
       <Tabs
         label="Your bookings"
         items={[

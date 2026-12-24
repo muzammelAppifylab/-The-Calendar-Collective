@@ -1,0 +1,160 @@
+---
+/**
+ * `/packages/`: visits paid for in advance (src/server/routes/packages.ts), and the signed-in client's own. Only there when one
+ * is on sale (or the visitor has one, or comes back from paying); a 404 otherwise. Buying needs an account, so the visits have
+ * an owner. What was paid is only ever what the payment provider says (`GET /site-api/packages/payment?checkout=…`).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import PayForm from '../../components/payments/PayForm.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {formatDate, formatMoney} from '../../lib/format';
+import {type Money, type MyPackage, PACKAGE_WORDS, type PackageOffer, type SaleStatus, validText, visitsText} from '../../lib/sales';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const checkout = Astro.url.searchParams.get('checkout') ?? '';
+const api = backend(Astro.request);
+const {site, viewer} = await pageContext(Astro.request, Astro.response);
+const signedIn = viewer.state === 'user';
+// The payment first: a visit bought just now is in "yours" below.
+const payment = signedIn && checkout ? await read<{status: SaleStatus; title: string; amount: Money}>(api.packages.payment.$get({query: {checkout}} as {})).catch(() => null) : null;
+const [offers, own, settings] = await Promise.all([
+  read<{items: PackageOffer[]}>(api.packages.$get()).catch(() => null),
+  signedIn ? read<{items: MyPackage[]}>(api.packages.mine.$get()).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const mine = own?.items ?? [];
+const items = offers?.items ?? [];
+const missing = Boolean(offers) && !items.length && !mine.length && !payment;
+if (!offers || missing) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+if (signedIn) Astro.response.headers.set('Cache-Control', 'private, no-store');
+const money = (m: Money) => formatMoney(m.amountMinor, m.currency, 'en-GB');
+const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
+---
+
+<Base
+  site={site}
+  viewer={viewer}
+  title={missing ? 'Page not found' : 'Packages'}
+  description="Several visits paid for at once. Choose a package, then book each visit when it suits you."
+  noindex={!items.length || Boolean(checkout)}
+  privacyUrl={contact?.privacyUrl}
+  theme={themeAttr(contact?.bookingTheme)}>
+  <main id="main" tabindex="-1" class="book-page host-page">
+    <div class="wrap">
+      <div class="book-panel host-panel">
+        <header>
+          <h1 class="host-name">{missing ? 'No packages right now' : offers ? 'Packages' : 'Not available right now'}</h1>
+          <p class="host-zone">
+            {missing ? 'There is nothing to buy here at the moment.' : offers ? 'Several visits paid for at once. Book each one when it suits you.' : 'Something went wrong on our side. Try again in a minute.'}
+          </p>
+        </header>
+
+        {payment?.status === 'paid' && (
+          <p class="notice" role="status">
+            {`Thank you. ${money(payment.amount)} paid for “${payment.title}”. Your visits are ready to use.`}
+          </p>
+        )}
+        {payment?.status === 'open' && (
+          <p class="notice" role="status" data-pay-waiting={`/site-api/packages/payment/status?checkout=${encodeURIComponent(checkout)}`}>
+            If you have just paid, this page says so in a few seconds.
+          </p>
+        )}
+        {payment?.status === 'failed' && (
+          <p class="notice notice-error" role="alert">
+            The payment did not go through. Nothing was charged. You can try again.
+          </p>
+        )}
+        {payment?.status === 'refunded' && <p class="notice" role="status">{`The payment for “${payment.title}” was sent back.`}</p>}
+
+        {mine.length > 0 && (
+          <section aria-labelledby="mine-title">
+            <h2 id="mine-title" class="bk-step-title">
+              Yours
+            </h2>
+            <ul class="host-list">
+              {mine.map(p => (
+                <li class="host-item">
+                  <div class="host-link">
+                    <span class="host-item-head">
+                      <span class="host-item-title">{p.name}</span>
+                      <span class="type-chip">{p.state === 'open' ? `${p.left} of ${p.visits} left` : PACKAGE_WORDS[p.state]}</span>
+                    </span>
+                    <span class="host-item-desc">
+                      {p.state === 'open' ? `Good until ${formatDate(p.expiresAt)}. Choose it when you book.` : p.state === 'expired' ? `It ran out on ${formatDate(p.expiresAt)}.` : p.state === 'refunded' ? 'The payment was sent back.' : 'Every visit is used.'}
+                    </span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {items.length > 0 && (
+          <section aria-labelledby="offers-title">
+            <h2 id="offers-title" class:list={[mine.length ? 'bk-step-title' : 'visually-hidden']}>
+              On sale
+            </h2>
+            <ul class="host-list">
+              {items.map(p => (
+                <li class="host-item">
+                  <div class="host-link">
+                    <span class="host-item-head">
+                      <span class="host-item-title">{p.name}</span>
+                      <span class="type-chip num">{money(p.price)}</span>
+                    </span>
+                    <span class="host-item-facts">
+                      <span>{visitsText(p.visits)}</span>
+                      <span>{`Good for ${validText(p.validFor, p.validUnit)} from the day you buy it`}</span>
+                    </span>
+                    {p.description && <span class="host-item-desc">{p.description}</span>}
+                    <p class="host-item-desc">
+                      {'For '}
+                      {p.services.map((s, i) => (
+                        <>
+                          {i > 0 && ', '}
+                          {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{s.title}</a> : s.title}
+                        </>
+                      ))}
+                      .
+                    </p>
+                    {signedIn ? (
+                      <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={`Buy for ${money(p.price)}`} />
+                    ) : (
+                      <a class="button" href={loginHref}>
+                        Sign in to buy
+                      </a>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        <ContactLine contact={contact} />
+      </div>
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {awaitPayment, bindPayForms} from '../../lib/sale-flow';
+
+  document.addEventListener('astro:page-load', () => {
+    bindPayForms();
+    const waiting = document.querySelector<HTMLElement>('[data-pay-waiting]');
+    if (waiting) awaitPayment(waiting.dataset.payWaiting!);
+  });
+</script>

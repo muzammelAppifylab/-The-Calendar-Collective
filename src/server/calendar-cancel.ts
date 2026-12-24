@@ -1,9 +1,11 @@
 import {Prisma} from '../generated/prisma/client';
 import {audit} from '../platform/auth';
 import type {PrismaClient} from '../platform/db';
+import {refundOwed} from './booking-money';
 import {enqueueFrom, scheduleNextRun} from './effects';
 import {eventGone, eventThere} from './google-calendar';
 import {linkUsesBack} from './link-uses';
+import {visitsBack} from './packages';
 import {releaseHosts} from './pool';
 
 /**
@@ -85,11 +87,12 @@ async function cancelOf(db: PrismaClient, cal: Ref, eventId: string, readAt: Dat
     c AS (
       UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = CASE WHEN t."status" = 'PENDING_APPROVAL' THEN 'declined' ELSE 'host' END,
         "cancelled_at" = now(), "hold_expires_at" = NULL,
-        "needs_refund" = b."needs_refund" OR (t."status" = 'CONFIRMED' AND b."checkout_id" IS NOT NULL AND b."refunded_at" IS NULL), "version" = b."version" + 1, "updated_at" = now()
+        "needs_refund" = b."needs_refund" OR (t."status" = 'CONFIRMED' AND ${refundOwed}), "version" = b."version" + 1, "updated_at" = now()
       FROM t WHERE b."id" = t."id"
       RETURNING b."id", b."version"
     ),
     ${releaseHosts(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`)},
     held AS (SELECT "id" FROM t WHERE "status" <> 'CONFIRMED'),
     ${linkUsesBack(Prisma.sql`held`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})

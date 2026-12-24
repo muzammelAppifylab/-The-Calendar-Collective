@@ -6,6 +6,7 @@ import {CLIENT_LOCK, lockAll} from './host-locks';
 import {linkUsesBack} from './link-uses';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
+import {failSale, refundSale, settleSale} from './sales';
 
 /**
  * What this site does when money moves (docs/agent/payments.md). YOURS to change.
@@ -343,12 +344,17 @@ export const paymentHooks = definePaymentHooks({
     }
     // Idempotent on its own (a conditional update): runs for the event AND the thanks page's confirm.
     await confirmPaidBooking(checkout);
+    if (checkout.metadata?.bookingId) return;
+    // A payment link or a package (sales.ts); anything else the site sells has no such row.
+    const saleId = userIdOf(checkout.metadata?.saleId);
+    await settleSale(database(), {checkoutId: checkout.id, saleId, amountMinor: checkout.amountCents, currency: checkout.currency, email: checkout.email});
   },
 
   async onCheckoutFailed(checkout) {
     await recordOrder(checkout, 'failed');
     // The seat is free again (ONE statement: the booking, its interval, its single-use link's use).
     await failPaidHold(database(), checkout.id);
+    await failSale(database(), checkout.id);
   },
 
   async onMembershipChanged(membership, event) {
@@ -361,6 +367,8 @@ export const paymentHooks = definePaymentHooks({
       where: {checkoutId: refund.checkoutId},
       data: {status: refund.full ? 'refunded' : 'partially_refunded'},
     });
-    if (refund.full) await markBookingRefunded(db, refund.checkoutId);
+    if (!refund.full) return;
+    await markBookingRefunded(db, refund.checkoutId);
+    await refundSale(db, {checkoutId: refund.checkoutId});
   },
 });
