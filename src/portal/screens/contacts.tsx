@@ -1,13 +1,23 @@
-import {useInfiniteQuery} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useState} from 'react';
 
-import {CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
+import {splitName} from '../../lib/contact-import';
+import {type ContactFilter, CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
+import {companiesQuery, contactApi, contactCardQuery, contactSetupQuery} from '../contact-api';
 import {contactQuery, contactsQuery} from '../queries';
 import {useMe} from '../shared';
+import {ListsCard, NotesCard, RemindersCard, Todo} from './contact-card';
+import {DealsBoard, DealsCard} from './contact-deals';
+import {AddContact, EditContact} from './contact-form';
+import {ImportContacts} from './contact-import';
+import {ContactSetupDrawer} from './contact-setup';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
+import {type BookFor, NewBooking} from './staff-booking';
 import {
+  Badge,
   Button,
   Card,
   type Column,
@@ -20,29 +30,76 @@ import {
   IconButton,
   LoadingBlock,
   LoadMore,
+  Menu,
   PageHeader,
   Person,
   SearchInput,
+  Select,
+  Tabs,
+  useToast,
 } from '../ui';
 
 const dateOf = (iso: string | null) => (iso ? <span className="num">{formatWhen(iso)}</span> : <span className="muted">None</span>);
 
-/** One contact: who they are and their bookings, newest first (a page at a time). */
-function ContactDrawer({id, canErase, onClose}: {id: string; canErase: boolean; onClose: () => void}) {
+const BOOKED_AS = {guest: 'Guest (no account)', user: 'Signed-in account', saved: 'Not booked yet'} as const;
+
+/** What the viewer may do on this screen; the server checks each again. */
+interface Rights {
+  /** Book, and change people (of their own bookings, or everybody). */
+  manage: boolean;
+  /** Everybody: add, import, erase. */
+  manageAll: boolean;
+  /** Whole addresses and numbers. */
+  emails: boolean;
+  setup: boolean;
+  /** The store preview's demo account: it changes nothing, its own reminders included. */
+  demo: boolean;
+}
+
+/** The viewer's own favourite, on or off. */
+function Favourite({contact, size}: {contact: ContactRow; size?: 'sm'}) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const put = useMutation({
+    mutationFn: () => contactApi.favourite(contact.id, !contact.favourite),
+    onSuccess: () => queryClient.invalidateQueries({queryKey: ['contacts']}),
+    onError: error => toast.danger(error.message),
+  });
+  return (
+    <span className="contact-star" data-on={contact.favourite ? '' : undefined}>
+      <IconButton
+        icon="star"
+        size={size}
+        label={contact.favourite ? `Remove ${contact.name} from your favourites` : `Add ${contact.name} to your favourites`}
+        aria-pressed={contact.favourite}
+        pending={put.isPending}
+        onClick={() => put.mutate()}
+      />
+    </span>
+  );
+}
+
+/** One contact: who they are, what staff keep about them, and their bookings, newest first (a page at a time). */
+function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Rights; onBook: (person: BookFor) => void; onClose: () => void}) {
   const detail = useInfiniteQuery(contactQuery(id));
+  const saved = useQuery(contactCardQuery(id));
+  const setup = useQuery(contactSetupQuery);
+  const [editing, setEditing] = useState(false);
   const contact = detail.data?.pages[0]?.contact;
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
+  const card = saved.data;
   const erase = useEraseClient();
-  const askErase = () => contact && erase({id, name: contact.name, account: contact.kind === 'user', onErased: onClose});
+  const askErase = () => contact && erase({id, name: contact.name, account: contact.kind === 'user', saved: contact.kind === 'saved', onErased: onClose});
+  const book = () => contact && onBook({id: contact.id, ...splitName(contact.name === 'Unknown' ? '' : contact.name), email: contact.email, phone: contact.phone, hidden: !rights.emails});
   return (
     <Drawer
       open
       onClose={onClose}
       title={contact?.name ?? 'Contact'}
-      description={contact ? `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see` : undefined}
+      description={contact ? (contact.kind === 'saved' ? 'Hasn’t booked yet' : `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see`) : undefined}
       footer={
         <>
-          {canErase && contact && (
+          {rights.manageAll && contact && (
             <Button variant="danger" icon="trash" onClick={askErase}>
               Erase details
             </Button>
@@ -50,6 +107,11 @@ function ContactDrawer({id, canErase, onClose}: {id: string; canErase: boolean; 
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
+          {card?.canEdit && contact && (
+            <Button icon="calendar" onClick={book}>
+              Book
+            </Button>
+          )}
         </>
       }>
       {detail.error && !contact ? (
@@ -57,18 +119,44 @@ function ContactDrawer({id, canErase, onClose}: {id: string; canErase: boolean; 
       ) : !contact ? (
         <LoadingBlock rows={4} />
       ) : (
-        <div className="form-stack">
-          <DefinitionList
-            items={[
-              {label: 'Name', value: contact.name},
-              // Whole only for holders of `site:booking:emails` (masked by the server otherwise).
-              ...(contact.email ? [{label: 'Email', value: contact.email}] : []),
-              ...(contact.phone ? [{label: 'Phone', value: <span className="num">{contact.phone}</span>}] : []),
-              {label: 'Booked as', value: contact.kind === 'guest' ? 'Guest (no account)' : 'Signed-in account'},
-              {label: 'Last booking', value: dateOf(contact.lastAt)},
-              {label: 'Next booking', value: dateOf(contact.nextAt)},
-            ]}
-          />
+        <div className="booking-detail">
+          <Card
+            title="Details"
+            actions={
+              <>
+                {!rights.demo && <Favourite contact={contact} size="sm" />}
+                {card?.canEdit && (
+                  <Button variant="secondary" size="sm" icon="pencil" disabled={!setup.data} onClick={() => setEditing(true)}>
+                    Edit
+                  </Button>
+                )}
+              </>
+            }>
+            <DefinitionList
+              items={[
+                {label: 'Name', value: contact.name},
+                // Whole only for holders of `site:booking:emails` (masked by the server otherwise).
+                ...(contact.email ? [{label: 'Email', value: contact.email}] : []),
+                ...(contact.phone ? [{label: 'Phone', value: <span className="num">{contact.phone}</span>}] : []),
+                ...(contact.company ? [{label: 'Company', value: contact.company}] : []),
+                ...(setup.data?.fields.flatMap(f => (card?.values[f.id] ? [{label: f.name, value: card.values[f.id]}] : [])) ?? []),
+                {label: 'Booked as', value: BOOKED_AS[contact.kind]},
+                ...(contact.kind === 'saved' ? [] : [{label: 'Last booking', value: dateOf(contact.lastAt)}, {label: 'Next booking', value: dateOf(contact.nextAt)}]),
+              ]}
+            />
+          </Card>
+          {saved.error && !card ? (
+            <ErrorNote error={saved.error} />
+          ) : !card ? (
+            <LoadingBlock rows={3} />
+          ) : (
+            <>
+              <NotesCard id={id} card={card} />
+              <RemindersCard id={id} card={card} readOnly={rights.demo} />
+              <ListsCard id={id} card={card} />
+              <DealsCard id={id} card={card} />
+            </>
+          )}
           <Card title="Bookings" flush>
             {bookings?.length ? (
               <ul className="list" aria-label={`${contact.name}'s bookings`}>
@@ -94,25 +182,63 @@ function ContactDrawer({id, canErase, onClose}: {id: string; canErase: boolean; 
           </Card>
           {detail.error && <ErrorNote error={detail.error} />}
           <LoadMore query={detail} />
+          {editing && card && <EditContact contact={contact} card={card} hidden={!rights.emails} onClose={() => setEditing(false)} />}
         </div>
       )}
     </Drawer>
   );
 }
 
-/**
- * `/dashboard/contacts`: everyone who booked, one row each (an account, or a guest's address), with how many
- * bookings, the last and the next. Search by the start of a name (and of an address with
- * `seeBookingEmails`). Keyset pages ("Load more"); a row opens the person and their bookings.
- */
-export function Contacts() {
-  const me = useMe();
-  const emails = Boolean(me.data?.abilities.seeBookingEmails);
+/** Everybody's companies; one opens its people. */
+function Companies({onPick}: {onPick: (company: string) => void}) {
+  const query = useInfiniteQuery(companiesQuery);
+  const rows = query.data?.pages.flatMap(p => p.items);
+  if (query.error && !rows) return <ErrorNote error={query.error} />;
+  if (!rows) return <LoadingBlock rows={3} />;
+  return (
+    <>
+      <Card flush>
+        {rows.length ? (
+          <ul className="list" aria-label="Companies">
+            {rows.map(c => (
+              <li key={c.name.toLowerCase()} className="list-row">
+                <button type="button" className="link-button list-row-text" onClick={() => onPick(c.name)}>
+                  <span className="list-row-title">{c.name}</span>
+                </button>
+                <span className="muted num">{c.people === 1 ? '1 person' : `${c.people.toLocaleString()} people`}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <EmptyState icon="briefcase" title="No companies yet">
+            Write a company in a person’s details, and everybody from it shows together here.
+          </EmptyState>
+        )}
+      </Card>
+      {query.error && <ErrorNote error={query.error} />}
+      <LoadMore query={query} />
+    </>
+  );
+}
+
+/** Everybody the viewer may see, with a search and the filters there is something to filter by. */
+function People({rights, company, onCompany, onOpen}: {rights: Rights; company: string; onCompany: (company: string) => void; onOpen: (id: string) => void}) {
+  const {emails} = rights;
+  const setup = useQuery(contactSetupQuery);
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
-  const [viewing, setViewing] = useState<string | null>(null);
-  const list = useInfiniteQuery(contactsQuery(search));
+  const [show, setShow] = useState('');
+  const filter: ContactFilter = {...(search ? {search} : {}), ...(company ? {company} : {}), ...(show === 'favourites' ? {favourites: '1'} : show ? {list: show} : {})};
+  const list = useInfiniteQuery(contactsQuery(filter));
   const rows = list.data?.pages.flatMap(page => page.items);
+  const lists = setup.data?.lists ?? [];
+  const narrowed = Boolean(search || show || company);
+  const everyone = () => {
+    setTyped('');
+    setSearch('');
+    setShow('');
+    onCompany('');
+  };
 
   const onSearch = (event: FormEvent) => {
     event.preventDefault();
@@ -124,30 +250,41 @@ export function Contacts() {
       key: 'name',
       header: 'Person',
       cell: c => (
-        <button type="button" className="link-button" onClick={() => setViewing(c.id)}>
-          <Person name={c.name} detail={c.email ?? (c.kind === 'user' ? 'Signed-in account' : undefined)} />
+        <button type="button" className="link-button" onClick={() => onOpen(c.id)}>
+          <Person name={c.name} detail={[c.email ?? (c.kind === 'user' ? 'Signed-in account' : null), c.company].filter(Boolean).join(' · ')} />
         </button>
       ),
     },
     {key: 'phone', header: 'Phone', hideOnMobile: true, width: 'shrink', cell: c => (c.phone ? <span className="num">{c.phone}</span> : <span className="muted">None</span>)},
-    {key: 'bookings', header: 'Bookings', align: 'end', width: 'shrink', cell: c => <span className="num">{c.bookings}</span>},
+    {
+      key: 'bookings',
+      header: 'Bookings',
+      align: 'end',
+      width: 'shrink',
+      cell: c => <span className="num">{c.bookings}</span>,
+    },
     {key: 'last', header: 'Last booking', width: 'shrink', hideOnMobile: true, cell: c => dateOf(c.lastAt)},
     {key: 'next', header: 'Next booking', width: 'shrink', cell: c => dateOf(c.nextAt)},
-    {key: 'actions', header: '', actions: true, cell: c => <IconButton icon="eye" size="sm" label={`View ${c.name}`} onClick={() => setViewing(c.id)} />},
+    {
+      key: 'actions',
+      header: '',
+      actions: true,
+      cell: c => (
+        <>
+          {!rights.demo && <Favourite contact={c} size="sm" />}
+          <IconButton icon="eye" size="sm" label={`View ${c.name}`} onClick={() => onOpen(c.id)} />
+        </>
+      ),
+    },
   ];
 
   return (
-    <div className="app-page screen-contacts">
-      <PageHeader
-        title="Contacts"
-        description={`Everyone who booked, with their bookings.${emails ? '' : ' Email addresses and phone numbers are partly hidden for your role.'}`}
-        actions={<ExportCsv kind="contacts" filter={{search}} />}
-      />
+    <>
       <div className="toolbar">
         <form className="contacts-search" role="search" onSubmit={onSearch} noValidate>
           <SearchInput
-            label={emails ? 'Search contacts by the start of a name or email' : 'Search contacts by the start of a name'}
-            placeholder={emails ? 'Name or email' : 'Name'}
+            label={emails ? 'Search contacts by the start of a name, company or email' : 'Search contacts by the start of a name or company'}
+            placeholder={emails ? 'Name, company or email' : 'Name or company'}
             value={typed}
             maxLength={L.search}
             autoComplete="off"
@@ -161,6 +298,23 @@ export function Contacts() {
             Search
           </Button>
         </form>
+        <div className="toolbar-group">
+          {company && (
+            <Badge tone="brand" icon="briefcase">
+              {company}
+              <button type="button" className="contact-chip-x" aria-label={`Show every company, not only ${company}`} onClick={() => onCompany('')}>
+                <Icon name="x" size={14} />
+              </button>
+            </Badge>
+          )}
+          <Select
+            aria-label="Show"
+            value={show}
+            onChange={event => setShow(event.target.value)}
+            options={[{value: '', label: 'Everyone'}, {value: 'favourites', label: 'Your favourites'}, ...lists.map(l => ({value: String(l.id), label: `List: ${l.name}`}))]}
+          />
+        </div>
+        <ExportCsv kind="contacts" filter={{...filter}} />
       </div>
       <Card flush>
         <DataTable
@@ -171,25 +325,20 @@ export function Contacts() {
           loading={list.isPending}
           error={list.error}
           empty={
-            search ? (
+            narrowed ? (
               <EmptyState
                 icon="search"
                 title="Nobody matches"
                 action={
-                  <Button
-                    variant="secondary"
-                    onClick={() => {
-                      setTyped('');
-                      setSearch('');
-                    }}>
+                  <Button variant="secondary" onClick={everyone}>
                     Show everyone
                   </Button>
                 }>
-                {emails ? 'Search by the start of a first name, last name or email.' : 'Search by the start of a first or last name.'}
+                {search ? (emails ? 'Search by the start of a first name, last name, company or email.' : 'Search by the start of a first name, last name or company.') : 'Open a person to add them here.'}
               </EmptyState>
             ) : (
               <EmptyState icon="users" title="No contacts yet">
-                People show here once they book one of your appointments.
+                People show here once they book one of your appointments{rights.manageAll ? ', or when you add them' : ''}.
               </EmptyState>
             )
           }
@@ -197,7 +346,106 @@ export function Contacts() {
       </Card>
       {list.error && rows?.length ? <ErrorNote error={list.error} /> : null}
       <LoadMore query={list} />
-      {viewing && <ContactDrawer key={viewing} id={viewing} canErase={Boolean(me.data?.abilities.manageBookings)} onClose={() => setViewing(null)} />}
+    </>
+  );
+}
+
+type Tab = 'people' | 'companies' | 'todo' | 'deals';
+
+/**
+ * `/dashboard/contacts`: everyone who booked (an account, or a guest's address), and for staff who see every booking
+ * the people they added or imported. Tabs: the people, their companies, the viewer's own reminders, and deals once
+ * the owner turned them on. A row opens the person: their details, notes, reminders, lists, deals and bookings.
+ */
+export function Contacts() {
+  const me = useMe();
+  const abilities = me.data?.abilities;
+  const rights: Rights = {
+    manage: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings),
+    manageAll: Boolean(abilities?.manageBookings),
+    emails: Boolean(abilities?.seeBookingEmails),
+    setup: Boolean(abilities?.manageBookingSettings),
+    demo: Boolean(me.data?.roles.includes('demo-read-only')),
+  };
+  const navigate = useNavigate();
+  const search = useSearch({from: '/contacts'});
+  const setup = useQuery(contactSetupQuery);
+  const dealsOn = Boolean(setup.data?.deals.on);
+  const tab: Tab = search.tab === 'deals' && !dealsOn ? 'people' : (search.tab ?? 'people');
+  const pick = (next: Tab) => void navigate({to: '/contacts', search: next === 'people' ? {} : {tab: next}, replace: true});
+  const [company, setCompany] = useState('');
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(null);
+  const [booking, setBooking] = useState<BookFor | null>(null);
+  const more = [
+    ...(rights.manageAll ? [{label: 'Import from a file', icon: 'file' as const, onSelect: () => setOpen('import')}] : []),
+    ...(rights.setup || abilities?.seeSetup ? [{label: 'Set up fields, lists and deals', icon: 'settings' as const, onSelect: () => setOpen('setup')}] : []),
+  ];
+
+  return (
+    <div className="app-page screen-contacts">
+      <PageHeader
+        title="Contacts"
+        description={`Everyone who booked${rights.manageAll ? ' or was added' : ''}, with their bookings.${rights.emails ? '' : ' Email addresses and phone numbers are partly hidden for your role.'}`}
+        actions={
+          <>
+            {more.length > 0 && <Menu label="More for contacts" items={more} />}
+            {rights.manageAll && (
+              <Button icon="user-plus" onClick={() => setOpen('add')}>
+                Add contact
+              </Button>
+            )}
+          </>
+        }
+      />
+      <Tabs
+        label="Contacts"
+        value={tab}
+        onChange={pick}
+        items={[
+          {value: 'people', label: 'People'},
+          {value: 'companies', label: 'Companies'},
+          {value: 'todo', label: 'To do'},
+          ...(dealsOn ? [{value: 'deals' as const, label: 'Deals'}] : []),
+        ]}>
+        <div className="contacts-tab">
+          {tab === 'people' && <People rights={rights} company={company} onCompany={setCompany} onOpen={setViewing} />}
+          {tab === 'companies' && (
+            <Companies
+              onPick={name => {
+                setCompany(name);
+                pick('people');
+              }}
+            />
+          )}
+          {tab === 'todo' && <Todo onOpen={setViewing} />}
+          {tab === 'deals' && <DealsBoard onOpen={setViewing} />}
+        </div>
+      </Tabs>
+      {viewing && (
+        <ContactDrawer
+          key={viewing}
+          id={viewing}
+          rights={rights}
+          onClose={() => setViewing(null)}
+          onBook={person => {
+            setViewing(null);
+            setBooking(person);
+          }}
+        />
+      )}
+      {open === 'add' && (
+        <AddContact
+          onClose={() => setOpen(null)}
+          onAdded={id => {
+            setOpen(null);
+            setViewing(id);
+          }}
+        />
+      )}
+      {open === 'import' && <ImportContacts onClose={() => setOpen(null)} />}
+      {open === 'setup' && <ContactSetupDrawer readOnly={!rights.setup} onClose={() => setOpen(null)} />}
+      {booking && <NewBooking open person={booking} onClose={() => setBooking(null)} />}
     </div>
   );
 }

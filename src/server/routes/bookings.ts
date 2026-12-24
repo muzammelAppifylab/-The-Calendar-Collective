@@ -92,6 +92,8 @@ import {
   slotsOf,
   slotsQuery,
 } from './appointments';
+import {handleOf} from '../contact-queries';
+import {contactScope, detailsOf, followAddress, lockContacts} from '../contact-store';
 import {forStaff, hostChoices, moveTarget, onlyHost, staffReach, staffServices} from '../staff-bookings';
 import {loadBookingSettings} from './booking-settings';
 import {type LinkProblem, linkProblem} from './one-off-links';
@@ -1156,8 +1158,12 @@ const staffBookBody = validator('json', (value, c) => {
   if (!blank(v.note) && typeof v.note !== 'string') fields.note = 'Write the note as text.';
   const note = cleanHostNote(typeof v.note === 'string' ? v.note : '');
   if (note && note.length > CONTACT_LIMITS.hostNote) fields.note = `Keep the note to ${CONTACT_LIMITS.hostNote.toLocaleString('en')} characters.`;
+  // Booked from a contact whose address or number this person only sees partly: which of them to take from it.
+  const from = (v.contact && typeof v.contact === 'object' ? v.contact : null) as {id?: unknown; email?: unknown; phone?: unknown} | null;
+  const contact = from && typeof from.id === 'string' ? {id: from.id.slice(0, 12), email: from.email === true && !email, phone: from.phone === true && !phone} : null;
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
+    contact,
     appointmentId: appointmentId!,
     start,
     timezone: timezone as string,
@@ -2387,6 +2393,16 @@ export const bookingRoutes = new Hono()
     if (a === 'not_found') return c.json(problem('not_found', 'This service is not taking bookings.'), 404);
     if (a === 'not_host') return c.json(invalid({hostId: 'Choose one of the hosts.'}), 422);
 
+    if (input.contact) {
+      const handle = handleOf(input.contact.id);
+      const known = handle && (await detailsOf(db, handle, await contactScope(c, PERMISSIONS.BOOKING_MANAGE)));
+      if (!known) return c.json(problem('not_found', 'No such contact.'), 404);
+      if (input.contact.email) input.email = known.email;
+      // Somebody who may only see part of the number gets it onto the booking only where the host has to call the client.
+      const calls = (input.location === null ? a.locations[0] : a.locations[input.location])?.kind === 'PHONE_INVITEE';
+      if (input.contact.phone && (calls || (await can(c, PERMISSIONS.BOOKING_EMAILS)))) input.phone = known.phone;
+    }
+
     const fields: Fields = {};
     const where = chooseLocation(a.locations, input.location, input.phone);
     if ('fields' in where) Object.assign(fields, where.fields);
@@ -2627,7 +2643,11 @@ export const bookingRoutes = new Hono()
     if (over) return tooMany(c);
     let row: {status: string; user_id: number | null; over: boolean; changed: boolean} | undefined;
     try {
-      [row] = await db.$queryRaw<(typeof row & object)[]>`
+      row = await db.$transaction(async tx => {
+        // What staff saved about the client follows the address. The contacts' lock first, as an erase takes them.
+        await lockContacts(tx);
+        const before = await tx.booking.findUnique({where: {id}, select: {email: true}});
+        const [done] = await tx.$queryRaw<NonNullable<typeof row>[]>`
         WITH e AS (
           UPDATE "bookings" b SET "email" = ${email}, "manage_token_hash" = NULL, "confirmation_sent_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
           WHERE b."id" = ${id} AND b."status" = 'CONFIRMED' AND b."ends_at" > now() AND b."user_id" IS NULL AND b."email" IS DISTINCT FROM ${email} AND ${scope}
@@ -2635,6 +2655,9 @@ export const bookingRoutes = new Hono()
         ),
         fx AS (${enqueueFrom(Prisma.sql`e`)})
         SELECT b."status", b."user_id", b."ends_at" <= now() AS over, EXISTS (SELECT 1 FROM e) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+        if (done?.changed && before?.email) await followAddress(tx, before.email, email);
+        return done;
+      });
     } catch (error) {
       if (isUniqueViolation(error)) return c.json(problem('already_booked', 'That address already has an upcoming booking for this service.'), 409);
       throw error;

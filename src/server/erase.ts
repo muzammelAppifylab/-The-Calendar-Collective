@@ -1,5 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
+import {type Handle, lockContacts} from './contact-store';
 import {enqueueFrom} from './effects';
 
 /**
@@ -7,6 +8,8 @@ import {enqueueFrom} from './effects';
  * notes and reasons leave every booking they made, their guests' addresses with them; their address leaves the
  * bookings they were somebody's guest of, their first name the hosts' Google calendars (the outbox takes those events
  * out), the orders of these bookings and the webhook deliveries kept for them.
+ * What staff kept about them (`contacts`: name, number, company, own fields, notes, lists, reminders, favourites, deals)
+ * is deleted, for somebody who never booked too.
  * The bookings themselves stay (time, service, host, status, what was paid) so the numbers still add up.
  *
  * Refused while they have a booking still to come or a refund owed: both need the person. Their ACCOUNT, if they
@@ -14,24 +17,34 @@ import {enqueueFrom} from './effects';
  */
 export type EraseOutcome = {done: number} | {refused: 'upcoming' | 'refund_owed'} | null;
 
-/** `who`: the contact's bookings, on the booking aliased `b`. Null when there are none. */
-export async function eraseClient(db: PrismaClient, who: Prisma.Sql): Promise<EraseOutcome> {
+/** Null when there is no such contact. */
+export async function eraseClient(db: PrismaClient, handle: Handle): Promise<EraseOutcome> {
+  const who = bookingsOf(handle);
   return db.$transaction(async tx => {
+    // A first note, or an import, of the same person in this moment: before (deleted below) or after (finds nobody).
+    await lockContacts(tx);
     // Locked: a cancel, a move or a payment of one of them waits, then sees an erased booking.
-    const rows = await tx.$queryRaw<{id: number; upcoming: boolean; needs_refund: boolean; checkout_id: string | null; email: string | null}[]>`
-      SELECT b."id", ((b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND b."ends_at" > now()) OR b."status" = 'PENDING_APPROVAL') AS upcoming, b."needs_refund", b."checkout_id",
+    const rows = await tx.$queryRaw<{id: number; upcoming: boolean; needs_refund: boolean; checkout_id: string | null; user_id: number | null; email: string | null}[]>`
+      SELECT b."id", ((b."status" IN ('CONFIRMED', 'PENDING_PAYMENT') AND b."ends_at" > now()) OR b."status" = 'PENDING_APPROVAL') AS upcoming, b."needs_refund", b."checkout_id", b."user_id",
         COALESCE(b."email", (SELECT u."email" FROM "users" u WHERE u."id" = b."user_id")) AS email
       FROM "bookings" b WHERE ${who}
       ORDER BY b."id" FOR UPDATE OF b`;
-    if (!rows.length) return null;
+    // Somebody staff added, booked or not: their own row's account and address.
+    const saved = handle.kind === 'c' ? await tx.contact.findUnique({where: {id: handle.id}, select: {userId: true, email: true}}) : null;
+    if (!rows.length && !saved) return null;
     if (rows.some(r => r.upcoming)) return {refused: 'upcoming'};
     if (rows.some(r => r.needs_refund)) return {refused: 'refund_owed'};
     const ids = rows.map(r => r.id);
-    const emails = [...new Set(rows.flatMap(r => (r.email ? [r.email.toLowerCase()] : [])))];
+    const emails = [...new Set([...rows, ...(saved ? [saved] : [])].flatMap(r => (r.email ? [r.email.toLowerCase()] : [])))];
+    const accounts = [...new Set([...rows.map(r => r.user_id), saved?.userId ?? null])].filter((id): id is number => id !== null);
     const checkouts = rows.flatMap(r => (r.checkout_id ? [r.checkout_id] : []));
     // A phone number the client gave is emptied, not removed: that kind of place always has a value (CHECK).
     await tx.$executeRaw`
-      WITH g AS (DELETE FROM "booking_guests" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
+      WITH ct AS (
+        DELETE FROM "contacts" WHERE "user_id" = ANY(${accounts}::int[]) OR "email" = ANY(${emails}::text[])
+          OR "user_id" IN (SELECT "id" FROM "users" WHERE "email" = ANY(${emails}::text[]))
+      ),
+      g AS (DELETE FROM "booking_guests" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
       d AS (
         DELETE FROM "webhook_deliveries"
         WHERE "subscription_id" IN (SELECT "id" FROM "webhook_subscriptions") AND "booking_id" = ANY(${ids}::int[])
@@ -54,10 +67,16 @@ export async function eraseClient(db: PrismaClient, who: Prisma.Sql): Promise<Er
 
 /**
  * The bookings of a contact handle, every host's. `u<userId>`: the account's, and the ones made with its address
- * without signing in (staff book that way). `g<bookingId>`: that booking and every guest booking with its address; a
- * client staff booked without an address is that one booking.
+ * without signing in (staff book that way). `g<bookingId>`: that booking, every guest booking with its address, and those
+ * of the account that has this address; a
+ * client staff booked without an address is that one booking. `c<contactId>`: every booking of that person's account
+ * or address (none, usually).
  */
-export const bookingsOf = (handle: {kind: 'u' | 'g'; id: number}): Prisma.Sql =>
-  handle.kind === 'u'
+const bookingsOf = (handle: Handle): Prisma.Sql =>
+  handle.kind === 'c'
+    ? Prisma.sql`(b."user_id" IN (SELECT COALESCE(ct."user_id", u."id") FROM "contacts" ct LEFT JOIN "users" u ON u."email" = ct."email" WHERE ct."id" = ${handle.id})
+        OR (b."user_id" IS NULL AND b."email" IN (SELECT COALESCE(ct."email", u."email") FROM "contacts" ct LEFT JOIN "users" u ON u."id" = ct."user_id" WHERE ct."id" = ${handle.id})))`
+    : handle.kind === 'u'
     ? Prisma.sql`(b."user_id" = ${handle.id} OR (b."user_id" IS NULL AND b."email" = (SELECT lower(u."email") FROM "users" u WHERE u."id" = ${handle.id})))`
-    : Prisma.sql`b."user_id" IS NULL AND b."erased_at" IS NULL AND (b."id" = ${handle.id} OR b."email" = (SELECT x."email" FROM "bookings" x WHERE x."id" = ${handle.id} AND x."user_id" IS NULL))`;
+    : Prisma.sql`((b."user_id" IS NULL AND b."erased_at" IS NULL AND (b."id" = ${handle.id} OR b."email" = (SELECT x."email" FROM "bookings" x WHERE x."id" = ${handle.id} AND x."user_id" IS NULL)))
+        OR b."user_id" = (SELECT u."id" FROM "bookings" x JOIN "users" u ON u."email" = x."email" WHERE x."id" = ${handle.id} AND x."user_id" IS NULL AND x."erased_at" IS NULL))`;

@@ -21,7 +21,8 @@ import {
   storedAnswers,
   userEmails,
 } from './booking-queries';
-import {handleOf, listContacts} from './contact-queries';
+import {handleOf, listContacts, parseContactFilter} from './contact-queries';
+import type {Handle} from './contact-store';
 
 /**
  * CSV exports (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md has the routes). A request saves a
@@ -224,7 +225,9 @@ const BOOKING_HEADER = [
   'Campaign',
 ];
 
-const CONTACT_HEADER = ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)'];
+/** Then the owner's own fields, by name. The importer reads the names back (`src/lib/contact-import.ts`). */
+const CONTACT_HEADER = ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)', 'Company', 'Lists'];
+const BOOKED_AS = {user: 'Account', guest: 'Guest', saved: 'Not booked yet'} as const;
 
 type Batch = CsvCell[][];
 
@@ -294,17 +297,43 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Se
   }
 }
 
-/** The Contacts list, 1,000 people a batch: ONE statement a batch. */
-async function* contactBatches(db: PrismaClient, r: Row, limit: number): AsyncGenerator<Batch> {
-  const search = typeof (r.filter as {search?: unknown} | null)?.search === 'string' ? String((r.filter as {search: string}).search) : '';
-  const scope = scopeSql(r.scope === 'all', r.user_id);
-  let cursor: {kind: 'u' | 'g'; id: number} | null = null;
+type ContactFields = {id: number; name: string; kind: string}[];
+
+/** The Contacts list, 1,000 people a batch: ONE statement a batch, and one for their own fields when the owner has any. */
+async function* contactBatches(db: PrismaClient, r: Row, limit: number, fields: ContactFields): AsyncGenerator<Batch> {
+  const filter = parseContactFilter((r.filter ?? {}) as Record<string, unknown>);
+  if ('fields' in filter) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
+  const all = r.scope === 'all';
+  const scope = scopeSql(all, r.user_id);
+  const names = new Map((await db.contactList.findMany({select: {id: true, name: true}, take: 100})).map(l => [l.id, l.name]));
+  let cursor: Handle | null = null;
   let left = limit;
   while (left > 0) {
     const size = Math.min(L.batch, left);
-    const page = await listContacts(db, {scope, full: r.full_emails, search, cursor, limit: size});
+    const page = await listContacts(db, {scope, all, me: r.user_id, full: r.full_emails, filter, cursor, limit: size});
     if (!page.items.length) return;
-    yield page.items.map(c => [c.name, c.email ?? '', c.phone ?? '', c.kind === 'user' ? 'Account' : 'Guest', c.bookings, c.lastAt ? new Date(c.lastAt) : null, c.nextAt ? new Date(c.nextAt) : null]);
+    const saved = page.items.flatMap(c => (c.savedId ? [c.savedId] : []));
+    const values = new Map<string, string>();
+    if (fields.length && saved.length) {
+      for (const v of await db.contactValue.findMany({where: {contactId: {in: saved}}, select: {contactId: true, fieldId: true, value: true}, take: saved.length * fields.length})) {
+        values.set(`${v.contactId}.${v.fieldId}`, v.value);
+      }
+    }
+    yield page.items.map(c => [
+      c.name,
+      c.email ?? '',
+      c.phone ?? '',
+      BOOKED_AS[c.kind],
+      c.bookings,
+      c.lastAt ? new Date(c.lastAt) : null,
+      c.nextAt ? new Date(c.nextAt) : null,
+      c.company ?? '',
+      c.lists.flatMap(id => names.get(id) ?? []).join('; '),
+      ...fields.map(f => {
+        const value = values.get(`${c.savedId}.${f.id}`) ?? '';
+        return f.kind === 'number' && value ? Number(value) : value;
+      }),
+    ]);
     left -= page.items.length;
     if (!page.nextCursor) return;
     cursor = handleOf(page.nextCursor);
@@ -330,9 +359,10 @@ export interface ExportResult {
 export async function buildExport(db: PrismaClient, r: Row, requestUrl: string | URL, startedAt = Date.now()): Promise<ExportResult> {
   const start = exportDeps.now();
   const encoder = new TextEncoder();
-  const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? CONTACT_HEADER : BOOKING_HEADER))];
+  const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
+  const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : BOOKING_HEADER))];
   const seen = new Set<number>();
-  const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, L.maxRows + 1, seen);
+  const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1, own) : bookingBatches(db, r, L.maxRows + 1, seen);
   const batchMs: number[] = [];
   let rows = 0;
   let bytes = chunks[0]!.byteLength;
@@ -404,7 +434,7 @@ function filterFacts(r: Row): Record<string, string | number | boolean | null> {
   const f = (r.filter ?? {}) as Record<string, unknown>;
   const text = (key: string) => (typeof f[key] === 'string' && f[key] ? String(f[key]).slice(0, 40) : null);
   return r.kind === 'contacts'
-    ? {search: Boolean(text('search'))}
+    ? {search: Boolean(text('search')), list: text('list'), company: Boolean(text('company')), favourites: Boolean(text('favourites'))}
     : {when: text('when') ?? 'upcoming', from: text('from'), to: text('to'), status: text('status'), type: text('type'), appointmentId: text('appointmentId'), search: Boolean(text('search'))};
 }
 

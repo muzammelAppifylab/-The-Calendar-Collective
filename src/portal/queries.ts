@@ -2,6 +2,7 @@ import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
+import type {ContactFilter} from '../lib/contacts';
 import type {ExportKind} from '../lib/exports';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
@@ -407,12 +408,12 @@ export const analyticsQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.analytics(f).then(r => r.report),
   });
 
-/** `/dashboard/contacts`: the people who booked, keyset paged, the search in the key. */
-export const contactsQuery = (search: string) =>
+/** `/dashboard/contacts`: the people who booked or were added, keyset paged, the filter in the key. */
+export const contactsQuery = (filter: ContactFilter) =>
   infiniteQueryOptions({
-    queryKey: ['contacts', 'list', search],
+    queryKey: ['contacts', 'list', filter],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({pageParam}) => bookingApi.contacts(search, pageParam),
+    queryFn: ({pageParam}) => bookingApi.contacts(filter, pageParam),
     getNextPageParam: last => last.nextCursor ?? undefined,
   });
 

@@ -4,6 +4,7 @@ import {runStatsRollupJob} from './analytics';
 import {runRetiredReminder} from './automations';
 import {runBookingCleanup, runBookingEmail} from './booking-notices';
 import {askForCalendarSync, runCalendarSync} from './calendar-sync';
+import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 
@@ -25,7 +26,7 @@ import {purgeExports, runExportJob} from './exports';
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
  *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
- *                      of CSV exports a day after they were made
+ *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
@@ -58,6 +59,8 @@ export const background = defineBackground({
     // The backstop for a kick or a wake the platform refused: the outbox's next run is asked for again.
     await scheduleNextRun(db, null);
     await askForCalendarSync(db);
+    await sendContactReminders(db);
+    await purgeContactLeftovers(db);
   },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);

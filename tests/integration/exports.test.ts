@@ -1,6 +1,7 @@
 import {afterAll, afterEach, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
+import {readImportFile} from '../../src/lib/contact-import';
 import type {ExportStatus} from '../../src/lib/exports';
 import {sendJob} from '../../src/platform/background';
 import {app} from '../../src/server/app';
@@ -357,12 +358,47 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
 
     // Contacts: the same rule.
     const people = parseCsv((await fileText(((await admin.post('/site-api/exports', {kind: 'contacts', filter: {}})).json.export as ExportStatus).id)).slice(1));
-    expect(people[0]).toEqual(['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)']);
+    expect(people[0]).toEqual(['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)', 'Company', 'Lists']);
     expect(people.slice(1).map(r => [r[1]!.replace(/^\d+/, 'n'), r[2], r[3], r[4]])).toEqual([
       ['n•••@example.test', '•••• 0000', 'Guest', '1'],
       ['n•••@example.test', '•••• 0000', 'Guest', '1'],
       ['n•••@example.test', '•••• 0000', 'Guest', '1'],
     ]);
+  });
+
+  it('contacts: people who haven’t booked, their company, lists and own fields too; the filter holds; importing the file back changes nothing', async () => {
+    const make = async (part: string, body: object) => (await owner.post(`/site-api/contacts/setup/${part}`, body)).json.id as number;
+    await make('fields', {name: 'Budget', kind: 'number'});
+    await make('fields', {name: '=Source', kind: 'text'});
+    const vip = await make('lists', {name: 'VIP'});
+    const lines = [
+      ['ann@example.test', 'Ann Lee', '+44 20 7946 0000', 'Lee, "Sons"', '-5', '@fair'],
+      ['bob@example.test', '=1+1 Bob', '', '', '', ''],
+    ];
+    const header = ['Email', 'Name', 'Phone', 'Company', 'Budget', '=Source'];
+    const rows = lines.map((cells, i) => ({line: i + 2, cells}));
+    expect((await owner.post('/site-api/contacts/import', {header, rows, listId: vip})).json).toMatchObject({added: 2, skipped: []});
+    await owner.post('/site-api/contacts', {firstName: 'Cid', email: 'cid@example.test'});
+
+    const file = async (who: Browser, filter: object) => {
+      const made = (await who.post('/site-api/exports', {kind: 'contacts', filter})).json.export as ExportStatus;
+      return (await fileText(made.id)).slice(1);
+    };
+    const text = await file(owner, {list: String(vip)});
+    const sheet = parseCsv(text);
+    expect(sheet[0]!.slice(7)).toEqual(['Company', 'Lists', 'Budget', "'=Source"]);
+    const byName = Object.fromEntries(sheet.slice(1).map(r => [r[1], r]));
+    expect(Object.keys(byName).sort()).toEqual(['ann@example.test', 'bob@example.test']);
+    expect(byName['ann@example.test']).toEqual(['Ann Lee', 'ann@example.test', expect.stringContaining('+44'), 'Not booked yet', '0', '', '', 'Lee, "Sons"', 'VIP', '-5', "'@fair"]);
+    expect(byName['bob@example.test']![0]).toBe("'=1+1 Bob");
+    // Read back in as the screen does it.
+    const read = readImportFile(text);
+    if ('error' in read) throw new Error(read.error);
+    expect((await owner.post('/site-api/contacts/import', {header: read.header, rows: read.rows, listId: vip})).json).toMatchObject({added: 0, updated: 0, same: 2, skipped: []});
+
+    // Masked for staff without the emails permission; a host of their own bookings gets nobody who hasn't booked.
+    expect(await file(admin, {})).not.toContain('ann@example.test');
+    expect((await host.post('/site-api/exports', {kind: 'contacts', filter: {}})).json.export).toMatchObject({status: 'ready', rows: 0});
   });
 
   it('no direct storage: the file goes through the platform’s relay on SITE_URL (server code, never the site’s own address)', async () => {

@@ -3,7 +3,7 @@
 Every route the booking platform adds to the Site API (`/site-api/*`, Hono, `src/server/app.ts`).
 Shapes are TypeScript types in `src/lib/booking.ts`, `src/lib/automations.ts` and `src/lib/contacts.ts` (browser-safe: import
 them in pages and the portal). Server code: `src/server/routes/appointments.ts`, `bookings.ts`,
-`booking-settings.ts`, `banners.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `contacts.ts`,
+`booking-settings.ts`, `banners.ts`, `schedules.ts`, `time-off.ts`, `hosts.ts`, `automations.ts`, `one-off-links.ts`, `contacts.ts` (and `contact-people.ts`, `contact-setup.ts`, `contact-import.ts`, `contact-deals.ts`),
 slot maths in `src/server/slots.ts`, emails and jobs in `src/server/booking-notices.ts`, automations
 in `src/server/automations.ts`.
 
@@ -769,7 +769,7 @@ upcoming booking per person" (unless `allowRepeat`) still hold, decided in the s
 | --- | --- |
 | `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
 | `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; 404 not one of mine or not LIVE; 422 |
-| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, priceKey?, note?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
+| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, priceKey?, note?, contact?}` → 201 `{id, startsAt, endsAt}`. Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
 | `GET /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=` | where this booking could move to, at its own length (its own time counts as free), on its host's calendar or `hostId`'s; 403 another host without `site:booking:manage`; 409 `not_bookable` (a draft); 422 (also when its host has left: name another); 404 |
 | `GET /site-api/bookings/admin/:id/hosts` | `site:booking:manage` only: `{hosts: [{id, name}], fixed}`: the round robin's active pool, else everyone active who hosts here; `fixed` = `collective` (everyone attends) or `group` (one host for the session): it can't be handed over |
 | `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?, place?}` (a start or a host; `place`: the new host's own number or link, 422 `fields.place`) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
@@ -795,19 +795,29 @@ The people who booked, one row each: a signed-in booker by their account, a gues
 booked with (a guest who later books signed in is a second contact). Scope as the bookings list: `_own`
 reaches a person only through bookings of appointments they host or were booked with, and counts only those.
 
-### `GET /site-api/contacts?search=&cursor=`
-`search` (≤ 80): the start of a first name, last name, full name or account name; the start of an address
-only with `site:booking:emails` (`\`, `%`, `_` match themselves). 25 a page: accounts first (by id), then guests
-(by address); `cursor` is the last row's `id`.
+What staff save about a person is one row in `contacts`, found by account id or by address (each unique, made under
+one lock: two staff at once, or an import while they book, end with one row). Somebody added or imported who books
+later with that address is the same contact. **Until then only `site:booking:read` sees them: `_own` gets a 404.**
+Notes, lists, own fields and deals are shared by everybody who may see the person; reminders and favourites are each
+staff member's own. Seeing a person is all it takes: a `_own` host who books somebody's address on their own service sees that
+person from then on, with what colleagues saved about them (their email stays masked). Owners who don't want that keep
+private things out of the notes. A name, phone or company staff wrote wins over the booking's.
+
+### `GET /site-api/contacts?search=&list=&company=&favourites=1&cursor=`
+`search` (≤ 80): the start of a first name, last name, full name, account name or company; the start of an address
+only with `site:booking:emails` (`\`, `%`, `_` match themselves). `list`: a list's id; `company`: exactly, whatever
+the case; `favourites`: my own. 25 a page: accounts first (by id), then guests (by address), then people who
+haven't booked (by id); `cursor` is the last row's `id`.
 ```jsonc
 // 200 (private, no-store)
 {"items": [{
-  "id": "g41",                  // u<userId> (an account) or g<bookingId> (a guest: their newest booking you may see; an address never goes in a URL)
+  "id": "g41",                  // u<userId> (an account), g<bookingId> (a guest: their newest booking you may see) or c<contactId> (hasn't booked); an address never goes in a URL
   "kind": "guest", "name": "Maria Lopez",          // the newest booking's name, else the account's
   "email": "m•••@example.com",  // whole with site:booking:emails
   "phone": "•••• 0000",         // the last number they gave for "the host calls you"; whole with site:booking:emails
   "bookings": 3,                // every status, the ones you may see
   "lastAt": "…", "nextAt": "…"  // the latest start that has come; the next confirmed or unpaid one (null: none)
+  "company": "Lopez Ltd", "favourite": true, "lists": ["VIP"]
 }], "nextCursor": "g41"}
 // 401 signed out; 403 neither permission; 422 a search over 80 or a bad cursor
 ```
@@ -823,12 +833,54 @@ scope). TWO statements, side by side.
 ### `POST /site-api/contacts/:id/erase`
 `site:booking:manage`. For a client who asks to be forgotten → `{ok: true, bookings: n}`. Their name, address, phone, answers,
 notes, reasons and guests leave every booking they made, with every host, and their address the bookings they were a
-guest of and these bookings' orders. An account (`u…`): also the bookings staff or they made with its address without
-signing in. A guest (`g…`): every guest booking with that address; a client staff booked without one isn't in Contacts, and is
+guest of and these bookings' orders. Everything saved about them goes too: their contact row with its fields, lists,
+notes, deals, and every staff member's reminders and favourites (`c…`: that is all there is). An account (`u…`): also the bookings staff or they made with its address without
+signing in. A guest (`g…`): every guest booking with that address, and those of the account that has it; a client staff booked without one isn't in Contacts, and is
 erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
 too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. 409 `has_upcoming` (cancel it first) /
 `refund_owed` (settle it first); 404; audited `contact_erased` with the number of bookings, never whose. Emails already
 sent, CSV files made before (kept 24 hours) and what a webhook already delivered are out of reach.
+
+### What staff keep about a person
+Reads need `site:booking:read` / `_own`, changes `site:booking:manage` / `_own`, both only for people in that scope
+(else 404). A favourite and a reminder need only the read; the demo account can't make them. Changes are audited with
+ids and field names, never words.
+
+| Route | Answer |
+| --- | --- |
+| `POST /site-api/contacts` | `site:booking:manage`. `{firstName, lastName?, email, phone?, company?}` → 201 `{id}`; 409 `contact_exists` `{id, fields}` (they booked or were added before); 409 `too_many` over 100,000 |
+| `GET /site-api/contacts/:id/card` | `ContactCard`: names, company, own fields' answers, lists, newest 20 notes, my reminders, deals, `canEdit` |
+| `PATCH /site-api/contacts/:id/card` | `{firstName?, lastName?, phone?, company?, values?: {[fieldId]: text}}`: only what is sent changes, `null` or empty clears; 422 `fields` |
+| `PUT /site-api/contacts/:id/lists/:list` · `/favourite` | `{on}` |
+| `GET` · `POST /site-api/contacts/:id/notes` · `DELETE …/notes/:note` | older notes (`cursor`, 20 a page); `{body}` ≤ 2,000, at most 1,000 on one person; I delete my own, `site:booking:manage` any |
+| `POST /site-api/contacts/:id/reminders` | `{body, dueAt, byEmail}`: mine; at most 300 to do, up to 5 years ahead |
+| `GET /site-api/contacts/reminders` · `PATCH` · `DELETE …/reminders/:rid` | my reminders to do, soonest first; `{done}`; another's: 404 |
+| `GET /site-api/contacts/companies?cursor=` | `{items: [{name, people}], nextCursor}` of the people I may see, by name, 50 a page |
+
+A reminder with `byEmail` is emailed to the staff member's own account address (the owner's: the one in Booking
+settings) by `booking-cleanup`, so up to 15 minutes late: what they typed and a link, never the client's name or
+address added by us. It isn't tried after 20 hours.
+
+### Fields, lists and stages: `/site-api/contacts/setup`
+`GET` (whoever sees contacts): `{fields, lists, deals: {on, stages}}`. The rest needs `site:booking:settings`, with
+`:part` one of `fields` (12), `lists` (50), `stages` (12): `POST /:part` `{name, kind?, options?}` (kind: text, number,
+date, choice; it can't change later), `PATCH /:part/:id`, `POST /:part/order` `{ids}` (every id; 409 `changed`),
+`DELETE /:part/:id` (a field takes its answers; a stage with deals needs `?moveTo=`, 409 `stage_has_deals`; the last one
+stays, 409 `last_stage`), `PUT /deals` `{on}`.
+
+### Import: `POST /site-api/contacts/import/check` and `/import`
+`site:booking:manage`. `{header, rows: [{line, cells}], listId?}` → `{added, updated, same, skipped: [{line, reason}], …}`; `check`
+saves nothing. The browser reads the file (2 MB, 5,000 lines, 40 columns) and sends parts of at most 200 lines, as a
+request is 64 KB; the server checks every line again. Columns: name (or first and last), email, phone, company and the
+own fields by name. An empty cell never clears what is saved; repeating a file changes nothing. **An import is no
+agreement to marketing email: none is stored.**
+
+### Deals: `/site-api/contacts/deals`
+404 for everybody until the owner turns deals on (`platform_settings.deals_enabled`; turned off, they are kept). The
+first time it makes the stages New, Talking, Offer sent, Won, Lost. `GET ?mine=1`: every stage with its count, totals
+per currency and newest 20; `GET ?stage=&cursor=`: more of one; `GET /choices`: who can look after one. `POST
+/site-api/contacts/:id/deals` `{title, stageId?, amountMinor, currency, expectedOn, ownerId}` (at most 50 on one
+person); `PATCH /deals/:deal` `{version, …}` (409 `changed`: somebody was first); `DELETE`. Scope: the person's.
 
 ## Staff: CSV exports (`site:booking:export` / `_own`, and the matching read)
 
@@ -839,7 +891,7 @@ requester reaches it (anyone else, the owner included, gets a 404).
 
 | Route | Answer |
 | --- | --- |
-| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search`, `list`, `company`, `favourites` for contacts), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
 | `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
@@ -853,7 +905,8 @@ carriage return gets a leading `'` (so a spreadsheet never runs it as a formula)
 (`+` then only digits, spaces, dashes, parentheses and dots, as `+44 20 7946 0000`), which can't run anything.
 Times are UTC. Bookings columns: Booking ID, Status, Starts, Ends, Guest time zone, Appointment, Hosts, Name,
 Email, Booked as, Where, Where (details), Guests, Price, Cancelled by, Cancel reason, Host note, Answers, Booked
-at, Campaign (`source=google; campaign=spring`). Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next booking.
+at, Campaign (`source=google; campaign=spring`). Contacts columns: Name, Email, Phone, Booked as, Bookings, Last booking, Next
+booking, Company, Lists, then the own fields (the names an import knows, so the file can be read back in).
 
 The job reads 1,000 rows a statement on the list's own keyset (bookings: the page and its hosts, 2 statements;
 contacts: 1), builds the file in memory and stores it in one upload (a platform file needs its size up front).
@@ -1011,7 +1064,7 @@ longest call it may wait on), and a run that leaves rows due asks for a continua
 | List / schedule | When | Does |
 | --- | --- | --- |
 | `booking-effects` (list, no schedule) | a kick after each booking change, keyed continuations while rows are due, and one job at the minute the next row is due (asked for by every run and by the cleanup) | the table above |
-| `booking-cleanup` (every 15 min) | schedule | asks for the outbox's next run again (the backstop for a refused kick), frees unpaid holds, sweeps the rate-limit ledger, queues confirmations that never went out again, ends requests nobody answered in time (`not_answered`), deletes kept times (`slot_holds`) that ran out, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
+| `booking-cleanup` (every 15 min) | schedule | asks for the outbox's next run again (the backstop for a refused kick), frees unpaid holds, emails staff's own due contact reminders, sweeps the rate-limit ledger, queues confirmations that never went out again, ends requests nobody answered in time (`not_answered`), deletes kept times (`slot_holds`) that ran out, deletes done automation notices 30 days after they were due, single-use links 30 days after they expired and webhook deliveries 30 days after they were made (5,000 of each a run), rate-limit rows a day old (50,000 a run), calendar and meeting sync rows (`booking_syncs`) 90 days after their booking ended and inactive host intervals (`booking_hosts`) 13 months after they ended (5,000 of each a run); deletes CSV export files a day after they were finished and those of failed or stopped exports (10 a run) and their rows after 30 days |
 | `calendar-sync` (list, no schedule) | asked for by the cleanup every 15 minutes, only when the owner has added the key and a calendar is connected | reads the Google calendars that are due and rewrites their busy times (`src/server/calendar-sync.ts`) |
 | `booking-exports` (retries 2, one at a time) | `POST /site-api/exports` | makes one CSV export (above); a refusal from file storage fails it at once |
 | `stats-rollup` (daily 04:00 UTC, retries 3) | schedule; keyed continuations (`stats-<day>-c<k>`, at most 3) while a first run's backfill is unfinished | analytics: builds `booking_daily_stats` from the day after the last one built (the first run: the last 90 days) through yesterday, 15 days per statement, oldest first, within 40 s; each statement upserts that day's rows (only rows that changed are written), removes rows a day no longer has and moves `platform_settings.stats_through` with them. Yesterday is always built again, so a rerun writes nothing. A day: one row per appointment with any activity, plus one per host it was booked with |

@@ -51,4 +51,7 @@ export interface BookingsExportFilter {
 /** The Contacts list's filter, as `GET /site-api/contacts` takes it. */
 export interface ContactsExportFilter {
   search?: string;
+  list?: string;
+  company?: string;
+  favourites?: string;
 }

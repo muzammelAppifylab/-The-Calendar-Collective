@@ -9,7 +9,7 @@ import {bookingApi, type StaffBookingPayload} from '../booking-api';
 import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking-shared';
 import {timeZones} from '../hours-editor';
 import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServicesQuery} from '../queries';
-import {Button, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
+import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
 import {TimePicker, today} from './time-picker';
 
 /**
@@ -19,14 +19,28 @@ import {TimePicker, today} from './time-picker';
 
 const EMPTY = {service: '', duration: '', location: '', host: '', price: '', firstName: '', lastName: '', email: '', phone: '', timezone: 'UTC', note: ''};
 
+/** Who it is for, when it starts from a contact. Kept in memory: an address never goes in a link. */
+export interface BookFor {
+  /** The contact's handle. */
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string | null;
+  phone: string | null;
+  /** The address and number are partly hidden from this person: they are shown as they are, and the server fills them in. */
+  hidden: boolean;
+}
+
 /** "New booking": staff book a client who phoned, wrote or walked in. Confirmed at once; no payment is taken. */
-export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}) {
+export function NewBooking({open, onClose, person}: {open: boolean; onClose: () => void; person?: BookFor}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const services = useQuery({...staffServicesQuery, enabled: open});
   const [date, setDate] = useState(today);
   const [start, setStart] = useState('');
   const [timeError, setTimeError] = useState<string>();
+  /** The contact's hidden address and number, used as they are. */
+  const [onFile, setOnFile] = useState({email: false, phone: false});
 
   const service = (id: string) => services.data?.items.find(s => String(s.id) === id);
   const form = useForm(EMPTY, {
@@ -60,7 +74,9 @@ export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}
   // Each opening starts empty, in this browser's zone.
   useEffect(() => {
     if (!open) return;
-    form.reset({...EMPTY, timezone: browserTimeZone()});
+    const shown = person && !person.hidden ? {email: person.email ?? '', phone: person.phone ?? ''} : {};
+    form.reset({...EMPTY, timezone: browserTimeZone(), ...(person ? {firstName: person.firstName, lastName: person.lastName, ...shown} : {})});
+    setOnFile({email: Boolean(person?.hidden && person.email), phone: Boolean(person?.hidden && person.phone)});
     setDate(today());
     setStart('');
     setTimeError(undefined);
@@ -92,7 +108,7 @@ export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}
 
   const submit = form.submit(v => {
     if (!start) return;
-    if (callsClient && !v.phone.trim()) return form.setServerErrors({phone: 'Enter the client’s number: you call them for this one.'});
+    if (callsClient && !v.phone.trim() && !onFile.phone) return form.setServerErrors({phone: 'Enter the client’s number: you call them for this one.'});
     setTimeError(undefined);
     book.mutate({
       appointmentId: Number(v.service),
@@ -100,8 +116,9 @@ export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}
       timezone: v.timezone,
       firstName: v.firstName.trim(),
       lastName: v.lastName.trim(),
-      email: v.email.trim() || null,
-      phone: v.phone.trim() || null,
+      email: onFile.email ? null : v.email.trim() || null,
+      phone: onFile.phone ? null : v.phone.trim() || null,
+      ...(person && (onFile.email || onFile.phone) ? {contact: {id: person.id, ...onFile}} : {}),
       location: Number(v.location),
       duration: Number(v.duration),
       hostId: v.host ? Number(v.host) : null,
@@ -121,7 +138,7 @@ export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}
       onClose={onClose}
       dismissible={!book.isPending}
       title="New booking"
-      description="Book for a client who phoned, wrote or came in."
+      description={person ? `For ${[person.firstName, person.lastName].filter(Boolean).join(' ')}. Change anything you need to.` : 'Book for a client who phoned, wrote or came in.'}
       onSubmit={onSubmit}
       footer={
         <>
@@ -210,12 +227,22 @@ export function NewBooking({open, onClose}: {open: boolean; onClose: () => void}
           <Field id="f-lastName" label="Client’s last name" optional error={form.error('lastName')}>
             <input {...form.field('lastName')} type="text" autoComplete="off" maxLength={L.lastName} />
           </Field>
-          <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself.">
-            <input {...form.field('email')} type="email" autoComplete="off" maxLength={L.email} />
-          </Field>
-          <Field id="f-phone" label="Client’s phone" optional={!callsClient} error={form.error('phone')} hint={callsClient ? 'With its country code: you call them on it.' : 'With its country code, like +44 20 7946 0000.'}>
-            <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
-          </Field>
+          {person?.hidden && person.email && (
+            <Checkbox label={`Email the confirmation to ${person.email}`} description="The address in their contact. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
+          )}
+          {!onFile.email && (
+            <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself.">
+              <input {...form.field('email')} type="email" autoComplete="off" maxLength={L.email} />
+            </Field>
+          )}
+          {person?.hidden && person.phone && (
+            <Checkbox label={`Use their number, ${person.phone}`} description="The number in their contact. Turn it off to type another one." checked={onFile.phone} onChange={phone => setOnFile(now => ({...now, phone}))} />
+          )}
+          {!onFile.phone && (
+            <Field id="f-phone" label="Client’s phone" optional={!callsClient} error={form.error('phone')} hint={callsClient ? 'With its country code: you call them on it.' : 'With its country code, like +44 20 7946 0000.'}>
+              <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
+            </Field>
+          )}
           <Field id="f-timezone" label="Client’s time zone" error={form.error('timezone')} hint="Their emails show the time in this zone.">
             <Select {...form.field('timezone')} options={(timeZones.includes(values.timezone) ? timeZones : [values.timezone, ...timeZones]).map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
           </Field>
