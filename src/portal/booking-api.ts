@@ -5,6 +5,7 @@ import type {
   BookingAdminDetail,
   BlockedClient,
   BookingAttention,
+  BookingLayout,
   BookingNeed,
   BookingSettings,
   BookingsPage,
@@ -33,6 +34,7 @@ import type {
   WeeklyHoursInput,
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
+import type {PopularTimes} from '../lib/popular-times';
 import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
@@ -137,6 +139,7 @@ export interface AppointmentPayload {
   offerTimes?: number;
   /** Minutes; 0 = not kept. */
   holdMin?: number;
+  bookingLayout?: BookingLayout;
   calendarTitle?: string;
   calendarText?: string;
   /** An uploaded picture (`startBanner`, `completeBanner`); null = none. */
@@ -403,6 +406,11 @@ export const bookingApi = {
   analytics: (f: AnalyticsFilter) =>
     read<{report: AnalyticsReport}>(
       siteFetch(`${BASE}/analytics${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
+    ),
+  /** When meetings take place, for the same days and filters. */
+  popularTimes: (f: AnalyticsFilter) =>
+    read<{popular: PopularTimes}>(
+      siteFetch(`${BASE}/analytics/popular-times${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
     ),
 
   // ---- outgoing webhooks (site:webhook:manage) ----

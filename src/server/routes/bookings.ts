@@ -2240,17 +2240,18 @@ export const bookingRoutes = new Hono()
 
   // ---- staff ----
   // The calendar: every active booking (not cancelled) in a range of days, in the admin's zone.
-  // Before `/admin/:id`. Names only: the calendar shows no emails and no answers.
+  // Before `/admin/:id`. Names only: the calendar shows no emails and no answers, only whether there is an address.
   .get('/admin/calendar', calendarQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');
     const db = c.var.db;
-    const scope = await permissionScope(c, PERMISSIONS.BOOKING_READ);
+    const me = c.var.viewer.id!;
+    const [scope, manages] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_READ), permissionScope(c, PERMISSIONS.BOOKING_MANAGE)]);
     const rows = await db.booking.findMany({
       where: {
         startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
         status: {not: 'CANCELLED'},
         ...(q.type ? {appointment: {type: q.type}} : {}),
-        ...(scope !== 'all' ? ownBookings(c.var.viewer.id!) : {}),
+        ...(scope !== 'all' ? ownBookings(me) : {}),
       },
       select: {
         id: true,
@@ -2258,9 +2259,11 @@ export const bookingRoutes = new Hono()
         startsAt: true,
         endsAt: true,
         userId: true,
+        email: true,
         firstName: true,
         lastName: true,
-        appointment: {select: {id: true, title: true, tag: true, type: true}},
+        appointment: {select: {id: true, title: true, tag: true, type: true, hostId: true}},
+        hosts: {where: {hostId: me}, select: {hostId: true}, take: 1},
       },
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
       take: L.calendarMax + 1,
@@ -2268,6 +2271,9 @@ export const bookingRoutes = new Hono()
     const page = rows.slice(0, L.calendarMax);
     // Account names for signed-in bookers who left the name fields empty (one query, never per row).
     const users = await userEmails(db, page.filter(r => !r.firstName && !r.lastName).map(r => r.userId), false);
+    // The rule of `POST /admin/:id/move`, which decides again.
+    const mine = (r: (typeof page)[number]) => manages === 'all' || (manages === 'own' && (r.appointment.hostId === me || r.hosts.length > 0));
+    const now = Date.now();
     c.header('Cache-Control', 'private, no-store');
     const answer: CalendarBookings = {
       items: page.map(r => ({
@@ -2277,6 +2283,8 @@ export const bookingRoutes = new Hono()
         endsAt: r.endsAt.toISOString(),
         appointment: {id: r.appointment.id, title: r.appointment.title, tag: r.appointment.tag, type: r.appointment.type as AppointmentType},
         invitee: {name: [r.firstName, r.lastName].filter(Boolean).join(' ') || (r.userId ? users.get(r.userId)?.name : '') || 'Unknown'},
+        canMove: r.status === 'CONFIRMED' && r.endsAt.getTime() > now && mine(r),
+        emailed: Boolean(r.email || r.userId),
       })),
       truncated: rows.length > L.calendarMax,
     };

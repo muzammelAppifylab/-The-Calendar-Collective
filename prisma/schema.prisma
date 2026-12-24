@@ -526,6 +526,8 @@ model Appointment {
   offerTimes              Int       @default(0) @map("offer_times") @db.SmallInt
   /// Minutes a time is kept for somebody filling in the form (`slot_holds`); 0 = off.
   holdMin                 Int       @default(0) @map("hold_min") @db.SmallInt
+  /// How its times are laid out on the booking page: `MONTH`, `WEEK` or `COLUMN`. CHECK in the migration.
+  bookingLayout           String    @default("MONTH") @map("booking_layout") @db.VarChar(8)
   /// The picture above its booking page: a public file of the site's storage (`banner_files`) and its link.
   bannerFileId            String?   @unique @map("banner_file_id") @db.VarChar(64)
   bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
@@ -1069,6 +1071,8 @@ model PlatformSetting {
   wordHost            String?   @map("word_host") @db.VarChar(30)
   wordGuest           String?   @map("word_guest") @db.VarChar(30)
   wordEvent           String?   @map("word_event") @db.VarChar(30)
+  /// The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. CHECK in the migration.
+  weekStartsOn        Int       @default(1) @map("week_starts_on") @db.SmallInt
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)

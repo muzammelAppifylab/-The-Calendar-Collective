@@ -101,7 +101,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | [ ] | K33 | Let a client move a visit that has passed | Missing | S |  |
 | [ ] | K34 | Add or remove guests after booking | Missing | S |  |
 | [ ] | K35 | Act on many bookings at once | Partly | M | Today: cancel a whole group session |
-| [ ] | K36 | Drag a booking to a new time in the calendar | Partly | S | The calendar view exists |
+| [ ] | K36 | Drag a booking to a new time in the calendar | Partly | S | Built on `feat/calendar-views`, not merged or tried on a real site yet |
 | [ ] | K37 | No-show mark for each guest and for the host | Partly | S | Today for the client only |
 
 ### B4. Time, limits and calendars (12)
@@ -177,7 +177,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 |---|---|---|---|---|---|
 | [ ] | C43 | Own fields, lists and reminders on a contact | Partly | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 | [ ] | C46 | Opportunities pipeline | Missing | L | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
-| [ ] | C55 | Popular times in the reports | Partly | S | Reports by day, service and host exist |
+| [ ] | C55 | Popular times in the reports | Partly | S | Built on `feat/calendar-views`, not merged or tried on a real site yet |
 | [ ] | K52 | Client rates the visit | Missing | M |  |
 | [ ] | K53 | Import contacts, group them by company | Missing | M | Built on `feat/contacts-crm`, not merged or tried on a real site yet |
 
@@ -194,7 +194,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
 | [ ] | C17 | Booking page and emails in other languages | Missing | L | English only today |
-| [ ] | K57 | Week and column views, own first day of the week | Missing | M | Month view exists |
+| [ ] | K57 | Week and column views, own first day of the week | Missing | M | Built on `feat/calendar-views`, not merged or tried on a real site yet |
 
 ### B12. Phone app (1)
 

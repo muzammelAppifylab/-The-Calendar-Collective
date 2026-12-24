@@ -150,6 +150,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-manage
           data-slug={booking.appointment.slug}
           data-capacity={appointment?.capacity ?? 1}
+          data-layout={appointment?.bookingLayout}
+          data-week-start={contact?.weekStartsOn ?? 1}
           data-window={appointment?.bookingWindowDays ?? 60}
           data-from={appointment?.bookingFrom ?? undefined}
           data-until={appointment?.bookingUntil ?? undefined}
@@ -372,7 +374,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 </Base>
 
 <script>
-  import {createPicker, ticketParts, whenText} from '../../../lib/booking-picker';
+  import {ticketParts, whenText} from '../../../lib/booking-picker';
+  import {openPicker} from '../../../lib/booking-picker-views';
   import type {BookingView, Slot} from '../../../lib/booking';
   import {siteFetch} from '../../../platform/browser';
 
@@ -479,10 +482,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       panel.hidden = false;
       if (!pickerMade) {
         pickerMade = true;
-        createPicker({
+        openPicker({
           root: panel,
           slug: root.dataset.slug ?? '',
           capacity: Number(root.dataset.capacity) || 1,
+          layout: root.dataset.layout,
+          weekStartsOn: Number(root.dataset.weekStart ?? 1),
           windowDays: Number(root.dataset.window) || 60,
           firstDay: root.dataset.from,
           lastDay: root.dataset.until,

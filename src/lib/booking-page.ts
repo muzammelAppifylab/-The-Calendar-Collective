@@ -198,7 +198,7 @@ export const themeAttr = (theme: BookingTheme | undefined): 'light' | 'dark' | n
 /* ------------------------------ what the page's script reads ------------------------------ */
 
 /** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */
-export function bookingData(a: PublicAppointment, own: OwnWords | null | undefined): Record<string, string | number | undefined> {
+export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<BookingSettings, 'weekStartsOn'>>) | null | undefined): Record<string, string | number | undefined> {
   const words = own && (own.wordHost || own.wordGuest || own.wordEvent) ? JSON.stringify({wordHost: own.wordHost, wordGuest: own.wordGuest, wordEvent: own.wordEvent}) : undefined;
   return {
     'data-slug': a.slug,
@@ -216,6 +216,8 @@ export function bookingData(a: PublicAppointment, own: OwnWords | null | undefin
     'data-approval-notice': a.approvalNoticeMin,
     'data-offer-times': a.offerTimes,
     'data-hold': a.holdMin,
+    'data-layout': a.bookingLayout,
+    'data-week-start': own?.weekStartsOn ?? 1,
     'data-words': words,
   };
 }

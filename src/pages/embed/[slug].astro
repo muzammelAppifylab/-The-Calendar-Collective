@@ -177,7 +177,7 @@ const meta = appointment
 
     <script>
       import {startBooking} from '../../lib/booking-flow';
-      import {createPicker} from '../../lib/booking-picker';
+      import {openPicker} from '../../lib/booking-picker-views';
       import {linkValues} from '../../lib/booking-page';
 
       // No client router on this bare page: the script runs once, on load.
@@ -201,10 +201,12 @@ const meta = appointment
         const durations = [...root.querySelectorAll<HTMLInputElement>('input[name="duration"]')];
         const duration = () => Number(durations.find(input => input.checked)?.value) || null;
         const slug = root.dataset.slug ?? '';
-        const picker = createPicker({
+        const picker = openPicker({
           root,
           slug,
           capacity: Number(root.dataset.capacity) || 1,
+          layout: root.dataset.layout,
+          weekStartsOn: Number(root.dataset.weekStart ?? 1),
           windowDays: Number(root.dataset.window) || 60,
           firstDay: root.dataset.from,
           lastDay: root.dataset.until,

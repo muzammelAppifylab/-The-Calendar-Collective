@@ -19,7 +19,8 @@ import {calendarLinks} from './booking-calendar';
 import {isAsked, type OwnWords, sayWith} from './booking-page';
 import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './booking-prefill';
 import {type CheckoutResult, openCheckout} from './checkout-session';
-import {createPicker, ticketParts, timeOf, whenText} from './booking-picker';
+import {ticketParts, timeOf, whenText} from './booking-picker';
+import {openPicker} from './booking-picker-views';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {rules, type Rule} from './rules';
@@ -236,10 +237,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (step === details) pickStatus.hidden = true;
   };
 
-  const picker = createPicker({
+  const picker = openPicker({
     root,
     slug,
     capacity: Number(root.dataset.capacity) || 1,
+    layout: root.dataset.layout,
+    weekStartsOn: Number(root.dataset.weekStart ?? 1),
     windowDays: Number(root.dataset.window) || 60,
     firstDay: root.dataset.from,
     lastDay: root.dataset.until,

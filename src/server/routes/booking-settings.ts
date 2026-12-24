@@ -15,7 +15,7 @@ import {requireReadOr} from '../read-access';
  * Site-wide booking settings (one row in `platform_settings`).
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
- *                                       bookingTheme, wordHost, wordGuest, wordEvent}}
+ *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, and `ownerEmail` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail}, where the site owner's booking emails go
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
@@ -25,8 +25,8 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v5`: with paying as a guest. */
-const SETTINGS_KEY = 'booking:settings:v5';
+/** `v6`: with the first day of the week. */
+const SETTINGS_KEY = 'booking:settings:v6';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -38,6 +38,7 @@ const DEFAULTS: BookingSettings = {
   wordHost: null,
   wordGuest: null,
   wordEvent: null,
+  weekStartsOn: 1,
 };
 const select = {
   guestBookingEnabled: true,
@@ -49,6 +50,7 @@ const select = {
   wordHost: true,
   wordGuest: true,
   wordEvent: true,
+  weekStartsOn: true,
 } as const;
 
 /** A row as the site reads it (`booking_theme` is checked by the database). */
@@ -114,6 +116,10 @@ const settingsBody = validator('json', (value, c) => {
   if (v.bookingTheme !== undefined) {
     if ((BOOKING_THEMES as readonly unknown[]).includes(v.bookingTheme)) input.bookingTheme = v.bookingTheme as BookingTheme;
     else fields.bookingTheme = 'Choose light, dark or automatic.';
+  }
+  if (v.weekStartsOn !== undefined) {
+    if (typeof v.weekStartsOn === 'number' && Number.isInteger(v.weekStartsOn) && v.weekStartsOn >= 0 && v.weekStartsOn <= 6) input.weekStartsOn = v.weekStartsOn;
+    else fields.weekStartsOn = 'Choose a day of the week.';
   }
   for (const key of ['wordHost', 'wordGuest', 'wordEvent'] as const) {
     if (v[key] === undefined) continue;

@@ -408,6 +408,13 @@ export const analyticsQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.analytics(f).then(r => r.report),
   });
 
+/** When meetings take place, for the same range and filters. */
+export const popularTimesQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', 'popular-times', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.popularTimes(f).then(r => r.popular),
+  });
+
 /** `/dashboard/contacts`: the people who booked or were added, keyset paged, the filter in the key. */
 export const contactsQuery = (filter: ContactFilter) =>
   infiniteQueryOptions({

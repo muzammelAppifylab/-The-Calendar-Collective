@@ -31,6 +31,7 @@ import {
   Sparkline,
   Stat,
 } from '../ui';
+import {PopularTimesCard} from './popular-times';
 
 /**
  * `/analytics`: what happened to bookings over a range of days (docs/CALENDLY-PARITY-DESIGN.md step 2.7):
@@ -313,6 +314,8 @@ export function Analytics() {
           <BarChart data={bars.map(b => ({label: b.label, value: b.counts[metric]}))} label={`${STAT_LABELS[metric].label} over time`} format={v => number.format(v)} />
         )}
       </Card>
+
+      <PopularTimesCard filter={filter} filtered={filtered} />
 
       <div className="analytics-tables">
         <Card title="By appointment" description="Most booked first." flush>

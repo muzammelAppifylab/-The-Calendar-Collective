@@ -4,6 +4,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {
   type AppointmentAdmin,
+  type BookingLayout,
   BOOKING_LIMITS as L,
   cutoffText,
   DURATION_PRESETS,
@@ -182,6 +183,7 @@ const EMPTY = {
   /** '0' = one time only. */
   offerTimes: '0',
   holdMin: '0',
+  bookingLayout: 'MONTH',
   bookingWindowDays: String(L.bookingWindowDays.default),
   slotStepMin: '',
   minNotice: '4',
@@ -361,6 +363,7 @@ function fromAppointment(a: AppointmentAdmin) {
       approvalNoticeMin: String(a.approvalNoticeMin),
       offerTimes: String(a.offerTimes),
       holdMin: String(a.holdMin),
+      bookingLayout: a.bookingLayout,
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
       hostId: a.host ? String(a.host.id) : '',
@@ -712,6 +715,7 @@ export function AppointmentDrawer({
       approvalNoticeMin: Number(v.approvalNoticeMin),
       offerTimes: Number(v.offerTimes),
       holdMin: Number(v.holdMin),
+      bookingLayout: v.bookingLayout as BookingLayout,
       bannerFileId: banner?.fileId ?? null,
       cancelCutoffMin: String(v.cutoff).trim() ? Number(v.cutoff) * NOTICE_UNITS[v.cutoffUnit as NoticeUnit] : null,
       // Only a new appointment: its first reminder becomes its first automations.
@@ -1234,8 +1238,8 @@ export function AppointmentDrawer({
     <div className="form-groups">
       <FormGroup
         title="Booking page"
-        summary={words([v.visibility === 'UNLISTED' ? 'Only people with the link' : 'Listed for everyone', v.description && 'description', banner && 'picture', v.confirmationRedirectUrl && 'your own thank-you page'])}
-        invalid={invalid('description', 'slug', 'visibility', 'position', 'banner', 'confirmationRedirectUrl')}>
+        summary={words([v.visibility === 'UNLISTED' ? 'Only people with the link' : 'Listed for everyone', v.description && 'description', banner && 'picture', v.bookingLayout !== 'MONTH' && 'times by the week', v.confirmationRedirectUrl && 'your own thank-you page'])}
+        invalid={invalid('description', 'slug', 'visibility', 'position', 'banner', 'bookingLayout', 'confirmationRedirectUrl')}>
         <div className="form-stack">
           <Field id="f-description" label="Description" optional error={err('description')} info="What guests should know before they book.">
             <textarea {...fld('description')} rows={4} />
@@ -1254,6 +1258,16 @@ export function AppointmentDrawer({
               {value: 'UNLISTED', title: <span className="appt-type-option"><Icon name="link" size={16} /> Unlisted</span>, description: 'Only people with its link can see and book it.'},
             ]}
           />
+          <Field id="f-bookingLayout" label="How times are shown" error={err('bookingLayout')} hint={v.bookingLayout === 'MONTH' ? undefined : 'On a phone, clients choose a day of the week, then a time.'}>
+            <Select
+              {...fld('bookingLayout')}
+              options={[
+                {value: 'MONTH', label: 'Month: choose a day, then a time'},
+                {value: 'WEEK', label: 'Week: the week’s times, hour by hour'},
+                {value: 'COLUMN', label: 'Columns: a list of times for each day'},
+              ]}
+            />
+          </Field>
           <Field id="f-position" label="Place on the host’s page" error={err('position')} info={`${L.position.min} to ${L.position.max}: lower comes first; equal places keep the oldest first.`}>
             <input {...fld('position')} inputMode="numeric" />
           </Field>

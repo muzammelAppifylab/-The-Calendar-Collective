@@ -98,7 +98,8 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "approval": "OFF",                             // when a booking waits for its host ("Requests" below); always OFF when it is paid
   "approvalNoticeMin": 1440,                     // SHORT_NOTICE: when it starts in less than this many minutes
   "offerTimes": 0,                               // how many times a client may offer at once; 0 = one time only
-  "holdMin": 0                                   // minutes a chosen time is kept while the form is filled in; 0 = not kept
+  "holdMin": 0,                                  // minutes a chosen time is kept while the form is filled in; 0 = not kept
+  "bookingLayout": "MONTH"                       // how its page shows the times: "MONTH", "WEEK" (days by hours) or "COLUMN" (a list per day)
 }}
 // 404 not_found
 ```
@@ -396,9 +397,9 @@ location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`
 
 | Method + path | Auth | Body | Answer |
 | --- | --- | --- | --- |
-| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl, bookingTheme, wordHost, wordGuest, wordEvent}}` (`bookingTheme` LIGHT, DARK or AUTO; the rest null until set; public: the booking pages show them) |
+| `GET /site-api/booking-settings` | none | — | `{settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl, bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn}}` (`bookingTheme` LIGHT, DARK or AUTO; `weekStartsOn` 0 = Sunday … 6 = Saturday, 1 until set: the booking pages, the staff calendar and "This week", never the meeting limits; the rest null until set; public: the booking pages show them) |
 | `GET /site-api/booking-settings/owner` | `site:booking:settings` | — | `{ownerEmail}`: where the site owner's own booking emails go (null: the contact email). Never in the public answer |
-| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{guestBookingEnabled: boolean, guestPayEnabled: boolean (guests may pay without an account, where guest booking is on), contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, bookingTheme: "LIGHT" \| "DARK" \| "AUTO", wordHost / wordGuest / wordEvent: string \| null (one of each, letters, ≤ 30: "Coach"), ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
+| `PUT /site-api/booking-settings` | `site:booking:settings` | any of `{guestBookingEnabled: boolean, guestPayEnabled: boolean (guests may pay without an account, where guest booking is on), contactEmail: string \| null, contactPhone: string \| null, privacyUrl: string \| null, bookingTheme: "LIGHT" \| "DARK" \| "AUTO", wordHost / wordGuest / wordEvent: string \| null (one of each, letters, ≤ 30: "Coach"), weekStartsOn: 0–6, ownerEmail: string \| null}` (E.164; https only; null or empty clears it; `ownerEmail` is not in the answer) | `{settings}`; 422; audited (which ones changed, never the details) |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
@@ -471,6 +472,7 @@ Body (create; every field optional on PATCH):
   "approvalNoticeMin": 1440,          // SHORT_NOTICE: 60–43200
   "offerTimes": 0,                    // 0, or 2–10 times a client may offer at once; unused with a price or capacity > 1
   "holdMin": 0,                       // 0–15 minutes a chosen time is kept while the form is filled in
+  "bookingLayout": "MONTH",           // or "WEEK" / "COLUMN": the picker on /book, /embed and the reschedule page
   "notifyCancelled": true, "notifyNoShow": true,
   "allowGuests": true,                // the invitee may add up to 10 guests; default true (as Calendly); never on a group appointment (capacity > 1)
   "allowRepeat": false,               // true: one person may hold several upcoming bookings of it (lessons, treatments)
@@ -711,7 +713,7 @@ is ever asked for or stored. Busy times are kept as times only, never an event's
 ## Staff: bookings (`site:booking:read` / `_own`; changes `site:booking:manage` / `_own`)
 
 ### `GET /site-api/bookings/admin`
-Query (all optional): `when` = `upcoming` (default) | `today` | `week` (Monday start) | `month` |
+Query (all optional): `when` = `upcoming` (default) | `today` | `week` (from the first day of the week in Booking settings, Monday unless set) | `month` |
 `range` (+ `from`, `to`, inclusive, ≤ 366 days) | `past` | `all`; `tz` = the admin's browser
 zone (Today/This week/This month are theirs, default UTC); `type`; `status` (CONFIRMED,
 PENDING_APPROVAL, PENDING_PAYMENT, CANCELLED, NO_SHOW); `appointmentId`; `hostId` (booked with them); `needs` = `refund` (a refund
@@ -739,7 +741,7 @@ with `site:booking:emails`); `cursor`.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}}], truncated}` (names only: no addresses, no answers; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
+| `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}, canMove, emailed}], truncated}` (names only: no addresses, no answers; `canMove`: confirmed, not over, and the viewer may move it (`…/move` decides again); `emailed`: a move is emailed to the client; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
 | `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`; a request: `offers`, the starts to choose from, and `answerBy`); 404 |
 | `POST /site-api/bookings/admin/:id/approve` | body `{start?}` (required when several times are offered: one of them) → `{ok: true, startsAt, endsAt}`: the request is booked, its time, seats, limits and the host's calendar checked again in one locked statement. Repeating it answers the same. 409 `slot_unavailable` / `already_booked` / `not_bookable` / `not_allowed` (answered, taken back or too late) / `booking_changed`; 422 `fields.start`; 404; audited `booking_approved` |
 | `POST /site-api/bookings/admin/:id/decline` | body `{reason?}` (≤ 500, in the client's email) → `{ok: true, status: 'CANCELLED'}`; 409 `not_allowed`; 404; audited `booking_declined` |
@@ -994,6 +996,13 @@ moved twice in one day counts once), `noShow` (marked a no-show).
   changes by the minute): the dashboard keeps it 30 s.
 - History starts 90 days before the first rollup run; moves count from step 2.7 on
   (`bookings.rescheduled_at`). Rows are kept for good (about 90 bytes each).
+
+### `GET /site-api/analytics/popular-times?from=&to=&appointmentId=&hostId=`
+When meetings take place: the same query, permissions, scope and refusals as above, but by the day a meeting STARTS in the
+analytics zone, read live from `bookings` in one statement.
+`{popular: {from, to, timezone, meetings, times: [{weekday, hour, meetings}]}}`: `weekday` 0 = Sunday … 6 = Saturday, `hour`
+0–23, only the hours with a meeting. Confirmed and no-show meetings only: never a request, an unpaid or a cancelled one. A group
+session counts once, however many people booked it.
 
 ---
 
