@@ -123,7 +123,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
 
   /* ---- data ---- */
   async function readWeek(shown: string, opening: boolean): Promise<SlotDay[] | null> {
-    const key = `${tz}|${shown}|${options.duration?.() ?? ''}|${extraKey(options)}`;
+    const key = `${tz}|${shown}|${options.duration?.() ?? ''}|${options.match?.() ?? ''}|${extraKey(options)}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const from = shown < firstDay ? firstDay : shown;

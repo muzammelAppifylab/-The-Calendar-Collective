@@ -8,7 +8,7 @@ import {backend, read} from '../server/backend';
  * `/sitemap.xml`, rendered ON REQUEST (it lists the live booking pages from the Site
  * Database) and cached for an hour: the public pages in `src/pages/` (found
  * automatically), every blog post, the newest live PUBLIC appointments' booking pages and the
- * host pages listing them (`/u/<slug>/`) (bounded and cached: `GET /site-api/appointments/sitemap`).
+ * host and team pages listing them (`/u/<slug>/`, `/team/<slug>/`) (bounded and cached: `GET /site-api/appointments/sitemap`).
  * An UNLISTED appointment (its link only) and a draft are never listed.
  *
  * Never listed: sign-in pages, the dashboard, the API, the 404 and 500 pages. A new public
@@ -30,13 +30,14 @@ const pagePaths = Object.keys(import.meta.glob('./**/*.astro'))
 export const GET: APIRoute = async ({request}) => {
   const [posts, booking] = await Promise.all([
     publishedPosts(),
-    read<{appointments: {slug: string; updatedAt: string}[]; hosts: {slug: string; updatedAt: string}[]}>(backend(request).appointments.sitemap.$get()),
+    read<{appointments: {slug: string; updatedAt: string}[]; hosts: {slug: string; updatedAt: string}[]; teams: {slug: string; updatedAt: string}[]}>(backend(request).appointments.sitemap.$get()),
   ]);
   const entries: {path: string; lastmod?: string}[] = [
     ...pagePaths.map(path => ({path})),
     ...posts.map(post => ({path: postHref(post), lastmod: (post.data.updatedAt ?? post.data.publishedAt).toISOString()})),
     ...(booking?.appointments ?? []).map(a => ({path: `/book/${encodeURIComponent(a.slug)}/`, lastmod: a.updatedAt})),
     ...(booking?.hosts ?? []).map(h => ({path: `/u/${encodeURIComponent(h.slug)}/`, lastmod: h.updatedAt})),
+    ...(booking?.teams ?? []).map(t => ({path: `/team/${encodeURIComponent(t.slug)}/`, lastmod: t.updatedAt})),
   ];
   const urls = entries.flatMap(({path, lastmod}) => {
     const loc = absoluteUrl(path);

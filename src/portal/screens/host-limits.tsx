@@ -4,7 +4,8 @@ import {useEffect, useMemo, useState} from 'react';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {LimitInputs, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, type LimitValues, limitValuesOf} from '../hours-extras';
-import {hostLimitsQuery, hostsQuery} from '../queries';
+import {hostLimitsQuery} from '../queries';
+import {useHostChoices} from '../team-api';
 import {useMe} from '../shared';
 import {LimitGroupsEditor} from './limit-groups';
 import {Button, Drawer, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, ReadOnlyFields, Select, useForm, useToast} from '../ui';
@@ -22,12 +23,12 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
   const me = useMe();
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
-  const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
+  const hosts = useHostChoices(Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers), open);
+  const canPickHost = hosts.canPick;
   const queryClient = useQueryClient();
   const toast = useToast();
   // The host whose limits are shown: null = the viewer.
   const [hostId, setHostId] = useState<number | null>(null);
-  const hosts = useQuery({...hostsQuery, enabled: open && canPickHost});
   const limits = useQuery({...hostLimitsQuery(hostId), enabled: open});
   const form = useForm<LimitValues>(LIMITS_EMPTY, LIMIT_RULES);
 

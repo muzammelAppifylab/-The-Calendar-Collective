@@ -55,8 +55,8 @@ export const scheduleHolidayRoutes = new Hono()
     const {dates} = c.req.valid('json');
     const db = c.var.db;
     const id = Number(c.req.param('id'));
-    const {all, me} = await ownScope(c);
-    const found = Number.isSafeInteger(id) && id > 0 ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: {id: true}}) : null;
+    const {all, people} = await ownScope(c);
+    const found = Number.isSafeInteger(id) && id > 0 ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: {id: true}}) : null;
     if (!found) return notFound(c);
     // The schedule's row is locked first, so two presses at once can't both add a date (or pass the cap together).
     const result = await db.$transaction(async tx => {

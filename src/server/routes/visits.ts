@@ -10,7 +10,7 @@ import {sha256Hex} from '../../platform/auth/encoding';
 import {background} from '../../platform/auth/kit';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {cancelBookings} from '../booking-actions';
 import {refundOwed} from '../booking-money';
 import {isRequestEnd, joinPath, manageLinkToken, managePath, PLATFORM_MEETING} from '../booking-notices';
@@ -20,6 +20,7 @@ import {enqueueFrom, kickEffects} from '../effects';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting} from '../locations';
 import {PERMISSIONS} from '../permissions';
 import {releaseHosts} from '../pool';
+import {reachOf} from '../reach';
 import {cancelBody, changesOf, idOf, overLimit, tokenParam, tooMany} from './bookings';
 
 /**
@@ -79,14 +80,13 @@ export const visitRoutes = new Hono()
   .get('/admin/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     const db = c.var.db;
-    const scope = await permissionScope(c, PERMISSIONS.BOOKING_READ);
-    const own = scope === 'all' ? {} : ownBookings(c.var.viewer.id!);
+    const own = ownBookings(await reachOf(c, PERMISSIONS.BOOKING_READ));
     c.header('Cache-Control', 'private, no-store');
-    const mine = id ? await db.booking.findFirst({where: {id, ...own}, select: {seriesId: true}}) : null;
+    const mine = id ? await db.booking.findFirst({where: {AND: [{id}, own]}, select: {seriesId: true}}) : null;
     if (!mine?.seriesId) return c.json(problem('not_found', 'No such booking.'), 404);
     const [series, rows] = await Promise.all([
       db.bookingSeries.findUnique({where: {id: mine.seriesId}, select: {kind: true, every: true}}),
-      db.booking.findMany({where: {seriesId: mine.seriesId, ...own}, select: {id: true, status: true, startsAt: true, endsAt: true, appointment: {select: {title: true}}}, orderBy: [{startsAt: 'asc'}, {id: 'asc'}], take: MAX}),
+      db.booking.findMany({where: {AND: [{seriesId: mine.seriesId}, own]}, select: {id: true, status: true, startsAt: true, endsAt: true, appointment: {select: {title: true}}}, orderBy: [{startsAt: 'asc'}, {id: 'asc'}], take: MAX}),
     ]);
     const now = Date.now();
     return c.json({

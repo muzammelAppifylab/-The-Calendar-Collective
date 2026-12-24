@@ -10,6 +10,7 @@ import type {BookingRating, PublicRating} from './ratings';
 import type {ComboService} from './combos';
 import type {ChooseHosts} from './choose-hosts';
 import type {BookedSet} from './series';
+import type {ManagedCopy} from './managed';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -463,6 +464,8 @@ export interface PublicAppointment {
   bookingLayout: BookingLayout;
   /** What its clients gave it, on its own page only: null while the owner doesn't show it, or too few rated. */
   rating?: PublicRating | null;
+  /** The question asked before the times: its answer picks who the client can meet (`invitee_questions.id`). */
+  match?: {questionId: number};
 }
 
 export interface Slot {
@@ -488,6 +491,8 @@ export interface SlotsAnswer {
   from: string;
   to: string;
   days: SlotDay[];
+  /** Nobody has what the client asked for (their answer, or a form's rule): the owner's words, and no times. */
+  nobody?: string;
   /** Its host is away in these days and named a colleague who can be booked then. */
   away?: AwayNotice | null;
 }
@@ -655,6 +660,11 @@ export interface TripInput {
 
 export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   slotStepMin: number | null;
+  /** The team it belongs to: its admins look after it too. */
+  group: {id: number; name: string} | null;
+  /** A template (C50): hosts have copies of it. `managed`: this is a copy, and what its admin locked. */
+  isTemplate: boolean;
+  managed: ManagedCopy | null;
   startTimes: StartTimes;
   /** Round robin and collective only; else []. */
   extraHours: ExtraHoursInput[];
@@ -874,8 +884,10 @@ export interface BookingAdminDetail extends BookingAdminRow {
   noShowAt: string | null;
   /** The hosts' and staff's own note (step 2.8; ≤ 2,000, plain text): never shown to the invitee or their guests. */
   hostNote: string | null;
-  /** The viewer may write the note: a host of the booking, or `site:booking:manage`. */
+  /** The viewer may write the note: a host of the booking, an admin of their team, or `site:booking:manage`. */
   canEditNote: boolean;
+  /** The viewer may give the booking to another host: `site:booking:manage`, or an admin of a team (among the team). */
+  canHandOver: boolean;
   /** The staff member who booked it for the client; null = the client did. */
   bookedBy: string | null;
   /** The campaign tags of the link it was booked through; null = none. */

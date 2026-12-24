@@ -3,6 +3,7 @@ import {type Assignment, BOOKING_LIMITS as L, isRotating, type StaffService} fro
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
 import {withOwnHosts} from './choose-hosts';
+import {asReach, reachesHost, reachesService, servicesOfWho, type Who} from './reach';
 import {durationsOf, fixedKeysOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment, rotatingOf} from './routes/appointments';
 import {dateIn, timeIn, weekdayOf} from './slots';
 
@@ -40,19 +41,38 @@ export function onlyHost(a: LiveAppointment, hostId: number): LiveAppointment | 
   return {...a, pool: a.pool.filter(p => p.userId === hostId || fixed.includes(p.userId))};
 }
 
-/** The services `me` may book for a client: every LIVE one, or (`_own`) those they host or are in the pool of. */
-const servicesOf = (all: boolean, me: number): Prisma.AppointmentWhereInput =>
-  all ? {} : {OR: [{hostId: me}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: me, active: true}}}]};
+/**
+ * The services `who` may book for a client: every LIVE one, or (`_own`) those they host or are in the pool of, and their
+ * teams' (`reach.ts`): a team's own, and the ones of no team that one of its people hosts or is in the pool of.
+ */
+const servicesOf = (all: boolean, who: Who): Prisma.AppointmentWhereInput => {
+  if (all) return {};
+  const r = asReach(who);
+  const inPool = (ids: number[]) => ({assignment: {not: 'SINGLE'}, pool: {some: {userId: {in: ids}, active: true}}});
+  return {OR: [servicesOfWho(r), inPool([r.me]), ...(r.groups.length ? [{groupId: null, ...inPool([...r.hosts])}] : [])]};
+};
 
 /**
- * May this person book the service for a client? `any`: with whichever host; `me`: round robin where they only take
- * turns, so only with themselves; `no`. Pure.
+ * May this person book the service for a client? `any`: with whichever host; a list: hosts take turns and they only look
+ * after these hosts of the pool (themselves, or their team), so only with one of them; `no`. `groupId`: the team the
+ * service belongs to, read fresh. Pure.
  */
-export function staffReach(a: LiveAppointment, all: boolean, me: number): 'any' | 'me' | 'no' {
-  if (all || a.hostId === me) return 'any';
-  if (!isPooled(a) || !a.pool.some(p => p.userId === me)) return 'no';
-  return rotatingOf(a).some(p => p.userId === me) ? 'me' : 'any';
+export function staffReach(a: LiveAppointment, all: boolean, who: Who, groupId: number | null = null): 'any' | number[] | 'no' {
+  if (all || reachesService(who, {hostId: a.hostId, groupId})) return 'any';
+  if (!isPooled(a)) return 'no';
+  const me = asReach(who).me;
+  const theirs = (a.pool ?? []).filter(p => p.userId === me || (groupId === null && reachesHost(who, p.userId))).map(p => p.userId);
+  if (!theirs.length) return 'no';
+  // Somebody of theirs who is in every booking of it: then it is theirs, whoever else joins.
+  const turns = rotatingOf(a);
+  return isRotating(a.assignment) && theirs.every(id => turns.some(p => p.userId === id)) ? theirs : 'any';
 }
+
+/** Hosts who take turns, narrowed to these (and the fixed ones). Pure. */
+export const amongHosts = (a: LiveAppointment, ids: readonly number[]): LiveAppointment => {
+  const fixed = fixedKeysOf(a);
+  return {...a, pool: (a.pool ?? []).filter(p => ids.includes(p.userId) || fixed.includes(p.userId))};
+};
 
 const activeUsers = async (db: PrismaClient, ids: number[]) => {
   if (!ids.length) return new Map<number, string>();
@@ -61,10 +81,10 @@ const activeUsers = async (db: PrismaClient, ids: number[]) => {
 };
 
 /** The "New booking" form's services (`id`: that one only), by title: two reads (the services, then their round-robin hosts' names). */
-export async function staffServices(db: PrismaClient, all: boolean, me: number, id?: number): Promise<{items: StaffService[]; truncated: boolean}> {
+export async function staffServices(db: PrismaClient, all: boolean, who: Who, id?: number): Promise<{items: StaffService[]; truncated: boolean}> {
   const rows = await db.appointment.findMany({
     // A one-off meeting books only through its link, by the person it was made for.
-    where: {status: 'LIVE', oneOff: false, ...servicesOf(all, me), ...(id ? {id} : {})},
+    where: {status: 'LIVE', oneOff: false, ...servicesOf(all, who), ...(id ? {id} : {})},
     select: {
       id: true,
       slug: true,
@@ -72,6 +92,7 @@ export async function staffServices(db: PrismaClient, all: boolean, me: number, 
       durationMin: true,
       durationOptions: true,
       hostId: true,
+      groupId: true,
       assignment: true,
       chooseMin: true,
       chooseMax: true,
@@ -85,15 +106,20 @@ export async function staffServices(db: PrismaClient, all: boolean, me: number, 
     take: STAFF_SERVICES_MAX + 1,
   });
   const page = rows.slice(0, STAFF_SERVICES_MAX);
-  // With anyone whose turn it can be: the owner, whoever manages all, and a host who is always there.
-  const anyone = (r: (typeof page)[number]) => !isRotating(r.assignment) || all || r.hostId === me || r.pool.some(p => p.fixed && p.userId === me);
+  const whole = (r: (typeof page)[number]) => all || reachesService(who, r);
+  const me = asReach(who).me;
+  // As `staffReach`, for the list.
+  const theirs = (r: (typeof page)[number], id: number) => id === me || (r.groupId === null && reachesHost(who, id));
+  // With anyone whose turn it can be: whoever looks after the service, or after a host who is always there.
+  const anyone = (r: (typeof page)[number]) => !isRotating(r.assignment) || whole(r) || r.pool.some(p => p.fixed && theirs(r, p.userId));
   /** Collective, and whoever books says who joins (`chooseOf`). */
   const choose = (r: (typeof page)[number]) => {
     if (r.assignment !== 'COLLECTIVE' || !r.chooseMin || !r.chooseMax || r.pool.length < 2) return null;
     const max = Math.min(r.chooseMax, r.pool.length);
     return {min: Math.min(r.chooseMin, max), max};
   };
-  const choices = (r: (typeof page)[number]) => (choose(r) ? r.pool.map(p => p.userId) : !isRotating(r.assignment) ? [] : anyone(r) ? r.pool.filter(p => !p.fixed).map(p => p.userId) : [me]);
+  const choices = (r: (typeof page)[number]) =>
+    choose(r) ? r.pool.map(p => p.userId) : !isRotating(r.assignment) ? [] : r.pool.filter(p => !p.fixed && (anyone(r) || theirs(r, p.userId))).map(p => p.userId);
   const hosts = page.flatMap(r => (r.assignment === 'SINGLE' && r.hostId ? [r.hostId] : []));
   const names = await activeUsers(db, [...new Set([...page.flatMap(choices), ...hosts])]);
   return {
@@ -122,8 +148,8 @@ const HOSTS_HERE = Prisma.sql`u."status" = 'active' AND (
     OR EXISTS (SELECT 1 FROM "availability_schedules" x WHERE x."owner_id" = u."id")
     OR EXISTS (SELECT 1 FROM "host_profiles" x WHERE x."user_id" = u."id"))`;
 
-/** Everyone a one-host booking may be handed to, by name. ONE statement, from the hosts' tables, never a walk of every account. */
-export async function hostChoices(db: PrismaClient): Promise<{id: number; name: string}[]> {
+/** Everyone a one-host booking may be handed to, by name (`among`: only these). ONE statement, from the hosts' tables, never a walk of every account. */
+export async function hostChoices(db: PrismaClient, among: number[] | null = null): Promise<{id: number; name: string}[]> {
   return db.$queryRaw<{id: number; name: string}[]>`
     SELECT u."id", u."name" FROM "users" u
     WHERE u."status" = 'active' AND u."id" IN (
@@ -131,7 +157,7 @@ export async function hostChoices(db: PrismaClient): Promise<{id: number; name: 
       UNION SELECT "user_id" FROM "appointment_hosts"
       UNION SELECT "owner_id" FROM "availability_schedules"
       UNION SELECT "user_id" FROM "host_profiles"
-    )
+    ) ${among ? Prisma.sql`AND u."id" = ANY(${among}::int[])` : Prisma.empty}
     ORDER BY u."name", u."id" LIMIT ${HOST_CHOICES_MAX}`;
 }
 

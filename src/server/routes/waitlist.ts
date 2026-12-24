@@ -5,12 +5,13 @@ import {emailRefusal} from '../../lib/booking-page';
 import {CONNECT_LIMITS, WAIT_LIMITS as L} from '../../lib/instant';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {isBlocked} from '../blocked';
 import {can} from '../can';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
-import {readScope, requireReadOr} from '../read-access';
+import {reachOf, readReachOf, servicesOfWho} from '../reach';
+import {requireReadOr} from '../read-access';
 import {refHolds, refId} from '../signed-ref';
 import {dateIn, daysBetween, isCalendarDate, isTimeZone} from '../slots';
 import {joinList, leaveList, offerTimes, openTimes, tellJoined, waitingPage, waitingRows, waitMessage, waitPath} from '../waitlist';
@@ -104,8 +105,7 @@ export const waitlistRoutes = new Hono()
   .get('/', withViewer, requireAuth, requireReadOr(PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ_OWN), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.query('appointmentId'));
-    const scope = await readScope(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ);
-    const service = id ? await db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!})}, select: {id: true}}) : null;
+    const service = id ? await db.appointment.findFirst({where: {AND: [{id}, servicesOfWho(await readReachOf(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ))]}, select: {id: true}}) : null;
     if (!service) return c.json(problem('not_found', 'No such appointment.'), 404);
     c.header('Cache-Control', 'private, no-store');
     return c.json({items: await waitingRows(db, service.id, await can(c, PERMISSIONS.BOOKING_EMAILS))});
@@ -114,8 +114,7 @@ export const waitlistRoutes = new Hono()
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const all = (await permissionScope(c, PERMISSIONS.BOOKING_MANAGE)) === 'all';
-    const services = id ? await leaveList(db, {id, ...(all ? {} : {appointment: {hostId: c.var.viewer.id!}})}) : [];
+    const services = id ? await leaveList(db, {id, appointment: servicesOfWho(await reachOf(c, PERMISSIONS.BOOKING_MANAGE))}) : [];
     if (!services.length) return c.json(problem('not_found', 'Nobody like that is waiting.'), 404);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'waiting_removed', target: ['appointment', services[0]!]});
     background(c, offerTimes(db, services[0]!).then(() => undefined));

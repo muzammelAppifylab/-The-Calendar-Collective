@@ -164,12 +164,12 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C48 | Routing forms | Missing | L |  |
-| [ ] | C50 | Managed events: an admin template with locked parts | Missing | L |  |
-| [ ] | C51 | Groups with their own admins | Missing | M | Roles exist, groups don't |
-| [ ] | C52 | Team page | Partly | S | A page for all services and per host exists |
-| [ ] | K55 | Match a client to staff by skill or language | Missing | L | After C48 |
-| [ ] | K56 | Routing checks and history | Missing | M | After C48 |
+| [ ] | C48 | Routing forms | Missing | L | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
+| [ ] | C50 | Managed events: an admin template with locked parts | Missing | L | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
+| [ ] | C51 | Groups with their own admins | Missing | M | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
+| [ ] | C52 | Team page | Partly | S | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
+| [ ] | K55 | Match a client to staff by skill or language | Missing | L | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
+| [ ] | K56 | Routing checks and history | Missing | M | Built on `feat/teams-and-routing`, not merged or tried on a real site yet |
 
 ### B9. Contacts and reports (5)
 

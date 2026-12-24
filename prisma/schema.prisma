@@ -577,6 +577,17 @@ model Appointment {
   /// `COLLECTIVE`: clients choose who joins, from so many to so many people; both null = every host joins.
   chooseMin               Int?     @map("choose_min") @db.SmallInt
   chooseMax               Int?     @map("choose_max") @db.SmallInt
+  /// The team it belongs to: that team's own admins look after it too; null = none.
+  groupId                 Int?     @map("group_id")
+  /// A template (`managed_templates`): never bookable, no host; `templateId` = the template this one is a host's copy of.
+  isTemplate              Boolean  @default(false) @map("is_template")
+  templateId              Int?     @map("template_id")
+  /// Round robin: the question (one of its own) whose answer picks the hosts with that tag of `matchKind`; null = none.
+  /// Nobody has it: `ANYONE`, or a `MESSAGE` (`matchText`).
+  matchQuestionId         Int?     @unique @map("match_question_id")
+  matchKind               String   @default("") @map("match_kind") @db.VarChar(40)
+  matchNobody             String   @default("ANYONE") @map("match_nobody") @db.VarChar(8)
+  matchText               String   @default("") @map("match_text") @db.VarChar(300)
   /// Who created it (`users.id`, no foreign key).
   createdBy               Int      @map("created_by")
   createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -606,7 +617,16 @@ model Appointment {
   calendarSkips CalendarSkip[]
   combos        AppointmentCombo[]     @relation("combos")
   comboOf       AppointmentCombo[]     @relation("comboOf")
+  group         HostGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  template      Appointment?     @relation("copies", fields: [templateId], references: [id], onDelete: SetNull)
+  copies        Appointment[]    @relation("copies")
+  managed       ManagedTemplate?
+  matchQuestion InviteeQuestion? @relation("matchQuestion", fields: [matchQuestionId], references: [id], onDelete: SetNull)
+  routingRules  RoutingRule[]
+  routingEntries RoutingEntry[]
 
+  @@unique([templateId, hostId])
+  @@index([groupId, id])
   @@index([status, id])
   @@index([type, id])
   @@index([hostId, id])
@@ -739,10 +759,13 @@ model InviteeQuestion {
   /// tick box); both null = always.
   showIfPosition Int?     @map("show_if_position") @db.SmallInt
   showIfAnswer   String?  @map("show_if_answer") @db.VarChar(100)
+  /// On a host's copy of a template: the template's question this one is (no foreign key).
+  sourceId      Int?     @map("source_id")
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  appointment Appointment  @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+  matchFor    Appointment? @relation("matchQuestion")
 
   @@index([appointmentId, position])
   @@map("invitee_questions")
@@ -959,6 +982,8 @@ model Booking {
   guests      BookingGuest[]
   offers      BookingOffer[]
   rating      BookingRating?
+  matchTags   BookingMatchTag[]
+  routingEntries RoutingEntry[]
 
   /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); `bookings_to_pay_idx` (partial: to pay at the location); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
@@ -1681,6 +1706,8 @@ model BookingExport {
   /// `own` exports: the appointments its rows came from that the requester hosted when it was built (the
   /// download refuses once they no longer host one). Empty for `all`.
   appointmentIds Int[]     @map("appointment_ids")
+  /// An `own` export of somebody who looks after a team: which team that was (src/server/reach.ts); '' = none.
+  reachKey   String    @default("") @map("reach_key") @db.VarChar(64)
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
 
@@ -2262,4 +2289,200 @@ model WaitlistEntry {
   @@index([email])
   @@index([untilDate])
   @@map("waitlist_entries")
+}
+
+/// A team of hosts (src/server/routes/groups.ts). Its page `/team/<slug>/` is hidden until `pageOn`.
+model HostGroup {
+  id        Int      @id @default(autoincrement())
+  name      String   @db.VarChar(60)
+  slug      String   @unique @db.VarChar(60)
+  text      String   @default("") @db.VarChar(500)
+  pageOn    Boolean  @default(false) @map("page_on")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  members      HostGroupMember[]
+  appointments Appointment[]
+  routingRules RoutingRule[]
+
+  @@map("host_groups")
+}
+
+/// `userId`: `users.id`, no foreign key. `isAdmin`: looks after the team (src/server/reach.ts), as far as their role goes.
+model HostGroupMember {
+  groupId   Int      @map("group_id")
+  userId    Int      @map("user_id")
+  isAdmin   Boolean  @default(false) @map("is_admin")
+  position  Int      @default(0) @db.SmallInt
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  group HostGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([groupId, userId])
+  @@index([userId, groupId])
+  @@map("host_group_members")
+}
+
+/// A service an admin made for several hosts (src/server/managed.ts). `locks`: the parts only the template changes
+/// (src/lib/managed.ts). `forGroup`: everybody in the template's team has a copy.
+model ManagedTemplate {
+  appointmentId Int      @id @map("appointment_id")
+  locks         Json     @default("[]") @db.JsonB
+  forGroup      Boolean  @default(false) @map("for_group")
+  startLive     Boolean  @default(false) @map("start_live")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@map("managed_templates")
+}
+
+/// What hosts speak or know (`Language`: `French`), the owner's own list. Unique without case (index in the migration).
+model HostTag {
+  id        Int      @id @default(autoincrement())
+  kind      String   @db.VarChar(40)
+  name      String   @db.VarChar(60)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  people   HostTagPerson[]
+  bookings BookingMatchTag[]
+  rules    RoutingRuleTag[]
+
+  @@map("host_tags")
+}
+
+model HostTagPerson {
+  tagId  Int @map("tag_id")
+  /// `users.id`, no foreign key.
+  userId Int @map("user_id")
+
+  tag HostTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([tagId, userId])
+  @@index([userId])
+  @@map("host_tag_people")
+}
+
+/// What the client asked their host to have: kept, so moving the booking keeps to it.
+model BookingMatchTag {
+  bookingId Int @map("booking_id")
+  tagId     Int @map("tag_id")
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+  tag     HostTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([bookingId, tagId])
+  @@index([tagId])
+  @@map("booking_match_tags")
+}
+
+/// A few questions that send somebody to the right place, `/start/<slug>/` (src/server/routes/routing.ts).
+model RoutingForm {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique @db.VarChar(60)
+  title     String   @db.VarChar(120)
+  intro     String   @default("") @db.VarChar(1000)
+  /// `DRAFT` or `LIVE`.
+  status    String   @default("DRAFT") @db.VarChar(8)
+  version   Int      @default(1)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  questions RoutingQuestion[]
+  rules     RoutingRule[]
+  entries   RoutingEntry[]
+
+  @@map("routing_forms")
+}
+
+/// As `invitee_questions`.
+model RoutingQuestion {
+  id             Int     @id @default(autoincrement())
+  formId         Int     @map("form_id")
+  label          String  @db.VarChar(200)
+  kind           String  @default("text") @db.VarChar(12)
+  required       Boolean @default(false)
+  choices        Json    @default("[]") @db.JsonB
+  position       Int     @db.SmallInt
+  showIfPosition Int?    @map("show_if_position") @db.SmallInt
+  showIfAnswer   String? @map("show_if_answer") @db.VarChar(100)
+
+  form RoutingForm @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, position])
+  @@map("routing_questions")
+}
+
+/// Read top to bottom: the first whose `conditions` hold decides; `isLast` = "otherwise". `toKind`: `SERVICE`, `HOST`,
+/// `GROUP`, `LINK` or `MESSAGE`. With tags, only hosts who have every one of them; nobody has: `nobody`.
+model RoutingRule {
+  id              Int     @id @default(autoincrement())
+  formId          Int     @map("form_id")
+  position        Int     @db.SmallInt
+  name            String  @default("") @db.VarChar(60)
+  isLast          Boolean @default(false) @map("is_last")
+  matchAll        Boolean @default(true) @map("match_all")
+  conditions      Json    @default("[]") @db.JsonB
+  toKind          String  @map("to_kind") @db.VarChar(8)
+  toAppointmentId Int?    @map("to_appointment_id")
+  /// `users.id`, no foreign key.
+  toHostId        Int?    @map("to_host_id")
+  toGroupId       Int?    @map("to_group_id")
+  toUrl           String? @map("to_url") @db.VarChar(500)
+  toText          String? @map("to_text") @db.VarChar(500)
+  nobody          String  @default("ANYONE") @db.VarChar(8)
+  nobodyText      String  @default("") @map("nobody_text") @db.VarChar(300)
+
+  form        RoutingForm      @relation(fields: [formId], references: [id], onDelete: Cascade)
+  appointment Appointment?     @relation(fields: [toAppointmentId], references: [id], onDelete: SetNull)
+  group       HostGroup?       @relation(fields: [toGroupId], references: [id], onDelete: SetNull)
+  tags        RoutingRuleTag[]
+  entries     RoutingEntry[]
+
+  @@index([formId, position])
+  @@index([toAppointmentId])
+  @@index([toGroupId])
+  @@map("routing_rules")
+}
+
+model RoutingRuleTag {
+  ruleId Int @map("rule_id")
+  tagId  Int @map("tag_id")
+
+  rule RoutingRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
+  tag  HostTag     @relation(fields: [tagId], references: [id], onDelete: Restrict)
+
+  @@id([ruleId, tagId])
+  @@index([tagId])
+  @@map("routing_rule_tags")
+}
+
+/// Somebody who answered a routing form. Personal data: kept 90 days (src/server/background.ts), and taken out by erase.
+model RoutingEntry {
+  id            BigInt   @id @default(autoincrement())
+  formId        Int      @map("form_id")
+  /// SHA-256 of what the visitor's browser keeps.
+  tokenHash     String   @unique @map("token_hash") @db.Char(64)
+  /// As `bookings.answers`.
+  answers       Json     @default("[]") @db.JsonB
+  email         String?  @db.VarChar(254)
+  ruleId        Int?     @map("rule_id")
+  ruleName      String   @default("") @map("rule_name") @db.VarChar(60)
+  toKind        String   @map("to_kind") @db.VarChar(8)
+  toLabel       String   @default("") @map("to_label") @db.VarChar(200)
+  appointmentId Int?     @map("appointment_id")
+  tagIds        Int[]    @default([]) @map("tag_ids")
+  nobody        String   @default("ANYONE") @db.VarChar(8)
+  nobodyText    String   @default("") @map("nobody_text") @db.VarChar(300)
+  bookingId     Int?     @map("booking_id")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  form        RoutingForm  @relation(fields: [formId], references: [id], onDelete: Cascade)
+  rule        RoutingRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
+  booking     Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
+
+  @@index([formId, id])
+  @@index([createdAt])
+  @@map("routing_entries")
 }

@@ -1,0 +1,82 @@
+---
+/**
+ * `/embed/start/<slug>/`: a form that sends people to the right place, shown inside OTHER websites. The bare page of
+ * `/start/<slug>/`: a service opens in the same frame (`/embed/<slug>/`), anything else in a new tab.
+ *
+ * Query, all optional: `accent=1…6`, `theme=light|dark`, `utm_…` (they go along to the service).
+ * FRAMING: as `/embed/<slug>/`, this path sends `Content-Security-Policy: frame-ancestors *`. Nothing here reads the visitor.
+ */
+import '../../../styles/global.css';
+import '../../../styles/booking.css';
+import '../../../styles/book-page.css';
+
+import StartForm from '../../../components/booking/StartForm.astro';
+import {SITE} from '../../../content/site';
+import type {BookingSettings} from '../../../lib/booking';
+import type {PublicForm} from '../../../lib/routing';
+import {backend, read} from '../../../server/backend';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+const [answer, siteAnswer, settings] = await Promise.all([
+  backend(Astro.request)
+    .start[':slug'].$get({param: {slug}})
+    .catch(() => null),
+  read<{site: {name: string} | null}>(backend(Astro.request).site.$get()).catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const form = answer?.ok ? ((await read<{form: PublicForm}>(Promise.resolve(answer)))?.form ?? null) : null;
+const missing = !form && answer?.status === 404;
+if (!form) Astro.response.status = missing ? 404 : 503;
+Astro.response.headers.set('Cache-Control', form ? 'public, max-age=60' : 'no-store');
+Astro.response.headers.set('Content-Security-Policy', 'frame-ancestors *');
+
+const siteName = siteAnswer?.site?.name || SITE.name;
+const params = Astro.url.searchParams;
+const theme = ['light', 'dark'].includes(params.get('theme') ?? '') ? params.get('theme')! : undefined;
+const accentN = /^(?:tag-)?([1-6])$/.exec(params.get('accent') ?? '')?.[1];
+---
+
+<!doctype html>
+<html lang={SITE.lang} data-theme={theme}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{form ? form.title : 'Form not found'}</title>
+    <meta name="robots" content="noindex" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/fraunces-latin-full-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  </head>
+  <body class="bk-embed-page">
+    <main id="main">
+      <div class:list={['ms-embed', accentN && `ms-accent-tag-${accentN}`]}>
+        {
+          form ? (
+            <StartForm form={form} privacyUrl={settings?.settings.privacyUrl ?? null} />
+          ) : (
+            <>
+              <h1 class="ms-embed-title">{missing ? 'This form isn’t available' : 'This form isn’t available right now'}</h1>
+              <p class="ms-embed-meta">{missing ? 'The link may be old or the form closed.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+            </>
+          )
+        }
+        <p class="ms-embed-foot">
+          Booked with{' '}
+          <a href="/" target="_blank" rel="noopener noreferrer">
+            {siteName}
+          </a>
+        </p>
+      </div>
+    </main>
+
+    <script>
+      import {startForm} from '../../../lib/start-flow';
+
+      const root = document.querySelector<HTMLElement>('[data-start]');
+      if (root) startForm(root);
+    </script>
+  </body>
+</html>

@@ -56,20 +56,27 @@ import {
 } from '../../lib/booking';
 import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
 import {DEFAULT_TEXTS} from '../../lib/automations';
+import {DEFAULT_LOCKS, MANAGED_LIMITS} from '../../lib/managed';
+import {slugify} from '../../lib/slug';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
 import {isPriced, keepOffered, type LengthPrice, PAY_WHERE, type PayWhere} from '../../lib/prices';
+import {START_HEADER} from '../../lib/routing';
 import {Prisma} from '../../generated/prisma/client';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
-import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
 import {sellingCatalogue} from '../payments/settings';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
-import {readScope, requireReadOr} from '../read-access';
+import {copyOf, managedNow, managedProblems, managedSelect, pushTemplate} from '../managed';
+import {type LiveMatch, matchOf, matchOption, matchSelect, narrow} from '../match';
+import {startedBy} from '../started';
+import {type Reach, readReachOf, reachesHost, reachOf, servicesOfWho} from '../reach';
+import {requireReadOr} from '../read-access';
 import {
   addDays,
   bookingSpan,
@@ -230,9 +237,9 @@ const priceSelect = {
 const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
   row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
 
-const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
+export const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
 
-const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
+export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
   id: q.id,
   label: q.label,
   kind: q.kind as QuestionKind,
@@ -344,6 +351,8 @@ export interface LiveAppointment {
   startTimes: StartTimes;
   /** The host's limits over several services, those this one is in. */
   groups: LimitGroupRule[];
+  /** Round robin: how an answer picks among its hosts (`match.ts`); null = it doesn't. */
+  match?: LiveMatch | null;
 }
 
 export interface LivePoolHost {
@@ -360,8 +369,8 @@ export interface LivePoolHost {
   key?: string;
 }
 
-/** `v35`: entries from before shares, hosts' own places and repeats are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v35:${slug}`;
+/** `v36`: entries from before a service could match its clients to its hosts are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v36:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -375,12 +384,14 @@ export async function clearAppointmentCaches(db: PrismaClient, where: Prisma.App
 export async function clearHostCaches(db: PrismaClient, userId: number): Promise<void> {
   await Promise.all([clearAppointmentCaches(db, {OR: [{hostId: userId}, {pool: {some: {userId}}}]}), clearSitemap()]);
 }
-/** The sitemap lists (LIVE, PUBLIC standard appointments, and the host pages listing them); cleared by every save. */
-const SITEMAP_KEY = 'appointment:sitemap:v2';
+/** The sitemap lists (LIVE, PUBLIC standard appointments, and the host and team pages listing them); cleared by every save. */
+const SITEMAP_KEY = 'appointment:sitemap:v3';
 const SITEMAP_LIMIT = 1000;
 
 /** A host's profile changed (address, or a host page appeared): the sitemap lists it again. */
 export const clearSitemap = () => cache.del(SITEMAP_KEY);
+/** The services at these addresses changed (or are gone): the pages, and the sitemap that lists them. */
+export const clearAddresses = (slugs: readonly string[]) => Promise.all([clearSitemap(), ...slugs.map(slug => cache.del(cacheKey(slug)))]);
 
 /**
  * A LIVE appointment by slug, or null, with the hours that apply: its schedule's (and that schedule's
@@ -428,6 +439,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       scheduleId: true,
       assignment: true,
       rrMode: true,
+      ...matchSelect,
       pool: {where: {active: true}, select: {userId: true, priority: true, fixed: true, ...hostPlaceSelect}, orderBy: {userId: 'asc'}, take: L.poolHosts},
       weeklyHours: {select: {weekday: true, startMin: true, endMin: true}, take: L.weeklyHours},
       dateOverrides: {where: {date: {gte: since}}, select: {date: true, startMin: true, endMin: true}, orderBy: {date: 'asc'}, take: L.dateOverrides},
@@ -447,6 +459,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
   });
   if (!row) return null;
   const hours = row.schedule ?? row;
+  const questions = row.questions.map(questionOf);
   const pooled = row.assignment !== 'SINGLE';
   // The host's (and, pooled, every pool host's) name and limits, their own and over several services: three reads, together.
   const ids = [...new Set([row.hostId, ...(pooled ? row.pool.map(p => p.userId) : [])].filter((id): id is number => typeof id === 'number'))];
@@ -493,7 +506,8 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     scheduleId: row.scheduleId,
     weekly: hours.weeklyHours,
     overrides: hours.dateOverrides.map(o => ({date: o.date.toISOString().slice(0, 10), startMin: o.startMin, endMin: o.endMin})),
-    questions: row.questions.map(questionOf),
+    questions,
+    match: matchOf(row, questions),
     priceKeys: row.prices.map(p => p.priceKey),
     lengthPrices: lengthPricesOf(row),
     packages: row.packages.length > 0,
@@ -846,6 +860,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     connectNow: connectAllowed(a, settings),
     waitMin: waitOf(a),
     bookingLayout: a.bookingLayout,
+    ...(a.match ? {match: {questionId: a.match.questionId}} : {}),
   };
 }
 
@@ -858,10 +873,10 @@ export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrice
  * Whether anybody is there is asked each time (connect.ts).
  */
 export const connectAllowed = (a: LiveAppointment, s: Pick<BookingSettings, 'guestBookingEnabled'>) =>
-  a.connectNow && !a.oneOff && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.assignment !== 'FIXED_ROTATING' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
+  a.connectNow && !a.oneOff && !a.match && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.assignment !== 'FIXED_ROTATING' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
 
-/** Minutes a time is kept for the first who waits; 0 = no waiting list. None where clients choose who joins: nobody knows yet whose time to keep. */
-export const waitOf = (a: LiveAppointment): number => (a.oneOff || chooseOf(a) ? 0 : a.waitMin);
+/** Minutes a time is kept for the first who waits; 0 = no waiting list. None where clients choose who joins, or their answer picks the host: nobody knows yet whose time to keep. */
+export const waitOf = (a: LiveAppointment): number => (a.oneOff || a.match || chooseOf(a) ? 0 : a.waitMin);
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
 export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
@@ -886,19 +901,7 @@ export function safeHttpsUrl(value: string): string | null {
   }
 }
 
-/** `Intro Call (30 min)!` → `intro-call-30-min` */
-export function slugify(text: string): string {
-  return (
-    text
-      .toLowerCase()
-      .normalize('NFKD')
-      .replace(/[^a-z0-9\s-]/g, '')
-      .trim()
-      .replace(/[\s_-]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 80) || 'appointment'
-  );
-}
+export {slugify};
 
 export interface AppointmentInput {
   tag?: number | null;
@@ -917,6 +920,10 @@ export interface AppointmentInput {
    */
   legacyLocation?: {locationKind?: LegacyLocationKind; locationText?: string | null; meetingUrl?: string | null};
   hostId?: number;
+  /** The team it belongs to; null = none. */
+  groupId?: number | null;
+  /** Only when it is made: a template hosts get a copy of (`managed.ts`). */
+  isTemplate?: boolean;
   description?: string;
   bufferBeforeMin?: number;
   bufferAfterMin?: number;
@@ -1473,6 +1480,12 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     const out = parseExtraHours(v.extraHours, fields);
     if (out) input.extraHours = out;
   }
+  if (!partial && v.isTemplate === true) input.isTemplate = true;
+  if (has('groupId')) {
+    if (v.groupId === null || v.groupId === '') input.groupId = null;
+    else if (typeof v.groupId !== 'number' || !Number.isSafeInteger(v.groupId) || v.groupId < 1) fields.groupId = 'Choose a team.';
+    else input.groupId = v.groupId;
+  }
   if (has('scheduleId')) {
     if (v.scheduleId === null || v.scheduleId === '') input.scheduleId = null;
     else if (typeof v.scheduleId !== 'number' || !Number.isSafeInteger(v.scheduleId) || v.scheduleId < 1) fields.scheduleId = 'Choose a schedule.';
@@ -1653,6 +1666,9 @@ const adminSelect = {
   startTimes: true,
   extraHours: {select: {date: true, startMin: true, endMin: true}, orderBy: [{date: 'asc' as const}, {startMin: 'asc' as const}], take: L.extraHours},
   scheduleId: true,
+  groupId: true,
+  group: {select: {name: true}},
+  ...managedSelect,
   assignment: true,
   rrMode: true,
   createdAt: true,
@@ -1771,6 +1787,9 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     startTimes: row.startTimes as StartTimes,
     extraHours: row.extraHours.map(e => ({date: dayOf(e.date)!, start: minutesToTime(e.startMin), end: minutesToTime(e.endMin)})),
     scheduleId: row.scheduleId,
+    group: row.groupId ? {id: row.groupId, name: row.group?.name ?? ''} : null,
+    isTemplate: row.isTemplate,
+    managed: copyOf(row),
     rrMode: row.rrMode as RrMode,
     hosts: row.pool.map(
       (p): PoolHost => ({
@@ -1985,15 +2004,26 @@ export async function scheduleOf(db: PrismaClient, hostId: number | null, schedu
 }
 
 /**
- * A pool's people: anyone but me needs `site:appointment:manage` (all), as a host does; each must be an
- * active user. `forbidden`, a field message, or null. One indexed read (none for a pool of me only).
+ * A pool's people: anyone but me needs `site:appointment:manage` (all), as a host does, or to be in a team I am an admin
+ * of (`reach.ts`; who is in the pool already, `kept`, stays); each must be an active user. `forbidden`, a field message,
+ * or null. One indexed read (none for a pool of me only).
  */
-async function poolPeople(db: PrismaClient, hosts: readonly {userId: number}[], scope: string, me: number): Promise<'forbidden' | string | null> {
-  const others = hosts.map(h => h.userId).filter(id => id !== me);
+async function poolPeople(db: PrismaClient, hosts: readonly {userId: number}[], reach: Reach, kept: readonly {userId: number}[] = []): Promise<'forbidden' | string | null> {
+  const others = hosts.map(h => h.userId).filter(id => id !== reach.me);
   if (!others.length) return null;
-  if (scope !== 'all') return 'forbidden';
+  if (!others.every(id => reachesHost(reach, id) || (reach.groups.length > 0 && kept.some(k => k.userId === id)))) return 'forbidden';
   const found = await db.user.findMany({where: {id: {in: others}, status: 'active'}, select: {id: true}, take: others.length});
   return found.length === others.length ? null : 'Choose active people as hosts.';
+}
+
+/**
+ * May the viewer put a service of team `from` in team `to`? With `site:appointment:manage`, any team; an admin of a team,
+ * out of and into their own only. A field message, `forbidden`, or null.
+ */
+async function groupChange(db: PrismaClient, reach: Reach, from: number | null, to: number | null | undefined): Promise<'forbidden' | string | null> {
+  if (to === undefined || to === from) return null;
+  if (!reach.all && [from, to].some(id => id !== null && !reach.groups.includes(id))) return 'forbidden';
+  return to === null || (await db.hostGroup.findUnique({where: {id: to}, select: {id: true}})) ? null : 'That team is gone. Choose another.';
 }
 
 const poolIds = (row: {hostId: number | null; pool: {userId: number}[]}) => [row.hostId, ...row.pool.map(p => p.userId)];
@@ -2020,6 +2050,7 @@ const editSelect = {
   combos: comboSelect,
   locations: locationsSelect,
   bannerFileId: true,
+  groupId: true,
 } satisfies Prisma.AppointmentSelect;
 
 /** A host of a pool as stored. */
@@ -2034,7 +2065,7 @@ function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: 
 
 /** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
 class EditRefused extends Error {
-  constructor(readonly reason: 'gone' | 'host_busy') {
+  constructor(readonly reason: 'gone' | 'host_busy' | 'managed') {
     super(reason);
   }
 }
@@ -2152,14 +2183,14 @@ export const hostQuery = validator('query', (value, c) => {
 
 /**
  * The host a limits request is about: mine by default; another user only for holders of
- * `site:appointment:manage` (all; on the GET, `reading`, `site:setup:read` too), and only an active user.
- * Anything else is a 404 (no oracle).
+ * `site:appointment:manage` (all; on the GET, `reading`, `site:setup:read` too) and for an admin of their team, and only
+ * an active user. Anything else is a 404 (no oracle).
  */
 export async function limitsHost(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
   if (asked === undefined || asked === me) return me;
-  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
-  if (scope !== 'all') return null;
+  const reach = reading ? await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
+  if (!reachesHost(reach, asked)) return null;
   const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
   return user?.id ?? null;
 }
@@ -2206,12 +2237,14 @@ export const appointmentRoutes = new Hono()
 
   .get('/manage', listQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {before, status, type, search} = c.req.valid('query');
-    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     const cursor = idOf(before);
     const rows = await c.var.db.appointment.findMany({
       select: summarySelect,
       where: {
-        ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!}),
+        ...servicesOfWho(reach),
+        // Templates have their own list (`routes/managed.ts`).
+        isTemplate: false,
         ...(cursor ? {id: {lt: cursor}} : {}),
         ...(status ? {status} : {}),
         // A meeting poll's own service is seen in the poll.
@@ -2233,9 +2266,9 @@ export const appointmentRoutes = new Hono()
 
   .get('/manage/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     const row = id
-      ? await c.var.db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!})}, select: adminSelect})
+      ? await c.var.db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: adminSelect})
       : null;
     if (!row) return c.json(problem('not_found', 'No such appointment.'), 404);
     const hosts = await hostNames(c.var.db, poolIds(row));
@@ -2246,25 +2279,36 @@ export const appointmentRoutes = new Hono()
     const input = c.req.valid('json');
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const [scope, magic] = await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
     if (input.type === 'MAGIC_SLOT' && !magic) return forbidden(c);
-    // Hosts with `_own` only create appointments they host; staff may name any active user.
-    const hostId = input.hostId ?? me;
-    if (scope !== 'all' && hostId !== me) return forbidden(c);
+    // Hosts with `_own` only create appointments they (or their team) host; staff may name any active user.
+    // A template has no host: whoever manages every service makes one, or a team's admin one of their team's.
+    if (input.isTemplate) {
+      const fields = managedProblems({isTemplate: true, templateId: null, template: null}, {...input, status: undefined}, {hostId: null, groupId: input.groupId ?? null});
+      if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+      if (!reach.all && !(input.groupId && reach.groups.includes(input.groupId))) return forbidden(c);
+      if ((await db.managedTemplate.count()) >= MANAGED_LIMITS.templates) return c.json(problem('too_many_templates', `A site has at most ${MANAGED_LIMITS.templates} templates. Delete one first.`), 409);
+      input.status = 'DRAFT';
+    }
+    const hostId = input.isTemplate ? null : (input.hostId ?? me);
+    if (hostId !== null && !reachesHost(reach, hostId)) return forbidden(c);
     const pooling = poolProblems(input.assignment!, input.capacity!, input.hosts ?? [], input.hosts !== undefined);
     if (Object.keys(pooling).length) return c.json(invalid(pooling), 422);
     const durations = durationPlan(input, {durationMin: input.durationMin!, options: []}, input.capacity!);
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
     const wrongLengths = lengthPriceProblem(input.lengthPrices, durationsOf(durations));
     if (wrongLengths) return c.json(invalid(wrongLengths), 422);
-    const [combos, host, prices, scheduleOk, people, banner] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner, group] = await Promise.all([
       comboProblem(db, input.combos, hostId, 0),
-      hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
+      hostId === null || hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
       checkPrices(db, c.req.url, input),
       scheduleOf(db, hostId, input.scheduleId),
-      input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], scope, me) : null,
+      input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], reach) : null,
       bannerFor(db, input.bannerFileId, me, null),
+      groupChange(db, reach, null, input.groupId),
     ]);
+    if (group === 'forbidden') return forbidden(c);
+    if (group) return c.json(invalid({groupId: group}), 422);
     if (!banner) return c.json(invalid({bannerFileId: BANNER_GONE}), 422);
     if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
@@ -2287,6 +2331,7 @@ export const appointmentRoutes = new Hono()
       createdBy: me,
       ...childData(input),
       ...(reminders.length ? {automations: {create: reminders}} : {}),
+      ...(input.isTemplate ? {managed: {create: {locks: [...DEFAULT_LOCKS]}}} : {}),
     } satisfies Omit<Prisma.AppointmentUncheckedCreateInput, 'slug'>;
     let row;
     try {
@@ -2308,8 +2353,8 @@ export const appointmentRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
-    const [scope, magic] = await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
-    const owned = {id: id ?? 0, ...(scope === 'all' ? {} : {hostId: me})};
+    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const owned = {id: id ?? 0, ...servicesOfWho(reach)};
     const found = id
       ? await db.appointment.findFirst({
           where: owned,
@@ -2318,6 +2363,7 @@ export const appointmentRoutes = new Hono()
             slug: true,
             type: true,
             hostId: true,
+            groupId: true,
             durationMin: true,
             durationOptions: true,
             ...legacySelect,
@@ -2331,15 +2377,16 @@ export const appointmentRoutes = new Hono()
             lengthPrices: adminSelect.lengthPrices,
             bannerFileId: true,
             oneOff: true,
+            ...managedSelect,
           },
         })
       : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     if ((found.type === 'MAGIC_SLOT' || input.type === 'MAGIC_SLOT') && !magic) return forbidden(c);
+    const managed = managedProblems(found, {...input}, found);
+    if (Object.keys(managed).length) return c.json(invalid(managed), 422);
     if (found.oneOff && input.visibility === 'PUBLIC') return c.json(invalid({visibility: 'A one-off meeting is only booked through its own link, so it can’t be public.'}), 422);
-    if (input.hostId !== undefined && input.hostId !== found.hostId) {
-      if (scope !== 'all' && input.hostId !== me) return forbidden(c);
-    }
+    if (input.hostId !== undefined && input.hostId !== found.hostId && !reachesHost(reach, input.hostId)) return forbidden(c);
     // Locations: the list sent replaces them all; the old fields (one location) are merged with the
     // appointment's first location and replace them with that one.
     let locations = input.locations;
@@ -2368,7 +2415,7 @@ export const appointmentRoutes = new Hono()
     const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
     const checkSchedule = hostChanged || (input.scheduleId !== undefined && input.scheduleId !== found.scheduleId);
     const newPrices = input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true);
-    const [combos, host, prices, scheduleOk, people, banner] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner, group] = await Promise.all([
       comboProblem(db, input.combos, input.hostId ?? found.hostId, found.id),
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
@@ -2377,10 +2424,14 @@ export const appointmentRoutes = new Hono()
         priceKeys: newPrices ? input.priceKeys : undefined,
         lengthPrices: input.lengthPrices?.filter(p => !found.lengthPrices.some(s => s.durationMin === p.minutes && s.priceKey === p.priceKey)),
       }),
-      checkSchedule ? scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
-      input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, scope, me) : null,
+      // A team's admin picks among the hours of the team's people, never of somebody else its service is with.
+      checkSchedule ? (!scheduleId || reachesHost(reach, input.hostId ?? found.hostId)) && scheduleOf(db, input.hostId ?? found.hostId, scheduleId) : true,
+      input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, reach, found.pool) : null,
       bannerFor(db, input.bannerFileId, me, found.bannerFileId),
+      groupChange(db, reach, found.groupId, input.groupId),
     ]);
+    if (group === 'forbidden') return forbidden(c);
+    if (group) return c.json(invalid({groupId: group}), 422);
     if (!banner) return c.json(invalid({bannerFileId: BANNER_GONE}), 422);
     if (combos) return c.json(invalid({combos}), 422);
     if (people === 'forbidden') return forbidden(c);
@@ -2399,6 +2450,9 @@ export const appointmentRoutes = new Hono()
         const locked = await tx.$queryRaw<{id: number}[]>`SELECT "id" FROM "appointments" WHERE "id" = ${found.id} FOR NO KEY UPDATE`;
         const fresh = locked.length ? await tx.appointment.findFirst({where: owned, select: editSelect}) : null;
         if (!fresh) throw new EditRefused('gone');
+        // A part locked, or a copy let go, while this was being saved.
+        const link = found.isTemplate || found.templateId ? await managedNow(tx, fresh.id) : null;
+        if (link && Object.keys(managedProblems(link, {...input}, fresh)).length) throw new EditRefused('managed');
         const {assignment, rrMode, pool} = poolPlan(input, fresh);
         // Round robin's counts start over when the pool's people (or who is on) change, or the mode or the
         // assignment does (`poolChanged`); a new priority alone keeps them.
@@ -2468,12 +2522,16 @@ export const appointmentRoutes = new Hono()
             durationOptions: durations.durationOptions,
             ...children,
             ...(poolWrite ? {pool: poolWrite} : {}),
+            // Only a round robin picks among its hosts.
+            ...(isRotating(assignment) ? {} : {matchQuestionId: null}),
           } satisfies Prisma.AppointmentUncheckedUpdateInput,
           select: adminSelect,
         });
-        return {row, assignment, rrMode, pool, reset, before: fresh, moving};
+        const copies = found.isTemplate ? await pushTemplate(tx, fresh.id) : [];
+        return {row, assignment, rrMode, pool, reset, before: fresh, moving, copies};
       });
     } catch (error) {
+      if (error instanceof EditRefused && error.reason === 'managed') return c.json(problem('changed', 'Your admin just changed what is the same for everybody. Reload the page and try again.'), 409);
       if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
       if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
         return c.json(invalid({hostId: 'That host already has bookings or time off at times this appointment has bookings. Choose another host.'}), 409);
@@ -2491,6 +2549,8 @@ export const appointmentRoutes = new Hono()
       hostNames(db, poolIds(row)),
       cache.del(cacheKey(before.slug)),
       row.slug !== before.slug ? cache.del(cacheKey(row.slug)) : null,
+      ...saved.copies.map(slug => cache.del(cacheKey(slug))),
+      found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
       input.type && input.type !== before.type
         ? audit(db, {actorUserId: me, action: 'appointment_type_changed', target: ['appointment', row.id], meta: {type: input.type}})
@@ -2515,8 +2575,8 @@ export const appointmentRoutes = new Hono()
   .get('/manage/:id/upcoming', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
-    const found = id ? await db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!})}, select: {id: true, hostId: true}}) : null;
+    const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const found = id ? await db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: {id: true, hostId: true}}) : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     // The ones `takeOverBookings` moves: one already handed to somebody else stays with them.
     const bookings = await db.booking.count({
@@ -2533,9 +2593,9 @@ export const appointmentRoutes = new Hono()
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
     const {kind, from} = c.req.valid('json');
-    const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+    const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const found = id
-      ? await db.appointment.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: me})}, select: {id: true, locations: {where: {kind}, select: {value: true}, take: L.locations}}})
+      ? await db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: {id: true, locations: {where: {kind}, select: {value: true}, take: L.locations}}})
       : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     const to = found.locations[0]?.value;
@@ -2568,10 +2628,12 @@ export const appointmentRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
-    const [scope, magic] = await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
-    const where = {id: id ?? 0, ...(scope === 'all' ? {} : {hostId: me})};
-    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, type: true, bannerFileId: true}}) : null;
+    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const where = {id: id ?? 0, ...servicesOfWho(reach)};
+    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, type: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (found.isTemplate) return c.json(problem('template', 'Delete a template in Templates: its copies are looked after there.'), 409);
+    if (found.templateId) return c.json(problem('managed', 'Your admin gave this service to its host. Set it to Draft to hide it, or take the host off the template.'), 409);
     if (found.type === 'MAGIC_SLOT' && !magic) return forbidden(c);
     try {
       const {count} = await db.appointment.deleteMany({where});
@@ -2596,7 +2658,7 @@ export const appointmentRoutes = new Hono()
   .get('/sitemap', withDb, async c => {
     const db = c.var.db;
     const items = await cache.getOrSet(SITEMAP_KEY, DAY_SECONDS, async () => {
-      const [rows, hosts] = await Promise.all([
+      const [rows, hosts, teams] = await Promise.all([
         db.appointment.findMany({
           where: {status: 'LIVE', type: 'STANDARD', visibility: 'PUBLIC'},
           select: {slug: true, updatedAt: true},
@@ -2614,10 +2676,16 @@ export const appointmentRoutes = new Hono()
           GROUP BY hp."user_id"
           ORDER BY hp."user_id"
           LIMIT ${SITEMAP_LIMIT}`,
+        // A team's page while it is on, with at least one service listed on it (as `listed-services.ts`).
+        db.$queryRaw<{slug: string; updated_at: Date}[]>`
+          SELECT g."slug", GREATEST(g."updated_at", max(a."updated_at")) AS "updated_at"
+          FROM "host_groups" g JOIN "appointments" a ON a."group_id" = g."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+          WHERE g."page_on" GROUP BY g."id" ORDER BY g."id" LIMIT 50`,
       ]);
       return {
         appointments: rows.map(r => ({slug: r.slug, updatedAt: r.updatedAt.toISOString()})),
         hosts: hosts.map(h => ({slug: h.slug, updatedAt: new Date(h.updated_at).toISOString()})),
+        teams: teams.map(t => ({slug: t.slug, updatedAt: new Date(t.updated_at).toISOString()})),
       };
     });
     return c.json(items);
@@ -2637,13 +2705,18 @@ export const appointmentRoutes = new Hono()
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
-    const {from, to, tz, duration, hosts, extras: added, first} = c.req.valid('query');
+    const {from, to, tz, duration, hosts, extras: added, first, match} = c.req.valid('query');
     const live = await loadLiveAppointment(c.var.db, c.req.param('slug'));
     if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', 'No such appointment.'), 404);
-    const appointment = withChosen(live, hosts);
-    if ('error' in appointment) return c.json(invalid({hosts: appointment.error}), 422);
-    const durationMin = duration ?? appointment.durationMin;
-    if (!appointment.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    const chosen = withChosen(live, hosts);
+    if ('error' in chosen) return c.json(invalid({hosts: chosen.error}), 422);
+    const durationMin = duration ?? chosen.durationMin;
+    if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    c.header('Cache-Control', 'no-store');
+    const started = await startedBy(c.var.db, c.req.header(START_HEADER), chosen.id);
+    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask);
+    if ('nobody' in matched) return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody: matched.nobody} satisfies SlotsAnswer);
+    const appointment = matched.a;
     const now = new Date();
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
     // Services added to it: the starts where all of them fit, one after the other.
@@ -2660,7 +2733,6 @@ export const appointmentRoutes = new Hono()
     const slots = loaded ? slotsOf(appointment, loaded, range, now, durationMin) : [];
     // The page's first look, and nothing at all: counted for the owner who asked to hear of it, after the answer.
     if (first && !slots.length && range.end.getTime() > now.getTime()) background(c, noteEmptySearch(c.var.db, appointment.id));
-    c.header('Cache-Control', 'no-store');
     const away = loaded?.covered.length ? await awayNotice(c.var.db, appointment, loaded, range, now) : null;
     const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz), ...(away ? {away} : {})};
     return c.json(answer);

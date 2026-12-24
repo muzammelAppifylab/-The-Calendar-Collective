@@ -3647,6 +3647,11 @@ legend > .field-label-row {
   overflow-y: auto;
 }
 
+/* A short list that is always seen whole. */
+.limit-services[data-whole] {
+  max-height: none;
+}
+
 .limit-group {
   display: flex;
   align-items: flex-start;
@@ -3731,4 +3736,124 @@ legend > .field-label-row {
 .limit-group + li,
 .overrides-editor > .overrides-list + .form-section {
   margin-top: var(--space-3);
+}
+
+/* ---- Appointment form: a part the admin set in the template ---- */
+.appt-form .form-locked {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius);
+}
+
+.appt-form .form-locked-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-1);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* ---- Appointments: the Templates and Routing tabs ---- */
+.screen-appointments .users-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+.screen-appointments .tab-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+}
+
+/* ---- Users: what hosts speak or know, under the teams ---- */
+.screen-users .panel-title {
+  margin: var(--space-6) 0 0;
+  font-size: 1.05rem;
+}
+
+/* ---- A round robin matched to its clients ---- */
+.match-form {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.match-form .match-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.match-form .match-table th,
+.match-form .match-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.match-form .match-table thead th {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+/* ---- Appointments: the forms that send people to the right place ---- */
+.routing-form .routing-conditions {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.routing-form .routing-condition {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.routing-history .match-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.routing-history .match-table caption {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+  text-align: left;
+}
+
+.routing-history .match-table th,
+.routing-history .match-table td {
+  padding: var(--space-2) var(--space-3) var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.routing-history .match-table thead th {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.routing-history .routing-answers {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
 }

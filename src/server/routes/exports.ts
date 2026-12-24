@@ -21,6 +21,7 @@ import {
   statusOf,
 } from '../exports';
 import {PERMISSIONS} from '../permissions';
+import {groupReach, reachKey} from '../reach';
 import {parseAdminFilter} from '../booking-queries';
 import {parseContactFilter} from '../contact-queries';
 
@@ -37,7 +38,7 @@ import {parseContactFilter} from '../contact-queries';
  * permission: an export holds only what its list shows that person, with the same filter, scope and masking
  * (addresses and numbers whole only with `site:booking:emails`). An export is its requester's alone: anyone
  * else, the owner included, gets a 404. The download checks access again: someone whose permissions shrank
- * since, or who no longer hosts an appointment an `own` export holds bookings of, gets a 403 and exports again. At most one running export per person (a unique index decides) and
+ * since, whose team changed (`reach.ts`), or who no longer hosts an appointment an `own` export holds bookings of, gets a 403 and exports again. At most one running export per person (a unique index decides) and
  * ten an hour; a file is kept a day.
  */
 
@@ -136,7 +137,7 @@ export const exportRoutes = new Hono()
         AND (SELECT count(*) FROM "booking_exports" e WHERE e."user_id" = ${me} AND e."created_at" > now() - interval '1 hour') < ${PER_HOUR}
       ON CONFLICT ("user_id") WHERE "status" = 'running' DO NOTHING
       RETURNING "id", "user_id", "kind", "filter", "scope", "full_emails", "status", "rows", "truncated", "file_name", "file_id", "error",
-        COALESCE("appointment_ids", '{}') AS "appointment_ids", "created_at", "finished_at"`;
+        COALESCE("appointment_ids", '{}') AS "appointment_ids", "reach_key", "created_at", "finished_at"`;
     if (!row) {
       // ONE read: the running one, whole (at most one per person: the unique index).
       const running = await newestExport(db, {userId: me, status: 'running'});
@@ -184,14 +185,17 @@ export const exportRoutes = new Hono()
     if (status.status !== 'ready' || !row.file_id) return c.json(problem('not_ready', 'This export isn’t ready.'), 409);
     // Access as it is NOW: a file made with more than the viewer still holds stays closed to them.
     const held = row.scope === 'own' ? row.appointment_ids : [];
-    const [scope, full, hosted] = await Promise.all([
+    const reach = await groupReach(c);
+    const [scope, full, hosted, team] = await Promise.all([
       exportScope(c),
       can(c, PERMISSIONS.BOOKING_EMAILS),
-      held.length ? hostedAppointments(db, c.var.viewer.id!, held) : held,
+      held.length ? hostedAppointments(db, reach, held) : held,
+      reachKey(reach),
     ]);
     // Any read scope lost (`all` → `own`, or none left at all), the full addresses lost, or (`own`) an
-    // appointment the file holds bookings of no longer theirs (host or in its pool): closed.
-    if (scope === 'none' || (row.scope === 'all' && scope !== 'all') || (row.full_emails && !full) || hosted.length < held.length) {
+    // appointment the file holds bookings of no longer theirs (host or in its pool), or made for a team they no longer
+    // look after as it is now: closed.
+    if (scope === 'none' || (row.scope === 'all' && scope !== 'all') || (row.full_emails && !full) || hosted.length < held.length || (row.scope === 'own' && row.reach_key !== '' && row.reach_key !== team)) {
       return c.json(problem('access_changed', 'Your access changed since this export was made. Export again.'), 403);
     }
     const link = await fileUrl(c.req.url, row.file_id, {expiresIn: 300, download: true});

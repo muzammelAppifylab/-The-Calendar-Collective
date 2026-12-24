@@ -5,9 +5,11 @@ import {validator} from 'hono/validator';
 import {BOOKING_LIMITS as L, type Colleagues, type TimeOff, type TimeOffBookings, type TimeOffPage} from '../../lib/booking';
 import {Prisma} from '../../generated/prisma/client';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {colleaguesOf, mayCover} from '../colleagues';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
+import {bookingSql, reachOf} from '../reach';
 import {ownerFor, ownerQuery, ownScope} from './schedules';
 
 /**
@@ -137,12 +139,14 @@ export const timeOffRoutes = new Hono()
   // Read before saving: what the host still has to move or cancel. Names only for whoever may read those bookings.
   .get('/bookings', spanQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const {owner: asked, startsAt, endsAt} = c.req.valid('query');
-    const [host, reads] = await Promise.all([ownerFor(c, c.var.db, asked), permissionScope(c, PERMISSIONS.BOOKING_READ)]);
+    const [host, reads, reach, everyone] = await Promise.all([ownerFor(c, c.var.db, asked), permissionScope(c, PERMISSIONS.BOOKING_READ), reachOf(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.SCHEDULE_MANAGE)]);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
-    const named = reads === 'all' || (reads === 'own' && host === c.var.viewer.id);
+    const named = reads !== 'none';
+    // Somebody in their team may have bookings for another team: that they have one, not whose.
+    const theirs = host === c.var.viewer.id ? Prisma.sql`true` : bookingSql(reach);
     // On the hosts' intervals index (`booking_hosts_no_overlap`), then the meeting's own time without its buffers.
-    const rows = await c.var.db.$queryRaw<{id: number; starts_at: Date; ends_at: Date; title: string; name: string}[]>`
-      SELECT b."id", b."starts_at", b."ends_at", a."title", trim(b."first_name" || ' ' || b."last_name") AS name
+    const rows = await c.var.db.$queryRaw<{id: number; starts_at: Date; ends_at: Date; title: string; name: string; seen: boolean}[]>`
+      SELECT b."id", b."starts_at", b."ends_at", a."title", trim(b."first_name" || ' ' || b."last_name") AS name, ${theirs} AS seen
       FROM "booking_hosts" h JOIN "bookings" b ON b."id" = h."booking_id" JOIN "appointments" a ON a."id" = b."appointment_id"
       WHERE h."host_id" = ${host} AND h."active" AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${startsAt}, ${endsAt})
         AND b."status" = 'CONFIRMED' AND b."starts_at" < ${endsAt} AND b."ends_at" > GREATEST(${startsAt}::timestamptz, now())
@@ -153,8 +157,8 @@ export const timeOffRoutes = new Hono()
         id: r.id,
         startsAt: new Date(r.starts_at).toISOString(),
         endsAt: new Date(r.ends_at).toISOString(),
-        title: r.title,
-        name: named ? r.name || 'A client' : null,
+        title: r.seen || everyone ? r.title : 'Another team’s booking',
+        name: named && r.seen ? r.name || 'A client' : null,
       })),
     };
     c.header('Cache-Control', 'private, no-store');
@@ -211,8 +215,8 @@ export const timeOffRoutes = new Hono()
   .patch('/:id', timeOffBody(true), withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const input = c.req.valid('json');
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c);
-    const where = {id: BigInt(id ?? 0), kind: TIME_OFF, ...(all ? {} : {hostId: me})};
+    const {all, people} = await ownScope(c);
+    const where = {id: BigInt(id ?? 0), kind: TIME_OFF, ...(all ? {} : {hostId: {in: people}})};
     const found = id ? await c.var.db.busyBlock.findFirst({where, select: {id: true, hostId: true, startsAt: true, endsAt: true, coverHostId: true}}) : null;
     if (!found) return notFound(c);
     const problemFields = rangeProblem(input.startsAt ?? found.startsAt, input.endsAt ?? found.endsAt, new Date());
@@ -230,8 +234,8 @@ export const timeOffRoutes = new Hono()
 
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c);
-    const {count} = id ? await c.var.db.busyBlock.deleteMany({where: {id: BigInt(id), kind: TIME_OFF, ...(all ? {} : {hostId: me})}}) : {count: 0};
+    const {all, people} = await ownScope(c);
+    const {count} = id ? await c.var.db.busyBlock.deleteMany({where: {id: BigInt(id), kind: TIME_OFF, ...(all ? {} : {hostId: {in: people}})}}) : {count: 0};
     if (!count) return notFound(c);
     return c.json({ok: true});
   });

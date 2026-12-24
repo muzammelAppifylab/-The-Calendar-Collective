@@ -3,10 +3,11 @@ import {bodyLimit} from 'hono/body-limit';
 
 import {BOOKING_LIMITS as L, type OneOffMeeting} from '../../lib/booking';
 import {audit} from '../../platform/auth';
-import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {idempotencyKeyOf, IdempotencyConflict, idempotent} from '../../platform/idempotency';
 import {signedToken} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
+import {reachesHost, reachOf} from '../reach';
 import {addDays, dateIn, daysBetween, isCalendarDate, zonedToUtc} from '../slots';
 import {childData, NOT_HOSTS_SCHEDULE, parseAppointment, scalarData, scheduleOf, slugify, startingReminders} from './appointments';
 import {linkPath} from './one-off-links';
@@ -17,7 +18,7 @@ import {linkPath} from './one-off-links';
  *   POST /site-api/one-off-meetings   {title, durationMin, location: {kind, value}, hostId?, scheduleId?, timezone, lastDay}
  *                                     + Idempotency-Key → 201 {id, slug, title, path, expiresAt}
  *
- * Who may make a service may make one (`site:appointment:manage`, or `_own` for themselves). `scheduleId` left out: the
+ * Who may make a service may make one (`site:appointment:manage`, or `_own` for themselves and their team). `scheduleId` left out: the
  * host's default schedule; `null`, or a host without one: Monday to Friday, 9 to 5, in `timezone`. The service books only
  * through its link (`one-off-access.ts`), until the end of `lastDay`.
  */
@@ -61,7 +62,7 @@ export const oneOffMeetingRoutes = new Hono().post(
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
 
     const hostId = input.hostId ?? me;
-    if (hostId !== me && (await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) !== 'all') return forbidden(c);
+    if (hostId !== me && !reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
     const [host, usual, scheduleOk] = await Promise.all([
       hostId === me ? {id: me} : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
       db.availabilitySchedule.findFirst({

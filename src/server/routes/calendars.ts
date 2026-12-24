@@ -8,6 +8,7 @@ import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
 import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import type {Viewer} from '../../platform/types';
 import {cleanLink} from '../calendar-links';
 import {type AnyProblem, behindOf, calendarRow, forgetCalendar, syncCalendar, upcomingOf} from '../calendar-sync';
 import {can} from '../can';
@@ -19,6 +20,7 @@ import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
 import {overLimit, tooMany} from './bookings';
 import {servicesWhere} from './limit-groups';
+import {peopleOf, type Reach, reachOf, readReachOf, servicesOfHostSeen} from '../reach';
 import {ownerFor, ownerQuery} from './schedules';
 
 /**
@@ -114,12 +116,16 @@ const calendarSelect = {
 } satisfies Prisma.ConnectedCalendarSelect;
 
 /** `full`: the calendar's address in full (its own host, and who manages every host's hours); masked for who only looks. */
-async function connectionOf(db: PrismaClient, hostId: number, full = true): Promise<CalendarConnection> {
+async function connectionOf(db: PrismaClient, hostId: number, full: boolean, who: Reach): Promise<CalendarConnection> {
   const key = calendarKey();
+  const seen = {...servicesWhere(hostId), ...servicesOfHostSeen(who, hostId)};
   const [rows, services] = await Promise.all([
     db.connectedCalendar.findMany({where: {hostId}, select: calendarSelect, orderBy: {id: 'asc'}, take: L.calendars}),
-    db.appointment.findMany({where: servicesWhere(hostId), select: {id: true, title: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 200}),
+    db.appointment.findMany({where: seen, select: {id: true, title: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 200}),
   ]);
+  // Of somebody in their team, not which of another team's services a calendar leaves alone.
+  const partly = !who.all && who.me !== hostId;
+  const known = new Set(services.map(s => s.id));
   return {
     state: key.state,
     shareWith: key.state === 'ready' ? key.shareWith : null,
@@ -133,7 +139,7 @@ async function connectionOf(db: PrismaClient, hostId: number, full = true): Prom
       // Which provider; never the link.
       provider: r.link ? (cleanLink(r.link)?.provider ?? null) : null,
       blocks: r.blocks,
-      skips: r.skips.map(s => s.appointmentId),
+      skips: r.skips.map(s => s.appointmentId).filter(id => !partly || known.has(id)),
       addsBookings: r.addsBookings,
       cancelOnDelete: r.cancelOnDelete,
       vanished: r.vanished,
@@ -164,11 +170,20 @@ type Tx = Parameters<Parameters<PrismaClient['$transaction']>[0]>[0];
 /** One change to a host's list at a time, so two at once can't pass the most, or both take the bookings. */
 const lockHost = (tx: Tx, host: number) => tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('host_calendars'), ${host}::int)`;
 
-/** The calendar in the address when this person may change it: theirs, or anyone's with `site:schedule:manage`. */
-async function mine(c: Context, db: PrismaClient, me: number) {
+/** The calendar in the address when this person may change it: theirs, their team's (`reach.ts`), or anyone's with `site:schedule:manage`. */
+async function mine(c: Context, db: PrismaClient) {
   const id = idOf(c.req.param('id'));
-  const scope = await permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE);
-  return id ? db.connectedCalendar.findFirst({where: {id, ...(scope === 'all' ? {} : {hostId: me})}, select: {...calendarSelect, hostId: true}}) : null;
+  const reach = await reachOf(c, PERMISSIONS.SCHEDULE_MANAGE);
+  return id ? db.connectedCalendar.findFirst({where: {id, ...(reach.all ? {} : {hostId: {in: peopleOf(reach)}})}, select: {...calendarSelect, hostId: true}}) : null;
+}
+
+/** The answer to who changed something, as the GET shows it to them. */
+async function shown(c: Context, db: PrismaClient, host: number): Promise<CalendarConnection> {
+  const [whole, reach] = await Promise.all([
+    host === (c.var as {viewer: Viewer}).viewer.id || can(c, PERMISSIONS.SCHEDULE_MANAGE),
+    readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE),
+  ]);
+  return connectionOf(db, host, whole, reach);
 }
 
 const read = async (db: PrismaClient, id: number): Promise<AnyProblem | 'later' | null> => {
@@ -181,8 +196,7 @@ export const calendarRoutes = new Hono()
     const host = await ownerFor(c, c.var.db, c.req.valid('query').owner, true);
     if (!host) return notFound(c);
     c.header('Cache-Control', 'private, no-store');
-    const whole = host === c.var.viewer.id || (await can(c, PERMISSIONS.SCHEDULE_MANAGE));
-    return c.json(await connectionOf(c.var.db, host, whole));
+    return c.json(await shown(c, c.var.db, host));
   })
 
   .put('/', connectBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
@@ -233,7 +247,7 @@ export const calendarRoutes = new Hono()
       background(c, kickEffects(c.req.url));
     }
     if (!before) await audit(db, {actorUserId: c.var.viewer.id, action: 'calendar_connected', target: ['user', host], meta: {kind: 'GOOGLE'}});
-    return c.json(await connectionOf(db, host));
+    return c.json(await shown(c, db, host));
   })
 
   .post('/links', linkBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
@@ -259,24 +273,24 @@ export const calendarRoutes = new Hono()
       return c.json({...problem('calendar_link_refused', LINK_SAYS[why] ?? LINK_SAYS.link_bad!), fields: {link: LINK_SAYS[why] ?? LINK_SAYS.link_bad!}}, 409);
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'calendar_connected', target: ['user', host], meta: {kind: 'LINK'}});
-    return c.json(await connectionOf(db, host), 201);
+    return c.json(await shown(c, db, host), 201);
   })
 
   .post('/:id/read', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
-    const found = await mine(c, db, c.var.viewer.id!);
+    const found = await mine(c, db);
     if (!found) return noCalendar(c);
     if (await overLimit(c, db, {kind: 'calendar', account: c.var.viewer.id!})) return tooMany(c);
     if ((await read(db, found.id)) === 'later') return c.json(problem('calendar_unreachable', 'That calendar didn’t answer. The times read last still count. Try again in a minute.'), 503);
     background(c, kickEffects(c.req.url));
-    return c.json(await connectionOf(db, found.hostId));
+    return c.json(await shown(c, db, found.hostId));
   })
 
   .patch('/:id', changeBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const v = c.req.valid('json');
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const found = await mine(c, db, me);
+    const found = await mine(c, db);
     if (!found) return noCalendar(c);
     const host = found.hostId;
     const takes = v.addsBookings === true && !found.addsBookings;
@@ -288,7 +302,9 @@ export const calendarRoutes = new Hono()
       if (scope !== 'all' && !(scope === 'own' && host === me)) return forbidden(c);
       if (!found.canWrite || !(found.addsBookings || v.addsBookings)) return c.json(problem('calendar_read_only', 'Only the calendar bookings are added to can do this.'), 409);
     }
-    if (v.skips?.length && (await db.appointment.count({where: {id: {in: v.skips}, ...servicesWhere(host)}})) !== v.skips.length) {
+    const reach = await reachOf(c, PERMISSIONS.SCHEDULE_MANAGE);
+    const seen = {...servicesWhere(host), ...servicesOfHostSeen(reach, host)};
+    if (v.skips?.length && (await db.appointment.count({where: {id: {in: v.skips}, ...seen}})) !== v.skips.length) {
       return invalid(c, {skips: 'Choose services this host takes bookings for.'});
     }
     // Bookings go with "takes": a calendar that no longer takes them can't cancel them either.
@@ -311,7 +327,8 @@ export const calendarRoutes = new Hono()
       if (!count) return false;
       if (v.blocks === false) await tx.busyBlock.deleteMany({where: {hostId: host, kind: 2, calendarRef: found.id}});
       if (v.skips) {
-        await tx.calendarSkip.deleteMany({where: {calendarRef: found.id, appointmentId: {notIn: v.skips}}});
+        // Another team's services stay as they were.
+        await tx.calendarSkip.deleteMany({where: {calendarRef: found.id, appointmentId: {notIn: v.skips}, ...(reach.all || host === me ? {} : {appointment: seen})}});
         await tx.calendarSkip.createMany({data: v.skips.map(appointmentId => ({calendarRef: found.id, appointmentId})), skipDuplicates: true});
       }
       // Every entry is written again first, one the host deleted before too: until then none of them can cancel a booking.
@@ -335,13 +352,13 @@ export const calendarRoutes = new Hono()
       target: ['user', host],
       meta: {calendar: found.id, blocks: v.blocks ?? found.blocks, addsBookings: adds, cancelOnDelete: cancels, ...(v.skips ? {skips: v.skips.length} : {})},
     });
-    return c.json(await connectionOf(db, host));
+    return c.json(await shown(c, db, host));
   })
 
   .delete('/:id', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
-    const found = await mine(c, db, c.var.viewer.id!);
+    const found = await mine(c, db);
     if (!found) return noCalendar(c);
     if (await db.$transaction(tx => forgetCalendar(tx, found.hostId, found.id))) await audit(db, {actorUserId: c.var.viewer.id, action: 'calendar_disconnected', target: ['user', found.hostId], meta: {kind: found.kind}});
-    return c.json(await connectionOf(db, found.hostId));
+    return c.json(await shown(c, db, found.hostId));
   });

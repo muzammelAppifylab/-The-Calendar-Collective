@@ -319,8 +319,8 @@ const OutsideButton = ({onClick}: {onClick: () => void}) => (
   </div>
 );
 
-/** Move a booking to another time, or (staff who manage every booking) hand it to another host. */
-export function MoveBooking({id, canHandOver, onClose}: {id: number | null; canHandOver: boolean; onClose: () => void}) {
+/** Move a booking to another time, or (staff who manage every booking, or their team's) hand it to another host. */
+export function MoveBooking({id, onClose}: {id: number | null; onClose: () => void}) {
   const details = useQuery({...bookingQuery(id ?? 0), enabled: id !== null});
   const booking = details.data?.booking;
   if (id === null || !booking) {
@@ -330,7 +330,7 @@ export function MoveBooking({id, canHandOver, onClose}: {id: number | null; canH
       </Drawer>
     );
   }
-  return <MoveForm key={booking.id} booking={booking} canHandOver={canHandOver} onClose={onClose} />;
+  return <MoveForm key={booking.id} booking={booking} canHandOver={booking.canHandOver} onClose={onClose} />;
 }
 
 function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDetail; canHandOver: boolean; onClose: () => void}) {

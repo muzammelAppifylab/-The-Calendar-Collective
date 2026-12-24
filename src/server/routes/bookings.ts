@@ -47,7 +47,7 @@ import {background} from '../../platform/auth/kit';
 import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {meetingLink, startMeeting} from '../../platform/meetings';
@@ -60,8 +60,11 @@ import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvit
 import {enqueueFrom, kickEffects} from '../effects';
 import {cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
 import {freshenBusy} from '../calendar-sync';
+import {keepTags, matchAnswer, matchOption, narrow, narrowMove} from '../match';
+import {markBooked, startedBy} from '../started';
 import {isLinkOf} from '../one-off-access';
 import {hostsOfBookings} from '../booking-hosts';
+import {keptAnswers} from '../../lib/routing';
 import {afterBookingUrl, calendarWords, cleanUtm, emailRefusal, isAsked} from '../../lib/booking-page';
 import {hostNameFor, joinNames} from '../owner-address';
 import {refuseDemo} from '../demo-guard';
@@ -90,7 +93,7 @@ import {CHAIN_GONE, type Chain, chainMoveSlots, chainOf, chainSpan, chainStart, 
 import {chainFits, chainProblems, chainSet, chosenExtras, linksOf, visitsAt, wholeOf} from '../chains';
 import {placeAfter, placeWith} from '../pool-places';
 import {CLIENT_LOCK, lockAll, lockArgs} from '../host-locks';
-import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, ownBookings, staffScopeSql, adminBookingsWhere, afterBooking, hostOfSql} from '../booking-queries';
+import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, staffScopeSql, adminBookingsWhere, afterBooking} from '../booking-queries';
 import {
   calendarKeysOf,
   cutoffMinOf,
@@ -116,7 +119,8 @@ import {
 } from './appointments';
 import {handleOf} from '../contact-queries';
 import {contactScope, detailsOf, followAddress, lockContacts} from '../contact-store';
-import {forStaff, hostChoices, moveTarget, onlyHost, outsideHours, staffReach, staffServices} from '../staff-bookings';
+import {bookingSql, bookingsOfWho, handsOver, peopleOf, reachesBooking, reachesHost, reachOf} from '../reach';
+import {amongHosts, forStaff, hostChoices, moveTarget, onlyHost, outsideHours, staffReach, staffServices} from '../staff-bookings';
 import {loadBookingSettings} from './booking-settings';
 import {type LinkProblem, linkProblem} from './one-off-links';
 
@@ -229,6 +233,8 @@ const LIMITS = {
   hold: {max: 30, windowMin: 10},
   /** Ticking "Email me if I don't finish", or opening the link of that email. */
   unfinished: {max: 30, windowMin: 10},
+  /** Forms that send people to the right place, answered from one IP (routes/start.ts). */
+  start: {max: 30, windowMin: 10},
 } as const;
 /** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
 /** `repeats`: the service (its slug) being booked; one that allows several bookings per person takes `REPEAT_MAX`. */
@@ -1272,6 +1278,8 @@ export const readBooking = (value: unknown, c: Context) => {
     hosts: hosts ?? null,
     repeat: repeat ?? null,
     extras: extras ?? [],
+    /** The answers they gave on the way here (`/start/<slug>/`, started.ts). */
+    started: typeof v.started === 'string' && LINK_TOKEN_RE.test(v.started) ? v.started : null,
     location,
     phone,
     duration,
@@ -1739,10 +1747,9 @@ function toAdminRow(
   };
 }
 
-/** `where` for a staff action on one booking: it is one of mine (`ownBookings`) when only `_own` is held. */
+/** `where` for a staff action on one booking: it is one of mine, or my team's (`reach.ts`), when only `_own` is held. */
 export async function staffWhere(c: Context, codename: string, id: number): Promise<Prisma.BookingWhereInput> {
-  const scope = await permissionScope(c, codename);
-  return {id, ...(scope === 'all' ? {} : ownBookings((c.var as {viewer: Viewer}).viewer.id!))};
+  return {id, ...bookingsOfWho(await reachOf(c, codename))};
 }
 
 /** The free times of `a` in the asked days (`GET …/slots` for staff): one read of the calendars, then in memory. */
@@ -1761,20 +1768,19 @@ const staffTarget = (db: PrismaClient, id: number, hostId: number | null) => asy
 
 /** The LIVE service `id` when this person may book it for a client, narrowed to the host asked for (or to them). */
 async function staffService(c: Context, db: PrismaClient, id: number, hostId: number | null, joining: number[] | null = null): Promise<LiveAppointment | 'not_found' | 'not_host'> {
-  const [scope, found] = await Promise.all([
-    permissionScope(c, PERMISSIONS.BOOKING_MANAGE),
-    db.appointment.findFirst({where: {id, status: 'LIVE'}, select: {slug: true}}),
+  const [who, found] = await Promise.all([
+    reachOf(c, PERMISSIONS.BOOKING_MANAGE),
+    db.appointment.findFirst({where: {id, status: 'LIVE'}, select: {slug: true, groupId: true}}),
   ]);
   const live = found ? await loadBookableAppointment(db, found.slug) : null;
   if (!live) return 'not_found';
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  const reach = staffReach(live, scope === 'all', me);
+  const reach = staffReach(live, who.all, who, found!.groupId);
   if (reach === 'no') return 'not_found';
   const a = withStaffChoice(forStaff(live), joining);
   if ('error' in a) return 'not_host';
-  const host = hostId ?? (reach === 'me' ? me : null);
-  if (host === null) return a;
-  if (reach === 'me' && host !== me) return 'not_host';
+  if (hostId === null) return reach === 'any' ? a : amongHosts(a, reach);
+  const host = hostId;
+  if (reach !== 'any' && !reach.includes(host)) return 'not_host';
   if (!isRotating(a.assignment)) return host === a.hostId ? a : 'not_host';
   return onlyHost(a, host) ?? 'not_host';
 }
@@ -1792,14 +1798,15 @@ async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date,
   if (!changesOf(row, row.appointment).canMove) return noMove(c, row);
   const past: Booker | null = row.endsAt.getTime() <= Date.now() ? {userId: row.userId, email: row.email, start} : null;
   const live = await loadBookableAppointment(db, row.appointment.slug);
-  const a = live && (await withOwnHosts(db, live, row.id));
-  if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  const own = live && (await withOwnHosts(db, live, row.id));
+  if (!own || own.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
   if (start.getTime() === row.startsAt.getTime()) return c.json({booking: toView(row)});
   // Booked back to back with others: they all move, so each must still be the client's to move (asked by the host, they are).
   const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));
   if (chain === 'gone') return c.json(problem('not_bookable', CHAIN_GONE), 409);
   const late = askedToMove(row) ? undefined : chain?.parts.find(p => !changesOf(p, p.appointment).canMove);
   if (late) return noMove(c, late);
+  const a = await narrowMove(db, own, row.id, row.hostId);
   // The same length as booked (and the same location: the move leaves both alone).
   const durationMin = minutesOf(row);
   const offered = chain ? await chainFits(db, chain.links, chainStart(chain, start), new Date(), seatsOf(chain)) : await isOffered(db, a, [start], new Date(), durationMin, row.id);
@@ -1965,14 +1972,20 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   const set = chain ? chainSet(chain, input.start) : planSet(a, input, durationMin);
   if (set && 'fields' in set) Object.assign(fields, set.fields);
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  const together = set && !('fields' in set) ? set : null;
+  // A round robin that matches its clients (match.ts): only the hosts who have what this one asked for.
+  // What a form that sent them here asked (`/start/<slug>/`): its answers go with the booking, and its rule narrows the hosts.
+  const came = await startedBy(db, input.started, a.id);
+  const matched = await narrow(db, a, matchAnswer(a, parsed.answers), came?.ask);
+  if ('nobody' in matched) return c.json(problem('no_match', matched.nobody), 409);
+  const among = matched.a;
+  const together = set && !('fields' in set) ? {...set, visits: set.visits.map(v => (v.a === a ? {...v, a: among} : v))} : null;
 
   const userId = signedIn ? viewer.id! : null;
   const email = signedIn ? null : input.email!;
   const now = new Date();
   // From the cached rules: is this one of its start times (hours, notice, window)? Whether it is
   // still free, and under the meeting limits, is decided in the transaction.
-  const offered = chain ? await chainFits(db, chain, input.start, now) : await isOffered(db, a, together ? together.visits.map(v => v.start) : offers, now, durationMin);
+  const offered = chain ? await chainFits(db, chain, input.start, now) : await isOffered(db, among, together ? together.visits.map(v => v.start) : offers, now, durationMin);
   if (!offered) return c.json(problem('slot_unavailable', 'That time is no longer available. Choose another.'), 409);
   const bookerEmail = signedIn ? viewer.email : email;
   // The same answer whatever the reason, and only once the form is right: it tells nobody who is on the list.
@@ -2037,7 +2050,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     lastName,
     status: pays ? 'PENDING_PAYMENT' : request ? 'PENDING_APPROVAL' : 'CONFIRMED',
     timezone: input.timezone,
-    answers: parsed.answers,
+    answers: came ? [...parsed.answers, ...keptAnswers(came.answers, a.questions)] : parsed.answers,
     priceKey,
     due,
     // A request waits until the last time offered would start.
@@ -2052,7 +2065,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     packageId,
   };
   const already = () => c.json(problem('already_booked', 'This email already has an upcoming booking or request for this appointment. Use the link in its email to change it, or have the link sent again.'), 409);
-  await checkCalendars(db, a, input.start, together?.visits.at(-1)!.end ?? end);
+  await checkCalendars(db, among, input.start, together?.visits.at(-1)!.end ?? end);
   try {
     // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
     const done = await idempotent(
@@ -2077,13 +2090,16 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
           ...(offers.length > 1 ? {offers: offers.map(o => o.toISOString())} : {}),
           ...(a.chosen ? {hosts: calendarKeysOf(a)} : {}),
           ...(together ? {set: together.visits.map(v => [v.a.id, v.start.toISOString()])} : {}),
+          ...(came ? {started: String(came.id)} : {}),
         },
       },
       async tx => {
-        const made = {id: together ? (await bookSet(tx, together, draft))[0]! : await insertIfFree(tx, a, draft)};
+        const ids = together ? await bookSet(tx, together, draft) : [await insertIfFree(tx, among, draft)];
+        for (const booked of ids) await keepTags(tx, booked, matched.tags);
+        if (came) await markBooked(tx, came.id, ids[0]!);
         // The words are the owner's as they are now, not what the page says it showed.
         if (input.news && settings.newsEnabled && bookerEmail) await sayYes(tx, {email: bookerEmail, kind: 'news', wording: settings.newsText || DEFAULT_WORDING, source: 'booking'});
-        return made;
+        return {id: ids[0]!};
       }
     );
     id = done.value.id;
@@ -2269,9 +2285,12 @@ export const holdBody = validator('json', (value, c) => {
     /** None: the hold is let go. */
     start,
     duration: typeof v.duration === 'number' ? v.duration : null,
+    /** Which answer was given to the question that picks a host (match.ts). */
+    match: typeof v.match === 'number' && Number.isInteger(v.match) && v.match >= 0 ? v.match : null,
     hold: typeof v.hold === 'string' && LINK_TOKEN_RE.test(v.hold) ? v.hold : null,
     /** The single-use link it is opened with: a one-off meeting has no times without it. */
     link: typeof v.link === 'string' && LINK_TOKEN_RE.test(v.link) ? v.link : null,
+    started: typeof v.started === 'string' && LINK_TOKEN_RE.test(v.started) ? v.started : null,
   };
 });
 
@@ -2285,6 +2304,9 @@ interface HoldInput {
   hosts: string[] | null;
   /** Services added to it: the time of all of them is kept. */
   extras: string[];
+  /** Which answer was given to the question that picks a host (match.ts), and the form they came from (started.ts). */
+  match?: number | null;
+  started?: string | null;
 }
 
 /** Keeps one time on these calendars (`slot_holds`) until `until`, under their locks as a booking is. False: it isn't free. */
@@ -2326,19 +2348,24 @@ export async function keepTime(c: Context, db: PrismaClient, input: HoldInput) {
   }
   const [over, live] = await Promise.all([overLimit(c, db, {kind: 'hold'}), loadBookableAppointment(db, input.appointment)]);
   if (!live || (live.oneOff && !(await isLinkOf(db, live.id, input.link)))) return c.json(problem('not_found', 'This appointment is not taking bookings.'), 404);
-  const service = withChosen(live, input.hosts);
-  if ('error' in service) return c.json(invalid({hosts: service.error}), 422);
-  const added = await chosenExtras(db, service, input.extras);
+  const found = withChosen(live, input.hosts);
+  if ('error' in found) return c.json(invalid({hosts: found.error}), 422);
+  const added = await chosenExtras(db, found, input.extras);
   if ('error' in added) return c.json(invalid({extras: added.error}), 422);
-  const chain = added.length ? linksOf(service, input.duration ?? service.durationMin, added) : null;
-  const a = chain ? wholeOf(chain) : service;
   // Not kept, but still theirs to book: the form works the same without a hold.
-  if (over || !a.holdMin) {
+  if (over || !found.holdMin) {
     await letGo();
     return c.json({hold: null, until: null});
   }
+  const matched = await narrow(db, found, matchOption(found, input.match ?? null), (await startedBy(db, input.started, found.id))?.ask);
+  if ('nobody' in matched) {
+    await letGo();
+    return c.json(problem('no_match', matched.nobody), 409);
+  }
+  const durationMin = input.duration ?? found.durationMin;
+  const chain = added.length ? linksOf(matched.a, durationMin, added) : null;
+  const a = chain ? wholeOf(chain) : matched.a;
   const start = input.start;
-  const durationMin = input.duration ?? a.durationMin;
   const gone = () => c.json(problem('slot_unavailable', 'That time was just taken. Choose another.'), 409);
   if (!a.durationOptions.includes(durationMin) || !(chain ? await chainFits(db, chain, start, new Date()) : await isOffered(db, a, [start], new Date(), durationMin))) return gone();
   const end = new Date(start.getTime() + durationMin * MINUTE);
@@ -2395,7 +2422,7 @@ export async function approveRequest(
   const live = await loadBookableAppointment(db, row.appointment.slug, {forStaff: true});
   if (!live || live.id !== row.appointmentId) return {refused: c.json(problem('not_bookable', 'This service can’t be booked right now. Reload the page and try again.'), 409)};
   // Round robin: its own host when they are free then, else a colleague who is (the client was offered anybody's times).
-  const target = await moveTarget(db, live, isRotating(live.assignment) ? {id, hostId: null} : row, null);
+  const target = await moveTarget(db, await narrowMove(db, live, row.id, row.hostId), isRotating(live.assignment) ? {id, hostId: null} : row, null);
   if ('refused' in target) {
     return {refused: c.json(problem('not_allowed', target.refused === 'host_gone' ? 'This service’s host no longer has an active account. Give the service another host, then approve the request.' : HANDOVER_REFUSED[target.refused]), 409)};
   }
@@ -2693,13 +2720,17 @@ export const bookingRoutes = new Hono()
     const q = c.req.valid('query');
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const [scope, manages] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_READ), permissionScope(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const [read, manages, manage] = await Promise.all([
+      reachOf(c, PERMISSIONS.BOOKING_READ),
+      permissionScope(c, PERMISSIONS.BOOKING_MANAGE),
+      reachOf(c, PERMISSIONS.BOOKING_MANAGE),
+    ]);
     const rows = await db.booking.findMany({
       where: {
         startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
         status: {not: 'CANCELLED'},
         ...(q.type ? {appointment: {type: q.type}} : {}),
-        ...(scope !== 'all' ? ownBookings(me) : {}),
+        ...bookingsOfWho(read),
       },
       select: {
         id: true,
@@ -2710,8 +2741,8 @@ export const bookingRoutes = new Hono()
         email: true,
         firstName: true,
         lastName: true,
-        appointment: {select: {id: true, title: true, tag: true, type: true, hostId: true}},
-        hosts: {where: {hostId: me}, select: {hostId: true}, take: 1},
+        appointment: {select: {id: true, title: true, tag: true, type: true, hostId: true, groupId: true}},
+        hosts: {where: {hostId: {in: peopleOf(manage)}}, select: {hostId: true}, take: L.poolHosts},
       },
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
       take: L.calendarMax + 1,
@@ -2720,7 +2751,7 @@ export const bookingRoutes = new Hono()
     // Account names for signed-in bookers who left the name fields empty (one query, never per row).
     const users = await userEmails(db, page.filter(r => !r.firstName && !r.lastName).map(r => r.userId), false);
     // The rule of `POST /admin/:id/move`, which decides again.
-    const mine = (r: (typeof page)[number]) => manages === 'all' || (manages === 'own' && (r.appointment.hostId === me || r.hosts.length > 0));
+    const mine = (r: (typeof page)[number]) => manages !== 'none' && reachesBooking(manage, r.appointment, r.hosts.map(h => h.hostId));
     const now = Date.now();
     c.header('Cache-Control', 'private, no-store');
     const answer: CalendarBookings = {
@@ -2742,8 +2773,8 @@ export const bookingRoutes = new Hono()
   .get('/admin', adminQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');
     const db = c.var.db;
-    const [scope, fullEmails] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    const {where, order} = await adminBookingsWhere(db, q, {all: scope === 'all', me: c.var.viewer.id!, fullEmails, now: new Date()});
+    const [reach, fullEmails] = await Promise.all([reachOf(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const {where, order} = await adminBookingsWhere(db, q, {all: reach.all, me: reach, fullEmails, now: new Date()});
 
     let cursorWhere: Prisma.BookingWhereInput | undefined;
     if (q.cursor) {
@@ -2771,9 +2802,9 @@ export const bookingRoutes = new Hono()
 
   // ---- staff book for a client (before `/admin/:id`) ----
   .get('/admin/services', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
-    const scope = await permissionScope(c, PERMISSIONS.BOOKING_MANAGE);
+    const reach = await reachOf(c, PERMISSIONS.BOOKING_MANAGE);
     c.header('Cache-Control', 'private, no-store');
-    return c.json(await staffServices(c.var.db, scope === 'all', c.var.viewer.id!));
+    return c.json(await staffServices(c.var.db, reach.all, reach));
   })
 
   .get('/admin/services/:id/slots', slotsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
@@ -2922,12 +2953,15 @@ export const bookingRoutes = new Hono()
   })
 
   // ---- staff move a booking, or hand it to another host ----
-  .get('/admin/:id/hosts', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
+  .get('/admin/:id/hosts', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
     const db = c.var.db;
+    const reach = await reachOf(c, PERMISSIONS.BOOKING_MANAGE);
+    // Whose booking it is, is for managers and a team's admins (among the team).
+    if (!handsOver(reach)) return forbidden(c);
     const row = id
-      ? await db.booking.findUnique({
-          where: {id},
+      ? await db.booking.findFirst({
+          where: {id, ...bookingsOfWho(reach)},
           select: {
             appointment: {
               select: {assignment: true, capacity: true, pool: {where: {active: true, fixed: false}, select: {userId: true}, orderBy: {userId: 'asc'}, take: L.poolHosts}},
@@ -2942,8 +2976,8 @@ export const bookingRoutes = new Hono()
     if (fixed) return c.json({hosts: [], fixed} satisfies HandoverHosts);
     const hosts =
       isRotating(assignment)
-        ? await db.user.findMany({where: {id: {in: pool.map(p => p.userId)}, status: 'active'}, select: {id: true, name: true}, orderBy: {name: 'asc'}, take: L.poolHosts})
-        : await hostChoices(db);
+        ? await db.user.findMany({where: {id: {in: pool.map(p => p.userId).filter(p => reachesHost(reach, p))}, status: 'active'}, select: {id: true, name: true}, orderBy: {name: 'asc'}, take: L.poolHosts})
+        : await hostChoices(db, reach.all ? null : peopleOf(reach));
     return c.json({hosts, fixed: null} satisfies HandoverHosts);
   })
 
@@ -2952,10 +2986,10 @@ export const bookingRoutes = new Hono()
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
     const hostId = hostParam(c);
-    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const [where, reach] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), reachOf(c, PERMISSIONS.BOOKING_MANAGE)]);
     const row = await db.booking.findFirst({where, select: moveSelect});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (hostId !== null && hostId !== row.hostId && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    if (hostId !== null && hostId !== row.hostId && !(handsOver(reach) && reachesHost(reach, hostId))) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
     const live = await loadBookableAppointment(db, row.appointment.slug, {forStaff: true});
     if (!live) return c.json(problem('not_bookable', 'This booking can’t be moved right now. Reload the page and try again.'), 409);
     const target = await moveTarget(db, live, row, hostId);
@@ -2971,14 +3005,14 @@ export const bookingRoutes = new Hono()
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
     const input = c.req.valid('json');
-    const [where, all] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), can(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const [where, reach] = await Promise.all([staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), reachOf(c, PERMISSIONS.BOOKING_MANAGE)]);
     const row = await db.booking.findFirst({where, select: moveSelect});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const start = input.start ?? row.startsAt;
     const moves = start.getTime() !== row.startsAt.getTime();
     const hands = input.hostId !== null && input.hostId !== row.hostId;
-    // Whose booking it is, is the managers' decision: a host moves their own in time only.
-    if (hands && !all) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
+    // Whose booking it is, is the managers' decision (a team's admin: among the team): a host moves their own in time only.
+    if (hands && !(handsOver(reach) && reachesHost(reach, input.hostId))) return c.json(problem('forbidden', 'Only staff who manage every booking can hand one over.'), 403);
     if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) {
       return c.json(problem('not_allowed', row.status === 'PENDING_PAYMENT' ? 'This booking is waiting for payment. Move it once it is paid.' : row.status === 'PENDING_APPROVAL' ? 'This is a request. Approve it first.' : 'Only a confirmed booking that isn’t over can be moved.'), 409);
     }
@@ -2995,8 +3029,8 @@ export const bookingRoutes = new Hono()
     // Booked back to back with others: a new time is one for all of them.
     const chain = moves ? await chainOf(db, id, staffTarget(db, id, input.hostId), true) : null;
     if (chain === 'gone') return c.json(problem('not_bookable', CHAIN_GONE), 409);
-    // One of them was handed to a colleague: not a host's own to move.
-    if (chain && !all && chain.parts.some(p => p.hostId !== row.hostId)) return c.json(problem('not_allowed', 'One of the services booked together is with a colleague. Ask someone who manages every booking to move them.'), 409);
+    // One of them was handed to a colleague: not a host's own to move (nor a team's admin's, outside the team).
+    if (chain && chain.parts.some(p => p.hostId !== row.hostId && !reachesHost(reach, p.hostId))) return c.json(problem('not_allowed', 'One of the services booked together is with a colleague. Ask someone who manages every booking to move them.'), 409);
     const whole = chain && chainSpan(chain, chainStart(chain, start));
     if (chain && whole && input.outside) chain.links = visitsAt(chain.links, whole.start).map((v, i) => ({...chain.links[i]!, a: outsideHours(v.a, v.start)}));
     // The same time stays allowed whatever the hours are now.
@@ -3189,16 +3223,16 @@ export const bookingRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const [where, fullEmails, manageAll] = await Promise.all([
+    const [where, fullEmails, manages] = await Promise.all([
       staffWhere(c, PERMISSIONS.BOOKING_READ, id),
       can(c, PERMISSIONS.BOOKING_EMAILS),
-      can(c, PERMISSIONS.BOOKING_MANAGE),
+      reachOf(c, PERMISSIONS.BOOKING_MANAGE),
     ]);
     const row = await db.booking.findFirst({
       where,
       select: {
         ...adminSelect,
-        appointment: {select: {...adminSelect.appointment.select, hostId: true, allowGuests: true}},
+        appointment: {select: {...adminSelect.appointment.select, hostId: true, groupId: true, allowGuests: true}},
         guests: {select: {position: true, email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: L.guests},
         answers: true,
         checkoutId: true,
@@ -3230,14 +3264,15 @@ export const bookingRoutes = new Hono()
       paidBy: row.duePaidById ? (names.get(row.duePaidById) ?? 'Staff') : null,
       hostNoShowAt: row.hostNoShowAt?.toISOString() ?? null,
       rating: row.rating && {stars: row.rating.stars, comment: row.rating.comment, at: row.rating.updatedAt.toISOString()},
-      canMarkHost: manageAll,
+      canMarkHost: manages.all,
       answers,
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
       noShowAt: row.noShowAt?.toISOString() ?? null,
       hostNote: row.hostNote,
-      // The same rule as the note's save (`noteWriteSql`): staff who manage every booking, or a host of this one.
-      canEditNote: manageAll || row.appointment.hostId === me || row.hosts.some(h => h.hostId === me),
+      // The same rule as the note's save: staff who manage every booking, or their team's, or a host of this one.
+      canEditNote: reachesBooking(manages, row.appointment, row.hosts.map(h => h.hostId)),
+      canHandOver: handsOver(manages),
       bookedBy: row.createdById ? (names.get(row.createdById) ?? 'Staff') : null,
       utm: cleanUtm(row.utm),
       offers: row.status !== 'PENDING_APPROVAL' ? [] : row.offers.length ? row.offers.map(o => o.startsAt.toISOString()) : [row.startsAt.toISOString()],
@@ -3253,8 +3288,7 @@ export const bookingRoutes = new Hono()
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
     const {note} = c.req.valid('json');
-    const [readScope, manageAll] = await Promise.all([staffScopeSql(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_MANAGE)]);
-    const write = manageAll ? Prisma.sql`true` : hostOfSql(c.var.viewer.id!);
+    const [readScope, write] = await Promise.all([staffScopeSql(c, PERMISSIONS.BOOKING_READ), reachOf(c, PERMISSIONS.BOOKING_MANAGE).then(bookingSql)]);
     const [row] = await db.$queryRaw<{writable: boolean; changed: boolean}[]>`
       WITH n AS (
         UPDATE "bookings" b SET "host_note" = ${note}, "updated_at" = now()

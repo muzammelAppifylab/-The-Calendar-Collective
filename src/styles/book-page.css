@@ -1819,8 +1819,49 @@ section + section > .bk-step-title {
   font-size: 0.875rem;
 }
 
+/* Asked before the times: the answer picks who the client can meet. */
+.bk-match {
+  margin: 0 0 var(--space-4);
+}
+
+.book-pane .bk-match {
+  margin: var(--space-4) var(--space-5) 0;
+}
+
+/* A form that sends people to the right place (StartForm.astro). */
+.start-panel {
+  max-width: 640px;
+  margin-inline: auto;
+  padding: var(--space-6);
+}
+
+.start-title {
+  margin: 0 0 var(--space-3);
+  font-family: var(--font-display);
+  font-size: 1.75rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.start-title:focus {
+  outline: none;
+}
+
+.start-intro {
+  color: var(--muted);
+}
+
+.start-form {
+  margin-top: var(--space-5);
+}
+
+.start-message {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 640px) {
-  .book-pane :is(.bk-durations, .bk-ticks) {
+  .book-pane :is(.bk-durations, .bk-ticks, .bk-match) {
     margin-inline: var(--space-4);
   }
 
@@ -1830,5 +1871,9 @@ section + section > .bk-step-title {
 
   .bk-extra-below {
     padding-inline: var(--space-4);
+  }
+
+  .start-panel {
+    padding: var(--space-4);
   }
 }

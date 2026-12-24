@@ -213,6 +213,20 @@ export const CATALOGUE = definePermissions({
     ability: 'manageApiKeys',
   },
 
+  /**
+   * Teams of hosts and who looks after each (`/dashboard/users`, "Teams"). Making somebody a team's admin lets them reach
+   * other people's bookings and hours, so the routes also ask for `all` of what a team's admin may reach (routes/groups.ts):
+   * nobody gives away more than they have.
+   */
+  GROUP_MANAGE: {
+    codename: 'site:group:manage',
+    title: 'Manage teams',
+    description: 'Make teams of hosts, choose who looks after each, and turn on a team’s page.',
+    group: 'Users',
+    ability: 'manageGroups',
+    roles: ['admin'],
+  },
+
   // ---- Payments (docs/agent/payments-providers.md) ----
   /**
    * The Payments screen (`/dashboard/payments`): how paid bookings are paid (the built-in payments, or the

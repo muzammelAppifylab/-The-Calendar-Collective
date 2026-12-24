@@ -2,7 +2,7 @@ import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
-import type {AppointmentAdmin, AppointmentSummary} from '../../lib/booking';
+import {type AppointmentAdmin, type AppointmentSummary, isRotating} from '../../lib/booking';
 import {allPrices, isPriced} from '../../lib/prices';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
@@ -27,16 +27,21 @@ import {
   Select,
   Skeleton,
   Switch,
+  Tabs,
   useConfirm,
   useToast,
 } from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 import {HostLimitsDrawer} from './host-limits';
+import {MatchHostsDrawer} from './match-hosts';
 import {EmailTimesDrawer} from './email-times';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
 import {PollsDrawer} from './polls';
 import {WaitingListDrawer} from './waiting-list';
+import {RoutingForms} from './routing';
+import {Templates} from './templates';
+import {myGroupsQuery} from '../team-api';
 
 type Row = AppointmentSummary;
 
@@ -73,6 +78,13 @@ export function Appointments() {
   const confirm = useConfirm();
   const toast = useToast();
 
+  // Templates: whoever manages every service, and a team's admins. Everyone else sees the list alone, as before.
+  const mine = useQuery({...myGroupsQuery, enabled: Boolean(abilities?.manageOwnAppointments && !abilities.manageAppointments)});
+  const seesTemplates = Boolean(abilities?.manageAppointments || abilities?.seeSetup || mine.data?.items.length);
+  /** Forms send to any service: only for whoever manages them all. */
+  const seesForms = Boolean(abilities?.manageAppointments || abilities?.seeSetup);
+  const [view, setView] = useState<'services' | 'templates' | 'forms'>('services');
+
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
   const [search, setSearch] = useState('');
   const list = useInfiniteQuery(appointmentsQuery(filter));
@@ -85,6 +97,7 @@ export function Appointments() {
   // The appointment whose single-use links are open (its ⋯ menu).
   const [linksFor, setLinksFor] = useState<Row | null>(null);
   const [timesFor, setTimesFor] = useState<Row | null>(null);
+  const [matchFor, setMatchFor] = useState<Row | null>(null);
   const [oneOffOpen, setOneOffOpen] = useState(false);
   const [pollsOpen, setPollsOpen] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
@@ -173,6 +186,7 @@ export function Appointments() {
       // A one-off meeting's times open only through its link: they are copied where the link is made.
       ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a), disabled: locked} as MenuItem] : []),
       ...(a.waitMin > 0 ? [{label: 'Waiting list', icon: 'clock', onSelect: () => setWaitingFor(a)} as MenuItem] : []),
+      ...(isRotating(a.assignment) ? [{label: 'Match clients to hosts', icon: 'users', onSelect: () => setMatchFor(a), disabled: locked} as MenuItem] : []),
       ...(a.type === 'MAGIC_SLOT' && canOpenMagic
         ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
         : []),
@@ -358,31 +372,8 @@ export function Appointments() {
     </>
   );
 
-  return (
-    <div className="app-page screen-appointments">
-      <PageHeader
-        title="Appointments"
-        description="What people can book: each one has its own booking page, hours and questions."
-        actions={
-          <>
-            {readOnly && <ReadOnlyBadge />}
-            <Menu
-              label="More: polls, one-off meetings and limits"
-              items={[
-                {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
-                ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
-                {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
-              ]}
-            />
-            {!readOnly && (
-              <Button icon="plus" onClick={() => setDrawer('new')}>
-                New appointment
-              </Button>
-            )}
-          </>
-        }
-      />
-
+  const services = (
+    <>
       <div className="toolbar appt-toolbar">
         <div className="toolbar-group appt-filters">
           <SegmentedControl
@@ -427,6 +418,41 @@ export function Appointments() {
         )}
         <LoadMore query={list} />
       </div>
+    </>
+  );
+
+  return (
+    <div className="app-page screen-appointments">
+      <PageHeader
+        title="Appointments"
+        description="What people can book: each one has its own booking page, hours and questions."
+        actions={
+          <>
+            {readOnly && <ReadOnlyBadge />}
+            <Menu
+              label="More: polls, one-off meetings and limits"
+              items={[
+                {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
+                ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
+                {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
+              ]}
+            />
+            {!readOnly && view === 'services' && (
+              <Button icon="plus" onClick={() => setDrawer('new')}>
+                New appointment
+              </Button>
+            )}
+          </>
+        }
+      />
+
+      {seesTemplates ? (
+        <Tabs label="What to see" items={[{value: 'services', label: 'Services'}, {value: 'templates', label: 'Templates'}, ...(seesForms ? [{value: 'forms' as const, label: 'Forms'}] : [])]} value={view} onChange={setView}>
+          {view === 'templates' ? <Templates readOnly={readOnly} teams={mine.data?.items ?? []} /> : view === 'forms' ? <RoutingForms readOnly={readOnly} /> : services}
+        </Tabs>
+      ) : (
+        services
+      )}
 
       <AppointmentDrawer
         open={drawer !== null}
@@ -440,6 +466,7 @@ export function Appointments() {
       />
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
+      <MatchHostsDrawer service={matchFor} onClose={() => setMatchFor(null)} readOnly={readOnly} />
       <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
       <WaitingListDrawer service={waitingFor} readOnly={readOnly} onClose={() => setWaitingFor(null)} />
       <PollsDrawer open={pollsOpen} readOnly={readOnly} onClose={() => setPollsOpen(false)} />

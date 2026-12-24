@@ -15,6 +15,8 @@ import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
 import {ago, useMe, when} from '../shared';
 import {InviteUser} from './invite-user';
+import {HostTags} from './host-tags';
+import {Teams} from './teams';
 import {
   Badge,
   Button,
@@ -40,7 +42,7 @@ import {
 
 type StatusFilter = '' | 'active' | 'suspended';
 
-type StatusTab = 'all' | 'active' | 'suspended' | 'invites';
+type StatusTab = 'all' | 'active' | 'suspended' | 'invites' | 'teams';
 
 /** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
 const STATUS_TABS: {value: StatusTab; label: string}[] = [
@@ -48,6 +50,7 @@ const STATUS_TABS: {value: StatusTab; label: string}[] = [
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
   {value: 'invites', label: 'Invitations'},
+  {value: 'teams', label: 'Teams'},
 ];
 
 const dateOf = (iso: string) =>
@@ -380,7 +383,7 @@ export function Users() {
         title="Users"
         description="Everyone with an account on this site, their roles and when they last signed in."
         actions={
-          canInvite && (
+          canInvite && tab !== 'teams' && (
             <Button icon="user-plus" onClick={() => setInviting(true)}>
               Invite user
             </Button>
@@ -390,14 +393,19 @@ export function Users() {
 
       <Tabs
         label="Users by status"
-        items={abilities?.manageRoles ? STATUS_TABS : STATUS_TABS.filter(t => t.value !== 'invites')}
+        items={STATUS_TABS.filter(t => (t.value === 'invites' ? abilities?.manageRoles : t.value === 'teams' ? abilities?.manageGroups || abilities?.manageHostProfiles || abilities?.seeSetup : true))}
         value={tab}
         onChange={next => {
           setTab(next);
-          if (next !== 'invites')
+          if (next !== 'invites' && next !== 'teams')
             setFilter(current => ({...current, status: next === 'all' ? '' : next}));
         }}>
-        {tab === 'invites' ? (
+        {tab === 'teams' ? (
+          <>
+            {(abilities?.manageGroups || abilities?.seeSetup) && <Teams />}
+            {(abilities?.manageHostProfiles || abilities?.seeSetup) && <HostTags />}
+          </>
+        ) : tab === 'invites' ? (
           <div className="users-panel">
             <Invitations canChange={canInvite} onInvite={canInvite ? () => setInviting(true) : undefined} />
           </div>

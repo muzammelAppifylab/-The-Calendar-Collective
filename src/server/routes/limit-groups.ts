@@ -6,9 +6,9 @@ import {BOOKING_LIMITS as L, type LimitGroup, type LimitGroups} from '../../lib/
 import {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {PERMISSIONS} from '../permissions';
+import {type Reach, reachOf, readReachOf, servicesOfHostSeen} from '../reach';
 import {requireReadOr} from '../read-access';
 import {clearAppointmentCaches, hostQuery, limitsHost} from './appointments';
 
@@ -57,8 +57,8 @@ const groupBody = validator('json', (value, c) => {
 /** The services a host has: their own, and the team ones they are in. */
 export const servicesWhere = (hostId: number): Prisma.AppointmentWhereInput => ({OR: [{hostId, assignment: 'SINGLE'}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: hostId}}}]});
 
-const hostHasAll = async (db: PrismaClient, hostId: number, services: number[]) =>
-  (await db.appointment.count({where: {id: {in: services}, ...servicesWhere(hostId)}})) === services.length;
+const hostHasAll = async (db: PrismaClient, reach: Reach, hostId: number, services: number[]) =>
+  (await db.appointment.count({where: {id: {in: services}, ...servicesWhere(hostId), ...servicesOfHostSeen(reach, hostId)}})) === services.length;
 const NOT_THEIRS = {services: 'Choose services this host takes bookings for.'};
 
 const groupSelect = {
@@ -77,13 +77,17 @@ const toGroup = (g: Prisma.LimitGroupGetPayload<{select: typeof groupSelect}>): 
   maxPerMonth: g.maxPerMonth,
 });
 
-/** The limit `id` when this person may change it: theirs, or anyone's with `site:appointment:manage`. */
+/** Of somebody in their team, only the limits whose services they may all know about (`reach.ts`). */
+const seenLimits = (reach: Reach, hostId: number): Prisma.LimitGroupWhereInput =>
+  reach.all || reach.me === hostId ? {} : {services: {none: {appointment: {NOT: servicesOfHostSeen(reach, hostId)}}}};
+
+/** The limit `id` when this person may change it: theirs, their team's, or anyone's with `site:appointment:manage`. */
 async function mine(c: Context, db: PrismaClient): Promise<{id: number; hostId: number; services: {appointmentId: number}[]} | null> {
   const id = idOf(c.req.param('id'));
-  const scope = await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
+  const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
   return id
     ? db.limitGroup.findFirst({
-        where: {id, ...(scope === 'all' ? {} : {hostId: (c.var as {viewer: Viewer}).viewer.id!})},
+        where: {id, ...(reach.all ? {} : {OR: [{hostId: reach.me}, {hostId: {in: [...reach.hosts]}, ...seenLimits(reach, 0)}]})},
         select: {id: true, hostId: true, services: {select: {appointmentId: true}, take: L.limitGroupServices}},
       })
     : null;
@@ -96,9 +100,10 @@ export const limitGroupRoutes = new Hono()
     const db = c.var.db;
     const hostId = await limitsHost(c, db, c.req.valid('query').hostId, true);
     if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     const [rows, services] = await Promise.all([
-      db.limitGroup.findMany({where: {hostId}, select: groupSelect, orderBy: {id: 'asc'}, take: L.limitGroups}),
-      db.appointment.findMany({where: servicesWhere(hostId), select: {id: true, title: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 200}),
+      db.limitGroup.findMany({where: {hostId, ...seenLimits(reach, hostId)}, select: groupSelect, orderBy: {id: 'asc'}, take: L.limitGroups}),
+      db.appointment.findMany({where: {...servicesWhere(hostId), ...servicesOfHostSeen(reach, hostId)}, select: {id: true, title: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 200}),
     ]);
     c.header('Cache-Control', 'private, no-store');
     return c.json({hostId, items: rows.map(toGroup), services} satisfies LimitGroups);
@@ -109,7 +114,7 @@ export const limitGroupRoutes = new Hono()
     const db = c.var.db;
     const hostId = await limitsHost(c, db, asked);
     if (!hostId) return c.json(problem('not_found', 'No such host.'), 404);
-    if (!(await hostHasAll(db, hostId, services))) return c.json(invalid(NOT_THEIRS), 422);
+    if (!(await hostHasAll(db, await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId, services))) return c.json(invalid(NOT_THEIRS), 422);
     const row = await db.$transaction(async tx => {
       // Two presses at once can't pass the most a host keeps.
       await tx.$queryRaw`SELECT 1 FROM "users" WHERE "id" = ${hostId} FOR NO KEY UPDATE`;
@@ -129,7 +134,7 @@ export const limitGroupRoutes = new Hono()
     const db = c.var.db;
     const found = await mine(c, db);
     if (!found) return notFound(c);
-    if (!(await hostHasAll(db, found.hostId, services))) return c.json(invalid(NOT_THEIRS), 422);
+    if (!(await hostHasAll(db, await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), found.hostId, services))) return c.json(invalid(NOT_THEIRS), 422);
     const row = await db.$transaction(async tx => {
       const locked = await tx.$queryRaw<unknown[]>`SELECT 1 FROM "limit_groups" WHERE "id" = ${found.id} FOR UPDATE`;
       if (!locked.length) return null;
