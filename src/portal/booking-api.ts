@@ -134,6 +134,10 @@ export interface AppointmentPayload extends LimitFields {
   /** Where it can meet, in order (1 to 5): guests choose one. */
   locations: AppointmentLocationInput[];
   hostId?: number;
+  /** The team it belongs to; null = none. */
+  groupId?: number | null;
+  /** A new template hosts get a copy of. */
+  isTemplate?: true;
   /** SINGLE (default) or one with a pool of hosts. Only for people who manage others' appointments. */
   assignment?: Assignment;
   rrMode?: RrMode;

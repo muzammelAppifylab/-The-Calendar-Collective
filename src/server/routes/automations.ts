@@ -20,12 +20,12 @@ import type {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {previewEmail} from '../../platform/email';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {noticeHtml, siteLink} from '../booking-notices';
 import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
-import {readScope, requireReadOr} from '../read-access';
+import {type Reach, reachOf, readReachOf, servicesOfWho} from '../reach';
+import {requireReadOr} from '../read-access';
 import {loadBookingSettings} from './booking-settings';
 
 /**
@@ -230,24 +230,20 @@ const toRule = (row: RuleRow): AutomationRule => ({
   updatedAt: row.updatedAt.toISOString(),
 });
 
-/** Every rule (`manage`; on the GET, `reading`, `site:setup:read` too) or only those of appointments the viewer hosts (`manage_own`). */
-async function scopeOf(c: Context, reading = false): Promise<{all: boolean; me: number}> {
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  const scope = reading ? await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE);
-  return {all: scope === 'all', me};
-}
+/** Every rule (`manage`; on the GET, `reading`, `site:setup:read` too) or only those of appointments the viewer, or their team (`reach.ts`), hosts (`manage_own`). */
+const scopeOf = (c: Context, reading = false): Promise<Reach> =>
+  reading ? readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE) : reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
 
 /** A rule's WHERE for this viewer: `_own` holders reach only rules of appointments they host. */
-const ruleWhere = (id: number, scope: {all: boolean; me: number}): Prisma.NotificationRuleWhereInput =>
-  scope.all ? {id} : {id, appointment: {hostId: scope.me}};
+const ruleWhere = (id: number, scope: Reach): Prisma.NotificationRuleWhereInput => (scope.all ? {id} : {id, appointment: servicesOfWho(scope)});
 
 /**
  * May the viewer manage this scope (null = every appointment)? The global rules need `manage`; an
  * appointment must exist and, for `_own`, be theirs. One indexed read at most.
  */
-async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scope: {all: boolean; me: number}): Promise<boolean> {
+async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scope: Reach): Promise<boolean> {
   if (appointmentId === null) return scope.all;
-  const found = await db.appointment.findFirst({where: {id: appointmentId, ...(scope.all ? {} : {hostId: scope.me})}, select: {id: true}});
+  const found = await db.appointment.findFirst({where: {id: appointmentId, ...servicesOfWho(scope)}, select: {id: true}});
   return Boolean(found);
 }
 

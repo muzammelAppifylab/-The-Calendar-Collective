@@ -6,10 +6,11 @@ import {BOOKING_LIMITS as L, type ScheduleDetail, type ScheduleSummary} from '..
 import type {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
-import {readScope, requireReadOr} from '../read-access';
+import {peopleOf, readReachOf, reachesHost, reachOf} from '../reach';
+import {requireReadOr} from '../read-access';
 import {daysBetween, isCalendarDate, isTimeZone, type Trip} from '../slots';
 import {clearAppointmentCaches, hoursOut, overrideData, parseDateOverrides, parseWeeklyHours, tripOf, tripSelect, type OverrideRow, type WeeklyRow} from './appointments';
 
@@ -37,30 +38,30 @@ const idOf = (value: unknown) => {
   return Number.isSafeInteger(n) && n > 0 ? n : undefined;
 };
 
-/** How much of everyone's availability the viewer reaches: a GET (`reading`) counts `site:setup:read` too. */
-const scheduleScope = (c: Context, reading: boolean) =>
-  reading ? readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE) : permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE);
+/** Whose availability the viewer reaches (`reach.ts`): a GET (`reading`) counts `site:setup:read` too. */
+const scheduleReach = (c: Context, reading: boolean) =>
+  reading ? readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE) : reachOf(c, PERMISSIONS.SCHEDULE_MANAGE);
 
 /**
  * Whose schedules or time off a request is about: mine by default; another user only for holders of
- * `site:schedule:manage` (all; on a GET, `reading`, `site:setup:read` too), and only an active user. Anything
- * else is null: the route answers 404.
+ * `site:schedule:manage` (all; on a GET, `reading`, `site:setup:read` too) and for an admin of that person's team, and
+ * only an active user. Anything else is null: the route answers 404.
  */
 export async function ownerFor(c: Context, db: PrismaClient, asked: number | undefined, reading = false): Promise<number | null> {
   const me = (c.var as {viewer: Viewer}).viewer.id!;
   if (asked === undefined || asked === me) return me;
-  if ((await scheduleScope(c, reading)) !== 'all') return null;
+  if (!reachesHost(await scheduleReach(c, reading), asked)) return null;
   const user = await db.user.findFirst({where: {id: asked, status: 'active'}, select: {id: true}});
   return user?.id ?? null;
 }
 
 /**
- * Which rows the viewer may manage: every host's (`all`, `site:schedule:manage`) or only their own (`me`). A GET
- * (`reading`) sees every host's with `site:setup:read` too; a write never does.
+ * Which rows the viewer may manage: every host's (`all`, `site:schedule:manage`) or only those of `people` (themselves,
+ * and the teams they are an admin of). A GET (`reading`) sees every host's with `site:setup:read` too; a write never does.
  */
-export async function ownScope(c: Context, reading = false): Promise<{all: boolean; me: number}> {
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return {all: (await scheduleScope(c, reading)) === 'all', me};
+export async function ownScope(c: Context, reading = false): Promise<{all: boolean; people: number[]}> {
+  const reach = await scheduleReach(c, reading);
+  return {all: reach.all, people: peopleOf(reach)};
 }
 
 /** `?ownerId=` / `?hostId=`: absent = mine; anything but an id is a 404. */
@@ -207,8 +208,8 @@ export const scheduleRoutes = new Hono()
 
   .get('/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c, true);
-    const row = id ? await c.var.db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: detailSelect}) : null;
+    const {all, people} = await ownScope(c, true);
+    const row = id ? await c.var.db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: detailSelect}) : null;
     if (!row) return notFound(c);
     c.header('Cache-Control', 'private, no-store');
     return c.json({schedule: toDetail(row)});
@@ -255,8 +256,8 @@ export const scheduleRoutes = new Hono()
     const input = c.req.valid('json');
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c);
-    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: {id: true, ownerId: true, isDefault: true}}) : null;
+    const {all, people} = await ownScope(c);
+    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: {id: true, ownerId: true, isDefault: true}}) : null;
     if (!found) return notFound(c);
     if (input.isDefault === false && found.isDefault) {
       return c.json(invalid({isDefault: 'Make another schedule the default instead.'}), 422);
@@ -292,8 +293,8 @@ export const scheduleRoutes = new Hono()
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const {all, me} = await ownScope(c);
-    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: me})}, select: summarySelect}) : null;
+    const {all, people} = await ownScope(c);
+    const found = id ? await db.availabilitySchedule.findFirst({where: {id, ...(all ? {} : {ownerId: {in: people}})}, select: summarySelect}) : null;
     if (!found) return notFound(c);
     const inUse = () =>
       c.json(problem('schedule_in_use', 'Appointments use this schedule. Give them other hours first, then delete it.'), 409);

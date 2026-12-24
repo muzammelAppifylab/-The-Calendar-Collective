@@ -44,8 +44,12 @@ import {
   weeklyPayload,
 } from '../hours-editor';
 import {checkExtras, type Extra, ExtraHoursEditor, extrasOf, extrasPayload, LimitInputs, LIMIT_KEYS, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, limitValuesOf} from '../hours-extras';
+import {type ManagedPart, withoutLocked} from '../../lib/managed';
 import {checkPool, PoolEditor, poolPayload, type PoolRow, poolRows} from '../pool-editor';
-import {browserTimeZone, combosQuery, hostsQuery, pricesQuery, schedulesQuery} from '../queries';
+import {browserTimeZone, combosQuery, pricesQuery, schedulesQuery} from '../queries';
+import {useHostChoices} from '../team-api';
+import {Locked} from './locked';
+import {ServiceTeam} from './service-team';
 import {useMe} from '../shared';
 import {LengthPrices} from './length-prices';
 import {ComboField, combosOf, notTogether, RepeatField} from '../together-editor';
@@ -85,7 +89,7 @@ import {
  */
 
 
-const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
+export const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
   text: 'Short answer',
   long_text: 'Paragraph',
   email: 'Email address',
@@ -109,7 +113,7 @@ const QUESTION_KIND_HINTS: Partial<Record<QuestionKind, string>> = {
 
 /** `id`: the saved question's (kept on save, so answers and open booking pages keep pointing at it); none = new. */
 /** `showIf`: asked only after an earlier question (its `key`) has this answer. */
-type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string; showIf: {key: number; answer: string} | null};
+export type Question = {key: number; id?: number; label: string; kind: QuestionKind; required: boolean; options: string; showIf: {key: number; answer: string} | null};
 /** A row of the locations editor: `value` is the address, the host's number or link (unused for the others). */
 type Place = {key: number; kind: LocationKind; value: string};
 
@@ -201,6 +205,7 @@ const EMPTY = {
   minNotice: '4',
   minNoticeUnit: 'h',
   hostId: '',
+  teamId: '',
   description: '',
   bufferBeforeMin: '0',
   bufferAfterMin: '0',
@@ -299,6 +304,7 @@ const STEP2_FIELDS = new Set([
   'timezone',
   'hideAddress',
   'hostId',
+  'teamId',
   'assignment',
   'hosts',
   'scheduleId',
@@ -307,18 +313,18 @@ const STEP2_FIELDS = new Set([
   'extraHours',
 ]);
 /** Server field → form field. */
-const SERVER_FIELD: Record<string, string> = {bannerFileId: 'banner', durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
+const SERVER_FIELD: Record<string, string> = {groupId: 'teamId', bannerFileId: 'banner', durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
 
 
 
 
-const optionsOf = (q: Question) =>
+export const optionsOf = (q: Question) =>
   q.options
     .split('\n')
     .map(o => o.trim())
     .filter(Boolean);
 
-function checkQuestions(list: Question[]): string | null {
+export function checkQuestions(list: Question[]): string | null {
   if (list.length > L.questions) return `Add at most ${L.questions} questions.`;
   for (const q of list) {
     const label = q.label.trim();
@@ -395,6 +401,7 @@ function fromAppointment(a: AppointmentAdmin) {
       slotStepMin: a.slotStepMin === null ? '' : String(a.slotStepMin),
       ...noticeOf(a.minNoticeMin),
       hostId: a.host ? String(a.host.id) : '',
+      teamId: a.group ? String(a.group.id) : '',
       description: a.description,
       bufferBeforeMin: String(a.bufferBeforeMin),
       bufferAfterMin: String(a.bufferAfterMin),
@@ -450,7 +457,7 @@ function fromAppointment(a: AppointmentAdmin) {
 }
 
 /** "Ask this": always, or only after an earlier question got one of its answers. Nothing when no earlier one can be followed. */
-function FollowOn({questions, index, onChange}: {questions: Question[]; index: number; onChange: (showIf: Question['showIf']) => void}) {
+export function FollowOn({questions, index, onChange}: {questions: Question[]; index: number; onChange: (showIf: Question['showIf']) => void}) {
   const q = questions[index]!;
   const answers = (x: Question) => answersOf({kind: x.kind, options: optionsOf(x)});
   const parents = questions.slice(0, index).filter(x => isAskable(x.kind) && x.label.trim() && answers(x).length);
@@ -502,8 +509,14 @@ export function AppointmentDrawer({
   onClose,
   onSaved,
   readOnly = false,
+  template = false,
+  teamId,
 }: {
   open: boolean;
+  /** A new one is a template for hosts to have a copy of (`templates.tsx`). */
+  template?: boolean;
+  /** The team a new template belongs to, when a team's admin makes it. */
+  teamId?: number;
   mode: 'new' | 'edit';
   /** Shown, never saved: the viewer only sees the setup (`seeSetup`, the store demo). */
   readOnly?: boolean;
@@ -518,9 +531,15 @@ export function AppointmentDrawer({
   const me = useMe();
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
-  const canMagic = Boolean(abilities?.manageMagicSlots);
+  const canMagic = Boolean(abilities?.manageMagicSlots) && !template;
   // A read-only viewer sees the host and schedule an appointment has (the pickers list them, disabled).
-  const canPickHost = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
+  // What an admin's template sets: a template has no host of its own; a host's copy shows the locked parts, and leaves them.
+  const isTemplate = template || Boolean(editing?.isTemplate);
+  const managed = editing?.managed ?? null;
+  const lock = (part: ManagedPart) => Boolean(managed?.locks.includes(part));
+  const picksAnyone = Boolean((abilities?.manageAppointments || readOnly) && abilities?.manageUsers);
+  const hosts = useHostChoices(picksAnyone, open);
+  const canPickHost = hosts.canPick && !isTemplate && !managed;
   const queryClient = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
@@ -562,7 +581,6 @@ export function AppointmentDrawer({
   const bodyRef = useRef<HTMLDivElement>(null);
 
   const isNew = mode === 'new';
-  const hosts = useQuery({...hostsQuery, enabled: open && canPickHost});
   const prices = useQuery({...pricesQuery, enabled: open && (step === 3 || !isNew)});
 
   // Fill the drawer each time it opens (create: defaults; edit: the saved appointment).
@@ -628,13 +646,13 @@ export function AppointmentDrawer({
     queryFn: () => bookingApi.upcomingBookings(editing!.id),
     enabled: open && newHost,
   });
-  const canPickSchedule = Boolean(readOnly || abilities?.manageSchedules || (abilities?.manageOwnSchedules && hostNumber === viewerId));
+  const canPickSchedule = !isTemplate && Boolean(readOnly || abilities?.manageSchedules || (abilities?.manageOwnSchedules && (hostNumber === viewerId || (!picksAnyone && hosts.data?.users.some(u => u.id === hostNumber)))));
   const schedules = useQuery({
     ...schedulesQuery(hostNumber === viewerId ? null : hostNumber),
     enabled: open && canPickSchedule && hostNumber !== null,
   });
   const combos = useQuery({...combosQuery(hostNumber === viewerId ? null : hostNumber), enabled: open && v.assignment === 'SINGLE' && hostNumber !== null});
-  const combinable = v.assignment === 'SINGLE' ? combos.data?.services.filter(s => s.id !== editing?.id) : undefined;
+  const combinable = v.assignment === 'SINGLE' && !isTemplate ? combos.data?.services.filter(s => s.id !== editing?.id) : undefined;
   // The host's list arrived: a new appointment takes the default; a schedule that isn't this host's
   // (the host changed) gives way to the new host's default, or the appointment's own hours.
   useEffect(() => {
@@ -711,9 +729,9 @@ export function AppointmentDrawer({
       node?.scrollIntoView?.({block: 'center'});
     });
 
-  const payload = (): AppointmentPayload => {
+  const payload = (): Partial<AppointmentPayload> => {
     const notice = Number(v.minNotice) * NOTICE_UNITS[v.minNoticeUnit as NoticeUnit];
-    return {
+    const body: AppointmentPayload = {
       type: v.type as AppointmentPayload['type'],
       status: saveAsRef.current,
       visibility: v.visibility === 'UNLISTED' ? 'UNLISTED' : 'PUBLIC',
@@ -726,6 +744,8 @@ export function AppointmentDrawer({
       durationOptions: oneToOne ? [...new Set([durationMin, ...extraDurations])] : [],
       locations: places.map(p => ({kind: p.kind, value: LOCATION_HAS_VALUE.has(p.kind) ? p.value.trim() : null})),
       ...(v.hostId ? {hostId: Number(v.hostId)} : {}),
+      // Sent only when it changes: whoever may not choose teams never touches it.
+      ...(String(v.teamId) === String(editing && !isNew ? (editing.group?.id ?? '') : '') ? {} : {groupId: v.teamId ? Number(v.teamId) : null}),
       // Only people who manage others edit the pool: anyone else's save leaves it as it is.
       ...(canPickHost
         ? {
@@ -796,6 +816,7 @@ export function AppointmentDrawer({
       priceKeys,
       lengthPrices: keepOffered(lengthPrices, oneToOne ? [...new Set([durationMin, ...extraDurations])] : []),
     };
+    return isNew && template ? {...withoutLocked(body, {isTemplate, managed: null}), isTemplate: true, ...(teamId ? {groupId: teamId} : {})} : withoutLocked(body, {isTemplate, managed});
   };
 
   const offerPlaces = async (appointment: AppointmentAdmin, places: (PlaceChange & {bookings: number})[]) => {
@@ -822,7 +843,7 @@ export function AppointmentDrawer({
   };
 
   const save = useMutation({
-    mutationFn: (body: AppointmentPayload): Promise<{appointment: AppointmentAdmin; places?: (PlaceChange & {bookings: number})[]}> => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body)),
+    mutationFn: (body: Partial<AppointmentPayload>): Promise<{appointment: AppointmentAdmin; places?: (PlaceChange & {bookings: number})[]}> => (editing ? bookingApi.updateAppointment(editing.id, body) : bookingApi.createAppointment(body as AppointmentPayload)),
     onSuccess: answer => {
       const {appointment} = answer;
       void queryClient.invalidateQueries({queryKey: ['appointments']});
@@ -830,7 +851,9 @@ export function AppointmentDrawer({
       if (!isNew) void queryClient.invalidateQueries({queryKey: ['bookings']});
       toast.success(
         isNew
-          ? appointment.status === 'LIVE'
+          ? template
+            ? `“${appointment.title}” is saved. Choose who gets a copy.`
+            : appointment.status === 'LIVE'
             ? `“${appointment.title}” is live.`
             : `Saved “${appointment.title}” as a draft.`
           : 'Changes saved.'
@@ -971,6 +994,7 @@ export function AppointmentDrawer({
       <fieldset className="form-section">
         <legend>The basics</legend>
         <div className="form-stack">
+          <Locked when={lock('title')}>
           <Field id="f-title" label="Title" error={err('title')} info="Guests see it on the booking page.">
             <input {...fld('title')} autoComplete="off" placeholder="Intro call" />
           </Field>
@@ -1000,6 +1024,8 @@ export function AppointmentDrawer({
               </p>
             )}
           </fieldset>
+          </Locked>
+          <Locked when={lock('length')}>
           <RadioCards
             legend="Duration"
             name="duration"
@@ -1050,6 +1076,7 @@ export function AppointmentDrawer({
               )}
             </fieldset>
           )}
+          </Locked>
         </div>
       </fieldset>
 
@@ -1062,6 +1089,7 @@ export function AppointmentDrawer({
             </InfoTip>
           </span>
         </legend>
+        <Locked when={lock('places')}>
         <ol className="questions-list" data-invalid={err('locations') ? true : undefined}>
           {places.map((p, i) => (
             <li key={p.key} className="question-row">
@@ -1141,11 +1169,14 @@ export function AppointmentDrawer({
             onChange={on => form.set('hideAddress', on)}
           />
         )}
+        </Locked>
       </fieldset>
 
       <fieldset className="form-section">
         <legend>Availability</legend>
         <div className="form-stack">
+          {isTemplate && <p className="field-hint">A host with hours of their own keeps those, unless you lock the hours.</p>}
+          <Locked when={lock('hours')}>
           {(canPickSchedule || scheduleId) && (
             <Field
               id="f-scheduleId"
@@ -1184,14 +1215,19 @@ export function AppointmentDrawer({
               />
             </>
           )}
+          </Locked>
           {pooled && <ExtraHoursEditor extras={extras} setExtras={setExtras} error={err('extraHours')} />}
         </div>
       </fieldset>
 
+      {!isTemplate && (
       <fieldset className="form-section">
         <legend>Host</legend>
-        {canPickHost ? (
+        {managed ? (
+          <p className="muted">{`${editing?.host?.name ?? 'A host'}’s copy of the template “${managed.template}”.`}</p>
+        ) : canPickHost ? (
           <div className="form-stack">
+            <ServiceTeam value={String(v.teamId)} onChange={id => form.set('teamId', id)} current={isNew ? null : (editing?.group ?? null)} mine={hosts.teams} enabled={open} error={err('teamId')} />
             <Field id="f-assignment" label="Who meets the guest" error={err('assignment')}>
               <Select {...fld('assignment')} options={ASSIGNMENT_OPTIONS} />
             </Field>
@@ -1238,6 +1274,7 @@ export function AppointmentDrawer({
           </p>
         )}
       </fieldset>
+      )}
     </>
   );
 
@@ -1268,13 +1305,18 @@ export function AppointmentDrawer({
         summary={words([v.visibility === 'UNLISTED' ? 'Only people with the link' : 'Listed for everyone', v.description && 'description', banner && 'picture', v.bookingLayout !== 'MONTH' && 'times by the week', v.confirmationRedirectUrl && 'your own thank-you page'])}
         invalid={invalid('description', 'slug', 'visibility', 'position', 'banner', 'bookingLayout', 'confirmationRedirectUrl')}>
         <div className="form-stack">
+          <Locked when={lock('texts')}>
           <Field id="f-description" label="Description" optional error={err('description')} info="What guests should know before they book.">
             <textarea {...fld('description')} rows={4} />
           </Field>
-          <BannerPicker value={banner} onChange={setBanner} onBusy={setBannerBusy} error={err('banner')} readOnly={readOnly} />
+          </Locked>
+          {!isTemplate && <BannerPicker value={banner} onChange={setBanner} onBusy={setBannerBusy} error={err('banner')} readOnly={readOnly} />}
+          {!isTemplate && (
           <Field id="f-slug" label="Booking link" optional error={err('slug')} info={`Letters, digits and dashes: /book/${String(v.slug).trim() || 'intro-call'}/. Empty: made from the title. Add ?name=…&email=… to a link you send to fill the form in, or ?utm_source=… to see on the booking where it came from.`}>
             <input {...fld('slug')} autoComplete="off" placeholder="intro-call" />
           </Field>
+          )}
+          <Locked when={lock('texts')}>
           <RadioCards
             legend="Who can find it"
             name="visibility"
@@ -1295,9 +1337,11 @@ export function AppointmentDrawer({
               ]}
             />
           </Field>
+          </Locked>
           <Field id="f-position" label="Place on the host’s page" error={err('position')} info={`${L.position.min} to ${L.position.max}: lower comes first; equal places keep the oldest first.`}>
             <input {...fld('position')} inputMode="numeric" />
           </Field>
+          <Locked when={lock('texts')}>
           <Field id="f-confirmationRedirectUrl" label="Your own thank-you page" optional error={err('confirmationRedirectUrl')} info="An https:// page clients go to after booking. They see our confirmation for a few seconds first.">
             <input {...fld('confirmationRedirectUrl')} inputMode="url" placeholder="https://example.com/thanks" />
           </Field>
@@ -1309,6 +1353,7 @@ export function AppointmentDrawer({
               onChange={on => form.set('redirectDetails', on)}
             />
           )}
+          </Locked>
         </div>
       </FormGroup>
 
@@ -1316,6 +1361,7 @@ export function AppointmentDrawer({
         title="Questions"
         summary={words(['Name and email', questions.length > 0 && `${questions.length} ${questions.length === 1 ? 'question' : 'questions'} of yours`, Boolean(v.allowGuests) && !(v.group && !pooled) && 'may bring guests'])}
         invalid={invalid('questions')}>
+        <Locked when={lock('questions')}>
         <p className="field-hint">Clients always give their name and email. Add anything else you need, in order.</p>
         <ol className="questions-list">
           {questions.map((q, i) => (
@@ -1386,6 +1432,7 @@ export function AppointmentDrawer({
           disabled={Boolean(v.group) && !pooled}
           onChange={on => form.set('allowGuests', on)}
         />
+        </Locked>
       </FormGroup>
 
       <FormGroup
@@ -1397,6 +1444,7 @@ export function AppointmentDrawer({
           Boolean(combinable && combosOf(String(v.combos), combinable).length) && !alone && 'with other services',
         ])}
         invalid={invalid('emailRule', 'emailDomains', 'seriesMax', 'combos')}>
+        <Locked when={lock('rules')}>
         <div className="form-stack">
           <Field id="f-emailRule" label="Email addresses" error={err('emailRule')}>
             <Select
@@ -1438,8 +1486,9 @@ export function AppointmentDrawer({
               error={err('seriesMax')}
             />
           )}
-          {combinable && <ComboField value={String(v.combos)} onChange={value => form.set('combos', value)} why={alone} choices={combinable} error={err('combos')} />}
         </div>
+        </Locked>
+        {combinable && <ComboField value={String(v.combos)} onChange={value => form.set('combos', value)} why={alone} choices={combinable} error={err('combos')} />}
       </FormGroup>
 
       <FormGroup
@@ -1453,6 +1502,7 @@ export function AppointmentDrawer({
           Boolean(v.lockTimezone) && 'fixed time zone',
         ])}
         invalid={invalid('bookingWindowDays', 'bookingFrom', 'bookingUntil', 'slotStepMin', 'minNotice', 'bufferBeforeMin', 'bufferAfterMin', ...LIMIT_KEYS)}>
+        <Locked when={lock('times')}>
         <div className="form-grid">
           <Field id="f-windowKind" label="When people can book">
             <Select
@@ -1538,6 +1588,8 @@ export function AppointmentDrawer({
             <input {...fld('bufferAfterMin')} inputMode="numeric" />
           </Field>
         </div>
+        </Locked>
+        <Locked when={lock('limits')}>
         <fieldset className="form-section">
           <legend>
             <span className="field-label-row">
@@ -1551,15 +1603,19 @@ export function AppointmentDrawer({
             <LimitInputs field={fld} error={err} values={v} />
           </div>
         </fieldset>
+        </Locked>
+        <Locked when={lock('times')}>
         <Checkbox
           label="Always show times in this service’s time zone"
           description="For something people come to in person. Off: each client sees their own time zone."
           checked={Boolean(v.lockTimezone)}
           onChange={on => form.set('lockTimezone', on)}
         />
+        </Locked>
       </FormGroup>
 
       <FormGroup title="Group sessions" summary={v.group && !pooled ? `${v.capacity} seats per time` : 'One person per time'} invalid={invalid('capacity')}>
+        <Locked when={lock('length')}>
         <div className="form-stack">
           <Checkbox
             label="Several people can book the same time"
@@ -1574,6 +1630,7 @@ export function AppointmentDrawer({
             </Field>
           )}
         </div>
+        </Locked>
       </FormGroup>
 
       <FormGroup title="Payment" summary={words([
@@ -1581,6 +1638,7 @@ export function AppointmentDrawer({
           keepOffered(lengthPrices, lengths).length > 0 && 'a price for each length',
           paid && v.payWhere !== 'ONLINE' && (v.payWhere === 'LOCATION' ? 'paid at the location' : 'paid online or at the location'),
         ])} invalid={invalid('priceKeys', 'lengthPrices', 'payWhere')}>
+        <Locked when={lock('price')}>
         {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
         {prices.isPending ? (
           <LoadingBlock rows={1} />
@@ -1630,6 +1688,7 @@ export function AppointmentDrawer({
             <Select {...fld('payWhere')} options={PAY_WHERE_OPTIONS} />
           </Field>
         )}
+        </Locked>
       </FormGroup>
 
       <FormGroup
@@ -1643,6 +1702,7 @@ export function AppointmentDrawer({
           connectPossible && v.connectNow && 'clients may talk to you now',
         ])}
         invalid={invalid('approval', 'approvalNoticeMin', 'offerTimes', 'holdMin', 'waitMin')}>
+        <Locked when={lock('rules')}>
         <div className="form-stack">
           {paid ? (
             <p className="field-hint">Paying books it, so nobody waits for your approval while it has a price.</p>
@@ -1687,6 +1747,7 @@ export function AppointmentDrawer({
             />
           )}
         </div>
+        </Locked>
       </FormGroup>
 
       <FormGroup
@@ -1698,6 +1759,7 @@ export function AppointmentDrawer({
           v.policyText && 'your own policy',
         ])}
         invalid={invalid('cutoff', 'policyText', 'movePastDays')}>
+        <Locked when={lock('changes')}>
         <div className="form-stack">
           <Checkbox label="Clients can cancel online" checked={Boolean(v.allowCancel)} onChange={on => form.set('allowCancel', on)} />
           <Checkbox label="Clients can move their booking online" checked={Boolean(v.allowMove)} onChange={on => form.set('allowMove', on)} />
@@ -1742,6 +1804,7 @@ export function AppointmentDrawer({
             <textarea {...fld('policyText')} rows={3} placeholder="Please give us a day’s notice. Late cancellations are not refunded." />
           </Field>
         </div>
+        </Locked>
       </FormGroup>
 
       <FormGroup
@@ -1749,8 +1812,10 @@ export function AppointmentDrawer({
         summary={words([isNew ? (v.reminder ? `Reminder ${v.reminderMin} minutes before` : 'No reminder') : 'Cancellation and no-show emails', (v.calendarTitle || v.calendarText) && 'your own calendar entry', v.replyTo && 'its own reply address'])}
         invalid={invalid('reminderMin', 'calendarTitle', 'calendarText', 'replyTo')}>
         <div className="form-stack">
+          <Locked when={lock('texts')}>
           <Checkbox label="Email the guest when a booking is cancelled" checked={Boolean(v.notifyCancelled)} onChange={on => form.set('notifyCancelled', on)} />
           <Checkbox label="Email the guest when marked as a no-show" checked={Boolean(v.notifyNoShow)} onChange={on => form.set('notifyNoShow', on)} />
+          </Locked>
           {isNew ? (
             <>
               <Checkbox
@@ -1775,6 +1840,7 @@ export function AppointmentDrawer({
               .
             </p>
           )}
+          <Locked when={lock('texts')}>
           <Field id="f-replyTo" label="Replies go to" optional error={err('replyTo')} hint="When a client replies to an email about this service. Empty: the contact address in Booking settings.">
             <input {...fld('replyTo')} type="email" autoComplete="off" placeholder="name@example.com" />
           </Field>
@@ -1789,6 +1855,7 @@ export function AppointmentDrawer({
           <Field id="f-calendarText" label="Calendar entry text" optional error={err('calendarText')} hint="In the client’s and the host’s calendar, above the booking’s links. The same words work here.">
             <textarea {...fld('calendarText')} rows={3} placeholder="Bring your notes. Parking is behind the building." />
           </Field>
+          </Locked>
         </div>
       </FormGroup>
     </div>
@@ -1820,6 +1887,10 @@ export function AppointmentDrawer({
         <Button type="submit" iconEnd="arrow-right">
           Next
         </Button>
+      ) : template ? (
+        <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+          Save template
+        </Button>
       ) : (
         <>
           <Button variant="ghost" type="submit" onClick={() => setSaveAs('DRAFT')} pending={save.isPending && saveAs === 'DRAFT'} pendingLabel="Saving…" disabled={save.isPending || bannerBusy}>
@@ -1847,10 +1918,12 @@ export function AppointmentDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? 'New appointment' : 'Edit appointment'}
+      title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? (template ? 'New template' : 'New appointment') : isTemplate ? 'Edit template' : 'Edit appointment'}
       description={
         readOnly
           ? 'You can see this appointment but not change it.'
+          : isTemplate
+          ? 'Nobody books a template. What you lock is the same on every host’s copy; a change here reaches them all.'
           : isNew
           ? 'Three short steps. Saving it publishes the booking page.'
           : editing?.status === 'LIVE'

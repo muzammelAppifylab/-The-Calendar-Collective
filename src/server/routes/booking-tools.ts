@@ -19,6 +19,7 @@ import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
 import {addDays, groupByDate, zonedToUtc} from '../slots';
+import {narrowMove} from '../match';
 import {slotsQuery} from '../slots-query';
 import {loadBookableAppointment, loadIntervals, slotsOf} from './appointments';
 import {
@@ -101,8 +102,9 @@ async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: st
   c.header('Cache-Control', 'private, no-store');
   if (!changesOf(row, row.appointment).canMove) return noMove(c, row);
   const live = await loadBookableAppointment(db, row.appointment.slug);
-  const a = live && (await withOwnHosts(db, live, row.id));
-  if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  const own = live && (await withOwnHosts(db, live, row.id));
+  if (!own || own.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
+  const a = await narrowMove(db, own, row.id, row.hostId);
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
   const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));

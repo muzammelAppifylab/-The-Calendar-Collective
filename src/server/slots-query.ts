@@ -34,5 +34,7 @@ export const slotsQuery = validator('query', (value, c) => {
   }
   if (Object.keys(fields).length) return c.json({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields}, 422);
   // `first`: what the booking page shows before anybody turns a page (counted when it is empty).
-  return {from, to, tz, duration, hosts: hosts ?? null, extras: extras ?? [], first: value.first === '1'};
+  // `match`: which of the answers was given to the question that picks a host (its place in the list; match.ts).
+  const match = typeof value.match === 'string' && /^\d{1,3}$/.test(value.match) ? Number(value.match) : null;
+  return {from, to, tz, duration, hosts: hosts ?? null, extras: extras ?? [], first: value.first === '1', match};
 });

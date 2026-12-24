@@ -29,10 +29,10 @@ import {
   type BookingTab,
   type BookingView,
   defaultBookingView,
-  hostsQuery,
   pricesQuery,
 } from '../queries';
 import {useMe, when} from '../shared';
+import {useHostChoices} from '../team-api';
 import {AnswerRequest} from './answer-request';
 import {AskMove} from './ask-move';
 import {BookingCalendar} from './booking-calendar';
@@ -291,8 +291,8 @@ export function Bookings() {
 
   const filter = bookingFilterOf(view);
   // Whose bookings: only for people who see everyone's, and may read who the hosts are.
-  const canPickHost = Boolean(abilities?.seeBookings && abilities.manageUsers);
-  const hosts = useQuery({...hostsQuery, enabled: canPickHost && !calendar});
+  const hosts = useHostChoices(Boolean(abilities?.seeBookings && abilities.manageUsers), !calendar);
+  const canPickHost = hosts.canPick;
   const [search, setSearch] = useState('');
   const [range, setRange] = useState({from: '', to: ''});
   const [rangeError, setRangeError] = useState<string | null>(null);
@@ -478,7 +478,7 @@ export function Bookings() {
     const items: MenuItem[] = [
       {label: 'View details', icon: 'eye', onSelect: () => setViewing(b.id)},
       ...(b.platformMeeting ? [{label: 'Start meeting', icon: 'video', onSelect: () => startMeeting.mutate(b.id), disabled: !live} as MenuItem] : []),
-      {label: abilities?.manageBookings ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
+      {label: abilities?.manageBookings || canPickHost ? 'Move or hand over' : 'Move', icon: 'calendar', onSelect: () => setMovingId(b.id), disabled: !cancellable},
       ...(cancellable && b.invitee.email ? [{label: 'Ask for a new time', icon: 'clock', onSelect: () => setAsking(b)} as MenuItem] : []),
       ...(cancellable && PLACE_WORDS[b.location.kind] ? [{label: `Change the ${PLACE_WORDS[b.location.kind]!.label}`, icon: 'map-pin', onSelect: () => setPlacing(b)} as MenuItem] : []),
       ...(b.invitee.email && b.status !== 'PENDING_PAYMENT' ? [{label: 'Email the client', icon: 'mail', onSelect: () => setMessaging(b)} as MenuItem] : []),
@@ -932,7 +932,7 @@ export function Bookings() {
         <>
           <NewBooking open={creating} onClose={() => setCreating(false)} />
           <RoomsDrawer open={roomOpen} onClose={() => setRoomOpen(false)} />
-          <MoveBooking id={movingId} canHandOver={Boolean(abilities?.manageBookings)} onClose={() => setMovingId(null)} />
+          <MoveBooking id={movingId} onClose={() => setMovingId(null)} />
           {correcting && <CorrectEmail booking={correcting} onClose={() => setCorrecting(null)} />}
           {messaging && <MessageClient booking={messaging} onClose={() => setMessaging(null)} />}
           {asking && <AskMove booking={asking} onClose={() => setAsking(null)} />}

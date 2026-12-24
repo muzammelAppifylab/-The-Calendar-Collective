@@ -8,7 +8,7 @@ import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
-import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import type {Viewer} from '../../platform/types';
 import {isBlocked} from '../blocked';
@@ -17,7 +17,8 @@ import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
 import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, pollSelect, stateOf, voteMessage} from '../polls';
-import {readScope, requireReadOr} from '../read-access';
+import {type Reach, reachesHost, reachOf, readReachOf, servicesOfWho} from '../reach';
+import {requireReadOr} from '../read-access';
 import {refHolds, refId, signedRef} from '../signed-ref';
 import {addDays, daysBetween, isCalendarDate, isTimeZone} from '../slots';
 import {forStaff, outsideHours} from '../staff-bookings';
@@ -97,9 +98,9 @@ const chooseBody = validator('json', (value, c) => {
 });
 
 const viewerOf = (c: Context) => (c.var as {viewer: Viewer}).viewer;
-/** The polls somebody may see or change: every one, or those they host or made. */
-const reach = (scope: string, me: number): Prisma.MeetingPollWhereInput => (scope === 'all' ? {} : {OR: [{appointment: {hostId: me}}, {createdById: me}]});
-const manageable = async (c: Context, id: number): Promise<Prisma.MeetingPollWhereInput> => ({AND: [{id}, reach(await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), viewerOf(c).id!)]});
+/** The polls somebody may see or change: every one, or those they (or their team, `reach.ts`) host or they made. */
+const pollsOfWho = (r: Reach): Prisma.MeetingPollWhereInput => (r.all ? {} : {OR: [{appointment: servicesOfWho(r)}, {createdById: r.me}]});
+const manageable = async (c: Context, id: number): Promise<Prisma.MeetingPollWhereInput> => ({AND: [{id}, pollsOfWho(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE))]});
 
 const findPoll = (db: Pick<PrismaClient, 'meetingPoll'>, where: Prisma.MeetingPollWhereInput) => db.meetingPoll.findFirst({where, select: pollSelect});
 /** The poll as it is now, for staff who changed it. */
@@ -173,15 +174,15 @@ export const pollRoutes = new Hono()
   /* --------------------------------- staff --------------------------------- */
 
   .get('/', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
-    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
     c.header('Cache-Control', 'private, no-store');
-    return c.json(await pollList(c.var.db, reach(scope, c.var.viewer.id!), idOf(c.req.query('before')) ?? null));
+    return c.json(await pollList(c.var.db, pollsOfWho(reach), idOf(c.req.query('before')) ?? null));
   })
 
   .get('/free', freeQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const {durationMin, hostId, ...range} = c.req.valid('query');
     const me = c.var.viewer.id!;
-    if (hostId && hostId !== me && (await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) !== 'all') return forbidden(c);
+    if (hostId && !reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
     const a = await hostHours(c.var.db, hostId ?? me, durationMin, range.tz);
     if (!a) return c.json(problem('not_found', 'No such host.'), 404);
     c.header('Cache-Control', 'private, no-store');
@@ -190,8 +191,8 @@ export const pollRoutes = new Hono()
 
   .get('/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const scope = await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
-    const [row, full] = await Promise.all([id ? findPoll(c.var.db, {AND: [{id}, reach(scope, c.var.viewer.id!)]}) : null, can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const [row, full] = await Promise.all([id ? findPoll(c.var.db, {AND: [{id}, pollsOfWho(reach)]}) : null, can(c, PERMISSIONS.BOOKING_EMAILS)]);
     if (!row) return c.json(problem('not_found', NO_POLL), 404);
     c.header('Cache-Control', 'private, no-store');
     return c.json({poll: await pollDetail(c.var.db, row, full)});
@@ -220,7 +221,7 @@ export const pollRoutes = new Hono()
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
 
     const hostId = input.hostId ?? me;
-    if (hostId !== me && (await permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE)) !== 'all') return forbidden(c);
+    if (!reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
     const [hours, schedule] = await Promise.all([
       hostHours(db, hostId, input.durationMin!, input.timezone!),
       db.availabilitySchedule.findFirst({where: {ownerId: hostId, isDefault: true}, select: {id: true}}),
@@ -280,8 +281,7 @@ export const pollRoutes = new Hono()
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
     const {timeId} = c.req.valid('json');
-    const all = (await permissionScope(c, PERMISSIONS.BOOKING_MANAGE)) === 'all';
-    const found = id ? await findPoll(db, {id, ...(all ? {} : {appointment: {hostId: me}})}) : null;
+    const found = id ? await findPoll(db, {id, appointment: servicesOfWho(await reachOf(c, PERMISSIONS.BOOKING_MANAGE))}) : null;
     if (!found) return c.json(problem('not_found', NO_POLL), 404);
     const time = found.times.find(t => t.id === timeId);
     if (!time) return c.json(invalid({timeId: 'Choose one of the times.'}), 422);

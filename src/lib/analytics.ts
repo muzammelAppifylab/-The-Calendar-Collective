@@ -70,7 +70,8 @@ export interface AnalyticsReport {
   to: string;
   timezone: string;
   /** `all` (every booking) or `own` (bookings of appointments they host or are booked with). */
-  scope: 'all' | 'own';
+  /** `group`: their own, and the team they look after. */
+  scope: 'all' | 'group' | 'own';
   summary: StatCounts;
   /** Every day of the range, oldest first (zeros included). */
   series: AnalyticsDay[];

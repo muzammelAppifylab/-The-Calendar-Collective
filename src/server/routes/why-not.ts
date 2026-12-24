@@ -6,11 +6,11 @@ import {type AppointmentStatus, isRotating, type WhyHost, type WhyNot, type WhyR
 import {Prisma} from '../../generated/prisma/client';
 import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
 import {freshenBusy} from '../calendar-sync';
 import {chooseOf} from '../choose-hosts';
 import {PERMISSIONS} from '../permissions';
-import {readScope, requireReadOr} from '../read-access';
+import {bookingSql, type Reach, reachesHost, reachOf, readReachOf, serviceSql} from '../reach';
+import {requireReadOr} from '../read-access';
 import {type Blocker, explainStart, rulesFor} from '../slots';
 import {blocksService, calendarKeysOf, durationsOf, hostKeyOf, isPooled, type LiveAppointment, loadIntervals, memberOf, poolMembers, readAppointment, slotRulesOf, slotsOf} from './appointments';
 
@@ -35,12 +35,17 @@ const idOf = (value: unknown) => {
 };
 const guard = requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true});
 
-/** The services this person may ask about. */
-const reach = (all: boolean, me: number): Prisma.AppointmentWhereInput => (all ? {} : {OR: [{hostId: me, assignment: 'SINGLE'}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: me}}}]});
+/** The services this person may ask about: those they, or somebody in their team (`reach.ts`), take bookings for. */
+const reach = (r: Reach): Prisma.AppointmentWhereInput => {
+  if (r.all) return {};
+  const of = (ids: number[]) => [{hostId: {in: ids}, assignment: 'SINGLE'}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: {in: ids}}}}];
+  return {OR: [...of([r.me]), ...(r.groups.length ? [{groupId: {in: [...r.groups]}}, {groupId: null, OR: of([...r.hosts])}] : [])]};
+};
 
-async function scopeOf(c: Context) {
-  return {all: (await readScope(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE)) === 'all', me: (c.var as {viewer: Viewer}).viewer.id!};
-}
+/** Whose calendar they may look into, on this service. */
+const looksInto = (r: Reach, groupId: number | null, host: number) => r.all || host === r.me || (r.hosts.includes(host) && (groupId === null || r.groups.includes(groupId)));
+
+const scopeOf = (c: Context) => readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE);
 
 const whyQuery = validator('query', (value, c) => {
   const service = idOf(value.service);
@@ -54,22 +59,24 @@ const whyQuery = validator('query', (value, c) => {
 });
 
 /** What is in the way of `a` on this calendar between `lo` and `hi`: bookings, times being held, time off and calendars. */
-async function inTheWay(db: PrismaClient, a: LiveAppointment, host: number, start: Date, lo: Date, hi: Date, named: boolean): Promise<WhyThing[]> {
+async function inTheWay(db: PrismaClient, a: LiveAppointment, host: number, start: Date, lo: Date, hi: Date, named: boolean, who: Reach | null, whole: boolean): Promise<WhyThing[]> {
+  // Of a service or a booking `who` doesn't reach: that it is there, not whose. Null: everything of this host's.
+  const [theirs, service] = who ? [bookingSql(who), serviceSql(who, 's')] : [Prisma.sql`true`, Prisma.sql`true`];
   const seat = Prisma.sql`((${a.id}::bigint << 32) | ${Math.floor(start.getTime() / MINUTE)}::bigint)`;
-  const rows = await db.$queryRaw<{kind: WhyThing['kind']; starts_at: Date; ends_at: Date; title: string | null; name: string | null}[]>`
-    (SELECT 'booking' AS kind, b."starts_at", b."ends_at", s."title", trim(b."first_name" || ' ' || b."last_name") AS name
+  const rows = await db.$queryRaw<{kind: WhyThing['kind']; starts_at: Date; ends_at: Date; title: string | null; name: string | null; seen: boolean}[]>`
+    (SELECT 'booking' AS kind, b."starts_at", b."ends_at", s."title", trim(b."first_name" || ' ' || b."last_name") AS name, ${theirs} AS seen
       FROM "booking_hosts" h JOIN "bookings" b ON b."id" = h."booking_id" JOIN "appointments" s ON s."id" = h."appointment_id"
       WHERE h."host_id" = ${host} AND h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."seat_key" <> ${seat}
         AND tstzrange(h."blocked_from", h."blocked_to") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz)
       ORDER BY b."starts_at" LIMIT 5)
     UNION ALL
-    (SELECT 'held', sh."blocked_from", sh."blocked_to", s."title", NULL
+    (SELECT 'held', sh."blocked_from", sh."blocked_to", CASE WHEN ${service} THEN s."title" END, NULL, true
       FROM "slot_holds" sh JOIN "appointments" s ON s."id" = sh."appointment_id"
       WHERE sh."host_id" = ${host} AND sh."expires_at" > now() AND sh."seat_key" <> ${seat} AND sh."blocked_from" < ${hi}::timestamptz AND sh."blocked_to" > ${lo}::timestamptz
       LIMIT 3)
     UNION ALL
     (SELECT CASE WHEN bb."kind" = 1 THEN 'time_off' ELSE 'calendar' END, bb."starts_at", bb."ends_at",
-        CASE WHEN bb."kind" = 1 THEN bb."note" ELSE COALESCE(NULLIF(cc."label", ''), cc."calendar_id") END, NULL
+        CASE WHEN bb."kind" = 1 THEN bb."note" ELSE COALESCE(NULLIF(cc."label", ''), CASE WHEN ${whole} THEN cc."calendar_id" END) END, NULL, true
       FROM "busy_blocks" bb LEFT JOIN "connected_calendars" cc ON cc."id" = bb."calendar_ref"
       WHERE bb."host_id" = ${host} AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz) AND ${blocksService(a.id, Prisma.sql`bb`)}
       ORDER BY bb."starts_at" LIMIT 5)`;
@@ -77,17 +84,17 @@ async function inTheWay(db: PrismaClient, a: LiveAppointment, host: number, star
     kind: r.kind,
     startsAt: new Date(r.starts_at).toISOString(),
     endsAt: new Date(r.ends_at).toISOString(),
-    title: r.title || null,
-    name: r.kind === 'booking' && named ? r.name || 'A client' : null,
+    title: r.seen ? r.title || null : null,
+    name: r.kind === 'booking' && named && r.seen ? r.name || 'A client' : null,
   }));
 }
 
 export const whyNotRoutes = new Hono()
   .get('/services', withViewer, requireAuth, guard, withDb, async c => {
-    const {all, me} = await scopeOf(c);
+    const r0 = await scopeOf(c);
     const db = c.var.db;
     const rows = await db.appointment.findMany({
-      where: reach(all, me),
+      where: {...reach(r0), isTemplate: false},
       select: {
         id: true,
         title: true,
@@ -95,13 +102,14 @@ export const whyNotRoutes = new Hono()
         durationMin: true,
         durationOptions: true,
         hostId: true,
+        groupId: true,
         assignment: true,
         pool: {where: {active: true}, select: {userId: true}, orderBy: {userId: 'asc'}, take: 20},
       },
       orderBy: [{title: 'asc'}, {id: 'asc'}],
       take: SERVICES_MAX,
     });
-    const people = (r: (typeof rows)[number]) => (r.assignment === 'SINGLE' ? (r.hostId ? [r.hostId] : []) : all || r.assignment === 'COLLECTIVE' ? r.pool.map(p => p.userId) : [me]);
+    const people = (r: (typeof rows)[number]) => (r.assignment === 'SINGLE' ? (r.hostId ? [r.hostId] : []) : r.assignment === 'COLLECTIVE' ? r.pool.map(p => p.userId) : r.pool.map(p => p.userId).filter(id => looksInto(r0, r.groupId, id)));
     const ids = [...new Set(rows.flatMap(people))];
     const names = new Map(ids.length ? (await db.user.findMany({where: {id: {in: ids}}, select: {id: true, name: true}, take: ids.length})).map(u => [u.id, u.name]) : []);
     c.header('Cache-Control', 'private, no-store');
@@ -113,11 +121,12 @@ export const whyNotRoutes = new Hono()
   .get('/', whyQuery, withViewer, requireAuth, guard, withDb, async c => {
     const q = c.req.valid('query');
     const db = c.var.db;
-    const {all, me} = await scopeOf(c);
-    const [found, reads, manages] = await Promise.all([
-      db.appointment.findFirst({where: {id: q.service, ...reach(all, me)}, select: {slug: true, status: true, schedule: {select: {id: true, name: true, ownerId: true}}}}),
+    const r0 = await scopeOf(c);
+    const [found, reads, manages, bookings] = await Promise.all([
+      db.appointment.findFirst({where: {id: q.service, ...reach(r0)}, select: {slug: true, status: true, groupId: true, schedule: {select: {id: true, name: true, ownerId: true}}}}),
       permissionScope(c, PERMISSIONS.BOOKING_READ),
       permissionScope(c, PERMISSIONS.SCHEDULE_MANAGE),
+      reachOf(c, PERMISSIONS.BOOKING_READ),
     ]);
     // Fresh, not the page's cached copy: what was just changed counts here at once.
     const a = found && (await readAppointment(db, found.slug, ['LIVE', 'DRAFT']));
@@ -153,18 +162,22 @@ export const whyNotRoutes = new Hono()
       return b;
     };
     const hosts: WhyHost[] = [];
-    const shown = keys.filter(k => (q.host === null || k === q.host) && (all || k === me || !isRotating(a.assignment)));
+    const shown = keys.filter(k => (q.host === null || k === q.host) && (looksInto(r0, found.groupId, k) || !isRotating(a.assignment)));
     const names = new Map((shown.length ? await db.user.findMany({where: {id: {in: shown}}, select: {id: true, name: true}, take: shown.length}) : []).map(u => [u.id, u.name]));
     for (const key of shown) {
       const member = pooled ? a.pool.find(p => p.userId === key)! : null;
       const own = member ? rulesFor(rules, memberOf(member, loaded.years)) : {...rules, years: loaded.years.get(hostKeyOf(a))};
       const blockers = explainStart(own, loaded.intervals.get(key) ?? [], start, now, together);
       if (hosts.length === 0) every.push(...blockers.filter(general).map(reasonOf));
-      const see = all || key === me;
+      const see = looksInto(r0, found.groupId, key);
       const reasons = blockers.filter(b => !general(b)).map(reasonOf);
       if (pooled && !taking.has(key)) reasons.unshift({kind: 'ahead'});
       const clash = reasons.find(r => r.kind === 'clash');
-      if (clash?.kind === 'clash' && see) clash.things = await inTheWay(db, a, key, start, lo, hi, reads === 'all' || (reads === 'own' && key === me));
+      if (clash?.kind === 'clash' && see) {
+        // Somebody in their team may be busy for another team: that they are, not with what.
+        const plain = reads === 'all' || r0.all || key === r0.me;
+        clash.things = await inTheWay(db, a, key, start, lo, hi, reads === 'all' || (reads === 'own' && (key === r0.me || !r0.all)), plain ? null : bookings, r0.all || key === r0.me);
+      }
       // Of somebody else in the team: that they can't, not what they have on or how much they take.
       hosts.push({id: key, name: names.get(key) || (key > 0 ? `User ${key}` : ''), reasons: see ? reasons : reasons.length ? [{kind: 'busy'}] : []});
     }
@@ -181,7 +194,7 @@ export const whyNotRoutes = new Hono()
       offered,
       service: {id: a.id, slug: a.slug, title: a.title, assignment: a.assignment ?? 'SINGLE', timezone: a.timezone},
       // Only a schedule they may open: a link to somebody else's would be a dead end.
-      schedule: found.schedule && {id: found.schedule.id, name: found.schedule.name, open: all || found.schedule.ownerId === me},
+      schedule: found.schedule && {id: found.schedule.id, name: found.schedule.name, open: reachesHost(r0, found.schedule.ownerId)},
       reasons: every,
       hosts,
     } satisfies WhyNot);

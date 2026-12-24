@@ -9,7 +9,6 @@ import {audit} from '../../platform/auth';
 import {getDb, type PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {cleanCurrency} from '../../platform/payment-providers/money';
-import {scopeSql} from '../booking-queries';
 import {readDeals, readStageDeals} from '../contact-cards';
 import {handleOf} from '../contact-queries';
 import {contactScope, ensureContact, findPerson, isContactGone, seenSql} from '../contact-store';
@@ -94,8 +93,8 @@ export const contactDealRoutes = new Hono()
   .get('/deals', ...read, async c => {
     const db = c.var.db;
     const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
-    const manages = await permissionScope(c, PERMISSIONS.BOOKING_MANAGE);
-    const mayEdit = manages === 'all' ? Prisma.sql`true` : manages === 'own' ? seenSql({scope: scopeSql(false, reach.me), all: false}) : Prisma.sql`false`;
+    const [manages, may] = await Promise.all([permissionScope(c, PERMISSIONS.BOOKING_MANAGE), contactScope(c, PERMISSIONS.BOOKING_MANAGE)]);
+    const mayEdit = manages === 'none' ? Prisma.sql`false` : seenSql(may);
     const mine = c.req.query('mine') === '1' ? Prisma.sql`AND d."owner_id" = ${reach.me}` : Prisma.empty;
     const where = Prisma.sql`${seenSql(reach)} ${mine}`;
     c.header('Cache-Control', 'private, no-store');

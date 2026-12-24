@@ -43,6 +43,7 @@ in `src/server/automations.ts`.
 | `site:schedule:manage_own` | `manageOwnSchedules` | admin, host | their own schedules and time off |
 | `site:host_profile:manage` | `manageHostProfiles` | admin | every host's public page (address, bio, time zone) |
 | `site:host_profile:manage_own` | `manageOwnHostProfile` | admin, host | their own public page |
+| `site:group:manage` | `manageGroups` | admin | make teams of hosts, choose each team's admins, turn on a team's page; the writes also need every permission below that a team's admin gets wider (services, bookings, hours), so nobody gives away more than they have |
 | `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
 | `site:setup:read` | `seeSetup` | admin | SEE the booking setup, never change it: every appointment (Magic Slots too), automation, single-use link, host's schedules, time off, page and meeting limits, and the booking settings' email problem. Every GET below marked **read** lets it in and shows every host's rows; no write does |
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
@@ -59,6 +60,12 @@ caller may not reach answers **404** (never 403), so ids are not confirmed. The 
 what the store preview's read-only demo admin holds (`prisma/demo-login.sql`, with every other `…:read`):
 it opens every admin screen and every write refuses it (403), `tests/integration/demo-read-only.test.ts`.
 A host with `_own` and a read codename SEES everyone's rows and still CHANGES only their own.
+
+**An admin of a team** (`host_group_members.is_admin`; not a permission) has their `_own` permissions widened, never added to
+(`src/server/reach.ts`): the team's services, the services of its people that belong to NO team, the bookings of both, the
+people met there on Contacts, their waiting lists and polls, and its people's hours, time off, calendars and limits. What a member does for another team stays
+404. Never widened: host pages, adding or erasing a contact, handing over a leaver's bookings, a host's no-show, settings, users,
+roles, webhooks, keys, forms.
 
 ---
 
@@ -117,6 +124,8 @@ using `priceKeys` and `lengthPrices`; never type an amount.
 Auth: none. Free slots between `from` and `to` (inclusive, the VISITOR's dates, at most 42 days),
 each `duration` long (one of `durationOptions`; default `durationMin`; one not offered → 422
 `fields.duration`). With no slot step set, slots start every `duration` minutes.
+`match=<place>`: which answer was given to the question that picks the host (`appointment.match.questionId` on the page's answer, only for
+a service that does): only those hosts' times. Nobody fits and the owner chose words: no days, and `nobody: "…"`.
 Respects weekly hours and date overrides (its schedule's when it links one, else its own), the
 booking window (or the service's own dates, at most a year from now), minimum notice, buffers, the host's other bookings, the host's time off, capacity
 (group slots), unpaid holds and meeting limits (per appointment and per host, a day / week from
@@ -182,6 +191,27 @@ list: LIVE, `PUBLIC`, `STANDARD` only (never a draft, an UNLISTED one or a Magic
     "durationMin": 30, "durationOptions": [30, 60], "locationKinds": ["PLATFORM_MEETING", "IN_PERSON"], "capacity": 1, "free": true}]}}
 // 404 not_found: unknown or malformed address, no page yet, or a suspended host
 ```
+
+### `GET /site-api/groups/page/:slug`
+Auth: none. The page `/team/<slug>/` renders: a team whose page is on (else 404). `{team: {slug, name, text, members: [{name,
+slug}], appointments}}`: active members in the owner's order (`slug`: their own page, null without one) and the team's listed
+services, as a host page lists them. Never an id or an address.
+
+## Public: forms that send people to the right place
+
+`/start/<slug>/` (and `/embed/start/<slug>/` in another website's frame) asks a form's questions, then goes where the first rule
+that fits says (`src/lib/routing.ts`, decided on the server).
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/start/:slug` | `{form: {slug, title, intro, questions}}`, a live form's only (else 404); never its rules |
+| `POST /site-api/start` | `{form, answers: {questionId: …}}` → `{answer}`: `{to: "SERVICE", slug, token}`, `{to: "PAGE", path}`, `{to: "LINK", url}` or `{to: "MESSAGE", text}`; 422 `fields["answers.<id>"]`; 429 past 30 in 10 minutes from one address |
+| `POST /site-api/start/carry` | `{token, appointment}` → `{values}`: what the answers fill in on that service's form (`name`, `email`, `phone`, `a1`…); `{}` when the token is wrong, old or another service's |
+
+The answers never go into an address: the browser keeps the `token` (this tab's storage, or the fragment, which no server sees). It
+opens that one entry, for the service it was sent to, for 4 hours. Sent along (`x-booking-start` with the times, `started` with a hold
+and a booking), it narrows a round robin to the hosts the rule asks for, and the booking keeps the answers the service doesn't ask
+itself. A place that is gone, a draft or off: "otherwise".
 
 ## Public: booking
 
@@ -288,7 +318,7 @@ Only for a free one-to-one service booked at once (no approval, no offering seve
 
 | Method + path | Auth | 200 | Errors |
 | --- | --- | --- | --- |
-| `GET /site-api/repeat/:slug?start=&every=&count=&duration=` (or `?starts=<ISO>,<ISO>`) | none | `{visits: [{start, end, state}], sameHost}`: `state` is `free`, `taken` or `closed` (not a time people can book); `sameHost: false`: nobody is free on every date | 404 (also when it can't be repeated), 409 `slot_unavailable`, 422 |
+| `GET /site-api/repeat/:slug?start=&every=&count=&duration=` (or `?starts=<ISO>,<ISO>`; `match=` as for the times) | none | `{visits: [{start, end, state}], sameHost}`: `state` is `free`, `taken` or `closed` (not a time people can book); `sameHost: false`: nobody is free on every date | 404 (also when it can't be repeated), 409 `slot_unavailable`, 422 |
 | `GET /site-api/visits/:token` | the manage link of any of them | `{kind, every, visits: [{title, startsAt, endsAt, timezone, status, current, path, canCancel, canMove}]}`, `path`: each one's own manage page | 404 |
 | `POST /site-api/visits/:token/cancel` | the same | body `{reason?}` → `{ok, cancelled, left}`: all that may still be cancelled, with one email | 404, 409 `too_late`, 429 |
 | `GET /site-api/visits/:token/invite.ics` | the same | one calendar file with all of them | 404 |
@@ -613,6 +643,37 @@ it. Collective needs every current pool host free; the booking's hosts follow th
 time off, other bookings. The host page lists a pooled appointment on every active pool host's
 page (and the sitemap with them).
 
+### Templates: a service many hosts have a copy of
+
+Made and edited like any service (`POST`/`PATCH /site-api/appointments/manage`, `isTemplate: true` when made); never booked itself. A
+copy's locked parts are refused (`422`, "Your admin set this…") for everybody, the owner too: change the template, and every copy
+follows in the same transaction.
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/templates` | `{items}`: title, length, team, how many copies, locked parts |
+| `GET /site-api/templates/:id` | `{template}` with its copies and the people who may have one |
+| `PUT /site-api/templates/:id` | `{locks, groupId, forGroup, hostIds, startLive}`, whole: a host added gets a copy, one taken out keeps theirs as a draft of their own; bookings stay |
+| `DELETE /site-api/templates/:id` | the copies become drafts of their hosts |
+
+An admin of a team has their team's templates, for the team's people.
+A price for each length and where it is paid go with the price; the waiting list, "talk now" and repeats with who can book; the reply
+address with the texts. Services to add after it (`combos`) are each host's own.
+
+### Forms that send people to the right place (`site:appointment:manage`; read `site:setup:read`)
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/routing` | `{items}`, each with `answered` and `booked` in the last 90 days |
+| `GET /site-api/routing/choices` | what a rule can lead to: services, hosts, teams, tags |
+| `GET /site-api/routing/:id`, `POST`, `PUT /:id`, `DELETE /:id` | a whole form: at most 10 questions, 20 rules of 1 to 5 conditions, and `last` ("otherwise"); at most 50 forms. `PUT` sends the `version` it read: `409 changed` when somebody saved since. A rule keeps its `id`, and so its numbers |
+| `POST /site-api/routing/:id/try` | `{answers: {place: …}}` → `{result: {rule, name, to, label, gone, hosts, nobody}}`; nothing is kept |
+| `GET /site-api/routing/:id/numbers` | per rule: answered, booked. Also needs `site:booking:read`, as the two below |
+| `GET /site-api/routing/:id/history?rule=&booked=&before=` | 50 at a time, newest first; addresses and numbers masked without `site:booking:emails` |
+| `GET /site-api/routing/:id/history.csv` | the same, at most 5,000 rows; needs `site:booking:export` |
+
+What people answered is deleted after 90 days, with the form, and when the client is erased.
+
 ## Staff: automations (`site:appointment:manage`, or `_own` for appointments they host)
 
 `GET /site-api/automations` is also **read** (`site:setup:read`: every scope, the global list too); the
@@ -798,6 +859,25 @@ The GET is also **read** (`site:setup:read`: any active host's); the PUT is not.
 | --- | --- |
 | `GET /site-api/hosts/manage?hostId=` | `{profile: {hostId, name, slug, suggestedSlug, bio, timezone}}`; `slug` null = no page yet (`suggestedSlug` comes from the name); default me; another host needs `manage` or `site:setup:read` and must be active (else 404) |
 | `PUT /site-api/hosts/manage` | body `{hostId?, slug, bio?, timezone}`: `slug` 3–60 lower-case letters, digits and single dashes, not a reserved word (`RESERVED_HOST_SLUGS`: `manage`, `admin`, `sitemap`…); `bio` ≤ 500; `{profile}`; 409 `fields.slug` when another host has it; 422; 404 as GET; clears the sitemap; audited (`host_profile_changed`). Changing the address breaks links to the old one. |
+
+### Teams (`site:group:manage`; read `site:setup:read`)
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/groups`, `/:id`, `/people` | the teams; one, with its members; who can be put in one |
+| `GET /site-api/groups/mine` | the teams the caller is an admin of, with their people (any staff member) |
+| `POST /site-api/groups`, `PUT /:id` | `{name, slug?, text?, pageOn?, members: [{userId, isAdmin}]}`, whole, in the page's order; 409 `fields.slug` |
+| `DELETE /site-api/groups/:id` | its services stay, in no team |
+
+### Skills and languages (`site:host_profile:manage`; read `site:setup:read`)
+
+| Method + path | Answer |
+| --- | --- |
+| `GET /site-api/host-tags`, `/people` | the owner's list with who has each (`{kind: "Language", name: "French"}`); who can have one |
+| `POST /site-api/host-tags`, `PUT /:id`, `DELETE /:id` | `{kind, name, people}`; `409 tag_in_use` while a form's rule asks for it |
+| `GET`, `PUT /site-api/host-tags/match/:id` | how round-robin service `:id` matches (whoever manages the service): `{match: {questionId, kind, nobody: "ANYONE" or "MESSAGE", text} or null}`. The question has one answer out of a list and is asked of everybody; an answer named as a tag of that kind leaves its hosts, any other asks for nothing |
+
+Checked again on the server for a time kept, a booking (`409 no_match`), a request approved and a client's own move.
 
 ## Staff: availability schedules and time off (`site:schedule:manage`, or `_own` for their own)
 
@@ -1214,7 +1294,8 @@ host who pressed "I'm available now" (two hours at most, while their dashboard i
 ### The waiting list (`waitMin` of a service: 0 = none, or 15, 30, 60 or 120 minutes)
 When a time opens (a cancel, a move, new hours), it is kept for the first person whose days it is in, and they get one email. Not
 booked within `waitMin` it goes to the next one; after three offers a person is taken off. Nobody else can book a kept time
-(`slot_holds`). Offers go out when a booking changes and with the 15-minute cleanup.
+(`slot_holds`). Offers go out when a booking changes and with the 15-minute cleanup. None (`waitMin` reads 0 on the page) where clients
+choose who joins, or where their answer picks the host: nor is "talk now".
 
 | Method + path | Answer |
 | --- | --- |
@@ -1292,13 +1373,14 @@ and script (`src/lib/booking-flow.ts`), but books through:
 | --- | --- | --- |
 | `POST /site-api/embed-bookings` | none, always a guest | body, header and answers of `POST /site-api/bookings`; `409 open_site`: a paid service, or one that wants an account |
 | `POST /site-api/embed-bookings/hold` | none | as `POST /site-api/bookings/hold` |
+| `POST /site-api/embed-bookings/start`, `/carry` | none | as `POST /site-api/start` and `/start/carry` |
 
 They take no CSRF token (a frame on another website gets no cookie from this one) and never read who is signed in, so a
 forged post can do only what anybody can. `sameOrigin` still holds: the frame's page is this site's. What the page itself needs:
 
 - Frameable: every other path sends `X-Frame-Options: DENY` (`src/platform/headers.ts`, managed).
   The embed page sets `Content-Security-Policy: frame-ancestors *` on its own response, which
-  browsers apply instead of X-Frame-Options; nothing else is frameable.
+  browsers apply instead of X-Frame-Options; `/embed/start/<slug>/` does too; nothing else is frameable.
 - Query: `mode=inline|pill`, `accent=1…6` (or `tag-1…6`), `theme=auto|light|dark`,
   `text=` (the pill's words, trimmed, ≤ 40 characters, default "Book a time").
 - Snippets (from `/dashboard/embeds`): inline is an `<iframe>` of `/embed/<slug>/`; the floating

@@ -15,9 +15,8 @@ import {
 } from '../lib/booking';
 import {weekStartOf} from '../lib/week';
 import type {PrismaClient} from '../platform/db';
-import {permissionScope} from '../platform/guards';
-import type {Viewer} from '../platform/types';
 import {PLATFORM_MEETING} from './booking-notices';
+import {bookingSql, bookingsOfWho, reachOf, type Who} from './reach';
 import {appointmentLocationSelect} from './locations';
 import {loadBookingSettings} from './routes/booking-settings';
 import {addDays, dateIn, daysBetween, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
@@ -194,21 +193,20 @@ export function answersExcerpt(answers: unknown, fullEmails = false): string | n
 
 /**
  * `_own` (bookings of appointments they host): the appointment is mine, or the booking is booked with
- * me (a round-robin booking given to me, a collective one I'm in: `booking_hosts`, any state).
+ * me (a round-robin booking given to me, a collective one I'm in: `booking_hosts`, any state). An admin of a team
+ * reaches their team's too (`reach.ts`).
  */
-export const ownBookings = (me: number): Prisma.BookingWhereInput => ({OR: [{appointment: {hostId: me}}, {hosts: {some: {hostId: me}}}]});
+export const ownBookings = (who: Who): Prisma.BookingWhereInput => bookingsOfWho(who);
 
-/** The SQL for the same rule: `me` hosts the booking aliased `b`. Fixed fragments; each EXISTS on a primary key. */
-export const hostOfSql = (me: number) => Prisma.sql`(EXISTS (SELECT 1 FROM "appointments" x WHERE x."id" = b."appointment_id" AND x."host_id" = ${me})
-    OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${me}))`;
+/** The SQL for the same rule, on the booking aliased `b`. */
+export const hostOfSql = (who: Who): Prisma.Sql => bookingSql(who);
 
-/** The bookings a scope reaches, on the booking aliased `b`: all, or (`own`) the ones `me` hosts. */
-export const scopeSql = (all: boolean, me: number): Prisma.Sql => (all ? Prisma.sql`true` : hostOfSql(me));
+/** The bookings a scope reaches, on the booking aliased `b`: all, or (`own`) the ones `who` looks after. */
+export const scopeSql = (all: boolean, who: Who): Prisma.Sql => (all ? Prisma.sql`true` : hostOfSql(who));
 
-/** The bookings `codename` reaches, on the booking aliased `b`: all, or (`_own`) the ones the viewer hosts. */
+/** The bookings `codename` reaches, on the booking aliased `b`: all, or (`_own`) their own and their teams'. */
 export async function staffScopeSql(c: Context, codename: string): Promise<Prisma.Sql> {
-  const scope = await permissionScope(c, codename);
-  return scopeSql(scope === 'all', (c.var as {viewer: Viewer}).viewer.id!);
+  return bookingSql(await reachOf(c, codename));
 }
 
 /**
@@ -220,7 +218,7 @@ export async function staffScopeSql(c: Context, codename: string): Promise<Prism
 export async function adminBookingsWhere(
   db: PrismaClient,
   q: AdminFilter,
-  o: {all: boolean; me: number; fullEmails: boolean; now: Date}
+  o: {all: boolean; me: Who; fullEmails: boolean; now: Date}
 ): Promise<{where: Prisma.BookingWhereInput; order: 'asc' | 'desc'}> {
   // Weeks start on the owner's day (Booking settings, cached).
   const window = filterWindow(q.when, q.tz, o.now, q.from, q.to, q.when === 'week' ? (await loadBookingSettings(db)).weekStartsOn : undefined);

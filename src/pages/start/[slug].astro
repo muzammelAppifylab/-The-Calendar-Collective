@@ -1,0 +1,75 @@
+---
+/**
+ * `/start/<slug>/`: a few questions, then on to the right service, host, team or page (docs/API.md "Forms that send people
+ * to the right place"). Reached by its link: never in search, never in the sitemap. A draft, or no such form, is a 404.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import StartForm from '../../components/booking/StartForm.astro';
+import NotFound from '../../components/NotFound.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import type {PublicForm} from '../../lib/routing';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  backend(Astro.request)
+    .start[':slug'].$get({param: {slug}})
+    .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const form = answer?.ok ? ((await read<{form: PublicForm}>(Promise.resolve(answer)))?.form ?? null) : null;
+const missing = !form && answer?.status === 404;
+if (!form) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+const own = settings?.settings;
+---
+
+{
+  form ? (
+    <Base site={site} viewer={viewer} title={form.title} noindex bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+      <main id="main" tabindex="-1" class="book-page">
+        <div class="wrap">
+          <div class="book-panel start-panel">
+            <StartForm form={form} privacyUrl={own?.privacyUrl ?? null} />
+          </div>
+          <div class="bk-help">
+            <ContactLine contact={own} />
+          </div>
+        </div>
+      </main>
+    </Base>
+  ) : missing ? (
+    <Base site={site} viewer={viewer} title="Page not found" noindex>
+      <NotFound site={site} />
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Booking</p>
+        <h1 class="t-display-m">This page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}
+
+<script>
+  import {startForm} from '../../lib/start-flow';
+
+  document.addEventListener('astro:page-load', () => {
+    const root = document.querySelector<HTMLElement>('[data-start]');
+    if (root) startForm(root);
+  });
+</script>

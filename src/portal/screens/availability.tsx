@@ -22,8 +22,9 @@ import {HostCalendarsCard} from './host-calendars';
 import {colleaguesQuery} from '../hours-api';
 import {HolidaysDrawer} from './holidays-drawer';
 import {WhyNotDrawer} from './why-not';
-import {browserTimeZone, hostsQuery, scheduleQuery, schedulesQuery, timeOffBookingsQuery, timeOffQuery} from '../queries';
+import {browserTimeZone, scheduleQuery, schedulesQuery, timeOffBookingsQuery, timeOffQuery} from '../queries';
 import {useMe} from '../shared';
+import {useHostChoices} from '../team-api';
 import {
   Badge,
   Button,
@@ -453,14 +454,14 @@ export function Availability() {
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
   const readOnly = Boolean(abilities && !abilities.manageSchedules && !abilities.manageOwnSchedules);
-  const canPickHost = Boolean((abilities?.manageSchedules || readOnly) && abilities?.manageUsers);
+  const hosts = useHostChoices(Boolean((abilities?.manageSchedules || readOnly) && abilities?.manageUsers));
+  const canPickHost = hosts.canPick;
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
 
   // The host shown: null = the viewer.
   const [hostId, setHostId] = useState<number | null>(null);
-  const hosts = useQuery({...hostsQuery, enabled: canPickHost});
   const schedules = useQuery(schedulesQuery(hostId));
   const timeOff = useInfiniteQuery(timeOffQuery(hostId));
   const timeOffRows = timeOff.data?.pages.flatMap(page => page.items);

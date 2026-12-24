@@ -24,6 +24,7 @@ describe('the permission catalogue', () => {
     expect(CORE.AUDIT_READ).toBe('site:audit:read');
     // The read-only codenames (the store demo's): every GET of their screens, never a write.
     expect(PERMISSIONS.SETUP_READ).toBe('site:setup:read');
+    expect(PERMISSIONS.GROUP_MANAGE).toBe('site:group:manage');
     expect(PERMISSIONS.WEBHOOK_READ).toBe('site:webhook:read');
     expect(Object.keys(NO_ABILITIES).sort()).toEqual(
       [
@@ -49,6 +50,7 @@ describe('the permission catalogue', () => {
         'exportOwnBookings',
         'manageWebhooks',
         'manageApiKeys',
+        'manageGroups',
         'seeSetup',
         'seeWebhooks',
         'managePayments',
@@ -85,6 +87,7 @@ describe('the permission catalogue', () => {
       exportOwnBookings: false,
       manageWebhooks: false,
       manageApiKeys: false,
+      manageGroups: false,
       seeSetup: false,
       seeWebhooks: false,
       managePayments: false,

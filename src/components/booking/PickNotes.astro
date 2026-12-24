@@ -2,7 +2,8 @@
 /**
  * Above the calendar (`/book/<slug>/`, `/embed/<slug>/`): how long, when there is a choice; and the lines
  * `src/lib/booking-flow.ts` shows there: why a time is gone, and that another time is being offered; and, from
- * `src/lib/booking-picker.ts`, that the host is away and who can be booked instead.
+ * `src/lib/booking-picker.ts`, that the host is away and who can be booked instead, or that nobody fits. A service that
+ * matches its clients to its hosts asks its question here (`src/lib/booking-ask.ts`).
  */
 import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/booking';
 import type {LengthCost} from '../../lib/prices';
@@ -17,11 +18,13 @@ interface Props {
 const {appointment, costs = []} = Astro.props;
 const {choose, combos} = appointment;
 const durations = appointment.durationOptions?.length ? appointment.durationOptions : [appointment.durationMin];
+const asked = appointment.match ? appointment.questions.find(q => q.id === appointment.match!.questionId) : undefined;
 const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
 ---
 
 <p class="notice bk-pick-note" data-away role="status" hidden></p>
 <p class="notice notice-error bk-pick-note" data-pick-status role="alert" hidden></p>
+<p class="notice bk-pick-note" data-nobody role="status" hidden></p>
 {
   offers && (
     <p class="notice bk-pick-note" data-offer-note hidden>
@@ -78,5 +81,21 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
       ))}
       <p class="bk-ticks-note" role="status" data-combine-note />
     </fieldset>
+  )
+}
+{
+  asked && (
+    <div class="field bk-match" data-match>
+      <label for="bk-match">
+        {asked.label} {asked.required && <span class="bk-required">(required)</span>}
+      </label>
+      <select id="bk-match" data-asks={asked.id} data-place={appointment.questions.indexOf(asked) + 1} data-required={asked.required ? '1' : '0'} aria-describedby="bk-match-error">
+        <option value="">Choose…</option>
+        {asked.options.map(option => (
+          <option value={option}>{option}</option>
+        ))}
+      </select>
+      <p class="field-error" id="bk-match-error" data-match-error role="alert" hidden></p>
+    </div>
   )
 }

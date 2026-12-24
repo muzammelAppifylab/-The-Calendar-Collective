@@ -3,9 +3,7 @@ import type {Context} from 'hono';
 import {Prisma} from '../generated/prisma/client';
 import {normalizeEmail} from '../platform/auth/input';
 import type {PrismaClient} from '../platform/db';
-import type {Viewer} from '../platform/types';
-import {permissionScope} from '../platform/guards';
-import {scopeSql} from './booking-queries';
+import {bookingSql, reachOf, type Reach} from './reach';
 
 /**
  * Where a person is kept (`contacts` and its tables), beside the bookings the Contacts list is made from.
@@ -49,12 +47,13 @@ export interface ContactScope {
   scope: Prisma.Sql;
   all: boolean;
   me: number;
+  /** Whose bookings: `me`, and their teams' (`reach.ts`). */
+  reach: Reach;
 }
 
 export async function contactScope(c: Context, codename: string): Promise<ContactScope> {
-  const all = (await permissionScope(c, codename)) === 'all';
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  return {scope: scopeSql(all, me), all, me};
+  const reach = await reachOf(c, codename);
+  return {scope: bookingSql(reach), all: reach.all, me: reach.me, reach};
 }
 
 export type Handle = {kind: 'u' | 'g' | 'c'; id: number};

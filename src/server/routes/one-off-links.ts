@@ -8,9 +8,9 @@ import {audit} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
-import type {Viewer} from '../../platform/types';
 import {newManageToken} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
+import {reachOf, serviceSql} from '../reach';
 import {requireReadOr} from '../read-access';
 
 /**
@@ -64,12 +64,9 @@ export const linkProblem = (c: Context, code: LinkProblem) => c.json(problem(cod
  * `site:setup:read` sees every appointment's, Magic Slots included.
  */
 async function appointmentScope(c: Context, reading = false): Promise<Prisma.Sql> {
-  const viewer = (c.var as {viewer: Viewer}).viewer;
-  const reader = reading && (await permissionScope(c, PERMISSIONS.SETUP_READ)) === 'all';
-  const [scope, magic] = reader
-    ? (['all', true] as const)
-    : await Promise.all([permissionScope(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
-  const mine = scope === 'all' ? Prisma.sql`true` : Prisma.sql`a."host_id" = ${viewer.id!}::int`;
+  if (reading && (await permissionScope(c, PERMISSIONS.SETUP_READ)) === 'all') return Prisma.sql`true`;
+  const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+  const mine = serviceSql(reach);
   const type = magic ? Prisma.sql`true` : Prisma.sql`a."type" <> 'MAGIC_SLOT'`;
   return Prisma.sql`(${mine} AND ${type})`;
 }

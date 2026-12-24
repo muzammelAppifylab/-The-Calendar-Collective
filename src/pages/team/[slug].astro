@@ -1,0 +1,107 @@
+---
+/**
+ * `/team/<slug>/`: a team's public page (src/server/routes/groups.ts), while its owner has it on: its name, a few words,
+ * the people in it (each linking to their own page, when they have one) and the team's listed services in the owner's
+ * order. Made as the host page is (`/u/<slug>/`): rendered on request, a real 404 for an unknown or hidden team, a 503
+ * for an outage.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+
+import ServiceList from '../../components/booking/ServiceList.astro';
+import NotFound from '../../components/NotFound.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {sayWith, themeAttr} from '../../lib/booking-page';
+import {initials} from '../../lib/format';
+import type {PublicTeam} from '../../lib/groups';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+// In PARALLEL: the team does not depend on the visitor.
+const [{site, viewer}, answer, contact] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  backend(Astro.request)
+    .groups.page[':slug'].$get({param: {slug}})
+    .catch(() => null),
+  read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
+]);
+const team = answer?.ok ? ((await read<{team: PublicTeam}>(Promise.resolve(answer)))?.team ?? null) : null;
+const missing = !team && answer?.status === 404;
+if (!team) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+
+const text = team?.text
+  .split(/\n\s*\n/)
+  .map(p => p.trim())
+  .filter(Boolean)
+  .slice(0, 6) ?? [];
+const description = team
+  ? team.text.trim().slice(0, 155) || `Book a time with ${team.name}: ${team.appointments.length} ${team.appointments.length === 1 ? 'way' : 'ways'} to meet.`
+  : '';
+---
+
+{
+  team ? (
+    <Base site={site} viewer={viewer} title={`Book a time with ${team.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)}>
+      <main id="main" tabindex="-1" class="book-page host-page">
+        <div class="wrap">
+          <div class="book-panel host-panel">
+            <header class="host-head">
+              <h1 class="host-name">{team.name}</h1>
+            </header>
+            {text.length > 0 && (
+              <div class="host-bio">
+                {text.map(p => <p>{p}</p>)}
+              </div>
+            )}
+            {team.members.length > 0 && (
+              <section aria-labelledby="team-people-title">
+                <h2 id="team-people-title" class="visually-hidden">People</h2>
+                <ul class="team-people">
+                  {team.members.map(m => {
+                    const face = <span class="bk-avatar" aria-hidden="true">{initials(m.name)}</span>;
+                    return (
+                      <li>
+                        {m.slug ? (
+                          <a class="team-person" href={`/u/${encodeURIComponent(m.slug)}/`} data-astro-prefetch>
+                            {face} <span>{m.name}</span>
+                          </a>
+                        ) : (
+                          <span class="team-person">
+                            {face} <span>{m.name}</span>
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+            )}
+
+            <ServiceList title={sayWith(contact?.settings)('Appointments')} items={team.appointments} />
+          </div>
+        </div>
+      </main>
+    </Base>
+  ) : missing ? (
+    <Base site={site} viewer={viewer} title="Page not found" noindex>
+      <NotFound site={site} />
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Booking</p>
+        <h1 class="t-display-m">This page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}

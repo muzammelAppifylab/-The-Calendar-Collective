@@ -23,6 +23,7 @@ import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './book
 import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
+import {bindMatch, carriedBy, forgetStart, takeStart} from './booking-ask';
 import {offerReminder, openAgain} from './booking-unfinished';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
@@ -280,6 +281,23 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   showQuestions();
   form.addEventListener('change', showQuestions);
 
+  // The question that picks who they can meet, above the calendar; and the form they came from, whose answers fill this one in.
+  const picking = bindMatch(root, inForm => {
+    others = [];
+    if (inForm && !details.hidden) return timeGone('Your answer changes who you can meet. Choose a time again.');
+    letGo();
+    picker?.reload();
+  });
+  picking.sync(true);
+  const startToken = takeStart(slug);
+  if (startToken) {
+    void carriedBy(startToken, slug, framed).then(values => {
+      prefillForm(form, values);
+      showQuestions();
+      picking.sync();
+    });
+  }
+
   const returnPath = () => {
     const back = new URLSearchParams();
     if (viaLink) back.set('link', '');
@@ -326,6 +344,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     fixedZone: root.dataset.zone,
     initialStart: held ? null : initialStart,
     linkToken: () => linkToken,
+    match: picking.place,
+    startToken: () => startToken,
     onInitial(slot) {
       if (emailed === null) {
         if (!slot) timeNote('That time is no longer available. Choose another.');
@@ -339,6 +359,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     onSelect,
     async onNext(slot, tz) {
       zone = tz;
+      if (picking.missing()) return;
       if (adding) {
         if (slot.start !== chosen?.start && !others.some(o => o.start === slot.start)) others.push(slot);
         setAdding(false);
@@ -373,7 +394,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   }
 
   /** "Repeat": several visits booked in one go. */
-  const repeat = startRepeat(root, slug, () => showLabel());
+  const repeat = startRepeat(root, slug, () => showLabel(), {match: picking.place, startToken});
 
   /* ---- offering several times ---- */
   function setAdding(on: boolean) {
@@ -453,11 +474,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (hold === held?.token) hold = null;
     if (!holdMin || !mode) return;
     void queueHold(async () => {
-      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {})});
-      if (data?.error === 'slot_unavailable') {
+      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, match: picking.place(), ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {}), ...(startToken ? {started: startToken} : {})});
+      if (data?.error === 'slot_unavailable' || data?.error === 'no_match') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
-        if (chosen === slot && !details.hidden) timeGone('That time was just taken. Choose another.');
+        if (chosen === slot && !details.hidden) timeGone(data.error === 'no_match' ? String(data.message) : 'That time was just taken. Choose another.');
         return;
       }
       if (typeof data?.hold !== 'string' || typeof data.until !== 'string') return;
@@ -665,6 +686,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(others.length ? {offers: others.map(o => o.start)} : {}),
       ...(hold ? {hold} : {}),
       ...(form.querySelector<HTMLInputElement>('input[name="news"]')?.checked ? {news: true} : {}),
+      ...(startToken ? {started: startToken} : {}),
       successPath: '/thanks/',
       cancelPath: `/book/${encodeURIComponent(slug)}/`,
     };
@@ -708,6 +730,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       }
       // Booked: what the link filled in was for this time. (Kept for a paid one until it is paid: they may come back.)
       forgetLinkValues(slug);
+      forgetStart(slug);
       const booking = data.booking as ConfirmedBooking;
       confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
       return {ok: true};
@@ -735,6 +758,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (LINK_CODES.has(code)) {
       linkFailed(result.message ?? 'This single-use link does not work.');
       return result;
+    }
+    if (code === 'no_match' && !result.ok) {
+      timeGone(result.message ?? 'Nobody fits your answer right now.');
+      return {ok: false};
     }
     if (code === 'set_unavailable' && visits.repeat) {
       repeat.refresh();

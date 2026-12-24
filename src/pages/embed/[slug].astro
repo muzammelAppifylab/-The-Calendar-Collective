@@ -179,6 +179,7 @@ const meta = appointment
     <script>
       import {startBooking} from '../../lib/booking-flow';
       import {openPicker} from '../../lib/booking-picker-views';
+      import {bindMatch, carriedBy, takeStart} from '../../lib/booking-ask';
       import {startChoices} from '../../lib/booking-choices';
       import {linkValues} from '../../lib/booking-page';
 
@@ -204,6 +205,10 @@ const meta = appointment
         const duration = () => Number(durations.find(input => input.checked)?.value) || null;
         const slug = root.dataset.slug ?? '';
         const choices = startChoices(root, new URLSearchParams(), () => picker?.reload());
+        const answered = bindMatch(root, () => picker?.reload());
+        const token = takeStart(slug);
+        // What picks who they can meet goes along, as a link's own values do.
+        const asked = root.querySelector<HTMLSelectElement>('[data-match] select');
         const picker = openPicker({
           root,
           slug,
@@ -218,14 +223,26 @@ const meta = appointment
           nextLabel: 'Book',
           duration,
           extra: choices.query,
+          match: answered.place,
+          startToken: () => token,
           onNext(slot) {
+            if (answered.missing()) return;
             const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {}), ...choices.query()});
-            const url = `/book/${encodeURIComponent(slug)}/?${query}`;
+            if (asked?.value) query.set(`a${asked.dataset.place}`, asked.value);
+            const url = `/book/${encodeURIComponent(slug)}/?${query}${token ? `#start=${token}` : ''}`;
             // The booking page can't be shown in a frame: inside one, open it in a new tab.
             if (framed) window.open(url, '_blank', 'noopener,noreferrer');
             else window.location.assign(url);
           },
         });
+        if (token && asked) {
+          void carriedBy(token, slug, framed).then(values => {
+            const value = values[`a${asked.dataset.place}`];
+            if (!value || asked.value) return;
+            asked.value = value;
+            picker?.reload();
+          });
+        }
         for (const input of durations) input.addEventListener('change', () => picker?.reload());
       }
 

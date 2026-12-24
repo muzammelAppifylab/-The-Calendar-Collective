@@ -10,10 +10,11 @@ import '../../styles/booking.css';
 import '../../styles/book-page.css';
 import '../../styles/host-page.css';
 
+import ServiceList from '../../components/booking/ServiceList.astro';
 import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
-import {type BookingSettings, durationsText, locationIcon, locationsText, type PublicHost} from '../../lib/booking';
+import type {BookingSettings, PublicHost} from '../../lib/booking';
 import {sayWith, themeAttr} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
@@ -37,8 +38,6 @@ if (!host) {
   if (!missing) Astro.response.headers.set('Retry-After', '60');
 }
 
-const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
-const kindOf = (capacity: number) => (capacity > 1 ? 'Group session' : 'One-to-one');
 const bio = host?.bio
   .split(/\n\s*\n/)
   .map(p => p.trim())
@@ -70,31 +69,7 @@ const description = host
               </div>
             )}
 
-            {host.appointments.length === 0 ? (
-              <p class="host-empty">Nothing to book here right now. Check back soon.</p>
-            ) : (
-              <section aria-labelledby="host-list-title">
-                <h2 id="host-list-title" class="visually-hidden">{sayWith(contact?.settings)('Appointments')}</h2>
-                <ul class="host-list">
-                  {host.appointments.map(a => (
-                    <li class:list={['host-item', tagOf(a.tag)]}>
-                      <a class="host-link" href={`/book/${encodeURIComponent(a.slug)}/`} data-astro-prefetch>
-                        <span class="host-item-head">
-                          <span class="host-item-title">{a.title}</span>
-                          <span class="type-chip">{kindOf(a.capacity)}</span>
-                        </span>
-                        <span class="host-item-facts">
-                          <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions)}</span>
-                          <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds)}</span>
-                          <span>{a.free ? 'Free' : 'Paid'}</span>
-                        </span>
-                        {a.description && <span class="host-item-desc">{a.description}</span>}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
+            <ServiceList title={sayWith(contact?.settings)('Appointments')} items={host.appointments} />
           </div>
         </div>
       </main>

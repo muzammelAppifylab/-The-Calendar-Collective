@@ -11,6 +11,7 @@ import {
 import {runsJobsLocally, sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {baseUrl} from './booking-notices';
+import {asReach, serviceSql, type Who} from './reach';
 import {addDays, dateIn, daysBetween} from './slots';
 
 /**
@@ -34,7 +35,8 @@ import {addDays, dateIn, daysBetween} from './slots';
  * Who sees what (`site:booking:read` / `_own`, as the bookings list): `all` sees every row; `own` sees the
  * bookings of appointments they own (`appointments.host_id`: that appointment's host-0 rows) and the
  * bookings they were booked with on other appointments (their own host rows), each booking once; the
- * per-host table shows only themselves.
+ * per-host table shows only themselves. An admin of a team (`reach.ts`) sees the team's services whole, and the rows of its
+ * people on services that belong to no team; the per-host table then shows the team.
  */
 
 /** Days built per rollup statement: a bounded piece of work (≈ a second on a site with 10k bookings a day). */
@@ -198,7 +200,7 @@ export async function runStatsRollupJob(db: PrismaClient, data: unknown): Promis
 
 /* -------------------------------- read -------------------------------- */
 
-export type AnalyticsScope = {all: true} | {all: false; me: number};
+export type AnalyticsScope = {all: true} | {all: false; me: Who};
 
 export interface AnalyticsQuery {
   from: string;
@@ -231,17 +233,29 @@ const countsJson = (x: string) =>
  * filtered to what the viewer may see, then the series, the per-appointment and the per-host sums.
  */
 export async function readAnalytics(db: Pick<PrismaClient, '$queryRaw'>, q: AnalyticsQuery): Promise<AnalyticsReport> {
-  const me = q.scope.all ? 0 : q.scope.me;
+  const who = asReach(q.scope.all ? 0 : q.scope.me);
+  const me = who.me;
+  const team = who.groups.length ? [...who.hosts] : null;
   const liveFloor = addDays(q.today, -(L.liveDays - 1));
   // Which rows make the totals (`t`: each booking once) and the per-host table (`h`).
+  // A team's: on a service of nobody's team, its people's own rows; everybody at once (collective), one of them only.
+  const inTeam = Prisma.sql`(r."host_id" = ANY(${team ?? []}::int[]) AND r."appointment_id" IN (SELECT "id" FROM free))`;
   const total = q.hostId !== null
-    ? Prisma.sql`r."host_id" = ${q.hostId}`
+    ? team && q.hostId !== me
+      ? Prisma.sql`r."host_id" = ${q.hostId} AND (r."appointment_id" IN (SELECT "id" FROM mine) OR ${inTeam})`
+      : Prisma.sql`r."host_id" = ${q.hostId}`
+    : team
+      ? Prisma.sql`((r."host_id" = 0 AND r."appointment_id" IN (SELECT "id" FROM mine)) OR (r."appointment_id" NOT IN (SELECT "id" FROM mine)
+          AND (r."host_id" = ${me} OR (${inTeam} AND NOT EXISTS (SELECT 1 FROM free f WHERE f."id" = r."appointment_id" AND f.lead <> r."host_id")))))`
     : q.scope.all
       ? Prisma.sql`r."host_id" = 0`
       : Prisma.sql`((r."host_id" = 0 AND r."appointment_id" IN (SELECT "id" FROM mine)) OR (r."host_id" = ${me} AND r."appointment_id" NOT IN (SELECT "id" FROM mine)))`;
   const host = q.scope.all
     ? q.hostId !== null ? Prisma.sql`r."host_id" = ${q.hostId}` : Prisma.sql`r."host_id" > 0`
-    : Prisma.sql`r."host_id" = ${me}`;
+    : team
+      ? Prisma.sql`(${q.hostId === null || q.hostId === me ? Prisma.sql`r."host_id" = ${me}` : Prisma.sql`false`} OR (${q.hostId === null ? Prisma.sql`true` : Prisma.sql`r."host_id" = ${q.hostId}`}
+          AND r."host_id" = ANY(${team}::int[]) AND (r."appointment_id" IN (SELECT "id" FROM mine) OR r."appointment_id" IN (SELECT "id" FROM free))))`
+      : Prisma.sql`r."host_id" = ${me}`;
   const appointment = q.appointmentId === null ? Prisma.sql`true` : Prisma.sql`r."appointment_id" = ${q.appointmentId}`;
   const cap = L.breakdownRows + 1;
   const [row] = await db.$queryRaw<ReadRow[]>`
@@ -254,7 +268,15 @@ export async function readAnalytics(db: Pick<PrismaClient, '$queryRaw'>, q: Anal
         GREATEST(${q.from}::date, COALESCE(st.through + 1, ${q.from}::date), ${liveFloor}::date) AS live_from
       FROM st
     ),
-    mine AS (SELECT a."id" FROM "appointments" a WHERE a."host_id" = ${me} AND ${!q.scope.all}),
+    mine AS (SELECT a."id" FROM "appointments" a WHERE ${q.scope.all ? Prisma.sql`false` : serviceSql(who)}),
+    -- For a team only: the services of no team, and (collective) whose row stands for the meeting.
+    free AS (
+      SELECT a."id", CASE WHEN a."assignment" = 'COLLECTIVE' THEN (
+        SELECT CASE WHEN bool_or(h."user_id" = ${me}) THEN ${me}::int ELSE min(h."user_id") END
+        FROM "appointment_hosts" h WHERE h."appointment_id" = a."id" AND (h."user_id" = ${me} OR h."user_id" = ANY(${team ?? []}::int[]))
+      ) END AS lead
+      FROM "appointments" a WHERE a."group_id" IS NULL AND ${team !== null}
+    ),
     src AS (
       SELECT s."day", s."appointment_id", s."host_id", s."created", s."cancelled", s."rescheduled", s."no_show"
       FROM "booking_daily_stats" s
@@ -312,7 +334,7 @@ export async function readAnalytics(db: Pick<PrismaClient, '$queryRaw'>, q: Anal
     from: q.from,
     to: q.to,
     timezone: tz,
-    scope: q.scope.all ? 'all' : 'own',
+    scope: q.scope.all ? 'all' : team ? 'group' : 'own',
     summary,
     series,
     appointments: {items: appointments.slice(0, L.breakdownRows), more: appointments.length > L.breakdownRows},

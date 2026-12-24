@@ -9,6 +9,7 @@ import {normalizeEmail} from '../../platform/auth/input';
 import {scopeOf} from '../../platform/auth/codenames';
 import {problem} from '../../platform/guards';
 import {PERMISSIONS} from '../permissions';
+import {readReach} from '../reach';
 import {bookingRoutes} from '../routes/bookings';
 import {contactRoutes} from '../routes/contacts';
 import {staffServices} from '../staff-bookings';
@@ -168,7 +169,7 @@ const FORBIDDEN = fail(403, 'forbidden', 'The person who made this key does not 
 /** The services the key's maker may book clients into (the dashboard's "New booking" list). */
 async function services({caller}: Call, id?: number) {
   const scope = scopeOf(new Set(caller.access.permissions), PERMISSIONS.BOOKING_MANAGE);
-  return scope === 'none' ? null : staffServices(caller.db, scope === 'all', caller.viewer.id!, id);
+  return scope === 'none' ? null : staffServices(caller.db, scope === 'all', scope === 'all' ? caller.viewer.id! : await readReach(caller.db, caller.viewer.id!), id);
 }
 
 async function readBooking(call: Call, id: number): Promise<Answer> {

@@ -1,5 +1,6 @@
 import {whenText} from './booking-picker';
 import type {SlotsAnswer} from './booking';
+import {START_HEADER} from './routing';
 import {isEvery, type RepeatAnswer, type RepeatVisit} from './series';
 import {siteFetch} from '../platform/browser';
 
@@ -24,7 +25,8 @@ export interface Repeat {
 type Line = RepeatVisit & {out: boolean};
 const NOTHING: Repeat = {show: () => {}, body: () => ({}), problem: () => null, refresh: () => {}, away: () => {}};
 
-export function startRepeat(root: HTMLElement, slug: string, changed: () => void): Repeat {
+/** `asks`: what narrows whom they can meet, as the calendar sends it (`booking-ask.ts`). */
+export function startRepeat(root: HTMLElement, slug: string, changed: () => void, asks: {match: () => number | null; startToken: string | null}): Repeat {
   const box = root.querySelector<HTMLElement>('[data-repeat]');
   if (!box) return NOTHING;
   const everySelect = box.querySelector<HTMLSelectElement>('[data-repeat-every]')!;
@@ -49,15 +51,22 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     note.hidden = !text;
   };
 
+  const reading = () => ({accept: 'application/json', ...(asks.startToken ? {[START_HEADER]: asks.startToken} : {})});
+  const narrow = (query: URLSearchParams) => {
+    const place = asks.match();
+    if (place !== null) query.set('match', String(place));
+  };
+
   async function read(starts: string[] | null) {
     const mine = ++turn;
     state = 'loading';
     say('Looking at these dates…');
     const query = new URLSearchParams(starts ? {starts: starts.join(',')} : {start, every: everySelect.value, count: countSelect.value});
     if (duration) query.set('duration', String(duration));
+    narrow(query);
     let answer: RepeatAnswer | null = null;
     try {
-      const res = await siteFetch(`/site-api/repeat/${encodeURIComponent(slug)}?${query}`, {headers: {accept: 'application/json'}});
+      const res = await siteFetch(`/site-api/repeat/${encodeURIComponent(slug)}?${query}`, {headers: reading()});
       if (res.ok) answer = (await res.json()) as RepeatAnswer;
     } catch {
       // Said below.
@@ -123,10 +132,11 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     other.disabled = true;
     const day = new Intl.DateTimeFormat('en-CA', {timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit'}).format(new Date(line.start));
     const query = new URLSearchParams({from: day, to: day, tz: zone, ...(duration ? {duration: String(duration)} : {})});
+    narrow(query);
     let slots: SlotsAnswer['days'][number]['slots'] = [];
     let failed = false;
     try {
-      const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(slug)}/slots?${query}`, {headers: {accept: 'application/json'}});
+      const res = await siteFetch(`/site-api/appointments/${encodeURIComponent(slug)}/slots?${query}`, {headers: reading()});
       if (res.ok) slots = ((await res.json()) as SlotsAnswer).days.flatMap(d => d.slots);
       else failed = true;
     } catch {

@@ -13,6 +13,7 @@ import {sendMonthly} from './monthly';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
+import {purgeRoutingEntries} from './started';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
@@ -31,7 +32,7 @@ import {waitlistCleanup} from './waitlist';
  *                      automation emails that are due (src/server/automations.ts) and the webhook
  *                      deliveries that are due (src/server/webhooks/deliver.ts)
  *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
- *                      single-use links 30 days after they expire, webhook deliveries after 30 days, the files
+ *                      single-use links 30 days after they expire, webhook deliveries after 30 days, form answers after 90, the files
  *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due;
  *                      automatic emails to contacts, the one about an unfinished booking, the monthly summary
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
@@ -71,7 +72,7 @@ export const background = defineBackground({
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup]) {
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup, purgeRoutingEntries]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
   },

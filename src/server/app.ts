@@ -37,6 +37,9 @@ import {calendarRoutes} from './routes/calendars';
 import {contactRoutes} from './routes/contacts';
 import {exportRoutes} from './routes/exports';
 import {embedBookingRoutes} from './routes/embed-bookings';
+import {groupRoutes} from './routes/groups';
+import {hostTagRoutes} from './routes/host-tags';
+import {managedRoutes} from './routes/managed';
 import {hostRoutes} from './routes/hosts';
 import {limitGroupRoutes} from './routes/limit-groups';
 import {unfinishedRoutes} from './routes/unfinished';
@@ -46,10 +49,12 @@ import {oneOffLinkRoutes} from './routes/one-off-links';
 import {oneOffMeetingRoutes} from './routes/one-off-meetings';
 import {roleAccessRoutes} from './routes/role-access';
 import {roomRoutes} from './routes/rooms';
+import {routingRoutes} from './routes/routing';
 import {scheduleHolidayRoutes} from './routes/schedule-holidays';
 import {scheduleRoutes} from './routes/schedules';
 import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
+import {startRoutes} from './routes/start';
 import {timeOffRoutes} from './routes/time-off';
 import {comboRoutes} from './routes/combos';
 import {repeatRoutes} from './routes/repeat';
@@ -207,6 +212,11 @@ export const app = new Hono()
   .route('/time-off', timeOffRoutes)
   .route('/calendars', calendarRoutes)
   .route('/hosts', hostRoutes)
+  .route('/groups', groupRoutes)
+  .route('/templates', managedRoutes)
+  .route('/host-tags', hostTagRoutes)
+  .route('/routing', routingRoutes)
+  .route('/start', startRoutes)
   .route('/services', serviceRoutes)
   .route('/automations', automationRoutes)
   .route('/notice-addresses', noticeAddressRoutes)

@@ -9,8 +9,9 @@ import {ApiError} from '../api';
 import {bookingApi, type PollPayload} from '../booking-api';
 import {copyText, formatDay, formatTime, formatWhen, localDateKey, LOCATION_LABELS} from '../booking-shared';
 import {addDays} from '../calendar-dates';
-import {browserTimeZone, hostsQuery, pollFreeQuery, pollQuery, pollsQuery} from '../queries';
+import {browserTimeZone, pollFreeQuery, pollQuery, pollsQuery} from '../queries';
 import {useMe} from '../shared';
+import {useHostChoices} from '../team-api';
 import {Badge, Button, Card, Checkbox, Drawer, EmptyState, ErrorNote, Field, FormGroup, IconButton, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
 import {today} from './time-picker';
 
@@ -98,7 +99,7 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
   const all = Boolean(me.data?.abilities.manageAppointments);
   const queryClient = useQueryClient();
   const toast = useToast();
-  const hosts = useQuery({...hostsQuery, enabled: open && all && Boolean(me.data?.abilities.manageUsers)});
+  const hosts = useHostChoices(all && Boolean(me.data?.abilities.manageUsers), open);
   const [times, setTimes] = useState<string[]>([]);
   const [timesError, setTimesError] = useState<string>();
   const [showNames, setShowNames] = useState(false);
@@ -192,7 +193,7 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
             <input {...form.field('value')} type={VALUE[place]!.type} autoComplete="off" maxLength={L.url} />
           </Field>
         )}
-        {all && (hosts.data?.users.length ?? 0) > 1 && (
+        {hosts.canPick && (hosts.data?.users.length ?? 0) > 1 && (
           <Field id="f-hostId" label="Whose hours" error={form.error('hostId')}>
             <Select
               {...form.field('hostId')}

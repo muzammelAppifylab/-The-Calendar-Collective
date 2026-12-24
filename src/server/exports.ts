@@ -25,6 +25,7 @@ import {
 } from './booking-queries';
 import {handleOf, listContacts, parseContactFilter} from './contact-queries';
 import type {Handle} from './contact-store';
+import {asReach, reachKey, readReach, type Reach, serviceSql, type Who} from './reach';
 
 /**
  * CSV exports (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md has the routes). A request saves a
@@ -117,6 +118,8 @@ type Row = {
   error: string | null;
   /** `own`: the appointments the requester hosted among its rows' (empty for `all`). */
   appointment_ids: number[];
+  /** `own`: the team it was built for (`reachKey`); '' = none. */
+  reach_key: string;
   created_at: Date;
   finished_at: Date | null;
 };
@@ -135,6 +138,7 @@ const rowSelect = {
   fileId: true,
   error: true,
   appointmentIds: true,
+  reachKey: true,
   createdAt: true,
   finishedAt: true,
 } as const;
@@ -153,6 +157,7 @@ const toRow = (r: Prisma.BookingExportGetPayload<{select: typeof rowSelect}>): R
   file_id: r.fileId,
   error: r.error,
   appointment_ids: r.appointmentIds ?? [],
+  reach_key: r.reachKey,
   created_at: r.createdAt,
   finished_at: r.finishedAt,
 });
@@ -169,17 +174,19 @@ export async function newestExport(db: PrismaClient, where: Prisma.BookingExport
 }
 
 /**
- * Of `among` (or, null, of every appointment), the ones `me` hosts now: its host, or in its pool (any
- * `appointment_hosts` row), as `_own` reaches an appointment's bookings. ONE statement, on the primary keys and
+ * Of `among` (or, null, of every appointment), the ones `who` hosts now: its host, or in its pool (any
+ * `appointment_hosts` row), as `_own` reaches an appointment's bookings; and their teams' (`reach.ts`). ONE statement, on the primary keys and
  * `appointment_hosts(user_id)`; at most 1,000.
  */
-export async function hostedAppointments(db: PrismaClient, me: number, among: number[] | null): Promise<number[]> {
+export async function hostedAppointments(db: PrismaClient, who: Who, among: number[] | null): Promise<number[]> {
+  const {me, groups, hosts} = asReach(who);
   const only = among ? Prisma.sql`AND a."id" = ANY(${among}::int[])` : Prisma.empty;
   const onlyPool = among ? Prisma.sql`AND ah."appointment_id" = ANY(${among}::int[])` : Prisma.empty;
   const rows = await db.$queryRaw<Array<{id: number}>>`
-    SELECT a."id" FROM "appointments" a WHERE a."host_id" = ${me} ${only}
+    SELECT a."id" FROM "appointments" a WHERE ${serviceSql(who)} ${only}
     UNION
     SELECT ah."appointment_id" FROM "appointment_hosts" ah WHERE ah."user_id" = ${me} ${onlyPool}
+    ${groups.length ? Prisma.sql`UNION SELECT ah."appointment_id" FROM "appointment_hosts" ah JOIN "appointments" a ON a."id" = ah."appointment_id" WHERE a."group_id" IS NULL AND ah."user_id" = ANY(${[...hosts]}::int[]) ${onlyPool}` : Prisma.empty}
     ORDER BY 1 LIMIT 1000`;
   return rows.map(r => r.id);
 }
@@ -247,11 +254,11 @@ type ExportBooking = Prisma.BookingGetPayload<{select: typeof exportSelect}>;
  * The Bookings list, 1,000 rows a batch: TWO statements a batch (the bookings; their bookers' and hosts' names).
  * Each row's appointment goes in `seen`.
  */
-async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Set<number>): AsyncGenerator<Batch> {
+async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: number, seen: Set<number>): AsyncGenerator<Batch> {
   const parsed = parseAdminFilter((r.filter ?? {}) as Record<string, unknown>);
   if ('fields' in parsed) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
   const full = r.full_emails;
-  const {where, order} = await adminBookingsWhere(db, parsed, {all: r.scope === 'all', me: r.user_id, fullEmails: full, now: new Date(r.created_at)});
+  const {where, order} = await adminBookingsWhere(db, parsed, {all: r.scope === 'all', me: who, fullEmails: full, now: new Date(r.created_at)});
   let after: {at: Date; id: number} | null = null;
   let left = limit;
   while (left > 0) {
@@ -316,11 +323,11 @@ async function* bookingBatches(db: PrismaClient, r: Row, limit: number, seen: Se
 type ContactFields = {id: number; name: string; kind: string}[];
 
 /** The Contacts list, 1,000 people a batch: ONE statement a batch, and one for their own fields when the owner has any. */
-async function* contactBatches(db: PrismaClient, r: Row, limit: number, fields: ContactFields): AsyncGenerator<Batch> {
+async function* contactBatches(db: PrismaClient, r: Row, who: Reach, limit: number, fields: ContactFields): AsyncGenerator<Batch> {
   const filter = parseContactFilter((r.filter ?? {}) as Record<string, unknown>);
   if ('fields' in filter) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
   const all = r.scope === 'all';
-  const scope = scopeSql(all, r.user_id);
+  const scope = scopeSql(all, who);
   const names = new Map((await db.contactList.findMany({select: {id: true, name: true}, take: 100})).map(l => [l.id, l.name]));
   let cursor: Handle | null = null;
   let left = limit;
@@ -363,6 +370,8 @@ export interface ExportResult {
   fileId: string;
   /** `own`: the appointments the requester hosts among the rows' (contacts: every one they host); `all`: empty. */
   appointmentIds: number[];
+  /** `own`: the team the rows were read for (`reachKey`). */
+  reachKey: string;
   /** How long each batch took to read and write (ms). */
   batchMs: number[];
 }
@@ -375,10 +384,12 @@ export interface ExportResult {
 export async function buildExport(db: PrismaClient, r: Row, requestUrl: string | URL, startedAt = Date.now()): Promise<ExportResult> {
   const start = exportDeps.now();
   const encoder = new TextEncoder();
+  // Whose rows: the requester's own, and the teams they look after NOW (kept on the row: the download asks again).
+  const who = await readReach(db, r.user_id);
   const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
   const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : BOOKING_HEADER))];
   const seen = new Set<number>();
-  const batches = r.kind === 'contacts' ? contactBatches(db, r, L.maxRows + 1, own) : bookingBatches(db, r, L.maxRows + 1, seen);
+  const batches = r.kind === 'contacts' ? contactBatches(db, r, who, L.maxRows + 1, own) : bookingBatches(db, r, who, L.maxRows + 1, seen);
   const batchMs: number[] = [];
   let rows = 0;
   let bytes = chunks[0]!.byteLength;
@@ -413,7 +424,7 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   try {
     [grant, appointmentIds] = await Promise.all([
       exportDeps.createUpload(requestUrl, {name: r.file_name, contentType: 'text/csv', size: body.size, visibility: 'private'}),
-      r.scope === 'all' ? [] : r.kind === 'contacts' ? hostedAppointments(db, r.user_id, null) : seen.size ? hostedAppointments(db, r.user_id, [...seen]) : [],
+      r.scope === 'all' ? [] : r.kind === 'contacts' ? hostedAppointments(db, who, null) : seen.size ? hostedAppointments(db, who, [...seen]) : [],
       r.file_id ? exportDeps.deleteFile(requestUrl, r.file_id).catch(() => undefined) : undefined,
     ]);
   } catch (error) {
@@ -442,7 +453,7 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
     await exportDeps.deleteFile(requestUrl, fileId).catch(() => undefined);
     throw error;
   }
-  return {rows, bytes: body.size, truncated, fileId, appointmentIds, batchMs};
+  return {rows, bytes: body.size, truncated, fileId, appointmentIds, reachKey: r.scope === 'all' ? '' : await reachKey(who), batchMs};
 }
 
 /** Non-personal words about the filter for the audit log: never the search text, only whether there was one. */
@@ -480,7 +491,7 @@ export async function runExportJob(db: PrismaClient, data: unknown, job: Pick<Jo
   }
   const {count} = await db.bookingExport.updateMany({
     where: {id, status: 'running'},
-    data: {status: 'ready', rows: result.rows, bytes: result.bytes, truncated: result.truncated, fileId: result.fileId, appointmentIds: result.appointmentIds, finishedAt: new Date()},
+    data: {status: 'ready', rows: result.rows, bytes: result.bytes, truncated: result.truncated, fileId: result.fileId, appointmentIds: result.appointmentIds, reachKey: result.reachKey, finishedAt: new Date()},
   });
   if (!count) {
     // Another run finished it meanwhile: this file is one too many.

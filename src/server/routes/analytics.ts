@@ -3,12 +3,12 @@ import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {ANALYTICS_LIMITS as L} from '../../lib/analytics';
-import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import type {Viewer} from '../../platform/types';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {type AnalyticsScope, rangeLength, readAnalytics, statsToday} from '../analytics';
 import {PERMISSIONS} from '../permissions';
 import {readPopularTimes} from '../popular-times';
 import {readRatings} from '../ratings';
+import {reachesHost, reachOf} from '../reach';
 import {addDays, isCalendarDate} from '../slots';
 
 /**
@@ -26,8 +26,8 @@ import {addDays, isCalendarDate} from '../slots';
  *       (src/server/ratings.ts)
  *
  * Holders of `site:booking:read` see every booking; `site:booking:read_own` only the bookings of appointments
- * they host or were booked with (as the bookings list), and only themselves in the per-host table. With
- * `_own`, `hostId` may only be their own id (another host: 404, no oracle).
+ * they host or were booked with (as the bookings list), and only themselves in the per-host table; an admin of a team
+ * sees that team's too (`reach.ts`). With `_own`, `hostId` may only be somebody they reach (another host: 404, no oracle).
  * One database statement (the rollup's past days and today counted live, together); private, never cached
  * on the server (it is per viewer, read rarely, and today changes by the minute): the dashboard keeps it 30 s.
  */
@@ -70,9 +70,9 @@ const analyticsQuery = validator('query', (value, c) => {
 
 /** What the viewer may count: every booking, or their own; null: they asked for another host's. */
 async function scopeOf(c: Context, hostId: number | null): Promise<AnalyticsScope | null> {
-  const me = (c.var as {viewer: Viewer}).viewer.id!;
-  if ((await permissionScope(c, PERMISSIONS.BOOKING_READ)) === 'all') return {all: true};
-  return hostId === null || hostId === me ? {all: false, me} : null;
+  const reach = await reachOf(c, PERMISSIONS.BOOKING_READ);
+  if (reach.all) return {all: true};
+  return hostId === null || reachesHost(reach, hostId) ? {all: false, me: reach} : null;
 }
 const noHost = (c: Context) => c.json(problem('not_found', 'No such host.'), 404);
 

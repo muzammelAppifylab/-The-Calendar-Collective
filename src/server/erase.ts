@@ -62,6 +62,8 @@ export async function eraseClient(db: PrismaClient, handle: Handle): Promise<Era
       pe AS (UPDATE "package_entries" SET "note" = NULL WHERE "client_package_id" = ANY(${packages}::int[]) AND "note" IS NOT NULL),
       rt AS (UPDATE "booking_ratings" SET "comment" = '', "updated_at" = now() WHERE "booking_id" = ANY(${ids}::int[])),
       g AS (DELETE FROM "booking_guests" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
+      -- What they answered on the way to a booking (or to none).
+      re AS (DELETE FROM "routing_entries" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
       d AS (
         DELETE FROM "webhook_deliveries"
         WHERE "subscription_id" IN (SELECT "id" FROM "webhook_subscriptions") AND "booking_id" = ANY(${ids}::int[])

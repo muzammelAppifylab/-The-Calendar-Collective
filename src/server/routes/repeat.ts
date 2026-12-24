@@ -1,10 +1,13 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
+import {START_HEADER} from '../../lib/routing';
 import {isEvery, SERIES_LIMITS} from '../../lib/series';
 import {problem, withDb} from '../../platform/guards';
 import {checkRepeat, parseStarts, repeatMax, repeatStarts} from '../booking-sets';
+import {matchOption, narrow} from '../match';
 import {bookingSpan} from '../slots';
+import {startedBy} from '../started';
 import {loadLiveAppointment, slotRulesOf} from './appointments';
 import {invalid} from './bookings';
 
@@ -12,17 +15,19 @@ import {invalid} from './bookings';
  * The dates of a repeat, before it is booked (`POST /site-api/bookings` with `repeat`), for a service whose clients may:
  *   GET /site-api/repeat/:slug?start=&every=WEEK|TWO_WEEKS|MONTH&count=&duration=   the first time, and how it goes on
  *   GET /site-api/repeat/:slug?starts=<ISO>,<ISO>,…&duration=                       these times (one was changed)
+ * `match` and the form somebody came from say whom they can meet, as for the times (match.ts).
  * Says of each only what the calendar of the page says too: free, taken, or not a time people can book.
  */
 const repeatQuery = validator('query', (value, c) => {
   const duration = value.duration ? Number(value.duration) : null;
+  const match = typeof value.match === 'string' && /^\d{1,3}$/.test(value.match) ? Number(value.match) : null;
   const given = typeof value.starts === 'string' && value.starts.length <= SERIES_LIMITS.max * 41 ? parseStarts(value.starts.split(',')) : undefined;
-  if (value.starts !== undefined) return given ? {duration, starts: given, start: null} : c.json(invalid({repeat: 'Choose the dates again.'}), 422);
+  if (value.starts !== undefined) return given ? {duration, match, starts: given, start: null} : c.json(invalid({repeat: 'Choose the dates again.'}), 422);
   const start = typeof value.start === 'string' && value.start.length <= 40 ? new Date(value.start) : new Date(NaN);
   const count = Number(value.count);
   const every = value.every;
   if (Number.isNaN(start.getTime()) || !isEvery(every) || !Number.isInteger(count) || count < SERIES_LIMITS.min || count > SERIES_LIMITS.max) return c.json(invalid({repeat: 'Choose how often, and how many times.'}), 422);
-  return {duration, starts: null, start, every, count};
+  return {duration, match, starts: null, start, every, count};
 });
 
 export const repeatRoutes = new Hono().get('/:slug', repeatQuery, withDb, async c => {
@@ -39,5 +44,7 @@ export const repeatRoutes = new Hono().get('/:slug', repeatQuery, withDb, async 
   const starts = q.starts ?? repeatStarts(a.timezone, q.start, q.every, q.count);
   if (starts.length > max) return c.json(invalid({repeat: `Book at most ${max} visits at once.`}), 422);
   c.header('Cache-Control', 'no-store');
-  return c.json(await checkRepeat(c.var.db, a, starts, durationMin, now));
+  const matched = await narrow(c.var.db, a, matchOption(a, q.match), (await startedBy(c.var.db, c.req.header(START_HEADER), a.id))?.ask);
+  if ('nobody' in matched) return c.json(problem('no_match', matched.nobody), 409);
+  return c.json(await checkRepeat(c.var.db, matched.a, starts, durationMin, now));
 });
