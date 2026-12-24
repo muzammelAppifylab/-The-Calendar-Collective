@@ -33,4 +33,6 @@ export const otherErrors: Same<typeof source> = {
   'err.wait.gone': 'Ya no estás en esta lista de espera.',
   'err.room.gone': 'Esta sala no existe. Pide el enlace otra vez.',
   'err.room.down': 'Las reuniones no responden. Inténtalo de nuevo en un minuto.',
+
+  'err.start.gone': 'Este formulario no existe.',
 };

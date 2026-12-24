@@ -8,6 +8,7 @@ import {carriedValues, type PublicForm, ROUTING_LIMITS as L, type StartAnswer} f
 import type {PrismaClient} from '../../platform/db';
 import {problem, withDb} from '../../platform/guards';
 import {newManageToken} from '../booking-notices';
+import {answerIn} from '../client-language';
 import {decide, formSelect, toForm} from '../routing';
 import {startedBy} from '../started';
 import {loadLiveAppointment} from './appointments';
@@ -25,7 +26,7 @@ import {overLimit, parseAnswers, tooMany} from './bookings';
  */
 
 const objectOf = (raw: unknown) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-const noForm = (c: Context) => c.json(problem('not_found', 'No such form.'), 404);
+const noForm = (c: Context) => c.json(problem('not_found', answerIn(c)('err.start.gone')), 404);
 
 export const startBody = validator('json', (value, c) => {
   const v = objectOf(value);
@@ -54,7 +55,7 @@ export async function start(c: Context, db: PrismaClient, input: {form: string; 
   const [over, form] = await Promise.all([overLimit(c, db, {kind: 'start'}), loadLiveForm(db, input.form)]);
   if (over) return tooMany(c);
   if (!form) return noForm(c);
-  const {answers, fields} = parseAnswers(form.questions, input.answers);
+  const {answers, fields} = parseAnswers(form.questions, input.answers, answerIn(c));
   if (Object.keys(fields).length) return c.json({...problem('invalid_input', Object.values(fields)[0]!), fields}, 422);
   let d = await decide(db, form, answers);
   const {token, hash} = await newManageToken();

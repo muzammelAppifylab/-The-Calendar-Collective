@@ -15,9 +15,10 @@ import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings, PublicHost} from '../../lib/booking';
-import {sayWith, themeAttr} from '../../lib/booking-page';
+import {themeAttr} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -43,14 +44,17 @@ const bio = host?.bio
   .map(p => p.trim())
   .filter(Boolean)
   .slice(0, 6) ?? [];
+// No script of this page says anything.
+const language = pageLanguage(Astro.request, contact?.settings, null, []);
+const {t} = language;
 const description = host
-  ? host.bio.trim().slice(0, 155) || `Book a time with ${host.name}: ${host.appointments.length} ${host.appointments.length === 1 ? 'way' : 'ways'} to meet.`
+  ? host.bio.trim().slice(0, 155) || t('host.ways', {name: host.name, count: host.appointments.length})
   : '';
 ---
 
 {
   host ? (
-    <Base site={site} viewer={viewer} title={`Book a time with ${host.name}`} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)}>
+    <Base site={site} viewer={viewer} title={t('host.title', {name: host.name})} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">
@@ -59,7 +63,7 @@ const description = host
               <div>
                 <h1 class="host-name">{host.name}</h1>
                 <p class="host-zone">
-                  <Icon name="globe" size={14} /> Times shown in your own time zone when you book
+                  <Icon name="globe" size={14} /> {t('host.zone')}
                 </p>
               </div>
             </header>
@@ -69,22 +73,22 @@ const description = host
               </div>
             )}
 
-            <ServiceList title={sayWith(contact?.settings)('Appointments')} items={host.appointments} />
+            <ServiceList title={language.own('host.list')} items={host.appointments} t={t} />
           </div>
         </div>
       </main>
     </Base>
   ) : missing ? (
-    <Base site={site} viewer={viewer} title="Page not found" noindex>
-      <NotFound site={site} />
+    <Base site={site} viewer={viewer} title={t('missing.title')} noindex bare={!language.plain} language={language}>
+      <NotFound site={site} t={t} />
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Booking</p>
-        <h1 class="t-display-m">This page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('word.booking')}</p>
+        <h1 class="t-display-m">{t('page.down')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

@@ -1,4 +1,6 @@
 import type {Assignment, LocationKind} from './booking';
+import {dateTag} from './i18n/dates';
+import type {Say} from './i18n/translate';
 import type {LengthPrice} from './prices';
 
 /** The most services `/services/` lists (one page, one query; a business has a handful). */
@@ -30,9 +32,9 @@ export interface ServiceListItem {
  * `["Maya", "Sam", "Priya"]` → `Maya, Sam and Priya`; a round-robin service, or one without a host → `One of our team`;
  * with fixed hosts → `Maya and one of our team`.
  */
-export function serviceHosts(service: Pick<ServiceListItem, 'assignment' | 'hosts'>): string {
+export function serviceHosts(service: Pick<ServiceListItem, 'assignment' | 'hosts'>, t?: Say): string {
   const {hosts} = service;
-  if (service.assignment === 'ROUND_ROBIN' || hosts.length === 0) return 'One of our team';
-  if (service.assignment === 'FIXED_ROTATING') return `${hosts.join(', ')} and one of our team`;
-  return hosts.length === 1 ? hosts[0]! : `${hosts.slice(0, -1).join(', ')} and ${hosts.at(-1)}`;
+  if (service.assignment === 'ROUND_ROBIN' || hosts.length === 0) return t ? t('services.team') : 'One of our team';
+  if (service.assignment === 'FIXED_ROTATING') return t ? t('services.andTeam', {names: hosts.join(t('comma'))}) : `${hosts.join(', ')} and one of our team`;
+  return new Intl.ListFormat(dateTag(t)).format(hosts);
 }

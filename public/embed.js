@@ -156,7 +156,8 @@
       css(frame, {width: '100%', height: '100%', border: '0', 'border-radius': '16px', background: 'transparent'});
       var shut = document.createElement('button');
       shut.type = 'button';
-      shut.setAttribute('aria-label', 'Close');
+      // Only this script's own word; everything else in the overlay is the site's page.
+      shut.setAttribute('aria-label', {es: 'Cerrar', ar: '\u0625\u063a\u0644\u0627\u0642'}[(script.dataset.lang || '').slice(0, 2).toLowerCase()] || 'Close');
       shut.appendChild(icon(['M18 6 6 18M6 6l12 12']));
       css(shut, {
         position: 'absolute',

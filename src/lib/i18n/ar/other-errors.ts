@@ -33,4 +33,6 @@ export const otherErrors: Same<typeof source> = {
   'err.wait.gone': 'لم تعد على قائمة الانتظار هذه.',
   'err.room.gone': 'هذه الغرفة غير موجودة. اطلب الرابط من جديد.',
   'err.room.down': 'خدمة الاجتماعات لا تستجيب. حاول مرة أخرى بعد دقيقة.',
+
+  'err.start.gone': 'هذا النموذج غير موجود.',
 };

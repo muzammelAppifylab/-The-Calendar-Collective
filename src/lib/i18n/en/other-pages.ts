@@ -170,4 +170,33 @@ export const otherPages = {
   'address.stop': 'To stop them, ask whoever runs this site to remove the address.',
   'address.text': 'This site would like to email you about its bookings. Nothing is sent until you agree.',
   'address.yes': 'Yes, send them here',
+
+  // A form that sends people to the right place, and an address without a page.
+  'start.go': 'Continue',
+  'start.noscript': 'Turn on JavaScript to send this form.',
+  'start.again': 'Change my answers',
+  'start.notFound': 'Form not found',
+  'start.gone': 'This form isn’t available',
+  'start.down': 'This form isn’t available right now',
+  'start.goneText': 'The link may be old or the form closed.',
+  'page.down': 'This page is not available right now',
+  'missing.title': 'Page not found',
+  'missing.none': 'This page does not exist',
+  'missing.text': 'The page you were looking for isn’t part of {name}.',
+  'missing.site': 'this site',
+
+  // A host’s page, a team’s, and everything that can be booked.
+  'host.title': 'Book a time with {name}',
+  'host.ways': {one: 'Book a time with {name}: {count} way to meet.', other: 'Book a time with {name}: {count} ways to meet.'},
+  'host.zone': 'Times shown in your own time zone when you book',
+  'host.list': 'Appointments',
+  'host.empty': 'Nothing to book here right now. Check back soon.',
+  'host.people': 'People',
+  'services.title': 'Book an appointment',
+  'services.description': 'Choose a service, see how long it takes and what it costs, and pick a time that suits you.',
+  'services.text': 'Choose a service, then a time. Times are shown in your own time zone.',
+  'services.list': 'Services',
+  'services.events': 'See our events',
+  'services.team': 'One of our team',
+  'services.andTeam': '{names} and one of our team',
 } as const satisfies Catalogue;

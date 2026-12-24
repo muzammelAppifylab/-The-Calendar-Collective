@@ -39,4 +39,7 @@ export const otherErrors = {
   'err.wait.gone': 'You are not on this waiting list any more.',
   'err.room.gone': 'This room does not exist. Ask for the link again.',
   'err.room.down': 'Meetings aren’t answering. Try again in a minute.',
+
+  // A form that sends people to the right place.
+  'err.start.gone': 'No such form.',
 } as const satisfies Catalogue;

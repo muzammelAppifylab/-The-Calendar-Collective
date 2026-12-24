@@ -199,8 +199,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       </main>
     </Base>
   ) : missing ? (
-    <Base site={site} viewer={viewer} title="Page not found" noindex>
-      <NotFound site={site} />
+    <Base site={site} viewer={viewer} title={t('missing.title')} noindex bare={!language.plain} language={language}>
+      <NotFound site={site} t={t} />
     </Base>
   ) : (
     <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>

@@ -31,4 +31,10 @@ export const scripts = {
   'waiting.left': 'You left the waiting list',
   'waiting.leftText': 'We won’t email you about it any more.',
   'address.done': 'This address gets booking emails',
+
+  // A form that sends people to the right place (start-flow.ts).
+  'start.tick': 'Tick this box to go on.',
+  'start.sending': 'One moment…',
+  'start.failed': 'Something went wrong. Try again.',
+  'start.found': 'We found the right place for you. It opens in a new tab.',
 } as const satisfies Catalogue;
