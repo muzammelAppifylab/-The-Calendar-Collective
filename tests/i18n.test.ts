@@ -7,15 +7,17 @@ import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cut
 import {emailRefusal} from '../src/lib/booking-page';
 import {joinWords} from '../src/lib/choose-hosts';
 import {eventDay, eventHour, eventWhen, zoneText} from '../src/lib/events';
+import {formatDate} from '../src/lib/format';
 import {texts as ar} from '../src/lib/i18n/ar';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
+import {texts as fr} from '../src/lib/i18n/fr';
 import {chooseLanguage, fromHeader, LANGS, type Lang, languageOf, offered, offeredOne} from '../src/lib/i18n/languages';
 import {type Entry, fill, type LanguageTexts, translator} from '../src/lib/i18n/translate';
 import {toPayText} from '../src/lib/prices';
 import {bookingLanguage, clientLanguage, english, pageLanguage} from '../src/server/client-language';
 
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr};
 const OTHERS = LANGS.filter(lang => lang !== 'en');
 const keys = Object.keys(en.all);
 const wordings = (entry: Entry) => (typeof entry === 'string' ? [entry] : Object.values(entry));
@@ -143,6 +145,26 @@ describe('saying a text', () => {
     expect(clientLanguage('es').t('mail.change.host')).toBe('Si cambian tus planes, contacta con tu anfitrión.');
     // English: the sentence, not what is put into it.
     expect(clientLanguage('en', {wordHost: 'coach', wordGuest: null, wordEvent: null}).own('mail.hostNow', {name: 'The Host'})).toBe('Your coach is now The Host.');
+  });
+
+  // One sentence with the owner's word, one plural, one date: `\u00a0` is the space French puts before a colon.
+  it.each([
+    {
+      lang: 'fr',
+      own: {wordHost: 'coach', wordGuest: 'accompagnatrice'},
+      host: ['mail.hostCalls', 'Téléphone\u00a0: votre coach vous appelle.'],
+      guests: 'Accompagnatrices',
+      days: {0: '0 jour', 1: '1 jour', 2: '2 jours'},
+      date: '4 janvier 2027',
+    },
+  ] as const)('says a role word, a number and a date in $lang', ({lang, own, host, guests, days, date}) => {
+    const {t} = clientLanguage(lang, {...own, wordEvent: null});
+    expect(t(host[0])).toBe(host[1]);
+    expect(t('guests.title')).toBe(guests);
+    for (const [count, said] of Object.entries(days)) expect(t('span.days', {count: Number(count)})).toBe(said);
+    const pkg = {name: 'Yoga', date: formatDate('2027-01-04T10:00:00Z', t.tag)};
+    expect(pkg.date).toBe(date);
+    expect(t('err.pkgOver', pkg)).toContain(date);
   });
 
   it('keeps the direction of names in Arabic, never inside a link or a number', () => {
