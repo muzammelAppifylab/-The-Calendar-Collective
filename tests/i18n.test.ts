@@ -13,13 +13,14 @@ import {texts as de} from '../src/lib/i18n/de';
 import {texts as en} from '../src/lib/i18n/en';
 import {texts as es} from '../src/lib/i18n/es';
 import {texts as fr} from '../src/lib/i18n/fr';
+import {texts as itTexts} from '../src/lib/i18n/it';
 import {texts as ptBR} from '../src/lib/i18n/pt-BR';
 import {chooseLanguage, fromHeader, LANGS, type Lang, languageOf, offered, offeredOne} from '../src/lib/i18n/languages';
 import {type Entry, fill, type LanguageTexts, translator} from '../src/lib/i18n/translate';
 import {toPayText} from '../src/lib/prices';
 import {bookingLanguage, clientLanguage, english, pageLanguage} from '../src/server/client-language';
 
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR, it: itTexts};
 const OTHERS = LANGS.filter(lang => lang !== 'en');
 const keys = Object.keys(en.all);
 const wordings = (entry: Entry) => (typeof entry === 'string' ? [entry] : Object.values(entry));
@@ -174,6 +175,14 @@ describe('saying a text', () => {
       guests: 'Acompanhantes',
       days: {0: '0 dia', 1: '1 dia', 2: '2 dias'},
       date: '4 de janeiro de 2027',
+    },
+    {
+      lang: 'it',
+      own: {wordHost: 'terapeuta', wordGuest: 'accompagnatrice'},
+      host: 'Ora a riceverla sarà Ben (terapeuta).',
+      guests: 'Accompagnatrici',
+      days: {0: '0 giorni', 1: '1 giorno', 2: '2 giorni'},
+      date: '4 gennaio 2027',
     },
   ] as const)('says a role word, a number and a date in $lang', ({lang, own, host, guests, days, date}) => {
     const {t} = clientLanguage(lang, {...own, wordEvent: null});

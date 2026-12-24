@@ -7,6 +7,7 @@ import {texts as de} from '../lib/i18n/de';
 import {texts as en} from '../lib/i18n/en';
 import {texts as es} from '../lib/i18n/es';
 import {texts as fr} from '../lib/i18n/fr';
+import {texts as it} from '../lib/i18n/it';
 import {texts as ptBR} from '../lib/i18n/pt-BR';
 import {chooseLanguage, dirOf, englishOnly, type Lang, LANG_HEADER, LANG_PARAM, type LanguageSettings, offered, offeredOne, SOURCE} from '../lib/i18n/languages';
 import type {PageTexts} from '../lib/i18n/page';
@@ -18,7 +19,7 @@ import {type Catalogue, type LanguageTexts, type Roles, type Say, translator} fr
  *
  * Never kept in a cache: the texts are code, and which language a visitor gets is read from their own request each time.
  */
-const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR};
+const TEXTS: Record<Lang, LanguageTexts> = {en, es, ar, fr, de, 'pt-BR': ptBR, it};
 
 /** What a client reads: a text in their language (`t`), and what puts the owner's words into an English sentence (`say`). */
 export interface ClientLanguage {
