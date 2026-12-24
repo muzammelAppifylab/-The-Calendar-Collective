@@ -26,6 +26,8 @@ import '../styles/global.css';
 
 import {ClientRouter} from 'astro:transitions';
 
+import ClientTexts from '../components/booking/ClientTexts.astro';
+import LanguageSelect from '../components/booking/LanguageSelect.astro';
 import BrandMark from '../components/BrandMark.astro';
 import MeadowRiseFooter from '../components/ui/meadow-rise-footer';
 import {FOOTER, NAV, SITE, withName} from '../content/site';
@@ -34,6 +36,7 @@ import {initials} from '../lib/format';
 import {absoluteUrl, type JsonLd, jsonLdText, siteJsonLd} from '../lib/seo';
 import {backendOnly} from '../platform/backend-only';
 import {config} from '../platform/config';
+import type {PageLanguage} from '../server/client-language';
 
 interface Props {
   site: Site | null;
@@ -74,6 +77,10 @@ interface Props {
   privacyUrl?: string | null;
   /** `light` (default), `dark`, or null: as the visitor's own device is set. The booking pages' (Booking settings). */
   theme?: 'light' | 'dark' | null;
+  /** The language of a client page (`pageLanguage`); none = the site's own. Its texts for the scripts come with it. */
+  language?: PageLanguage;
+  /** Where the choice of another language is saved too: a booking's own address. */
+  languageSave?: string;
 }
 
 const {
@@ -94,7 +101,10 @@ const {
   bare = false,
   privacyUrl = null,
   theme = 'light',
+  language,
+  languageSave,
 } = Astro.props;
+const schedulingBy = language ? language.t('page.schedulingBy', {name: '{name}'}) : 'Scheduling by {name}';
 const name = site?.name ?? SITE.name;
 // Backend only: no public pages, so no menu of them, and "home" is the dashboard.
 const nav = backendOnly ? [] : NAV;
@@ -123,7 +133,7 @@ const structured = indexable
 ---
 
 <!doctype html>
-<html lang={SITE.lang} data-theme={theme ?? undefined}>
+<html lang={language && !language.plain ? language.lang : SITE.lang} dir={language?.dir === 'rtl' ? 'rtl' : undefined} data-theme={theme ?? undefined}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -158,7 +168,8 @@ const structured = indexable
     <ClientRouter />
   </head>
   <body class="is-site" data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
-    <a class="skip-link" href="#main">Skip to content</a>
+    <a class="skip-link" href="#main">{language ? language.t('page.skip') : 'Skip to content'}</a>
+    {language && <ClientTexts language={language} />}
     {!bare && (
     <header class="site-header">
       <div class="wrap site-header-inner">
@@ -218,9 +229,10 @@ const structured = indexable
       <footer class="bare-footer">
         <a href="/" class="bare-footer-brand" data-astro-prefetch>
           <BrandMark site={site} />
-          <span data-brand-text="Scheduling by {name}">Scheduling by {name}</span>
+          <span data-brand-text={schedulingBy}>{schedulingBy.replace('{name}', () => name)}</span>
         </a>
-        {privacyUrl && <a href={privacyUrl} rel="noopener noreferrer" target="_blank">Privacy</a>}
+        {privacyUrl && <a href={privacyUrl} rel="noopener noreferrer" target="_blank">{language ? language.t('page.privacy') : 'Privacy'}</a>}
+        {language && language.langs.length > 1 && (languageSave || !language.kept) && <LanguageSelect language={language} save={languageSave} />}
       </footer>
     ) : (
     <MeadowRiseFooter

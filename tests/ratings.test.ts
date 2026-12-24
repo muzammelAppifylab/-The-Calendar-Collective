@@ -15,6 +15,7 @@ describe('ratings', () => {
 
   it('reads in words', () => {
     expect([averageText(4.76), averageText(5), averageText(3.04)]).toEqual(['4.8', '5', '3']);
+    expect([averageText(4.76, 'de'), averageText(5, 'fr'), averageText(4.76, 'ar-u-ca-gregory-nu-latn')]).toEqual(['4,8', '5', '4.8']);
     expect(starsText(2)).toBe('2 of 5 · Not good');
   });
 });

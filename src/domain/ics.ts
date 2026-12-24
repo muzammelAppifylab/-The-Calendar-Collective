@@ -16,6 +16,7 @@
  * RFC 5545: CRLF line ends, TEXT escaping of `\ ; ,` and new lines, folding at 75 octets in UTF-8
  * without splitting a character.
  */
+import type {Say} from '../lib/i18n/translate';
 
 export const ICS_PRODID = '-//The Calendar Collective//Booking//EN';
 const MAX_LINE_OCTETS = 75;
@@ -144,6 +145,8 @@ export function googleCalendarUrl(input: GoogleCalendarInput): string {
 }
 
 export interface BookingIcsInput {
+  /** The client's language: what the two links are called; none = English. */
+  t?: Say;
   id: number;
   /** `CONFIRMED`, `CANCELLED`, `NO_SHOW`… a CANCELLED booking's file cancels the entry. */
   status: string;
@@ -178,7 +181,7 @@ export function joinIcs(files: readonly string[]): string {
 /** The calendar file of one booking, as its invitee's link (or a guest's) serves it. */
 export function bookingIcs(b: BookingIcsInput): string {
   const cancelled = b.status === 'CANCELLED';
-  const description = [!cancelled && b.text ? `${b.text}\n` : null, !cancelled && b.joinUrl ? `Join: ${b.joinUrl}` : null, b.manageUrl ? `Change or cancel: ${b.manageUrl}` : null].filter(Boolean).join('\n');
+  const description = [!cancelled && b.text ? `${b.text}\n` : null, !cancelled && b.joinUrl ? (b.t ? b.t('mail.join', {link: b.joinUrl}) : `Join: ${b.joinUrl}`) : null, b.manageUrl ? (b.t ? b.t('entry.change', {link: b.manageUrl}) : `Change or cancel: ${b.manageUrl}`) : null].filter(Boolean).join('\n');
   return buildIcs({
     uid: bookingUid(b.id, b.siteHost),
     title: b.title,

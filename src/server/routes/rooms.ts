@@ -6,6 +6,7 @@ import {audit} from '../../platform/auth';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import {createMeeting, endMeeting, meetingLink, type MeetingResult, startMeeting} from '../../platform/meetings';
+import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {hostNameFor} from '../owner-address';
 import {PERMISSIONS} from '../permissions';
@@ -26,7 +27,6 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  * minutes are the owner's meetings package's, so a person has at most `L.open` open at once, each for as long as they chose.
  */
 const message = (id: number) => `room:${id}`;
-const NOT_FOUND = 'This room does not exist. Ask for the link again.';
 const live = {endedAt: null, meetingId: {not: null}} as const;
 
 const view = async (r: {id: number; title: string; endsAt: Date}): Promise<QuickRoom> => {
@@ -63,7 +63,7 @@ const roomBody = validator('json', (value, c) => {
 const joinBody = validator('json', (value, c) => {
   const raw = (value as {name?: unknown} | null)?.name;
   const name = typeof raw === 'string' ? raw.trim().replace(/\s+/g, ' ') : '';
-  return name && name.length <= L.name ? {name} : c.json(invalid({name: 'Enter your name.'}), 422);
+  return name && name.length <= L.name ? {name} : c.json(invalid({name: answerIn(c)('form.name')}), 422);
 });
 
 const me = (c: Context) => {
@@ -81,7 +81,7 @@ export const roomRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const id = await roomOf(c.req.param('ref'));
     const room = id && (await db.quickRoom.findUnique({where: {id}, select: {title: true, hostId: true, endsAt: true, endedAt: true, meetingId: true}}));
-    if (!room) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!room) return c.json(problem('not_found', answerIn(c)('err.room.gone')), 404);
     const host = await db.user.findUnique({where: {id: room.hostId}, select: {name: true}});
     return c.json({title: room.title, host: hostNameFor(host?.name), open: Boolean(room.meetingId) && !room.endedAt && room.endsAt > new Date()} satisfies RoomPage);
   })
@@ -92,14 +92,14 @@ export const roomRoutes = new Hono()
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const id = await roomOf(c.req.param('ref'));
     const room = id && (await db.quickRoom.findUnique({where: {id}, select: {meetingId: true, endsAt: true, endedAt: true}}));
-    if (!room) return c.json(problem('not_found', NOT_FOUND), 404);
-    const over = () => c.json(problem('meeting_over', 'This room has ended.'), 410);
+    if (!room) return c.json(problem('not_found', answerIn(c)('err.room.gone')), 404);
+    const over = () => c.json(problem('meeting_over', answerIn(c)('room.ended')), 410);
     if (!room.meetingId || room.endedAt || room.endsAt <= new Date()) return over();
     // Nobody signs in: each click is a person of its own.
     const link = await ask(() => meetingLink(c.req.url, room.meetingId!, {id: `visitor-${crypto.randomUUID()}`, name: c.req.valid('json').name}, 'attendee'));
     if (link.ok) return c.json({url: link.data.url});
     // Visitors never hear about packages or minutes.
-    return link.code === 'E_MEETING_OVER' ? over() : c.json(problem('meetings_unavailable', 'Meetings aren’t answering. Try again in a minute.'), 503);
+    return link.code === 'E_MEETING_OVER' ? over() : c.json(problem('meetings_unavailable', answerIn(c)('err.room.down')), 503);
   })
 
   .get('/', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {

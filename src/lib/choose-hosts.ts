@@ -1,3 +1,5 @@
+import type {Say} from './i18n/translate';
+
 /** "Clients choose who joins" on a service several hosts give together. */
 export interface ChooseHosts {
   min: number;
@@ -7,7 +9,7 @@ export interface ChooseHosts {
 }
 
 /** "Choose 2 people.", "Choose 1 to 3 people." */
-export const joinWords = (min: number, max: number): string => (min === max ? `Choose ${min} ${min === 1 ? 'person' : 'people'}.` : `Choose ${min} to ${max} people.`);
+export const joinWords = (min: number, max: number, t?: Say): string => t ? (min === max ? t('choose.exactly', {count: min}) : t('choose.between', {min, count: max})) : (min === max ? `Choose ${min} ${min === 1 ? 'person' : 'people'}.` : `Choose ${min} to ${max} people.`);
 
 const KEY_RE = /^[A-Za-z0-9_-]{16}$/;
 /** `['…']` in a body, or `a,b` in a query: null = nothing sent, undefined = not a list of them. */

@@ -15,6 +15,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {type EventCard, eventWhen, placeText, zoneText} from '../../lib/events';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -26,6 +27,9 @@ const [{site, viewer}, found, settings] = await Promise.all([
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const own = settings?.settings;
+// No script of this page says anything.
+const language = pageLanguage(Astro.request, own, null, []);
+const {t} = language;
 const events = found?.events ?? [];
 if (!events.length) {
   Astro.response.status = found ? 404 : 503;
@@ -35,13 +39,13 @@ if (!events.length) {
 
 {
   events.length > 0 ? (
-    <Base site={site} viewer={viewer} title="Events" description="What is coming up, when and where, and how to get a ticket." privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+    <Base site={site} viewer={viewer} title={t('event.title')} description={t('event.description')} bare={!language.plain} privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">
             <header>
-              <h1 class="host-name">Events</h1>
-              <p class="host-zone">Choose one to see its programme and get a ticket.</p>
+              <h1 class="host-name">{t('event.title')}</h1>
+              <p class="host-zone">{t('event.text')}</p>
             </header>
             <ul class="host-list">
               {events.map(e => (
@@ -50,11 +54,11 @@ if (!events.length) {
                     {e.banner && <img class="ev-thumb" src={e.banner} alt="" width="1600" height="400" loading="lazy" decoding="async" />}
                     <span class="host-item-head">
                       <span class="host-item-title">{e.title}</span>
-                      {e.free && <span class="type-chip">Free</span>}
+                      {e.free && <span class="type-chip">{t('price.free')}</span>}
                     </span>
                     <span class="host-item-facts">
-                      <span><Icon name="calendar" size={14} /> {`${eventWhen(e.startsAt, e.endsAt, e.timezone)} (${zoneText(e.timezone)})`}</span>
-                      <span><Icon name={e.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={14} /> {placeText(e.place)}</span>
+                      <span><Icon name="calendar" size={14} /> {t('when.zone', {when: eventWhen(e.startsAt, e.endsAt, e.timezone, t), zone: zoneText(e.timezone, t)})}</span>
+                      <span><Icon name={e.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={14} /> <bdi>{placeText(e.place, t)}</bdi></span>
                     </span>
                   </a>
                 </li>
@@ -65,16 +69,16 @@ if (!events.length) {
       </main>
     </Base>
   ) : found ? (
-    <Base site={site} viewer={viewer} title="Page not found" noindex>
-      <NotFound site={site} />
+    <Base site={site} viewer={viewer} title={t('missing.title')} noindex bare={!language.plain} language={language}>
+      <NotFound site={site} t={t} />
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Events</p>
-        <h1 class="t-display-m">This page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('event.title')}</p>
+        <h1 class="t-display-m">{t('page.down')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

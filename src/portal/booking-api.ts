@@ -56,7 +56,11 @@ import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
+import type {Translations} from '../lib/i18n/corrections';
+import type {Lang} from '../lib/i18n/languages';
+import type {Entry} from '../lib/i18n/translate';
 import {LINK_HEADER} from '../lib/one-off-link';
+import type {OwnTexts} from '../lib/own-texts';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
 import type {ConnectMine, WaitingRow} from '../lib/instant';
 import type {QuickRoom} from '../lib/rooms';
@@ -111,6 +115,8 @@ export interface AutomationPayload {
   addressId: number | null;
   conditions: Condition[];
   answerFallback: string;
+  /** The subject, the email and `answerFallback` in other languages; left out = as they are. */
+  texts?: OwnTexts;
 }
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
@@ -211,7 +217,9 @@ export interface AppointmentPayload extends LimitFields {
   /** Its own hours: left out while a schedule is linked (the stored ones are kept). */
   weeklyHours?: WeeklyHoursInput[];
   dateOverrides?: DateOverrideInput[];
-  questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf?: ShowIf | null}[];
+  questions: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf?: ShowIf | null; texts?: OwnTexts}[];
+  /** Its texts in other languages; left out = as they are. */
+  texts?: OwnTexts;
   priceKeys: string[];
   /** Lengths with a price of their own; the others keep `priceKeys`. */
   lengthPrices?: LengthPrice[];
@@ -588,6 +596,9 @@ export const bookingApi = {
   ownerSettings: () => read<OwnerSettings>(siteFetch(`${BASE}/booking-settings/owner`)),
   saveSettings: (settings: Partial<BookingSettings & OwnerSettings>) =>
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
+  /** Our texts in a language, with the owner's corrections. `text` null: ours again. */
+  translations: (language: Lang) => read<Translations>(siteFetch(`${BASE}/booking-settings/translations/${language}`)),
+  correctText: (body: {language: Lang; key: string; text: Entry | null}) => read<{ok: true}>(siteFetch(`${BASE}/booking-settings/translations`, json('PUT', body))),
 
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----
   // `GET /site-api/appointments/prices` → {prices, ready, mode} (staff only, one-time prices).

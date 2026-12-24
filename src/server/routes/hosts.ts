@@ -22,6 +22,7 @@ import {isTimeZone} from '../slots';
 import {clearSitemap, durationsOf} from './appointments';
 import {legacyLocation} from '../locations';
 import type {Prisma} from '../../generated/prisma/client';
+import {listTexts} from '../../lib/own-texts';
 
 /**
  * Host pages: a host's public page (`/u/<slug>/`) listing their LIVE, PUBLIC standard appointments in
@@ -188,7 +189,7 @@ export const hostRoutes = new Hono()
         COALESCE((
           SELECT json_agg(x ORDER BY x."position", x."id")
           FROM (
-            SELECT a."id", a."position", a."slug", a."title", a."tag", left(a."description", 200) AS "description",
+            SELECT a."id", a."position", a."slug", a."title", a."texts", a."tag", left(a."description", 200) AS "description",
               a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity",
               (SELECT array_agg(l."kind" ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
               a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
@@ -220,6 +221,7 @@ export const hostRoutes = new Hono()
       appointments: listed.map(a => ({
         slug: a.slug,
         title: a.title,
+        ...listTexts(a.texts),
         tag: a.tag ?? null,
         description: a.description,
         durationMin: a.durationMin,

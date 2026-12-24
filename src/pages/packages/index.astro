@@ -14,8 +14,12 @@ import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {formatDate, formatMoney} from '../../lib/format';
-import {type Money, type MyPackage, PACKAGE_WORDS, type PackageOffer, type SaleStatus, validText, visitsText} from '../../lib/sales';
+import {dateTag} from '../../lib/i18n/dates';
+import {cut, SLOT} from '../../lib/i18n/translate';
+import {type Money, type MyPackage, type PackageOffer, type SaleStatus, validText, visitsText} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -40,49 +44,56 @@ if (!offers || missing) {
   if (!missing) Astro.response.headers.set('Retry-After', '60');
 }
 if (signedIn) Astro.response.headers.set('Cache-Control', 'private, no-store');
-const money = (m: Money) => formatMoney(m.amountMinor, m.currency, 'en-GB');
+const language = pageLanguage(Astro.request, contact, null, ['comma', 'form', 'book.opening', 'pay', 'sale']);
+const {t} = language;
+const money = (m: Money) => formatMoney(m.amountMinor, m.currency, dateTag(t));
+const day = (at: string) => formatDate(at, dateTag(t));
+const CLOSED = {used: t('packs.used'), expired: t('packs.expired'), refunded: t('packs.refunded')};
+const [beforeServices, afterServices] = cut(t('packs.for', {services: SLOT}));
 const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
 ---
 
 <Base
   site={site}
   viewer={viewer}
-  title={missing ? 'Page not found' : 'Packages'}
-  description="Several visits paid for at once. Choose a package, then book each visit when it suits you."
+  title={missing ? t('packs.notFound') : t('packs.title')}
+  description={t('packs.description')}
   noindex={!items.length || Boolean(checkout)}
   privacyUrl={contact?.privacyUrl}
+  bare={!language.plain}
+  language={language}
   theme={themeAttr(contact?.bookingTheme)}>
   <main id="main" tabindex="-1" class="book-page host-page">
     <div class="wrap">
       <div class="book-panel host-panel">
         <header>
-          <h1 class="host-name">{missing ? 'No packages right now' : offers ? 'Packages' : 'Not available right now'}</h1>
+          <h1 class="host-name">{missing ? t('packs.none') : offers ? t('packs.title') : t('page.unavailable')}</h1>
           <p class="host-zone">
-            {missing ? 'There is nothing to buy here at the moment.' : offers ? 'Several visits paid for at once. Book each one when it suits you.' : 'Something went wrong on our side. Try again in a minute.'}
+            {missing ? t('packs.noneText') : offers ? t('packs.text') : t('page.ourSide')}
           </p>
         </header>
 
         {payment?.status === 'paid' && (
           <p class="notice" role="status">
-            {`Thank you. ${money(payment.amount)} paid for “${payment.title}”. Your visits are ready to use.`}
+            {t('packs.paid', {amount: money(payment.amount), title: payment.title})}
           </p>
         )}
         {payment?.status === 'open' && (
           <p class="notice" role="status" data-pay-waiting={`/site-api/packages/payment/status?checkout=${encodeURIComponent(checkout)}`}>
-            If you have just paid, this page says so in a few seconds.
+            {t('sale.wait')}
           </p>
         )}
         {payment?.status === 'failed' && (
           <p class="notice notice-error" role="alert">
-            The payment did not go through. Nothing was charged. You can try again.
+            {t('sale.again')}
           </p>
         )}
-        {payment?.status === 'refunded' && <p class="notice" role="status">{`The payment for “${payment.title}” was sent back.`}</p>}
+        {payment?.status === 'refunded' && <p class="notice" role="status">{t('packs.returned', {title: payment.title})}</p>}
 
         {mine.length > 0 && (
           <section aria-labelledby="mine-title">
             <h2 id="mine-title" class="bk-step-title">
-              Yours
+              {t('packs.yours')}
             </h2>
             <ul class="host-list">
               {mine.map(p => (
@@ -90,10 +101,10 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                   <div class="host-link">
                     <span class="host-item-head">
                       <span class="host-item-title">{p.name}</span>
-                      <span class="type-chip">{p.state === 'open' ? `${p.left} of ${p.visits} left` : PACKAGE_WORDS[p.state]}</span>
+                      <span class="type-chip">{p.state === 'open' ? t('packs.left', {left: p.left, visits: p.visits}) : CLOSED[p.state]}</span>
                     </span>
                     <span class="host-item-desc">
-                      {p.state === 'open' ? `Good until ${formatDate(p.expiresAt)}. Choose it when you book.` : p.state === 'expired' ? `It ran out on ${formatDate(p.expiresAt)}.` : p.state === 'refunded' ? 'The payment was sent back.' : 'Every visit is used.'}
+                      {p.state === 'open' ? t('packs.until', {date: day(p.expiresAt)}) : p.state === 'expired' ? t('packs.ranOut', {date: day(p.expiresAt)}) : p.state === 'refunded' ? t('packs.sentBack') : t('packs.empty')}
                     </span>
                   </div>
                 </li>
@@ -105,7 +116,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
         {items.length > 0 && (
           <section aria-labelledby="offers-title">
             <h2 id="offers-title" class:list={[mine.length ? 'bk-step-title' : 'visually-hidden']}>
-              On sale
+              {t('packs.onSale')}
             </h2>
             <ul class="host-list">
               {items.map(p => (
@@ -116,25 +127,25 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                       <span class="type-chip num">{money(p.price)}</span>
                     </span>
                     <span class="host-item-facts">
-                      <span>{visitsText(p.visits)}</span>
-                      <span>{`Good for ${validText(p.validFor, p.validUnit)} from the day you buy it`}</span>
+                      <span>{visitsText(p.visits, t)}</span>
+                      <span>{t('packs.good', {length: validText(p.validFor, p.validUnit, t)})}</span>
                     </span>
                     {p.description && <span class="host-item-desc">{p.description}</span>}
                     <p class="host-item-desc">
-                      {'For '}
+                      {beforeServices}
                       {p.services.map((s, i) => (
                         <>
-                          {i > 0 && ', '}
-                          {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{s.title}</a> : s.title}
+                          {i > 0 && t('comma')}
+                          {s.slug ? <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a> : titleIn(s, language.lang)}
                         </>
                       ))}
-                      .
+                      {afterServices}
                     </p>
                     {signedIn ? (
-                      <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={`Buy for ${money(p.price)}`} />
+                      <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={t('packs.buy', {amount: money(p.price)})} t={t} />
                     ) : (
                       <a class="button" href={loginHref}>
-                        Sign in to buy
+                        {t('packs.signIn')}
                       </a>
                     )}
                   </div>
@@ -143,7 +154,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
             </ul>
           </section>
         )}
-        <ContactLine contact={contact} />
+        <ContactLine contact={contact} t={t} />
       </div>
     </div>
   </main>

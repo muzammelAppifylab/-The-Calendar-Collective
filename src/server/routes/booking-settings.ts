@@ -3,12 +3,18 @@ import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
+import {CORRECTION_LIMITS, correctionProblem, correctionsFor, correctionsOf, type Translations} from '../../lib/i18n/corrections';
+import {isLang, type Lang, LANGS, SOURCE} from '../../lib/i18n/languages';
+import type {Entry} from '../../lib/i18n/translate';
 import {NEWS_LIMITS} from '../../lib/news';
+import {bytesOf, type FieldRule, mergeTexts, parseTexts, textsOf} from '../../lib/own-texts';
+import type {Prisma} from '../../generated/prisma/client';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {meetingUsage} from '../../platform/meetings';
+import {ourTexts, rolesOf} from '../client-language';
 import {OWNER_EMAIL_PROBLEMS} from '../email-status';
 import {PERMISSIONS} from '../permissions';
 import {setRatingEmail} from '../ratings';
@@ -19,19 +25,23 @@ import {requireReadOr} from '../read-access';
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
  *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic,
- *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours}}
+ *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours, and once clients may read
+ *                                       another language than English: clientLanguage, clientLanguages, and what is written
+ *                                       in them: texts (the words, newsText), corrections}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
  *                                       why booking emails can't go out (src/server/email-status.ts)
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
+ *   GET /site-api/booking-settings/translations/:language   the same readers: our texts in it, and the owner's corrections
+ *   PUT /site-api/booking-settings/translations   `site:booking:settings`: {language, key, text}: one of them corrected (null = ours again)
  *
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v8`: with the ratings, the yes to news emails and the email about an unfinished booking. */
-const SETTINGS_KEY = 'booking:settings:v8';
+/** `v10`: with the owner's words in other languages, and their corrections of ours. */
+const SETTINGS_KEY = 'booking:settings:v10';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -68,13 +78,35 @@ const select = {
   newsText: true,
   unfinishedEnabled: true,
   unfinishedHours: true,
+  clientLanguage: true,
+  clientLanguages: true,
+  texts: true,
+  corrections: true,
 } as const;
 
-/** A row as the site reads it (`booking_theme` is checked by the database). */
-const settingsOf = (row: Omit<BookingSettings, 'bookingTheme'> & {bookingTheme: string}): BookingSettings => ({...row, bookingTheme: row.bookingTheme as BookingTheme});
+type SettingsRow = Omit<BookingSettings, 'bookingTheme' | 'clientLanguage' | 'clientLanguages' | 'texts' | 'corrections'> & {bookingTheme: string; clientLanguage: string; clientLanguages: unknown; texts: unknown; corrections: unknown};
+
+/** A row as the site reads it (`booking_theme` is checked by the database). English alone: nothing about languages. */
+function settingsOf({clientLanguage, clientLanguages, texts, corrections, ...row}: SettingsRow): BookingSettings {
+  const others = Array.isArray(clientLanguages) ? clientLanguages.filter(isLang) : [];
+  const corrected = correctionsOf(corrections);
+  return {
+    ...row,
+    bookingTheme: row.bookingTheme as BookingTheme,
+    ...(clientLanguage === SOURCE && !others.length ? {} : {clientLanguage, clientLanguages: others, ...textsOf(texts), ...(corrected ? {corrections: corrected} : {})}),
+  };
+}
 
 /** One or a few words people read in our sentences: letters, spaces, hyphens and apostrophes. */
 const WORD_RE = /^\p{L}[\p{L}\p{M}'’ -]*$/u;
+const wordCheck = (text: string) => (WORD_RE.test(text) ? null : 'Use a word of letters.');
+/** What of the settings can be written in other languages. */
+const TEXT_RULES = {
+  wordHost: {max: L.word, check: wordCheck},
+  wordGuest: {max: L.word, check: wordCheck},
+  wordEvent: {max: L.word, check: wordCheck},
+  newsText: {max: NEWS_LIMITS.wording},
+} satisfies Record<string, FieldRule>;
 
 /** The settings every visitor sees; the row is created by the migration (defaults if missing). */
 export async function loadBookingSettings(db: PrismaClient): Promise<BookingSettings> {
@@ -162,6 +194,18 @@ const settingsBody = validator('json', (value, c) => {
     if (typeof v.weekStartsOn === 'number' && Number.isInteger(v.weekStartsOn) && v.weekStartsOn >= 0 && v.weekStartsOn <= 6) input.weekStartsOn = v.weekStartsOn;
     else fields.weekStartsOn = 'Choose a day of the week.';
   }
+  if (v.clientLanguage !== undefined) {
+    if (isLang(v.clientLanguage)) input.clientLanguage = v.clientLanguage;
+    else fields.clientLanguage = 'Choose one of the languages in the list.';
+  }
+  if (v.clientLanguages !== undefined) {
+    const list = Array.isArray(v.clientLanguages) && v.clientLanguages.length <= LANGS.length && v.clientLanguages.every(isLang) ? v.clientLanguages : null;
+    // Sent without the default: it is offered anyway, and leaves the list when the default becomes another one.
+    if (!list) fields.clientLanguages = 'Choose from the languages in the list.';
+    else if (new Set(list).size !== list.length) fields.clientLanguages = 'Choose each language once.';
+    else if (v.clientLanguage === undefined) fields.clientLanguage = 'Choose the default language too.';
+    else input.clientLanguages = LANGS.filter(l => list.includes(l) && l !== v.clientLanguage);
+  }
   for (const key of ['wordHost', 'wordGuest', 'wordEvent'] as const) {
     if (v[key] === undefined) continue;
     const word = typeof v[key] === 'string' ? v[key].trim().replace(/\s+/g, ' ') : '';
@@ -169,10 +213,37 @@ const settingsBody = validator('json', (value, c) => {
     else if (WORD_RE.test(word) && word.length <= L.word) input[key] = word;
     else fields[key] = `Use a word of letters, at most ${L.word} characters.`;
   }
+  if (v.texts !== undefined) {
+    const parsed = parseTexts(v.texts, TEXT_RULES);
+    if ('error' in parsed) fields[parsed.lang ? `texts.${parsed.field}.${parsed.lang}` : 'texts'] = parsed.error;
+    else input.texts = parsed.texts;
+  }
   if (!Object.keys(fields).length && !Object.keys(input).length) fields.guestBookingEnabled = 'Choose whether guests may book without an account.';
   const first = Object.values(fields)[0];
   return first ? c.json({...problem('invalid_input', first), fields}, 422) : input;
 });
+
+/** The two columns that are changed a part at a time, with the row locked until the transaction ends. */
+async function lockedSettings(tx: Prisma.TransactionClient): Promise<{texts: Prisma.JsonValue; corrections: Prisma.JsonValue} | null> {
+  const [row] = await tx.$queryRaw<{texts: Prisma.JsonValue; corrections: Prisma.JsonValue}[]>`SELECT "texts", "corrections" FROM "platform_settings" WHERE "id" = 1 FOR UPDATE`;
+  return row ?? null;
+}
+
+/** A language our texts are translated into: English is what the others are made from, and isn't one. */
+const translated = (value: unknown): Lang | null => (isLang(value) && value !== SOURCE ? value : null);
+
+const correctionBody = validator('json', (value, c) => {
+  const v = (value ?? {}) as Record<string, unknown>;
+  const language = translated(v.language);
+  const ours = language && typeof v.key === 'string' && Object.hasOwn(ourTexts(language).all, v.key) ? ourTexts(language).all[v.key]! : null;
+  if (!language || !ours) return c.json(problem('not_found', 'No such text.'), 404);
+  if (v.text === null) return {language, key: v.key as string, text: null};
+  const text = typeof v.text === 'string' ? tidy(v.text) : v.text && typeof v.text === 'object' ? Object.fromEntries(Object.entries(v.text).map(([form, x]) => [form, typeof x === 'string' ? tidy(x) : ''])) : '';
+  const wrong = correctionProblem(ours, text);
+  if (wrong) return c.json({...problem('invalid_input', wrong.error), fields: {[wrong.form ? `text.${wrong.form}` : 'text']: wrong.error}}, 422);
+  return {language, key: v.key as string, text: text as Entry};
+});
+const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 export const bookingSettingsRoutes = new Hono()
   .get('/', withDb, async c => {
@@ -202,15 +273,54 @@ export const bookingSettingsRoutes = new Hono()
     return c.json({available: usage?.ok ? usage.data.available : null});
   })
 
+  // Our texts in one language, with the English they come from: read when "Correct a text" is opened.
+  .get('/translations/:language', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
+    const language = translated(c.req.param('language'));
+    if (!language) return c.json(problem('not_found', 'We have no translations in this language.'), 404);
+    const settings = await loadBookingSettings(c.var.db);
+    const ours = ourTexts(language).all;
+    const theirs = correctionsFor(ours, settings.corrections?.[language]);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({
+      language,
+      roles: rolesOf(language, settings) ?? {},
+      items: Object.entries(ours).map(([key, text]) => ({key, english: ourTexts(SOURCE).all[key]!, ours: text, ...(theirs[key] ? {yours: theirs[key]} : {})})),
+    } satisfies Translations);
+  })
+
+  // One text corrected; `text: null` puts ours back.
+  .put('/translations', correctionBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
+    const {language, key, text} = c.req.valid('json');
+    const done = await c.var.db.$transaction(async tx => {
+      await tx.platformSetting.createMany({data: [{id: 1}], skipDuplicates: true});
+      const all = {...(correctionsOf((await lockedSettings(tx))?.corrections) ?? {})};
+      const {[key]: _was, ...rest} = all[language] ?? {};
+      all[language] = text === null ? rest : {...rest, [key]: text};
+      if (bytesOf(all) > CORRECTION_LIMITS.bytes) return false;
+      await tx.platformSetting.update({where: {id: 1}, data: {corrections: correctionsOf(all) ?? {}}, select: {id: true}});
+      return true;
+    });
+    if (!done) return c.json(problem('too_many_corrections', 'There are too many corrections. Put some of ours back first.'), 409);
+    await cache.del(SETTINGS_KEY);
+    // Which text, never what it says.
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'translation_changed', target: ['booking_settings', '1'], meta: {language, key, back: text === null}});
+    return c.json({ok: true});
+  })
+
   .put('/', settingsBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
     const input = c.req.valid('json');
-    const save = (tx: Pick<PrismaClient, 'platformSetting'>) => tx.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...input}, update: input, select});
+    const {texts, corrections: _never, ...rest} = input;
+    const save = (tx: Pick<PrismaClient, 'platformSetting'>, more: {texts?: Prisma.InputJsonValue} = {}) =>
+      tx.platformSetting.upsert({where: {id: 1}, create: {id: 1, ...rest, ...more}, update: {...rest, ...more}, select});
     let row: Awaited<ReturnType<typeof save>> | null;
-    if (input.ratingsEnabled === undefined) row = await save(c.var.db);
+    if (input.ratingsEnabled === undefined && !texts) row = await save(c.var.db);
     else {
-      // The switch and its email change together, or not at all.
+      // The switch and its email change together, or not at all; the texts sent join the ones that are there.
       const on = input.ratingsEnabled;
-      row = await c.var.db.$transaction(async tx => ((await setRatingEmail(tx, on, AUTOMATION_LIMITS.globalRules)) ? save(tx) : null));
+      row = await c.var.db.$transaction(async tx => {
+        if (on !== undefined && !(await setRatingEmail(tx, on, AUTOMATION_LIMITS.globalRules))) return null;
+        return save(tx, texts ? {texts: mergeTexts((await lockedSettings(tx))?.texts, texts)} : {});
+      });
     }
     if (!row) {
       const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} automations for every appointment already. Delete one first: this email is one more.`};

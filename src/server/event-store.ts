@@ -135,6 +135,7 @@ export async function ticketPage(db: PrismaClient, t: Ticket, requestUrl: string
     room: theirs && !over && e.placeKind === 'ROOM' ? (e.meetingId ? 'open' : 'waiting') : null,
     calendarUrl: theirs && !over ? googleCalendarUrl({title: e.title, startAt: e.startsAt, endAt: e.endsAt, timezone: e.timezone, location: e.placeKind === 'ADDRESS' ? e.placeValue : null}) : null,
     canLeave: canLeave(t, now),
+    ...(t.locale ? {language: t.locale} : {}),
   };
 }
 

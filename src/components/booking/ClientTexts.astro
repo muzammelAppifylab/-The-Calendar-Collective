@@ -1,0 +1,21 @@
+---
+/**
+ * The texts the page's scripts say (src/lib/i18n/page.ts), in its one language; before those scripts. A site in English loads
+ * them as a script; any other page has them in itself.
+ */
+import {TEXTS_ID} from '../../lib/i18n/page';
+import type {PageLanguage} from '../../server/client-language';
+import EnglishAllTexts from './EnglishAllTexts.astro';
+import EnglishTexts from './EnglishTexts.astro';
+
+interface Props {
+  language: PageLanguage;
+}
+const {language} = Astro.props;
+// Data, never run: `<` is written so that nothing in it can end the block.
+const json = language.plain ? '' : JSON.stringify(language.texts).replace(/</g, '\\u003c');
+---
+
+{language.plain && !language.scripts && <EnglishTexts />}
+{language.plain && !!language.scripts?.length && <EnglishAllTexts />}
+{!language.plain && <script is:inline type="application/json" id={TEXTS_ID} set:html={json} />}

@@ -1,5 +1,6 @@
 import {Prisma} from '../generated/prisma/client';
-import {lockedKeys, locksOf, MANAGED_LIMITS, type ManagedPart, PART_IDS} from '../lib/managed';
+import {lockedKeys, locksOf, MANAGED_LIMITS, type ManagedPart, PART_IDS, PART_KEYS} from '../lib/managed';
+import {SERVICE_TEXTS} from '../lib/own-texts';
 import {slugify} from '../lib/slug';
 import type {PrismaClient} from '../platform/db';
 
@@ -58,6 +59,8 @@ export function managedProblems(row: ManagedRow, input: Input, now: {hostId: num
     if (input.type === 'MAGIC_SLOT') fields.type = 'A copy of a template can’t be a Magic Slot.';
     const locked = lockedKeys(copyOf(row)?.locks ?? []);
     for (const key of Object.keys(input)) if (sent(key) && locked.has(key)) fields[key] = SET_BY_ADMIN;
+    // What a locked field says in other languages is locked with it.
+    if (Object.keys(input.texts ?? {}).some(field => locked.has(field))) fields.texts = SET_BY_ADMIN;
   }
   if ((row.isTemplate || row.templateId) && sent('assignment') && input.assignment !== 'SINGLE') fields.assignment = 'Each host has a copy of their own, so it is one host a booking.';
   return fields;
@@ -83,8 +86,11 @@ export async function pushParts(tx: Tx, templateId: number, copies: readonly num
   const has = (part: ManagedPart) => parts.includes(part);
   const columns = parts.flatMap(p => COLUMNS[p]);
   if (columns.length) {
+    // Their texts in other languages too: the template's for these fields, the copy's own for the rest.
+    const said = SERVICE_TEXTS.filter(field => parts.some(p => PART_KEYS[p].includes(field)));
+    const others = SERVICE_TEXTS.filter(field => !said.includes(field));
     await tx.$executeRaw`
-      UPDATE "appointments" c SET ${list(columns, n => `"${n}" = t."${n}"`)}, "updated_at" = now()
+      UPDATE "appointments" c SET ${list(columns, n => `"${n}" = t."${n}"`)}, "texts" = (c."texts" - ${[...said]}::text[]) || (t."texts" - ${[...others]}::text[]), "updated_at" = now()
       FROM "appointments" t WHERE t."id" = ${templateId} AND c."id" = ANY(${ids}) AND c."template_id" = t."id"`;
   }
   const replace = async (table: string, names: readonly string[]) => {
@@ -103,7 +109,7 @@ export async function pushParts(tx: Tx, templateId: number, copies: readonly num
     await replace('date_overrides', ['date', 'start_min', 'end_min', 'updated_at']);
   }
   if (has('questions')) {
-    const fields = ['label', 'kind', 'required', 'choices', 'position', 'show_if_position', 'show_if_answer'] as const;
+    const fields = ['label', 'kind', 'required', 'choices', 'position', 'show_if_position', 'show_if_answer', 'texts'] as const;
     await tx.$executeRaw`
       DELETE FROM "invitee_questions" q WHERE q."appointment_id" = ANY(${ids})
         AND NOT EXISTS (SELECT 1 FROM "invitee_questions" t WHERE t."appointment_id" = ${templateId} AND t."id" = q."source_id")`;
@@ -164,8 +170,8 @@ async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], 
   const ids = made.map(m => m.id);
   await pushParts(tx, templateId, ids, PART_IDS);
   await tx.$executeRaw`
-    INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "active", "ask_attending", "position", "updated_at")
-    SELECT c.id, r."trigger", r."offset_min", r."recipient", r."subject", r."body", r."active", r."ask_attending", r."position", now()
+    INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "texts", "active", "ask_attending", "position", "updated_at")
+    SELECT c.id, r."trigger", r."offset_min", r."recipient", r."subject", r."body", r."texts", r."active", r."ask_attending", r."position", now()
     FROM "notification_rules" r CROSS JOIN unnest(${ids}::int[]) AS c(id) WHERE r."appointment_id" = ${templateId}`;
   // Hours that aren't locked are the host's own, when they have some: their default schedule.
   if (!locks.includes('hours')) {

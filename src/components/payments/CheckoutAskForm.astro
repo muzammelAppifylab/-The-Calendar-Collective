@@ -5,6 +5,7 @@
  * pay (several are set up), or whether to pay now without a free trial already used (`noTrial`).
  * With JavaScript the page's checkout island asks instead (the trial question keeps this form).
  */
+import type {Say} from '../../lib/i18n/translate';
 import type {PaymentGateway} from '../../platform/payments';
 
 interface Props {
@@ -19,9 +20,11 @@ interface Props {
   };
   /** The ways to pay to choose from (empty: no question). */
   gateways: PaymentGateway[];
+  /** The page's language. */
+  t: Say;
 }
 
-const {ask, gateways} = Astro.props;
+const {ask, gateways, t} = Astro.props;
 ---
 
 <form class="checkout-ask" method="post" action="/site-api/checkout" novalidate data-buy>
@@ -36,7 +39,7 @@ const {ask, gateways} = Astro.props;
       <input type="hidden" name="gateway" value={ask.gateway} />
     ) : gateways.length > 1 ? (
       <fieldset class="checkout-ways">
-        <legend>How do you want to pay?</legend>
+        <legend>{t('checkout.how')}</legend>
         {gateways.map((g, i) => (
           <label class="checkout-way">
             <input type="radio" name="gateway" value={g.slug} checked={i === 0} />
@@ -46,8 +49,8 @@ const {ask, gateways} = Astro.props;
       </fieldset>
     ) : null
   }
-  <button class="button" type="submit" data-pending-label="Opening checkout…" aria-describedby="checkout-ask-status">
-    {ask.trialUsed ? 'Continue without the trial' : 'Continue'}
+  <button class="button" type="submit" data-pending-label={t('book.opening')} aria-describedby="checkout-ask-status">
+    {ask.trialUsed ? t('checkout.noTrial') : t('checkout.continue')}
   </button>
   <p class="form-status" id="checkout-ask-status" data-form-status role="status" aria-live="polite"></p>
 </form>

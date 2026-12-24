@@ -2,7 +2,10 @@
  * Small rules of the booking page that the server, the page's script and the dashboard's forms share. Browser-safe and
  * pure: no database, no clock, no DOM.
  */
-import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type EmailRule, type InviteeQuestion, type PublicAppointment, type QuestionKind, type Utm} from './booking';
+import {type BookingSettings, type BookingTheme, BOOKING_LIMITS as L, type CalendarWords, type EmailRule, type InviteeQuestion, orList, type PublicAppointment, type QuestionKind, type Utm} from './booking';
+import {type Lang, LANGS} from './i18n/languages';
+import type {Say} from './i18n/translate';
+import {inLanguage, ownText, textsOf} from './own-texts';
 
 /* -------------------------- follow-on questions -------------------------- */
 
@@ -49,10 +52,14 @@ export function parseDomains(text: string): {domains: string[]; bad: string | nu
 }
 
 /** Why this address may not book, in the client's words; null when it may. A listed domain covers its subdomains. */
-export function emailRefusal(rule: EmailRule, domains: readonly string[], email: string | null): string | null {
+export function emailRefusal(rule: EmailRule, domains: readonly string[], email: string | null, t?: Say): string | null {
   if (rule === 'ANY' || !domains.length) return null;
   const host = email?.slice(email.lastIndexOf('@') + 1).toLowerCase() ?? '';
   const listed = domains.some(d => host === d || host.endsWith(`.${d}`));
+  if (t) {
+    if (rule === 'BLOCK') return listed ? t('err.emailBlocked', {domain: host}) : null;
+    return listed ? null : domains.length > 3 ? t('err.emailWork') : t('err.emailOnly', {names: orList(domains.slice(0, 3), t)});
+  }
   if (rule === 'BLOCK') return listed ? `Bookings with a ${host} address aren’t taken here. Use another address, like your work email.` : null;
   if (listed) return null;
   const names = domains.slice(0, 3).join(', ');
@@ -160,9 +167,26 @@ export function calendarWords(a: {title: string; calendarTitle: string; calendar
   return {title: title || usual, text: fill(a.calendarText).trim() || null};
 }
 
+/** The same as an answer gives them: with what they are in the languages something of it is written in (`inLanguage`). */
+export function calendarView(a: {title: string; calendarTitle: string; calendarText: string; texts?: unknown}, who: {client: string | null; host: string | null}): CalendarWords {
+  const words = calendarWords(a, who);
+  const {texts} = textsOf(a.texts, ['title', 'calendarTitle', 'calendarText']);
+  if (!texts) return words;
+  const each = LANGS.filter(lang => Object.values(texts).some(by => by[lang])).map(lang => [lang, calendarWords(inLanguage(a, lang), who)] as const);
+  return {...words, ...textsOf({title: Object.fromEntries(each.map(([lang, w]) => [lang, w.title])), text: Object.fromEntries(each.map(([lang, w]) => [lang, w.text ?? '']))})};
+}
+
 /* ------------------------------ the owner's own words ------------------------------ */
 
-export type OwnWords = Pick<BookingSettings, 'wordHost' | 'wordGuest' | 'wordEvent'>;
+export type RoleWords = Pick<BookingSettings, 'wordHost' | 'wordGuest' | 'wordEvent'>;
+/** With what they are in other languages, and the language they are typed in. */
+export type OwnWords = RoleWords & Partial<Pick<BookingSettings, 'texts' | 'corrections' | 'clientLanguage'>>;
+/** The owner's three words in one language: the one written for it, else the one they typed. */
+export const wordsIn = (own: OwnWords, lang: Lang): RoleWords => ({
+  wordHost: ownText(own.texts, 'wordHost', lang) || own.wordHost,
+  wordGuest: ownText(own.texts, 'wordGuest', lang) || own.wordGuest,
+  wordEvent: ownText(own.texts, 'wordEvent', lang) || own.wordEvent,
+});
 
 const IRREGULAR: Record<string, string> = {person: 'people', man: 'men', woman: 'women', child: 'children'};
 
@@ -177,10 +201,12 @@ export function plural(word: string): string {
 
 /**
  * Our own sentences in the owner's words: "the host", "your guests", "an appointment" → "the coach", "your visitors",
- * "a session". ONLY for text written in this code: never for a title, a name or anything else a person typed.
+ * "a session". ONLY for text written in this code: never for a title, a name or anything else a person typed. `several`: the
+ * plural of a word that isn't English.
  */
-export function sayWith(own: OwnWords | null | undefined): (text: string) => string {
+export function sayWith(own: RoleWords | null | undefined, several: (word: string, of: keyof RoleWords) => string = plural): (text: string) => string {
   const words: Record<string, string | null | undefined> = {host: own?.wordHost, guest: own?.wordGuest, appointment: own?.wordEvent};
+  const roles: Record<string, keyof RoleWords> = {host: 'wordHost', guest: 'wordGuest', appointment: 'wordEvent'};
   if (!Object.values(words).some(Boolean)) return text => text;
   return text =>
     text.replace(/\b(an? )?(host|guest|appointment)(s?)\b/gi, (all, article: string | undefined, ours: string, many: string) => {
@@ -188,7 +214,7 @@ export function sayWith(own: OwnWords | null | undefined): (text: string) => str
       if (!word) return all;
       const cased = ours[0] === ours[0]!.toUpperCase() ? word[0]!.toUpperCase() + word.slice(1) : /^[A-Z]{2}/.test(word) ? word : word[0]!.toLowerCase() + word.slice(1);
       const a = article ? `${article[0]}${/^[aeiou]/i.test(word) ? 'n' : ''} ` : '';
-      return a + (many ? plural(cased) : cased);
+      return a + (many ? several(cased, roles[ours.toLowerCase()]!) : cased);
     });
 }
 
@@ -199,7 +225,9 @@ export const themeAttr = (theme: BookingTheme | undefined): 'light' | 'dark' | n
 
 /** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */
 export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<BookingSettings, 'weekStartsOn'>>) | null | undefined): Record<string, string | number | undefined> {
-  const words = own && (own.wordHost || own.wordGuest || own.wordEvent) ? JSON.stringify({wordHost: own.wordHost, wordGuest: own.wordGuest, wordEvent: own.wordEvent}) : undefined;
+  // Read by a page in English only: in every other language our sentences have a place for them.
+  const said = own && wordsIn(own, 'en');
+  const words = said && (said.wordHost || said.wordGuest || said.wordEvent) ? JSON.stringify(said) : undefined;
   return {
     'data-slug': a.slug,
     'data-title': a.title,

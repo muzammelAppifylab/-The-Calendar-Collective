@@ -23,12 +23,14 @@ import ContactLine from '../../../components/booking/ContactLine.astro';
 import Visits from '../../../components/booking/Visits.astro';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
-import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changesAllowed, cutoffText, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
-import {sayWith, themeAttr} from '../../../lib/booking-page';
-import {toPayText} from '../../../lib/prices';
+import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {themeAttr} from '../../../lib/booking-page';
+import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {Visits as VisitsAnswer} from '../../../lib/series';
+import {bookingIn, serviceIn} from '../../../lib/own-texts';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
+import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
 
 export const prerender = false;
@@ -44,14 +46,16 @@ const [{site, viewer}, answer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const contact = settings?.settings;
-const say = sayWith(contact);
 const found = answer?.ok ? await read<{booking: BookingView; service: PublicAppointment | null}>(Promise.resolve(answer)) : null;
-const booking = found?.booking ?? null;
+// The booking's own language, as its emails have it; one made before there were languages: the visitor's.
+const language = pageLanguage(Astro.request, contact, found?.booking.language);
+const booking = found ? bookingIn(found.booking, language.lang) : null;
+const {t, say} = language;
 /** Booked with others in one go: all of them. */
 const set = booking?.inSet ? await read<VisitsAnswer>(api.visits[':token'].$get({param: {token}})).catch(() => null) : null;
 const missing = !valid || answer?.status === 404;
 // The appointment's public view (calendar limits, host): only while the booking can still move.
-const appointment = found?.service ?? null;
+const appointment = found?.service ? serviceIn(found.service, language.lang) : null;
 if (!booking) {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');
@@ -61,19 +65,19 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 const zoneLabel = (tz: string) => tz.replaceAll('_', ' ');
 const when = (b: Pick<BookingView, 'startsAt' | 'endsAt' | 'timezone'>) => {
   try {
-    const day = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: b.timezone}).format(new Date(b.startsAt));
-    const time = new Intl.DateTimeFormat('en-GB', {hour: 'numeric', minute: '2-digit', timeZone: b.timezone});
-    return `${day}, ${time.format(new Date(b.startsAt))}–${time.format(new Date(b.endsAt))}`;
+    const day = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', timeZone: b.timezone}).format(new Date(b.startsAt));
+    const time = new Intl.DateTimeFormat(t.tag, {hour: 'numeric', minute: '2-digit', timeZone: b.timezone});
+    return t('when.short', {date: day, from: time.format(new Date(b.startsAt)), to: time.format(new Date(b.endsAt))});
   } catch {
     return b.startsAt;
   }
 };
-const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' | 'clock' | 'x' | 'user-x'}> = {
-  CONFIRMED: {key: 'confirmed', label: 'Confirmed', icon: 'check'},
-  PENDING_APPROVAL: {key: 'pending', label: 'Waiting for an answer', icon: 'clock'},
-  PENDING_PAYMENT: {key: 'pending', label: 'Pending payment', icon: 'clock'},
-  CANCELLED: {key: 'cancelled', label: 'Cancelled', icon: 'x'},
-  NO_SHOW: {key: 'no-show', label: 'No-show', icon: 'user-x'},
+const STATUS: Record<BookingStatus, {key: string; icon: 'check' | 'clock' | 'x' | 'user-x'}> = {
+  CONFIRMED: {key: 'confirmed', icon: 'check'},
+  PENDING_APPROVAL: {key: 'pending', icon: 'clock'},
+  PENDING_PAYMENT: {key: 'pending', icon: 'clock'},
+  CANCELLED: {key: 'cancelled', icon: 'x'},
+  NO_SHOW: {key: 'no-show', icon: 'user-x'},
 };
 const status = booking ? STATUS[booking.status] : null;
 const request = booking?.status === 'PENDING_APPROVAL';
@@ -86,16 +90,18 @@ const meeting = booking?.platformMeeting
   : place?.kind === 'LINK' && place.value && /^https:\/\//.test(place.value)
     ? place.value
     : null;
+/** Our sentence with a value in it: only the sentence takes the owner's words. */
+const sayWithValue = (key: 'where.callHost' | 'where.hostCallsOn', number: string) => say(t(key, {number: SLOT})).replace(SLOT, () => number);
 /** Where, in words (the invitee's own number is masked by the API: `•••• 0000`). */
 const placeText = !place
   ? ''
   : place.kind === 'IN_PERSON'
-    ? place.value || (place.later ? 'In person: you’ll get the address after booking' : 'In person')
+    ? place.value || t(place.later ? 'where.inPersonLater' : 'where.inPerson')
     : place.kind === 'PHONE_HOST'
-      ? place.value ? `${say('Phone call: call the host on')} ${place.value}` : 'Phone call'
+      ? place.value ? sayWithValue('where.callHost', place.value) : t('where.phoneCall')
       : place.kind === 'PHONE_INVITEE'
-        ? `${say('Phone call: the host calls you')}${place.value ? ` on ${place.value}` : ''}`
-        : 'Online';
+        ? place.value ? sayWithValue('where.hostCallsOn', place.value) : say(t('where.hostCalls'))
+        : t('where.online');
 /** The other times a request offered, in words. */
 const alsoOffered =
   booking?.offers?.slice(1).map(start => {
@@ -114,8 +120,8 @@ const calendar =
           startAt: new Date(booking.startsAt),
           endAt: new Date(booking.endsAt),
           timezone: booking.timezone,
-          location: place?.kind === 'IN_PERSON' ? (place.value ?? 'In person') : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? `Phone: ${place.value}` : null,
-          details: [booking.calendar.text, entryNote(booking)].filter(Boolean).join('\n\n'),
+          location: place?.kind === 'IN_PERSON' ? (place.value ?? t('where.inPerson')) : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? t('where.phone', {number: String(place.value)}) : null,
+          details: [booking.calendar.text, entryNote(booking, t)].filter(Boolean).join('\n\n'),
         }),
       }
     : null;
@@ -123,43 +129,45 @@ const calendar =
 const ticket = (b: BookingView) => {
   const part = (options: Intl.DateTimeFormatOptions, at = b.startsAt) => {
     try {
-      return new Intl.DateTimeFormat('en-GB', {...options, timeZone: b.timezone}).format(new Date(at));
+      return new Intl.DateTimeFormat(t.tag, {...options, timeZone: b.timezone}).format(new Date(at));
     } catch {
       return '';
     }
   };
   const time = {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'} as const;
-  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: `${part(time)}–${part(time, b.endsAt)}`};
+  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: t('when.range', {from: part(time), to: part(time, b.endsAt)})};
 };
-const t = booking ? ticket(booking) : null;
+const shown = booking ? ticket(booking) : null;
 // When the invitee's own changes close (the appointment's cutoff before the start), in the booking's zone.
 const closes = (() => {
   if (!booking) return null;
   const at = new Date(booking.changesCloseAt);
   const before = Math.round((new Date(booking.startsAt).getTime() - at.getTime()) / 60_000);
   try {
-    const text = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(at);
-    return {text, before: before > 0 ? `${cutoffText(before)} before the start` : 'the start'};
+    const text = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(at);
+    return {text, before: before > 0 ? t('span.before', {length: cutoffIn(before, t)}) : t('span.start')};
   } catch {
-    return {text: booking.changesCloseAt, before: cutoffText(before)};
+    return {text: booking.changesCloseAt, before: cutoffIn(before, t)};
   }
 })();
 /** The line under the buttons: what they may still do, and until when. */
 const foot = (() => {
   if (!booking || !closes) return null;
-  if (request) return say('It isn’t booked yet. You get an email as soon as the host answers.');
+  if (request) return say(t('manage.requestFoot'));
   if (booking.status !== 'CONFIRMED') return null;
-  const ask = `${contact?.contactEmail || contact?.contactPhone ? 'Contact us' : say('Contact the host')} if your plans change.`;
-  const allowed = changesAllowed(booking);
-  if (passed && canMove) return 'This visit has passed, but you can still move it to a new time.';
+  const ask = contact?.contactEmail || contact?.contactPhone ? t('contact.usIfChange') : say(t('contact.hostIfChange'));
+  const allowed = changeKind(booking);
+  if (passed && canMove) return t('manage.passedFoot');
   if (!allowed) return ask;
-  return booking.canChange ? `You can ${allowed} until ${closes.text} (${closes.before}).` : `Changes online closed ${closes.text} (${closes.before}). ${ask}`;
+  return booking.canChange ? t(`manage.until.${allowed}`, {time: closes.text, before: closes.before}) : `${t('manage.closed', {time: closes.text, before: closes.before})} ${ask}`;
 })();
 // The type's colour (`.tag-N`) when the public view was read; the picker adds it otherwise.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
+const moveTo = cut(t('manage.moveTo', {when: SLOT}));
+const withHost = cut(t('done.with', {host: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={booking ? 'Your booking' : missing ? 'Link not found' : 'Not available right now'} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={t(booking ? 'manage.title' : missing ? 'manage.notFound' : 'page.unavailable')} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language} languageSave={booking ? `/site-api/bookings/by-token/${token}/language` : undefined}>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {
@@ -180,11 +188,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
-              <p class="t-label">{request ? 'Your request' : 'Your booking'}</p>
+              <p class="t-label">{t(request ? 'manage.request' : 'manage.title')}</p>
               <span class="booking-status" data-status={status.key} data-status-badge>
                 <span class="booking-status-dot" aria-hidden="true"></span>
                 <Icon name={status.icon} size={14} class="booking-status-icon" />
-                <span data-status-text>{status.label}</span>
+                <span data-status-text>{t(`status.${booking.status}`)}</span>
               </span>
             </div>
             <h1 id="manage-title" class="bk-manage-title">
@@ -193,30 +201,30 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
             {booking.moveAsked && (
               <p class="notice bk-move-asked" data-move-asked>
-                <strong>{say('The host asks you to choose a new time.')}</strong> Your booking stays as it is until you do.
+                <strong>{say(t('manage.moveAsked'))}</strong> {t('manage.moveAskedNote')}
               </p>
             )}
 
             <div class="bk-details-card">
               <div class="bk-details-main">
-                {t && (
+                {shown && (
                   <p class="bk-ticket" aria-hidden="true">
-                    <span class="bk-ticket-month" data-ticket-month>{t.month}</span>
-                    <span class="bk-ticket-day" data-ticket-day>{t.day}</span>
-                    <span class="bk-ticket-weekday" data-ticket-weekday>{t.weekday}</span>
-                    <span class="bk-ticket-time" data-ticket-time>{t.time}</span>
+                    <span class="bk-ticket-month" data-ticket-month>{shown.month}</span>
+                    <span class="bk-ticket-day" data-ticket-day>{shown.day}</span>
+                    <span class="bk-ticket-weekday" data-ticket-weekday>{shown.weekday}</span>
+                    <span class="bk-ticket-time" data-ticket-time>{shown.time}</span>
                   </p>
                 )}
                 <dl class="facts">
                   <div class="fact">
                     <dt>
                       <Icon name="calendar" size={16} />
-                      <span class="visually-hidden">When</span>
+                      <span class="visually-hidden">{t('word.when')}</span>
                     </dt>
                     <dd>
                       <span data-when>{when(booking)}</span>
                       {alsoOffered.map(text => (
-                        <span class="fact-more">or {text}</span>
+                        <span class="fact-more">{t('done.or', {when: text})}</span>
                       ))}
                       <span class="fact-hint" data-when-tz>{zoneLabel(booking.timezone)}</span>
                     </dd>
@@ -224,33 +232,33 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                   <div class="fact">
                     <dt>
                       <Icon name="clock" size={16} />
-                      <span class="visually-hidden">Duration</span>
+                      <span class="visually-hidden">{t('word.duration')}</span>
                     </dt>
                     <dd>
-                      <span class="num">{durationText(booking.appointment.durationMin)}</span>
+                      <span class="num">{durationText(booking.appointment.durationMin, t)}</span>
                     </dd>
                   </div>
                   <div class="fact" data-host-row hidden={!booking.host}>
                     <dt>
                       <Icon name="user" size={16} />
-                      <span class="visually-hidden">With</span>
+                      <span class="visually-hidden">{t('word.with')}</span>
                     </dt>
                     <dd>
-                      With <span data-host>{booking.host}</span>
+                      {withHost[0]}<span data-host>{booking.host}</span>{withHost[1]}
                     </dd>
                   </div>
                   <div class="fact">
                     <dt>
                       <Icon name={locationIcon(booking.location.kind)} size={16} />
-                      <span class="visually-hidden">Where</span>
+                      <span class="visually-hidden">{t('word.where')}</span>
                     </dt>
                     <dd>
                       {meeting ? (
                         <a href={meeting} rel="noopener noreferrer" target="_blank">
-                          Join online
+                          {t('where.join')}
                         </a>
                       ) : (
-                        placeText
+                        <bdi>{placeText}</bdi>
                       )}
                     </dd>
                   </div>
@@ -258,32 +266,30 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                     <div class="fact">
                       <dt>
                         <Icon name="card" size={16} />
-                        <span class="visually-hidden">Payment</span>
+                        <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
-                      <dd>{booking.canCancel ? 'Paid with your package. Cancel in time and the visit goes back to it.' : 'Paid with your package'}</dd>
+                      <dd>{t(booking.canCancel ? 'package.paidBack' : 'package.paid')}</dd>
                     </div>
                   )}
                   {booking.toPay && (
                     <div class="fact" data-to-pay>
                       <dt>
                         <Icon name="card" size={16} />
-                        <span class="visually-hidden">Payment</span>
+                        <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
-                      <dd>{toPayText(booking.toPay)}</dd>
+                      <dd>{t('pay.toPay', {amount: booking.toPay})}</dd>
                     </div>
                   )}
                   {(booking.guests.length > 0 || booking.canEditGuests) && (
                     <div class="fact" data-guest-row hidden={!booking.guests.length}>
                       <dt>
                         <Icon name="users" size={16} />
-                        <span class="visually-hidden">{say('Guests')}</span>
+                        <span class="visually-hidden">{say(t('guests.title'))}</span>
                       </dt>
                       <dd>
                         <span data-guest-names>{booking.guests.join(', ')}</span>
                         <span class="fact-hint">
-                          We don’t email {booking.canEditGuests
-                            ? say('your guests: save them below to get a link for each one')
-                            : `${say(booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link')} in your confirmation email`}
+                          {say(booking.canEditGuests ? t('guests.saveBelow') : t('guests.forward', {count: booking.guests.length}))}
                         </span>
                       </dd>
                     </div>
@@ -293,7 +299,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
               {calendar && (
                 <div class="bk-details-add" data-manage-calendar>
-                  <span class="bk-details-label">Add to calendar</span>
+                  <span class="bk-details-label">{t('done.addCalendar')}</span>
                   <div class="bk-add-buttons">
                     <a class="button ghost small-button" href={calendar.google} rel="noopener noreferrer" target="_blank">
                       Google
@@ -309,7 +315,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
               {booking.policyText && (booking.status === 'CONFIRMED' || booking.status === 'PENDING_PAYMENT') && (
                 <div class="bk-details-add">
-                  <span class="bk-details-label">Cancellation policy</span>
+                  <span class="bk-details-label">{t('word.policy')}</span>
                   <p class="bk-policy-text">{booking.policyText}</p>
                 </div>
               )}
@@ -317,26 +323,26 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               {booking.canEditGuests && (
                 <div data-guest-editor>
                   <div class="bk-details-add">
-                    <span class="bk-details-label">{say('Bringing guests?')}</span>
+                    <span class="bk-details-label">{say(t('guests.bringing'))}</span>
                     <div class="bk-add-buttons">
                       <button class="button ghost small-button" type="button" data-guests-open aria-expanded="false" aria-controls="bk-guest-form">
-                        {say(booking.guests.length ? 'Change guests' : 'Add guests')}
+                        {say(t(booking.guests.length ? 'guests.change' : 'guests.add'))}
                       </button>
                     </div>
                   </div>
                   <form class="bk-guest-form" id="bk-guest-form" data-guests-form novalidate hidden>
                     <div class="field">
-                      <label for="bk-guests-edit">{say('Your guests’ email addresses')}</label>
+                      <label for="bk-guests-edit">{say(t('guests.addresses'))}</label>
                       <textarea id="bk-guests-edit" rows="3" spellcheck="false" autocomplete="off" data-guests-text aria-describedby="bk-guests-edit-hint">{booking.guests.join('\n')}</textarea>
-                      <p class="field-hint" id="bk-guests-edit-hint">{say(`One per line, at most ${BOOKING_LIMITS.guests}. We don’t email your guests: you get a link to send each one.`)}</p>
+                      <p class="field-hint" id="bk-guests-edit-hint">{say(t('guests.editHint', {max: BOOKING_LIMITS.guests}))}</p>
                     </div>
                     <p class="field-error" data-guests-error role="alert" hidden></p>
                     <div class="bk-actions">
                       <button class="button" type="submit" data-guests-save>
-                        {say('Save guests')}
+                        {say(t('guests.save'))}
                       </button>
                       <button class="button ghost" type="button" data-guests-close>
-                        Close
+                        {t('embed.close')}
                       </button>
                     </div>
                     <ul class="bk-guest-links" data-guest-links hidden></ul>
@@ -348,36 +354,36 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               {canMove || canCancel ? (
                 <>
                   <div class="bk-details-add" data-manage-actions>
-                    <span class="bk-details-label">{request ? 'Changed your mind?' : passed ? 'Need another time?' : 'Need to change it?'}</span>
+                    <span class="bk-details-label">{t(request ? 'manage.mind' : passed ? 'manage.another' : 'manage.change')}</span>
                     <div class="bk-add-buttons">
                       {canMove && appointment && (
                         <button class="button ghost small-button" type="button" data-reschedule-open>
-                          Pick a new time
+                          {t('manage.pick')}
                         </button>
                       )}
                       {canCancel && (
                         <button class="button danger small-button" type="button" data-cancel-open>
-                          {request ? 'Take back the request' : 'Cancel booking'}
+                          {t(request ? 'manage.takeBack' : 'manage.cancel')}
                         </button>
                       )}
                     </div>
                   </div>
                   {canCancel && <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
                     <p id="cancel-q">
-                      <strong>{request ? 'Take back this request?' : 'Cancel this booking?'}</strong> {say('The host is told and the time goes back on the calendar. This can’t be undone.')}
+                      <strong>{t(request ? 'manage.takeBackAsk' : 'manage.cancelAsk')}</strong> {say(t('manage.cancelNote'))}
                     </p>
                     <div class="field" hidden={request}>
-                      <label for="bk-cancel-reason">Reason for cancelling (optional)</label>
+                      <label for="bk-cancel-reason">{t('manage.reason')}</label>
                       <textarea id="bk-cancel-reason" rows="2" maxlength={BOOKING_LIMITS.cancelNote} data-cancel-reason aria-describedby="bk-cancel-reason-hint"></textarea>
-                      <p class="field-hint" id="bk-cancel-reason-hint">{say('The host sees it.')}</p>
+                      <p class="field-hint" id="bk-cancel-reason-hint">{say(t('manage.reasonHint'))}</p>
                     </div>
                     <p class="field-error" data-cancel-error role="alert" hidden></p>
                     <div class="bk-actions">
                       <button class="button danger" type="button" data-cancel-yes>
-                        {request ? 'Yes, take it back' : 'Yes, cancel booking'}
+                        {t(request ? 'manage.takeBackYes' : 'manage.cancelYes')}
                       </button>
                       <button class="button ghost" type="button" data-cancel-no>
-                        {request ? 'Keep my request' : 'Keep my booking'}
+                        {t(request ? 'manage.takeBackNo' : 'manage.cancelNo')}
                       </button>
                     </div>
                   </div>}
@@ -386,21 +392,21 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               ) : booking.status === 'CONFIRMED' ? (
                 <p class="bk-details-foot">{foot}</p>
               ) : booking.status === 'PENDING_PAYMENT' ? (
-                <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
+                <p class="bk-details-foot">{t('manage.unpaid')}</p>
               ) : booking.status === 'CANCELLED' ? (
                 <p class="bk-details-foot">
-                  This booking is cancelled. {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>Book another time</a>}
+                  {t('manage.isCancelled')} {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>{t('manage.bookAgain')}</a>}
                 </p>
               ) : null}
             </div>
-            <ContactLine contact={contact} />
+            <ContactLine contact={contact} t={t} />
           </section>
-          {set && <Visits token={token} set={set} />}
+          {set && <Visits token={token} set={set} t={t} />}
 
           {canMove && appointment && (
             <section class="bk-reschedule booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>
               <h2 id="reschedule-title" class="bk-step-title" tabindex="-1">
-                Pick a new time
+                {t('manage.pick')}
               </h2>
               <div class="booking-picker">
                 <div class="bk-col-cal" data-cal></div>
@@ -408,42 +414,42 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               </div>
               <div class="bk-confirm-box bk-move-box" data-move-box hidden>
                 <p>
-                  Move your booking to <strong data-move-when></strong>?
+                  {moveTo[0]}<strong data-move-when></strong>{moveTo[1]}
                 </p>
                 <p class="field-error" data-move-error role="alert" hidden></p>
                 <div class="bk-actions">
                   <button class="button" type="button" data-move-yes>
-                    Confirm new time
+                    {t('manage.moveYes')}
                   </button>
                   <button class="button ghost" type="button" data-move-no>
-                    Keep current time
+                    {t('manage.moveNo')}
                   </button>
                 </div>
               </div>
               <button class="button link bk-back" type="button" data-reschedule-close>
-                Keep my current time
+                {t('manage.keepTime')}
               </button>
             </section>
           )}
-          {canMove && !appointment && <p class="muted">{say('Rescheduling online isn’t available for this appointment right now.')}{canCancel && ' You can still cancel.'}</p>}
+          {canMove && !appointment && <p class="muted">{say(t('manage.noMove'))}{canCancel && ` ${t('manage.stillCancel')}`}</p>}
         </div>
       ) : missing ? (
         <div class="wrap narrow section center">
-          <p class="t-label">Your booking</p>
-          <h1 class="t-display-m">This link doesn’t work</h1>
-          <p class="lede">It may be old or mistyped. We can email you a new one.</p>
+          <p class="t-label">{t('manage.title')}</p>
+          <h1 class="t-display-m">{t('gate.broken')}</h1>
+          <p class="lede">{t('manage.old')}</p>
           <p>
             <a class="button" href="/book/manage/">
-              Find my booking
+              {t('manage.find')}
             </a>
           </p>
-          <ContactLine contact={contact} />
+          <ContactLine contact={contact} t={t} />
         </div>
       ) : (
         <div class="wrap narrow section center">
-          <p class="t-label">Your booking</p>
-          <h1 class="t-display-m">Your booking isn’t available right now</h1>
-          <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+          <p class="t-label">{t('manage.title')}</p>
+          <h1 class="t-display-m">{t('manage.down')}</h1>
+          <p class="lede">{t('page.ourSide')}</p>
         </div>
       )
     }
@@ -455,6 +461,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
   import {ticketParts, whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
   import type {BookingView, GuestLink, Slot} from '../../../lib/booking';
+  import {languageHeader, t} from '../../../lib/i18n/page';
   import {siteFetch} from '../../../platform/browser';
 
   /** Pending: spinner + present-tense label, aria-busy, disabled. Returns a reset. */
@@ -477,11 +484,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
   async function post(path: string, body: unknown, method = 'POST'): Promise<{ok: boolean; data: Record<string, unknown> | null}> {
     try {
-      const res = await siteFetch(path, {method, headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+      const res = await siteFetch(path, {method, headers: {'content-type': 'application/json', ...languageHeader()}, body: JSON.stringify(body)});
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       return {ok: res.ok, data};
     } catch {
-      return {ok: false, data: {message: 'The site did not answer. Check your connection and try again.'}};
+      return {ok: false, data: {message: t('form.noAnswer')}};
     }
   }
 
@@ -501,7 +508,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     };
     const fail = (box: HTMLElement | null, data: Record<string, unknown> | null) => {
       if (!box) return;
-      box.textContent = typeof data?.message === 'string' ? data.message : 'That did not work. Try again in a moment.';
+      box.textContent = typeof data?.message === 'string' ? data.message : t('form.failed');
       box.hidden = false;
     };
 
@@ -522,7 +529,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     cancelYes?.addEventListener('click', async () => {
       const error = q<HTMLElement>('[data-cancel-error]');
       if (error) error.hidden = true;
-      const reset = busy(cancelYes, root.dataset.request ? 'Taking it back…' : 'Cancelling…', cancelNo ? [cancelNo] : []);
+      const reset = busy(cancelYes, t(root.dataset.request ? 'manage.takingBack' : 'manage.cancelling'), cancelNo ? [cancelNo] : []);
       const reason = q<HTMLTextAreaElement>('[data-cancel-reason]')?.value.trim() ?? '';
       const {ok, data} = await post(`${base}/cancel`, reason ? {reason} : {});
       if (!ok) {
@@ -541,9 +548,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       if (badge) {
         badge.dataset.status = 'cancelled';
         const text = badge.querySelector('[data-status-text]');
-        if (text) text.textContent = root.dataset.request ? 'Taken back' : 'Cancelled';
+        if (text) text.textContent = t(root.dataset.request ? 'manage.takenBack' : 'status.CANCELLED');
       }
-      say(root.dataset.request ? 'Your request is taken back.' : 'Your booking is cancelled. We’ve emailed you a confirmation.');
+      say(t(root.dataset.request ? 'manage.takenBackDone' : 'manage.cancelDone'));
       statusLine.tabIndex = -1;
       statusLine.focus();
     });
@@ -575,7 +582,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           lastDay: root.dataset.until,
           fixedZone: root.dataset.zone,
           duration: () => Number(root.dataset.duration) || null,
-          nextLabel: 'Choose',
+          nextLabel: t('manage.choose'),
           onSelect(slot, tz) {
             zone = tz;
             // The question is about the time chosen before: another one is asked again.
@@ -585,7 +592,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             chosen = slot;
             zone = tz;
             if (!moveBox) return;
-            moveBox.querySelector('[data-move-when]')!.textContent = `${whenText(slot.start, slot.end, tz)} (${tz.replaceAll('_', ' ')})`;
+            moveBox.querySelector('[data-move-when]')!.textContent = t('when.zone', {when: whenText(slot.start, slot.end, tz), zone: tz.replaceAll('_', ' ')});
             moveBox.hidden = false;
             moveYes?.focus();
           },
@@ -608,7 +615,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       if (!chosen) return;
       const error = q<HTMLElement>('[data-move-error]');
       if (error) error.hidden = true;
-      const reset = busy(moveYes, 'Moving…', moveNo ? [moveNo] : []);
+      const reset = busy(moveYes, t('manage.moving'), moveNo ? [moveNo] : []);
       const {ok, data} = await post(`${base}/reschedule`, {start: chosen.start, timezone: zone});
       reset();
       if (!ok) {
@@ -637,7 +644,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       // Said about the old time.
       q<HTMLElement>('[data-manage-policy]')?.remove();
       q<HTMLElement>('[data-move-asked]')?.remove();
-      say('Done. Your booking has moved, and we’ve emailed you the new time.');
+      say(t('manage.moveDone'));
       statusLine.tabIndex = -1;
       statusLine.focus();
     });
@@ -661,15 +668,15 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       button.type = 'button';
       button.className = 'button ghost small-button';
       button.textContent = label;
-      button.setAttribute('aria-label', `${label} for ${email}`);
+      button.setAttribute('aria-label', t('guests.linkFor', {label, email}));
       button.addEventListener('click', async () => {
         const copied = await navigator.clipboard.writeText(url).then(
           () => true,
           () => false,
         );
         const status = q<HTMLElement>('[data-guests-status]');
-        if (status) status.textContent = copied ? 'Link copied.' : 'Copy did not work.';
-        button.textContent = copied ? 'Copied' : 'Copy did not work';
+        if (status) status.textContent = t(copied ? 'copy.link' : 'copy.failedText');
+        button.textContent = t(copied ? 'copy.done' : 'copy.failed');
         window.setTimeout(() => (button.textContent = label), 2000);
       });
       return button;
@@ -680,7 +687,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       if (!save || !guestText || save.disabled) return;
       if (guestError) guestError.hidden = true;
       const guests = [...new Set(guestText.value.split(/[\s,;]+/).map(g => g.trim().toLowerCase()).filter(Boolean))];
-      const reset = busy(save, 'Saving…', []);
+      const reset = busy(save, t('guests.saving'), []);
       const {ok, data} = await post(`${base}/guests`, {guests}, 'PUT');
       reset();
       if (!ok) {
@@ -703,14 +710,14 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             const name = document.createElement('span');
             name.textContent = g.email;
             item.append(name);
-            if (g.calendarUrl) item.append(copyButton('Copy calendar link', g.calendarUrl, g.email));
-            if (g.joinUrl) item.append(copyButton('Copy joining link', g.joinUrl, g.email));
+            if (g.calendarUrl) item.append(copyButton(t('copy.calendar'), g.calendarUrl, g.email));
+            if (g.joinUrl) item.append(copyButton(t('copy.join'), g.joinUrl, g.email));
             return item;
           }),
         );
       }
       const status = q<HTMLElement>('[data-guests-status]');
-      if (status) status.textContent = links.length ? 'Saved. Send each one their own link.' : 'Saved.';
+      if (status) status.textContent = t(links.length ? 'guests.savedSend' : 'guests.saved');
     });
   });
 </script>

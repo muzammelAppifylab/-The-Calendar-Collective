@@ -65,6 +65,79 @@ body[data-bare] .book-page {
   font-size: 0.8rem;
 }
 
+/* The visitor's language (LanguageSelect.astro): as quiet as the links beside it. */
+.lang-choice {
+  display: inline-flex;
+}
+
+.lang-choice select {
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  letter-spacing: normal;
+  text-transform: none;
+  cursor: pointer;
+}
+
+.lang-choice select:hover {
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.lang-choice select:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* The list itself opens on the page's own colours, also in the dark. */
+.lang-choice option {
+  background: var(--card);
+  color: var(--ink);
+}
+
+/*
+ * Read from the right (Arabic): an address, a number or a link is still typed from the left, and an arrow that points back
+ * points the other way.
+ */
+[dir='rtl'] :is(input[type='tel'], input[type='email'], input[type='url']) {
+  direction: ltr;
+  text-align: end;
+}
+
+/* A phone number starts with its "+". */
+[dir='rtl'] a[href^='tel:'] {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+[dir='rtl'] .bk-back svg,
+[dir='rtl'] .is-site .bk-back:not(:disabled):hover svg {
+  transform: scaleX(-1);
+}
+
+/* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
+:is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+  unicode-bidi: plaintext;
+}
+[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+  text-align: right;
+}
+
+/* No slanted letters in Arabic. */
+[lang='ar'] .fact-duration {
+  font-style: normal;
+}
+
+/* Letters that join up fall apart when they are spaced or capitalised. */
+:is([lang='ar'], [lang='bn']) :is(h1, h2, h3, .t-label, .cal-weekday, .cal-week-name, .agenda-day, .date-ticket-wd, .ms-embed-foot, .bk-ticket-month, .bk-pass-grid dt) {
+  letter-spacing: normal;
+}
+
 /* The same surface behind the header, so its bar floats on the page instead of a white band. */
 body:has(.book-page) {
   background: var(--surface);
@@ -94,7 +167,7 @@ body:has(.book-page) {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  border-left: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
 }
 
 /* The picker fills the pane's full height, so when the summary grows (a time is picked and
@@ -130,7 +203,7 @@ body:has(.book-page) {
 .bk-col-times {
   min-width: 0;
   padding: var(--space-5) var(--space-4);
-  border-left: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
 }
 
 /* The times column is exactly as tall as the calendar beside it: `contain: size` keeps its long
@@ -1093,7 +1166,7 @@ body:has(.book-page) {
   }
 
   .book-pane {
-    border-left: 0;
+    border-inline-start: 0;
     border-top: 1px solid var(--line);
   }
 }
@@ -1115,7 +1188,7 @@ body:has(.book-page) {
   }
 
   .bk-col-times {
-    border-left: 0;
+    border-inline-start: 0;
     border-top: 1px solid var(--line);
   }
 
@@ -1371,7 +1444,7 @@ body:has(.book-page) {
   contain: none;
   padding: var(--space-3) var(--space-5);
   border-top: 1px solid var(--line);
-  border-left: 0;
+  border-inline-start: 0;
   border-radius: 0 0 var(--radius-lg) var(--radius-lg);
   background: var(--card);
 }

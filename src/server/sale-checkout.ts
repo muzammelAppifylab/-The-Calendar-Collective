@@ -7,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {ezypayGateways, inCurrentMode} from '../platform/payment-providers';
 import {createCheckout, getCheckout, listGateways, type PaymentEventInfo} from '../platform/payments';
 import {problem} from '../platform/guards';
+import {answerIn} from './client-language';
 import {paymentHooks} from './payments-hooks';
 import {bookingCheckoutId, checkoutSelect, confirmProviderCheckout, openAtProvider, type ProviderPriceRow} from './payments/provider-checkout';
 import {pickedProvider, sellingCatalogue} from './payments/settings';
@@ -32,9 +33,10 @@ export interface Way {
 
 /** What `priceKey` costs now and how it is paid, or the answer that stops it (choose a way to pay, not for sale). */
 export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, chosen: string | null, quantity = 1): Promise<Way | Response> {
-  const gone = () => c.json(problem('price_unavailable', 'This can’t be paid right now. Try again later, or contact us.'), 409);
+  const t = answerIn(c);
+  const gone = () => c.json(problem('price_unavailable', t('err.sale.cant')), 409);
   const picked = await pickedProvider(db);
-  if (picked && quantity > maxPerSale(picked.provider)) return c.json(problem('one_at_a_time', 'Tickets are paid one at a time here. Choose one, then sign up again for the next.'), 409);
+  if (picked && quantity > maxPerSale(picked.provider)) return c.json(problem('one_at_a_time', t('err.sale.one')), 409);
   let own: ProviderPriceRow | null = null;
   let price: PriceOption | undefined;
   if (picked) {
@@ -55,7 +57,7 @@ export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, c
   let gateway = chosen;
   if (!gateway && (!picked || picked.provider === 'ezypay')) {
     const ways = picked ? await ezypayGateways() : await listGateways(c.req.url, priceKey);
-    if (ways.ok && ways.data.length > 1) return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
+    if (ways.ok && ways.data.length > 1) return c.json({...problem('choose_gateway', t('err.choosePay')), gateways: ways.data}, 409);
     if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
   }
   return {price, own, gateway, quantity};
@@ -104,11 +106,12 @@ export async function takeSale(tx: Prisma.TransactionClient, target: Target, way
 
 /** Opens the sale's checkout and answers with it (201), as `POST /site-api/bookings` does. The same sale: the same checkout. */
 export async function openSale(c: Context, db: PrismaClient, saleId: number, way: Way, o: {returnPath: string; buyer?: {id: number; name: string | null; email: string | null} | null; email?: string | null}): Promise<Response> {
-  const failed = (status: number) => c.json(problem('checkout_failed', 'The payment could not be started. Try again in a minute.'), status === 422 ? 422 : status === 0 ? 503 : 502);
+  const t = answerIn(c);
+  const failed = (status: number) => c.json(problem('checkout_failed', t('err.checkout')), status === 422 ? 422 : status === 0 ? 503 : 502);
   if (way.own) {
     const row = await db.providerCheckout.findFirst({where: {saleId, status: 'open'}, orderBy: {id: 'desc'}, select: {id: true}});
     // Never one that is over: a payment made in it would be looked for nowhere.
-    if (!row) return c.json(problem('checkout_over', 'That payment is over. Start again.'), 409);
+    if (!row) return c.json(problem('checkout_over', t('err.sale.over')), 409);
     const id = bookingCheckoutId(row.id);
     // The page itself takes the buyer back; `checkout=` closes the payment window (notifyPaymentOpener).
     const back = `${new URL(c.req.url).origin}${o.returnPath}?checkout=${id}`;

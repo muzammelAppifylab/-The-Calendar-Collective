@@ -2,7 +2,9 @@
  * The Calendar Collective: floating "Book a time" button for OTHER websites.
  *
  *   <script src="https://<this site>/embed.js" data-slug="<magic-slot>" data-text="Book a time"
- *     data-accent="1-6" data-theme="auto|light|dark" async></script>
+ *     data-accent="1-6" data-theme="auto|light|dark" data-lang="es" async></script>
+ *
+ * data-lang (optional): the language of the host page, when the site offers it to clients; else the visitor's browser says.
  *
  * Draws a pill in the bottom-right corner of the host page; a click opens the Magic Slot
  * (`/embed/<slug>/`, which allows framing) in an overlay. Text only through textContent;
@@ -20,7 +22,19 @@
     return;
   }
   var slug = script.dataset.slug;
-  var text = (script.dataset.text || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || 'Book a time';
+  // This script's own two words, as the site's pages say them; everything in the overlay is the site's page.
+  var WORDS = {
+    es: ['Reserva una hora', 'Cerrar'],
+    ar: ['\u0627\u062d\u062c\u0632 \u0645\u0648\u0639\u062f\u064b\u0627', '\u0625\u063a\u0644\u0627\u0642'],
+    fr: ['Prendre rendez-vous', 'Fermer'],
+    de: ['Termin buchen', 'Schlie\u00dfen'],
+    pt: ['Agendar um hor\u00e1rio', 'Fechar'],
+    it: ['Prenota un appuntamento', 'Chiudi'],
+    nl: ['Afspraak maken', 'Sluiten'],
+    bn: ['\u09b8\u09ae\u09af\u09bc \u09ac\u09c1\u0995 \u0995\u09b0\u09c1\u09a8', '\u09ac\u09a8\u09cd\u09a7 \u0995\u09b0\u09c1\u09a8'],
+  };
+  var words = WORDS[(script.dataset.lang || '').slice(0, 2).toLowerCase()] || ['Book a time', 'Close'];
+  var text = (script.dataset.text || '').replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 40) || words[0];
   var accent = /^[1-6]$/.test(script.dataset.accent || '') ? script.dataset.accent : '';
   var theme = script.dataset.theme === 'light' || script.dataset.theme === 'dark' ? script.dataset.theme : 'auto';
 
@@ -42,6 +56,7 @@
   var params = new URLSearchParams();
   if (accent) params.set('accent', accent);
   params.set('theme', theme);
+  if (/^[A-Za-z-]{2,10}$/.test(script.dataset.lang || '')) params.set('lang', script.dataset.lang);
   // The campaign that brought the visitor to this page goes with the booking.
   var pageQuery = new URLSearchParams(window.location.search);
   ['source', 'medium', 'campaign', 'term', 'content'].forEach(function (key) {
@@ -153,7 +168,7 @@
       css(frame, {width: '100%', height: '100%', border: '0', 'border-radius': '16px', background: 'transparent'});
       var shut = document.createElement('button');
       shut.type = 'button';
-      shut.setAttribute('aria-label', 'Close');
+      shut.setAttribute('aria-label', words[1]);
       shut.appendChild(icon(['M18 6 6 18M6 6l12 12']));
       css(shut, {
         position: 'absolute',

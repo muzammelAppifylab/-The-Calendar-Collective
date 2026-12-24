@@ -12,6 +12,7 @@ import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/
 import {meetingLink} from '../../platform/meetings';
 import {isBlocked} from '../blocked';
 import {siteLink} from '../booking-notices';
+import {answerIn, answerWith, bookingLanguage, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {emailsGoOut} from '../email-status';
 import {canLeave, eventPage, loadTicket, publicEvents, type Ticket, ticketPage} from '../event-store';
@@ -39,15 +40,15 @@ import {gatewayBody} from './pay-links';
  *   POST /site-api/events/by-link/:ref/leave          gives them back: unpaid seats, or a free ticket before the start
  *   GET  /site-api/events/by-link/:ref/event.ics
  */
-const NO_EVENT = 'No such event.';
-const NO_TICKET = 'This ticket link does not work. Use the whole link, or ask us to send it again.';
+const noEvent = (c: Context) => c.json(problem('not_found', answerIn(c)('err.event.none')), 404);
+const noTicket = (c: Context) => c.json(problem('not_found', answerIn(c)('err.event.ticket')), 404);
 
 const signUpBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   const kindId = typeof v.kindId === 'number' ? idOf(v.kindId) : null;
-  if (!kindId) return c.json(invalid({kindId: 'Choose a ticket.'}), 422);
+  if (!kindId) return c.json(invalid({kindId: answerIn(c)('err.event.choose')}), 422);
   const {quantity} = v;
-  if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1 || quantity > L.perPerson) return c.json(invalid({quantity: 'Choose how many.'}), 422);
+  if (typeof quantity !== 'number' || !Number.isInteger(quantity) || quantity < 1 || quantity > L.perPerson) return c.json(invalid({quantity: answerIn(c)('err.event.many')}), 422);
   return {kindId, quantity, name: typeof v.name === 'string' ? v.name.trim().replace(/\s+/g, ' ') : '', email: normalizeEmail(v.email)};
 });
 const seatBody = validator('json', value => {
@@ -81,7 +82,7 @@ export const eventRoutes = new Hono()
     const guests = {free: settings.guestBookingEnabled, paid: settings.guestBookingEnabled && settings.guestPayEnabled};
     const event = /^[a-z0-9-]{1,100}$/.test(slug) ? await eventPage(db, slug, c.req.url, guests, emails) : null;
     c.header('Cache-Control', 'no-store');
-    return event ? c.json({event}) : c.json(problem('not_found', NO_EVENT), 404);
+    return event ? c.json({event}) : noEvent(c);
   })
 
   .post('/by-slug/:slug/sign-up', signUpBody, withViewer, refuseDemo, withDb, async c => {
@@ -89,6 +90,7 @@ export const eventRoutes = new Hono()
     const {viewer} = c.var;
     c.header('Cache-Control', 'private, no-store');
     const input = c.req.valid('json');
+    const t = answerIn(c);
     const key = idempotencyKeyOf(c.req.raw);
     if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each sign-up.'), 400);
     if (viewer.state === 'returning') return c.json(problem('token_expired', 'Your session needs refreshing.'), 401);
@@ -102,19 +104,19 @@ export const eventRoutes = new Hono()
       loadBookingSettings(db),
     ]);
     if (over) return tooMany(c);
-    if (!event) return c.json(problem('not_found', NO_EVENT), 404);
+    if (!event) return noEvent(c);
     const kind = event.kinds.find(k => k.id === input.kindId);
-    if (!kind) return c.json(invalid({kindId: 'These tickets changed. Reload the page and choose again.'}), 422);
+    if (!kind) return c.json(invalid({kindId: t('err.event.changed')}), 422);
     // The same rule as for a booking: without an account only where the owner allows it.
     if (!signedIn && !(settings.guestBookingEnabled && (kind.priceKey === null || settings.guestPayEnabled))) {
-      return c.json(problem('sign_in_required', 'Sign in or create an account to get a ticket.'), 401);
+      return c.json(problem('sign_in_required', t('err.event.signIn')), 401);
     }
     const name = signedIn && !input.name ? (viewer.name || 'Guest').slice(0, L.name) : input.name;
     const fields: Record<string, string> = {};
-    if (!name || name.length > L.name) fields.name = 'Enter your name.';
-    if (!signedIn && !email) fields.email = 'Enter an email address like name@example.com.';
+    if (!name || name.length > L.name) fields.name = t('form.name');
+    if (!signedIn && !email) fields.email = t('form.anyEmail');
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-    if (await isBlocked(db, email)) return c.json(problem('not_allowed', 'You can’t sign up online. Please contact us instead.'), 403);
+    if (await isBlocked(db, email)) return c.json(problem('not_allowed', t('err.event.blocked')), 403);
     // Nothing is kept for somebody who couldn't pay for it (which way they pay is chosen on the next step).
     if (kind.priceKey) {
       const way = await wayToPay(c, db, kind.priceKey, 'any', input.quantity);
@@ -124,13 +126,13 @@ export const eventRoutes = new Hono()
       const {value, replayed} = await idempotent(
         db,
         {scope: `event:${event.id}:${signedIn ? viewer.id : (await sha256Hex(email!)).slice(0, 40)}`, key, request: {kindId: kind.id, quantity: input.quantity, name}},
-        tx => takeSeats(tx, {eventId: event.id, kindId: kind.id, quantity: input.quantity, name, email, userId: signedIn ? viewer.id! : null})
+        tx => takeSeats(tx, {eventId: event.id, kindId: kind.id, quantity: input.quantity, name, email, userId: signedIn ? viewer.id! : null, locale: localeOf(c, settings)}, t)
       );
       if (!value.paid && !replayed) background(c, kickTicketEmails(value.id));
       return c.json({path: await ticketPath(value.id), pay: value.paid, heldUntil: value.heldUntil}, 201);
     } catch (error) {
       if (error instanceof EventStop) return eventStopped(c, error);
-      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'Reload the page and try again.'), 409);
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', t('err.sale.reload')), 409);
       throw error;
     }
   })
@@ -142,7 +144,7 @@ export const eventRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const ref = c.req.param('ref');
     const first = await ticketOf(db, ref);
-    if (!first) return c.json(problem('not_found', NO_TICKET), 404);
+    if (!first) return noTicket(c);
     const payment = await paymentOf(c, db, first.id, checkoutParam(c.req.query('checkout')), true);
     // Read again after a payment was recorded just now.
     const ticket = payment ? ((await loadTicket(db, first.id)) ?? first) : first;
@@ -154,7 +156,7 @@ export const eventRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const ticket = await ticketOf(db, c.req.param('ref'));
     const payment = ticket && (await paymentOf(c, db, ticket.id, checkoutParam(c.req.query('checkout')), false));
-    return payment ? c.json({status: payment.status}) : c.json(problem('not_found', NO_TICKET), 404);
+    return payment ? c.json({status: payment.status}) : noTicket(c);
   })
 
   .post('/by-link/:ref/checkout', gatewayBody, withViewer, refuseDemo, withDb, async c => {
@@ -163,20 +165,21 @@ export const eventRoutes = new Hono()
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const ref = c.req.param('ref');
     const ticket = await ticketOf(db, ref);
-    if (!ticket) return c.json(problem('not_found', NO_TICKET), 404);
+    if (!ticket) return noTicket(c);
+    const t = answerIn(c);
     const target = {eventSignupId: ticket.id, userId: ticket.userId};
-    const paid = () => c.json(problem('already_paid', 'This is paid already. Reload the page to see your ticket.'), 409);
+    const paid = () => c.json(problem('already_paid', t('err.event.paid')), 409);
     // Paid in another window a moment ago, and not told yet.
     if (ticket.status === 'CONFIRMED' || (ticket.kind.priceKey && (await confirmOpenSales(c, db, target)))) return paid();
-    if (!ticket.kind.priceKey) return c.json(problem('not_allowed', 'There is nothing to pay.'), 409);
+    if (!ticket.kind.priceKey) return c.json(problem('not_allowed', t('err.event.free')), 409);
     const way = await wayToPay(c, db, ticket.kind.priceKey, c.req.valid('json').gateway, ticket.quantity);
     if (way instanceof Response) return way;
     try {
       // On the locked sign-up: two clicks, or two windows, get the same checkout.
       const saleId = await db.$transaction(async tx => {
         const locked = await lockSignUp(tx, ticket.id);
-        if (locked?.signUp.status === 'CONFIRMED') throw new EventStop('already_paid', 'This is paid already. Reload the page to see your ticket.');
-        if (locked?.event.status !== 'LIVE' || locked.signUp.status !== 'HELD' || locked.signUp.hold_expires_at! <= new Date()) throw new EventStop('let_go', 'These seats aren’t kept for you any more. Sign up again on the event’s page.', 410);
+        if (locked?.signUp.status === 'CONFIRMED') throw new EventStop('already_paid', t('err.event.paid'));
+        if (locked?.event.status !== 'LIVE' || locked.signUp.status !== 'HELD' || locked.signUp.hold_expires_at! <= new Date()) throw new EventStop('let_go', t('err.event.letGo'), 410);
         return takeSale(tx, target, way, {title: ticket.event.title, email: ticket.email});
       });
       const {viewer} = c.var;
@@ -193,11 +196,12 @@ export const eventRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const ticket = await ticketOf(db, c.req.param('ref'));
-    if (!ticket) return c.json(problem('not_found', NO_TICKET), 404);
+    if (!ticket) return noTicket(c);
+    const t = answerIn(c);
     const e = ticket.event;
-    if (ticket.status !== 'CONFIRMED' || e.status !== 'LIVE' || e.placeKind !== 'ROOM') return c.json(problem('not_allowed', 'This ticket doesn’t open a room.'), 403);
-    const early = () => c.json(problem('not_open', 'It hasn’t started yet. Try again in a minute.'), 409);
-    if (e.endsAt <= new Date()) return c.json(problem('meeting_over', 'This event is over.'), 410);
+    if (ticket.status !== 'CONFIRMED' || e.status !== 'LIVE' || e.placeKind !== 'ROOM') return c.json(problem('not_allowed', t('err.event.noRoom')), 403);
+    const early = () => c.json(problem('not_open', t('err.event.early')), 409);
+    if (e.endsAt <= new Date()) return c.json(problem('meeting_over', t('err.event.over')), 410);
     if (!e.meetingId) return early();
     // Each ticket is one person in the room: the same one, however often they come back.
     const seat = Math.min(c.req.valid('json').seat, ticket.quantity);
@@ -205,16 +209,16 @@ export const eventRoutes = new Hono()
     if (link?.ok) return c.json({url: link.data.url});
     if (link?.code === 'E_MEETING_NOT_LIVE') return early();
     // Ended by the host, or its minutes ran out, while the event still goes on: they can open another one.
-    if (link?.code === 'E_MEETING_OVER') return c.json(problem('room_closed', 'The room closed. The host can open it again.'), 409);
+    if (link?.code === 'E_MEETING_OVER') return c.json(problem('room_closed', (await answerWith(c, () => loadBookingSettings(db)))('err.event.roomClosed')), 409);
     // Visitors never hear about packages or minutes.
-    return c.json(problem('meetings_unavailable', 'The room isn’t answering. Try again in a minute.'), 503);
+    return c.json(problem('meetings_unavailable', t('err.event.roomDown')), 503);
   })
 
   .post('/by-link/:ref/leave', withViewer, refuseDemo, withDb, async c => {
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     const ticket = await ticketOf(db, c.req.param('ref'));
-    if (!ticket) return c.json(problem('not_found', NO_TICKET), 404);
+    if (!ticket) return noTicket(c);
     const done = await db.$transaction(async tx => {
       const locked = await lockSignUp(tx, ticket.id);
       if (!locked) return false;
@@ -225,18 +229,19 @@ export const eventRoutes = new Hono()
       await dropSignUp(tx, signUp, 'left');
       return true;
     });
-    return done ? c.json({ok: true}) : c.json(problem('not_allowed', 'This ticket can’t be given back here. Contact us instead.'), 409);
+    return done ? c.json({ok: true}) : c.json(problem('not_allowed', answerIn(c)('err.event.cantLeave')), 409);
   })
 
   .get('/by-link/:ref/event.ics', withDb, async c => {
     const ticket = await ticketOf(c.var.db, c.req.param('ref'));
-    if (!ticket || (ticket.status !== 'CONFIRMED' && !['event', 'staff', 'refunded'].includes(ticket.cancelReason ?? ''))) return c.json(problem('not_found', NO_TICKET), 404);
+    if (!ticket || (ticket.status !== 'CONFIRMED' && !['event', 'staff', 'refunded'].includes(ticket.cancelReason ?? ''))) return noTicket(c);
     const e = ticket.event;
+    const {t} = bookingLanguage(ticket.locale, await loadBookingSettings(c.var.db));
     const page = siteLink(`/ticket/${c.req.param('ref')}/`);
     const file = buildIcs({
       uid: `event-${e.id}-${ticket.id}@${new URL(page).host.toLowerCase()}`,
       title: e.title,
-      description: `Your ticket: ${page}`,
+      description: t('mail.ticket.file', {link: page}),
       startAt: e.startsAt,
       endAt: e.endsAt,
       timezone: e.timezone,

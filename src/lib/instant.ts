@@ -1,3 +1,5 @@
+import type {OwnTexts} from './own-texts';
+
 /** "Connect now" (K5) and the waiting list (K15): what their pages, the Site API and the dashboard share. Browser-safe. */
 export const CONNECT_LIMITS = {
   /** Minutes "I'm available now" lasts at most. */
@@ -16,12 +18,16 @@ export const CONNECT_LIMITS = {
 /** `/connect/<ref>/`: the client's waiting page. */
 export interface ConnectPage {
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   slug: string;
   state: 'waiting' | 'taken' | 'nobody';
   /** `taken`: the way into the meeting. */
   joinPath: string | null;
   /** When it stops waiting. */
   until: string;
+  /** What they asked in; missing = the site's default. */
+  language?: string;
 }
 
 /** The host's side: whether they are available, and who asks. */
@@ -44,10 +50,14 @@ export const WAIT_LIMITS = {
 /** `/waiting/<ref>/`: one person's place on a waiting list. */
 export interface WaitingPage {
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   from: string;
   until: string;
   /** The time kept for them now. */
   offer: {start: string; until: string; path: string} | null;
+  /** What they joined in; missing = the site's default. */
+  language?: string;
 }
 
 export interface WaitingRow {

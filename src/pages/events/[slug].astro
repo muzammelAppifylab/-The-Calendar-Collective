@@ -19,6 +19,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {eventDay, eventHour, type EventPage, eventWhen, placeText, zoneText} from '../../lib/events';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -39,9 +40,11 @@ if (!event) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const when = event ? eventWhen(event.startsAt, event.endsAt, event.timezone) : '';
+const language = pageLanguage(Astro.request, own, null, ['form', 'start.sending', 'event']);
+const {t} = language;
+const when = event ? t('when.zone', {when: eventWhen(event.startsAt, event.endsAt, event.timezone, t), zone: zoneText(event.timezone, t)}) : '';
 /** The programme by day, when it has more than one. */
-const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.timezone)))] : [];
+const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.timezone, t)))] : [];
 ---
 
 {
@@ -50,47 +53,49 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
       site={site}
       viewer={viewer}
       title={event.title}
-      description={`${when} (${zoneText(event.timezone)}). ${placeText(event.place)}. ${event.free ? 'Free' : 'Tickets on sale'}.`}
+      description={t(event.free ? 'event.free' : 'event.paid', {when, place: placeText(event.place, t)})}
       noindex={event.state === 'over' || event.state === 'cancelled'}
+      bare={!language.plain}
       privacyUrl={own?.privacyUrl}
       image={event.banner}
-      theme={themeAttr(own?.bookingTheme)}>
+      theme={themeAttr(own?.bookingTheme)}
+      language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
-          {!event.free && event.state === 'open' && <TestModeBadge />}
+          {!event.free && event.state === 'open' && <TestModeBadge t={t} />}
           {event.banner && <img class="bk-banner ev-banner" src={event.banner} alt="" width="1600" height="400" decoding="async" fetchpriority="high" />}
           <div class="book-panel host-panel">
             <header>
               <h1 class="host-name">{event.title}</h1>
               <ul class="ev-facts">
-                <li><Icon name="calendar" size={16} /> <span>{when} ({zoneText(event.timezone)})</span></li>
+                <li><Icon name="calendar" size={16} /> <span>{when}</span></li>
                 {event.place.kind !== 'ADDRESS' && <li class="ev-local muted" data-local-from={event.startsAt} data-local-to={event.endsAt} data-local-zone={event.timezone} hidden />}
-                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? event.place.text : 'Online. The link is on your ticket.'}</span></li>
+                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? <bdi>{event.place.text}</bdi> : t('event.online')}</span></li>
               </ul>
             </header>
 
             <section aria-labelledby="ticket-title">
-              <h2 id="ticket-title" class="bk-step-title">Tickets</h2>
-              <SignUp event={event} signedIn={viewer.state === 'user'} />
+              <h2 id="ticket-title" class="bk-step-title">{t('event.tickets')}</h2>
+              <SignUp event={event} signedIn={viewer.state === 'user'} t={t} />
             </section>
 
             {event.description && (
               <section aria-labelledby="about-title">
-                <h2 id="about-title" class="bk-step-title">About</h2>
+                <h2 id="about-title" class="bk-step-title">{t('event.about')}</h2>
                 <p class="ev-text">{event.description}</p>
               </section>
             )}
 
             {event.agenda.length > 0 && (
               <section aria-labelledby="programme-title">
-                <h2 id="programme-title" class="bk-step-title">Programme</h2>
+                <h2 id="programme-title" class="bk-step-title">{t('event.programme')}</h2>
                 {days.map(day => (
                   <>
                     {days.length > 1 && <h3 class="ev-day">{day}</h3>}
                     <ol class="ev-programme">
-                      {event.agenda.filter(row => eventDay(row.at, event.timezone) === day).map(row => (
+                      {event.agenda.filter(row => eventDay(row.at, event.timezone, t) === day).map(row => (
                         <li>
-                          <time class="num" datetime={row.at}>{eventHour(row.at, event.timezone)}</time>
+                          <time class="num" datetime={row.at}>{eventHour(row.at, event.timezone, t)}</time>
                           <span>
                             {row.title}
                             {row.speaker && <span class="ev-speaker">{row.speaker}</span>}
@@ -102,22 +107,22 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
                 ))}
               </section>
             )}
-            <ContactLine contact={own} />
+            <ContactLine contact={own} t={t} />
           </div>
         </div>
       </main>
     </Base>
   ) : missing ? (
-    <Base site={site} viewer={viewer} title="Page not found" noindex>
-      <NotFound site={site} />
+    <Base site={site} viewer={viewer} title={t('missing.title')} noindex bare={!language.plain} language={language}>
+      <NotFound site={site} t={t} />
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Events</p>
-        <h1 class="t-display-m">This page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('event.title')}</p>
+        <h1 class="t-display-m">{t('page.down')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

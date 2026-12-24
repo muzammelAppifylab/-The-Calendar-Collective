@@ -1,9 +1,11 @@
 import {googleCalendarUrl} from '../domain/ics';
 import {type BookingStatus, changesAllowed, entryNote} from '../lib/booking';
-import {afterBookingUrl, calendarWords, cleanUtm, sayWith} from '../lib/booking-page';
+import {afterBookingUrl, calendarWords, cleanUtm} from '../lib/booking-page';
+import {inLanguage, textsOf} from '../lib/own-texts';
 import type {PaidBooking} from '../lib/paid-booking';
 import type {PrismaClient} from '../platform/db';
 import {hostsOfBookings} from './booking-hosts';
+import {bookingLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee} from './locations';
 
@@ -25,6 +27,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
       startsAt: true,
       endsAt: true,
       timezone: true,
+      locale: true,
       locationKind: true,
       locationValue: true,
       firstName: true,
@@ -34,6 +37,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
       appointment: {
         select: {
           title: true,
+          texts: true,
           slug: true,
           tag: true,
           oneOff: true,
@@ -54,8 +58,10 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
   const host = (await hostsOfBookings(db, [row.id])).get(row.id);
   const a = row.appointment;
   const location = bookingLocationOf(row, a);
-  const words = calendarWords(a, {client: a.capacity > 1 ? null : row.firstName, host: host || null});
-  const later = entryNote(a);
+  // The calendar entry is the booking's: in its language, as its emails.
+  const {lang, t, own} = bookingLanguage(row.locale, settings);
+  const words = calendarWords(inLanguage(a, lang), {client: a.capacity > 1 ? null : row.firstName, host: host || null});
+  const later = entryNote(a, t);
   return {
     status: row.status as BookingStatus,
     cancelReason: row.cancelReason,
@@ -63,7 +69,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     startsAt: row.startsAt.toISOString(),
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
-    appointment: {title: row.appointment.title, slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changesAllowed(a) !== null},
+    appointment: {title: row.appointment.title, ...textsOf(a.texts, ['title']), slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changesAllowed(a) !== null},
     location: forInvitee(location, confirmed, a.hideAddress),
     host: host || null,
     heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,
@@ -73,7 +79,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
           startAt: row.startsAt,
           endAt: row.endsAt,
           timezone: row.timezone,
-          location: calendarLocation(location, null, sayWith(settings)),
+          location: calendarLocation(location, null, undefined, own),
           details: words.text ? `${words.text}\n\n${later}` : later,
         })
       : null,

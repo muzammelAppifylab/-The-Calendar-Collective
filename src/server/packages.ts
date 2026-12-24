@@ -1,6 +1,8 @@
 import {Prisma} from '../generated/prisma/client';
 import {formatDate} from '../lib/format';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
+import {english} from './client-language';
 
 /**
  * Prepaid visits (docs/API.md "Packages"). `client_packages.visits_left` is only ever changed in the statement that writes its
@@ -67,13 +69,13 @@ export async function packagesFor(db: PrismaClient, userId: number, slug: string
 }
 
 /** Why a package could not pay for this visit, in words; null = nothing is wrong with it now. */
-export async function packageProblem(db: PrismaClient, id: number, userId: number, appointmentId: number, start: Date): Promise<string | null> {
+export async function packageProblem(db: PrismaClient, id: number, userId: number, appointmentId: number, start: Date, t: Say = english): Promise<string | null> {
   const p = await db.clientPackage.findFirst({where: {id, userId}, select: {name: true, appointmentIds: true, visitsLeft: true, expiresAt: true, refundedAt: true}});
-  if (!p) return 'We can’t find that package. Reload the page.';
-  if (p.refundedAt) return `Your package “${p.name}” was refunded, so it can’t be used any more.`;
-  if (!p.appointmentIds.includes(appointmentId)) return `Your package “${p.name}” doesn’t cover this.`;
-  if (p.expiresAt <= new Date()) return `Your package “${p.name}” ran out on ${formatDate(p.expiresAt.toISOString())}. Book without it, or contact us.`;
-  if (p.expiresAt <= start) return `Your package “${p.name}” is good until ${formatDate(p.expiresAt.toISOString())}. Choose an earlier time, or book without it.`;
-  if (p.visitsLeft < 1) return `Your package “${p.name}” has no visits left. Book without it.`;
+  if (!p) return t('err.pkgMissing');
+  if (p.refundedAt) return t('err.pkgRefunded', {name: p.name});
+  if (!p.appointmentIds.includes(appointmentId)) return t('err.pkgOther', {name: p.name});
+  if (p.expiresAt <= new Date()) return t('err.pkgOver', {name: p.name, date: formatDate(p.expiresAt.toISOString(), t.tag)});
+  if (p.expiresAt <= start) return t('err.pkgEarly', {name: p.name, date: formatDate(p.expiresAt.toISOString(), t.tag)});
+  if (p.visitsLeft < 1) return t('err.pkgEmpty', {name: p.name});
   return null;
 }

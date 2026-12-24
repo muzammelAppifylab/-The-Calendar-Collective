@@ -1,6 +1,7 @@
 import {siteFetch} from '../platform/browser';
 import {prefillForm} from './booking-prefill';
 import {postJson} from './form';
+import {languageHeader} from './i18n/page';
 
 /** BROWSER: "Email me once if I don't finish booking" (src/server/unfinished.ts). The booking goes on whatever comes of it. */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -12,7 +13,7 @@ export function offerReminder(form: HTMLFormElement, slug: string): void {
   /** The address the server was last told of. */
   let told: string | null = null;
   const send = (on: boolean, email: string) =>
-    void postJson(siteFetch, '/site-api/unfinished-bookings', {appointment: slug, on, email, firstName: value('firstName'), lastName: value('lastName')}).catch(() => {});
+    void postJson(siteFetch, '/site-api/unfinished-bookings', {appointment: slug, on, email, firstName: value('firstName'), lastName: value('lastName')}, languageHeader()).catch(() => {});
   const tell = () => {
     // A signed-in client has no address to type: theirs is known.
     const typed = form.querySelector<HTMLElement>('[data-bk-guest]')?.hidden ? '' : value('email').toLowerCase();

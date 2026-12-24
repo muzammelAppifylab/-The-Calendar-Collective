@@ -1,3 +1,5 @@
+import type {OwnTexts} from './own-texts';
+
 /**
  * What clients say after a visit (Booking settings › Ratings, off by default): 1 to 5 stars and an optional comment. Shared
  * by the Site API (src/server/ratings.ts), the rating page and the dashboard. Browser-safe: no server imports.
@@ -14,13 +16,13 @@ export const RATING_LIMITS = {
   low: 2,
 } as const;
 
-/** Best first, as the page lists them. */
+/** Best first, as the page lists them. `key`: as a client reads it. */
 export const STARS = [
-  {value: 5, label: 'Excellent'},
-  {value: 4, label: 'Good'},
-  {value: 3, label: 'Okay'},
-  {value: 2, label: 'Not good'},
-  {value: 1, label: 'Bad'},
+  {value: 5, label: 'Excellent', key: 'rate.excellent'},
+  {value: 4, label: 'Good', key: 'rate.good'},
+  {value: 3, label: 'Okay', key: 'rate.okay'},
+  {value: 2, label: 'Not good', key: 'rate.poor'},
+  {value: 1, label: 'Bad', key: 'rate.bad'},
 ] as const;
 
 export const starsWord = (stars: number) => STARS.find(s => s.value === stars)?.label ?? '';
@@ -28,8 +30,8 @@ export const starsWord = (stars: number) => STARS.find(s => s.value === stars)?.
 /** `4 of 5 · Good` */
 export const starsText = (stars: number) => `${stars} of 5 · ${starsWord(stars)}`;
 
-/** `4.8` (a whole number stays whole: `5`). */
-export const averageText = (average: number) => String(Math.round(average * 10) / 10);
+/** `4.8` (a whole number stays whole: `5`); `4,8` where a language writes it so. */
+export const averageText = (average: number, tag = 'en-GB') => new Intl.NumberFormat(tag, {maximumFractionDigits: 1}).format(average);
 
 const DAY = 86_400_000;
 
@@ -43,10 +45,14 @@ export function rateState(v: {endsAt: Date; ratedAt: Date | null}, now = Date.no
 /** What the rating page shows (`GET /site-api/ratings/:ref`): the visit, and what this client said. */
 export interface RatePage {
   title: string;
+  /** Written in the other languages the owner offers (own-texts.ts); only then. */
+  texts?: OwnTexts;
   startsAt: string;
   timezone: string;
   state: 'open' | 'over';
   rating: {stars: number; comment: string; changeUntil: string} | null;
+  /** What the visit was booked in; missing = the site's default. */
+  language?: string;
 }
 
 /** What staff see on a booking. */

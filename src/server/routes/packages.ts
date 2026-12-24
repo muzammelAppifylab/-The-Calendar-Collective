@@ -10,6 +10,7 @@ import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} 
 import type {Viewer} from '../../platform/types';
 import {maskEmail} from '../booking-queries';
 import {can} from '../can';
+import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {packagesFor} from '../packages';
 import {sellingCatalogue} from '../payments/settings';
@@ -18,6 +19,7 @@ import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToP
 import {clearAppointmentCaches} from './appointments';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
 import {gatewayBody, saleItem, saleSelect} from './pay-links';
+import {textsOf} from '../../lib/own-texts';
 
 /**
  * Packages: visits paid for in advance (docs/API.md, src/server/packages.ts).
@@ -38,7 +40,6 @@ import {gatewayBody, saleItem, saleSelect} from './pay-links';
  * Its payment is marked refunded at `POST /site-api/pay-links/sales/:id/refunded`.
  */
 const PAGE = 20;
-const NONE = 'This package isn’t for sale.';
 
 async function pricesNow(c: Context, db: PrismaClient): Promise<Map<string, Money>> {
   const catalogue = await sellingCatalogue(db, c.req.url);
@@ -156,14 +157,14 @@ export const packageRoutes = new Hono()
         take: L.packages,
         select: {
           id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
-          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
         },
       }),
       pricesNow(c, db),
     ]);
     const items = rows.flatMap(({priceKey, services, ...p}): PackageOffer[] => {
       const price = prices.get(priceKey);
-      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
+      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
     });
     return c.json({items});
   })
@@ -184,7 +185,7 @@ export const packageRoutes = new Hono()
     const me = c.var.viewer.id!;
     const id = checkoutParam(c.req.query('checkout'));
     c.header('Cache-Control', 'private, no-store');
-    if (!(await ownSale(db, me, id))) return c.json(problem('not_found', 'No such payment.'), 404);
+    if (!(await ownSale(db, me, id))) return c.json(problem('not_found', answerIn(c)('err.sale.none')), 404);
     await confirmSale(c, db, id!);
     const sale = (await ownSale(db, me, id))!;
     return c.json({status: sale.status.toLowerCase(), title: sale.title, amount: {amountMinor: sale.amountMinor, currency: sale.currency}});
@@ -193,7 +194,7 @@ export const packageRoutes = new Hono()
   .get('/payment/status', withViewer, requireAuth, withDb, async c => {
     c.header('Cache-Control', 'private, no-store');
     const sale = await ownSale(c.var.db, c.var.viewer.id!, checkoutParam(c.req.query('checkout')));
-    return sale ? c.json({status: sale.status.toLowerCase()}) : c.json(problem('not_found', 'No such payment.'), 404);
+    return sale ? c.json({status: sale.status.toLowerCase()}) : c.json(problem('not_found', answerIn(c)('err.sale.none')), 404);
   })
 
   .post('/:id{[0-9]+}/checkout', gatewayBody, withViewer, requireAuth, refuseDemo, withDb, async c => {
@@ -204,9 +205,9 @@ export const packageRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage', account: me})) return tooMany(c);
     const found = id ? await db.package.findFirst({where: {id, onSale: true, services: {some: {appointment: {status: 'LIVE'}}}}, select: {id: true, name: true, priceKey: true}}) : null;
-    if (!found) return c.json(problem('not_found', NONE), 404);
+    if (!found) return c.json(problem('not_found', answerIn(c)('err.sale.package')), 404);
     // Paid in another window a moment ago: said, not charged again.
-    if (await confirmOpenSales(c, db, {packageId: found.id, userId: me})) return c.json(problem('package_paid', 'You have just bought this package. Reload the page to see it.'), 409);
+    if (await confirmOpenSales(c, db, {packageId: found.id, userId: me})) return c.json(problem('package_paid', answerIn(c)('err.sale.bought')), 409);
     const way = await wayToPay(c, db, found.priceKey, c.req.valid('json').gateway);
     if (way instanceof Response) return way;
     const saleId = await db.$transaction(async tx => {
@@ -216,7 +217,7 @@ export const packageRoutes = new Hono()
       const [now] = await tx.$queryRaw<{id: number}[]>`SELECT "id" FROM "packages" WHERE "id" = ${found.id} AND "on_sale" AND "price_key" = ${found.priceKey} FOR SHARE`;
       return now ? takeSale(tx, {packageId: found.id, userId: me}, way, {title: found.name, email: viewer.email}) : null;
     });
-    if (!saleId) return c.json(problem('not_found', NONE), 404);
+    if (!saleId) return c.json(problem('not_found', answerIn(c)('err.sale.package')), 404);
     return openSale(c, db, saleId, way, {returnPath: '/packages/', buyer: {id: me, name: viewer.name, email: viewer.email}});
   })
 

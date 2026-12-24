@@ -1,4 +1,10 @@
+import {hasTexts, languageHeader, t} from './i18n/page';
 import type {Rule} from './rules';
+
+/** Said on a page without its texts too (i18n/page.ts): the account pages, the dashboard. */
+export const NO_ANSWER = 'The site did not answer. Check your connection and try again.';
+export const WENT_WRONG = 'Something went wrong ({status}). Try again.';
+const noAnswer = () => (hasTexts() ? t('form.noAnswer') : NO_ANSWER);
 
 /**
  * BROWSER: the website's form controller, for `.astro` pages (the portal uses
@@ -225,7 +231,7 @@ export function bindForm(form: HTMLFormElement, options: Options): void {
     try {
       result = await options.submit(values);
     } catch {
-      result = {ok: false, message: 'The site did not answer. Check your connection and try again.'};
+      result = {ok: false, message: noAnswer()};
     }
     if (result.ok && result.redirect) {
       // Keep the button pending: the next page is on its way.
@@ -264,9 +270,9 @@ export async function postJson(
 ): Promise<{res: Response | null; data: Record<string, unknown> | null; result: SubmitResult}> {
   let res: Response;
   try {
-    res = await send(path, {method: 'POST', headers: {'content-type': 'application/json', ...headers}, body: JSON.stringify(body)});
+    res = await send(path, {method: 'POST', headers: {'content-type': 'application/json', ...languageHeader(), ...headers}, body: JSON.stringify(body)});
   } catch {
-    return {res: null, data: null, result: {ok: false, message: 'The site did not answer. Check your connection and try again.'}};
+    return {res: null, data: null, result: {ok: false, message: noAnswer()}};
   }
   const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
   if (res.ok) return {res, data, result: {ok: true, message: typeof data?.message === 'string' ? data.message : undefined}};
@@ -275,7 +281,7 @@ export async function postJson(
     data,
     result: {
       ok: false,
-      message: typeof data?.message === 'string' ? data.message : `Something went wrong (${res.status}). Try again.`,
+      message: typeof data?.message === 'string' ? data.message : hasTexts() ? t('form.wentWrong', {status: res.status}) : WENT_WRONG.replace('{status}', String(res.status)),
       fields: (data?.fields as Record<string, string> | undefined) ?? undefined,
     },
   };

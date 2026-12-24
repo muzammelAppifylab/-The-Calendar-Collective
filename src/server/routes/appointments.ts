@@ -55,8 +55,10 @@ import {
   type WeeklyHoursInput,
 } from '../../lib/booking';
 import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
+import {TAG_LIMITS} from '../../lib/host-tags';
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {DEFAULT_LOCKS, MANAGED_LIMITS} from '../../lib/managed';
+import {bytesOf, choiceKey, type FieldRule, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, sameTexts, SERVICE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
 import {slugify} from '../../lib/slug';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
@@ -116,6 +118,7 @@ import {repeatMax} from '../booking-sets';
 import {chainSlots, chosenExtras, comboViews, extrasOf, linksOf} from '../chains';
 import {comboProblem, comboRows, comboSelect, parseComboIds} from '../combo-settings';
 import {chooseOf, publicHostKey, withChosen} from '../choose-hosts';
+import {answerIn, answerWith} from '../client-language';
 import {slotsQuery} from '../slots-query';
 import {hostNameFor, joinNames} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
@@ -237,15 +240,19 @@ const priceSelect = {
 const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
   row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
 
-export const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
+/** What every question has: a service's, and a start form's (src/server/routing.ts). */
+export const plainQuestionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
+/** A service's question, with what the owner wrote in other languages. */
+export const questionSelect = {...plainQuestionSelect, texts: true} as const;
 
-export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
+export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof plainQuestionSelect}> & {texts?: Prisma.JsonValue}): InviteeQuestion => ({
   id: q.id,
   label: q.label,
   kind: q.kind as QuestionKind,
   required: q.required,
   options: choicesOf(q.choices),
   showIf: q.showIfPosition === null || q.showIfAnswer === null ? null : {position: q.showIfPosition, answer: q.showIfAnswer},
+  ...textsOf(q.texts),
 });
 
 /** Everything the public routes and the booking route need, cached per slug (cleared on save). */
@@ -256,6 +263,8 @@ export interface LiveAppointment {
   type: AppointmentType;
   title: string;
   description: string;
+  /** Its texts in other languages; left out while nothing is written. */
+  texts?: OwnTexts;
   /** The default duration (the first of `durationOptions`). */
   durationMin: number;
   /** Every duration a booking may choose, the default first (one entry: no choice). */
@@ -369,8 +378,8 @@ export interface LivePoolHost {
   key?: string;
 }
 
-/** `v36`: entries from before a service could match its clients to its hosts are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v36:${slug}`;
+/** `v37`: entries from before a service had texts in other languages are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v37:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -415,6 +424,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       type: true,
       title: true,
       description: true,
+      texts: true,
       durationMin: true,
       durationOptions: true,
       slotStepMin: true,
@@ -485,6 +495,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     type: row.type as AppointmentType,
     title: row.title,
     description: row.description,
+    ...textsOf(row.texts),
     durationMin: row.durationMin,
     durationOptions: durationsOf(row),
     slotStepMin: row.slotStepMin,
@@ -820,6 +831,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     type: a.type,
     title: a.title,
     description: a.description,
+    ...textsOf(a.texts, ['title', 'description', 'policyText']),
     durationMin: a.durationMin,
     durationOptions: a.durationOptions,
     // Only an address, unless it is kept for people who booked: never the host's link or number.
@@ -991,7 +1003,9 @@ export interface AppointmentInput {
   weeklyHours?: {weekday: number; startMin: number; endMin: number}[];
   dateOverrides?: {date: string; startMin: number | null; endMin: number | null}[];
   /** `id`: the stored question this one is (an edit keeps it); none = matched by label, then by place. */
-  questions?: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf: ShowIf | null}[];
+  questions?: {id?: number; label: string; kind: QuestionKind; required: boolean; options: string[]; showIf: ShowIf | null; texts?: OwnTexts}[];
+  /** What it says in other languages: each field sent replaces that field in all of them. */
+  texts?: OwnTexts;
   priceKeys?: string[];
   lengthPrices?: LengthPrice[];
 }
@@ -1232,6 +1246,26 @@ export function poolProblems(assignment: Assignment, capacity: number, hosts: re
   }
   return fields;
 }
+
+/** The most a service's own texts take in other languages: as what they typed. */
+const SERVICE_TEXT_RULES = {
+  title: {max: L.title},
+  description: {max: L.description, long: true},
+  policyText: {max: L.policyText, long: true},
+  calendarTitle: {max: L.calendarTitle},
+  calendarText: {max: L.calendarText, long: true},
+  matchText: {max: TAG_LIMITS.nobodyText, long: true},
+} satisfies Record<(typeof SERVICE_TEXTS)[number], FieldRule>;
+
+function questionTexts(raw: unknown, choices: readonly string[]): {texts: OwnTexts} | {error: string} {
+  const keys = new Set(['label', ...choices.map(choiceKey)]);
+  const sent = raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('=') || keys.has(key))) : raw;
+  return parseTexts(sent, Object.fromEntries([...keys].map(key => [key, {max: key === 'label' ? L.questionLabel : L.optionLength}])));
+}
+
+/** All of a service's texts in other languages, its questions' too: over the limit, what to say. */
+const tooManyTexts = (texts: unknown, questions: readonly {texts?: unknown}[]): Fields | null =>
+  bytesOf(texts) + questions.reduce((sum, q) => sum + (q.texts ? bytesOf(q.texts) : 0), 0) > OWN_TEXTS_BYTES ? {texts: TOO_MUCH} : null;
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
 export function parseAppointment(raw: unknown, partial: boolean): {input: AppointmentInput; fields: Fields} {
@@ -1528,6 +1562,11 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     if (out) input.dateOverrides = out;
   }
 
+  if (has('texts')) {
+    const parsed = parseTexts(v.texts, SERVICE_TEXT_RULES);
+    if ('error' in parsed) fields[parsed.lang ? `texts.${parsed.field}.${parsed.lang}` : 'texts'] = parsed.error;
+    else input.texts = parsed.texts;
+  }
   if (need('questions')) {
     const list = v.questions === undefined ? [] : v.questions;
     const out: NonNullable<AppointmentInput['questions']> = [];
@@ -1567,13 +1606,21 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
           fields.questions = 'A follow-on question needs an earlier question and one of its answers.';
           break;
         }
+        const choices = isChoiceKind(String(kind)) ? (options as string[]).map(o => o.trim()) : [];
+        // Its texts in other languages; those of a choice that is gone go with it.
+        const written = item.texts === undefined ? null : questionTexts(item.texts, choices);
+        if (written && 'error' in written) {
+          fields.questions = `“${label}”, in ${written.error}`;
+          break;
+        }
         out.push({
           ...(id ? {id} : {}),
           label,
           kind: kind as QuestionKind,
           required: item.required === true,
-          options: isChoiceKind(String(kind)) ? (options as string[]).map(o => o.trim()) : [],
+          options: choices,
           showIf: rule ? {position: rule.position as number, answer: rule.answer as string} : null,
+          ...(written ? {texts: written.texts} : {}),
         });
       }
       if (!fields.questions) input.questions = out;
@@ -1637,6 +1684,9 @@ const adminSelect = {
   tag: true,
   slug: true,
   title: true,
+  texts: true,
+  matchQuestionId: true,
+  matchText: true,
   type: true,
   status: true,
   visibility: true,
@@ -1806,6 +1856,8 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     ),
     ...hoursOut(row),
     questions: row.questions.map(questionOf),
+    ...textsOf(row.texts),
+    ...(row.matchQuestionId && row.matchText ? {matchText: row.matchText} : {}),
     combos: row.combos.map(x => x.otherId),
     priceKeys: row.prices.map(p => p.priceKey),
     createdAt: row.createdAt.toISOString(),
@@ -1847,8 +1899,9 @@ export function sameRows<A, B>(stored: readonly A[], sent: readonly B[], key: (r
 }
 
 type SentQuestion = NonNullable<AppointmentInput['questions']>[number];
-const questionRow = ({id: _id, options, showIf, ...q}: SentQuestion, position: number) => ({
+const questionRow = ({id: _id, options, showIf, texts, ...q}: SentQuestion, position: number) => ({
   ...q,
+  ...(texts ? {texts: mergeTexts({}, texts)} : {}),
   choices: options,
   position,
   showIfPosition: showIf?.position ?? null,
@@ -1865,6 +1918,7 @@ interface StoredQuestion {
   position: number;
   showIfPosition: number | null;
   showIfAnswer: string | null;
+  texts: Prisma.JsonValue;
 }
 
 /**
@@ -1891,7 +1945,8 @@ function questionWrites(stored: readonly StoredQuestion[], sent: readonly SentQu
   const byId = new Map(stored.map(q => [q.id, q]));
   const same = (q: SentQuestion, position: number, old: StoredQuestion) =>
     JSON.stringify([old.label, old.kind, old.required, choicesOf(old.choices), old.position, old.showIfPosition, old.showIfAnswer]) ===
-    JSON.stringify([q.label, q.kind, q.required, q.options, position, q.showIf?.position ?? null, q.showIf?.answer ?? null]);
+    JSON.stringify([q.label, q.kind, q.required, q.options, position, q.showIf?.position ?? null, q.showIf?.answer ?? null]) &&
+    (q.texts === undefined || sameTexts(old.texts, q.texts));
   const update = sent.flatMap((q, i) => {
     const old = byId.get(ids[i] ?? 0);
     return old && !same(q, i, old) ? [{where: {id: old.id}, data: questionRow(q, i)}] : [];
@@ -1959,6 +2014,7 @@ export function scalarData(input: AppointmentInput) {
     legacyLocation: _ll,
     durationOptions: _do,
     durationMin: _dm,
+    texts: _t,
     bookingDates,
     bannerFileId: _b,
     ...scalars
@@ -2051,6 +2107,7 @@ const editSelect = {
   locations: locationsSelect,
   bannerFileId: true,
   groupId: true,
+  texts: true,
 } satisfies Prisma.AppointmentSelect;
 
 /** A host of a pool as stored. */
@@ -2065,7 +2122,7 @@ function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: 
 
 /** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
 class EditRefused extends Error {
-  constructor(readonly reason: 'gone' | 'host_busy' | 'managed') {
+  constructor(readonly reason: 'gone' | 'host_busy' | 'managed' | 'texts') {
     super(reason);
   }
 }
@@ -2298,6 +2355,8 @@ export const appointmentRoutes = new Hono()
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
     const wrongLengths = lengthPriceProblem(input.lengthPrices, durationsOf(durations));
     if (wrongLengths) return c.json(invalid(wrongLengths), 422);
+    const wordy = tooManyTexts(input.texts, input.questions ?? []);
+    if (wordy) return c.json(invalid(wordy), 422);
     const [combos, host, prices, scheduleOk, people, banner, group] = await Promise.all([
       comboProblem(db, input.combos, hostId, 0),
       hostId === null || hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
@@ -2325,6 +2384,7 @@ export const appointmentRoutes = new Hono()
       ...scalarData(input),
       ...banner,
       title: input.title!,
+      ...(input.texts ? {texts: mergeTexts({}, input.texts)} : {}),
       durationMin: durations.durationMin,
       durationOptions: durations.durationOptions,
       hostId,
@@ -2470,6 +2530,8 @@ export const appointmentRoutes = new Hono()
         // Only the child lists sent AND different from what is stored now are written; questions question
         // by question (`questionWrites`), the others replaced as a whole.
         const questions = input.questions !== undefined ? questionWrites(fresh.questions, input.questions) : undefined;
+        const texts = input.texts ? mergeTexts(fresh.texts, input.texts) : null;
+        if ((texts || input.questions?.some(q => q.texts)) && tooManyTexts(texts ?? fresh.texts, input.questions ?? fresh.questions)) throw new EditRefused('texts');
         const children = {
           ...(input.weeklyHours !== undefined && !sameRows(fresh.weeklyHours, input.weeklyHours, h => [h.weekday, h.startMin, h.endMin])
             ? {weeklyHours: {deleteMany: {}, create: input.weeklyHours}}
@@ -2517,6 +2579,7 @@ export const appointmentRoutes = new Hono()
           where: {id: fresh.id},
           data: {
             ...scalarData(input),
+            ...(texts ? {texts} : {}),
             ...banner,
             durationMin: durations.durationMin,
             durationOptions: durations.durationOptions,
@@ -2532,6 +2595,7 @@ export const appointmentRoutes = new Hono()
       });
     } catch (error) {
       if (error instanceof EditRefused && error.reason === 'managed') return c.json(problem('changed', 'Your admin just changed what is the same for everybody. Reload the page and try again.'), 409);
+      if (error instanceof EditRefused && error.reason === 'texts') return c.json(invalid({texts: TOO_MUCH}), 422);
       if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
       if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
         return c.json(invalid({hostId: 'That host already has bookings or time off at times this appointment has bookings. Choose another host.'}), 409);
@@ -2706,22 +2770,27 @@ export const appointmentRoutes = new Hono()
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
     const {from, to, tz, duration, hosts, extras: added, first, match} = c.req.valid('query');
+    const t = answerIn(c);
     const live = await loadLiveAppointment(c.var.db, c.req.param('slug'));
-    if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', 'No such appointment.'), 404);
-    const chosen = withChosen(live, hosts);
+    if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', t('err.noSuch')), 404);
+    const chosen = withChosen(live, hosts, t);
     if ('error' in chosen) return c.json(invalid({hosts: chosen.error}), 422);
     const durationMin = duration ?? chosen.durationMin;
-    if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
+    if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: t('err.durationOffered')}), 422);
     c.header('Cache-Control', 'no-store');
     const started = await startedBy(c.var.db, c.req.header(START_HEADER), chosen.id);
-    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask);
-    if ('nobody' in matched) return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody: matched.nobody} satisfies SlotsAnswer);
+    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask, t);
+    if ('nobody' in matched) {
+      // Ours: as the owner corrected it (read only now, and never for English).
+      const nobody = matched.nobody === t('err.nobody') ? (await answerWith(c, () => loadBookingSettings(c.var.db)))('err.nobody') : matched.nobody;
+      return c.json({tag: chosen.tag ?? null, timezone: tz, from, to, days: [], nobody} satisfies SlotsAnswer);
+    }
     const appointment = matched.a;
     const now = new Date();
     const range = {start: zonedToUtc(from, 0, tz), end: zonedToUtc(addDays(to, 1), 0, tz)};
     // Services added to it: the starts where all of them fit, one after the other.
     if (added.length) {
-      const extras = await chosenExtras(c.var.db, appointment, added);
+      const extras = await chosenExtras(c.var.db, appointment, added, false, t);
       if ('error' in extras) return c.json(invalid({extras: extras.error}), 422);
       const slots = await chainSlots(c.var.db, linksOf(appointment, durationMin, extras), range, now, {withHolds: true});
       c.header('Cache-Control', 'no-store');

@@ -1,4 +1,4 @@
-import {Hono} from 'hono';
+import {type Context, Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS as L, type NoticeAddressItem} from '../../lib/automations';
@@ -7,6 +7,7 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {maskEmail} from '../booking-queries';
 import {baseUrl} from '../booking-notices';
 import {can} from '../can';
+import {answerIn} from '../client-language';
 import {addressOf, askAddress} from '../notice-addresses';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
@@ -37,7 +38,7 @@ const itemOf = (r: Row, whole: boolean): NoticeAddressItem => ({
 const siteName = () => new URL(baseUrl()).host;
 const idOf = (raw: string | undefined) => (/^[1-9]\d{0,8}$/.test(raw ?? '') ? Number(raw) : 0);
 const gone = problem('not_found', 'No such address.');
-const badLink = problem('not_found', 'This link does not work any more.');
+const badLink = (c: Context) => c.json(problem('not_found', answerIn(c)('err.linkOld')), 404);
 
 const body = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
@@ -105,14 +106,14 @@ export const noticeAddressRoutes = new Hono()
   .get('/confirm/:ref', withDb, async c => {
     c.header('Cache-Control', 'private, no-store');
     const row = await addressOf(c.var.db, c.req.param('ref'));
-    return row ? c.json({confirmed: row.confirmedAt !== null}) : c.json(badLink, 404);
+    return row ? c.json({confirmed: row.confirmedAt !== null}) : badLink(c);
   })
 
   .post('/confirm/:ref', withDb, async c => {
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, c.var.db, {kind: 'manage'})) return tooMany(c);
     const row = await addressOf(c.var.db, c.req.param('ref'));
-    if (!row) return c.json(badLink, 404);
+    if (!row) return badLink(c);
     await c.var.db.noticeAddress.updateMany({where: {id: row.id, confirmedAt: null}, data: {confirmedAt: new Date()}});
     return c.json({confirmed: true});
   });

@@ -8,12 +8,16 @@
  *   <TestModeBadge />                  reads the mode (cached a minute)
  *   <TestModeBadge mode={checkout.mode} />
  */
+import type {Say} from '../../lib/i18n/translate';
 import {config} from '../../platform/config';
 import {listPrices} from '../../platform/payments';
 
 interface Props {
   mode?: 'test' | 'live' | null;
+  /** A client page's language; none = English. */
+  t?: Say;
 }
+const {t} = Astro.props;
 
 let mode = Astro.props.mode ?? null;
 if (!mode && config.production && config.siteKey) {
@@ -26,8 +30,8 @@ const show = config.production && mode === 'test';
 {
   show && (
     <p class="test-mode" role="note">
-      <span class="test-mode-label">Test mode</span>
-      <span>Payments here are tests: no real money moves.</span>
+      <span class="test-mode-label">{t ? t('test.mode') : 'Test mode'}</span>
+      <span>{t ? t('test.text') : 'Payments here are tests: no real money moves.'}</span>
     </p>
   )
 }

@@ -3,6 +3,7 @@ import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
 import {lockHosts} from './booking-sets';
 import {chainMin, chainSlots, joined, type Link, visitsAt} from './chains';
+import {english} from './client-language';
 import {hostKeyOf, isPooled, type LiveAppointment, loadBookableAppointment} from './routes/appointments';
 import {minutesOf, moveIfFree, Refused, viewSelect, type ViewRow} from './routes/bookings';
 import type {ComputedSlot} from './slots';
@@ -55,7 +56,7 @@ export async function chainOf(db: PrismaClient, id: number, target: (live: LiveA
   return {parts, links: joined(links), covering: targets.map(t => t!.covering), at};
 }
 
-export const CHAIN_GONE = 'This is booked together with other services, and one of them has changed since. It can’t be moved online: cancel it and book again, or contact the host.';
+export const CHAIN_GONE = english('err.chainGone');
 
 /** When the chain starts, for its booking `at` to start at `start`. */
 export const chainStart = (chain: Chain, start: Date): Date => new Date(start.getTime() - chain.links[chain.at]!.offsetMin * MINUTE);

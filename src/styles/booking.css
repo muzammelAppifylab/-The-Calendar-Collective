@@ -302,6 +302,15 @@
   .cal-grid[data-dir='prev'] tbody {
     animation: bk-from-left var(--dur-slow) var(--ease-out);
   }
+
+  /* Read from the right: the next month is on the left. */
+  [dir='rtl'] .cal-grid[data-dir='next'] tbody {
+    animation-name: bk-from-left;
+  }
+
+  [dir='rtl'] .cal-grid[data-dir='prev'] tbody {
+    animation-name: bk-from-right;
+  }
 }
 
 @keyframes bk-from-right {
@@ -469,6 +478,17 @@
 @media (prefers-reduced-motion: no-preference) {
   .slot-row.is-selected .slot-next {
     animation: bk-next-in var(--dur) var(--ease-out);
+  }
+
+  [dir='rtl'] .slot-row.is-selected .slot-next {
+    animation-name: bk-next-in-rtl;
+  }
+}
+
+@keyframes bk-next-in-rtl {
+  from {
+    opacity: 0;
+    transform: translateX(4px);
   }
 }
 
@@ -1169,7 +1189,7 @@
 .ms-pill {
   --focus-ring: 0 0 0 2px var(--card), 0 0 0 4px var(--accent);
   position: fixed;
-  right: max(16px, env(safe-area-inset-right));
+  inset-inline-end: max(16px, env(safe-area-inset-right));
   bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 50;
   display: inline-flex;

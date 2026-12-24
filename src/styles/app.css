@@ -2336,6 +2336,11 @@ legend > .field-label-row {
   border-top: 0;
 }
 
+/* A list inside a form's group, which has its own space at the sides. */
+.correct-list .list-row {
+  padding-inline: 0;
+}
+
 .list-row-icon {
   flex: none;
   display: grid;

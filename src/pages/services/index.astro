@@ -12,25 +12,31 @@ import '../../styles/host-page.css';
 
 import Icon from '../../components/home/Icon.astro';
 import Base from '../../layouts/Base.astro';
-import {durationsText, locationIcon, locationsText} from '../../lib/booking';
+import {type BookingSettings, durationsText, locationIcon, locationsText} from '../../lib/booking';
 import type {EventCard} from '../../lib/events';
 import {priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
 import {listPrices} from '../../platform/payments';
+import {inLanguage} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
 
 const api = backend(Astro.request);
 // In PARALLEL: none depends on the visitor, or on each other. `selling`: the owner's own provider's prices.
-const [{site, viewer}, found, selling, events] = await Promise.all([
+const [{site, viewer}, found, selling, events, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   read<{services: ServiceListItem[]}>(api.services.$get()).catch(() => null),
   read<{provider: string; prices: ShownPrice[]}>(api.payments.selling.$get()).catch(() => null),
   read<{events: EventCard[]}>(api.events.$get()).catch(() => null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
-const services = found?.services ?? null;
+// No script of this page says anything.
+const language = pageLanguage(Astro.request, settings?.settings, null, []);
+const {t} = language;
+const services = found?.services.map(s => inLanguage(s, language.lang)) ?? null;
 if (!services) {
   Astro.response.status = 503;
   Astro.response.headers.set('Retry-After', '60');
@@ -51,34 +57,34 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
 
 {
   services ? (
-    <Base site={site} viewer={viewer} title="Book an appointment" description="Choose a service, see how long it takes and what it costs, and pick a time that suits you.">
+    <Base site={site} viewer={viewer} title={t('services.title')} description={t('services.description')} bare={!language.plain} privacyUrl={settings?.settings.privacyUrl} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">
             <header>
-              <h1 class="host-name">Book an appointment</h1>
+              <h1 class="host-name">{t('services.title')}</h1>
               <p class="host-zone">
-                <Icon name="globe" size={14} /> Choose a service, then a time. Times are shown in your own time zone.
+                <Icon name="globe" size={14} /> {t('services.text')}
               </p>
             </header>
             {services.length === 0 ? (
-              <p class="host-empty">Nothing to book here right now. Check back soon.</p>
+              <p class="host-empty">{t('host.empty')}</p>
             ) : (
               <section aria-labelledby="services-title">
-                <h2 id="services-title" class="visually-hidden">Services</h2>
+                <h2 id="services-title" class="visually-hidden">{t('services.list')}</h2>
                 <ul class="host-list">
                   {services.map(s => (
                     <li class:list={['host-item', tagOf(s.tag)]}>
                       <a class="host-link" href={`/book/${encodeURIComponent(s.slug)}/`} data-astro-prefetch>
                         <span class="host-item-head">
                           <span class="host-item-title">{s.title}</span>
-                          <span class="type-chip">{s.capacity > 1 ? 'Group session' : 'One-to-one'}</span>
+                          <span class="type-chip">{t(s.capacity > 1 ? 'kind.group' : 'kind.one')}</span>
                         </span>
                         <span class="host-item-facts">
-                          <span><Icon name="user" size={14} /> <span class="visually-hidden">With </span>{serviceHosts(s)}</span>
-                          <span><Icon name="clock" size={14} /> {durationsText(s.durationOptions)}</span>
-                          <span><Icon name={s.locationKinds.length === 1 ? locationIcon(s.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(s.locationKinds)}</span>
-                          <span><Icon name="card" size={14} /> {priceText(s, s.durationOptions, byKey)}</span>
+                          <span><Icon name="user" size={14} /> <span class="visually-hidden">{`${t('word.with')} `}</span>{serviceHosts(s, t)}</span>
+                          <span><Icon name="clock" size={14} /> {durationsText(s.durationOptions, t)}</span>
+                          <span><Icon name={s.locationKinds.length === 1 ? locationIcon(s.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(s.locationKinds, t)}</span>
+                          <span><Icon name="card" size={14} /> {priceText(s, s.durationOptions, byKey, t)}</span>
                         </span>
                         {s.description && <span class="host-item-desc">{s.description}</span>}
                       </a>
@@ -89,7 +95,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
             )}
             {events?.events.length ? (
               <p>
-                <a href="/events/" data-astro-prefetch>See our events</a>
+                <a href="/events/" data-astro-prefetch>{t('services.events')}</a>
               </p>
             ) : null}
           </div>
@@ -97,12 +103,12 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
       </main>
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Booking</p>
-        <h1 class="t-display-m">This page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('word.booking')}</p>
+        <h1 class="t-display-m">{t('page.down')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

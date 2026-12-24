@@ -18,7 +18,7 @@ import {startRepeat} from './booking-repeat';
 import type {BookedSet} from './series';
 import {type ApprovalRule, needsApproval} from './approval';
 import {calendarLinks} from './booking-calendar';
-import {isAsked, type OwnWords, sayWith} from './booking-page';
+import {isAsked, type RoleWords, sayWith} from './booking-page';
 import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './booking-prefill';
 import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
@@ -28,6 +28,7 @@ import {offerReminder, openAgain} from './booking-unfinished';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {type HeldTime, forgetHeld, takeHeld} from './held-time';
+import {SLOT, t} from './i18n/page';
 import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
 import {type LengthCost, payLabel} from './prices';
 import {rules, type Rule} from './rules';
@@ -68,7 +69,10 @@ export async function me(): Promise<{name: string | null; email: string | null} 
 export function startBooking(root: HTMLElement, {framed = false}: {framed?: boolean} = {}): void {
   const $ = <T extends Element = HTMLElement>(selector: string, scope: ParentNode = document) => scope.querySelector<T>(selector)!;
   const slug = root.dataset.slug ?? '';
-  const say = sayWith(root.dataset.words ? (JSON.parse(root.dataset.words) as OwnWords) : null);
+  // English takes the owner's words into its sentences; every other language's texts have a place for them (i18n/translate.ts).
+  const say = sayWith(root.dataset.words && t.lang === 'en' ? (JSON.parse(root.dataset.words) as RoleWords) : null);
+  /** Our sentence with something somebody typed in it: only the sentence takes the owner's words. `text` has `SLOT` in it. */
+  const sayWithValue = (text: string, value: string) => say(text).replace(SLOT, () => value);
   // A banner that is gone from the storage leaves no broken picture.
   const banner = document.querySelector<HTMLImageElement>('[data-banner]');
   const noBanner = () => banner?.remove();
@@ -125,11 +129,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     for (const step of root.querySelectorAll<HTMLElement>('.booking-step')) step.hidden = true;
     linkNote?.focus();
   };
-  if (viaLink && !linkToken) linkFailed('Open the single-use link you were sent again: this page no longer has it.');
+  if (viaLink && !linkToken) linkFailed(t('link.openAgain'));
   else if (linkToken) {
     void postJson(siteFetch, '/site-api/one-off-links/status', {appointment: slug, token: linkToken}).then(({data}) => {
       const code = typeof data?.error === 'string' ? data.error : '';
-      if (LINK_CODES.has(code)) linkFailed(typeof data?.message === 'string' ? say(data.message) : 'This single-use link does not work.');
+      if (LINK_CODES.has(code)) linkFailed(typeof data?.message === 'string' ? say(data.message) : t('link.broken'));
     });
   }
 
@@ -197,7 +201,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const visit = usedPackage() !== null;
     if (priceChoice) priceChoice.hidden = visit || (now?.keys.length ?? 0) < 2;
     for (const el of [payChoice, payNote]) if (el) el.hidden = visit || !now?.keys.length;
-    if (now && !submit.disabled) submit.textContent = payLabel(now, payAt() !== 'ONLINE');
+    if (now && !submit.disabled) submit.textContent = payLabel(now, payAt() !== 'ONLINE', t);
     $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
   };
   payChoice?.addEventListener('change', showPay);
@@ -208,9 +212,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const before = packageBox.querySelector<HTMLInputElement>('input:checked')?.value;
     const list = usable();
     packageBox.hidden = !list.length;
-    const options = list.map(p => ({value: String(p.id), text: `Use my package “${p.name}” (${p.left} left)`}));
+    const options = list.map(p => ({value: String(p.id), text: t('package.use', {name: p.name, count: p.left})}));
     packageBox.querySelector('[data-package-list]')!.replaceChildren(
-      ...(options.length ? [...options, {value: '', text: 'Pay for this visit'}] : []).map((o, i, all) => {
+      ...(options.length ? [...options, {value: '', text: t('package.pay')}] : []).map((o, i, all) => {
         const label = document.createElement('label');
         label.className = 'bk-choice';
         const input = document.createElement('input');
@@ -284,7 +288,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   // The question that picks who they can meet, above the calendar; and the form they came from, whose answers fill this one in.
   const picking = bindMatch(root, inForm => {
     others = [];
-    if (inForm && !details.hidden) return timeGone('Your answer changes who you can meet. Choose a time again.');
+    if (inForm && !details.hidden) return timeGone(t('match.changed'));
     letGo();
     picker?.reload();
   });
@@ -348,9 +352,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     startToken: () => startToken,
     onInitial(slot) {
       if (emailed === null) {
-        if (!slot) timeNote('That time is no longer available. Choose another.');
+        if (!slot) timeNote(t('cal.gone'));
       } else if (slot) void openDetails();
-      else timeNote('That time is gone. Choose another.');
+      else timeNote(t('time.gone'));
     },
     duration: () => (durationInputs.length ? chosenDuration() : null),
     extra: choices.query,
@@ -380,7 +384,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   // Another duration: other times (a chosen time is let go: it may not fit).
   for (const input of durationInputs) {
     input.addEventListener('change', () => {
-      $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0);
+      $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0, t);
       showCost();
       otherTimes();
     });
@@ -414,8 +418,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         const remove = document.createElement('button');
         remove.type = 'button';
         remove.className = 'button link';
-        remove.textContent = 'Remove';
-        remove.setAttribute('aria-label', `Remove ${text.textContent}`);
+        remove.textContent = t('offer.remove');
+        remove.setAttribute('aria-label', t('offer.removeOne', {when: text.textContent}));
         remove.addEventListener('click', () => {
           others = others.filter(o => o !== slot);
           showOffers();
@@ -446,7 +450,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     // Until an address is typed, nothing says it is a free one.
     const visits = (repeat.body().repeat as {starts: string[]} | undefined)?.starts.length;
     const asks = needsApproval({approval, approvalNoticeMin, paid}, {start: new Date(chosen.start), now: new Date(), email: email || 'someone@work.example', offers: others.length + 1});
-    submit.textContent = asks ? 'Send request' : visits ? `Book ${visits} visits` : choices.services() > 1 ? `Book ${choices.services()} services` : 'Confirm booking';
+    submit.textContent = asks ? t('book.request') : visits ? t('book.visits', {count: visits}) : choices.services() > 1 ? t('book.services', {count: choices.services()}) : t('book.confirm');
     $('[data-request-note]', form).hidden = !asks;
   }
   $('#bk-email', form).addEventListener('input', showLabel);
@@ -466,7 +470,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (held && slot.start === held.start && Date.now() < held.until) {
       hold = held.token;
       window.clearTimeout(holdTimer);
-      holdNote.textContent = `We’re keeping this time for you until ${timeOf(new Date(held.until).toISOString(), zone)}.`;
+      holdNote.textContent = t('hold.until', {time: timeOf(new Date(held.until).toISOString(), zone)});
       holdNote.hidden = false;
       return;
     }
@@ -478,18 +482,18 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       if (data?.error === 'slot_unavailable' || data?.error === 'no_match') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
-        if (chosen === slot && !details.hidden) timeGone(data.error === 'no_match' ? String(data.message) : 'That time was just taken. Choose another.');
+        if (chosen === slot && !details.hidden) timeGone(data.error === 'no_match' ? String(data.message) : t('time.taken'));
         return;
       }
       if (typeof data?.hold !== 'string' || typeof data.until !== 'string') return;
       hold = data.hold;
       const until = data.until;
       window.clearTimeout(holdTimer);
-      holdNote.textContent = `We’re keeping this time for you until ${timeOf(until, zone)}.`;
+      holdNote.textContent = t('hold.until', {time: timeOf(until, zone)});
       holdNote.hidden = false;
       // `hold` stays: this clock may be ahead of the server's, which ignores a hold that ran out.
       holdTimer = window.setTimeout(() => {
-        holdNote.textContent = 'We no longer keep this time for you, but you can still book it if it is free.';
+        holdNote.textContent = t('hold.over');
       }, Math.max(0, new Date(until).getTime() - Date.now()));
     });
   }
@@ -540,7 +544,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       if (viewer) {
         account = viewer;
         mode = 'user';
-        $('[data-user-name]', root).textContent = viewer.name || 'your account';
+        $('[data-user-name]', root).textContent = viewer.name || t('form.yourAccount');
       } else if (guestAllowed) mode = 'guest';
     }
     showStep(details);
@@ -565,27 +569,28 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   });
 
   function checkboxRule(input: HTMLInputElement, required: boolean): Rule {
-    return () => (required && !input.checked ? 'Tick this box to continue.' : null);
+    return () => (required && !input.checked ? t('form.tick') : null);
   }
 
   function bind(as: 'guest' | 'user') {
     bound = true;
     for (const el of root.querySelectorAll<HTMLElement>('[data-bk-guest]')) el.hidden = as !== 'guest';
     $('[data-bk-user]', root).hidden = as !== 'user';
+    const max = (n: number) => rules.maxLength(n, t('form.max', {max: n}));
     const fieldRules: Record<string, Rule[]> = {};
     if (as === 'guest') {
-      fieldRules.firstName = [rules.required('Enter your first name.'), rules.maxLength(80)];
-      fieldRules.lastName = [rules.required('Enter your last name.'), rules.maxLength(80)];
-      fieldRules.email = [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)];
+      fieldRules.firstName = [rules.required(t('form.firstName')), max(80)];
+      fieldRules.lastName = [rules.required(t('form.lastName')), max(80)];
+      fieldRules.email = [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), max(254)];
     }
-    if (placeCount > 1) fieldRules.location = [rules.required('Choose where to meet.')];
+    if (placeCount > 1) fieldRules.location = [rules.required(t('form.place'))];
     if (guestsField) {
       fieldRules.guests = [
         value => {
           const list = guestList(value);
-          if (list.length > L.guests) return say(`Add at most ${L.guests} guests.`);
+          if (list.length > L.guests) return say(t('form.guestsMax', {max: L.guests}));
           const bad = list.find(g => !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(g) || g.length > L.email);
-          return bad ? `“${bad.slice(0, 60)}” is not an email address.` : null;
+          return bad ? t('form.guestEmail', {email: bad.slice(0, 60)}) : null;
         },
       ];
     }
@@ -595,10 +600,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
           !phoneNeeded()
             ? null
             : !value.trim()
-              ? 'Enter your phone number.'
+              ? t('form.phoneNeeded')
               : normalizePhone(value)
                 ? null
-                : 'Enter your phone number with its country code, like +44 20 7946 0000.',
+                : t('form.phone'),
       ];
     }
     for (const field of questions) {
@@ -616,7 +621,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       if (required) {
         list.push(
           rules.required(
-            kind === 'checkboxes' ? 'Choose at least one option.' : kind === 'select' || kind === 'radio' ? 'Choose one of the options.' : 'Answer this question.',
+            t(kind === 'checkboxes' ? 'form.chooseSome' : kind === 'select' || kind === 'radio' ? 'form.chooseOne' : 'form.answer'),
           ),
         );
       }
@@ -624,18 +629,18 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         fieldRules[name] = list.map(asked);
         continue;
       }
-      list.push(rules.maxLength(kind === 'long_text' ? L.answer : kind === 'url' ? L.url : kind === 'email' ? L.email : ANSWER_LINE_MAX));
-      if (kind === 'phone') list.push(rules.pattern(PHONE_RE, 'Enter a phone number, like +44 20 7946 0000.'));
-      if (kind === 'email') list.push(rules.pattern(ANSWER_EMAIL_RE, 'Enter an email address like name@example.com.'));
-      if (kind === 'number') list.push(rules.pattern(ANSWER_NUMBER_RE, 'Enter a number, like 12 or 3.5.'));
-      if (kind === 'date') list.push(rules.pattern(DATE_RE, 'Enter a date like 2026-03-14.'));
-      if (kind === 'url') list.push(rules.pattern(ANSWER_URL_RE, 'Enter a link that starts with https://.'));
+      list.push(max(kind === 'long_text' ? L.answer : kind === 'url' ? L.url : kind === 'email' ? L.email : ANSWER_LINE_MAX));
+      if (kind === 'phone') list.push(rules.pattern(PHONE_RE, t('form.anyPhone')));
+      if (kind === 'email') list.push(rules.pattern(ANSWER_EMAIL_RE, t('form.anyEmail')));
+      if (kind === 'number') list.push(rules.pattern(ANSWER_NUMBER_RE, t('form.number')));
+      if (kind === 'date') list.push(rules.pattern(DATE_RE, t('form.date')));
+      if (kind === 'url') list.push(rules.pattern(ANSWER_URL_RE, t('form.link')));
       fieldRules[name] = list.map(asked);
     }
 
     bindForm(form, {
       rules: fieldRules,
-      pendingLabel: () => (payAt() === 'ONLINE' ? 'Opening checkout…' : 'Booking…'),
+      pendingLabel: () => (t(payAt() === 'ONLINE' ? 'book.opening' : 'book.sending')),
       submit: () => book(as),
     });
   }
@@ -645,7 +650,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     await holding;
     if (!chosen) {
       showStep(pick);
-      return {ok: false, message: 'Choose a time first.'};
+      return {ok: false, message: t('book.timeFirst')};
     }
     if (providerCheckout && providerCheckout.start === chosen.start && !usedPackage()) return payAtProvider(providerCheckout);
     providerCheckout = null;
@@ -661,7 +666,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const pay = payAt();
     const visit = usedPackage();
     const gateway = pay === 'ONLINE' ? form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value : undefined;
-    if (gatewaysShown && pay === 'ONLINE' && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
+    if (gatewaysShown && pay === 'ONLINE' && !gateway) return {ok: false, message: t('pay.choose')};
     const notYet = repeat.problem();
     if (notYet) return {ok: false, message: notYet};
     const visits = repeat.body();
@@ -753,14 +758,14 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     }
     if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
       showGateways(data.gateways as {slug: string; name: string}[]);
-      return {ok: false, message: 'Choose how you would like to pay, then continue.'};
+      return {ok: false, message: t('pay.chooseThen')};
     }
     if (LINK_CODES.has(code)) {
-      linkFailed(result.message ?? 'This single-use link does not work.');
+      linkFailed(result.message ?? t('link.broken'));
       return result;
     }
     if (code === 'no_match' && !result.ok) {
-      timeGone(result.message ?? 'Nobody fits your answer right now.');
+      timeGone(result.message ?? t('match.nobody'));
       return {ok: false};
     }
     if (code === 'set_unavailable' && visits.repeat) {
@@ -768,7 +773,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       return result;
     }
     if (code === 'slot_unavailable' || code === 'set_unavailable') {
-      timeGone(result.ok ? '' : (result.message ?? 'That time was just taken. Choose another.'));
+      timeGone(result.ok ? '' : (result.message ?? t('time.taken')));
       return {ok: false};
     }
     if (code === 'sign_in_required') {
@@ -814,19 +819,19 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
           if (reason === 'failed') {
             // The site released the time: book again from the start.
             providerCheckout = null;
-            say('The payment did not go through, so the time was released. Choose a time and try again.');
-          } else say('The payment window was closed before paying. Press the button to open it again.');
+            say(t('pay.failed'));
+          } else say(t('pay.closed'));
         },
       });
     } catch (error) {
-      return {ok: false, message: error instanceof Error ? error.message : 'The payment window could not be opened. Try again.'};
+      return {ok: false, message: error instanceof Error && t.lang === 'en' ? error.message : t('pay.notOpened')};
     }
     if (outcome === 'element') {
       providerCheckout = null;
-      return {ok: false, message: 'This way to pay can’t open on this page. Choose another way to pay, or try again later.'};
+      return {ok: false, message: t('pay.notHere')};
     }
     if (outcome === 'redirect') return {ok: true};
-    return {ok: true, message: outcome === 'window' ? 'Finish paying in the payment window. This page goes on by itself.' : 'Finish paying in the payment window.'};
+    return {ok: true, message: t(outcome === 'window' ? 'pay.finishWindow' : 'pay.finish')};
   }
 
   function showGateways(ways: {slug: string; name: string}[]) {
@@ -860,31 +865,31 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const request = booking.status === 'PENDING_APPROVAL';
     const lede = $('[data-confirm-lede]', done);
     if (request) {
-      $('[data-confirm-title]', done).textContent = 'Request sent.';
+      $('[data-confirm-title]', done).textContent = t('done.requestSent');
       $('[data-confirm-add]', done).hidden = true;
-      $('[data-confirm-note]', done).textContent = 'Changed your mind? Take the request back with the link in the email we sent you.';
+      $('[data-confirm-note]', done).textContent = t('done.requestNote');
       const offered = $('[data-confirm-offers]', done);
       offered.hidden = !others.length;
-      offered.textContent = others.map(o => `or ${whenText(o.start, o.end, zone)}`).join(', ');
+      offered.textContent = others.map(o => t('done.or', {when: whenText(o.start, o.end, zone)})).join(t('comma'));
     }
     // In full: a typing mistake is seen here, while the page is still open.
     lede.textContent = request
-      ? say(`It is not booked yet: the host ${others.length ? 'picks one of your times and ' : ''}answers by email`) + `${email ? ` at ${email}` : ''}.`
-      : email ? `A confirmation is on its way to ${email}. Not right? Tell us and we’ll correct it.` : 'A confirmation is on its way to your email.';
-    if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = 'Paid with your package';
-    if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = `${booking.toPay}, to pay at the location`;
+      ? sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')
+      : email ? t('done.sentTo', {email}) : t('done.sent');
+    if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
+    if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('pay.atLocation', {amount: booking.toPay});
     // Whose turn it was, on a service several people share.
     if (booking.host) {
       $('[data-confirm-host-name]', done).textContent = booking.host;
       $('[data-confirm-host]', done).hidden = false;
     }
     const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
-    $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
+    $('[data-confirm-when]', done).textContent = t('when.ticket', ticket);
     $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
     if (booking.set) showSet(booking.set);
     drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
     if (!request) celebrate($('[data-confetti]', done));
-    $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin);
+    $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin, t);
     // Where: the one chosen (the host's link once confirmed; the invitee's own number masked).
     const place = booking.location;
     const where = $('[data-confirm-where]', done);
@@ -894,34 +899,36 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       link.href = meeting;
       link.rel = 'noopener noreferrer';
       link.target = '_blank';
-      link.textContent = 'Join online';
+      link.textContent = t('where.join');
       where.replaceChildren(link);
     } else {
       where.textContent =
         place.kind === 'IN_PERSON'
-          ? place.value || 'In person'
+          ? place.value || t('where.inPerson')
           : place.kind === 'PHONE_HOST'
-            ? `${say('Phone call: call the host on')} ${place.value ?? 'the number in your confirmation email'}`
+            ? sayWithValue(t('where.callHost', {number: SLOT}), place.value ?? t('where.numberInEmail'))
             : place.kind === 'PHONE_INVITEE'
-              ? `${say('Phone call: the host calls you')}${place.value ? ` on ${place.value}` : ''}`
+              ? place.value
+                ? sayWithValue(t('where.hostCallsOn', {number: SLOT}), place.value)
+                : say(t('where.hostCalls'))
               : request
-                ? 'Online: you get the joining link once it is booked'
-                : 'Online: the joining link is in your confirmation email';
+                ? t('where.linkLater')
+                : t('where.linkInEmail');
     }
     const links = calendarLinks({
-      title: booking.calendar?.title ?? root.dataset.title ?? 'Booking',
+      title: booking.calendar?.title ?? root.dataset.title ?? t('cal.fileTitle'),
       start: booking.startsAt,
       end: booking.endsAt,
       location:
         meeting ??
         (place.kind === 'IN_PERSON'
-          ? (place.value ?? 'In person')
+          ? (place.value ?? t('where.inPerson'))
           : place.kind === 'PHONE_HOST'
-            ? `Phone: ${place.value ?? ''}`
+            ? t('where.phone', {number: place.value ?? ''})
             : place.kind === 'PHONE_INVITEE'
-              ? 'Phone call'
-              : 'Online'),
-      details: [booking.calendar?.text, booking.host ? `With ${booking.host}` : ''].filter(Boolean).join('\n\n'),
+              ? t('where.phoneCall')
+              : t('where.online')),
+      details: [booking.calendar?.text, booking.host ? t('done.with', {host: booking.host}) : ''].filter(Boolean).join('\n\n'),
     });
     $<HTMLAnchorElement>('[data-cal-google]', done).href = links.google;
     $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
@@ -932,12 +939,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   /** Booked in one go: every one of them on the ticket. Their calendar file is in the email, all in one. */
   function showSet({kind, visits}: BookedSet) {
-    $('[data-confirm-title]', done).textContent = kind === 'SERIES' ? `You’re booked, ${visits.length} times.` : 'You’re booked.';
+    $('[data-confirm-title]', done).textContent = kind === 'SERIES' ? t('done.bookedTimes', {count: visits.length}) : t('done.booked');
     const list = $('[data-confirm-visits]', done);
     list.replaceChildren(
       ...visits.map(visit => {
         const item = document.createElement('li');
-        item.textContent = `${kind === 'CHAIN' ? `${visit.title}: ` : ''}${whenText(visit.start, visit.end, zone)}`;
+        item.textContent = kind === 'CHAIN' ? t('done.visit', {title: visit.title, when: whenText(visit.start, visit.end, zone)}) : whenText(visit.start, visit.end, zone);
         return item;
       })
     );

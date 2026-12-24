@@ -26,7 +26,8 @@ export const ratedBookingId = (ref: string) => signedId(ref, tokenFor);
 
 /* ------------------------------- the site's own email ------------------------------- */
 
-const ASK = {
+/** Its words; while nobody rewrote them, each client reads them in their own language (`ruleText`, automations.ts). */
+export const ASK = {
   subject: 'How was {{event}}?',
   body: 'Hi {{invitee_first_name}},\n\nThank you for coming to {{event}}. How was it?\n\nIt takes a few seconds, and it helps us do better.',
   offsetMin: 60,

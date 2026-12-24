@@ -11,6 +11,7 @@ import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -30,25 +31,27 @@ if (!state) {
   if (!missing) Astro.response.headers.set('Retry-After', '60');
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
-const title = !state ? (missing ? 'This link doesn’t work any more' : 'Not available right now') : state.confirmed ? 'This address gets booking emails' : 'Get booking emails here?';
+const language = pageLanguage(Astro.request, settings?.settings, null, ['form', 'address']);
+const {t} = language;
+const title = !state ? (missing ? t('address.broken') : t('page.unavailable')) : state.confirmed ? t('address.done') : t('address.ask');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">Booking emails</p>
+      <p class="t-label">{t('address.label')}</p>
       <h1 class="t-display-m" data-address-title tabindex="-1">{title}</h1>
       {
         !state ? (
-          <p class="lede">{missing ? 'Ask whoever runs this site to send you a new one.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+          <p class="lede">{missing ? t('address.askNew') : t('page.ourSide')}</p>
         ) : state.confirmed ? (
-          <p class="lede">To stop them, ask whoever runs this site to remove the address.</p>
+          <p class="lede">{t('address.stop')}</p>
         ) : (
           <div data-address data-ref={ref}>
-            <p class="lede">This site would like to email you about its bookings. Nothing is sent until you agree.</p>
+            <p class="lede">{t('address.text')}</p>
             <p>
               <button class="button button-lg" type="button" data-address-yes>
-                Yes, send them here
+                {t('address.yes')}
               </button>
             </p>
             <p class="field-error" role="alert" data-address-error hidden />
@@ -61,6 +64,7 @@ const title = !state ? (missing ? 'This link doesn’t work any more' : 'Not ava
 
 <script>
   import {postJson} from '../../lib/form';
+  import {languageHeader, t} from '../../lib/i18n/page';
   import {siteFetch} from '../../platform/browser';
 
   document.addEventListener('astro:page-load', () => {
@@ -72,19 +76,19 @@ const title = !state ? (missing ? 'This link doesn’t work any more' : 'Not ava
       error.hidden = true;
       yes.disabled = true;
       yes.setAttribute('aria-busy', 'true');
-      const {res, result} = await postJson(siteFetch, `/site-api/notice-addresses/confirm/${encodeURIComponent(box.dataset.ref ?? '')}`, {});
+      const {res, result} = await postJson(siteFetch, `/site-api/notice-addresses/confirm/${encodeURIComponent(box.dataset.ref ?? '')}`, {}, languageHeader());
       if (res?.ok) {
         const title = document.querySelector<HTMLElement>('[data-address-title]');
         box.remove();
         if (title) {
-          title.textContent = 'This address gets booking emails';
+          title.textContent = t('address.done');
           title.focus();
         }
         return;
       }
       yes.disabled = false;
       yes.removeAttribute('aria-busy');
-      error.textContent = (!result.ok && result.message) || 'That did not work. Try again in a moment.';
+      error.textContent = (!result.ok && result.message) || t('form.failed');
       error.hidden = false;
     });
   });

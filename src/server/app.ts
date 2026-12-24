@@ -10,6 +10,7 @@ import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
 import {forgetTickets} from './erase';
 import {mobileRoutes} from './mobile';
+import {ownAnswers} from './own-answers';
 import {mcp} from './public-api/mcp';
 import {publicApi} from './public-api/v1';
 import {apiKeyRoutes} from './routes/api-keys';
@@ -152,6 +153,8 @@ export const app = new Hono()
   .use(bodyLimit({maxSize: 64 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)}))
   // New catalogue codenames reach the `permissions` table (once per isolate; no migration).
   .use(syncPermissions(CATALOGUE))
+  // A page in another language: what refuses its request says it in the owner's words.
+  .use(ownAnswers)
 
   .get('/health', c =>
     c.json({

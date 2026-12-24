@@ -13,6 +13,7 @@ import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/
 import type {Viewer} from '../../platform/types';
 import {isBlocked} from '../blocked';
 import {can} from '../can';
+import {answerIn, answerWith, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
@@ -23,6 +24,7 @@ import {refHolds, refId, signedRef} from '../signed-ref';
 import {addDays, daysBetween, isCalendarDate, isTimeZone} from '../slots';
 import {forStaff, outsideHours} from '../staff-bookings';
 import {childData, loadBookableAppointment, parseAppointment, scalarData, scheduleOf, slugify} from './appointments';
+import {loadBookingSettings} from './booking-settings';
 import {checkCalendars, holdSeat, idOf, insertIfFree, invalid, overLimit, Refused, staffSlots, tooMany} from './bookings';
 
 /**
@@ -43,7 +45,6 @@ import {checkCalendars, holdSeat, idOf, insertIfFree, invalid, overLimit, Refuse
  *   DELETE /site-api/polls/:id                   while it isn't booked
  *   DELETE /site-api/polls/:id/votes/:voteId     one person's answer
  */
-const NOT_FOUND = 'This poll does not work any more. Ask for a new link.';
 const NO_POLL = 'No such poll.';
 const DAY = 86_400_000;
 
@@ -64,14 +65,15 @@ async function voteIdOf(ref: unknown): Promise<number | null> {
 const mineBody = validator('json', value => ({vote: bodyOf(value).vote}));
 
 const voteBody = validator('json', (value, c) => {
+  const t = answerIn(c);
   const v = bodyOf(value);
   const fields: Record<string, string> = {};
   const name = typeof v.name === 'string' ? v.name.trim().replace(/\s+/g, ' ') : '';
-  if (!name || name.length > P.name) fields.name = 'Enter your name.';
+  if (!name || name.length > P.name) fields.name = t('form.name');
   const email = normalizeEmail(v.email);
-  if (!email) fields.email = 'Enter an email address like name@example.com.';
+  if (!email) fields.email = t('form.anyEmail');
   const timeIds = Array.isArray(v.timeIds) && v.timeIds.length <= P.times && v.timeIds.every((n): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n > 0) ? [...new Set(v.timeIds)] : null;
-  if (!timeIds) fields.timeIds = 'Choose from the times offered.';
+  if (!timeIds) fields.timeIds = t('err.poll.times');
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {name, email: email!, timezone: isTimeZone(v.timezone) ? (v.timezone as string) : 'UTC', timeIds: timeIds!.sort((a, b) => a - b), vote: v.vote};
 });
@@ -122,14 +124,14 @@ export const pollRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const id = await pollIdOf(c.req.param('ref'));
     const page = id && (await pollPage(c.var.db, id));
-    return page ? c.json(page) : c.json(problem('not_found', NOT_FOUND), 404);
+    return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.poll.gone')), 404);
   })
 
   .post('/by-link/:ref/mine', mineBody, withDb, async c => {
     c.header('Cache-Control', 'private, no-store');
     const [id, voteId] = await Promise.all([pollIdOf(c.req.param('ref')), voteIdOf(c.req.valid('json').vote)]);
     const page = id && (await pollPage(c.var.db, id, voteId));
-    return page ? c.json(page) : c.json(problem('not_found', NOT_FOUND), 404);
+    return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.poll.gone')), 404);
   })
 
   .post('/by-link/:ref/votes', voteBody, withViewer, refuseDemo, withDb, async c => {
@@ -138,25 +140,27 @@ export const pollRoutes = new Hono()
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
     const input = c.req.valid('json');
     const [id, own] = await Promise.all([pollIdOf(c.req.param('ref')), voteIdOf(input.vote)]);
-    if (!id) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!id) return c.json(problem('not_found', answerIn(c)('err.poll.gone')), 404);
     const key = idempotencyKeyOf(c.req.raw);
     if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each answer.'), 400);
-    if (await isBlocked(db, input.email)) return c.json(problem('forbidden', 'You can’t answer this poll online. Contact the host.'), 403);
+    if (await isBlocked(db, input.email)) return c.json(problem('forbidden', (await answerWith(c, () => loadBookingSettings(db)))('err.poll.blocked')), 403);
     const {vote: _, ...answer} = input;
+    const t = answerIn(c);
+    const locale = localeOf(c, await loadBookingSettings(db));
     try {
       const {value} = await idempotent(db, {scope: `poll-vote:${id}`, key, request: {...answer, own}}, async tx => {
         // One answer at a time: the count of people, one per address, and a time being chosen in this moment.
         await tx.$queryRaw`SELECT "id" FROM "meeting_polls" WHERE "id" = ${id} FOR UPDATE`;
         const poll = await findPoll(tx, {id});
-        if (!poll) throw new Stop('not_found', NOT_FOUND, 410);
+        if (!poll) throw new Stop('not_found', t('err.poll.gone'), 410);
         const state = stateOf(poll, await bookedOf(tx, [poll]));
-        if (state !== 'open') throw new Stop('poll_closed', state === 'booked' ? 'A time has been chosen already.' : 'This poll takes no more answers.');
-        if (!answer.timeIds.every(t => poll.times.some(x => x.id === t))) throw new Stop('invalid_input', 'The times changed. Reload the page and choose again.', 422);
+        if (state !== 'open') throw new Stop('poll_closed', state === 'booked' ? t('err.poll.chosen') : t('err.poll.over'));
+        if (!answer.timeIds.every(id => poll.times.some(x => x.id === id))) throw new Stop('invalid_input', t('err.poll.changed'), 422);
         const mine = own === null ? undefined : poll.votes.find(v => v.id === own);
         const same = poll.votes.find(v => v.email === answer.email);
-        if (same && same.id !== mine?.id) throw new Stop('already_answered', 'Somebody answered with this address already. To change that answer, use the browser it was given in.');
-        if (!mine && poll.votes.length >= P.voters) throw new Stop('poll_full', `This poll already has ${P.voters} answers, the most it can take.`);
-        const data = {name: answer.name, email: answer.email, timezone: answer.timezone};
+        if (same && same.id !== mine?.id) throw new Stop('already_answered', t('err.poll.other'));
+        if (!mine && poll.votes.length >= P.voters) throw new Stop('poll_full', t('err.poll.full', {max: P.voters}));
+        const data = {name: answer.name, email: answer.email, timezone: answer.timezone, locale};
         const times = {create: answer.timeIds.map(timeId => ({timeId}))};
         if (!mine) return tx.pollVote.create({data: {...data, pollId: id, times}, select: {id: true}});
         await tx.pollVoteTime.deleteMany({where: {voteId: mine.id}});
@@ -166,7 +170,7 @@ export const pollRoutes = new Hono()
       return c.json({vote, page});
     } catch (error) {
       if (error instanceof Stop) return stopped(c, error);
-      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'Reload the page and answer again.'), 409);
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', t('err.poll.again')), 409);
       throw error;
     }
   })
@@ -319,6 +323,7 @@ export const pollRoutes = new Hono()
           lastName: (rest.length ? `and ${rest.length} more` : lastName.join(' ')).slice(0, L.lastName),
           status: 'CONFIRMED',
           timezone: poll.appointment.timezone,
+          locale: rest.length ? null : first.locale,
           answers: [],
           priceKey: null,
           holdExpiresAt: null,

@@ -1,4 +1,7 @@
 import type {LocationKind} from './booking';
+import {dateTag} from './i18n/dates';
+import {SOURCE} from './i18n/languages';
+import type {BrowserSay} from './i18n/translate';
 
 /** Meeting polls (docs/FEATURE-LIST.md C8): what the poll page, the Site API and the dashboard share. Browser-safe. */
 export const POLL_LIMITS = {
@@ -14,8 +17,6 @@ export const POLL_LIMITS = {
 
 /** Where a poll's meeting can be: never "the client's phone", since nobody is asked for a number. */
 export const POLL_PLACES = ['PLATFORM_MEETING', 'PHONE_HOST', 'LINK', 'IN_PERSON'] as const satisfies readonly LocationKind[];
-
-export const POLL_PLACE_WORDS: Partial<Record<LocationKind, string>> = {PLATFORM_MEETING: 'Online', PHONE_HOST: 'By phone', LINK: 'Online', IN_PERSON: 'In person'};
 
 /** `over`: its last day passed, or every time did. `cancelled`: it was booked, and that meeting was called off. */
 export type PollState = 'open' | 'over' | 'closed' | 'booked' | 'cancelled';
@@ -92,16 +93,18 @@ export interface PollDetail extends PollSummary {
 
 /* ------------------------------- in words ------------------------------- */
 
-const format = (options: Intl.DateTimeFormatOptions, timeZone: string) => {
+const format = (options: Intl.DateTimeFormatOptions, timeZone: string, t?: BrowserSay) => {
   try {
-    return new Intl.DateTimeFormat('en-GB', {...options, timeZone});
+    return new Intl.DateTimeFormat(dateTag(t), {...options, timeZone});
   } catch {
-    return new Intl.DateTimeFormat('en-GB', {...options, timeZone: 'UTC'});
+    return new Intl.DateTimeFormat(dateTag(t), {...options, timeZone: 'UTC'});
   }
 };
-/** "Monday 5 January at 10:00" */
-export const pollWhen = (at: string, timeZone: string) =>
-  `${format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone).format(new Date(at))} at ${format({hour: '2-digit', minute: '2-digit'}, timeZone).format(new Date(at))}`;
+/** "Monday 5 January at 10:00"; `t`: as the reader's language writes it. */
+export const pollWhen = (at: string, timeZone: string, t?: BrowserSay): string =>
+  t && t.lang !== SOURCE
+    ? format({weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit'}, timeZone, t).format(new Date(at))
+    : `${format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone).format(new Date(at))} at ${format({hour: '2-digit', minute: '2-digit'}, timeZone).format(new Date(at))}`;
 
 export interface PollDay {
   date: string;
@@ -109,18 +112,19 @@ export interface PollDay {
 }
 
 /** The times by day, as they read in one time zone. Pure. */
-export function pollDays(times: readonly PollTimeView[], timeZone: string): PollDay[] {
-  const day = format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone);
-  const hour = format({hour: '2-digit', minute: '2-digit'}, timeZone);
+export function pollDays(times: readonly PollTimeView[], timeZone: string, say?: BrowserSay): PollDay[] {
+  const day = format({weekday: 'long', day: 'numeric', month: 'long'}, timeZone, say);
+  const hour = format({hour: '2-digit', minute: '2-digit'}, timeZone, say);
   const days: PollDay[] = [];
   for (const t of times) {
     const date = day.format(new Date(t.startsAt));
     if (days.at(-1)?.date !== date) days.push({date, times: []});
+    const [from, to] = [hour.format(new Date(t.startsAt)), hour.format(new Date(t.endsAt))];
     days.at(-1)!.times.push({
       id: t.id,
       startsAt: t.startsAt,
-      label: `${hour.format(new Date(t.startsAt))} to ${hour.format(new Date(t.endsAt))}`,
-      count: t.names?.length ? t.names.join(', ') : t.count ? `${t.count} can come` : '',
+      label: say ? say('cal.slot', {from, to}) : `${from} to ${to}`,
+      count: t.names?.length ? t.names.join(say?.('comma') ?? ', ') : t.count ? (say?.('poll.canCome', {count: t.count}) ?? `${t.count} can come`) : '',
     });
   }
   return days;

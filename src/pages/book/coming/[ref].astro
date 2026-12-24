@@ -9,9 +9,11 @@ import '../../../styles/book-page.css';
 
 import ContactLine from '../../../components/booking/ContactLine.astro';
 import Base from '../../../layouts/Base.astro';
-import {type BookingSettings, changesAllowed, type ComingBooking} from '../../../lib/booking';
-import {sayWith, themeAttr} from '../../../lib/booking-page';
+import {type BookingSettings, changeKind, type ComingBooking} from '../../../lib/booking';
+import {themeAttr} from '../../../lib/booking-page';
+import {inLanguage} from '../../../lib/own-texts';
 import {backend, read} from '../../../server/backend';
+import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
 
 export const prerender = false;
@@ -25,8 +27,11 @@ const [{site, viewer}, answer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const contact = settings?.settings;
-const say = sayWith(contact);
-const booking = answer?.ok ? ((await read<{booking: ComingBooking}>(Promise.resolve(answer)))?.booking ?? null) : null;
+const found = answer?.ok ? await read<{booking: ComingBooking}>(Promise.resolve(answer)) : null;
+// Theirs is the booking's language, whoever opens the link.
+const language = pageLanguage(Astro.request, contact, found?.booking.language);
+const booking = found ? inLanguage(found.booking, language.lang) : null;
+const {t, say} = language;
 const missing = !valid || answer?.status === 404;
 if (!booking) {
   Astro.response.status = missing ? 404 : 503;
@@ -37,22 +42,22 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 const when = (() => {
   if (!booking) return '';
   try {
-    const part = (options: Intl.DateTimeFormatOptions, at: string) => new Intl.DateTimeFormat('en-GB', {...options, timeZone: booking.timezone}).format(new Date(at));
+    const part = (options: Intl.DateTimeFormatOptions, at: string) => new Intl.DateTimeFormat(t.tag, {...options, timeZone: booking.timezone}).format(new Date(at));
     const time = {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'} as const;
-    return `${part({weekday: 'long', day: 'numeric', month: 'long'}, booking.startsAt)}, ${part(time, booking.startsAt)}–${part(time, booking.endsAt)}`;
+    return t('when.short', {date: part({weekday: 'long', day: 'numeric', month: 'long'}, booking.startsAt), from: part(time, booking.startsAt), to: part(time, booking.endsAt)});
   } catch {
     return booking.startsAt;
   }
 })();
-const changes = booking && changesAllowed(booking);
+const changes = booking && changeKind(booking);
 const on = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) > new Date());
-const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not available right now') : !on ? 'This booking isn’t on any more' : booking.attending ? 'See you there' : 'Are you coming?';
+const title = t(!booking ? (missing ? 'coming.gone' : 'page.unavailable') : !on ? 'coming.off' : booking.attending ? 'coming.done' : 'coming.title');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">Your booking</p>
+      <p class="t-label">{t('manage.title')}</p>
       <h1 class="t-display-m" data-coming-title tabindex="-1">{title}</h1>
       {
         booking ? (
@@ -68,7 +73,7 @@ const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not a
               <div data-coming data-ref={ref}>
                 <p>
                   <button class="button button-lg" type="button" data-coming-yes>
-                    Yes, I’m coming
+                    {t('coming.yes')}
                   </button>
                 </p>
                 <p class="field-error" role="alert" data-coming-error hidden />
@@ -76,23 +81,24 @@ const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not a
             )}
             {on && (
               <p class="muted" data-coming-note>
-                {booking.attending ? say('The host knows you are coming.') : 'Can’t make it?'}{' '}
-                {changes ? `Use the link in your confirmation email to ${changes}.` : contact?.contactEmail || contact?.contactPhone ? 'Contact us if your plans change.' : say('Contact the host if your plans change.')}
+                {booking.attending ? say(t('coming.known')) : t('coming.cant')}{' '}
+                {changes ? t(`coming.change.${changes}`) : contact?.contactEmail || contact?.contactPhone ? t('contact.usIfChange') : say(t('contact.hostIfChange'))}
               </p>
             )}
           </>
         ) : (
-          <p class="lede">{missing ? 'The booking may have moved. Your latest email has the right link.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+          <p class="lede">{t(missing ? 'coming.moved' : 'page.ourSide')}</p>
         )
       }
-      {!on && missing && <p><a class="button" href="/book/manage/">Find my booking</a></p>}
-      <ContactLine contact={contact} />
+      {!on && missing && <p><a class="button" href="/book/manage/">{t('manage.find')}</a></p>}
+      <ContactLine contact={contact} t={t} />
     </div>
   </main>
 </Base>
 
 <script>
   import {postJson} from '../../../lib/form';
+  import {t} from '../../../lib/i18n/page';
   import {siteFetch} from '../../../platform/browser';
 
   document.addEventListener('astro:page-load', () => {
@@ -104,21 +110,21 @@ const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not a
       error.hidden = true;
       yes.disabled = true;
       yes.setAttribute('aria-busy', 'true');
-      yes.textContent = 'Telling them…';
+      yes.textContent = t('coming.sending');
       const {res, result} = await postJson(siteFetch, `/site-api/bookings/coming/${encodeURIComponent(box.dataset.ref ?? '')}`, {});
       if (res?.ok) {
         box.remove();
         const title = document.querySelector<HTMLElement>('[data-coming-title]');
         if (title) {
-          title.textContent = 'See you there';
+          title.textContent = t('coming.done');
           title.focus();
         }
         return;
       }
       yes.disabled = false;
       yes.removeAttribute('aria-busy');
-      yes.textContent = 'Yes, I’m coming';
-      error.textContent = (!result.ok && result.message) || 'That did not work. Try again in a moment.';
+      yes.textContent = t('coming.yes');
+      error.textContent = (!result.ok && result.message) || t('form.failed');
       error.hidden = false;
     });
   });

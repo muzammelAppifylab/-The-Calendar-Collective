@@ -8,6 +8,7 @@ import {audit} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
+import {answerIn} from '../client-language';
 import {newManageToken} from '../booking-notices';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, serviceSql} from '../reach';
@@ -51,13 +52,13 @@ export const linkPath = (slug: string, token: string) => `/book/${slug}/?link#${
 
 /** Why a link can't book, in words for the invitee. Each is final: the host makes a new link. */
 export const LINK_PROBLEMS = {
-  link_not_found: {status: 404, message: 'This single-use link does not work. Ask the host for a new one.'},
-  link_used: {status: 410, message: 'This single-use link has already been used. Ask the host for a new one.'},
-  link_expired: {status: 410, message: 'This single-use link has expired. Ask the host for a new one.'},
+  link_not_found: {status: 404, text: 'err.linkNotFound'},
+  link_used: {status: 410, text: 'err.linkUsed'},
+  link_expired: {status: 410, text: 'err.linkExpired'},
 } as const;
 export type LinkProblem = keyof typeof LINK_PROBLEMS;
 
-export const linkProblem = (c: Context, code: LinkProblem) => c.json(problem(code, LINK_PROBLEMS[code].message), LINK_PROBLEMS[code].status);
+export const linkProblem = (c: Context, code: LinkProblem) => c.json(problem(code, answerIn(c)(LINK_PROBLEMS[code].text)), LINK_PROBLEMS[code].status);
 
 /**
  * SQL: the appointment `a` is one the viewer may make links for (fixed fragments). On the GET (`reading`),

@@ -1,12 +1,15 @@
 ---
 import type {BookingSettings} from '../../lib/booking';
+import type {Say} from '../../lib/i18n/translate';
 
 /** How to reach the business (Booking settings), as links: "Questions? Email … or call …". Nothing when neither is set. */
 interface Props {
   contact: Pick<BookingSettings, 'contactEmail' | 'contactPhone'> | null | undefined;
   class?: string;
+  /** The page's language; none = English (a page that isn't translated yet). */
+  t?: Say;
 }
-const {contact, class: className} = Astro.props;
+const {contact, class: className, t} = Astro.props;
 const email = contact?.contactEmail;
 const phone = contact?.contactPhone;
 ---
@@ -14,9 +17,9 @@ const phone = contact?.contactPhone;
 {
   (email || phone) && (
     <p class:list={['bk-contact', className]}>
-      Questions?{' '}
+      {t ? t('contact.title') : 'Questions?'}{' '}
       {email && <a href={`mailto:${email}`}>{email}</a>}
-      {email && phone && ' or '}
+      {email && phone && (t ? t('contact.or') : ' or ')}
       {phone && <a class="num" href={`tel:${phone}`}>{phone}</a>}
     </p>
   )

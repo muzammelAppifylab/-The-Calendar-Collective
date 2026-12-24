@@ -4,8 +4,9 @@ import {POLL_LIMITS as P, type PollDetail, type PollMine, type PollPage, pollSta
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {guestLinks} from './booking-guests';
-import {formatWhen, sendNotice} from './booking-notices';
+import {formatWhen, sendNotice, whenTag} from './booking-notices';
 import {maskEmail} from './booking-queries';
+import {bookingLanguage} from './client-language';
 import {appointmentLocationSelect, bookingLocationOf, locationsOf, locationsSelect, legacySelect} from './locations';
 import {hostNameFor} from './owner-address';
 import {limitSelect, limitsOf, type LiveAppointment, tripOf, tripSelect} from './routes/appointments';
@@ -48,7 +49,7 @@ export const pollSelect = {
   createdAt: true,
   appointment: {select: {slug: true, title: true, hostId: true, timezone: true, ...legacySelect, locations: locationsSelect}},
   times: {select: {id: true, startsAt: true}, orderBy: {startsAt: 'asc'}, take: P.times},
-  votes: {select: {id: true, name: true, email: true, times: {select: {timeId: true}, take: P.times}}, orderBy: {id: 'asc'}, take: P.voters},
+  votes: {select: {id: true, name: true, email: true, locale: true, times: {select: {timeId: true}, take: P.times}}, orderBy: {id: 'asc'}, take: P.voters},
 } as const satisfies Prisma.MeetingPollSelect;
 
 export type PollRow = Prisma.MeetingPollGetPayload<{select: typeof pollSelect}>;
@@ -265,6 +266,7 @@ interface News {
   name: string;
   email: string;
   timezone: string;
+  locale: string | null;
   told: string | null;
   news: string;
   poll_id: number;
@@ -286,7 +288,7 @@ interface News {
 export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<number> {
   const which = bookingId ? Prisma.sql`b."id" = ${bookingId}` : Prisma.sql`b."updated_at" > now() - interval '3 days' AND b."updated_at" < now() - interval '5 minutes'`;
   const rows = await db.$queryRaw<News[]>`
-    SELECT v."id", v."name", v."email", v."timezone", v."told", ${NEWS} AS news, p."id" AS poll_id, a."title", b."starts_at", b."status", g."email" IS NOT NULL AS on_it, b."id" AS booking_id, v."extra"
+    SELECT v."id", v."name", v."email", v."timezone", v."locale", v."told", ${NEWS} AS news, p."id" AS poll_id, a."title", b."starts_at", b."status", g."email" IS NOT NULL AS on_it, b."id" AS booking_id, v."extra"
     FROM "meeting_polls" p
     JOIN "bookings" b ON b."id" = p."booking_id"
     JOIN "appointments" a ON a."id" = p."appointment_id"
@@ -312,27 +314,31 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
     const off = r.status === 'CANCELLED';
     const moved = !off && r.told?.startsWith(`${r.booking_id}:`);
     const at = place.get(r.booking_id);
-    const where = at?.kind === 'PLATFORM_MEETING' ? 'Online. The joining link is on your page below.' : at?.kind === 'LINK' ? `Online: ${at.value ?? ''}` : (at?.value ?? '');
+    const language = bookingLanguage(r.locale, contact);
+    const {t} = language;
+    const where = at?.kind === 'PLATFORM_MEETING' ? t('mail.poll.online') : at?.kind === 'LINK' ? t('mail.poll.link', {link: at.value ?? ''}) : (at?.value ?? '');
     const comes = r.on_it || r.extra;
     const own = await signedRef(r.id, voteMessage(r.id));
     const path = poll.get(r.poll_id);
+    const tags = {title: '{{title}}', when: '{{when}}'};
     const lines = off
-      ? ['Hello {{name}},', '{{title}}, on {{when}}, was cancelled.']
+      ? [t('mail.dear', {name: '{{name}}'}), t('mail.poll.cancelled', tags)]
       : [
-          'Hello {{name}},',
-          moved ? '{{title}} moved to a new time: {{when}}.' : 'A time was chosen for {{title}}: {{when}}.',
-          r.on_it || (comes && at?.kind !== 'PLATFORM_MEETING') ? '{{where}}' : comes ? 'It is online. The host will send you the joining link.' : 'You said this time doesn’t suit you, so you are not expected.',
-          ...(r.on_it && path ? ['Your page has a calendar file to add it to your calendar.'] : []),
+          t('mail.dear', {name: '{{name}}'}),
+          moved ? t('mail.poll.moved', tags) : t('mail.poll.set', tags),
+          r.on_it || (comes && at?.kind !== 'PLATFORM_MEETING') ? '{{where}}' : comes ? t('mail.poll.later') : t('mail.poll.without'),
+          ...(r.on_it && path ? [t('mail.poll.calendar')] : []),
         ];
     try {
       await sendNotice({
         to: r.email,
         contact,
-        subject: off ? 'Cancelled: {{title}}' : moved ? 'New time: {{title}}' : 'The time is set: {{title}}',
+        language,
+        subject: t(off ? 'mail.cancelled.subject' : moved ? 'mail.poll.moved.subject' : 'mail.poll.set.subject', {title: '{{title}}'}),
         text: lines.join('\n\n'),
         key: `poll-vote-${r.id}-${r.news.replace(':', '-')}`,
         ...(path && own && !off ? {path: `${path}#${own}`} : {}),
-        template: {ref: `poll-${off ? 'cancelled' : moved ? 'moved' : r.on_it ? 'chosen' : comes ? 'chosen-extra' : 'chosen-other'}`, variables: {name: r.name, title: r.title, when: formatWhen(r.starts_at, r.timezone), where}},
+        template: {ref: `poll-${off ? 'cancelled' : moved ? 'moved' : r.on_it ? 'chosen' : comes ? 'chosen-extra' : 'chosen-other'}`, variables: {name: r.name, title: r.title, when: formatWhen(r.starts_at, r.timezone, whenTag(language)), where}},
       });
       return true;
     } catch (error) {

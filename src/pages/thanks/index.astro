@@ -14,6 +14,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {type PaidBooking, paymentState} from '../../lib/paid-booking';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -41,14 +42,18 @@ const checkout = found?.checkout ?? null;
 const booking = found?.booking ?? null;
 if (!checkout) Astro.response.status = 404;
 const state = paymentState(checkout, booking);
+const language = pageLanguage(Astro.request, settings?.settings);
+const {t} = language;
+/** How money and dates are written; English as before. */
+const tag = language.lang === 'en' ? undefined : t.tag;
 ---
 
-<Base site={site} viewer={viewer} title={state === 'booked' ? 'You’re booked' : state === 'paid' ? 'Thank you' : 'Payment'} noindex theme={themeAttr(settings?.settings.bookingTheme)}>
+<Base site={site} viewer={viewer} title={t(state === 'booked' ? 'outcome.booked' : state === 'paid' ? 'outcome.thanks' : 'word.payment')} noindex theme={themeAttr(settings?.settings.bookingTheme)} bare={!language.plain} language={language}>
   <PaymentOutcome
     checkout={checkout}
     booking={booking}
-    own={settings?.settings}
-    amount={checkout ? formatMoney(checkout.amountCents, checkout.currency) : ''}
-    renewsOn={formatDate(checkout?.subscription?.currentPeriodEnd ?? null)}
+    language={language}
+    amount={checkout ? formatMoney(checkout.amountCents, checkout.currency, tag) : ''}
+    renewsOn={formatDate(checkout?.subscription?.currentPeriodEnd ?? null, tag)}
   />
 </Base>

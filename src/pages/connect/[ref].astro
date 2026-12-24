@@ -12,6 +12,8 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import type {ConnectPage} from '../../lib/instant';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -33,14 +35,16 @@ if (!page) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const title = page ? 'Finding somebody for you' : missing ? 'This link doesn’t work' : 'Not available right now';
-const lede = page ? 'Keep this page open. It usually takes less than a minute.' : missing ? 'Ask again from the booking page.' : 'Something went wrong on our side. Try again in a minute.';
+const language = pageLanguage(Astro.request, contact, page?.language, ['talk']);
+const {t} = language;
+const title = page ? t('talk.finding') : missing ? t('paylink.broken') : t('page.unavailable');
+const lede = page ? t('talk.keepOpen') : missing ? t('talk.askAgain') : t('page.ourSide');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-connect={page ? ref : undefined} data-page={page ? JSON.stringify(page) : undefined}>
-      <p class="t-label">{page ? page.title : 'Online meeting'}</p>
+      <p class="t-label">{page ? titleIn(page, language.lang) : t('place.PLATFORM_MEETING')}</p>
       <h1 class="t-display-m" tabindex="-1" data-title>{title}</h1>
       <p class="lede" role="status" data-lede>{lede}</p>
       {
@@ -48,14 +52,14 @@ const lede = page ? 'Keep this page open. It usually takes less than a minute.' 
           <>
             <div class="bk-waiting" data-waiting aria-hidden="true"><span /><span /><span /></div>
             <p>
-              <a class="button button-lg" data-join hidden>Join now</a>
-              <a class="button button-lg" href={`/book/${page.slug}/`} data-times hidden>Choose a time</a>
-              <button class="button button-secondary" type="button" data-leave>Stop waiting</button>
+              <a class="button button-lg" data-join hidden>{t('talk.join')}</a>
+              <a class="button button-lg" href={`/book/${page.slug}/`} data-times hidden>{t('repeat.choose')}</a>
+              <button class="button button-secondary" type="button" data-leave>{t('talk.stop')}</button>
             </p>
           </>
         )
       }
-      <ContactLine contact={contact} />
+      <ContactLine contact={contact} t={t} />
     </div>
   </main>
 </Base>

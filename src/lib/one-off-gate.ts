@@ -1,4 +1,5 @@
 import {postJson} from './form';
+import {t} from './i18n/page';
 import {LINK_COOKIE, takeLinkToken} from './one-off-link';
 import {siteFetch} from '../platform/browser';
 
@@ -17,14 +18,14 @@ export async function openLinkGate(gate: HTMLElement): Promise<void> {
   };
   const slug = gate.dataset.slug ?? '';
   const token = takeLinkToken(slug);
-  if (!token) return say('This link isn’t complete', 'Open the link you were sent again, or ask for a new one.');
+  if (!token) return say(t('gate.incomplete'), t('gate.again'));
   const {data} = await postJson(siteFetch, '/site-api/one-off-links/status', {appointment: slug, token});
-  if (!data?.link) return say('This link doesn’t work', typeof data?.message === 'string' ? data.message : 'The site did not answer. Try again in a minute.');
+  if (!data?.link) return say(t('gate.broken'), typeof data?.message === 'string' ? data.message : t('gate.noAnswer'));
   const path = `/book/${encodeURIComponent(slug)}/`;
   const had = document.cookie.includes(`${LINK_COOKIE}=${token}`);
   document.cookie = `${LINK_COOKIE}=${token}; Path=${path}; SameSite=Lax${window.location.protocol === 'https:' ? '; Secure' : ''}`;
   // Not kept: this browser blocks cookies. Kept before and still not let in: loading again would go round for ever.
-  if (!document.cookie.includes(`${LINK_COOKIE}=${token}`)) return say('Allow cookies to open this link', 'This page needs one cookie to know your link. Allow cookies for this site, then open the link again.');
-  if (had && gate.dataset.hadLink === '1') return say('This link doesn’t work', 'Open the link you were sent again, or ask for a new one.');
+  if (!document.cookie.includes(`${LINK_COOKIE}=${token}`)) return say(t('gate.cookies'), t('gate.cookiesText'));
+  if (had && gate.dataset.hadLink === '1') return say(t('gate.broken'), t('gate.again'));
   window.location.reload();
 }

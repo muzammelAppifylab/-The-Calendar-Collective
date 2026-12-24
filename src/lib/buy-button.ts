@@ -1,12 +1,18 @@
 import {siteFetch} from '../platform/browser';
 
+import {SOURCE} from './i18n/languages';
+import {hasTexts, t} from './i18n/page';
 import {attemptKey, forgetAttempt} from './idempotency';
 
 /**
  * BROWSER: makes every `<BuyButton>` form (`form[data-buy]`) start its checkout with a fetch, so
  * the button shows "Opening checkout…" and an error stays next to it. Without JavaScript the same
  * form still posts and the server redirects (src/server/routes/checkout.ts).
+ *
+ * On a page in another language (the checkout page) our own words are said in it, instead of the platform's English.
  */
+const translated = () => hasTexts() && t.lang !== SOURCE;
+
 export function bindBuyButtons(): void {
   for (const form of document.querySelectorAll<HTMLFormElement>('form[data-buy]')) {
     if (form.dataset.bound) continue;
@@ -65,9 +71,9 @@ export function bindBuyButtons(): void {
           return;
         }
         if (res.status >= 400 && res.status < 500 && answer?.error !== 'e_site_payments_in_progress') forgetAttempt(attempt);
-        fail(answer?.message ?? 'Checkout did not open. Try again.');
+        fail(translated() ? t('checkout.failed') : (answer?.message ?? 'Checkout did not open. Try again.'));
       } catch {
-        fail('Checkout did not open. Check your connection and try again.');
+        fail(translated() ? t('checkout.offline') : 'Checkout did not open. Check your connection and try again.');
       }
     });
   }

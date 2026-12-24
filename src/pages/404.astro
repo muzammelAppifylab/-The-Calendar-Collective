@@ -5,11 +5,12 @@
  */
 import NotFound from '../components/NotFound.astro';
 import Base from '../layouts/Base.astro';
+import {english} from '../server/client-language';
 import {pageContext} from '../server/page';
 
 const {site, viewer} = await pageContext(Astro.request, Astro.response);
 ---
 
 <Base site={site} viewer={viewer} title="Page not found" noindex>
-  <NotFound site={site} />
+  <NotFound site={site} t={english} />
 </Base>

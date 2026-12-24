@@ -25,7 +25,9 @@ import {type AutomationPayload, bookingApi} from '../booking-api';
 import {appointmentQuery, appointmentsQuery, automationsQuery, hostsQuery, NO_APPOINTMENT_FILTER} from '../queries';
 import {useMe} from '../shared';
 import {type Choices, namesFrom, OnlyIf} from './automation-conditions';
+import type {OwnTexts} from '../../lib/own-texts';
 import {AddressPicker} from './notice-addresses';
+import {OtherLanguages} from './other-languages';
 import {
   Badge,
   Button,
@@ -66,6 +68,9 @@ const TO: Record<Recipient, string> = {guest: 'Guest', host: 'Host', address: 'F
 
 type Values = {trigger: string; offsetMin: string; recipient: string; subject: string; body: string; answerFallback: string};
 const EMPTY: Values = {answerFallback: '', trigger: 'before_start', offsetMin: '60', recipient: 'guest', subject: DEFAULT_TEXTS.guest.subject, body: DEFAULT_TEXTS.guest.body};
+
+/** Under a text of ours that nobody rewrote. */
+const OURS = 'Empty: our own reminder, already in their language.';
 
 // Answers are checked against the service's questions on saving (`questionProblem`).
 const tags = (value: string) => templateProblem(value, new Set(answersIn(value)));
@@ -121,6 +126,8 @@ function RuleDrawer({
   const form = useForm<Values>(EMPTY, RULES);
   const [active, setActive] = useState(true);
   const [ask, setAsk] = useState(false);
+  // In other languages; undefined = none, and nothing about them is sent.
+  const [texts, setTexts] = useState<OwnTexts | undefined>(undefined);
   const [tried, setTried] = useState(false);
   const [conditions, setConditions] = useState<Condition[]>([]);
   const [addressId, setAddressId] = useState<number | null>(null);
@@ -136,6 +143,7 @@ function RuleDrawer({
       form.reset({trigger: editing.trigger, offsetMin: String(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body, answerFallback: editing.answerFallback});
       setActive(editing.active);
       setAsk(editing.askAttending);
+      setTexts(editing.texts);
       setConditions(editing.conditions);
       setAddressId(editing.addressId);
     } else {
@@ -144,6 +152,7 @@ function RuleDrawer({
       setAddressId(null);
       setActive(true);
       setAsk(false);
+      setTexts(undefined);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing]);
@@ -152,7 +161,7 @@ function RuleDrawer({
   const conditionError = form.error('conditions' as never) ?? (tried && 'error' in parsed ? parsed.error : undefined);
   const toAddress = v.recipient === 'address';
   const addressError = form.error('addressId' as never) ?? (tried && toAddress && addressId === null ? 'Choose an address.' : undefined);
-  const asked = answersIn(`${v.subject}\n${v.body}`);
+  const asked = answersIn([v.subject, v.body, ...Object.values(texts ?? {}).flatMap(by => Object.values(by))].join('\n'));
   const insert = (tag: string) => form.set('body', `${v.body}${/\s$/.test(v.body) || !v.body ? '' : ' '}{{${tag}}}`);
 
   /** Only a client's email before the start can ask. */
@@ -186,6 +195,7 @@ function RuleDrawer({
       addressId: toAddress ? addressId : null,
       conditions: parsed.conditions,
       answerFallback: values.answerFallback.trim(),
+      ...(texts ? {texts} : {}),
     });
   });
 
@@ -292,6 +302,24 @@ function RuleDrawer({
             <Field id="f-answerFallback" label="When they didn’t answer" optional error={form.error('answerFallback')} hint="Written in place of the missing answer. Empty: nothing.">
               <input {...form.field('answerFallback')} maxLength={L.answerFallback} placeholder="not given" autoComplete="off" />
             </Field>
+          )}
+          {v.recipient === 'guest' && (
+            <OtherLanguages
+              alone
+              readOnly={readOnly}
+              errors={save.error instanceof ApiError ? save.error.fields : undefined}
+              parts={[
+                {
+                  texts,
+                  onChange: setTexts,
+                  fields: [
+                    {field: 'subject', label: 'Subject', typed: v.subject, max: L.subject, hint: v.subject === DEFAULT_TEXTS.guest.subject ? OURS : undefined},
+                    {field: 'body', label: 'Email', typed: v.body, max: L.body, long: true, hint: v.body === DEFAULT_TEXTS.guest.body ? OURS : undefined},
+                    ...(asked.length ? [{field: 'answerFallback', label: 'When they didn’t answer', typed: v.answerFallback, max: L.answerFallback}] : []),
+                  ],
+                },
+              ]}
+            />
           )}
           <Switch label="On" description="Off: nothing more is sent for it, and emails it had planned are cancelled." checked={active} onChange={setActive} />
           {!readOnly && (

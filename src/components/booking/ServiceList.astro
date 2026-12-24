@@ -1,34 +1,37 @@
 ---
 /** The services of a host's or a team's page (`/u/<slug>/`, `/team/<slug>/`), each linking to its booking page. */
 import {durationsText, type HostPageAppointment, locationIcon, locationsText} from '../../lib/booking';
+import type {Say} from '../../lib/i18n/translate';
+import {inLanguage} from '../../lib/own-texts';
 import Icon from '../home/Icon.astro';
 
 interface Props {
   title: string;
   items: HostPageAppointment[];
+  t: Say;
 }
-const {title, items} = Astro.props;
+const {title, items, t} = Astro.props;
 const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
 ---
 
 {
   items.length === 0 ? (
-    <p class="host-empty">Nothing to book here right now. Check back soon.</p>
+    <p class="host-empty">{t('host.empty')}</p>
   ) : (
     <section aria-labelledby="host-list-title">
       <h2 id="host-list-title" class="visually-hidden">{title}</h2>
       <ul class="host-list">
-        {items.map(a => (
+        {items.map(a => inLanguage(a, t.lang)).map(a => (
           <li class:list={['host-item', tagOf(a.tag)]}>
             <a class="host-link" href={`/book/${encodeURIComponent(a.slug)}/`} data-astro-prefetch>
               <span class="host-item-head">
                 <span class="host-item-title">{a.title}</span>
-                <span class="type-chip">{a.capacity > 1 ? 'Group session' : 'One-to-one'}</span>
+                <span class="type-chip">{t(a.capacity > 1 ? 'kind.group' : 'kind.one')}</span>
               </span>
               <span class="host-item-facts">
-                <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions)}</span>
-                <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds)}</span>
-                <span>{a.free ? 'Free' : 'Paid'}</span>
+                <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions, t)}</span>
+                <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds, t)}</span>
+                <span>{t(a.free ? 'price.free' : 'price.paid')}</span>
               </span>
               {a.description && <span class="host-item-desc">{a.description}</span>}
             </a>

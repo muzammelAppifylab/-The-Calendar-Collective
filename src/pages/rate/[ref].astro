@@ -10,8 +10,11 @@ import ContactLine from '../../components/booking/ContactLine.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
-import {RATING_LIMITS, type RatePage, STARS, starsText} from '../../lib/ratings';
+import {dateTag} from '../../lib/i18n/dates';
+import {RATING_LIMITS, type RatePage, STARS} from '../../lib/ratings';
 import {backend, read} from '../../server/backend';
+import {titleIn} from '../../lib/own-texts';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -33,70 +36,75 @@ if (!page) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
+// The language the visit was booked in, as the email with this link.
+const language = pageLanguage(Astro.request, contact, page?.language, ['form', 'find.sending', 'rate']);
+const {t} = language;
 const day = (at: string, timeZone: string) => {
   try {
-    return new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone}).format(new Date(at));
+    return new Intl.DateTimeFormat(dateTag(t), {weekday: 'long', day: 'numeric', month: 'long', timeZone}).format(new Date(at));
   } catch {
     return at.slice(0, 10);
   }
 };
 const said = page?.rating ?? null;
 const open = page?.state === 'open';
-const title = !page ? (missing ? 'This visit can’t be rated' : 'Not available right now') : open ? 'How was your visit?' : said ? 'Thank you for telling us' : 'It is too late to rate this visit';
+const title = !page ? (missing ? t('rate.cant') : t('page.unavailable')) : open ? t('rate.how') : said ? t('rate.thanks') : t('rate.late');
+const given = said && STARS.find(s => s.value === said.stars);
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">Your visit</p>
+      <p class="t-label">{t('rate.label')}</p>
       <h1 class="t-display-m" data-rate-title tabindex="-1">{title}</h1>
       {
         page ? (
           <p class="lede">
-            {page.title}
+            {titleIn(page, language.lang)}
             <br />
             {day(page.startsAt, page.timezone)}
           </p>
         ) : (
-          <p class="lede">{missing ? 'The link may have been cut off, or the visit was cancelled. Contact us to tell us how it was.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+          <p class="lede">{missing ? t('rate.missing') : t('page.ourSide')}</p>
         )
       }
-      {!open && said && <p>You gave {starsText(said.stars)}.</p>}
+      {!open && said && <p>{t('rate.gave', {stars: said.stars, word: given ? t(given.key) : ''})}</p>}
       {
         page && open && (
           <form class="form rate-form" data-rate data-ref={ref} novalidate>
             <fieldset class="field bk-choices bk-options" aria-describedby="rate-error">
-              <legend class="visually-hidden">How was it?</legend>
+              <legend class="visually-hidden">{t('rate.legend')}</legend>
               {STARS.map(s => (
                 <label class="bk-choice">
                   <input type="radio" name="stars" value={s.value} checked={said?.stars === s.value} />
-                  <span class="num">{s.value} of 5</span>
-                  <span>{s.label}</span>
+                  <span class="num">{t('rate.stars', {stars: s.value})}</span>
+                  <span>{t(s.key)}</span>
                 </label>
               ))}
             </fieldset>
             <div class="field">
               <label for="rate-comment">
-                Anything to add? <span class="muted">(optional)</span>
+                {t('rate.comment')} <span class="muted">{t('form.optional')}</span>
               </label>
               <textarea id="rate-comment" name="comment" rows="4" maxlength={RATING_LIMITS.comment} aria-describedby="rate-hint">{said?.comment ?? ''}</textarea>
-              <p class="field-hint" id="rate-hint">Only the team reads this. It is never shown on the website.</p>
+              <p class="field-hint" id="rate-hint">{t('rate.hint')}</p>
             </div>
             <p class="field-error" id="rate-error" role="alert" data-rate-error hidden />
             <button class="button button-lg" type="submit">
-              {said ? 'Save changes' : 'Send'}
+              {said ? t('rate.save') : t('rate.send')}
             </button>
-            {said && <p class="muted">You can change this until {day(said.changeUntil, page.timezone)}.</p>}
+            {said && <p class="muted">{t('rate.until', {date: day(said.changeUntil, page.timezone)})}</p>}
           </form>
         )
       }
-      <ContactLine contact={contact} />
+      <ContactLine contact={contact} t={t} />
     </div>
   </main>
 </Base>
 
 <script>
   import {postJson} from '../../lib/form';
+  import {languageHeader, t} from '../../lib/i18n/page';
   import {siteFetch} from '../../platform/browser';
 
   document.addEventListener('astro:page-load', () => {
@@ -116,19 +124,19 @@ const title = !page ? (missing ? 'This visit can’t be rated' : 'Not available 
       };
       error.hidden = true;
       if (!stars) {
-        fail('Choose how it was.');
+        fail(t('rate.choose'));
         form.querySelector<HTMLInputElement>('input[name="stars"]')?.focus();
         return;
       }
       button.disabled = true;
       button.setAttribute('aria-busy', 'true');
-      button.textContent = 'Sending…';
-      const {res, result} = await postJson(siteFetch, `/site-api/ratings/${encodeURIComponent(form.dataset.ref ?? '')}`, {stars, comment: String(data.get('comment') ?? '')});
+      button.textContent = t('find.sending');
+      const {res, result} = await postJson(siteFetch, `/site-api/ratings/${encodeURIComponent(form.dataset.ref ?? '')}`, {stars, comment: String(data.get('comment') ?? '')}, languageHeader());
       if (res?.ok) {
         form.remove();
         const title = document.querySelector<HTMLElement>('[data-rate-title]');
         if (title) {
-          title.textContent = 'Thank you for telling us';
+          title.textContent = t('rate.thanks');
           title.focus();
         }
         return;
@@ -136,7 +144,7 @@ const title = !page ? (missing ? 'This visit can’t be rated' : 'Not available 
       button.disabled = false;
       button.removeAttribute('aria-busy');
       button.textContent = words;
-      fail((!result.ok && result.message) || 'That did not work. Try again in a moment.');
+      fail((!result.ok && result.message) || t('form.failed'));
     });
   });
 </script>

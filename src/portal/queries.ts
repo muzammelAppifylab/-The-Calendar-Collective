@@ -5,6 +5,7 @@ import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
 import type {ContactFilter} from '../lib/contacts';
 import type {ExportKind} from '../lib/exports';
+import type {Lang} from '../lib/i18n/languages';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession} from '../platform/browser';
@@ -293,6 +294,13 @@ export const bookingSettingsQuery = queryOptions({
   queryKey: ['booking-settings'],
   queryFn: () => bookingApi.settings(),
 });
+
+/** What "Correct a text" looks through: read when somebody looks for one. */
+export const translationsQuery = (language: Lang) =>
+  queryOptions({
+    queryKey: ['booking-settings', 'translations', language],
+    queryFn: () => bookingApi.translations(language),
+  });
 
 /** Where the site owner's own booking emails go: only for who may change the settings. */
 export const ownerSettingsQuery = queryOptions({

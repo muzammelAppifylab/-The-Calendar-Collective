@@ -4,14 +4,17 @@
  * questions, or the words it ends with. Shown and sent by `src/lib/start-flow.ts`; needs `booking.css` + `book-page.css`.
  */
 import {ANSWER_LINE_MAX, BOOKING_LIMITS as L, type QuestionKind} from '../../lib/booking';
+import {cut, type Say, SLOT} from '../../lib/i18n/translate';
 import type {PublicForm} from '../../lib/routing';
 
 interface Props {
   form: PublicForm;
   privacyUrl: string | null;
+  t: Say;
 }
 
-const {form, privacyUrl} = Astro.props;
+const {form, privacyUrl, t} = Astro.props;
+const [beforePolicy, afterPolicy] = cut(t('privacy.note', {link: SLOT}));
 const intro = form.intro.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).slice(0, 6);
 // One-line answers: the input each kind of question gets (the server checks the same formats).
 const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>> = {
@@ -41,43 +44,43 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         form.questions.map(q => {
           const at = {'data-question': q.id, 'data-kind': q.kind, 'data-required': q.required ? '1' : '0', 'data-if': q.showIf?.position, 'data-if-answer': q.showIf?.answer};
           const id = `st-q-${q.id}`;
-          const must = q.required && <span class="bk-required">(required)</span>;
+          const must = q.required && <span class="bk-required">{t('form.required')}</span>;
           return q.kind === 'checkbox' ? (
             <div class="field" {...at} hidden={Boolean(q.showIf)}>
               <label class="bk-check" for={id}>
                 <input id={id} name={`answers.${q.id}`} type="checkbox" value="true" />
                 <span>
-                  {q.label} {must}
+                  <bdi>{q.label}</bdi> {must}
                 </span>
               </label>
             </div>
           ) : q.kind === 'radio' || q.kind === 'checkboxes' ? (
             <fieldset class="field bk-choices bk-options" id={id} data-group {...at} hidden={Boolean(q.showIf)} aria-describedby={q.kind === 'checkboxes' ? `${id}-hint` : undefined}>
               <legend>
-                {q.label} {must}
+                <bdi>{q.label}</bdi> {must}
               </legend>
               {q.kind === 'checkboxes' && (
                 <p class="field-hint" id={`${id}-hint`}>
-                  Choose all that apply.
+                  {t('form.chooseAll')}
                 </p>
               )}
               {q.options.map((option, i) => (
                 <label class="bk-choice" for={`${id}-${i}`}>
                   <input id={`${id}-${i}`} name={`answers.${q.id}`} type={q.kind === 'radio' ? 'radio' : 'checkbox'} value={option} />
-                  <span>{option}</span>
+                  <span><bdi>{option}</bdi></span>
                 </label>
               ))}
             </fieldset>
           ) : (
             <div class="field" {...at} hidden={Boolean(q.showIf)}>
               <label for={id}>
-                {q.label} {must}
+                <bdi>{q.label}</bdi> {must}
               </label>
               {q.kind === 'long_text' ? (
                 <textarea id={id} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
               ) : q.kind === 'select' ? (
                 <select id={id} name={`answers.${q.id}`}>
-                  <option value="">Choose…</option>
+                  <option value="">{t('form.chooseDots')}</option>
                   {q.options.map(option => (
                     <option value={option}>{option}</option>
                   ))}
@@ -92,27 +95,27 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       {
         privacyUrl && (
           <p class="guest-form-policy">
-            Your details are used as our{' '}
+            {beforePolicy}
             <a href={privacyUrl} rel="noopener noreferrer" target="_blank">
-              privacy policy
-            </a>{' '}
-            says.
+              {t('privacy.link')}
+            </a>
+            {afterPolicy}
           </p>
         )
       }
       <p class="notice" data-form-status hidden></p>
-      <button class="button button-lg" type="submit">Continue</button>
+      <button class="button button-lg" type="submit">{t('start.go')}</button>
       <noscript>
-        <p class="notice">Turn on JavaScript to send this form.</p>
+        <p class="notice">{t('start.noscript')}</p>
       </noscript>
     </form>
   </div>
 
   <!-- Where a form ends without leaving the page: the owner's words, or a way on that can't open inside another website. -->
   <div class="start-end" data-start-end hidden>
-    <h2 class="start-title" tabindex="-1" data-start-end-title>Thank you</h2>
+    <h2 class="start-title" tabindex="-1" data-start-end-title>{t('outcome.thanks')}</h2>
     <p class="start-message" data-start-text></p>
-    <p data-start-go hidden><a class="button button-lg" target="_blank" rel="noopener noreferrer">Continue</a></p>
-    <button class="button link" type="button" data-start-again>Change my answers</button>
+    <p data-start-go hidden><a class="button button-lg" target="_blank" rel="noopener noreferrer">{t('start.go')}</a></p>
+    <button class="button link" type="button" data-start-again>{t('start.again')}</button>
   </div>
 </div>

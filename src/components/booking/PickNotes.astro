@@ -8,14 +8,17 @@
 import {BOOKING_LIMITS, durationText, type PublicAppointment} from '../../lib/booking';
 import type {LengthCost} from '../../lib/prices';
 import {joinWords} from '../../lib/choose-hosts';
+import type {Say} from '../../lib/i18n/translate';
+import {choiceText} from '../../lib/own-texts';
 
 interface Props {
   appointment: PublicAppointment;
   /** What each length costs: shown beside it when they differ. */
   costs?: LengthCost[];
+  t: Say;
 }
 
-const {appointment, costs = []} = Astro.props;
+const {appointment, costs = [], t} = Astro.props;
 const {choose, combos} = appointment;
 const durations = appointment.durationOptions?.length ? appointment.durationOptions : [appointment.durationMin];
 const asked = appointment.match ? appointment.questions.find(q => q.id === appointment.match!.questionId) : undefined;
@@ -28,9 +31,9 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
 {
   offers && (
     <p class="notice bk-pick-note" data-offer-note hidden>
-      Choose another time that suits you too.{' '}
+      {t('offer.another')}{' '}
       <button class="button link" type="button" data-offer-back>
-        Back to your details
+        {t('offer.back')}
       </button>
     </p>
   )
@@ -38,11 +41,11 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
 {
   durations.length > 1 && (
     <fieldset class="bk-choices bk-durations" data-durations>
-      <legend>How long?</legend>
+      <legend>{t('pick.length')}</legend>
       {durations.map((d, i) => (
         <label class="bk-choice">
           <input type="radio" name="duration" value={d} checked={i === 0} />
-          <span>{durationText(d)}</span>
+          <span>{durationText(d, t)}</span>
           {appointment.lengthPrices.length > 0 && costs[i] && <span class="bk-choice-price">{costs[i].text}</span>}
         </label>
       ))}
@@ -53,7 +56,7 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
   choose && (
     <fieldset class="bk-choices bk-ticks" data-choose data-min={choose.min} data-max={choose.max}>
       <legend>
-        Who would you like to see? <span class="bk-ticks-hint">{joinWords(choose.min, choose.max)}</span>
+        {t('choose.title')} <span class="bk-ticks-hint">{joinWords(choose.min, choose.max, t)}</span>
       </legend>
       {choose.hosts.map((h, i) => (
         <label class="bk-choice">
@@ -69,13 +72,13 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
   combos.length > 0 && (
     <fieldset class="bk-choices bk-ticks" data-combine data-min={appointment.durationMin}>
       <legend>
-        Add something? <span class="bk-ticks-hint">Right after it, with the same person</span>
+        {t('combine.title')} <span class="bk-ticks-hint">{t('combine.hint')}</span>
       </legend>
       {combos.map(s => (
         <label class="bk-choice">
           <input type="checkbox" value={s.slug} data-min={s.durationMin} />
           <span>
-            {s.title} <span class="bk-ticks-hint">{durationText(s.durationMin)}</span>
+            {s.title} <span class="bk-ticks-hint">{durationText(s.durationMin, t)}</span>
           </span>
         </label>
       ))}
@@ -87,12 +90,12 @@ const offers = appointment.offerTimes >= BOOKING_LIMITS.offerTimes.min;
   asked && (
     <div class="field bk-match" data-match>
       <label for="bk-match">
-        {asked.label} {asked.required && <span class="bk-required">(required)</span>}
+        <bdi>{asked.label}</bdi> {asked.required && <span class="bk-required">{t('form.required')}</span>}
       </label>
       <select id="bk-match" data-asks={asked.id} data-place={appointment.questions.indexOf(asked) + 1} data-required={asked.required ? '1' : '0'} aria-describedby="bk-match-error">
-        <option value="">Choose…</option>
+        <option value="">{t('form.chooseDots')}</option>
         {asked.options.map(option => (
-          <option value={option}>{option}</option>
+          <option value={option} dir={t.lang === 'en' ? undefined : 'auto'}>{choiceText(asked, option, t.lang)}</option>
         ))}
       </select>
       <p class="field-error" id="bk-match-error" data-match-error role="alert" hidden></p>

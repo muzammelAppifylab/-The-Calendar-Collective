@@ -1,11 +1,14 @@
 import {googleCalendarUrl} from '../domain/ics';
 import {Prisma} from '../generated/prisma/client';
 import {contactLine} from '../lib/booking';
-import {codeText, eventWhen, ticketsText} from '../lib/events';
+import {codeText, eventWhen} from '../lib/events';
+import {SOURCE} from '../lib/i18n/languages';
+import type {Say} from '../lib/i18n/translate';
 import {DontRetry, sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import type {sendEmailBatch} from '../platform/email';
 import {baseUrl, noticeHtml, sendNotice, siteLink} from './booking-notices';
+import {bookingLanguage, type ClientLanguage} from './client-language';
 import {expireHolds, ticketPath} from './events';
 import {loadBookingSettings} from './routes/booking-settings';
 
@@ -20,6 +23,8 @@ import {loadBookingSettings} from './routes/booking-settings';
  * about something they signed up for, so it is transactional and needs no yes to news. An event never holds two that are
  * still being sent: the newer one stops the older one.
  *
+ * Each is told in the language they signed up in (`event_signups.locale`); without one, in the site's default.
+ *
  * What people typed goes in as template values only (docs/agent/email.md).
  */
 export const EVENT_LIST = 'event-emails';
@@ -27,8 +32,10 @@ const CLAIM_MINUTES = 10;
 /** An email nobody could send for this long isn't news any more. */
 const GIVE_UP_HOURS = 48;
 
-const whenOf = (e: {startsAt: Date; endsAt: Date; timezone: string}) => `${eventWhen(e.startsAt.toISOString(), e.endsAt.toISOString(), e.timezone)} (${e.timezone})`;
-const whereOf = (e: {placeKind: string; placeValue: string}) => (e.placeKind === 'ADDRESS' ? e.placeValue : 'Online. The way in is on your ticket page.');
+const whenOf = (e: {startsAt: Date; endsAt: Date; timezone: string}, t: Say) => t('when.zone', {when: eventWhen(e.startsAt.toISOString(), e.endsAt.toISOString(), e.timezone, t), zone: e.timezone});
+const whereOf = (e: {placeKind: string; placeValue: string}, t: Say) => (e.placeKind === 'ADDRESS' ? e.placeValue : t('mail.ticket.online'));
+/** What the platform fills in: nothing a person typed is in the text itself. */
+const TAGS = {title: '{{title}}', when: '{{when}}'};
 
 /** Asks for this person's email to go; a refused ask loses nothing (the cleanup asks again). */
 export async function kickTicketEmails(id: number): Promise<void> {
@@ -88,24 +95,28 @@ async function sendOne(db: PrismaClient, s: Due): Promise<void> {
   if (s.tell === 'confirmed') return sendTicket(db, s, `event-ticket-${s.id}${round}`);
   const contact = await loadBookingSettings(db);
   const e = s.event;
-  const variables: Record<string, string> = {name: s.name, title: e.title, when: whenOf(e)};
-  const refund = s.cancelReason === 'refunded' ? 'What you paid was sent back.' : s.sales.some(x => x.needsRefund) ? 'What you paid will be refunded.' : '';
+  const language = bookingLanguage(s.locale, contact);
+  const {t} = language;
+  const variables: Record<string, string> = {name: s.name, title: e.title, when: whenOf(e, t)};
+  const refund = s.cancelReason === 'refunded' ? t('mail.ticket.refunded') : s.sales.some(x => x.needsRefund) ? t('mail.ticket.refund') : '';
   if (s.tell === 'cancelled') {
     await sendNotice({
       to: s.email!,
       contact,
-      subject: 'Your ticket was cancelled: {{title}}',
+      language,
+      subject: t('mail.ticket.off.subject', TAGS),
       key: `event-ticket-off-${s.id}${round}`,
-      text: ['Hello {{name}},', 'Your ticket for {{title}} on {{when}} was cancelled.', refund, 'If this is a surprise, contact us.'].filter(Boolean).join('\n\n'),
+      text: [t('mail.dear', {name: '{{name}}'}), t('mail.ticket.off', TAGS), refund, t('mail.ticket.surprise')].filter(Boolean).join('\n\n'),
       template: {ref: 'event-ticket-cancelled', variables},
     });
   } else {
     await sendNotice({
       to: s.email!,
       contact,
-      subject: 'Your payment comes back: {{title}}',
+      language,
+      subject: t('mail.ticket.late.subject', TAGS),
       key: `event-ticket-refund-${s.id}${round}`,
-      text: ['Hello {{name}},', 'Your payment for {{title}} on {{when}} came in too late, so we could not give you a ticket.', 'What you paid will be refunded.'].join('\n\n'),
+      text: [t('mail.dear', {name: '{{name}}'}), t('mail.ticket.late', TAGS), t('mail.ticket.refund')].join('\n\n'),
       template: {ref: 'event-ticket-refund', variables},
     });
   }
@@ -116,25 +127,28 @@ async function sendTicket(db: PrismaClient, s: Due, key: string): Promise<void> 
   const [contact, path] = await Promise.all([loadBookingSettings(db), ticketPath(s.id)]);
   const e = s.event;
   const ref = path?.split('/')[2];
+  const language = bookingLanguage(s.locale, contact);
+  const {t} = language;
   await sendNotice({
     to: s.email!,
     contact,
-    subject: 'Your ticket: {{title}}',
+    language,
+    subject: t('mail.ticket.subject', TAGS),
     key,
     text: [
-      'Hello {{name}},',
-      'You are coming to {{title}}.',
-      `When: {{when}}\nWhere: {{where}}\nTicket: {{ticket}}\nCode: {{code}}`,
-      e.placeKind === 'ADDRESS' ? 'Show the code at the door. The page below has it as a QR code too.' : 'Open the page below when it starts: the way in is there.',
+      t('mail.dear', {name: '{{name}}'}),
+      t('mail.ticket', TAGS),
+      [t('mail.when', TAGS), t('mail.where', {place: '{{where}}'}), t('mail.ticket.kind', {ticket: '{{ticket}}'}), t('mail.ticket.code', {code: '{{code}}'})].join('\n'),
+      t(e.placeKind === 'ADDRESS' ? 'mail.ticket.door' : 'mail.ticket.enter'),
     ].join('\n\n'),
     links: ref
       ? [
-          {label: 'Add to your calendar (Apple, Outlook)', url: siteLink(`/site-api/events/by-link/${ref}/event.ics`)},
-          {label: 'Add to Google Calendar', url: googleCalendarUrl({title: e.title, startAt: e.startsAt, endAt: e.endsAt, timezone: e.timezone, location: e.placeKind === 'ADDRESS' ? e.placeValue : null})},
+          {label: t('mail.calendar'), url: siteLink(`/site-api/events/by-link/${ref}/event.ics`)},
+          {label: t('outcome.google'), url: googleCalendarUrl({title: e.title, startAt: e.startsAt, endAt: e.endsAt, timezone: e.timezone, location: e.placeKind === 'ADDRESS' ? e.placeValue : null})},
         ]
       : [],
     ...(path ? {path} : {}),
-    template: {ref: 'event-ticket', variables: {name: s.name, title: e.title, when: whenOf(e), where: whereOf(e), ticket: `${s.kind.name}, ${ticketsText(s.quantity)}`, code: codeText(s.code)}},
+    template: {ref: 'event-ticket', variables: {name: s.name, title: e.title, when: whenOf(e, t), where: whereOf(e, t), ticket: t('mail.ticket.count', {kind: s.kind.name, count: s.quantity}), code: codeText(s.code)}},
   });
 }
 
@@ -183,11 +197,13 @@ export async function startNotice(tx: Prisma.TransactionClient, event: {id: numb
   return made.id;
 }
 
+type Reader = {email: string | null; first_name: string; signup_id: number | null; locale: string | null};
 export interface EventNews {
-  content: Omit<Parameters<typeof sendEmailBatch>[1], 'recipients' | 'idempotencyKey'>;
   /** Of a recipient's row: whether they still hear of it when their part goes. */
   may: Prisma.Sql;
-  recipients(rows: {email: string | null; first_name: string; signup_id: number | null}[]): Promise<{email: string; variables: Record<string, string>}[]>;
+  /** One email for each language these people signed up in. `suffix`: for its key, '' for English. */
+  letters<R extends Reader>(rows: R[]): {rows: R[]; suffix: string; content: Omit<Parameters<typeof sendEmailBatch>[1], 'recipients' | 'idempotencyKey'>}[];
+  recipients(rows: Reader[]): Promise<{email: string; variables: Record<string, string>}[]>;
 }
 
 /** What a campaign about an event says, as the event is now (`runCampaign`). */
@@ -195,28 +211,39 @@ export async function eventNews(db: PrismaClient, eventId: number, notice: strin
   const [e, contact] = await Promise.all([db.event.findUnique({where: {id: eventId}}), loadBookingSettings(db)]);
   if (!e) return null;
   const moved = notice === 'moved';
-  const body = [
-    ...(moved
-      ? ['Hello {{name}},', '{{title}} has a new date or place.', 'When: {{when}}\nWhere: {{where}}', 'Your ticket is still good, and its page shows the change. If you can’t come now, contact us.']
-      : ['Hello {{name}},', '{{title}} on {{when}} was cancelled. We are sorry.', 'If you paid for your ticket, what you paid will be refunded.']),
-    contactLine(contact),
-  ]
-    .filter(Boolean)
-    .join('\n\n');
   const same = (name: string, value: string) => ({name, default: value});
-  return {
-    content: {
-      stream: 'transactional',
-      subject: moved ? 'New date or place: {{title}}' : 'Cancelled: {{title}}',
-      text: `${body}\n\n{{ticket_url}}`,
-      html: noticeHtml(body, [], '{{ticket_url}}', 'Your ticket'),
-      ...(contact.contactEmail ? {replyTo: contact.contactEmail} : {}),
-      tags: ['event'],
-      // The same for everybody: sent once, not with each address (a call holds 1 MB).
-      template: {
-        ref: `event-${notice}-${eventId}`,
-        variables: [same('name', 'there'), same('title', e.title), same('when', whenOf(e)), ...(moved ? [same('where', whereOf(e))] : []), {name: 'ticket_url', url: true, default: siteLink('/')}],
+  const letter = ({t, lang}: ClientLanguage) => {
+    const body = [
+      t('mail.dear', {name: '{{name}}'}),
+      ...(moved
+        ? [t('mail.event.moved', TAGS), [t('mail.when', TAGS), t('mail.where', {place: '{{where}}'})].join('\n'), t('mail.event.good')]
+        : [t('mail.event.off', TAGS), t('mail.event.refund')]),
+      contactLine(contact, t),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const suffix = lang === SOURCE ? '' : `-${lang}`;
+    return {
+      suffix,
+      content: {
+        stream: 'transactional' as const,
+        subject: t(moved ? 'mail.event.moved.subject' : 'mail.event.off.subject', TAGS),
+        text: `${body}\n\n{{ticket_url}}`,
+        html: noticeHtml(body, [], '{{ticket_url}}', t('mail.ticket.page'), lang),
+        ...(contact.contactEmail ? {replyTo: contact.contactEmail} : {}),
+        tags: ['event'],
+        // The same for everybody who reads it: sent once, not with each address (a call holds 1 MB).
+        template: {
+          ref: `event-${notice}-${eventId}${suffix}`,
+          variables: [same('name', 'there'), same('title', e.title), same('when', whenOf(e, t)), ...(moved ? [same('where', whereOf(e, t))] : []), {name: 'ticket_url', url: true, default: siteLink('/')}],
+        },
       },
+    };
+  };
+  return {
+    letters: rows => {
+      const by = Map.groupBy(rows, r => bookingLanguage(r.locale, contact).lang);
+      return [...by.values()].map(group => ({rows: group, ...letter(bookingLanguage(group[0]!.locale, contact))}));
     },
     may: moved ? Prisma.sql`EXISTS (SELECT 1 FROM "event_signups" s WHERE s."id" = "campaign_recipients"."signup_id" AND s."status" = 'CONFIRMED')` : Prisma.sql`true`,
     recipients: rows =>

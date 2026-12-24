@@ -3,7 +3,8 @@
  * Step 3 of booking: the ticket (check + title, the booking, a barcode, add to calendar), or "Request sent." while the
  * host still has to answer. Filled in and shown by `src/lib/booking-flow.ts`.
  */
-import {changesAllowed, durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
+import {changeKind, durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
+import type {Say} from '../../lib/i18n/translate';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -11,23 +12,24 @@ interface Props {
   priceText: string;
   /** Our own sentences in the owner's words (`sayWith`). */
   say: (text: string) => string;
+  t: Say;
 }
 
-const {appointment, priceText, say} = Astro.props;
+const {appointment, priceText, say, t} = Astro.props;
 const places = appointment.locations ?? [];
-const changes = changesAllowed(appointment);
-const firstDuration = durationText(appointment.durationMin);
+const changes = changeKind(appointment);
+const firstDuration = durationText(appointment.durationMin, t);
 /** What the ticket says about where, before the answer fills in the chosen one. */
 const whereHint = ({kind, value, later}: Partial<(typeof places)[number]>) =>
   kind === 'IN_PERSON'
-    ? value || (later ? 'In person: you’ll get the address after booking' : 'In person')
+    ? value || t(later ? 'where.inPersonLater' : 'where.inPerson')
     : kind === 'PHONE_INVITEE'
-      ? say('Phone call: the host calls you')
+      ? say(t('where.hostCalls'))
       : kind === 'PHONE_HOST'
-        ? 'Phone call: the number is in your confirmation email'
-        : 'Online: the joining link is in your confirmation email';
+        ? t('where.phoneInEmail')
+        : t('where.linkInEmail');
 const tag = typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
-const kind = appointment.type === 'MAGIC_SLOT' ? 'Magic Slot' : appointment.capacity > 1 ? 'Group session' : 'One-to-one';
+const kind = appointment.type === 'MAGIC_SLOT' ? t('kind.magic') : t(appointment.capacity > 1 ? 'kind.group' : 'kind.one');
 /** "Maria Lopez" → "ML": the host's mark on the ticket. */
 const initials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map(word => word[0]!.toUpperCase()).join('') || '·';
@@ -44,8 +46,8 @@ const initials = (name: string) =>
           <path class="confirm-check" pathLength="1" d="M20 6 9 17l-5-5" />
         </svg>
       </span>
-      <h2 class="confirm-title" data-confirm-title>You’re booked.</h2>
-      <p class="confirm-lede" data-confirm-lede>A confirmation is on its way to your email.</p>
+      <h2 class="confirm-title" data-confirm-title>{t('done.booked')}</h2>
+      <p class="confirm-lede" data-confirm-lede>{t('done.sent')}</p>
     </div>
 
     <div class="bk-pass-tear" aria-hidden="true"></div>
@@ -53,18 +55,18 @@ const initials = (name: string) =>
     <div class="bk-pass-body">
       <dl class="bk-pass-grid">
         <div>
-          <dt>{say('Appointment')}</dt>
+          <dt>{say(t('word.appointment'))}</dt>
           <dd>
             <span class="bk-pass-strong"><span class="type-dot"></span>{appointment.title}</span>
             <span class="bk-pass-hint">{kind} · <span data-confirm-duration>{firstDuration}</span></span>
           </dd>
         </div>
         <div class="bk-pass-end">
-          <dt>Price</dt>
+          <dt>{t('word.price')}</dt>
           <dd><span class="bk-pass-strong" data-price-text>{priceText}</span></dd>
         </div>
         <div class="bk-pass-wide">
-          <dt>Date &amp; time</dt>
+          <dt>{t('word.dateTime')}</dt>
           <dd>
             <span class="bk-pass-strong" data-confirm-when></span>
             <span class="bk-pass-hint" data-confirm-offers hidden></span>
@@ -79,7 +81,7 @@ const initials = (name: string) =>
           {appointment.host ? initials(appointment.host.name) : <Icon name={locationIcon(places[0]?.kind ?? 'PLATFORM_MEETING')} size={18} />}
         </span>
         <div>
-          <p class="bk-pass-strong" data-confirm-host hidden={!appointment.host}><span class="visually-hidden">With </span><span data-confirm-host-name>{appointment.host?.name}</span></p>
+          <p class="bk-pass-strong" data-confirm-host hidden={!appointment.host}><span class="visually-hidden">{t('word.with')} </span><span data-confirm-host-name>{appointment.host?.name}</span></p>
           <p class="bk-pass-hint" data-confirm-where>{whereHint(places[0] ?? {})}</p>
         </div>
       </div>
@@ -90,14 +92,14 @@ const initials = (name: string) =>
     <div class="bk-pass-foot">
       <svg class="bk-barcode" viewBox="0 0 250 48" aria-hidden="true" data-barcode></svg>
       <div class="bk-pass-add" role="group" data-confirm-add aria-labelledby="bk-add-label">
-        <span class="bk-details-label" id="bk-add-label">Add to calendar</span>
+        <span class="bk-details-label" id="bk-add-label">{t('done.addCalendar')}</span>
         <div class="bk-add-buttons">
           <a class="button ghost small-button" data-cal-google href="#" rel="noopener noreferrer" target="_blank">Google</a>
           <a class="button ghost small-button" data-cal-outlook href="#" rel="noopener noreferrer" target="_blank">Outlook</a>
           <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
         </div>
       </div>
-      <p class="bk-pass-note" data-confirm-note>{changes ? `Need to change it? Use the link in your confirmation email to ${changes}.` : say('Plans changed? Contact the host.')}</p>
+      <p class="bk-pass-note" data-confirm-note>{changes ? t(`done.change.${changes}`) : say(t('done.contactHost'))}</p>
     </div>
   </div>
   <p class="confirm-redirect" data-redirect hidden></p>

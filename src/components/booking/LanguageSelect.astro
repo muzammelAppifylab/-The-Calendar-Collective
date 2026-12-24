@@ -1,0 +1,34 @@
+---
+/**
+ * The visitor's language, each in its own words. Draw it only when the owner offers more than one (Booking settings ›
+ * Languages for clients), so its script isn't on any other page. `save`: the address that keeps the choice on a booking.
+ */
+import {languageOf} from '../../lib/i18n/languages';
+import type {PageLanguage} from '../../server/client-language';
+
+interface Props {
+  language: PageLanguage;
+  save?: string;
+}
+const {language, save} = Astro.props;
+---
+
+<label class="lang-choice">
+  <span class="visually-hidden">{language.t('language.label')}</span>
+  <select data-language={language.lang} data-save={save} autocomplete="off">
+    {
+      language.langs.map(l => (
+        <option value={l} lang={l} dir={languageOf(l).dir} selected={l === language.lang}>
+          {languageOf(l).name}
+        </option>
+      ))
+    }
+  </select>
+</label>
+
+<script>
+  import {bindLanguage} from '../../lib/i18n/choose';
+
+  bindLanguage();
+  document.addEventListener('astro:page-load', bindLanguage);
+</script>

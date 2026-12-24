@@ -1,4 +1,5 @@
 import {durationText} from './booking';
+import {t} from './i18n/page';
 
 /**
  * BROWSER: what the client ticks above the calendar besides how long (`PickNotes.astro`): who joins, on a service whose
@@ -40,13 +41,13 @@ export function startChoices(root: HTMLElement, initial: URLSearchParams, change
         if (order.length > max) {
           const off = order.shift()!;
           off.checked = false;
-          said = `${nameOf(off)} is off again: ${max === 1 ? 'one person' : `${max} people`} at most.`;
+          said = t('choose.off', {name: nameOf(off), count: max});
         }
       } else if (order.length < min) {
         // Never fewer than the service needs: there would be no times to show.
         input.checked = true;
         order.push(input);
-        said = min === max ? 'Tick somebody else to swap.' : `Choose at least ${min}.`;
+        said = min === max ? t('choose.swap') : t('choose.atLeast', {count: min});
         if (note) note.textContent = said;
         return;
       }
@@ -64,7 +65,7 @@ export function startChoices(root: HTMLElement, initial: URLSearchParams, change
     if (!together || !total) return;
     const own = Number(root.querySelector<HTMLInputElement>('[data-durations] input:checked')?.value) || Number(together.dataset.min);
     const more = extras.filter(input => input.checked).reduce((sum, input) => sum + Number(input.dataset.min), 0);
-    total.textContent = more ? `${durationText(own + more)} in all, one after the other.` : '';
+    total.textContent = more ? t('combine.total', {length: durationText(own + more, t)}) : '';
   };
   for (const input of extras) {
     input.addEventListener('change', () => {

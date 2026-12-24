@@ -1,6 +1,8 @@
 import {type ChooseHosts, joinWords} from '../lib/choose-hosts';
+import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
 import {signedToken} from './booking-notices';
+import {english} from './client-language';
 import {isPooled, type LiveAppointment} from './routes/appointments';
 
 /**
@@ -20,10 +22,10 @@ export function chooseOf(a: LiveAppointment): ChooseHosts | null {
 }
 
 /** The service with only the hosts the client ticked. `keys` null: none sent yet, so the first ones, as the page starts. */
-export function withChosen(a: LiveAppointment, keys: readonly string[] | null): LiveAppointment | {error: string} {
+export function withChosen(a: LiveAppointment, keys: readonly string[] | null, t: Say = english): LiveAppointment | {error: string} {
   const choose = chooseOf(a);
   if (!choose) return a;
-  return narrowed(a, choose, keys ? new Set(keys) : new Set(choose.hosts.slice(0, choose.min).map(h => h.key)), keys?.length ?? choose.min, p => p.key ?? '');
+  return narrowed(a, choose, keys ? new Set(keys) : new Set(choose.hosts.slice(0, choose.min).map(h => h.key)), keys?.length ?? choose.min, p => p.key ?? '', t);
 }
 
 /** The same for staff, who name the hosts themselves. */
@@ -31,14 +33,14 @@ export function withStaffChoice(a: LiveAppointment, ids: readonly number[] | nul
   const choose = chooseOf(a);
   if (!choose) return a;
   const wanted = new Set((ids ?? a.pool!.slice(0, choose.min).map(p => p.userId)).map(String));
-  return narrowed(a, choose, wanted, wanted.size, p => String(p.userId));
+  return narrowed(a, choose, wanted, wanted.size, p => String(p.userId), english);
 }
 
-function narrowed(a: LiveAppointment, {min, max}: ChooseHosts, wanted: Set<string>, asked: number, keyOf: (p: NonNullable<LiveAppointment['pool']>[number]) => string): LiveAppointment | {error: string} {
-  if (asked < min || asked > max) return {error: joinWords(min, max)};
+function narrowed(a: LiveAppointment, {min, max}: ChooseHosts, wanted: Set<string>, asked: number, keyOf: (p: NonNullable<LiveAppointment['pool']>[number]) => string, t: Say): LiveAppointment | {error: string} {
+  if (asked < min || asked > max) return {error: joinWords(min, max, t)};
   const pool = a.pool!.filter(p => wanted.has(keyOf(p)));
   // Somebody who has left meanwhile: chosen again, never quietly left out.
-  return pool.length === wanted.size ? {...a, pool, chosen: true} : {error: 'Someone you chose no longer takes these bookings. Choose again.'};
+  return pool.length === wanted.size ? {...a, pool, chosen: true} : {error: t('err.hostLeft')};
 }
 
 /** A collective booking its client chose the hosts of: the service with those of them who still take bookings; null = none does. */

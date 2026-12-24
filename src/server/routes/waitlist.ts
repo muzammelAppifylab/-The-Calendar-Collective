@@ -8,6 +8,7 @@ import {background} from '../../platform/auth/kit';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {isBlocked} from '../blocked';
 import {can} from '../can';
+import {answerIn, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, readReachOf, servicesOfWho} from '../reach';
@@ -31,15 +32,14 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  *   GET    /site-api/waiting-list?appointmentId=
  *   DELETE /site-api/waiting-list/:id
  */
-const NOT_FOUND = 'You are not on this waiting list any more.';
-
 const joinBody = validator('json', (value, c) => {
+  const t = answerIn(c);
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   const fields: Record<string, string> = {};
-  if (!isCalendarDate(v.from)) fields.from = 'Choose the first day that suits you.';
-  if (!isCalendarDate(v.until)) fields.until = 'Choose the last day that suits you.';
-  else if (!fields.from && daysBetween(v.from as string, v.until as string) < 0) fields.until = 'The last day is before the first.';
-  else if (!fields.from && daysBetween(v.from as string, v.until as string) >= L.days) fields.until = `Choose at most ${L.days} days.`;
+  if (!isCalendarDate(v.from)) fields.from = t('wait.first');
+  if (!isCalendarDate(v.until)) fields.until = t('wait.last');
+  else if (!fields.from && daysBetween(v.from as string, v.until as string) < 0) fields.until = t('wait.order');
+  else if (!fields.from && daysBetween(v.from as string, v.until as string) >= L.days) fields.until = t('wait.max', {max: L.days});
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {
     appointment: typeof v.appointment === 'string' ? v.appointment : '',
@@ -63,23 +63,24 @@ export const waitlistRoutes = new Hono()
     const input = c.req.valid('json');
     const [over, a, settings] = await Promise.all([overLimit(c, db, {kind: 'book'}), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
     if (over) return tooMany(c);
-    if (!a || !waitOf(a)) return c.json(problem('not_found', 'This appointment has no waiting list.'), 404);
+    const t = answerIn(c, settings);
+    if (!a || !waitOf(a)) return c.json(problem('not_found', t('err.noList')), 404);
     const signedIn = viewer.id !== null && viewer.id !== undefined;
-    if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', 'Sign in or create an account to join the waiting list.'), 401);
+    if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', t('err.signInList')), 401);
     // An account's own address and name; a guest's as they type them.
     const email = signedIn ? normalizeEmail(viewer.email) : input.email;
     const name = (signedIn && !input.name ? (viewer.name ?? '') : input.name).slice(0, CONNECT_LIMITS.name);
     const fields: Record<string, string> = {};
-    if (!name) fields.name = 'Enter your name.';
-    const refused = email ? emailRefusal(a.emailRule, a.emailDomains, email) : 'Enter an email address like name@example.com.';
+    if (!name) fields.name = t('form.name');
+    const refused = email ? emailRefusal(a.emailRule, a.emailDomains, email, t) : t('form.anyEmail');
     if (refused) fields.email = refused;
-    if (daysBetween(dateIn(new Date(), a.timezone), input.until) < 0) fields.until = 'That day has passed.';
+    if (daysBetween(dateIn(new Date(), a.timezone), input.until) < 0) fields.until = t('err.dayPassed');
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-    if (await isBlocked(db, email)) return c.json(problem('not_allowed', 'You can’t book this online. Please contact us instead.'), 403);
+    if (await isBlocked(db, email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
     const [free] = await openTimes(db, a, input.from, input.until);
-    if (free) return c.json({...problem('times_free', 'There is a free time in those days already. Choose it in the calendar.'), start: free.start}, 409);
-    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until});
-    if (!id) return c.json(problem('list_full', 'The waiting list is full. Try again another day.'), 409);
+    if (free) return c.json({...problem('times_free', t('err.timesFree')), start: free.start}, 409);
+    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until, locale: localeOf(c, settings)});
+    if (!id) return c.json(problem('list_full', t('err.listFull')), 409);
     if (signedIn) return c.json({path: await waitPath(id)}, 201);
     background(c, tellJoined(db, id));
     return c.json({path: null}, 201);
@@ -89,13 +90,13 @@ export const waitlistRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const id = await entryId(c.req.param('ref'));
     const page = id && (await waitingPage(c.var.db, id));
-    return page ? c.json(page) : c.json(problem('not_found', NOT_FOUND), 404);
+    return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.wait.gone')), 404);
   })
 
   .post('/by-link/:ref/leave', withDb, async c => {
     const db = c.var.db;
     const id = await entryId(c.req.param('ref'));
-    if (!id) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!id) return c.json(problem('not_found', answerIn(c)('err.wait.gone')), 404);
     const services = await leaveList(db, {id});
     // The time kept for them goes to the next one now.
     background(c, Promise.all(services.map(s => offerTimes(db, s))).then(() => undefined));

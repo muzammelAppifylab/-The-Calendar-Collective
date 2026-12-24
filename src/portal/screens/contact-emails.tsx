@@ -6,7 +6,9 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatWhen} from '../booking-shared';
 import {contactApi, contactSetupQuery, type MessagePayload, newsAudienceQuery, newsQuery, newsSentQuery} from '../contact-api';
+import {type OwnTexts, sameTexts} from '../../lib/own-texts';
 import {bookingSettingsQuery, contactsQuery} from '../queries';
+import {OtherLanguages} from './other-languages';
 import {Badge, Button, Card, Drawer, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, Menu, Notice, SearchInput, Select, Switch, useConfirm, useForm, useToast} from '../ui';
 
 const people = (n: number) => (n === 1 ? '1 person' : `${n.toLocaleString()} people`);
@@ -267,6 +269,9 @@ function AskForYes({yes, readOnly}: {yes: number; readOnly: boolean}) {
   const toast = useToast();
   const query = useQuery(bookingSettingsQuery);
   const settings = query.data?.settings;
+  // The words in other languages, once somebody writes them here; until then, as they are saved.
+  const [written, setWritten] = useState<OwnTexts | undefined>(undefined);
+  const texts = written ?? settings?.texts;
   const form = useForm({newsText: settings?.newsText ?? '', unfinishedHours: String(settings?.unfinishedHours ?? 24)}, {
     unfinishedHours: [v => (/^\d{1,2}$/.test(v.trim()) && Number(v) >= L.unfinishedHours.min && Number(v) <= L.unfinishedHours.max ? null : `Give ${L.unfinishedHours.min} to ${L.unfinishedHours.max} hours.`)],
     newsText: [],
@@ -276,12 +281,13 @@ function AskForYes({yes, readOnly}: {yes: number; readOnly: boolean}) {
     onSuccess: data => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       form.reset({newsText: data.settings.newsText, unfinishedHours: String(data.settings.unfinishedHours)});
+      setWritten(undefined);
       toast.success('Saved.');
     },
     onError: error => (error instanceof ApiError && Object.keys(error.fields).length ? form.setServerErrors(error.fields) : toast.danger(error.message)),
   });
   const saving = (key: string) => save.isPending && key in save.variables;
-  const changed = settings && (form.values.newsText.trim() !== settings.newsText || form.values.unfinishedHours.trim() !== String(settings.unfinishedHours));
+  const changed = settings && (form.values.newsText.trim() !== settings.newsText || form.values.unfinishedHours.trim() !== String(settings.unfinishedHours) || !sameTexts(texts, settings.texts));
   return (
     <Card title="Who said yes" description={yes ? `${people(yes)} said yes to news emails.` : 'Nobody said yes to news emails yet. People say yes themselves, with a tick box on your booking form; adding or importing a contact is never a yes.'}>
       {query.error ? (
@@ -289,7 +295,7 @@ function AskForYes({yes, readOnly}: {yes: number; readOnly: boolean}) {
       ) : !settings ? (
         <LoadingBlock rows={2} />
       ) : (
-        <form className="form-stack" noValidate onSubmit={form.submit(v => save.mutate({newsText: v.newsText.trim(), unfinishedHours: Number(v.unfinishedHours)}))}>
+        <form className="form-stack" noValidate onSubmit={form.submit(v => save.mutate({newsText: v.newsText.trim(), unfinishedHours: Number(v.unfinishedHours), ...(written ? {texts: {newsText: written.newsText ?? {}}} : {})}))}>
           <Switch
             label="Ask on the booking form"
             description="A tick box, empty to begin with. Clients book the same with or without it."
@@ -302,6 +308,14 @@ function AskForYes({yes, readOnly}: {yes: number; readOnly: boolean}) {
             <Field id="f-newsText" label="Words beside the tick box" optional error={form.error('newsText')} hint="Say what they will get. Each yes keeps the words it was given to.">
               <input {...form.field('newsText')} maxLength={L.wording} placeholder={DEFAULT_WORDING} autoComplete="off" readOnly={readOnly} />
             </Field>
+          )}
+          {settings.newsEnabled && (
+            <OtherLanguages
+              alone
+              readOnly={readOnly}
+              errors={save.error instanceof ApiError ? save.error.fields : undefined}
+              parts={[{texts, onChange: setWritten, fields: [{field: 'newsText', label: 'Words beside the tick box', typed: form.values.newsText, max: L.wording, empty: DEFAULT_WORDING}]}]}
+            />
           )}
           <Switch
             label="Remind people who don’t finish booking"

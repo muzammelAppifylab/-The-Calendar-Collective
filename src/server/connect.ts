@@ -3,6 +3,7 @@ import {CONNECT_LIMITS as L, type ConnectMine, type ConnectPage} from '../lib/in
 import type {PrismaClient} from '../platform/db';
 import {joinPath, manageLinkToken} from './booking-notices';
 import {signedRef} from './signed-ref';
+import {textsOf} from '../lib/own-texts';
 
 /**
  * "Connect now" (routes/connect.ts): a client asks to talk to whoever is free. A host says "I'm available now" in the
@@ -70,11 +71,11 @@ export async function setPresence(db: Pick<PrismaClient, '$executeRaw'>, hostId:
  * Asks. An address that waits already (a second window, another service) waits once, for the newest: the older one stops, and
  * its page never leads into the newer one's meeting (nobody proved the address is theirs). Null: asked twice in this moment.
  */
-export async function askNow(db: PrismaClient, r: {appointmentId: number; name: string; email: string; timezone: string}): Promise<number | null> {
+export async function askNow(db: PrismaClient, r: {appointmentId: number; name: string; email: string; timezone: string; locale?: string | null}): Promise<number | null> {
   return db.$transaction(async tx => {
     await tx.connectRequest.updateMany({where: {email: r.email, status: 'waiting'}, data: {status: 'left'}});
     const [row] = await tx.$queryRaw<{id: number}[]>`
-      INSERT INTO "connect_requests" ("appointment_id", "name", "email", "timezone") VALUES (${r.appointmentId}, ${r.name}, ${r.email}, ${r.timezone})
+      INSERT INTO "connect_requests" ("appointment_id", "name", "email", "timezone", "locale") VALUES (${r.appointmentId}, ${r.name}, ${r.email}, ${r.timezone}, ${r.locale ?? null})
       ON CONFLICT ("email") WHERE "status" = 'waiting' DO NOTHING RETURNING "id"`;
     return row?.id ?? null;
   });
@@ -88,10 +89,10 @@ export async function connectPath(id: number): Promise<string | null> {
 /** The waiting page; asking keeps it alive. Null: no such request. */
 export async function connectPage(db: PrismaClient, id: number): Promise<ConnectPage | null> {
   await db.$executeRaw`UPDATE "connect_requests" SET "seen_at" = now() WHERE "id" = ${id} AND "status" = 'waiting' AND "created_at" > ${WAITED}`;
-  const r = await db.connectRequest.findUnique({where: {id}, select: {status: true, bookingId: true, createdAt: true, appointment: {select: {title: true, slug: true}}}});
+  const r = await db.connectRequest.findUnique({where: {id}, select: {status: true, bookingId: true, createdAt: true, locale: true, appointment: {select: {title: true, texts: true, slug: true}}}});
   if (!r) return null;
   const until = new Date(r.createdAt.getTime() + L.waitSec * 1000);
-  const page = {title: r.appointment.title, slug: r.appointment.slug, until: until.toISOString()};
+  const page = {title: r.appointment.title, ...textsOf(r.appointment.texts, ['title']), slug: r.appointment.slug, until: until.toISOString(), ...(r.locale ? {language: r.locale} : {})};
   if (r.status === 'taken' && r.bookingId) {
     const b = await db.booking.findUnique({where: {id: r.bookingId}, select: {id: true, version: true, status: true, manageTokenHash: true}});
     const token = b?.status === 'CONFIRMED' ? await manageLinkToken(db, b) : null;
@@ -102,9 +103,9 @@ export async function connectPage(db: PrismaClient, id: number): Promise<Connect
 }
 
 /** The request, locked, while it can still be answered by this person; null = somebody was first, or the client left. */
-export async function lockRequest(tx: Prisma.TransactionClient, id: number, hostId: number): Promise<{slug: string; name: string; email: string; timezone: string} | null> {
-  const [row] = await tx.$queryRaw<{slug: string; name: string; email: string; timezone: string}[]>`
-    SELECT a."slug", r."name", r."email", r."timezone" FROM "connect_requests" r JOIN "appointments" a ON a."id" = r."appointment_id"
+export async function lockRequest(tx: Prisma.TransactionClient, id: number, hostId: number): Promise<{slug: string; name: string; email: string; timezone: string; locale: string | null} | null> {
+  const [row] = await tx.$queryRaw<{slug: string; name: string; email: string; timezone: string; locale: string | null}[]>`
+    SELECT a."slug", r."name", r."email", r."timezone", r."locale" FROM "connect_requests" r JOIN "appointments" a ON a."id" = r."appointment_id"
     WHERE r."id" = ${id} AND r."status" = 'waiting' AND r."created_at" > ${WAITED} AND r."seen_at" > ${GONE} AND ${ANSWERS(Prisma.sql`${hostId}::int`)}
     FOR UPDATE OF r`;
   return row ?? null;

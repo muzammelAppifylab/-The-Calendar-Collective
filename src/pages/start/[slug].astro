@@ -14,6 +14,7 @@ import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import type {PublicForm} from '../../lib/routing';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -33,33 +34,35 @@ if (!form) {
   if (!missing) Astro.response.headers.set('Retry-After', '60');
 }
 const own = settings?.settings;
+const language = pageLanguage(Astro.request, own, null, ['form', 'start']);
+const {t} = language;
 ---
 
 {
   form ? (
-    <Base site={site} viewer={viewer} title={form.title} noindex bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+    <Base site={site} viewer={viewer} title={form.title} noindex bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
           <div class="book-panel start-panel">
-            <StartForm form={form} privacyUrl={own?.privacyUrl ?? null} />
+            <StartForm form={form} privacyUrl={own?.privacyUrl ?? null} t={t} />
           </div>
           <div class="bk-help">
-            <ContactLine contact={own} />
+            <ContactLine contact={own} t={t} />
           </div>
         </div>
       </main>
     </Base>
   ) : missing ? (
-    <Base site={site} viewer={viewer} title="Page not found" noindex>
-      <NotFound site={site} />
+    <Base site={site} viewer={viewer} title={t('missing.title')} noindex bare={!language.plain} language={language}>
+      <NotFound site={site} t={t} />
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Booking</p>
-        <h1 class="t-display-m">This page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('word.booking')}</p>
+        <h1 class="t-display-m">{t('page.down')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

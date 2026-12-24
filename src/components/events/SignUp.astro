@@ -3,50 +3,55 @@
  * Getting a ticket on `/events/<slug>/`: which one, how many, name and email. Free: the ticket is theirs at once. Paid: the
  * seats are kept and the ticket's own page opens the payment. Sent by `src/lib/event-form.ts`; the server decides everything.
  */
-import {EVENT_LIMITS, eventDay, eventHour, type EventPage, SIGN_UP_WORDS, zoneText} from '../../lib/events';
+import {EVENT_LIMITS, eventDay, eventHour, type EventPage, zoneText} from '../../lib/events';
 import {formatMoney} from '../../lib/format';
+import {dateTag} from '../../lib/i18n/dates';
+import {cut, type Say, SLOT} from '../../lib/i18n/translate';
 
 interface Props {
   event: EventPage;
   signedIn: boolean;
+  t: Say;
 }
-const {event, signedIn} = Astro.props;
-const at = (iso: string) => `${eventDay(iso, event.timezone)}, ${eventHour(iso, event.timezone)} (${zoneText(event.timezone)})`;
+const {event, signedIn, t} = Astro.props;
+const at = (iso: string) => t('event.at', {date: eventDay(iso, event.timezone, t), time: eventHour(iso, event.timezone, t), zone: zoneText(event.timezone, t)});
 const kinds = event.kinds.map(kind => {
   const signIn = !signedIn && !(kind.free ? event.guests.free : event.guests.paid);
-  const why = kind.left === 0 || kind.max < 1 ? 'Sold out' : !kind.free && !kind.price ? 'Not for sale right now' : signIn ? 'Sign in to get this one' : null;
+  const why = kind.left === 0 || kind.max < 1 ? t('event.soldOut') : !kind.free && !kind.price ? t('event.notNow') : signIn ? t('event.signIn') : null;
   return {...kind, signIn, why};
 });
 const first = kinds.find(k => !k.why) ?? null;
-const askSignIn = kinds.some(k => k.why === 'Sign in to get this one');
+const askSignIn = kinds.some(k => k.why === t('event.signIn'));
 const next = encodeURIComponent(`/events/${encodeURIComponent(event.slug)}/`);
 const most = Math.max(1, ...kinds.filter(k => !k.why).map(k => k.max));
+const kept = cut(t('event.kept', {time: SLOT, link: SLOT}));
+const account = cut(t('event.account', {signIn: SLOT, create: SLOT}));
 ---
 
 {
   event.state !== 'open' ? (
     <p class="notice" role="status">
-      <strong>{SIGN_UP_WORDS[event.state]}.</strong>
-      {event.state === 'soon' && event.opensAt && ` Come back on ${at(event.opensAt)}.`}
+      <strong>{t(`event.${event.state}`)}</strong>
+      {event.state === 'soon' && event.opensAt && ` ${t('event.back', {time: at(event.opensAt)})}`}
     </p>
   ) : (
     <>
       {/* Shown again when somebody comes back to this page before they paid. */}
       <p class="notice" role="status" data-kept hidden>
-        Your seats are kept until <span data-kept-until />. <a data-kept-link href="/events/">Go on and pay</a>
+        {kept[0]}<span data-kept-until />{kept[1]}<a data-kept-link href="/events/">{t('event.goPay')}</a>{kept[2]}
       </p>
       <form class="form ev-form" data-event-form data-slug={event.slug} novalidate>
         <fieldset class="field" data-group id="kindId">
-          <legend>Choose a ticket</legend>
+          <legend>{t('event.which')}</legend>
           <div class="bk-choices">
             {kinds.map(k => (
               <label class:list={['bk-choice', k.why && 'ev-off']}>
                 <input type="radio" name="kindId" value={k.id} data-max={k.max} data-paid={k.free ? undefined : ''} checked={k === first} disabled={Boolean(k.why)} />
                 <span>
                   {k.name}
-                  {(k.why || k.left !== null) && <span class="bk-choice-hint">{k.why ?? `${k.left} left`}</span>}
+                  {(k.why || k.left !== null) && <span class="bk-choice-hint">{k.why ?? t('cal.left', {count: k.left!})}</span>}
                 </span>
-                <span class="bk-choice-price">{k.free ? 'Free' : k.price ? formatMoney(k.price.amountMinor, k.price.currency, 'en-GB') : ''}</span>
+                <span class="bk-choice-price">{k.free ? t('price.free') : k.price ? formatMoney(k.price.amountMinor, k.price.currency, dateTag(t)) : ''}</span>
               </label>
             ))}
           </div>
@@ -54,7 +59,7 @@ const most = Math.max(1, ...kinds.filter(k => !k.why).map(k => k.max));
         {first && (
           <>
             <div class="field ev-count" data-count hidden={first.max < 2}>
-              <label for="ev-quantity">How many?</label>
+              <label for="ev-quantity">{t('event.many')}</label>
               <select id="ev-quantity" name="quantity">
                 {Array.from({length: most}, (_, i) => (
                   <option value={i + 1} hidden={i >= first.max} disabled={i >= first.max}>{i + 1}</option>
@@ -64,29 +69,29 @@ const most = Math.max(1, ...kinds.filter(k => !k.why).map(k => k.max));
             {!signedIn && (
               <>
                 <div class="field">
-                  <label for="ev-name">Your name</label>
+                  <label for="ev-name">{t('form.nameLabel')}</label>
                   <input id="ev-name" name="name" type="text" autocomplete="name" maxlength={EVENT_LIMITS.name} required />
                 </div>
                 <div class="field">
-                  <label for="ev-email">Your email</label>
+                  <label for="ev-email">{t('form.yourEmail')}</label>
                   <input id="ev-email" name="email" type="email" autocomplete="email" maxlength="254" required aria-describedby="ev-email-hint" />
-                  <p class="field-hint" id="ev-email-hint">{event.emails ? 'We send your ticket here.' : 'We can’t send emails right now. Keep the page with your ticket open, or save its address.'}</p>
+                  <p class="field-hint" id="ev-email-hint">{t(event.emails ? 'event.sent' : 'event.noEmail')}</p>
                 </div>
               </>
             )}
             <p data-form-status hidden />
-            <button class="button button-lg" type="submit">{first.free ? 'Get my ticket' : 'Go on to pay'}</button>
+            <button class="button button-lg" type="submit">{t(first.free ? 'event.get' : 'event.pay')}</button>
           </>
         )}
       </form>
       {askSignIn && (
         <p class:list={['ev-signin', first && 'muted']}>
-          <a class:list={[!first && 'button']} href={`/account/login/?next=${next}`}>Sign in</a>{first ? ' or ' : ' '}
-          <a class:list={[!first && 'button button-secondary']} href={`/account/register/?next=${next}`}>{first ? 'create an account' : 'Create an account'}</a>
-          {first && ' to get the other tickets.'}
+          {first && account[0]}<a class:list={[!first && 'button']} href={`/account/login/?next=${next}`}>{t('form.signIn')}</a>{first ? account[1] : ' '}
+          <a class:list={[!first && 'button button-secondary']} href={`/account/register/?next=${next}`}>{t(first ? 'event.create' : 'form.createAccount')}</a>
+          {first && account[2]}
         </p>
       )}
-      {event.closesAt && <p class="muted">You can sign up until {at(event.closesAt)}.</p>}
+      {event.closesAt && <p class="muted">{t('event.until', {time: at(event.closesAt)})}</p>}
     </>
   )
 }

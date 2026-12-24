@@ -1,5 +1,6 @@
 import {whenText} from './booking-picker';
 import type {SlotsAnswer} from './booking';
+import {languageHeader, t} from './i18n/page';
 import {START_HEADER} from './routing';
 import {isEvery, type RepeatAnswer, type RepeatVisit} from './series';
 import {siteFetch} from '../platform/browser';
@@ -51,7 +52,7 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     note.hidden = !text;
   };
 
-  const reading = () => ({accept: 'application/json', ...(asks.startToken ? {[START_HEADER]: asks.startToken} : {})});
+  const reading = () => ({accept: 'application/json', ...languageHeader(), ...(asks.startToken ? {[START_HEADER]: asks.startToken} : {})});
   const narrow = (query: URLSearchParams) => {
     const place = asks.match();
     if (place !== null) query.set('match', String(place));
@@ -60,7 +61,7 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
   async function read(starts: string[] | null) {
     const mine = ++turn;
     state = 'loading';
-    say('Looking at these dates…');
+    say(t('repeat.reading'));
     const query = new URLSearchParams(starts ? {starts: starts.join(',')} : {start, every: everySelect.value, count: countSelect.value});
     if (duration) query.set('duration', String(duration));
     narrow(query);
@@ -84,13 +85,13 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
   function draw() {
     list.hidden = !on() || !lines.length;
     if (!on()) return say('');
-    if (state === 'failed') return say('We couldn’t read these dates. Choose “How often” again to retry.');
+    if (state === 'failed') return say(t('repeat.failed'));
     const bad = kept().filter(line => line.state !== 'free').length;
     say(
       [
-        everySelect.value === 'MONTH' ? 'The same day of each month; a shorter month uses its last day.' : '',
-        lines[0]!.state !== 'free' ? 'The first time isn’t free any more: use “Change time” above.' : bad ? (bad === 1 ? 'One date isn’t free: leave it out, or choose another time that day.' : `${bad} dates aren’t free: leave them out, or choose another time.`) : 'All of these are free.',
-        sameHost ? '' : 'Nobody is free on all of them, so the free ones here are all with the same person.',
+        everySelect.value === 'MONTH' ? t('repeat.monthly') : '',
+        lines[0]!.state !== 'free' ? t('repeat.firstGone') : bad ? t('repeat.notFree', {count: bad}) : t('repeat.allFree'),
+        sameHost ? '' : t('repeat.sameHost'),
       ]
         .filter(Boolean)
         .join(' ')
@@ -108,11 +109,11 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     when.textContent = whenText(line.start, line.end, zone);
     const label = document.createElement('span');
     label.className = 'bk-visit-state';
-    label.textContent = line.out ? 'Left out' : line.state === 'free' ? 'Free' : line.state === 'taken' ? 'Taken' : 'Not open';
+    label.textContent = t(line.out ? 'repeat.leftOut' : line.state === 'free' ? 'repeat.free' : line.state === 'taken' ? 'repeat.taken' : 'repeat.closed');
     li.append(when, label);
     // The first is the time chosen in the calendar: "Change time" is for that one.
     if (i === 0) return li;
-    const leave = button(line.out ? 'Put back' : 'Leave out', () => {
+    const leave = button(t(line.out ? 'repeat.putBack' : 'repeat.leaveOut'), () => {
       line.out = !line.out;
       draw();
       list.children[i]?.querySelector<HTMLElement>('button')?.focus();
@@ -120,8 +121,8 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     leave.setAttribute('aria-label', `${leave.textContent} ${when.textContent}`);
     li.append(leave);
     if (!line.out) {
-      const other = button('Other time', () => void openTimes(line, li, other));
-      other.setAttribute('aria-label', `Another time instead of ${when.textContent}`);
+      const other = button(t('repeat.other'), () => void openTimes(line, li, other));
+      other.setAttribute('aria-label', t('repeat.instead', {when: when.textContent}));
       li.append(other);
     }
     return li;
@@ -149,7 +150,7 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
       const none = document.createElement('span');
       none.className = 'bk-visit-state';
       none.setAttribute('role', 'status');
-      none.textContent = failed ? 'We couldn’t read that day. Try again.' : 'Nothing else is free that day.';
+      none.textContent = t(failed ? 'repeat.dayFailed' : 'repeat.dayFull');
       if (failed) other.disabled = false;
       else other.remove();
       li.querySelector('[role="status"]')?.remove();
@@ -157,8 +158,8 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
       return;
     }
     const select = document.createElement('select');
-    select.setAttribute('aria-label', `Time on ${day}`);
-    select.append(new Option('Choose a time', ''), ...open.map(slot => new Option(whenText(slot.start, slot.end, zone), slot.start)));
+    select.setAttribute('aria-label', t('repeat.timeOn', {day}));
+    select.append(new Option(t('repeat.choose'), ''), ...open.map(slot => new Option(whenText(slot.start, slot.end, zone), slot.start)));
     select.addEventListener('change', () => {
       if (!select.value) return;
       line.start = select.value;
@@ -198,11 +199,11 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     body: () => (on() && kept().length > 1 ? {repeat: {every: isEvery(everySelect.value) ? everySelect.value : null, starts: kept().map(line => line.start)}} : {}),
     problem() {
       if (!on()) return null;
-      if (state === 'loading') return 'One moment: we are still looking at the dates.';
-      if (state === 'failed') return 'We couldn’t read the dates of the repeat. Choose “How often” again, or “Just this once”.';
-      if (lines[0] && lines[0].state !== 'free') return 'The first time isn’t free any more. Use “Change time” to choose another.';
+      if (state === 'loading') return t('repeat.wait');
+      if (state === 'failed') return t('repeat.unread');
+      if (lines[0] && lines[0].state !== 'free') return t('repeat.firstTaken');
       const bad = kept().filter(line => line.state !== 'free').length;
-      return bad ? 'Leave out the dates that aren’t free, or choose another time for them.' : null;
+      return bad ? t('repeat.fix') : null;
     },
     away(hidden) {
       box.hidden = hidden;

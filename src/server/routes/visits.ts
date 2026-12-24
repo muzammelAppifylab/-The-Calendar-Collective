@@ -1,7 +1,8 @@
-import {Hono} from 'hono';
+import {type Context, Hono} from 'hono';
 
 import {BOOKING_LIMITS as L, type BookingStatus} from '../../lib/booking';
 import {calendarWords} from '../../lib/booking-page';
+import {inLanguage, textsOf} from '../../lib/own-texts';
 import type {Every, StaffVisits, Visits} from '../../lib/series';
 import {bookingIcs, joinIcs} from '../../domain/ics';
 import {Prisma} from '../../generated/prisma/client';
@@ -16,11 +17,13 @@ import {refundOwed} from '../booking-money';
 import {isRequestEnd, joinPath, manageLinkToken, managePath, PLATFORM_MEETING} from '../booking-notices';
 import {ownBookings, staffScopeSql} from '../booking-queries';
 import {hostsOfBookings} from '../booking-hosts';
+import {answerIn, bookingLanguage} from '../client-language';
 import {enqueueFrom, kickEffects} from '../effects';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting} from '../locations';
 import {PERMISSIONS} from '../permissions';
 import {releaseHosts} from '../pool';
 import {reachOf} from '../reach';
+import {loadBookingSettings} from './booking-settings';
 import {cancelBody, changesOf, idOf, overLimit, tokenParam, tooMany} from './bookings';
 
 /**
@@ -42,6 +45,7 @@ const visitSelect = {
   startsAt: true,
   endsAt: true,
   timezone: true,
+  locale: true,
   firstName: true,
   priceKey: true,
   clientPackageId: true,
@@ -54,7 +58,7 @@ const visitSelect = {
   locationKind: true,
   locationValue: true,
   appointment: {
-    select: {title: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
+    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
   },
   syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
 } as const;
@@ -74,7 +78,7 @@ async function setOf(db: PrismaClient, token: string) {
   return series && {id: mine.id, token, seriesId: mine.seriesId, kind: series.kind as Visits['kind'], every: series.every as Every | null, rows};
 }
 
-const notFound = problem('not_found', 'This link does not work. Use the link in your latest email.');
+const notFound = (c: Context) => problem('not_found', answerIn(c)('err.linkDead'));
 
 export const visitRoutes = new Hono()
   .get('/admin/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
@@ -122,12 +126,12 @@ export const visitRoutes = new Hono()
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     const set = await setOf(db, c.req.valid('param').token);
-    if (!set) return c.json(notFound, 404);
+    if (!set) return c.json(notFound(c), 404);
     const visits = await Promise.all(
       set.rows.map(async r => {
         const token = await linkOf(db, r, set);
         const {canCancel, canMove} = changesOf(r, r.appointment);
-        return {title: r.appointment.title, startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), timezone: r.timezone, status: r.status as BookingStatus, current: r.id === set.id, path: token && managePath(token), canCancel, canMove};
+        return {title: r.appointment.title, ...textsOf(r.appointment.texts, ['title']), startsAt: r.startsAt.toISOString(), endsAt: r.endsAt.toISOString(), timezone: r.timezone, status: r.status as BookingStatus, current: r.id === set.id, path: token && managePath(token), canCancel, canMove};
       })
     );
     return c.json({kind: set.kind, every: set.every, visits} satisfies Visits);
@@ -158,8 +162,8 @@ export const visitRoutes = new Hono()
       fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT EXISTS (SELECT 1 FROM me) AS found, (SELECT count(*) FROM c)::int AS cancelled,
         (SELECT count(*) FROM "bookings" b WHERE b."series_id" = (SELECT "series_id" FROM me) AND b."status" = 'CONFIRMED' AND b."ends_at" > now())::int AS open`;
-    if (!row?.found) return c.json(notFound, 404);
-    if (!row.cancelled && row.open) return c.json(problem('too_late', 'What is left can no longer be cancelled online. Contact us.'), 409);
+    if (!row?.found) return c.json(notFound(c), 404);
+    if (!row.cancelled && row.open) return c.json(problem('too_late', answerIn(c)('err.visitsLate')), 409);
     if (row.cancelled) background(c, kickEffects(c.req.url));
     return c.json({ok: true, cancelled: row.cancelled, left: row.open - row.cancelled});
   })
@@ -169,16 +173,17 @@ export const visitRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const set = await setOf(db, c.req.valid('param').token);
     const rows = set?.rows.filter(r => r.status !== 'PENDING_PAYMENT' && r.status !== 'PENDING_APPROVAL' && !isRequestEnd(r.cancelReason)) ?? [];
-    if (!rows.length) return c.json(notFound, 404);
+    if (!rows.length) return c.json(notFound(c), 404);
     const site = new URL(config.siteUrl ?? c.req.url).origin;
-    const hosts = await hostsOfBookings(db, rows.map(r => r.id));
+    const [hosts, settings] = await Promise.all([hostsOfBookings(db, rows.map(r => r.id)), loadBookingSettings(db)]);
+    const {lang, t} = bookingLanguage(rows[0]!.locale, settings);
     const files = await Promise.all(
       rows.map(async r => {
         const token = await linkOf(db, r, set!);
         const where = bookingLocationOf(r, r.appointment);
         const platform = isPlatformMeeting(where) && r.syncs[0]?.status !== 'skipped';
         const joinUrl = platform ? token && `${site}${joinPath(token)}` : where.kind === 'LINK' ? where.value : null;
-        const words = calendarWords(r.appointment, {client: r.firstName, host: hosts.get(r.id) ?? null});
+        const words = calendarWords(inLanguage(r.appointment, lang), {client: r.firstName, host: hosts.get(r.id) ?? null});
         return bookingIcs({
           id: r.id,
           status: r.status,
@@ -188,8 +193,9 @@ export const visitRoutes = new Hono()
           version: r.version,
           title: words.title,
           text: words.text,
-          location: calendarLocation(where, joinUrl),
+          location: calendarLocation(where, joinUrl, undefined, t),
           joinUrl,
+          t,
           manageUrl: token && `${site}${managePath(token)}`,
           attendees: [],
           siteHost: new URL(site).host,
