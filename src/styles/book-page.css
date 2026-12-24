@@ -109,6 +109,12 @@ body[data-bare] .book-page {
   text-align: end;
 }
 
+/* A phone number starts with its "+". */
+[dir='rtl'] a[href^='tel:'] {
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
 [dir='rtl'] .bk-back svg,
 [dir='rtl'] .is-site .bk-back:not(:disabled):hover svg {
   transform: scaleX(-1);
