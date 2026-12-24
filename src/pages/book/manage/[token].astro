@@ -258,7 +258,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                           {t('where.join')}
                         </a>
                       ) : (
-                        placeText
+                        <bdi>{placeText}</bdi>
                       )}
                     </dd>
                   </div>

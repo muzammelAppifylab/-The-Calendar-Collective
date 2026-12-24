@@ -81,7 +81,7 @@ const paragraphs = a.description
                 {t('where.inPerson')}<span class="fact-hint">{t('where.addressLater')}</span>
               </>
             ) : (
-              <>{only.value || t('where.inPerson')}</>
+              <bdi>{only.value || t('where.inPerson')}</bdi>
             )
           ) : only.kind === 'PHONE_INVITEE' ? (
             <>

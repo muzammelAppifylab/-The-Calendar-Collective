@@ -102,7 +102,7 @@ const reload = Astro.url.pathname + Astro.url.search;
               {(good || waiting) && (
                 <div class="bk-pass-wide">
                   <dt>{t('word.where')}</dt>
-                  <dd><span class="bk-pass-strong">{paidWhere(booking.location, say, t)}</span></dd>
+                  <dd><span class="bk-pass-strong"><bdi>{paidWhere(booking.location, say, t)}</bdi></span></dd>
                 </div>
               )}
             </dl>

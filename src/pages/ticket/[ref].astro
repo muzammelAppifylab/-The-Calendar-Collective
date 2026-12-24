@@ -105,7 +105,7 @@ const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
             <h2 class="ev-ticket-title">{event!.title}</h2>
             <dl class="ev-ticket-facts">
               <div><dt>{t('word.when')}</dt><dd>{t('when.zone', {when: eventWhen(event!.startsAt, event!.endsAt, event!.timezone, t), zone: zoneText(event!.timezone, t)})}</dd></div>
-              <div><dt>{t('word.where')}</dt><dd>{placeText(event!.place, t)}</dd></div>
+              <div><dt>{t('word.where')}</dt><dd><bdi>{placeText(event!.place, t)}</bdi></dd></div>
               <div><dt>{t('ticket.label')}</dt><dd>{ticket.quantity} × {ticket.ticket}</dd></div>
               <div><dt>{t('ticket.name')}</dt><dd>{ticket.name}</dd></div>
             </dl>

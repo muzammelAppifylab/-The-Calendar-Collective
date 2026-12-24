@@ -121,10 +121,10 @@ body[data-bare] .book-page {
 }
 
 /* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
-:is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message) {
+:is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   unicode-bidi: plaintext;
 }
-[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message) {
+[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   text-align: right;
 }
 

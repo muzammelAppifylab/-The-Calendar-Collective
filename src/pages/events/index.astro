@@ -58,7 +58,7 @@ if (!events.length) {
                     </span>
                     <span class="host-item-facts">
                       <span><Icon name="calendar" size={14} /> {t('when.zone', {when: eventWhen(e.startsAt, e.endsAt, e.timezone, t), zone: zoneText(e.timezone, t)})}</span>
-                      <span><Icon name={e.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={14} /> {placeText(e.place, t)}</span>
+                      <span><Icon name={e.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={14} /> <bdi>{placeText(e.place, t)}</bdi></span>
                     </span>
                   </a>
                 </li>

@@ -70,7 +70,7 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
               <ul class="ev-facts">
                 <li><Icon name="calendar" size={16} /> <span>{when}</span></li>
                 {event.place.kind !== 'ADDRESS' && <li class="ev-local muted" data-local-from={event.startsAt} data-local-to={event.endsAt} data-local-zone={event.timezone} hidden />}
-                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? event.place.text : t('event.online')}</span></li>
+                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? <bdi>{event.place.text}</bdi> : t('event.online')}</span></li>
               </ul>
             </header>
 
