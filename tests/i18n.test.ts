@@ -1,7 +1,7 @@
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 
 import {changeKind, changesAllowed, changeWindowText, contactLine, cutoffIn, cutoffText, durationText, entryNote} from '../src/lib/booking';
 import {emailRefusal} from '../src/lib/booking-page';
@@ -325,6 +325,23 @@ describe('which language', () => {
     expect(Object.keys(page.texts.texts).sort()).toEqual(['form.failed', ...Object.keys(en.scripts!).filter(k => k.startsWith('poll.'))].sort());
     expect(page.texts.texts['poll.save']).toBe(es.scripts!['poll.save']);
     expect(pageLanguage(new Request('https://a.test/services/'), settings, null, []).texts.texts).toEqual({});
+  });
+
+  it('writes a page’s dates as this visitor’s browser does, when it is the same language', async () => {
+    const tagIn = async (lang: Lang, languages: string[]) => {
+      vi.stubGlobal('document', {getElementById: () => ({textContent: JSON.stringify({lang, texts: {}})})});
+      vi.stubGlobal('navigator', {languages});
+      return (await import('../src/lib/i18n/page')).pageTag();
+    };
+    try {
+      expect(await tagIn('fr', ['en-GB', 'fr-CA'])).toBe('fr-CA');
+      expect(await tagIn('bn', ['bn-BD'])).toBe('bn-BD-u-nu-latn');
+      expect(await tagIn('de', ['en-GB'])).toBe('de');
+      // Brazilian texts, so Brazilian dates.
+      for (const theirs of ['pt-BR', 'pt-PT', 'pt']) expect(await tagIn('pt-BR', [theirs]), theirs).toBe('pt-BR');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('writes numbers, prices and clocks of Bangla in the same digits', () => {

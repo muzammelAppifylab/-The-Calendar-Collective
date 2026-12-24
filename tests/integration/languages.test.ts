@@ -7,6 +7,7 @@ import {loadBookingSettings} from '../../src/server/routes/booking-settings';
 import {pageLanguage} from '../../src/server/client-language';
 import {runEffectsJob} from '../../src/server/effects';
 import {addDays} from '../../src/server/slots';
+import {languageOf} from '../../src/lib/i18n/languages';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 
 /**
@@ -110,6 +111,34 @@ describe.skipIf(!DATABASE_URL)('languages for clients (integration, real Postgre
     expect(mail!.html).toMatch(/lang="ar"[^>]*dir="rtl"|dir="rtl"[^>]*lang="ar"/);
     expect(mail!.text).toMatch(/[\u0600-\u06ff]/);
     expect(mail!.text).not.toMatch(/Your booking|When:/);
+  });
+
+  // A row per language: the page a browser that asks for it gets, then the email of a booking made there.
+  it.each([
+    {lang: 'fr', browser: 'fr-CA,fr;q=0.9', title: 'Réserver Intro call', button: 'Confirmer la réservation', subject: 'Confirmée\u00a0: Intro call', says: 'Votre réservation est confirmée.'},
+    {lang: 'de', browser: 'de-AT', title: 'Intro call buchen', button: 'Buchung bestätigen', subject: 'Bestätigt: Intro call', says: 'Ihre Buchung ist bestätigt.'},
+    {lang: 'pt-BR', browser: 'pt-PT,pt;q=0.9', title: 'Agendar Intro call', button: 'Confirmar agendamento', subject: 'Confirmado: Intro call', says: 'Seu agendamento está confirmado.'},
+    {lang: 'it', browser: 'it-CH', title: 'Prenota Intro call', button: 'Conferma prenotazione', subject: 'Confermata: Intro call', says: 'La sua prenotazione è confermata.'},
+    {lang: 'nl', browser: 'nl-BE', title: 'Intro call boeken', button: 'Boeking bevestigen', subject: 'Bevestigd: Intro call', says: 'Uw boeking is bevestigd.'},
+    {lang: 'bn', browser: 'bn-BD', title: 'Intro call বুক করুন', button: 'বুকিং নিশ্চিত করুন', subject: 'নিশ্চিত হয়েছে: Intro call', says: 'আপনার বুকিং নিশ্চিত হয়েছে।'},
+  ] as const)('the booking page and the confirmation in $lang', async ({lang, browser, title, button, subject, says}) => {
+    await offer('en', [lang]);
+    await make();
+    const page = pageLanguage(new Request('https://site.example.test/book/intro-call/', {headers: {'accept-language': browser}}), await loadBookingSettings(db));
+    expect([page.lang, page.dir, page.t('page.book', {title: 'Intro call'})]).toEqual([lang, 'ltr', title]);
+    expect([page.texts.lang, page.texts.texts['book.confirm']]).toEqual([lang, button]);
+
+    const made = await book({}, said(page.texts.lang));
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const b = await row();
+    expect(b.locale).toBe(lang);
+    const [mail] = mailTo('maria@example.test');
+    expect(mail!.subject).toBe(subject);
+    expect(mail!.text).toContain(says);
+    expect(mail!.text).toContain(formatWhen(b.startsAt, 'Europe/Madrid', languageOf(lang).tag));
+    expect(mail!.html).toContain(`lang="${lang}"`);
+    expect(mail!.text).not.toMatch(/Your booking|When:|Join:|Hi Maria|Need to|\{@|undefined/);
+    expect((await visitor().get(`/site-api/bookings/by-token/${tokenOf('maria@example.test')}`)).json.booking).toMatchObject({language: lang});
   });
 
   it('a language the owner does not offer is not kept; without one the default writes', async () => {
