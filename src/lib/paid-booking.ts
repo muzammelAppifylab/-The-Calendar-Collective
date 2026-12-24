@@ -1,4 +1,5 @@
 import type {BookingLocation, BookingStatus} from './booking';
+import {type Say, SLOT} from './i18n/translate';
 
 /**
  * The booking a payment was for, as its own buyer sees it on the thanks pages (`/thanks/`,
@@ -55,16 +56,18 @@ export function paymentState(checkout: {status: string} | null, booking: Pick<Pa
 }
 
 /** `Thursday 24 December 2026`, `14:00 – 14:45`, `Europe/London`: in the booking's own time zone. */
-export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'>): {date: string; time: string; zone: string} {
+export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'>, t?: Say): {date: string; time: string; zone: string} {
   const start = new Date(b.startsAt);
   const timeZone = b.timezone;
-  const date = new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone}).format(start).replace(',', '');
-  const time = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone});
-  return {date, time: `${time.format(start)} – ${time.format(new Date(b.endsAt))}`, zone: timeZone.replaceAll('_', ' ')};
+  const date = new Intl.DateTimeFormat(t?.tag ?? 'en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone}).format(start);
+  const day = t && t.lang !== 'en' ? date : date.replace(',', '');
+  const time = new Intl.DateTimeFormat(t?.tag ?? 'en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone});
+  return {date: day, time: `${time.format(start)} – ${time.format(new Date(b.endsAt))}`, zone: timeZone.replaceAll('_', ' ')};
 }
 
 /** Where, in words, for the client. */
-export function paidWhere(location: BookingLocation, say: (text: string) => string = text => text): string {
+export function paidWhere(location: BookingLocation, say: (text: string) => string = text => text, t?: Say): string {
+  if (t) return whereInWords(location, say, t);
   switch (location.kind) {
     case 'IN_PERSON':
       return location.value || (location.later ? 'In person: you’ll get the address after booking' : say('In person: the host will tell you where'));
@@ -74,5 +77,20 @@ export function paidWhere(location: BookingLocation, say: (text: string) => stri
       return `${say('Phone call: the host calls you')}${location.value ? ` on ${location.value}` : ''}`;
     default:
       return 'Online: the joining link is in your confirmation email';
+  }
+}
+
+function whereInWords({kind, value, later}: BookingLocation, say: (text: string) => string, t: Say): string {
+  // Only our sentence takes the owner's words, never the number in it.
+  const on = (key: 'where.callHost' | 'where.hostCallsOn', number: string) => say(t(key, {number: SLOT})).replace(SLOT, () => number);
+  switch (kind) {
+    case 'IN_PERSON':
+      return value || (later ? t('where.inPersonLater') : say(t('where.hostTells')));
+    case 'PHONE_HOST':
+      return value ? on('where.callHost', value) : say(t('place.PHONE_HOST'));
+    case 'PHONE_INVITEE':
+      return value ? on('where.hostCallsOn', value) : say(t('where.hostCalls'));
+    default:
+      return t('where.linkInEmail');
   }
 }

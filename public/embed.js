@@ -2,7 +2,9 @@
  * The Calendar Collective: floating "Book a time" button for OTHER websites.
  *
  *   <script src="https://<this site>/embed.js" data-slug="<magic-slot>" data-text="Book a time"
- *     data-accent="1-6" data-theme="auto|light|dark" async></script>
+ *     data-accent="1-6" data-theme="auto|light|dark" data-lang="es" async></script>
+ *
+ * data-lang (optional): the language of the host page, when the site offers it to clients; else the visitor's browser says.
  *
  * Draws a pill in the bottom-right corner of the host page; a click opens the Magic Slot
  * (`/embed/<slug>/`, which allows framing) in an overlay. Text only through textContent;
@@ -42,6 +44,7 @@
   var params = new URLSearchParams();
   if (accent) params.set('accent', accent);
   params.set('theme', theme);
+  if (/^[A-Za-z-]{2,10}$/.test(script.dataset.lang || '')) params.set('lang', script.dataset.lang);
   // The campaign that brought the visitor to this page goes with the booking.
   var pageQuery = new URLSearchParams(window.location.search);
   ['source', 'medium', 'campaign', 'term', 'content'].forEach(function (key) {

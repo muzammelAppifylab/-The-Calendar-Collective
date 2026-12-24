@@ -3,11 +3,11 @@
  * Step 2 of booking (`/book/<slug>/` and, inside another website, `/embed/<slug>/`): the client's details with the host's
  * questions, or "sign in to book". Shown and sent by `src/lib/booking-flow.ts`; needs `booking.css` + `book-page.css`.
  */
-import {ANSWER_LINE_MAX, BOOKING_LIMITS, changesAllowed, changeWindowText, LOCATION_LABELS, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
+import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeKind, changeWindowText, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
-import {UNFINISHED_WORDING} from '../../lib/news';
+import {cut, type Say, SLOT} from '../../lib/i18n/translate';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
-import {EVERY, EVERY_LABELS, SERIES_LIMITS} from '../../lib/series';
+import {EVERY, SERIES_LIMITS} from '../../lib/series';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -18,6 +18,7 @@ interface Props {
   costs?: LengthCost[];
   /** Our own sentences in the owner's words (`sayWith`). */
   say: (text: string) => string;
+  t: Say;
   privacyUrl: string | null;
   /** None inside another website: nobody can sign in there. */
   loginHref?: string;
@@ -28,15 +29,17 @@ interface Props {
   unfinished?: boolean;
 }
 
-const {appointment, prices: byKey = new Map(), costs = [], say, privacyUrl, loginHref, registerHref, news = null, unfinished = false} = Astro.props;
+const {appointment, prices: byKey = new Map(), costs = [], say, t, privacyUrl, loginHref, registerHref, news = null, unfinished = false} = Astro.props;
 const L = BOOKING_LIMITS;
-const money = (p: ShownPrice) => formatMoney(p.amountCents, p.currency, 'en-GB');
+const asUser = cut(t('form.bookingAs', {name: SLOT}));
+const privacy = cut(t('privacy.note', {link: SLOT}));
+const money = (p: ShownPrice) => formatMoney(p.amountCents, p.currency, t.tag);
 /** The service's own prices: picked from here, for a length that has no price of its own. */
 const prices = appointment.priceKeys.flatMap(key => byKey.get(key) ?? []);
-const first = costs[0] ?? {text: 'Free', keys: []};
+const first = costs[0] ?? {text: t('price.free'), keys: []};
 const paid = !appointment.free;
 /** What they may do to it later by themselves; null = nothing, and nothing is promised. */
-const changes = changesAllowed(appointment);
+const changes = changeKind(appointment);
 const places = appointment.locations ?? [];
 // "The host calls you" is the only place: its number field shows from the start.
 const askPhone = places.length === 1 && places[0]!.kind === 'PHONE_INVITEE';
@@ -54,47 +57,47 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
 <section class="booking-step" data-step="details" aria-labelledby="details-title" hidden>
   <button class="button link bk-back" type="button" data-back>
     <Icon name="arrow-left" size={16} />
-    Change time
+    {t('form.changeTime')}
   </button>
-  <h2 id="details-title" class="bk-step-title" tabindex="-1">Your details</h2>
+  <h2 id="details-title" class="bk-step-title" tabindex="-1">{t('form.title')}</h2>
   <p class="bk-kept" data-hold-note role="status" hidden></p>
 
   <form class="guest-form" data-book-form data-costs={paid ? JSON.stringify(costs) : undefined} data-pay={paid ? appointment.payWhere : undefined} novalidate hidden>
     {
       loginHref && (
         <p class="guest-form-signin" data-bk-guest>
-          Have an account?{' '}
+          {t('form.haveAccount')}{' '}
           <a href={loginHref} data-signin-link>
-            Sign in
+            {t('form.signIn')}
           </a>
         </p>
       )
     }
     <div class="bk-name-row" data-bk-guest>
       <div class="field">
-        <label for="bk-first">First name <span class="bk-required">(required)</span></label>
+        <label for="bk-first">{t('form.firstNameLabel')} <span class="bk-required">{t('form.required')}</span></label>
         <input id="bk-first" name="firstName" type="text" autocomplete="given-name" maxlength={L.firstName} />
       </div>
       <div class="field">
-        <label for="bk-last">Last name <span class="bk-required">(required)</span></label>
+        <label for="bk-last">{t('form.lastNameLabel')} <span class="bk-required">{t('form.required')}</span></label>
         <input id="bk-last" name="lastName" type="text" autocomplete="family-name" maxlength={L.lastName} />
       </div>
     </div>
     <div class="field" data-bk-guest>
-      <label for="bk-email">Email <span class="bk-required">(required)</span></label>
+      <label for="bk-email">{t('form.emailLabel')} <span class="bk-required">{t('form.required')}</span></label>
       <input id="bk-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength={L.email} placeholder="name@example.com" />
-      <p class="field-hint" id="bk-email-hint">We send your confirmation and a link to change it here.</p>
+      <p class="field-hint" id="bk-email-hint">{t('form.emailHint')}</p>
     </div>
     <p class="bk-identity" data-bk-user hidden>
       <Icon name="user" size={18} />
-      <span>Booking as <strong data-user-name>your account</strong></span>
+      <span>{asUser[0]}<strong data-user-name>{t('form.yourAccount')}</strong>{asUser[1]}</span>
     </p>
     {
       unfinished && (
         <div class="field">
           <label class="bk-check" for="bk-unfinished">
             <input id="bk-unfinished" name="unfinished" type="checkbox" value="true" data-unfinished />
-            <span>{UNFINISHED_WORDING}</span>
+            <span>{t('unfinished.offer')}</span>
           </label>
         </div>
       )
@@ -104,15 +107,15 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       places.length > 1 && (
         <fieldset class="field bk-choices bk-options" id="bk-location" data-group data-places-field>
           <legend>
-            Where would you like to meet? <span class="bk-required">(required)</span>
+            {t('form.where')} <span class="bk-required">{t('form.required')}</span>
           </legend>
           {places.map(place => (
             <label class="bk-choice" for={`bk-location-${place.position}`}>
               <input id={`bk-location-${place.position}`} name="location" type="radio" value={place.position} data-kind={place.kind} />
               <Icon name={locationIcon(place.kind)} size={16} />
               <span>
-                {say(LOCATION_LABELS[place.kind])}
-                {place.kind === 'IN_PERSON' && (place.value || place.later) && <small class="bk-choice-hint">{place.value ?? 'You’ll get the address after booking'}</small>}
+                {say(t(`place.${place.kind}`))}
+                {place.kind === 'IN_PERSON' && (place.value || place.later) && <small class="bk-choice-hint">{place.value ?? t('where.addressLater')}</small>}
               </span>
             </label>
           ))}
@@ -122,9 +125,9 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       places.some(p => p.kind === 'PHONE_INVITEE') && (
         <div class="field" data-phone-field hidden={!askPhone}>
-          <label for="bk-phone">Your phone number <span class="bk-required">(required)</span></label>
+          <label for="bk-phone">{t('form.phoneLabel')} <span class="bk-required">{t('form.required')}</span></label>
           <input id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 20 7946 0000" aria-describedby="bk-phone-hint" />
-          <p class="field-hint" id="bk-phone-hint">{say('With your country code. Only the host sees it, to call you.')}</p>
+          <p class="field-hint" id="bk-phone-hint">{say(t('form.phoneHint'))}</p>
         </div>
       )
     }
@@ -136,7 +139,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             <label class="bk-check" for={`bk-q-${q.id}`}>
               <input id={`bk-q-${q.id}`} name={`answers.${q.id}`} type="checkbox" value="true" />
               <span>
-                {q.label} {q.required && <span class="bk-required">(required)</span>}
+                {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
               </span>
             </label>
           </div>
@@ -153,11 +156,11 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
             hidden={Boolean(q.showIf)}
             aria-describedby={q.kind === 'checkboxes' ? `bk-q-${q.id}-hint` : undefined}>
             <legend>
-              {q.label} {q.required && <span class="bk-required">(required)</span>}
+              {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
             </legend>
             {q.kind === 'checkboxes' && (
               <p class="field-hint" id={`bk-q-${q.id}-hint`}>
-                Choose all that apply.
+                {t('form.chooseAll')}
               </p>
             )}
             {q.options.map((option, i) => (
@@ -170,13 +173,13 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         ) : (
           <div class="field" data-question={q.id} data-kind={q.kind} data-required={q.required ? '1' : '0'} data-if={q.showIf?.position} data-if-answer={q.showIf?.answer} hidden={Boolean(q.showIf)}>
             <label for={`bk-q-${q.id}`}>
-              {q.label} {q.required && <span class="bk-required">(required)</span>}
+              {q.label} {q.required && <span class="bk-required">{t('form.required')}</span>}
             </label>
             {q.kind === 'long_text' ? (
               <textarea id={`bk-q-${q.id}`} name={`answers.${q.id}`} rows="4" maxlength={L.answer} />
             ) : q.kind === 'select' ? (
               <select id={`bk-q-${q.id}`} name={`answers.${q.id}`}>
-                <option value="">Choose…</option>
+                <option value="">{t('form.chooseDots')}</option>
                 {q.options.map(option => (
                   <option value={option}>{option}</option>
                 ))}
@@ -192,7 +195,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       paid && loginHref && (
         <fieldset class="bk-choices" data-packages hidden>
-          <legend>You have prepaid visits</legend>
+          <legend>{t('package.title')}</legend>
           <div class="bk-choices" data-package-list></div>
         </fieldset>
       )
@@ -200,19 +203,19 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       appointment.repeatMax > 0 && (
         <fieldset class="field bk-repeat" data-repeat data-max={appointment.repeatMax}>
-          <legend>Repeat</legend>
+          <legend>{t('repeat.title')}</legend>
           <div class="bk-name-row">
             <div class="field">
-              <label for="bk-every">How often</label>
+              <label for="bk-every">{t('repeat.every')}</label>
               <select id="bk-every" data-repeat-every>
-                <option value="">Just this once</option>
+                <option value="">{t('repeat.once')}</option>
                 {EVERY.map(every => (
-                  <option value={every}>{EVERY_LABELS[every]}</option>
+                  <option value={every}>{t(`every.${every}`)}</option>
                 ))}
               </select>
             </div>
             <div class="field" data-repeat-times hidden>
-              <label for="bk-times">How many times</label>
+              <label for="bk-times">{t('repeat.times')}</label>
               <select id="bk-times" data-repeat-count>
                 {Array.from({length: appointment.repeatMax - SERIES_LIMITS.min + 1}, (_, i) => i + SERIES_LIMITS.min).map(n => (
                   <option value={n} selected={n === Math.min(6, appointment.repeatMax)}>
@@ -231,7 +234,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       prices.length > 1 && (
         <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>
-          <legend>Choose an option</legend>
+          <legend>{t('price.choose')}</legend>
           {prices.map((p, i) => (
             <label class="bk-choice">
               <input type="radio" name="priceKey" value={p.key} checked={i === 0} />
@@ -245,14 +248,14 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       paid && appointment.payWhere === 'CHOICE' && (
         <fieldset class="bk-choices" data-pay-choice hidden={!first.keys.length}>
-          <legend>When would you like to pay?</legend>
+          <legend>{t('pay.when')}</legend>
           <label class="bk-choice">
             <input type="radio" name="payAt" value="ONLINE" checked />
-            <span>Now, online</span>
+            <span>{t('pay.now')}</span>
           </label>
           <label class="bk-choice">
             <input type="radio" name="payAt" value="LOCATION" />
-            <span>At the location</span>
+            <span>{t('pay.there')}</span>
           </label>
         </fieldset>
       )
@@ -260,12 +263,12 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       paid && appointment.payWhere === 'LOCATION' && (
         <p class="notice" data-pay-note hidden={!first.keys.length}>
-          Nothing to pay now: you pay at the location.
+          {t('pay.later')}
         </p>
       )
     }
     <fieldset class="bk-choices" data-gateways hidden>
-      <legend>How would you like to pay?</legend>
+      <legend>{t('pay.how')}</legend>
       <div class="bk-choices" data-gateway-list></div>
     </fieldset>
 
@@ -273,12 +276,12 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       appointment.allowGuests && (
         <div class="bk-guests" data-guests>
           <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
-            {say('Add guests')}
+            {say(t('guests.add'))}
           </button>
           <div class="field" id="bk-guests-field" data-guests-field hidden>
-            <label for="bk-guests">{say('Guest emails')}</label>
+            <label for="bk-guests">{say(t('guests.emails'))}</label>
             <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
-            <p class="field-hint" id="bk-guests-hint">Up to {L.guests}, separated by commas or new lines. We don’t email them: your confirmation email has a link for each one to forward. Only you can change the booking.</p>
+            <p class="field-hint" id="bk-guests-hint">{t('guests.hint', {max: L.guests})}</p>
           </div>
         </div>
       )
@@ -287,18 +290,18 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       appointment.offerTimes >= L.offerTimes.min && (
         <div class="bk-offers" data-offers>
-          <p class="bk-offers-title">Do other times suit you too?</p>
+          <p class="bk-offers-title">{t('offer.title')}</p>
           <ul class="bk-offer-list" data-offer-list hidden />
           <button class="button link bk-add-guests" type="button" data-offer-add>
-            Offer another time
+            {t('offer.add')}
           </button>
-          <p class="field-hint">{say(`Up to ${appointment.offerTimes} times in all: the host picks one.`)}</p>
+          <p class="field-hint">{say(t('offer.hint', {max: appointment.offerTimes}))}</p>
         </div>
       )
     }
     {appointment.policyText && (
       <div class="bk-policy">
-        <h3 class="bk-policy-title">Cancellation policy</h3>
+        <h3 class="bk-policy-title">{t('word.policy')}</h3>
         <p>{appointment.policyText}</p>
       </div>
     )}
@@ -312,31 +315,31 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </div>
       )
     }
-    <p class="notice" data-request-note hidden>{say('The host answers by email. It is booked once they say yes.')}</p>
+    <p class="notice" data-request-note hidden>{say(t('request.note'))}</p>
     {
       (changes || privacyUrl) && (
         <p class="guest-form-policy">
-          {changes && `You can ${changes} ${changeWindowText(appointment.cancelCutoffMin)}. `}
-          {privacyUrl && <>Your details are used as our <a href={privacyUrl} rel="noopener noreferrer" target="_blank">privacy policy</a> says.</>}
+          {changes && `${t(`policy.${changes}`, {window: changeWindowText(appointment.cancelCutoffMin, t)})} `}
+          {privacyUrl && <>{privacy[0]}<a href={privacyUrl} rel="noopener noreferrer" target="_blank">{t('privacy.link')}</a>{privacy[1]}</>}
         </p>
       )
     }
     <p class="notice" data-form-status hidden></p>
-    <button class="button button-lg" type="submit">{payLabel(first, appointment.payWhere === 'LOCATION')}</button>
+    <button class="button button-lg" type="submit">{payLabel(first, appointment.payWhere === 'LOCATION', t)}</button>
   </form>
 
   {
     loginHref && (
       <div class="bk-signin" data-signin hidden>
         <p>
-          {paid ? 'Sign in or create an account to book and pay for this time.' : 'Sign in or create an account to book this time.'} We’ll bring you straight back here with your time still chosen.
+          {t(paid ? 'signIn.paid' : 'signIn.free')} {t('signIn.back')}
         </p>
         <div class="bk-actions">
           <a class="button button-lg" href={loginHref} data-signin-link>
-            Sign in
+            {t('form.signIn')}
           </a>
           <a class="button ghost button-lg" href={registerHref} data-register-link>
-            Create an account
+            {t('form.createAccount')}
           </a>
         </div>
       </div>

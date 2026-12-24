@@ -52,12 +52,13 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import WaitingList from '../../components/booking/WaitingList.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
-import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
+import {bookingData, themeAttr} from '../../lib/booking-page';
+import {cut, SLOT} from '../../lib/i18n/translate';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
-import {DEFAULT_WORDING} from '../../lib/news';
 import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
 import {listPrices} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 import {SITE} from '../../content/site';
 
@@ -110,22 +111,27 @@ const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
 const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
-const priceText = appointment ? priceTextOf(appointment, durations, byKey) : '';
-const costs = appointment ? lengthCosts(appointment, durations, byKey) : [];
+const own = settings?.settings;
+const language = pageLanguage(Astro.request, own);
+const {t, say} = language;
+const priceText = appointment ? priceTextOf(appointment, durations, byKey, t) : '';
+const costs = appointment ? lengthCosts(appointment, durations, byKey, t) : [];
 const places = appointment?.locations ?? [];
 const description = appointment
-  ? `Book ${appointment.title}${appointment.host ? ` with ${appointment.host.name}` : ''}: ${durations.map(durationText).join(' or ')}, ${locationsText(places.map(p => p.kind)).toLowerCase()}, ${appointment.free ? 'free' : priceText}. Pick a time that suits you.`
+  ? t('page.bookDescription', {
+      title: appointment.host ? t('page.bookWith', {title: appointment.title, host: appointment.host.name}) : appointment.title,
+      facts: [durations.map(min => durationText(min, t)).join(t('contact.or')), locationsText(places.map(p => p.kind), t).toLocaleLowerCase(t.tag), appointment.free ? t('price.free').toLocaleLowerCase(t.tag) : priceText].join(t('comma')),
+    })
   : '';
-const own = settings?.settings;
-const say = sayWith(own);
-const newsWords = own?.newsEnabled ? own.newsText || DEFAULT_WORDING : null;
+const newsWords = own?.newsEnabled ? own.newsText || t('news.default') : null;
+const find = cut(t('page.findBooking', {link: SLOT}));
 // The type's colour (booking.css `.tag-N`): chip, dots, slot marks; null = the accent.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={`Book ${appointment.title}`} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)}>
+    <Base site={site} viewer={viewer} title={t('page.book', {title: appointment.title})} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge />}
@@ -136,59 +142,59 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-signed-in={signedIn ? '1' : '0'}
           data-link={viaLink ? '1' : '0'}
           {...bookingData(appointment, own)}>
-          <BookingSummary appointment={appointment} priceText={priceText} siteName={site?.name ?? SITE.name} say={say} />
+          <BookingSummary appointment={appointment} priceText={priceText} siteName={site?.name ?? SITE.name} say={say} t={t} />
 
           <div class="book-pane">
             {
               viaLink && (
                 <p class="notice bk-link-note" data-link-note role="status" tabindex="-1">
-                  You are booking through a single-use link.
+                  {t('link.using')}
                 </p>
               )
             }
             <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
-              <h2 id="pick-title" class="visually-hidden">Choose a day and time</h2>
-              {appointment.connectNow && !viaLink && <ConnectNow />}
-              <PickNotes appointment={appointment} costs={costs} />
+              <h2 id="pick-title" class="visually-hidden">{t('pick.title')}</h2>
+              {appointment.connectNow && !viaLink && <ConnectNow t={t} />}
+              <PickNotes appointment={appointment} costs={costs} t={t} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
                   <noscript>
-                    <p class="notice">Turn on JavaScript to see the open times and book.</p>
+                    <p class="notice">{t('noscript.book')}</p>
                   </noscript>
                 </div>
                 <div class="bk-col-times" data-slots aria-live="polite"></div>
               </div>
-              {appointment.waitMin > 0 && !viaLink && <WaitingList />}
+              {appointment.waitMin > 0 && !viaLink && <WaitingList t={t} />}
             </section>
 
             <!-- Step 2: your details (or sign in) -->
-            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />
+            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />
           </div>
         </div>
 
         <!-- Step 3: done: a ticket (check + title, the booking, a barcode, add to calendar) -->
-        <BookingDone appointment={appointment} priceText={priceText} say={say} />
+        <BookingDone appointment={appointment} priceText={priceText} say={say} t={t} />
         </div>
         <div class="bk-help">
           <p>
-            Already booked? <a href="/book/manage/">Find your booking</a>
+            {find[0]}<a href="/book/manage/">{t('page.findYours')}</a>{find[1]}
           </p>
-          <ContactLine contact={own} />
+          <ContactLine contact={own} t={t} />
         </div>
       </main>
     </Base>
   ) : missing && Astro.url.searchParams.has('link') ? (
-    <Base site={site} viewer={viewer} title="Opening your link" noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+    <Base site={site} viewer={viewer} title={t('gate.title')} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap narrow section center" data-link-gate data-slug={slug} data-had-link={linkCookie ? '1' : '0'}>
-          <p class="t-label">Booking</p>
-          <h1 class="t-display-m" tabindex="-1" data-gate-title>Opening your link</h1>
-          <p class="lede" role="status" data-gate-text>One moment.</p>
+          <p class="t-label">{t('word.booking')}</p>
+          <h1 class="t-display-m" tabindex="-1" data-gate-title>{t('gate.title')}</h1>
+          <p class="lede" role="status" data-gate-text>{t('gate.wait')}</p>
           <noscript>
-            <p class="notice">Turn on JavaScript to open this link and book.</p>
+            <p class="notice">{t('noscript.link')}</p>
           </noscript>
-          <ContactLine contact={own} />
+          <ContactLine contact={own} t={t} />
         </div>
       </main>
     </Base>
@@ -197,12 +203,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       <NotFound site={site} />
     </Base>
   ) : (
-    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+    <Base site={site} viewer={viewer} title={t('page.unavailable')} noindex bare={!language.plain} language={language}>
       <main id="main" tabindex="-1" class="wrap narrow section center">
-        <p class="t-label">Booking</p>
-        <h1 class="t-display-m">This booking page is not available right now</h1>
-        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
-        <p><a class="button" href="/">Home</a></p>
+        <p class="t-label">{t('word.booking')}</p>
+        <h1 class="t-display-m">{t('page.bookUnavailable')}</h1>
+        <p class="lede">{t('page.ourSide')}</p>
+        <p><a class="button" href="/">{t('page.home')}</a></p>
       </main>
     </Base>
   )

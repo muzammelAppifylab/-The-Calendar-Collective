@@ -1,4 +1,5 @@
 import type {SlotsAnswer} from './booking';
+import {t} from './i18n/page';
 import {siteFetch} from '../platform/browser';
 
 /**
@@ -96,7 +97,7 @@ export function bindMatch(root: HTMLElement, changed: (inForm: boolean) => void)
     place: () => (select && select.selectedIndex > 0 ? select.selectedIndex - 1 : null),
     missing() {
       if (!select || select.value || select.dataset.required !== '1') return false;
-      say('Answer this first, so we can show who fits.');
+      say(t('match.first'));
       select.focus();
       return true;
     },

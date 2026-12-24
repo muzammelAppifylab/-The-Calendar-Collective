@@ -12,6 +12,7 @@ import Base from '../../../layouts/Base.astro';
 import type {BookingSettings} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
 import {backend, read} from '../../../server/backend';
+import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
 
 export const prerender = false;
@@ -20,23 +21,25 @@ const [{site, viewer}, found] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
+const language = pageLanguage(Astro.request, found?.settings);
+const {t} = language;
 ---
 
-<Base site={site} viewer={viewer} noindex title="Find your booking" theme={themeAttr(found?.settings.bookingTheme)}>
+<Base site={site} viewer={viewer} noindex title={t('find.title')} theme={themeAttr(found?.settings.bookingTheme)} bare={!language.plain} privacyUrl={language.plain ? null : found?.settings.privacyUrl} language={language}>
   <main id="main" tabindex="-1" class="wrap auth-wrap section">
     <div class="card auth-card">
-      <h1>Find your booking</h1>
-      <p class="muted">Enter the email you booked with. We’ll send you a link to see, move or cancel each upcoming booking.</p>
+      <h1>{t('find.title')}</h1>
+      <p class="muted">{t('find.text')}</p>
       <form id="find-form" class="auth-form" novalidate>
         <div class="field">
-          <label for="find-email">Email</label>
+          <label for="find-email">{t('form.emailLabel')}</label>
           <input id="find-email" name="email" type="email" autocomplete="email" inputmode="email" maxlength="254" placeholder="name@example.com" />
         </div>
         <p class="notice" data-form-status hidden></p>
-        <button class="button" type="submit">Send my links</button>
+        <button class="button" type="submit">{t('find.send')}</button>
       </form>
-      <p class="auth-links"><a href="/dashboard/my-bookings">Booked while signed in? See your bookings</a></p>
-      <ContactLine contact={found?.settings} />
+      <p class="auth-links"><a href="/dashboard/my-bookings">{t('find.signedIn')}</a></p>
+      <ContactLine contact={found?.settings} t={t} />
     </div>
   </main>
 </Base>
@@ -44,18 +47,19 @@ const [{site, viewer}, found] = await Promise.all([
 <script>
   import {replaceWithMessage} from '../../../lib/account';
   import {bindForm, postJson} from '../../../lib/form';
-  import {AUTH_RULES} from '../../../lib/rules';
+  import {t} from '../../../lib/i18n/page';
+  import {rules} from '../../../lib/rules';
   import {siteFetch} from '../../../platform/browser';
 
   document.addEventListener('astro:page-load', () => {
     const form = document.querySelector<HTMLFormElement>('#find-form');
     if (!form) return;
     bindForm(form, {
-      rules: {email: AUTH_RULES.email},
-      pendingLabel: 'Sending…',
+      rules: {email: [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), rules.maxLength(254, t('form.max', {max: 254}))]},
+      pendingLabel: t('find.sending'),
       async submit(values) {
         const {result} = await postJson(siteFetch, '/site-api/bookings/find-links', values);
-        if (result.ok) replaceWithMessage(form, result.message ?? 'Check your inbox.');
+        if (result.ok) replaceWithMessage(form, result.message ?? t('find.inbox'));
         return result;
       },
     });

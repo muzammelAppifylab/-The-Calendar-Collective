@@ -325,11 +325,11 @@ a:focus-visible {
 /* "Skip to content" (layouts/Base.astro): hidden until focused; it moves focus to <main id="main">. */
 .skip-link {
   position: absolute;
-  left: -9999px;
+  inset-inline-start: -9999px;
 }
 
 .skip-link:focus {
-  left: 16px;
+  inset-inline-start: 16px;
   top: 16px;
   z-index: 100;
   padding: 8px 16px;
@@ -1615,7 +1615,7 @@ hr {
 
 .form .hp {
   position: absolute;
-  left: -10000px;
+  inset-inline-start: -10000px;
   width: 1px;
   height: 1px;
   overflow: hidden;
@@ -2700,6 +2700,11 @@ hr {
 
 .is-site .button:not(:disabled):hover svg {
   transform: translateX(3px);
+}
+
+[dir='rtl'] .is-site .button:not(:disabled):hover svg,
+[dir='rtl'] .is-site .bk-back:hover svg {
+  transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

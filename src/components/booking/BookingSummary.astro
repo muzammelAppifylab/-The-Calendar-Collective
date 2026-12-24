@@ -7,8 +7,9 @@
  * filled by the picker). Once a time is picked, `.summary-when` shows it (filled by the
  * page script, `[data-when]`). Needs `booking.css` + `book-page.css` on the page.
  */
-import {durationsText, LOCATION_LABELS, locationIcon, locationsText, type PublicAppointment} from '../../lib/booking';
+import {durationsText, locationIcon, locationsText, type PublicAppointment} from '../../lib/booking';
 import {initials} from '../../lib/format';
+import {cut, type Say, SLOT} from '../../lib/i18n/translate';
 import {averageText} from '../../lib/ratings';
 import Icon from '../home/Icon.astro';
 
@@ -23,14 +24,17 @@ interface Props {
   siteName: string;
   /** Our own sentences in the owner's words (`sayWith`). */
   say?: (text: string) => string;
+  t: Say;
 }
 
-const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName, say = text => text} = Astro.props;
+const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName, say = text => text, t} = Astro.props;
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
-const kind = a.type === 'MAGIC_SLOT' ? 'Magic Slot' : a.capacity > 1 ? 'Group session' : 'One-to-one';
+const kind = a.type === 'MAGIC_SLOT' ? t('kind.magic') : t(a.capacity > 1 ? 'kind.group' : 'kind.one');
 // Several durations or locations: the invitee chooses on the page (the picker, the form).
-const duration = durationsText(a.durationOptions?.length ? a.durationOptions : [a.durationMin]);
+const duration = durationsText(a.durationOptions?.length ? a.durationOptions : [a.durationMin], t);
+const rating = cut(t('rating.of', {average: SLOT}));
+const seats = cut(t('summary.seats', {count: a.capacity, seats: SLOT}));
 const places = a.locations ?? [];
 const only = places.length === 1 ? places[0]! : null;
 const placeIcon = only ? locationIcon(only.kind) : places.every(p => p.kind === places[0]?.kind) && places[0] ? locationIcon(places[0].kind) : 'map-pin';
@@ -42,12 +46,12 @@ const paragraphs = a.description
   .slice(0, 6);
 ---
 
-<aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label={say('About this appointment')}>
+<aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label={say(t('summary.about'))}>
   <div class="summary-host">
     <span class="bk-avatar" aria-hidden="true">{initials(hostName ?? siteName)}</span>
     <div>
       {hostName && <p class="summary-host-name">{hostName}</p>}
-      <p class="summary-host-org">{hostName ? `with ${siteName}` : siteName}</p>
+      <p class="summary-host-org">{hostName ? t('summary.with', {name: siteName}) : siteName}</p>
     </div>
   </div>
 
@@ -58,57 +62,57 @@ const paragraphs = a.description
 
   <dl class="facts">
     <div class="fact">
-      <dt><Icon name="clock" size={16} /><span class="visually-hidden">Duration</span></dt>
+      <dt><Icon name="clock" size={16} /><span class="visually-hidden">{t('word.duration')}</span></dt>
       <dd><span class="fact-duration">{duration}</span></dd>
     </div>
     <div class="fact">
       <dt>
-        <Icon name={placeIcon} size={16} /><span class="visually-hidden">Where</span>
+        <Icon name={placeIcon} size={16} /><span class="visually-hidden">{t('word.where')}</span>
       </dt>
       <dd>
         {
           !only ? (
             <>
-              {locationsText(places.map(p => p.kind))}<span class="fact-hint">You choose where when you book</span>
+              {locationsText(places.map(p => p.kind), t)}<span class="fact-hint">{t('summary.choose')}</span>
             </>
           ) : only.kind === 'IN_PERSON' ? (
             only.later ? (
               <>
-                In person<span class="fact-hint">You’ll get the address after booking</span>
+                {t('where.inPerson')}<span class="fact-hint">{t('where.addressLater')}</span>
               </>
             ) : (
-              <>{only.value || 'In person'}</>
+              <>{only.value || t('where.inPerson')}</>
             )
           ) : only.kind === 'PHONE_INVITEE' ? (
             <>
-              Phone call<span class="fact-hint">{say('The host calls you on the number you give')}</span>
+              {t('where.phoneCall')}<span class="fact-hint">{say(t('summary.hostCalls'))}</span>
             </>
           ) : only.kind === 'PHONE_HOST' ? (
             <>
-              Phone call<span class="fact-hint">The number to call comes with your confirmation</span>
+              {t('where.phoneCall')}<span class="fact-hint">{t('summary.number')}</span>
             </>
           ) : (
             <>
-              {LOCATION_LABELS[only.kind].replace(/ \(.*\)$/, '')}
-              <span class="fact-hint">The joining link comes with your confirmation</span>
+              {t('place.PLATFORM_MEETING')}
+              <span class="fact-hint">{t('summary.link')}</span>
             </>
           )
         }
       </dd>
     </div>
     <div class="fact">
-      <dt><Icon name="card" size={16} /><span class="visually-hidden">Price</span></dt>
-      <dd><span class="fact-price num" data-price-text>{priceText}</span>{a.packages && <> · <a href="/packages/">Buy several visits</a></>}</dd>
+      <dt><Icon name="card" size={16} /><span class="visually-hidden">{t('word.price')}</span></dt>
+      <dd><span class="fact-price num" data-price-text>{priceText}</span>{a.packages && <> · <a href="/packages/">{t('summary.packages')}</a></>}</dd>
     </div>
     {
       a.rating && (
         <div class="fact">
           <dt>
             <Icon name="star" size={16} />
-            <span class="visually-hidden">Rating</span>
+            <span class="visually-hidden">{t('word.rating')}</span>
           </dt>
           <dd>
-            <span class="num">{averageText(a.rating.average)}</span> of 5<span class="fact-hint">from {a.rating.count} people who came</span>
+            {rating[0]}<span class="num">{averageText(a.rating.average)}</span>{rating[1]}<span class="fact-hint">{t('rating.from', {count: a.rating.count})}</span>
           </dd>
         </div>
       )
@@ -118,17 +122,17 @@ const paragraphs = a.description
         <div class="fact">
           <dt>
             <Icon name="users" size={16} />
-            <span class="visually-hidden">Seats</span>
+            <span class="visually-hidden">{t('word.seats')}</span>
           </dt>
           <dd>
-            Group · <span class="num">{a.capacity}</span> seats
+            {seats[0]}<span class="num">{a.capacity}</span>{seats[1]}
           </dd>
         </div>
       )
     }
     <div class="fact fact-tz">
-      <dt><Icon name="globe" size={16} /><span class="visually-hidden">Time zone</span></dt>
-      <dd data-tz-host><span>{a.lockTimezone ? `Times in ${a.timezone.replaceAll('_', ' ')}` : 'Times in your time zone'}</span></dd>
+      <dt><Icon name="globe" size={16} /><span class="visually-hidden">{t('cal.zone')}</span></dt>
+      <dd data-tz-host><span>{a.lockTimezone ? t('cal.timesIn', {zone: a.timezone.replaceAll('_', ' ')}) : t('summary.yourZone')}</span></dd>
     </div>
   </dl>
 

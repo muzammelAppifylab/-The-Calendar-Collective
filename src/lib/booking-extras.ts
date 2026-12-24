@@ -1,6 +1,7 @@
 import {siteFetch} from '../platform/browser';
 import {me} from './booking-flow';
 import {bindForm, postJson} from './form';
+import {t} from './i18n/page';
 import {WAIT_LIMITS} from './instant';
 import {rules} from './rules';
 
@@ -38,8 +39,8 @@ function opens(box: HTMLElement, onOpen?: () => boolean): HTMLFormElement {
 export function startExtras(root: HTMLElement): void {
   const slug = root.dataset.slug ?? '';
   const person = {
-    name: [rules.required('Enter your name.')],
-    email: [rules.required('Enter your email address.'), rules.email(), rules.maxLength(254)],
+    name: [rules.required(t('form.name'))],
+    email: [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), rules.maxLength(254, t('form.max', {max: 254}))],
   };
 
   const connect = root.querySelector<HTMLElement>('[data-connect-box]');
@@ -50,7 +51,7 @@ export function startExtras(root: HTMLElement): void {
     const form = opens(connect);
     bindForm(form, {
       rules: person,
-      pendingLabel: 'Asking…',
+      pendingLabel: t('connect.asking'),
       submit: async ({name, email}) => {
         const {data, result} = await postJson(siteFetch, '/site-api/connect/requests', {appointment: slug, name, email, timezone: timezone()});
         return result.ok && typeof data?.path === 'string' && data.path.startsWith('/connect/') ? {ok: true, redirect: data.path} : result.ok ? {ok: false} : result;
@@ -70,17 +71,17 @@ export function startExtras(root: HTMLElement): void {
     bindForm(form, {
       rules: {
         ...person,
-        from: [rules.required('Choose the first day that suits you.')],
+        from: [rules.required(t('wait.first'))],
         until: [
-          rules.required('Choose the last day that suits you.'),
-          text => (text < value(form, 'from').value ? 'The last day is before the first.' : Date.parse(text) - Date.parse(value(form, 'from').value) >= WAIT_LIMITS.days * 86_400_000 ? `Choose at most ${WAIT_LIMITS.days} days.` : null),
+          rules.required(t('wait.last')),
+          text => (text < value(form, 'from').value ? t('wait.order') : Date.parse(text) - Date.parse(value(form, 'from').value) >= WAIT_LIMITS.days * 86_400_000 ? t('wait.max', {max: WAIT_LIMITS.days}) : null),
         ],
       },
-      pendingLabel: 'Joining…',
+      pendingLabel: t('wait.joining'),
       submit: async ({name, email, from, until}) => {
         const {data, result} = await postJson(siteFetch, '/site-api/waiting-list', {appointment: slug, name, email, from, until, timezone: timezone()});
         if (!result.ok) return result;
-        return typeof data?.path === 'string' && data.path.startsWith('/waiting/') ? {ok: true, redirect: data.path} : {ok: true, message: `You are on the waiting list. We sent ${email} a link to see or leave it, and write again when a time opens.`};
+        return typeof data?.path === 'string' && data.path.startsWith('/waiting/') ? {ok: true, redirect: data.path} : {ok: true, message: t('wait.done', {email: email!})};
       },
       done: message => {
         const line = wait.querySelector<HTMLElement>('.bk-extra-line')!;

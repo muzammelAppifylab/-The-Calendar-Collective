@@ -1,34 +1,40 @@
 ---
 /** "Join the waiting list" under the calendar (`src/lib/booking-extras.ts`, src/server/waitlist.ts). */
+import type {Say} from '../../lib/i18n/translate';
 import {CONNECT_LIMITS as L} from '../../lib/instant';
+
+interface Props {
+  t: Say;
+}
+const {t} = Astro.props;
 ---
 
 <div class="bk-extra bk-extra-below" data-wait-box>
   <p class="bk-extra-line">
-    <span>No time that suits you?</span>
-    <button class="button link" type="button" aria-expanded="false" aria-controls="wait-form" data-extra-open>Join the waiting list</button>
+    <span>{t('wait.title')}</span>
+    <button class="button link" type="button" aria-expanded="false" aria-controls="wait-form" data-extra-open>{t('wait.join')}</button>
   </p>
   <form class="form bk-extra-form" id="wait-form" novalidate hidden>
-    <p class="muted">We email you when a time opens on these days, and keep it for you for a while.</p>
+    <p class="muted">{t('wait.text')}</p>
     <div class="bk-extra-pair">
       <div class="field">
-        <label for="wait-from">From</label>
+        <label for="wait-from">{t('wait.from')}</label>
         <input id="wait-from" name="from" type="date" required />
       </div>
       <div class="field">
-        <label for="wait-until">Until</label>
+        <label for="wait-until">{t('wait.until')}</label>
         <input id="wait-until" name="until" type="date" required />
       </div>
     </div>
     <div class="field">
-      <label for="wait-name">Your name</label>
+      <label for="wait-name">{t('form.nameLabel')}</label>
       <input id="wait-name" name="name" type="text" autocomplete="name" maxlength={L.name} required />
     </div>
     <div class="field" data-wait-email>
-      <label for="wait-email">Your email</label>
+      <label for="wait-email">{t('form.yourEmail')}</label>
       <input id="wait-email" name="email" type="email" autocomplete="email" maxlength="254" required />
     </div>
     <p class="notice notice-error" data-form-status role="alert" hidden></p>
-    <div><button class="button" type="submit">Join the waiting list</button></div>
+    <div><button class="button" type="submit">{t('wait.join')}</button></div>
   </form>
 </div>

@@ -9,8 +9,9 @@
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
-import {type OwnWords, sayWith} from '../../lib/booking-page';
+import {cut, SLOT} from '../../lib/i18n/translate';
 import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
+import type {PageLanguage} from '../../server/client-language';
 import Icon from '../home/Icon.astro';
 import TestModeBadge from '../payments/TestModeBadge.astro';
 
@@ -23,42 +24,42 @@ interface Props {
   renewsOn?: string;
   /** Set when signing in could show a payment that was not found. */
   signInHref?: string;
-  /** The owner's words for host, guest and appointment (Booking settings). */
-  own?: OwnWords | null;
+  language: PageLanguage;
 }
 
-const {checkout, booking, amount, renewsOn = '', signInHref, own = null} = Astro.props;
-const say = sayWith(own);
+const {checkout, booking, amount, renewsOn = '', signInHref, language} = Astro.props;
+const {t, say} = language;
 const state = paymentState(checkout, booking);
 /** A one-off meeting is opened with its link, which this browser still has (`?link`). */
 const again = booking ? `/book/${encodeURIComponent(booking.appointment.slug)}/${booking.appointment.bookAgain ? '' : '?link'}` : null;
-const when = booking ? paidWhen(booking) : null;
+const when = booking ? paidWhen(booking, t) : null;
 const tagNumber = booking?.appointment.tag;
 const tag = typeof tagNumber === 'number' && tagNumber >= 1 && tagNumber <= 6 ? `tag-${tagNumber}` : null;
-const refund = booking?.needsRefund ? ` ${say('The host has been told to refund you.')}` : '';
+const refund = booking?.needsRefund ? ` ${say(t('outcome.refund'))}` : '';
 
 const words: Record<typeof state, {title: string; lede: string}> = {
-  booked: {title: 'You’re booked.', lede: `Your payment of ${amount} went through. A confirmation is on its way to your email.`},
-  paid: {title: 'Thank you', lede: `Your payment of ${amount} went through.${renewsOn && ` Your membership renews on ${renewsOn}.`}`},
+  booked: {title: t('done.booked'), lede: `${t('outcome.paid', {amount})} ${t('done.sent')}`},
+  paid: {title: t('outcome.thanks'), lede: `${t('outcome.paid', {amount})}${renewsOn && ` ${t('outcome.renews', {date: renewsOn})}`}`},
   slot_taken: {
-    title: 'That time was taken while you paid',
-    lede: `Your payment of ${amount} went through, but someone else booked this time first.${refund}`,
+    title: t('outcome.takenTitle'),
+    lede: `${t('outcome.taken', {amount})}${refund}`,
   },
-  cancelled: {title: 'This booking is cancelled', lede: `Your payment of ${amount} went through, but the booking is not on.${refund}`},
-  waiting: {title: 'Confirming your payment', lede: 'This takes a few seconds. This page checks again by itself.'},
-  refunded: {title: 'This payment was refunded', lede: 'The booking is not on.'},
+  cancelled: {title: t('outcome.cancelledTitle'), lede: `${t('outcome.cancelled', {amount})}${refund}`},
+  waiting: {title: t('outcome.waitingTitle'), lede: t('outcome.waiting')},
+  refunded: {title: t('outcome.refundedTitle'), lede: t('outcome.refunded')},
   failed: {
-    title: 'The payment did not go through',
-    lede: booking ? 'Nothing was charged, and the time was released.' : 'Nothing was charged. Go back and try again, or use another card.',
+    title: t('outcome.failedTitle'),
+    lede: t(booking ? 'outcome.failedBooking' : 'outcome.failed'),
   },
   missing: {
-    title: 'We could not find this payment',
-    lede: signInHref ? 'If you booked with an account, sign in to see it. If you paid, your receipt is in your email.' : 'If you paid, your receipt is in your email.',
+    title: t('outcome.missingTitle'),
+    lede: t(signInHref ? 'outcome.missingSignIn' : 'outcome.missing'),
   },
 };
 const {title, lede} = words[state];
 const good = state === 'booked';
 const waiting = state === 'waiting';
+const change = cut(t('outcome.change', {link: SLOT}));
 const reload = Astro.url.pathname + Astro.url.search;
 ---
 
@@ -81,11 +82,11 @@ const reload = Astro.url.pathname + Astro.url.search;
           <div class="bk-pass-body">
             <dl class="bk-pass-grid">
               <div class="bk-pass-wide">
-                <dt>{say('Appointment')}</dt>
+                <dt>{say(t('word.appointment'))}</dt>
                 <dd><span class="bk-pass-strong"><span class="type-dot"></span>{booking.appointment.title}</span></dd>
               </div>
               <div class="bk-pass-wide">
-                <dt>Date &amp; time</dt>
+                <dt>{t('word.dateTime')}</dt>
                 <dd>
                   <span class="bk-pass-strong"><time datetime={booking.startsAt}>{when.date} · {when.time}</time></span>
                   <span class="bk-pass-hint">{when.zone}</span>
@@ -93,14 +94,14 @@ const reload = Astro.url.pathname + Astro.url.search;
               </div>
               {(good || waiting) && booking.host && (
                 <div class="bk-pass-wide">
-                  <dt>With</dt>
+                  <dt>{t('word.with')}</dt>
                   <dd><span class="bk-pass-strong">{booking.host}</span></dd>
                 </div>
               )}
               {(good || waiting) && (
                 <div class="bk-pass-wide">
-                  <dt>Where</dt>
-                  <dd><span class="bk-pass-strong">{paidWhere(booking.location, say)}</span></dd>
+                  <dt>{t('word.where')}</dt>
+                  <dd><span class="bk-pass-strong">{paidWhere(booking.location, say, t)}</span></dd>
                 </div>
               )}
             </dl>
@@ -110,22 +111,23 @@ const reload = Astro.url.pathname + Astro.url.search;
 
           <div class="bk-pass-foot">
             {waiting ? (
-              <a class="button button-secondary" href={reload} data-thanks-retry>Check again</a>
+              <a class="button button-secondary" href={reload} data-thanks-retry>{t('outcome.check')}</a>
             ) : good ? (
               <>
                 {booking.googleUrl && (
                   <a class="button" href={booking.googleUrl} rel="noopener noreferrer" target="_blank">
-                    <Icon name="calendar" size={16} /> Add to Google Calendar
+                    <Icon name="calendar" size={16} /> {t('outcome.google')}
                   </a>
                 )}
                 <p class="bk-pass-note">
-                  {booking.appointment.changes ? 'Need to change it?' : 'The details are in your confirmation email.'}{' '}
-                  {booking.appointment.changes && 'Use the link in your confirmation email, or open '}
-                  {booking.appointment.changes && <a href="/dashboard/my-bookings">your bookings</a>}
+                  {t(booking.appointment.changes ? 'manage.change' : 'outcome.details')}{' '}
+                  {booking.appointment.changes && change[0]}
+                  {booking.appointment.changes && <a href="/dashboard/my-bookings">{t('outcome.yours')}</a>}
+                  {booking.appointment.changes && change[1]}
                 </p>
               </>
             ) : (
-              <a class="button" href={again}>Choose another time</a>
+              <a class="button" href={again}>{t('outcome.another')}</a>
             )}
           </div>
         </div>
@@ -139,11 +141,11 @@ const reload = Astro.url.pathname + Astro.url.search;
       <p class="lede">{lede}</p>
       <p>
         {waiting ? (
-          <a class="button button-secondary" href={reload} data-thanks-retry>Check again</a>
+          <a class="button button-secondary" href={reload} data-thanks-retry>{t('outcome.check')}</a>
         ) : state === 'missing' && signInHref ? (
-          <a class="button" href={signInHref}>Sign in</a>
+          <a class="button" href={signInHref}>{t('form.signIn')}</a>
         ) : (
-          <a class="button" href="/">Back to home</a>
+          <a class="button" href="/">{t('page.backHome')}</a>
         )}
       </p>
     </main>

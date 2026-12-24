@@ -12,10 +12,12 @@
  * - `theme=light|dark` forces a theme; anything else follows the visitor.
  * - `utm_…`, `name=`, `email=`, `a1=` …: fill the form in, here or on the booking page (src/lib/booking-page.ts `linkValues`).
  * - `text=`: the pill's words (trimmed, at most 40 characters; default "Book a time").
+ * - `lang=`: one of the languages the owner offers clients; else the visitor's browser says. With more than one offered the
+ *   answer is `private, no-store`: a shared copy would show one visitor's language to the next.
  *
  * FRAMING: every other path sends `X-Frame-Options: DENY` (src/platform/headers.ts). This page
  * alone sends `Content-Security-Policy: frame-ancestors *`, which browsers apply INSTEAD of
- * X-Frame-Options, so any site may show it. Nothing here reads the visitor.
+ * X-Frame-Options, so any site may show it. Nothing here reads the visitor, but for their language when there is a choice.
  *
  * The booking is finished right here, as a guest (`src/lib/booking-flow.ts`, `POST /site-api/embed-bookings`). A paid
  * service, or one that wants an account, opens the full booking page (which can't be framed) in a new tab instead.
@@ -24,16 +26,19 @@ import '../../styles/global.css';
 import '../../styles/booking.css';
 import '../../styles/book-page.css';
 
+import ClientTexts from '../../components/booking/ClientTexts.astro';
 import BookingDone from '../../components/booking/BookingDone.astro';
 import BookingForm from '../../components/booking/BookingForm.astro';
+import LanguageSelect from '../../components/booking/LanguageSelect.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
 import {SITE} from '../../content/site';
 import {type BookingSettings, durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
-import {bookingData, sayWith} from '../../lib/booking-page';
+import {bookingData} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
-import {DEFAULT_WORDING} from '../../lib/news';
+import {cut, SLOT} from '../../lib/i18n/translate';
 import {absoluteUrl} from '../../lib/seo';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 
 export const prerender = false;
 
@@ -49,7 +54,10 @@ const [answer, siteAnswer, settings] = await Promise.all([
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
 const own = settings?.settings;
-const say = sayWith(own);
+const language = pageLanguage(Astro.request, own);
+const {t, say} = language;
+/** It depends on who asks as soon as there are languages to choose from. */
+const personal = language.langs.length > 1;
 const siteName = (siteAnswer?.ok ? (await read<{site: {name: string} | null}>(Promise.resolve(siteAnswer)))?.site?.name : null) || SITE.name;
 const appointment = answer?.ok ? ((await read<{appointment: PublicAppointment}>(Promise.resolve(answer)))?.appointment ?? null) : null;
 /** Booked here from start to finish; else the calendar only, and the booking page in a new tab. */
@@ -59,7 +67,7 @@ if (!appointment) Astro.response.status = missing ? 404 : 503;
 // The same for everyone (no visitor is read): a short cache keeps it cheap. An UNLISTED one is reached by
 // its link only: no shared cache may keep or replay it.
 const unlisted = appointment?.visibility === 'UNLISTED';
-Astro.response.headers.set('Cache-Control', appointment && !unlisted ? 'public, max-age=60' : unlisted ? 'private, no-store' : 'no-store');
+Astro.response.headers.set('Cache-Control', appointment && !unlisted && !personal ? 'public, max-age=60' : unlisted || personal ? 'private, no-store' : 'no-store');
 // Any website may show this page in a frame (see FRAMING above). This path only.
 Astro.response.headers.set('Content-Security-Policy', 'frame-ancestors *');
 
@@ -72,7 +80,7 @@ const text =
   (params.get('text') ?? '')
     .replace(/[\p{Cc}\p{Cf}]/gu, '')
     .trim()
-    .slice(0, 40) || 'Book a time';
+    .slice(0, 40) || t('embed.pill');
 const bookPath = `/book/${encodeURIComponent(slug)}/`;
 const bookUrl = absoluteUrl(bookPath) ?? new URL(bookPath, Astro.url.origin).href;
 // The type's colour on the chip / dots / slot marks (`.tag-N`); the accent preset stays separate.
@@ -80,16 +88,18 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 // Pill: the calendar sits in a dialog the pill opens. Inline: in the page.
 const Wrap = pill ? 'dialog' : 'div';
 const meta = appointment
-  ? `${durationsText(appointment.durationOptions)} · ${locationsText(appointment.locations.map(l => l.kind))} · ${appointment.free ? 'Free' : 'Paid'}`
+  ? `${durationsText(appointment.durationOptions, t)} · ${locationsText(appointment.locations.map(l => l.kind), t)} · ${t(appointment.free ? 'price.free' : 'price.paid')}`
   : '';
+const seeTimes = cut(t('embed.seeTimes', {link: SLOT}));
+const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
 ---
 
 <!doctype html>
-<html lang={SITE.lang} data-theme={theme}>
+<html lang={language.plain ? SITE.lang : language.lang} dir={language.dir === 'rtl' ? 'rtl' : undefined} data-theme={theme}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>{appointment ? `Book ${appointment.title}` : 'Booking not found'}</title>
+    <title>{appointment ? t('page.book', {title: appointment.title}) : t('embed.notFound')}</title>
     <meta name="robots" content="noindex" />
     <meta name="color-scheme" content="light dark" />
     {appointment && <link rel="canonical" href={bookUrl} />}
@@ -98,6 +108,7 @@ const meta = appointment
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body class:list={['bk-embed-page', pill && 'is-pill']}>
+    <ClientTexts language={language} />
     <main id="main">
       {
         appointment ? (
@@ -111,7 +122,7 @@ const meta = appointment
                 {text}
               </button>
             )}
-            <Wrap class={pill ? 'ms-dialog' : undefined} data-dialog={pill ? '' : undefined} aria-label={pill ? `Book ${appointment.title}` : undefined}>
+            <Wrap class={pill ? 'ms-dialog' : undefined} data-dialog={pill ? '' : undefined} aria-label={pill ? t('page.book', {title: appointment.title}) : undefined}>
               <div class:list={['ms-embed', accent, tag]} data-embed data-here={here ? '1' : '0'} {...bookingData(appointment, own)}>
                 <div class="ms-embed-head">
                   <span class="bk-avatar is-sm" aria-hidden="true">
@@ -128,44 +139,47 @@ const meta = appointment
                     </p>
                   </div>
                   {pill && (
-                    <button class="ms-close" type="button" data-close aria-label="Close">
+                    <button class="ms-close" type="button" data-close aria-label={t('embed.close')}>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
                         <path d="M18 6 6 18M6 6l12 12" />
                       </svg>
                     </button>
                   )}
                 </div>
-                <section class="booking-step" data-step="pick" aria-label="Choose a day and time">
-                  <PickNotes appointment={appointment} />
+                <section class="booking-step" data-step="pick" aria-label={t('pick.title')}>
+                  <PickNotes appointment={appointment} t={t} />
                   <div class="ms-embed-body">
                     <div data-cal>
                       <noscript>
                         <p>
+                          {seeTimes[0]}
                           <a href={bookPath} target="_blank" rel="noopener noreferrer">
-                            Open the booking page
-                          </a>{' '}
-                          to see the open times.
+                            {t('embed.openPage')}
+                          </a>
+                          {seeTimes[1]}
                         </p>
                       </noscript>
                     </div>
                     <div data-slots aria-live="polite" />
                   </div>
                 </section>
-                {here && <BookingForm appointment={appointment} say={say} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? own.newsText || DEFAULT_WORDING : null} />}
-                {here && <BookingDone appointment={appointment} priceText="Free" say={say} />}
+                {here && <BookingForm appointment={appointment} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? own.newsText || t('news.default') : null} />}
+                {here && <BookingDone appointment={appointment} priceText={t('price.free')} say={say} t={t} />}
                 <p class="ms-embed-foot">
-                  Booked with{' '}
+                  {bookedWith[0]}
                   <a href="/" target="_blank" rel="noopener noreferrer">
                     {siteName}
                   </a>
+                  {bookedWith[1]}
+                  {language.langs.length > 1 && <LanguageSelect language={language} />}
                 </p>
               </div>
             </Wrap>
           </>
         ) : (
           <div class="ms-embed">
-            <h1 class="ms-embed-title">{missing ? 'This booking isn’t available' : 'Booking isn’t available right now'}</h1>
-            <p class="ms-embed-meta">{missing ? 'The link may be old or the appointment closed.' : 'Something went wrong on our side. Try again in a minute.'}</p>
+            <h1 class="ms-embed-title">{t(missing ? 'embed.gone' : 'embed.down')}</h1>
+            <p class="ms-embed-meta">{t(missing ? 'embed.goneText' : 'page.ourSide')}</p>
             <p class="ms-embed-foot">
               <a href="/" target="_blank" rel="noopener noreferrer">
                 {siteName}
@@ -182,6 +196,8 @@ const meta = appointment
       import {bindMatch, carriedBy, takeStart} from '../../lib/booking-ask';
       import {startChoices} from '../../lib/booking-choices';
       import {linkValues} from '../../lib/booking-page';
+      import {LANG_PARAM} from '../../lib/i18n/languages';
+      import {languageHeader, t} from '../../lib/i18n/page';
 
       // No client router on this bare page: the script runs once, on load.
       const root = document.querySelector<HTMLElement>('[data-embed]');
@@ -220,14 +236,14 @@ const meta = appointment
           lastDay: root.dataset.until,
           fixedZone: root.dataset.zone,
           twoColumns: true,
-          nextLabel: 'Book',
+          nextLabel: t('embed.book'),
           duration,
           extra: choices.query,
           match: answered.place,
           startToken: () => token,
           onNext(slot) {
             if (answered.missing()) return;
-            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {}), ...choices.query()});
+            const query = new URLSearchParams({...linkValues(new URLSearchParams(window.location.search)), start: slot.start, ...(duration() ? {duration: String(duration())} : {}), ...choices.query(), ...(Object.keys(languageHeader()).length ? {[LANG_PARAM]: t.lang} : {})});
             if (asked?.value) query.set(`a${asked.dataset.place}`, asked.value);
             const url = `/book/${encodeURIComponent(slug)}/?${query}${token ? `#start=${token}` : ''}`;
             // The booking page can't be shown in a frame: inside one, open it in a new tab.

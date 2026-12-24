@@ -13,7 +13,8 @@
  * PageUp/PageDown previous/next week, Enter/Space choose. In the narrow list every time is an ordinary button.
  */
 import type {BookingLayout, Slot, SlotDay} from './booking';
-import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, fmt, hour12, hourToggle, longDate, pad, type Picker, type PickerOptions, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
+import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, fmt, hour12, hourToggle, longDate, pad, type Picker, type PickerOptions, readingKey, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
+import {t} from './i18n/page';
 import {weekStartOf} from './week';
 import {hoursOfWeek, moveTime, slotsAt} from './week-view';
 
@@ -81,8 +82,8 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     button.addEventListener('click', () => changeWeek(step, false));
     return button;
   };
-  const prev = arrow('left', 'Previous week', -1);
-  const next = arrow('right', 'Next week', 1);
+  const prev = arrow('left', t('cal.previousWeek'), -1);
+  const next = arrow('right', t('cal.nextWeek'), 1);
   const toggle = (): HTMLElement => {
     const seg = hourToggle(value => {
       const fresh = toggle();
@@ -95,7 +96,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   };
   nav.append(toggle(), prev, next);
   head.append(title, nav);
-  const help = el('p', 'visually-hidden', 'Arrow keys move between times and days. Page Up and Page Down change the week.');
+  const help = el('p', 'visually-hidden', t('cal.weekHelp'));
   help.id = `${uid}-help`;
   const body = el('div', 'wk-body');
   const status = el('p', 'bk-cal-status');
@@ -174,7 +175,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
       choose(slot);
       restored = Boolean(slot);
       if (!slot && !(initial && options.onInitial)) {
-        status.textContent = 'That time is no longer available. Choose another.';
+        status.textContent = t('cal.gone');
         status.hidden = false;
       }
       // Gone, and its day isn't one this calendar shows: open on the first week with something in it.
@@ -243,7 +244,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     }
     if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
-    const target = moveTime(days, start, event.key);
+    const target = moveTime(days, start, readingKey(event.key));
     if (!target) return;
     const from = timeButton(start);
     const to = timeButton(target);
@@ -269,10 +270,10 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     slotsHost!.hidden = !selected;
     if (!selected) return slotsHost!.replaceChildren();
     const slot = selected;
-    const label = options.nextLabel ?? 'Next';
+    const label = options.nextLabel ?? t('cal.next');
     const go = el('button', 'button slot-next', label);
     go.type = 'button';
-    go.setAttribute('aria-label', `${label}: ${whenText(slot.start, slot.end, tz)}`);
+    go.setAttribute('aria-label', t('cal.nextAt', {label, time: whenText(slot.start, slot.end, tz)}));
     go.addEventListener('click', () => options.onNext(slot, tz));
     const bar = el('div', 'wk-chosen');
     bar.append(el('p', '', whenText(slot.start, slot.end, tz)), go);
@@ -280,7 +281,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   }
 
   function loadingRows(): Node[] {
-    const label = el('p', 'visually-hidden', 'Loading times…');
+    const label = el('p', 'visually-hidden', t('cal.loading'));
     label.setAttribute('role', 'status');
     const list = el('div', 'wk-loading');
     list.setAttribute('aria-hidden', 'true');
@@ -291,20 +292,20 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
   function failed() {
     const box = el('div', 'slots-empty');
     box.setAttribute('role', 'alert');
-    const retry = el('button', 'button ghost small-button', 'Try again');
+    const retry = el('button', 'button ghost small-button', t('tryAgain'));
     retry.type = 'button';
     retry.addEventListener('click', () => void load(true));
-    box.append(el('p', '', 'We couldn’t load the open times.'), retry);
+    box.append(el('p', '', t('cal.failed')), retry);
     return box;
   }
 
   function emptyWeek() {
     const box = el('div', 'slots-empty');
-    const words = el('p', '', lastDay < today ? 'Booking has closed.' : 'Nothing open this week.');
+    const words = el('p', '', t(lastDay < today ? 'cal.closed' : 'cal.emptyWeek'));
     words.setAttribute('role', 'status');
     box.append(words);
     if (next.disabled) return box;
-    const go = el('button', 'button link', 'Go to the next open time');
+    const go = el('button', 'button link', t('cal.nextOpen'));
     go.type = 'button';
     go.addEventListener('click', async () => {
       if (go.disabled) return;
@@ -318,7 +319,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
         return;
       }
       go.remove();
-      words.textContent = `Nothing open until ${longDate(lastDay)}.`;
+      words.textContent = t('cal.emptyUntil', {day: longDate(lastDay)});
     });
     box.append(go);
     return box;
@@ -333,7 +334,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     const seen = el('span', 'wk-day-seen');
     seen.setAttribute('aria-hidden', 'true');
     seen.append(el('span', 'wk-day-name', weekdayShort(date)), el('span', 'wk-day-num', dayOfMonth(date)));
-    cell.append(seen, el('span', 'visually-hidden', `${date === today ? 'Today, ' : ''}${longDate(date)}`));
+    cell.append(seen, el('span', 'visually-hidden', date === today ? t('cal.today', {day: longDate(date)}) : longDate(date)));
     return cell;
   }
 
@@ -394,7 +395,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
         const none = el('p', 'wk-none');
         const dash = el('span', '', '–');
         dash.setAttribute('aria-hidden', 'true');
-        none.append(dash, el('span', 'visually-hidden', 'No times'));
+        none.append(dash, el('span', 'visually-hidden', t('cal.none')));
         column.append(none);
       }
       columns.append(column);
@@ -408,7 +409,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     if (!openDay || !days.some(day => day.date === openDay)) openDay = days[0]!.date;
     const strip = el('div', 'cal-week wk-strip');
     strip.setAttribute('role', 'group');
-    strip.setAttribute('aria-label', 'Days of this week');
+    strip.setAttribute('aria-label', t('cal.daysOfWeek'));
     for (const date of datesOfWeek()) {
       const count = days.find(day => day.date === date)?.slots.length ?? 0;
       const button = el('button', 'cal-day');
@@ -417,7 +418,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
       if (date === today) button.dataset.today = '';
       button.setAttribute('aria-pressed', String(date === openDay));
       if (!count) button.setAttribute('aria-disabled', 'true');
-      button.setAttribute('aria-label', `${date === today ? 'Today, ' : ''}${longDate(date)}, ${count ? `${count} ${count === 1 ? 'time' : 'times'}` : 'no times'}`);
+      button.setAttribute('aria-label', t('cal.day', {day: date === today ? t('cal.today', {day: longDate(date)}) : longDate(date), what: count ? t('cal.times', {count}) : t('cal.noTimes')}));
       button.append(el('span', 'cal-week-name', weekdayShort(date)), el('span', '', dayOfMonth(date)));
       button.addEventListener('click', () => {
         if (!count || date === openDay) return;
@@ -429,7 +430,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
       strip.append(button);
     }
     const list = el('ul', 'slots is-2col');
-    list.setAttribute('aria-label', `Times on ${longDate(openDay)}`);
+    list.setAttribute('aria-label', t('cal.timesOn', {day: longDate(openDay)}));
     for (const slot of days.find(day => day.date === openDay)!.slots) {
       const li = el('li', 'slot-row');
       li.append(timeOfDay(slot, openDay));
