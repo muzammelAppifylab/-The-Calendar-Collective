@@ -1,4 +1,4 @@
-import {getDb} from '../platform/db';
+import {getDb, type PrismaClient} from '../platform/db';
 
 /**
  * The owner is told when booking emails can't go out (`docs/agent/email.md` › Problems to handle: "show the
@@ -39,6 +39,11 @@ export async function noteEmailSent(): Promise<void> {
   await db.$executeRaw`UPDATE "platform_settings" SET "email_problem" = NULL, "email_problem_at" = NULL WHERE "id" = 1 AND "email_problem" IS NOT NULL`.catch(() => {
     maybeRecorded = true;
   });
+}
+
+/** As far as we know: nothing only the owner can fix is holding emails back. Asked before a page promises one. */
+export async function emailsGoOut(db: Pick<PrismaClient, 'platformSetting'>): Promise<boolean> {
+  return !(await db.platformSetting.findUnique({where: {id: 1}, select: {emailProblem: true}}))?.emailProblem;
 }
 
 /** For tests: forget what this isolate knows. */

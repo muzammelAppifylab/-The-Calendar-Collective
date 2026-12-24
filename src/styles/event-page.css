@@ -1,0 +1,235 @@
+/*
+ * The pages of events: `/events/`, `/events/<slug>/`, `/ticket/<ref>/`. Import AFTER booking.css, book-page.css and
+ * host-page.css, on those pages only. Tokens only, no hex.
+ */
+.ev-thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 1;
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+}
+
+.ev-banner {
+  max-width: 720px;
+}
+
+.ev-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ev-facts li {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+.ev-facts svg {
+  flex: none;
+  margin-top: 0.2em;
+  color: var(--muted);
+}
+
+.ev-facts .ev-local {
+  padding-inline-start: calc(16px + var(--space-2));
+}
+
+.ev-local {
+  font-size: 0.875rem;
+}
+
+/* ------------------------------------------------ sign-up -- */
+
+.ev-form {
+  margin-top: var(--space-3);
+}
+
+.ev-form fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.ev-form legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ev-form .bk-choice {
+  min-height: 48px;
+}
+
+.ev-form .bk-choice > span:first-of-type {
+  overflow-wrap: anywhere;
+}
+
+.ev-off {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.ev-count {
+  max-width: 8rem;
+}
+
+.ev-signin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+/* ------------------------------------------------ about, programme -- */
+
+.ev-text {
+  margin: var(--space-3) 0 0;
+  max-width: 65ch;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.ev-day {
+  margin: var(--space-4) 0 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.ev-programme {
+  display: grid;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ev-programme li {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line);
+}
+
+.ev-programme li:first-child {
+  border-top: 0;
+}
+
+.ev-programme time {
+  color: var(--muted);
+}
+
+.ev-programme span {
+  overflow-wrap: anywhere;
+}
+
+.ev-speaker {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+/* ------------------------------------------------ the ticket -- */
+
+.ev-ticket {
+  gap: var(--space-4);
+  max-width: 28rem;
+  margin: var(--space-5) auto;
+  padding: var(--space-5);
+}
+
+.ev-ticket-title {
+  margin: 0;
+  font-size: 1.125rem;
+  overflow-wrap: anywhere;
+}
+
+.ev-ticket-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.ev-ticket-facts > div {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.ev-ticket-facts dt {
+  color: var(--muted);
+}
+
+.ev-ticket-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ev-door {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px dashed var(--line-strong);
+  text-align: center;
+}
+
+.ev-door p {
+  margin: 0;
+}
+
+.ev-qr {
+  display: block;
+  width: min(13rem, 100%);
+  height: auto;
+  border-radius: var(--radius-sm);
+}
+
+.ev-code {
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+}
+
+.ev-join {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
+}
+
+.ev-join p {
+  margin: 0;
+}
+
+.ev-join .field {
+  width: min(16rem, 100%);
+  text-align: start;
+}
+
+.ev-add {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+}
+
+@media (max-width: 640px) {
+  .ev-ticket {
+    padding: var(--space-4);
+  }
+}
+
+@media print {
+  .ev-join,
+  .ev-add {
+    display: none;
+  }
+}

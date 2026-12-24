@@ -24,6 +24,10 @@ interface Session {
   status: 'open' | 'complete' | 'expired';
   paid: boolean;
   pi: string;
+  /** How many of the price. */
+  quantity: number;
+  /** Only a part of it went back so far. */
+  partly?: boolean;
 }
 
 export const money = {
@@ -47,7 +51,8 @@ function platform(method: string, path: string, headers: Headers, body: string):
   if (method === 'GET' && path.startsWith('/checkout/gateways')) return json(200, {data: {gateways: money.gateways}});
   if (method === 'POST' && path === '/checkout') {
     if (money.down) return json(503, {errors: [{code: 'E_DOWN'}]});
-    const b = JSON.parse(body) as {price: string; metadata?: Record<string, string>; customerRef?: string; email?: string; idempotencyKey?: string};
+    const b = JSON.parse(body) as {price: string; metadata?: Record<string, string>; customerRef?: string; email?: string; quantity?: number; idempotencyKey?: string};
+    const quantity = b.quantity ?? 1;
     const key = headers.get('idempotency-key') ?? b.idempotencyKey;
     const price = money.prices.find(p => p.key === b.price);
     if (!price) return json(422, {errors: [{code: 'E_PRICE'}]});
@@ -57,7 +62,7 @@ function platform(method: string, path: string, headers: Headers, body: string):
       money.started += 1;
       if (key) money.keys.set(key, id);
       money.checkouts.set(id, {
-        id, mode: 'test', status: 'open', price: price.key, quantity: 1, email: b.email ?? null, amountCents: price.amountCents, currency: price.currency,
+        id, mode: 'test', status: 'open', price: price.key, quantity, email: b.email ?? null, amountCents: price.amountCents * quantity, currency: price.currency,
         paidAt: null, subscription: null, metadata: b.metadata ?? {}, customerRef: b.customerRef ?? null,
       });
     }
@@ -83,7 +88,7 @@ function stripe(method: string, path: string, headers: Headers, body: string): R
       id = `cs_test_${seq()}`;
       money.started += 1;
       money.keys.set(key, id);
-      money.sessions.set(id, {id, ref: new URLSearchParams(body).get('client_reference_id') ?? '', status: 'open', paid: false, pi: `pi_fake${seq()}`});
+      money.sessions.set(id, {id, ref: new URLSearchParams(body).get('client_reference_id') ?? '', status: 'open', paid: false, pi: `pi_fake${seq()}`, quantity: Number(new URLSearchParams(body).get('line_items[0][quantity]') ?? 1)});
     }
     return json(200, {id, url: `https://checkout.stripe.com/c/pay/${id}`, livemode: false});
   }
@@ -94,7 +99,7 @@ function stripe(method: string, path: string, headers: Headers, body: string): R
   }
   const charge = /^\/charges\/(ch_[A-Za-z0-9]+)$/.exec(path);
   const paid = charge ? [...money.sessions.values()].find(x => chargeOf(x) === charge[1]) : undefined;
-  if (method === 'GET' && paid) return json(200, {id: charge![1], object: 'charge', livemode: false, refunded: true, amount_refunded: 1, payment_intent: paid.pi});
+  if (method === 'GET' && paid) return json(200, {id: charge![1], object: 'charge', livemode: false, refunded: !paid.partly, amount_refunded: 1, payment_intent: paid.pi});
   return json(404, {error: {code: 'not_faked'}});
 }
 

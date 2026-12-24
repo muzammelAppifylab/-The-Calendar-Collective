@@ -448,73 +448,73 @@ model Job {
 
 /// A bookable appointment type: a host's availability people book slots from.
 model Appointment {
-  id                      Int      @id @default(autoincrement())
+  id                      Int       @id @default(autoincrement())
   /// `STANDARD` or `MAGIC_SLOT` (Magic Slot: holders of `site:appointment:magic_slot` only).
-  type                    String   @default("STANDARD") @db.VarChar(12)
-  title                   String   @db.VarChar(120)
+  type                    String    @default("STANDARD") @db.VarChar(12)
+  title                   String    @db.VarChar(120)
   /// Colour tag from the design system (1–6); null = the default.
-  tag                     Int?     @db.SmallInt
+  tag                     Int?      @db.SmallInt
   /// URL name, unique: `/book/<slug>/`.
-  slug                    String   @unique @db.VarChar(100)
-  durationMin             Int      @map("duration_min")
+  slug                    String    @unique @db.VarChar(100)
+  durationMin             Int       @map("duration_min")
   /// Minutes between possible starts; null = the duration.
-  slotStepMin             Int?     @map("slot_step_min")
+  slotStepMin             Int?      @map("slot_step_min")
   /// Retired in step 2.4 with `locationText` and `meetingUrl`: the locations are `locations` now. Read only
   /// for an appointment with no `appointment_locations` row (saved by the code running between Migrate
   /// and Deploy); kept until a later migration drops them. Was `IN_PERSON` or `ONLINE`.
-  locationKind            String   @default("ONLINE") @map("location_kind") @db.VarChar(10)
-  locationText            String?  @map("location_text") @db.VarChar(300)
-  meetingUrl              String?  @map("meeting_url") @db.VarChar(500)
+  locationKind            String    @default("ONLINE") @map("location_kind") @db.VarChar(10)
+  locationText            String?   @map("location_text") @db.VarChar(300)
+  meetingUrl              String?   @map("meeting_url") @db.VarChar(500)
   /// Every duration offered (whole minutes), `durationMin` first, 2 to 4 of them; `[]` = only
   /// `durationMin`. One-to-one appointments only. CHECK in the migration.
-  durationOptions         Json     @default("[]") @map("duration_options")
+  durationOptions         Json      @default("[]") @map("duration_options")
   /// The host (`users.id`, no foreign key).
-  hostId                  Int?     @map("host_id")
-  description             String   @default("") @db.VarChar(5000)
-  bufferBeforeMin         Int      @default(0) @map("buffer_before_min")
-  bufferAfterMin          Int      @default(0) @map("buffer_after_min")
+  hostId                  Int?      @map("host_id")
+  description             String    @default("") @db.VarChar(5000)
+  bufferBeforeMin         Int       @default(0) @map("buffer_before_min")
+  bufferAfterMin          Int       @default(0) @map("buffer_after_min")
   /// IANA zone the weekly hours and overrides are written in.
-  timezone                String   @default("UTC") @db.VarChar(64)
-  bookingWindowDays       Int      @default(60) @map("booking_window_days")
-  minNoticeMin            Int      @default(240) @map("min_notice_min")
+  timezone                String    @default("UTC") @db.VarChar(64)
+  bookingWindowDays       Int       @default(60) @map("booking_window_days")
+  minNoticeMin            Int       @default(240) @map("min_notice_min")
   /// People per slot (group slots); 1 = one-to-one.
-  capacity                Int      @default(1)
-  confirmationRedirectUrl String?  @map("confirmation_redirect_url") @db.VarChar(500)
-  notifyCancelled         Boolean  @default(true) @map("notify_cancelled")
-  notifyNoShow            Boolean  @default(true) @map("notify_no_show")
+  capacity                Int       @default(1)
+  confirmationRedirectUrl String?   @map("confirmation_redirect_url") @db.VarChar(500)
+  notifyCancelled         Boolean   @default(true) @map("notify_cancelled")
+  notifyNoShow            Boolean   @default(true) @map("notify_no_show")
   /// Retired in step 2.2 (read by nothing): the reminder became the appointment's own automations
   /// (`notification_rules`). Kept until a later migration drops it.
-  reminderMin             Int?     @map("reminder_min")
+  reminderMin             Int?      @map("reminder_min")
   /// Retired in step 2.2 with `reminderMin` (the host's reminder is a rule with recipient `host`).
-  hostReminders           Boolean  @default(false) @map("host_reminders")
+  hostReminders           Boolean   @default(false) @map("host_reminders")
   /// Meeting limits (1–9999 meetings a day / week from Monday / month, in `timezone`); null = none. A group slot is one meeting.
-  maxPerDay               Int?     @map("max_per_day") @db.SmallInt
-  maxPerWeek              Int?     @map("max_per_week") @db.SmallInt
-  maxPerMonth             Int?     @map("max_per_month") @db.SmallInt
+  maxPerDay               Int?      @map("max_per_day") @db.SmallInt
+  maxPerWeek              Int?      @map("max_per_week") @db.SmallInt
+  maxPerMonth             Int?      @map("max_per_month") @db.SmallInt
   /// The same in minutes of meetings (buffers not counted), and meetings in a calendar year; null = none.
-  maxMinutesPerDay        Int?     @map("max_minutes_per_day")
-  maxMinutesPerWeek       Int?     @map("max_minutes_per_week")
-  maxMinutesPerMonth      Int?     @map("max_minutes_per_month")
-  maxPerYear              Int?     @map("max_per_year")
+  maxMinutesPerDay        Int?      @map("max_minutes_per_day")
+  maxMinutesPerWeek       Int?      @map("max_minutes_per_week")
+  maxMinutesPerMonth      Int?      @map("max_minutes_per_month")
+  maxPerYear              Int?      @map("max_per_year")
   /// `STEP`: a start every `slotStepMin`. `FIT`: on a day with meetings, only starts that touch one, or the edge of the hours.
-  startTimes              String   @default("STEP") @map("start_times") @db.VarChar(4)
+  startTimes              String    @default("STEP") @map("start_times") @db.VarChar(4)
   /// The invitee may add up to 10 guests to a booking (one-to-one appointments only; step 2.5).
-  allowGuests             Boolean  @default(true) @map("allow_guests")
+  allowGuests             Boolean   @default(true) @map("allow_guests")
   /// One person may have several upcoming bookings of it (a weekly client, a family on one address).
-  allowRepeat             Boolean  @default(false) @map("allow_repeat")
+  allowRepeat             Boolean   @default(false) @map("allow_repeat")
   /// With `allowRepeat`: how many upcoming bookings of it one client may have (2–50); null = no limit.
-  maxUpcoming             Int?     @map("max_upcoming") @db.SmallInt
+  maxUpcoming             Int?      @map("max_upcoming") @db.SmallInt
   /// Clients may cancel, or move, their own booking (until the cut-off below). Staff always may.
-  allowCancel             Boolean  @default(true) @map("allow_cancel")
-  allowMove               Boolean  @default(true) @map("allow_move")
+  allowCancel             Boolean   @default(true) @map("allow_cancel")
+  allowMove               Boolean   @default(true) @map("allow_move")
   /// Days after it ended that a client may still move a visit (0, 1, 3, 7, 14 or 30); 0 = not at all.
-  movePastDays            Int      @default(0) @map("move_past_days") @db.SmallInt
+  movePastDays            Int       @default(0) @map("move_past_days") @db.SmallInt
   /// Made for one meeting, together with its single-use link: always `UNLISTED` (CHECK), and booked only through a
   /// working link (its page answers like an unknown one without it).
-  oneOff                  Boolean  @default(false) @map("one_off")
+  oneOff                  Boolean   @default(false) @map("one_off")
   /// Minutes before the start the invitee's own cancel and reschedule close (0–43200, CHECK in the
   /// migration); null = 240. Staff cancel at any time.
-  cancelCutoffMin         Int?     @map("cancel_cutoff_min")
+  cancelCutoffMin         Int?      @map("cancel_cutoff_min")
   /// The first and last day clients may book, in the zone its hours are in: both or neither (CHECK). Set,
   /// they replace `bookingWindowDays`.
   bookingFrom             DateTime? @map("booking_from") @db.Date
@@ -557,73 +557,73 @@ model Appointment {
   bannerFileId            String?   @unique @map("banner_file_id") @db.VarChar(64)
   bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
   /// `DRAFT` (hidden) or `LIVE` (bookable).
-  status                  String   @default("DRAFT") @db.VarChar(8)
+  status                  String    @default("DRAFT") @db.VarChar(8)
   /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
   /// with its link: never listed, `noindex`; the link still books). CHECK in the migration.
-  visibility              String   @default("PUBLIC") @db.VarChar(8)
+  visibility              String    @default("PUBLIC") @db.VarChar(8)
   /// Its place on the host page, lowest first (0–9999; ties by id).
-  position                Int      @default(0) @db.SmallInt
+  position                Int       @default(0) @db.SmallInt
   /// The schedule its hours come from (Restrict: a schedule in use can't be deleted); null = its own
   /// `weeklyHours` / `dateOverrides` in `timezone`. Linked, the schedule's hours and zone apply.
-  scheduleId              Int?     @map("schedule_id")
+  scheduleId              Int?      @map("schedule_id")
   /// `SINGLE` (its host), `ROUND_ROBIN` (one host of `pool` per booking), `COLLECTIVE` (every active
   /// host of `pool` at once) or `FIXED_ROTATING` (the `fixed` hosts of `pool` and one of the others, in turn). Pooled:
   /// capacity 1, and `hostId` is its owner. CHECKs in the migration.
-  assignment              String   @default("SINGLE") @db.VarChar(16)
+  assignment              String    @default("SINGLE") @db.VarChar(16)
   /// Whose turn it is: `AVAILABILITY`, `EQUAL` (hides hosts 3+ meetings ahead) or `SHARE` (`pool.share`). CHECK in the migration.
-  rrMode                  String   @default("AVAILABILITY") @map("rr_mode") @db.VarChar(12)
+  rrMode                  String    @default("AVAILABILITY") @map("rr_mode") @db.VarChar(12)
   /// Clients may repeat a booking of it, at most so many visits (2–24); 0 = no.
-  seriesMax               Int      @default(0) @map("series_max") @db.SmallInt
+  seriesMax               Int       @default(0) @map("series_max") @db.SmallInt
   /// `COLLECTIVE`: clients choose who joins, from so many to so many people; both null = every host joins.
-  chooseMin               Int?     @map("choose_min") @db.SmallInt
-  chooseMax               Int?     @map("choose_max") @db.SmallInt
+  chooseMin               Int?      @map("choose_min") @db.SmallInt
+  chooseMax               Int?      @map("choose_max") @db.SmallInt
   /// The team it belongs to: that team's own admins look after it too; null = none.
-  groupId                 Int?     @map("group_id")
+  groupId                 Int?      @map("group_id")
   /// A template (`managed_templates`): never bookable, no host; `templateId` = the template this one is a host's copy of.
-  isTemplate              Boolean  @default(false) @map("is_template")
-  templateId              Int?     @map("template_id")
+  isTemplate              Boolean   @default(false) @map("is_template")
+  templateId              Int?      @map("template_id")
   /// Round robin: the question (one of its own) whose answer picks the hosts with that tag of `matchKind`; null = none.
   /// Nobody has it: `ANYONE`, or a `MESSAGE` (`matchText`).
-  matchQuestionId         Int?     @unique @map("match_question_id")
-  matchKind               String   @default("") @map("match_kind") @db.VarChar(40)
-  matchNobody             String   @default("ANYONE") @map("match_nobody") @db.VarChar(8)
-  matchText               String   @default("") @map("match_text") @db.VarChar(300)
+  matchQuestionId         Int?      @unique @map("match_question_id")
+  matchKind               String    @default("") @map("match_kind") @db.VarChar(40)
+  matchNobody             String    @default("ANYONE") @map("match_nobody") @db.VarChar(8)
+  matchText               String    @default("") @map("match_text") @db.VarChar(300)
   /// Who created it (`users.id`, no foreign key).
-  createdBy               Int      @map("created_by")
-  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  createdBy               Int       @map("created_by")
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  schedule      AvailabilitySchedule? @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
-  banner        BannerFile?           @relation(fields: [bannerFileId], references: [fileId], onDelete: Restrict)
-  weeklyHours   WeeklyHours[]
-  dateOverrides DateOverride[]
-  questions     InviteeQuestion[]
-  prices        AppointmentPrice[]
-  lengthPrices  AppointmentLengthPrice[]
-  packages      PackageService[]
-  bookings      Booking[]
-  pool          AppointmentHost[]
-  automations   NotificationRule[]
-  unfinished    UnfinishedBooking[]
-  emptySearches EmptySearch[]
-  oneOffLinks   OneOffLink[]
-  locations     AppointmentLocation[]
-  slotHolds     SlotHold[]
+  schedule        AvailabilitySchedule?    @relation(fields: [scheduleId], references: [id], onDelete: Restrict)
+  banner          BannerFile?              @relation(fields: [bannerFileId], references: [fileId], onDelete: Restrict)
+  weeklyHours     WeeklyHours[]
+  dateOverrides   DateOverride[]
+  questions       InviteeQuestion[]
+  prices          AppointmentPrice[]
+  lengthPrices    AppointmentLengthPrice[]
+  packages        PackageService[]
+  bookings        Booking[]
+  pool            AppointmentHost[]
+  automations     NotificationRule[]
+  unfinished      UnfinishedBooking[]
+  emptySearches   EmptySearch[]
+  oneOffLinks     OneOffLink[]
+  locations       AppointmentLocation[]
+  slotHolds       SlotHold[]
   connectRequests ConnectRequest[]
   waitlist        WaitlistEntry[]
-  poll                MeetingPoll?
-  extraHours    ExtraHours[]
-  limitGroups   LimitGroupService[]
-  calendarSkips CalendarSkip[]
-  combos        AppointmentCombo[]     @relation("combos")
-  comboOf       AppointmentCombo[]     @relation("comboOf")
-  group         HostGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
-  template      Appointment?     @relation("copies", fields: [templateId], references: [id], onDelete: SetNull)
-  copies        Appointment[]    @relation("copies")
-  managed       ManagedTemplate?
-  matchQuestion InviteeQuestion? @relation("matchQuestion", fields: [matchQuestionId], references: [id], onDelete: SetNull)
-  routingRules  RoutingRule[]
-  routingEntries RoutingEntry[]
+  poll            MeetingPoll?
+  extraHours      ExtraHours[]
+  limitGroups     LimitGroupService[]
+  calendarSkips   CalendarSkip[]
+  combos          AppointmentCombo[]       @relation("combos")
+  comboOf         AppointmentCombo[]       @relation("comboOf")
+  group           HostGroup?               @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  template        Appointment?             @relation("copies", fields: [templateId], references: [id], onDelete: SetNull)
+  copies          Appointment[]            @relation("copies")
+  managed         ManagedTemplate?
+  matchQuestion   InviteeQuestion?         @relation("matchQuestion", fields: [matchQuestionId], references: [id], onDelete: SetNull)
+  routingRules    RoutingRule[]
+  routingEntries  RoutingEntry[]
 
   @@unique([templateId, hostId])
   @@index([groupId, id])
@@ -644,6 +644,7 @@ model BannerFile {
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   appointment Appointment?
+  event       Event?
 
   @@index([uploadedBy, createdAt])
   @@map("banner_files")
@@ -746,23 +747,23 @@ model DateOverride {
 
 /// A question on the booking form.
 model InviteeQuestion {
-  id            Int      @id @default(autoincrement())
-  appointmentId Int      @map("appointment_id")
-  label         String   @db.VarChar(200)
+  id             Int      @id @default(autoincrement())
+  appointmentId  Int      @map("appointment_id")
+  label          String   @db.VarChar(200)
   /// `text`, `long_text`, `email`, `phone`, `number`, `date`, `url`, `select`, `radio`, `checkboxes` or `checkbox`.
-  kind          String   @default("text") @db.VarChar(12)
-  required      Boolean  @default(false)
+  kind           String   @default("text") @db.VarChar(12)
+  required       Boolean  @default(false)
   /// `select`, `radio` and `checkboxes` only: the choices, a JSON array of strings.
-  choices       Json     @default("[]")
-  position      Int      @default(0)
+  choices        Json     @default("[]")
+  position       Int      @default(0)
   /// Shown only when the earlier question at this `position` has this answer (a choice, or `Yes` / `No` for a
   /// tick box); both null = always.
   showIfPosition Int?     @map("show_if_position") @db.SmallInt
   showIfAnswer   String?  @map("show_if_answer") @db.VarChar(100)
   /// On a host's copy of a template: the template's question this one is (no foreign key).
-  sourceId      Int?     @map("source_id")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  sourceId       Int?     @map("source_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   appointment Appointment  @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
   matchFor    Appointment? @relation("matchQuestion")
@@ -973,17 +974,17 @@ model Booking {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  appointment Appointment     @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
-  hosts       BookingHost[]
-  effects     BookingFxQueue?
-  syncs       BookingSync[]
+  appointment       Appointment        @relation(fields: [appointmentId], references: [id], onDelete: Restrict)
+  hosts             BookingHost[]
+  effects           BookingFxQueue?
+  syncs             BookingSync[]
   providerCheckouts ProviderCheckout[]
-  notices     BookingNotice[]
-  guests      BookingGuest[]
-  offers      BookingOffer[]
-  rating      BookingRating?
-  matchTags   BookingMatchTag[]
-  routingEntries RoutingEntry[]
+  notices           BookingNotice[]
+  guests            BookingGuest[]
+  offers            BookingOffer[]
+  rating            BookingRating?
+  matchTags         BookingMatchTag[]
+  routingEntries    RoutingEntry[]
 
   /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); `bookings_to_pay_idx` (partial: to pay at the location); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
@@ -1005,10 +1006,10 @@ model Booking {
 /// link. `tokenHash`: SHA-256 of the guest's own link token (calendar file, join page), set when their
 /// confirmation is sent; the token is only emailed. CHECKs in the migration.
 model BookingGuest {
-  bookingId Int     @map("booking_id")
-  position  Int     @db.SmallInt
-  email     String  @db.VarChar(254)
-  tokenHash String? @unique @map("token_hash") @db.Char(64)
+  bookingId Int       @map("booking_id")
+  position  Int       @db.SmallInt
+  email     String    @db.VarChar(254)
+  tokenHash String?   @unique @map("token_hash") @db.Char(64)
   /// They didn't come; staff mark it. Nobody is emailed.
   noShowAt  DateTime? @map("no_show_at") @db.Timestamptz(3)
 
@@ -1101,23 +1102,23 @@ model BookingSync {
 /// they host, in each appointment's time zone (null = none), and their public page (`/u/<slug>/`).
 /// Their default hours are their `is_default` availability schedule.
 model HostProfile {
-  userId       Int      @id @map("user_id")
+  userId             Int      @id @map("user_id")
   /// The page's address (3–60 lower-case letters, digits and dashes; CHECK in the migration); null = no page yet.
-  slug         String?  @unique @db.VarChar(60)
-  bio          String   @default("") @db.VarChar(500)
+  slug               String?  @unique @db.VarChar(60)
+  bio                String   @default("") @db.VarChar(500)
   /// A platform file id (docs/agent/files.md); null = initials.
-  avatarFileId String?  @map("avatar_file_id") @db.VarChar(64)
+  avatarFileId       String?  @map("avatar_file_id") @db.VarChar(64)
   /// IANA zone the page shows times in.
-  timezone     String   @default("UTC") @db.VarChar(64)
-  maxPerDay    Int?     @map("max_per_day") @db.SmallInt
-  maxPerWeek   Int?     @map("max_per_week") @db.SmallInt
-  maxPerMonth  Int?     @map("max_per_month") @db.SmallInt
-  maxMinutesPerDay   Int? @map("max_minutes_per_day")
-  maxMinutesPerWeek  Int? @map("max_minutes_per_week")
-  maxMinutesPerMonth Int? @map("max_minutes_per_month")
-  maxPerYear         Int? @map("max_per_year")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  timezone           String   @default("UTC") @db.VarChar(64)
+  maxPerDay          Int?     @map("max_per_day") @db.SmallInt
+  maxPerWeek         Int?     @map("max_per_week") @db.SmallInt
+  maxPerMonth        Int?     @map("max_per_month") @db.SmallInt
+  maxMinutesPerDay   Int?     @map("max_minutes_per_day")
+  maxMinutesPerWeek  Int?     @map("max_minutes_per_week")
+  maxMinutesPerMonth Int?     @map("max_minutes_per_month")
+  maxPerYear         Int?     @map("max_per_year")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("host_profiles")
 }
@@ -1128,19 +1129,19 @@ model HostProfile {
 /// `busy_blocks_host_range_idx` (host, tstzrange(starts_at, ends_at)) in the migration; Prisma's schema
 /// can't show it.
 model BusyBlock {
-  id        BigInt   @id @default(autoincrement())
-  hostId    Int      @map("host_id")
-  kind      Int      @default(1) @db.SmallInt
-  startsAt  DateTime @map("starts_at") @db.Timestamptz(3)
-  endsAt    DateTime @map("ends_at") @db.Timestamptz(3)
+  id          BigInt   @id @default(autoincrement())
+  hostId      Int      @map("host_id")
+  kind        Int      @default(1) @db.SmallInt
+  startsAt    DateTime @map("starts_at") @db.Timestamptz(3)
+  endsAt      DateTime @map("ends_at") @db.Timestamptz(3)
   /// A short private note ("Holiday"), shown only to the host and staff.
-  note      String?  @db.VarChar(80)
+  note        String?  @db.VarChar(80)
   /// Time off: the colleague clients are sent to meanwhile (`users.id`, no foreign key); null = nobody.
-  coverHostId Int?   @map("cover_host_id")
+  coverHostId Int?     @map("cover_host_id")
   /// Kind 2: the `connected_calendars` row it was read from.
-  calendarRef Int?   @map("calendar_ref")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  calendarRef Int?     @map("calendar_ref")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("busy_blocks")
 }
@@ -1307,10 +1308,10 @@ model BookingAttempt {
 
 /// Site-wide booking settings: one row, `id = 1`.
 model PlatformSetting {
-  id                  Int      @id @default(1)
-  guestBookingEnabled Boolean  @default(true) @map("guest_booking_enabled")
+  id                  Int       @id @default(1)
+  guestBookingEnabled Boolean   @default(true) @map("guest_booking_enabled")
   /// People without an account may also book and pay for a paid service.
-  guestPayEnabled     Boolean  @default(false) @map("guest_pay_enabled")
+  guestPayEnabled     Boolean   @default(false) @map("guest_pay_enabled")
   /// Analytics (src/server/analytics.ts): the first and the last day `booking_daily_stats` is built for (days
   /// in `STATS_TIMEZONE`); null = the rollup never ran. Written only by the `stats-rollup` schedule.
   statsFrom           DateTime? @map("stats_from") @db.Date
@@ -1340,15 +1341,15 @@ model PlatformSetting {
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
   /// The Contacts screen's Deals tab. Staff only: never in the public settings answer.
-  dealsEnabled        Boolean  @default(false) @map("deals_enabled")
+  dealsEnabled        Boolean   @default(false) @map("deals_enabled")
   /// A tick box on the booking form: "yes, email me news". Its words are the owner's; empty = ours.
-  newsEnabled         Boolean  @default(false) @map("news_enabled")
-  newsText            String   @default("") @map("news_text") @db.VarChar(200)
+  newsEnabled         Boolean   @default(false) @map("news_enabled")
+  newsText            String    @default("") @map("news_text") @db.VarChar(200)
   /// A tick box on the booking form: one email this many hours (1..48) later when they don't finish.
-  unfinishedEnabled   Boolean  @default(false) @map("unfinished_enabled")
-  unfinishedHours     Int      @default(24) @map("unfinished_hours") @db.SmallInt
-  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  unfinishedEnabled   Boolean   @default(false) @map("unfinished_enabled")
+  unfinishedHours     Int       @default(24) @map("unfinished_hours") @db.SmallInt
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("platform_settings")
 }
@@ -1395,34 +1396,34 @@ model RoleInvite {
 /// or every host. `subject` and `body` hold `{{variable}}` tags the platform fills in per recipient.
 /// `appointment_id` null = every appointment. CHECKs (trigger, recipient, offset, position) in the migration.
 model NotificationRule {
-  id            Int      @id @default(autoincrement())
-  appointmentId Int?     @map("appointment_id")
+  id             Int      @id @default(autoincrement())
+  appointmentId  Int?     @map("appointment_id")
   /// `booked`, `before_start`, `at_start`, `rescheduled`, `ended`, `cancelled`, `no_show`, `requested`, `approved`, `declined`,
   /// `paid`, `refund_owed` or `guests_changed`.
-  trigger       String   @db.VarChar(16)
-  offsetMin     Int      @default(0) @map("offset_min")
+  trigger        String   @db.VarChar(16)
+  offsetMin      Int      @default(0) @map("offset_min")
   /// `guest`, `host` or `address`.
-  recipient     String   @default("guest") @db.VarChar(8)
-  subject       String   @db.VarChar(150)
-  body          String   @db.VarChar(4000)
-  active        Boolean  @default(true)
+  recipient      String   @default("guest") @db.VarChar(8)
+  subject        String   @db.VarChar(150)
+  body           String   @db.VarChar(4000)
+  active         Boolean  @default(true)
   /// A client's reminder with a "Yes, I'm coming" button (`before_start` only).
-  askAttending  Boolean  @default(false) @map("ask_attending")
+  askAttending   Boolean  @default(false) @map("ask_attending")
   /// The site's rating email (`ended`, to the client): one row at most, a partial unique index in the migration. Sent only
   /// while `platform_settings.ratings_enabled`.
-  askRating     Boolean  @default(false) @map("ask_rating")
+  askRating      Boolean  @default(false) @map("ask_rating")
   /// Recipient `address` only: who (`notice_addresses`; it must have confirmed).
-  addressId     Int?     @map("address_id")
+  addressId      Int?     @map("address_id")
   /// "Only if": up to 3 conditions, all true when it is sent (`Condition` in src/lib/automations.ts).
-  conditions    Json     @default("[]") @db.JsonB
+  conditions     Json     @default("[]") @db.JsonB
   /// Written where a `{{answer_<question id>}}` has no answer.
-  answerFallback String  @default("") @map("answer_fallback") @db.VarChar(80)
+  answerFallback String   @default("") @map("answer_fallback") @db.VarChar(80)
   /// Whoever saved it may see clients' addresses: only then does a fixed address get answers that are an email or a phone number.
-  showsContact  Boolean  @default(false) @map("shows_contact")
+  showsContact   Boolean  @default(false) @map("shows_contact")
   /// Its place in the list, lowest first (0–9999).
-  position      Int      @default(0) @db.SmallInt
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  position       Int      @default(0) @db.SmallInt
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   appointment Appointment?    @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
   address     NoticeAddress?  @relation(fields: [addressId], references: [id], onDelete: Restrict)
@@ -1518,6 +1519,9 @@ model Campaign {
   id          Int       @id @default(autoincrement())
   messageId   Int?      @map("message_id")
   onDay       DateTime? @map("on_day") @db.Date
+  /// An email to everybody with a ticket of this event (src/server/event-notices.ts), and why: `moved` or `cancelled`.
+  eventId     Int?      @map("event_id")
+  eventNotice String?   @map("event_notice") @db.VarChar(9)
   subject     String    @db.VarChar(150)
   body        String    @db.VarChar(8000)
   /// `sending`, `sent` or `stopped`.
@@ -1532,9 +1536,11 @@ model Campaign {
   finishedAt  DateTime? @map("finished_at") @db.Timestamptz(3)
 
   message    ContactMessage?     @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  event      Event?              @relation(fields: [eventId], references: [id], onDelete: Cascade)
   recipients CampaignRecipient[]
 
   @@unique([messageId, onDay])
+  @@index([eventId, id])
   @@map("campaigns")
 }
 
@@ -1546,6 +1552,8 @@ model CampaignRecipient {
   firstName  String  @default("") @map("first_name") @db.VarChar(80)
   /// `waiting`, `sent` or `left_out`.
   status     String  @default("waiting") @db.VarChar(8)
+  /// An event's email: the sign-up their own link is for (no foreign key).
+  signupId   Int?    @map("signup_id")
 
   campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
 
@@ -1687,29 +1695,29 @@ model BookingDailyStat {
 /// cleanup deletes the file a day after it was made. At most one `running` per person (partial unique index
 /// `booking_exports_one_running_key` in the migration). CHECKs in the migration.
 model BookingExport {
-  id         Int       @id @default(autoincrement())
-  userId     Int       @map("user_id")
-  /// `bookings` or `contacts`.
-  kind       String    @db.VarChar(10)
-  filter     Json      @default("{}") @db.JsonB
+  id             Int       @id @default(autoincrement())
+  userId         Int       @map("user_id")
+  /// `bookings`, `contacts` or `event` (who signed up for one).
+  kind           String    @db.VarChar(10)
+  filter         Json      @default("{}") @db.JsonB
   /// `all` or `own`, as the requester held it then.
-  scope      String    @db.VarChar(4)
-  fullEmails Boolean   @default(false) @map("full_emails")
+  scope          String    @db.VarChar(4)
+  fullEmails     Boolean   @default(false) @map("full_emails")
   /// `running`, `ready`, `failed` or `expired`.
-  status     String    @default("running") @db.VarChar(8)
-  rows       Int       @default(0)
-  truncated  Boolean   @default(false)
-  fileName   String    @map("file_name") @db.VarChar(120)
-  fileId     String?   @map("file_id") @db.VarChar(32)
-  bytes      Int?
-  error      String?   @db.VarChar(200)
+  status         String    @default("running") @db.VarChar(8)
+  rows           Int       @default(0)
+  truncated      Boolean   @default(false)
+  fileName       String    @map("file_name") @db.VarChar(120)
+  fileId         String?   @map("file_id") @db.VarChar(32)
+  bytes          Int?
+  error          String?   @db.VarChar(200)
   /// `own` exports: the appointments its rows came from that the requester hosted when it was built (the
   /// download refuses once they no longer host one). Empty for `all`.
   appointmentIds Int[]     @map("appointment_ids")
   /// An `own` export of somebody who looks after a team: which team that was (src/server/reach.ts); '' = none.
-  reachKey   String    @default("") @map("reach_key") @db.VarChar(64)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  finishedAt DateTime? @map("finished_at") @db.Timestamptz(3)
+  reachKey       String    @default("") @map("reach_key") @db.VarChar(64)
+  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  finishedAt     DateTime? @map("finished_at") @db.Timestamptz(3)
 
   @@index([userId, id])
   @@index([finishedAt])
@@ -2046,37 +2054,40 @@ model PackageService {
 /// provider's word. A second payment of a single link is kept and owed back (`needs_refund`). Erasing a client clears
 /// `user_id` and `email`. Partial index in the migration: `sales_needs_refund_idx`.
 model Sale {
-  id          Int       @id @default(autoincrement())
-  /// `LINK` or `PACKAGE`: exactly one of the two ids below. CHECK in the migration.
-  kind        String    @db.VarChar(7)
-  payLinkId   Int?      @map("pay_link_id")
-  packageId   Int?      @map("package_id")
+  id            Int       @id @default(autoincrement())
+  /// `LINK`, `PACKAGE` or `EVENT`: exactly one of the three ids below. CHECK in the migration.
+  kind          String    @db.VarChar(7)
+  payLinkId     Int?      @map("pay_link_id")
+  packageId     Int?      @map("package_id")
+  eventSignupId Int?      @map("event_signup_id")
   /// The buyer's account (`users.id`, no foreign key); null = they paid without one.
-  userId      Int?      @map("user_id")
-  email       String?   @db.VarChar(254)
-  title       String    @db.VarChar(120)
-  priceKey    String    @map("price_key") @db.VarChar(63)
-  amountMinor Int       @map("amount_minor")
-  currency    String    @db.Char(3)
+  userId        Int?      @map("user_id")
+  email         String?   @db.VarChar(254)
+  title         String    @db.VarChar(120)
+  priceKey      String    @map("price_key") @db.VarChar(63)
+  amountMinor   Int       @map("amount_minor")
+  currency      String    @db.Char(3)
   /// The way to pay the buyer chose, where there are several.
-  gateway     String?   @db.VarChar(40)
+  gateway       String?   @db.VarChar(40)
   /// `OPEN`, `PAID`, `FAILED` or `REFUNDED`.
-  status      String    @default("OPEN") @db.VarChar(8)
-  checkoutId  String?   @unique @map("checkout_id") @db.VarChar(80)
-  paidAt      DateTime? @map("paid_at") @db.Timestamptz(3)
-  needsRefund Boolean   @default(false) @map("needs_refund")
-  refundedAt  DateTime? @map("refunded_at") @db.Timestamptz(3)
-  erasedAt    DateTime? @map("erased_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  status        String    @default("OPEN") @db.VarChar(8)
+  checkoutId    String?   @unique @map("checkout_id") @db.VarChar(80)
+  paidAt        DateTime? @map("paid_at") @db.Timestamptz(3)
+  needsRefund   Boolean   @default(false) @map("needs_refund")
+  refundedAt    DateTime? @map("refunded_at") @db.Timestamptz(3)
+  erasedAt      DateTime? @map("erased_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   payLink           PayLink?           @relation(fields: [payLinkId], references: [id], onDelete: Restrict)
   package           Package?           @relation(fields: [packageId], references: [id], onDelete: Restrict)
+  eventSignup       EventSignup?       @relation(fields: [eventSignupId], references: [id], onDelete: Restrict)
   clientPackage     ClientPackage?
   providerCheckouts ProviderCheckout[]
 
   @@index([payLinkId, id])
   @@index([packageId, id])
+  @@index([eventSignupId, id])
   @@index([userId, id])
   @@index([email])
   @@map("sales")
@@ -2485,4 +2496,117 @@ model RoutingEntry {
   @@index([formId, id])
   @@index([createdAt])
   @@map("routing_entries")
+}
+
+/// Something with a date that people sign up for (`/events/<slug>/`, src/server/events.ts): not a service, nobody's calendar.
+model Event {
+  id           Int       @id @default(autoincrement())
+  slug         String    @unique @db.VarChar(100)
+  title        String    @db.VarChar(120)
+  description  String    @default("") @db.VarChar(5000)
+  bannerFileId String?   @unique @map("banner_file_id") @db.VarChar(64)
+  bannerUrl    String?   @map("banner_url") @db.VarChar(1000)
+  startsAt     DateTime  @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime  @map("ends_at") @db.Timestamptz(3)
+  timezone     String    @db.VarChar(64)
+  /// `ADDRESS` (shown to everybody), `LINK` (only on the ticket page) or `ROOM` (the site's own webinar room).
+  placeKind    String    @map("place_kind") @db.VarChar(7)
+  placeValue   String    @default("") @map("place_value") @db.VarChar(500)
+  /// Sign-up: from when (null = now), until when (null = the start).
+  opensAt      DateTime? @map("opens_at") @db.Timestamptz(3)
+  closesAt     DateTime? @map("closes_at") @db.Timestamptz(3)
+  /// Over all kinds of ticket; null = no limit.
+  seats        Int?
+  /// `DRAFT`, `LIVE` or `CANCELLED`.
+  status       String    @default("DRAFT") @db.VarChar(9)
+  cancelledAt  DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  /// The room, once staff started it; null again when the event moves.
+  meetingId    String?   @map("meeting_id") @db.VarChar(64)
+  /// +1 on each change of time or place and on cancelling: the calendar file's SEQUENCE.
+  version      Int       @default(0)
+  /// `users.id`, no foreign key.
+  createdById  Int       @map("created_by_id")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  banner    BannerFile?       @relation(fields: [bannerFileId], references: [fileId], onDelete: SetNull)
+  agenda    EventAgendaItem[]
+  kinds     EventTicketKind[]
+  signups   EventSignup[]
+  campaigns Campaign[]
+
+  @@index([status, endsAt])
+  @@index([createdById])
+  @@map("events")
+}
+
+model EventAgendaItem {
+  eventId  Int      @map("event_id")
+  position Int
+  startsAt DateTime @map("starts_at") @db.Timestamptz(3)
+  title    String   @db.VarChar(160)
+  speaker  String   @default("") @db.VarChar(120)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([eventId, position])
+  @@map("event_agenda")
+}
+
+model EventTicketKind {
+  id           Int     @id @default(autoincrement())
+  eventId      Int     @map("event_id")
+  position     Int
+  name         String  @db.VarChar(60)
+  /// Null = free.
+  priceKey     String? @map("price_key") @db.VarChar(63)
+  /// Null = as many as the event has; 0 = not sold any more.
+  seats        Int?
+  maxPerPerson Int     @default(1) @map("max_per_person")
+
+  event   Event         @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  signups EventSignup[]
+
+  @@index([eventId, position], map: "event_ticket_kinds_event_id_idx")
+  @@map("event_ticket_kinds")
+}
+
+/// One person's tickets of one kind. Seats taken = CONFIRMED, and HELD until `holdExpiresAt`; counted with the event's row locked.
+model EventSignup {
+  id            Int       @id @default(autoincrement())
+  eventId       Int       @map("event_id")
+  kindId        Int       @map("kind_id")
+  /// `users.id`, no foreign key; null = without an account.
+  userId        Int?      @map("user_id")
+  name          String    @db.VarChar(80)
+  email         String?   @db.VarChar(254)
+  quantity      Int
+  /// `HELD` (being paid), `CONFIRMED` or `CANCELLED`.
+  status        String    @db.VarChar(9)
+  holdExpiresAt DateTime? @map("hold_expires_at") @db.Timestamptz(3)
+  /// `expired`, `left` (they let it go), `full` (paid too late), `refunded`, `staff` or `event`.
+  cancelReason  String?   @map("cancel_reason") @db.VarChar(8)
+  cancelledAt   DateTime? @map("cancelled_at") @db.Timestamptz(3)
+  /// Read at the door.
+  code          String    @unique @db.VarChar(12)
+  /// How many of them came in.
+  arrived       Int       @default(0)
+  arrivedAt     DateTime? @map("arrived_at") @db.Timestamptz(3)
+  /// The email that is due (`confirmed`, `cancelled`, `refund`) and from when it may be sent (a sender claims it).
+  tell          String?   @db.VarChar(9)
+  tellAt        DateTime? @map("tell_at") @db.Timestamptz(3)
+  erasedAt      DateTime? @map("erased_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  event Event           @relation(fields: [eventId], references: [id], onDelete: Restrict)
+  kind  EventTicketKind @relation(fields: [kindId], references: [id], onDelete: Restrict)
+  sales Sale[]
+
+  @@index([eventId, status])
+  @@index([eventId, id])
+  @@index([kindId])
+  @@index([email])
+  @@index([userId])
+  @@map("event_signups")
 }

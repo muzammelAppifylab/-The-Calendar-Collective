@@ -7,10 +7,11 @@
     "stats-rollup": {"retries": 3, "concurrency": 1},
     "calendar-sync": {"retries": 0, "concurrency": 1},
     "booking-exports": {"retries": 2, "concurrency": 1},
-    "contact-emails": {"retries": 1, "concurrency": 1}
+    "contact-emails": {"retries": 1, "concurrency": 1},
+    "event-emails": {"retries": 1, "concurrency": 2}
   },
   "schedules": {
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, wake the booking outbox, purge old notices, links, webhook deliveries and day-old CSV exports; go on with emails to contacts, start the automatic ones, the monthly summary"},
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Free unpaid holds, queue missed confirmations again, wake the booking outbox, purge old notices, links, webhook deliveries and day-old CSV exports; go on with emails to contacts, start the automatic ones, the monthly summary; let go of event seats nobody paid for"},
     "stats-rollup": {"every": "day", "at": "04:00", "tz": "UTC", "label": "Analytics: count yesterday's bookings, cancellations, moves and no-shows"}
   }
 }

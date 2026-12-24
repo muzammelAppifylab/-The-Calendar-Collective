@@ -1,0 +1,134 @@
+---
+/**
+ * `/events/<slug>/`: one event, its programme and its sign-up. Rendered on request from `GET /site-api/events/by-slug/:slug`:
+ * an unknown event or a draft is a 404, a database outage a 503. Seats are counted now, so nothing keeps this page.
+ * Where an online event is, is never here: only on the page of somebody's own ticket.
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+import '../../styles/event-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import SignUp from '../../components/events/SignUp.astro';
+import Icon from '../../components/home/Icon.astro';
+import NotFound from '../../components/NotFound.astro';
+import TestModeBadge from '../../components/payments/TestModeBadge.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {eventDay, eventHour, type EventPage, eventWhen, placeText, zoneText} from '../../lib/events';
+import {backend, read} from '../../server/backend';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+const slug = Astro.params.slug ?? '';
+const api = backend(Astro.request);
+const [{site, viewer}, answer, settings] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  api.events['by-slug'][':slug'].$get({param: {slug}}).catch(() => null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const own = settings?.settings;
+const event = answer?.ok ? ((await read<{event: EventPage}>(Promise.resolve(answer)))?.event ?? null) : null;
+const missing = !event && answer?.status === 404;
+if (!event) {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+
+const when = event ? eventWhen(event.startsAt, event.endsAt, event.timezone) : '';
+/** The programme by day, when it has more than one. */
+const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.timezone)))] : [];
+---
+
+{
+  event ? (
+    <Base
+      site={site}
+      viewer={viewer}
+      title={event.title}
+      description={`${when} (${zoneText(event.timezone)}). ${placeText(event.place)}. ${event.free ? 'Free' : 'Tickets on sale'}.`}
+      noindex={event.state === 'over' || event.state === 'cancelled'}
+      privacyUrl={own?.privacyUrl}
+      image={event.banner}
+      theme={themeAttr(own?.bookingTheme)}>
+      <main id="main" tabindex="-1" class="book-page host-page">
+        <div class="wrap">
+          {!event.free && event.state === 'open' && <TestModeBadge />}
+          {event.banner && <img class="bk-banner ev-banner" src={event.banner} alt="" width="1600" height="400" decoding="async" fetchpriority="high" />}
+          <div class="book-panel host-panel">
+            <header>
+              <h1 class="host-name">{event.title}</h1>
+              <ul class="ev-facts">
+                <li><Icon name="calendar" size={16} /> <span>{when} ({zoneText(event.timezone)})</span></li>
+                {event.place.kind !== 'ADDRESS' && <li class="ev-local muted" data-local-from={event.startsAt} data-local-to={event.endsAt} data-local-zone={event.timezone} hidden />}
+                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? event.place.text : 'Online. The link is on your ticket.'}</span></li>
+              </ul>
+            </header>
+
+            <section aria-labelledby="ticket-title">
+              <h2 id="ticket-title" class="bk-step-title">Tickets</h2>
+              <SignUp event={event} signedIn={viewer.state === 'user'} />
+            </section>
+
+            {event.description && (
+              <section aria-labelledby="about-title">
+                <h2 id="about-title" class="bk-step-title">About</h2>
+                <p class="ev-text">{event.description}</p>
+              </section>
+            )}
+
+            {event.agenda.length > 0 && (
+              <section aria-labelledby="programme-title">
+                <h2 id="programme-title" class="bk-step-title">Programme</h2>
+                {days.map(day => (
+                  <>
+                    {days.length > 1 && <h3 class="ev-day">{day}</h3>}
+                    <ol class="ev-programme">
+                      {event.agenda.filter(row => eventDay(row.at, event.timezone) === day).map(row => (
+                        <li>
+                          <time class="num" datetime={row.at}>{eventHour(row.at, event.timezone)}</time>
+                          <span>
+                            {row.title}
+                            {row.speaker && <span class="ev-speaker">{row.speaker}</span>}
+                          </span>
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                ))}
+              </section>
+            )}
+            <ContactLine contact={own} />
+          </div>
+        </div>
+      </main>
+    </Base>
+  ) : missing ? (
+    <Base site={site} viewer={viewer} title="Page not found" noindex>
+      <NotFound site={site} />
+    </Base>
+  ) : (
+    <Base site={site} viewer={viewer} title="Not available right now" noindex>
+      <main id="main" tabindex="-1" class="wrap narrow section center">
+        <p class="t-label">Events</p>
+        <h1 class="t-display-m">This page is not available right now</h1>
+        <p class="lede">Something went wrong on our side. Try again in a minute.</p>
+        <p><a class="button" href="/">Home</a></p>
+      </main>
+    </Base>
+  )
+}
+
+<script>
+  import {bindEventForm, showLocalTimes} from '../../lib/event-form';
+
+  document.addEventListener('astro:page-load', () => {
+    showLocalTimes();
+    const form = document.querySelector<HTMLFormElement>('[data-event-form]');
+    if (form) bindEventForm(form);
+  });
+</script>

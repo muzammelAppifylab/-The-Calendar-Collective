@@ -13,6 +13,7 @@ import '../../styles/host-page.css';
 import Icon from '../../components/home/Icon.astro';
 import Base from '../../layouts/Base.astro';
 import {durationsText, locationIcon, locationsText} from '../../lib/booking';
+import type {EventCard} from '../../lib/events';
 import {priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
 import {listPrices} from '../../platform/payments';
@@ -23,10 +24,11 @@ export const prerender = false;
 
 const api = backend(Astro.request);
 // In PARALLEL: none depends on the visitor, or on each other. `selling`: the owner's own provider's prices.
-const [{site, viewer}, found, selling] = await Promise.all([
+const [{site, viewer}, found, selling, events] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   read<{services: ServiceListItem[]}>(api.services.$get()).catch(() => null),
   read<{provider: string; prices: ShownPrice[]}>(api.payments.selling.$get()).catch(() => null),
+  read<{events: EventCard[]}>(api.events.$get()).catch(() => null),
 ]);
 const services = found?.services ?? null;
 if (!services) {
@@ -85,6 +87,11 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
                 </ul>
               </section>
             )}
+            {events?.events.length ? (
+              <p>
+                <a href="/events/" data-astro-prefetch>See our events</a>
+              </p>
+            ) : null}
           </div>
         </div>
       </main>

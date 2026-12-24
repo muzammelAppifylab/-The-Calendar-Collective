@@ -1,8 +1,11 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
+import {kickTicketEmails} from './event-notices';
+import {dropSignUp, lockSignUp, paySeats} from './events';
 
 /**
- * Money for something else than a booking: a payment link (`pay_links`) or a package of visits (`packages`). One `sales`
+ * Money for something else than a booking: a payment link (`pay_links`), a package of visits (`packages`) or tickets of an
+ * event (`event_signups`). One `sales`
  * row per payment, made by OUR server with the catalogue's price before the buyer pays (src/server/sale-checkout.ts), and
  * settled here whoever took the money: the built-in checkout (`checkout_id` = `pcs_…`) or the owner's own provider
  * (`ppc_<provider_checkouts.id>`).
@@ -25,6 +28,7 @@ type SaleRow = {
   kind: string;
   pay_link_id: number | null;
   package_id: number | null;
+  event_signup_id: number | null;
   user_id: number | null;
   title: string;
   price_key: string;
@@ -44,10 +48,12 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
     where: {OR: [{checkoutId: paid.checkoutId}, ...(named ? [{id: named}] : [])]},
     // The one with this checkout first, when a lost write left two.
     orderBy: {checkoutId: {sort: 'asc', nulls: 'last'}},
-    select: {id: true, payLinkId: true},
+    select: {id: true, payLinkId: true, eventSignupId: true},
   });
   if (!found) return;
   await db.$transaction(async tx => {
+    // Tickets: the event's row and the sign-up's first (events.ts).
+    const seats = found.eventSignupId ? await lockSignUp(tx, found.eventSignupId) : null;
     // The link's row first, then the sale's: everybody takes them in this order.
     const link = found.payLinkId ? (await tx.$queryRaw<{reusable: boolean}[]>`SELECT "reusable" FROM "pay_links" WHERE "id" = ${found.payLinkId} FOR UPDATE`)[0] : undefined;
     const [sale] = await tx.$queryRaw<SaleRow[]>`SELECT * FROM "sales" WHERE "id" = ${found.id} FOR UPDATE`;
@@ -57,7 +63,7 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
     const values = {amountMinor: paid.amountMinor, currency: paid.currency, status: 'PAID', paidAt: new Date()};
     if (settled) {
       await tx.sale.createMany({
-        data: [{...values, kind: sale.kind, payLinkId: sale.pay_link_id, packageId: sale.package_id, userId: sale.user_id, email: sale.erased_at ? null : (paid.email ?? null), title: sale.title, priceKey: sale.price_key, gateway: sale.gateway, checkoutId: paid.checkoutId, needsRefund: true}],
+        data: [{...values, kind: sale.kind, payLinkId: sale.pay_link_id, packageId: sale.package_id, eventSignupId: sale.event_signup_id, userId: sale.user_id, email: sale.erased_at ? null : (paid.email ?? null), title: sale.title, priceKey: sale.price_key, gateway: sale.gateway, checkoutId: paid.checkoutId, needsRefund: true}],
         skipDuplicates: true,
       });
       return;
@@ -68,9 +74,10 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
         : false;
     // A package belongs to an account: one erased while it was being paid has nobody to give the visits to.
     const nobody = sale.kind === 'PACKAGE' && sale.user_id === null;
+    const noSeats = seats ? await paySeats(tx, seats) : false;
     await tx.$executeRaw`
       UPDATE "sales" SET "status" = 'PAID', "paid_at" = now(), "checkout_id" = ${paid.checkoutId}, "amount_minor" = ${paid.amountMinor}, "currency" = ${paid.currency},
-        "email" = CASE WHEN "erased_at" IS NULL THEN COALESCE("email", ${paid.email?.toLowerCase() ?? null}) END, "needs_refund" = ${twice || nobody}, "updated_at" = now()
+        "email" = CASE WHEN "erased_at" IS NULL THEN COALESCE("email", ${paid.email?.toLowerCase() ?? null}) END, "needs_refund" = ${twice || nobody || noSeats}, "updated_at" = now()
       WHERE "id" = ${sale.id}`;
     if (sale.kind === 'PACKAGE' && !nobody) {
       await tx.$executeRaw`
@@ -85,6 +92,7 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
         INSERT INTO "package_entries" ("client_package_id", "kind", "delta") SELECT "id", 'BOUGHT', "visits" FROM cp`;
     }
   });
+  if (found.eventSignupId) await kickTicketEmails(found.eventSignupId);
 }
 
 /** This payment failed, or its checkout ran out. Paid after all, later: `settleSale` still takes it. */
@@ -93,10 +101,32 @@ export async function failSale(db: Pick<PrismaClient, 'sale'>, checkoutId: strin
 }
 
 /**
- * All of it went back (the provider said so, or staff marked it: `byId`). What is left of its package stops. False: there
- * is no such payment, or it was marked before.
+ * All of it went back (the provider said so, or staff marked it: `byId`). What is left of its package stops, and a ticket
+ * nothing else pays for is cancelled, its seats free again (a ticket of an event that is over stays as it was). False: there is
+ * no such payment, or it was marked before.
  */
 export async function refundSale(db: PrismaClient, which: {checkoutId: string} | {id: number}, byId: number | null = null): Promise<boolean> {
+  const found = await db.sale.findFirst({where: which, select: {eventSignupId: true}});
+  if (!found) return false;
+  const signUpId = found.eventSignupId;
+  if (!signUpId) return markRefunded(db, which, byId);
+  const {marked, dropped} = await db.$transaction(async tx => {
+    // The event's row, the sign-up's, then the sale's: as whoever settles a payment.
+    const seats = await lockSignUp(tx, signUpId);
+    if (!(await markRefunded(tx, which, byId))) return {marked: false, dropped: false};
+    // Whose ticket it was asked to be forgotten; the address stayed only for this refund (erase.ts).
+    if (seats?.signUp.erased_at) await tx.sale.updateMany({where: {eventSignupId: signUpId, status: 'REFUNDED'}, data: {email: null, userId: null, erasedAt: seats.signUp.erased_at}});
+    if (!seats || seats.signUp.status === 'CANCELLED' || seats.event.ends_at <= new Date()) return {marked: true, dropped: false};
+    // Paid twice and one went back: the other one still pays for the ticket.
+    if (await tx.sale.findFirst({where: {eventSignupId: signUpId, status: 'PAID', needsRefund: false}, select: {id: true}})) return {marked: true, dropped: false};
+    await dropSignUp(tx, seats.signUp, 'refunded');
+    return {marked: true, dropped: true};
+  });
+  if (dropped) await kickTicketEmails(signUpId);
+  return marked;
+}
+
+async function markRefunded(db: Pick<PrismaClient, '$queryRaw'>, which: {checkoutId: string} | {id: number}, byId: number | null): Promise<boolean> {
   const where = 'id' in which ? Prisma.sql`"id" = ${which.id} AND "status" = 'PAID'` : Prisma.sql`"checkout_id" = ${which.checkoutId}`;
   const [row] = await db.$queryRaw<{id: number}[]>`
     WITH s AS (

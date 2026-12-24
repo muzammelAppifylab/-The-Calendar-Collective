@@ -10,7 +10,7 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {PERMISSIONS} from '../permissions';
 
 /**
- * The picture above a service's booking page (docs/API.md has every request and answer): a PUBLIC file of the site's
+ * The picture above a service's booking page, or an event's (docs/API.md has every request and answer): a PUBLIC file of the site's
  * storage (`docs/agent/files.md`). `site:appointment:manage`, or `manage_own`.
  *   POST /site-api/banners                    {name, contentType, size} → 201 {fileId, upload}: the browser PUTs the file
  *   POST /site-api/banners/:fileId/complete   the uploader's own → {banner: {fileId, url}}
@@ -36,7 +36,7 @@ type BannerWrite = {bannerFileId?: string | null; bannerUrl?: string | null};
 export async function bannerFor(db: PrismaClient, fileId: string | null | undefined, me: number, current: string | null): Promise<BannerWrite | null> {
   if (fileId === undefined || fileId === current) return {};
   if (fileId === null) return {bannerFileId: null, bannerUrl: null};
-  const file = await db.bannerFile.findFirst({where: {fileId, uploadedBy: me, url: {not: null}, appointment: null}, select: {url: true}});
+  const file = await db.bannerFile.findFirst({where: {fileId, uploadedBy: me, url: {not: null}, appointment: null, event: null}, select: {url: true}});
   return file ? {bannerFileId: fileId, bannerUrl: file.url} : null;
 }
 
@@ -44,9 +44,9 @@ export async function bannerFor(db: PrismaClient, fileId: string | null | undefi
 export async function dropBanners(db: PrismaClient, requestUrl: string, fileIds: string[]): Promise<void> {
   for (const fileId of fileIds) {
     try {
-      if (await db.bannerFile.findFirst({where: {fileId, appointment: {isNot: null}}, select: {fileId: true}})) continue;
+      if (await db.bannerFile.findFirst({where: {fileId, OR: [{appointment: {isNot: null}}, {event: {isNot: null}}]}, select: {fileId: true}})) continue;
       const gone = await bannerDeps.deleteFile(requestUrl, fileId);
-      if (gone.ok || gone.status === 404) await db.bannerFile.deleteMany({where: {fileId, appointment: null}});
+      if (gone.ok || gone.status === 404) await db.bannerFile.deleteMany({where: {fileId, appointment: null, event: null}});
     } catch (error) {
       console.error(`banner not deleted: ${error instanceof Error ? error.message : 'unknown'}`);
     }
@@ -71,7 +71,7 @@ export const bannerRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const waiting = await db.bannerFile.findMany({
-      where: {uploadedBy: me, appointment: null},
+      where: {uploadedBy: me, appointment: null, event: null},
       select: {fileId: true, createdAt: true},
       orderBy: {createdAt: 'asc'},
       take: WAITING_MAX,

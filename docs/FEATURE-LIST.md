@@ -133,7 +133,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 | [ ] | K7 | Client chooses several hosts in one link | Missing | M | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K13 | Each rotating host has their own place or link | Missing | S | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K15 | Waiting list | Missing | M | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet |
-| [ ] | K16 | Events with a sign-up page, agenda and tickets | Missing | L |  |
+| [ ] | K16 | Events with a sign-up page, agenda and tickets | Missing | L | Built on `feat/events`, not merged or tried on a real site yet |
 | [ ] | K29 | Give one host more bookings than another, by percent | Partly | S | Built on `feat/recurring-and-teams`, not merged or tried on a real site yet |
 | [ ] | K63 | A room without a booking | Missing | S | Built on `feat/polls-waitlist-events`, not merged or tried on a real site yet; a real room needs the owner's meetings package |
 

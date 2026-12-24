@@ -26,7 +26,7 @@ import {parseAdminFilter} from '../booking-queries';
 import {parseContactFilter} from '../contact-queries';
 
 /**
- * CSV exports of the Bookings and Contacts lists (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md; the job:
+ * CSV exports of the Bookings and Contacts lists, and of who comes to an event (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md; the job:
  * src/server/exports.ts).
  *
  *   POST /site-api/exports                {kind, filter}  → 202 {export}: the file is made by a job
@@ -67,8 +67,12 @@ const asStrings = (value: unknown): Record<string, string> => {
 const startBody = validator('json', (value, c) => {
   const v = (value ?? {}) as {kind?: unknown; filter?: unknown};
   const kind = typeof v.kind === 'string' && (EXPORT_KINDS as readonly string[]).includes(v.kind) ? (v.kind as ExportKind) : null;
-  if (!kind) return c.json(invalid({kind: 'Choose bookings or contacts.'}), 422);
+  if (!kind) return c.json(invalid({kind: 'Choose bookings, contacts or an event.'}), 422);
   const raw = asStrings(v.filter);
+  if (kind === 'event') {
+    const filter: Record<string, string> = {eventId: String(idOf(raw.eventId ?? ''))};
+    return {kind, filter};
+  }
   if (kind === 'contacts') {
     const f = parseContactFilter(raw);
     if ('fields' in f) return c.json(invalid(f.fields), 422);
@@ -122,6 +126,8 @@ export const exportRoutes = new Hono()
     const me = c.var.viewer.id!;
     const [scope, full] = await Promise.all([exportScope(c), can(c, PERMISSIONS.BOOKING_EMAILS)]);
     if (scope === 'none') return c.json(problem('forbidden', 'You do not have access to this.'), 403);
+    const event = kind === 'event' ? await db.event.findFirst({where: {id: Number(filter.eventId), ...(scope === 'all' ? {} : {createdById: me})}, select: {slug: true}}) : null;
+    if (kind === 'event' && !event) return c.json(problem('not_found', 'No such event.'), 404);
     // ONE statement: a running export past its time is marked failed, then the new one is saved unless one is
     // still running (the partial unique index decides, even for two requests in the same instant) or ten were
     // made in the last hour.
@@ -132,7 +138,7 @@ export const exportRoutes = new Hono()
         RETURNING "id"
       )
       INSERT INTO "booking_exports" ("user_id", "kind", "filter", "scope", "full_emails", "file_name")
-      SELECT ${me}, ${kind}, ${JSON.stringify(filter)}::jsonb, ${scope}, ${full}, ${exportFileName(kind, new Date())}
+      SELECT ${me}, ${kind}, ${JSON.stringify(filter)}::jsonb, ${scope}, ${full}, ${exportFileName(kind, new Date(), event?.slug)}
       WHERE (SELECT count(*) FROM stale) >= 0
         AND (SELECT count(*) FROM "booking_exports" e WHERE e."user_id" = ${me} AND e."created_at" > now() - interval '1 hour') < ${PER_HOUR}
       ON CONFLICT ("user_id") WHERE "status" = 'running' DO NOTHING
@@ -161,7 +167,7 @@ export const exportRoutes = new Hono()
 
   .get('/latest', ...guards, async c => {
     const kind = c.req.query('kind');
-    if (!kind || !(EXPORT_KINDS as readonly string[]).includes(kind)) return c.json(invalid({kind: 'Choose bookings or contacts.'}), 422);
+    if (!kind || !(EXPORT_KINDS as readonly string[]).includes(kind)) return c.json(invalid({kind: 'Choose bookings, contacts or an event.'}), 422);
     // ONE read, on the `[userId, id]` index.
     const latest = await newestExport(c.var.db, {userId: c.var.viewer.id!, kind});
     const row = latest ? asSeen(latest) : null;

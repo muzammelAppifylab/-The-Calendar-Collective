@@ -26,12 +26,15 @@ export interface Way {
   /** The owner's own provider: its stored price. Null = the built-in payments. */
   own: ProviderPriceRow | null;
   gateway: string | null;
+  /** How many of it (an event's tickets); everything else is one. */
+  quantity: number;
 }
 
 /** What `priceKey` costs now and how it is paid, or the answer that stops it (choose a way to pay, not for sale). */
-export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, chosen: string | null): Promise<Way | Response> {
+export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, chosen: string | null, quantity = 1): Promise<Way | Response> {
   const gone = () => c.json(problem('price_unavailable', 'This can’t be paid right now. Try again later, or contact us.'), 409);
   const picked = await pickedProvider(db);
+  if (picked && quantity > maxPerSale(picked.provider)) return c.json(problem('one_at_a_time', 'Tickets are paid one at a time here. Choose one, then sign up again for the next.'), 409);
   let own: ProviderPriceRow | null = null;
   let price: PriceOption | undefined;
   if (picked) {
@@ -55,11 +58,14 @@ export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, c
     if (ways.ok && ways.data.length > 1) return c.json({...problem('choose_gateway', 'Choose how to pay.'), gateways: ways.data}, 409);
     if (ways.ok && ways.data.length === 1) gateway = ways.data[0]!.slug;
   }
-  return {price, own, gateway};
+  return {price, own, gateway, quantity};
 }
 
-type Target = {payLinkId: number} | {packageId: number; userId: number};
-const targetOf = (t: Target) => ('payLinkId' in t ? {payLinkId: t.payLinkId} : {packageId: t.packageId, userId: t.userId});
+/** Ezypay charges a price once: it can't be told "three of these". */
+export const maxPerSale = (provider: string | null | undefined) => (provider === 'ezypay' ? 1 : 99);
+
+type Target = {payLinkId: number} | {packageId: number; userId: number} | {eventSignupId: number; userId: number | null};
+const targetOf = (t: Target) => ('payLinkId' in t ? {payLinkId: t.payLinkId} : 'packageId' in t ? {packageId: t.packageId, userId: t.userId} : {eventSignupId: t.eventSignupId, userId: t.userId});
 
 /**
  * The sale of this attempt, in the caller's transaction and behind the caller's lock: the one still open for the same
@@ -67,10 +73,11 @@ const targetOf = (t: Target) => ('payLinkId' in t ? {payLinkId: t.payLinkId} : {
  */
 export async function takeSale(tx: Prisma.TransactionClient, target: Target, way: Way, o: {title: string; email: string | null; fresh?: boolean}): Promise<number> {
   const {price, own, gateway} = way;
+  const amountMinor = price.amountCents * way.quantity;
   if (!o.fresh) {
     const open = await tx.sale.findFirst({
       where: {
-        ...targetOf(target), status: 'OPEN', priceKey: price.key, amountMinor: price.amountCents, currency: price.currency, gateway, createdAt: {gt: new Date(Date.now() - REUSE_MS)},
+        ...targetOf(target), status: 'OPEN', priceKey: price.key, amountMinor, currency: price.currency, gateway, createdAt: {gt: new Date(Date.now() - REUSE_MS)},
         ...(own ? {providerCheckouts: {some: {status: 'open', priceId: own.id}}} : {providerCheckouts: {none: {}}}),
       },
       orderBy: {id: 'desc'},
@@ -80,7 +87,7 @@ export async function takeSale(tx: Prisma.TransactionClient, target: Target, way
   }
   const sale = await tx.sale.create({
     data: {
-      ...targetOf(target), kind: 'payLinkId' in target ? 'LINK' : 'PACKAGE', title: o.title, email: o.email, priceKey: price.key, amountMinor: price.amountCents, currency: price.currency, gateway,
+      ...targetOf(target), kind: 'payLinkId' in target ? 'LINK' : 'packageId' in target ? 'PACKAGE' : 'EVENT', title: o.title, email: o.email, priceKey: price.key, amountMinor, currency: price.currency, gateway,
     },
     select: {id: true},
   });
@@ -105,7 +112,7 @@ export async function openSale(c: Context, db: PrismaClient, saleId: number, way
     const id = bookingCheckoutId(row.id);
     // The page itself takes the buyer back; `checkout=` closes the payment window (notifyPaymentOpener).
     const back = `${new URL(c.req.url).origin}${o.returnPath}?checkout=${id}`;
-    const started = await openAtProvider(db, {checkoutId: row.id, price: way.own, gateway: way.gateway, successUrl: back, cancelUrl: back});
+    const started = await openAtProvider(db, {checkoutId: row.id, price: way.own, quantity: way.quantity, gateway: way.gateway, successUrl: back, cancelUrl: back});
     if (!started.ok) {
       await failSale(db, id);
       return failed(started.status);
@@ -115,6 +122,7 @@ export async function openSale(c: Context, db: PrismaClient, saleId: number, way
   const email = o.buyer?.email ?? o.email;
   const started = await createCheckout(c.req.url, {
     price: way.price.key,
+    ...(way.quantity > 1 ? {quantity: way.quantity} : {}),
     successPath: o.returnPath,
     cancelPath: o.returnPath,
     metadata: {saleId: String(saleId)},

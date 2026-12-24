@@ -1,9 +1,9 @@
 /**
- * CSV exports of the Bookings and Contacts lists (docs/CALENDLY-PARITY-DESIGN.md step 2.9): the shapes shared by
+ * CSV exports of the Bookings and Contacts lists and of who comes to an event (docs/CALENDLY-PARITY-DESIGN.md step 2.9): the shapes shared by
  * the route (`src/server/routes/exports.ts`), the job (`src/server/exports.ts`) and the dashboard. Browser-safe.
  */
 
-export const EXPORT_KINDS = ['bookings', 'contacts'] as const;
+export const EXPORT_KINDS = ['bookings', 'contacts', 'event'] as const;
 export type ExportKind = (typeof EXPORT_KINDS)[number];
 
 export const EXPORT_LIMITS = {
@@ -46,6 +46,11 @@ export interface BookingsExportFilter {
   hostId?: string;
   needs?: string;
   search?: string;
+}
+
+/** `event`: whose list. */
+export interface EventExportFilter {
+  eventId?: string;
 }
 
 /** The Contacts list's filter, as `GET /site-api/contacts` takes it. */

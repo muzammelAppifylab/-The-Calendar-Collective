@@ -154,3 +154,7 @@ a.team-person:focus-visible {
     padding: var(--space-4);
   }
 }
+
+.host-item-facts svg {
+  flex: none;
+}

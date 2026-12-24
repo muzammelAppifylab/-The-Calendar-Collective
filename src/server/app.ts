@@ -8,6 +8,7 @@ import {getDb} from '../platform/db';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
+import {forgetTickets} from './erase';
 import {mobileRoutes} from './mobile';
 import {mcp} from './public-api/mcp';
 import {publicApi} from './public-api/v1';
@@ -36,6 +37,8 @@ import {bookingRoutes} from './routes/bookings';
 import {calendarRoutes} from './routes/calendars';
 import {contactRoutes} from './routes/contacts';
 import {exportRoutes} from './routes/exports';
+import {eventAdminRoutes} from './routes/event-admin';
+import {eventRoutes} from './routes/events';
 import {embedBookingRoutes} from './routes/embed-bookings';
 import {groupRoutes} from './routes/groups';
 import {hostTagRoutes} from './routes/host-tags';
@@ -96,6 +99,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /bookings/...  paid at the location                     routes/booking-money.ts
  *   *    /packages/...          prepaid visits                       routes/packages.ts
  *   *    /pay/..., /pay-links/...  payment links                 routes/pay-links.ts
+ *   *    /events/...    events, sign-up, a ticket's own page     routes/events.ts; staff: /events/admin/... routes/event-admin.ts
  *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
  *   *    /blocked-clients who may not book online                routes/blocked-clients.ts
  *   POST /banners/...   the picture above a service's booking page routes/banners.ts
@@ -123,7 +127,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|pay|poll|rate|room-invite|waiting)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|pay|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -174,6 +178,16 @@ export const app = new Hono()
     if (c.req.method !== 'PATCH' || !c.res.ok) return;
     const [db, viewer] = [getDb(), await getViewer(c.req.raw)];
     if (db && viewer.id) await clearHostCaches(db, viewer.id);
+  })
+  // They deleted their account: their name and address leave their event tickets too (platform route, our tables).
+  .use('/auth/delete-account', async (c, next) => {
+    const {id, email, emailVerified} = await getViewer(c.req.raw);
+    await next();
+    const db = getDb();
+    if (c.req.method === 'POST' && c.res.ok && db && id) {
+      // Their account is gone either way: this answer stays theirs.
+      await forgetTickets(db, {id, email: emailVerified ? email : null}).catch((error: Error) => console.error(`[erase] event tickets of deleted account ${id}: ${error.message}`.slice(0, 200)));
+    }
   })
   .route('/auth', authRoutes(authSettings))
   // Suspended or back: the services they host stop or start taking bookings at once (platform route, our caches).
@@ -228,6 +242,8 @@ export const app = new Hono()
   .route('/connect', connectRoutes)
   .route('/waiting-list', waitlistRoutes)
   .route('/rooms', roomRoutes)
+  .route('/events/admin', eventAdminRoutes)
+  .route('/events', eventRoutes)
   .route('/webhooks', webhookRoutes)
   .route('/api-keys', apiKeyRoutes)
   .route('/analytics', analyticsRoutes)

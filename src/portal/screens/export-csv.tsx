@@ -25,7 +25,7 @@ function exportNote(e: ExportStatus): string {
  * shows (its filter, scope and masking), follows it every 2 s while it runs, then offers the file. Shown only to
  * people with `site:booking:export` or `_own`. The download asks for a fresh 5-minute link and opens it.
  */
-export function ExportCsv({kind, filter}: {kind: ExportKind; filter: Record<string, string>}) {
+export function ExportCsv({kind, filter, fileStart = ''}: {kind: ExportKind; filter: Record<string, string>; /** Only a file named like this is this list's (one event's among all). */ fileStart?: string}) {
   const me = useMe();
   const abilities = me.data?.abilities;
   const allowed = Boolean(abilities?.exportBookings || abilities?.exportOwnBookings);
@@ -52,7 +52,7 @@ export function ExportCsv({kind, filter}: {kind: ExportKind; filter: Record<stri
   });
 
   if (!allowed) return null;
-  const current = latest.data ?? null;
+  const current = latest.data && (latest.data.status === 'running' || (latest.data.fileName ?? '').startsWith(fileStart)) ? latest.data : null;
   const running = start.isPending || current?.status === 'running';
 
   const download = async (e: ExportStatus) => {
