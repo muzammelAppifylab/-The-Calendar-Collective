@@ -2702,8 +2702,7 @@ hr {
   transform: translateX(3px);
 }
 
-[dir='rtl'] .is-site .button:not(:disabled):hover svg,
-[dir='rtl'] .is-site .bk-back:hover svg {
+[dir='rtl'] .is-site .button:not(:disabled):hover svg {
   transform: none;
 }
 

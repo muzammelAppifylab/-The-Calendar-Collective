@@ -109,7 +109,8 @@ body[data-bare] .book-page {
   text-align: end;
 }
 
-[dir='rtl'] .bk-back svg {
+[dir='rtl'] .bk-back svg,
+[dir='rtl'] .is-site .bk-back:not(:disabled):hover svg {
   transform: scaleX(-1);
 }
 
