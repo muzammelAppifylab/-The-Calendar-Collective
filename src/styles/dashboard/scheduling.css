@@ -646,6 +646,26 @@
   overflow-wrap: anywhere;
 }
 
+/* API keys: the list, then where to use one. */
+.api-keys {
+  display: grid;
+  gap: var(--space-5);
+}
+
+.api-keys p {
+  margin: 0;
+}
+
+.api-keys code {
+  overflow-wrap: anywhere;
+}
+
+.copy-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+
 .webhook-events {
   display: grid;
   gap: var(--space-2);

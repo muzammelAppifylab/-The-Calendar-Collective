@@ -200,6 +200,19 @@ export const CATALOGUE = definePermissions({
     ability: 'seeWebhooks',
   },
 
+  /**
+   * Keys for the public API and AI assistants (`/dashboard/webhooks`, "Webhooks and API"). A key takes booking data
+   * out of the site and acts as the person who made it, so no role gets it by default (owners hold `*`). It is checked
+   * again on every use of a key: whoever loses it, loses their keys' access too.
+   */
+  API_KEY_MANAGE: {
+    codename: 'site:api_key:manage',
+    title: 'Manage API keys',
+    description: 'Make keys for other tools and AI assistants that act as them, and see and remove every key.',
+    group: 'Integrations',
+    ability: 'manageApiKeys',
+  },
+
   // ---- Payments (docs/agent/payments-providers.md) ----
   /**
    * The Payments screen (`/dashboard/payments`): how paid bookings are paid (the built-in payments, or the

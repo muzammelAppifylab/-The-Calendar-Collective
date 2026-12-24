@@ -1,3 +1,4 @@
+import type {ApiKeyItem, ApiReach} from '../lib/api-keys';
 import type {
   AppointmentAdmin,
   AppointmentLocationInput,
@@ -456,6 +457,12 @@ export const bookingApi = {
     read<{popular: PopularTimes}>(
       siteFetch(`${BASE}/analytics/popular-times${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
     ),
+
+  // ---- API keys (site:api_key:manage) ----
+  apiKeys: () => read<{items: ApiKeyItem[]; max: number}>(siteFetch(`${BASE}/api-keys`)),
+  /** `secret` is shown once, never again. */
+  createApiKey: (body: {name: string; reach: ApiReach; days: number | null}) => read<{key: ApiKeyItem; secret: string}>(siteFetch(`${BASE}/api-keys`, json('POST', body))),
+  deleteApiKey: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/api-keys/${id}`, json('DELETE'))),
 
   // ---- outgoing webhooks (site:webhook:manage) ----
   webhooks: () => read<{items: WebhookSubscription[]; max: number}>(siteFetch(`${BASE}/webhooks`)),

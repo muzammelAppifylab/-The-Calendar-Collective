@@ -53,7 +53,7 @@ export const ACTIVITY_KINDS = {
   ],
   bookings: ['booking_made', 'booking_approved', 'booking_declined', 'client_blocked', 'client_unblocked', 'booking_moved', 'booking_handed_over', 'booking_cancelled', 'booking_no_show', 'booking_note_saved', 'booking_refunded', 'booking_email_changed', 'booking_link_resent', 'booking_attended', 'booking_message_sent', 'booking_place_changed', 'booking_places_changed', 'booking_session_cancelled', 'contact_erased', 'booking_move_asked', 'booking_guests_changed', 'booking_guest_no_show', 'booking_guest_came', 'booking_host_no_show', 'booking_host_came', 'bookings_cancel', 'bookings_no_show', 'bookings_approve', 'bookings_decline'],
   contacts: ['contact_added', 'contact_edited', 'contact_listed', 'contact_note_added', 'contact_note_deleted', 'contacts_imported', 'contact_setup_changed', 'deal_added', 'deal_edited', 'deal_moved', 'deal_deleted'],
-  webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested'],
+  webhooks: ['webhook_created', 'webhook_updated', 'webhook_on', 'webhook_off', 'webhook_secret_rotated', 'webhook_deleted', 'webhook_tested', 'api_key_created', 'api_key_deleted', 'api_key_used'],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ActivityKind = keyof typeof ACTIVITY_KINDS;
@@ -66,7 +66,7 @@ export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] 
   {value: 'appointments', label: 'Appointments'},
   {value: 'bookings', label: 'Bookings'},
   {value: 'contacts', label: 'Contacts'},
-  {value: 'webhooks', label: 'Webhooks'},
+  {value: 'webhooks', label: 'Webhooks and API keys'},
 ];
 
 /** "When": a window back from now. */

@@ -46,6 +46,7 @@ in `src/server/automations.ts`.
 | `site:webhook:manage` | `manageWebhooks` | nobody (owners hold `*`) | outgoing webhooks: add, change, test, rotate, delete, see deliveries |
 | `site:setup:read` | `seeSetup` | admin | SEE the booking setup, never change it: every appointment (Magic Slots too), automation, single-use link, host's schedules, time off, page and meeting limits, and the booking settings' email problem. Every GET below marked **read** lets it in and shows every host's rows; no write does |
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
+| `site:api_key:manage` | `manageApiKeys` | nobody (owners hold `*`) | make keys for the public API and AI assistants that act as them; see and remove every key (`docs/PUBLIC-API.md`) |
 | `site:payments:manage` | `managePayments` | admin | pick how paid bookings are paid (the platform, or the owner's own Ezypay, Stripe or PayPal) and manage that provider's prices |
 | `site:payments:view` | `seePayments` | admin (and the read-only demo role) | open the Payments screen without changing anything |
 
@@ -616,6 +617,17 @@ the link, keeps its token in the cookie `booking_link` for that address only, an
 
 A link may open on one time: `?time=<ISO start>` (and `duration=`). Free, the page goes straight to the details; gone, it
 shows the calendar and says so. Nothing is kept for it.
+
+## Owner: API keys (`site:api_key:manage`)
+
+Keys for the public API (`/site-api/v1`) and AI assistants (`/site-api/mcp`): `docs/PUBLIC-API.md`. `ApiKeyItem` =
+`{id, name, reach: 'read' | 'book' | 'all', hint, owner, mine, createdAt, expiresAt, lastUsedAt}` (`src/lib/api-keys.ts`).
+
+| Request | Answer |
+| --- | --- |
+| `GET /site-api/api-keys` | `{items: ApiKeyItem[], max}`: every key, never the key itself |
+| `POST /site-api/api-keys` | body `{name, reach, days?: 30 \| 90 \| 365}`; 201 `{key, secret}`: the ONLY time the key is shown; 409 `too_many_keys` (20); 422; audited (`api_key_created`) |
+| `DELETE /site-api/api-keys/:id` | `{ok: true}`: it stops at once; audited (`api_key_deleted`) |
 
 ## Owner: outgoing webhooks (`site:webhook:manage`)
 

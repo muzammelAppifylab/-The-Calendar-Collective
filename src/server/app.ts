@@ -9,6 +9,9 @@ import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
 import {mobileRoutes} from './mobile';
+import {mcp} from './public-api/mcp';
+import {publicApi} from './public-api/v1';
+import {apiKeyRoutes} from './routes/api-keys';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
@@ -71,6 +74,9 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
+ *   *    /api-keys/...  keys for the public API                   routes/api-keys.ts
+ *   *    /v1/...        the public API, with a key (docs/PUBLIC-API.md) public-api/v1.ts
+ *   POST /mcp           AI assistants (MCP), with a key           public-api/mcp.ts
  *   GET  /analytics     booking numbers per day, appointment, host routes/analytics.ts
  *   *    /contacts/...  the people who booked or were added, what staff keep about them  routes/contacts.ts, contact-*.ts
  *   *    /exports/...   CSV exports of bookings and contacts       routes/exports.ts
@@ -93,6 +99,10 @@ export const app = new Hono()
   // The owner's payment provider posts here cross-site, with no CSRF token: BEFORE `sameOrigin` and `csrf`,
   // with its own per-IP limit, body limit and signature check (docs/agent/payments-providers.md §4).
   .route('/payment-webhooks', providerWebhooks)
+  // Other tools and AI assistants, with a key instead of a cookie: BEFORE `sameOrigin` and `csrf`, with their own key
+  // check, limit and body limit (src/server/public-api/, docs/PUBLIC-API.md).
+  .route('/v1', publicApi)
+  .route('/mcp', mcp)
   .use(sameOrigin)
   // The Buy button posts here as a plain form too (no JavaScript): BEFORE `csrf`, with its own
   // `formCsrf` (the token, or a same-origin form post). Keep it here (docs/agent/payments.md).
@@ -162,6 +172,7 @@ export const app = new Hono()
   .route('/one-off-links', oneOffLinkRoutes)
   .route('/one-off-meetings', oneOffMeetingRoutes)
   .route('/webhooks', webhookRoutes)
+  .route('/api-keys', apiKeyRoutes)
   .route('/analytics', analyticsRoutes)
   .route('/contacts', contactRoutes)
   .route('/exports', exportRoutes)

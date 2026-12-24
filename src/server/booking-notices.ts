@@ -1334,6 +1334,8 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   await db.$executeRaw`
     WITH c AS (DELETE FROM "host_calendars" c WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = c."host_id") RETURNING "host_id")
     DELETE FROM "busy_blocks" WHERE "kind" = 2 AND "host_id" IN (SELECT "host_id" FROM c)`;
+  //    Their API keys too: they stopped working with the account (every use joins an active one).
+  await db.$executeRaw`DELETE FROM "api_keys" k WHERE NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = k."user_id")`;
   // 9. A host's interval of a booking that is no longer on (cancelled, a released hold) goes 13 months after it
   //    ended (the design keeps `booking_hosts` 13 months), 5,000 at a time (partial index
   //    `booking_hosts_blocked_to_inactive_idx`). Active ones stay: they say who a booking is with.

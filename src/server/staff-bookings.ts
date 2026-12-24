@@ -57,11 +57,11 @@ const activeUsers = async (db: PrismaClient, ids: number[]) => {
   return new Map(users.map(u => [u.id, u.name]));
 };
 
-/** The "New booking" form's services, by title: two reads (the services, then their round-robin hosts' names). */
-export async function staffServices(db: PrismaClient, all: boolean, me: number): Promise<{items: StaffService[]; truncated: boolean}> {
+/** The "New booking" form's services (`id`: that one only), by title: two reads (the services, then their round-robin hosts' names). */
+export async function staffServices(db: PrismaClient, all: boolean, me: number, id?: number): Promise<{items: StaffService[]; truncated: boolean}> {
   const rows = await db.appointment.findMany({
     // A one-off meeting books only through its link, by the person it was made for.
-    where: {status: 'LIVE', oneOff: false, ...servicesOf(all, me)},
+    where: {status: 'LIVE', oneOff: false, ...servicesOf(all, me), ...(id ? {id} : {})},
     select: {
       id: true,
       slug: true,
