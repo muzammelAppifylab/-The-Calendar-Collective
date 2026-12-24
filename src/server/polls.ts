@@ -268,6 +268,8 @@ interface News {
   starts_at: Date;
   status: string;
   on_it: boolean;
+  /** They come too, but the booking had no place left for one more guest: no link of their own. */
+  extra: boolean;
   booking_id: number;
 }
 
@@ -280,7 +282,7 @@ interface News {
 export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<number> {
   const which = bookingId ? Prisma.sql`b."id" = ${bookingId}` : Prisma.sql`b."updated_at" > now() - interval '3 days' AND b."updated_at" < now() - interval '5 minutes'`;
   const rows = await db.$queryRaw<News[]>`
-    SELECT v."id", v."name", v."email", v."timezone", v."told", ${NEWS} AS news, p."id" AS poll_id, a."title", b."starts_at", b."status", g."email" IS NOT NULL AS on_it, b."id" AS booking_id
+    SELECT v."id", v."name", v."email", v."timezone", v."told", ${NEWS} AS news, p."id" AS poll_id, a."title", b."starts_at", b."status", g."email" IS NOT NULL AS on_it, b."id" AS booking_id, v."extra"
     FROM "meeting_polls" p
     JOIN "bookings" b ON b."id" = p."booking_id"
     JOIN "appointments" a ON a."id" = p."appointment_id"
@@ -289,7 +291,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
     WHERE ${which} AND b."starts_at" > now() AND b."erased_at" IS NULL AND b."status" IN ('CONFIRMED', 'CANCELLED') AND v."email" IS DISTINCT FROM b."email"
       AND v."told" IS DISTINCT FROM ${NEWS}
       -- A time was chosen: everybody hears it once. A move or a cancellation: only who was coming.
-      AND ((b."status" = 'CONFIRMED' AND (v."told" IS NULL OR v."told" NOT LIKE b."id" || ':%')) OR (g."email" IS NOT NULL AND v."told" LIKE b."id" || ':%'))
+      AND ((b."status" = 'CONFIRMED' AND (v."told" IS NULL OR v."told" NOT LIKE b."id" || ':%')) OR ((g."email" IS NOT NULL OR v."extra") AND v."told" LIKE b."id" || ':%'))
     ORDER BY v."id" LIMIT ${PER_RUN}`;
   if (!rows.length) return 0;
   const [contact, places] = await Promise.all([
@@ -307,6 +309,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
     const moved = !off && r.told?.startsWith(`${r.booking_id}:`);
     const at = place.get(r.booking_id);
     const where = at?.kind === 'PLATFORM_MEETING' ? 'Online. The joining link is on your page below.' : at?.kind === 'LINK' ? `Online: ${at.value ?? ''}` : (at?.value ?? '');
+    const comes = r.on_it || r.extra;
     const own = await signedRef(r.id, voteMessage(r.id));
     const path = poll.get(r.poll_id);
     const lines = off
@@ -314,7 +317,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
       : [
           'Hello {{name}},',
           moved ? '{{title}} moved to a new time: {{when}}.' : 'A time was chosen for {{title}}: {{when}}.',
-          r.on_it ? '{{where}}' : 'You said this time doesn’t suit you, so you are not expected.',
+          r.on_it || (comes && at?.kind !== 'PLATFORM_MEETING') ? '{{where}}' : comes ? 'It is online. The host will send you the joining link.' : 'You said this time doesn’t suit you, so you are not expected.',
           ...(r.on_it && path ? ['Your page has a calendar file to add it to your calendar.'] : []),
         ];
     try {
@@ -325,7 +328,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
         text: lines.join('\n\n'),
         key: `poll-vote-${r.id}-${r.news.replace(':', '-')}`,
         ...(path && own && !off ? {path: `${path}#${own}`} : {}),
-        template: {ref: `poll-${off ? 'cancelled' : moved ? 'moved' : r.on_it ? 'chosen' : 'chosen-other'}`, variables: {name: r.name, title: r.title, when: formatWhen(r.starts_at, r.timezone), where}},
+        template: {ref: `poll-${off ? 'cancelled' : moved ? 'moved' : r.on_it ? 'chosen' : comes ? 'chosen-extra' : 'chosen-other'}`, variables: {name: r.name, title: r.title, when: formatWhen(r.starts_at, r.timezone), where}},
       });
       return true;
     } catch (error) {

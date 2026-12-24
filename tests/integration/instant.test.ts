@@ -1,11 +1,11 @@
-import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {connectCleanup} from '../../src/server/connect';
 import {runEffectsJob} from '../../src/server/effects';
 import {addDays} from '../../src/server/slots';
-import {offerTimes, waitlistCleanup} from '../../src/server/waitlist';
+import {offerTimes, waitlistCleanup, waitPath} from '../../src/server/waitlist';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** "Talk now" (K5): the first host to answer gets it, once. The waiting list (K15): one time, one person, one email, in order. */
@@ -80,9 +80,13 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
       const path = (await ask()).json.path as string;
       const id = (await mine()).requests[0].id;
       // A second window of the same person waits once.
-      await ask({name: 'Maria L'});
+      const newer = (await ask({name: 'Maria L'})).json.path as string;
       expect((await mine()).requests).toHaveLength(1);
-      expect((await guest().post(`/site-api/connect/by-link/${path.replace(/^\/connect\/|\/$/g, '')}/leave`)).status).toBe(200);
+      // Anybody can type an address: the older page never leads into the newer one's meeting.
+      expect(newer).not.toBe(path);
+      expect(await pageOf(path)).toMatchObject({state: 'nobody', joinPath: null});
+      expect(await pageOf(newer)).toMatchObject({state: 'waiting'});
+      expect((await guest().post(`/site-api/connect/by-link/${newer.replace(/^\/connect\/|\/$/g, '')}/leave`)).status).toBe(200);
       expect((await mine()).requests).toEqual([]);
       expect((await host.post(`/site-api/connect/requests/${id}/accept`)).json.error).toBe('gone');
       const again = (await ask()).json.path as string;
@@ -130,6 +134,13 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
       guest().post('/site-api/bookings', {appointment: 'intro-call', start: at(hour), timezone: 'UTC', firstName: 'A', lastName: 'B', email, answers: {}, ...over});
     const join = (name: string, over: Json = {}) =>
       guest().post('/site-api/waiting-list', {appointment: 'intro-call', name, email: `${name.toLowerCase()}@example.test`, timezone: 'UTC', from: day(), until: day(), ...over});
+    /** A guest's page comes by email only. */
+    const joined = async (name: string, over: Json = {}) => {
+      const res = await join(name, over);
+      expect([res.status, res.json]).toEqual([201, {path: null}]);
+      const {id} = await db.waitlistEntry.findFirstOrThrow({where: {email: `${name.toLowerCase()}@example.test`}, select: {id: true}});
+      return (await waitPath(id))!;
+    };
     const refOf = (path: string) => path.replace(/^\/waiting\/|\/$/g, '');
     const pageOf = async (path: string) => (await guest().get(`/site-api/waiting-list/by-link/${refOf(path)}`)).json as Json;
     const heldOf = (page: Json) => /#held=([^.]+)\./.exec(page.offer.path)![1]!;
@@ -161,9 +172,13 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
 
     it('a cancelled time is kept for the first one, who gets one email and books it; nobody else can', async () => {
       await full();
-      const maria = (await join('Maria')).json.path as string;
-      const ben = (await join('Ben')).json.path as string;
+      const maria = await joined('Maria');
+      const ben = await joined('Ben');
       expect(await pageOf(maria)).toMatchObject({title: 'Intro call', offer: null});
+      // Their page is only in their own email; the same days again send nothing more.
+      await joined('Maria');
+      await vi.waitFor(() => expect(emails.filter(e => e.subject === 'You are on the waiting list: Intro call').map(e => e.to).sort()).toEqual(['ben@example.test', 'maria@example.test']));
+      expect(emails.find(e => e.to === 'maria@example.test')!.text).toContain(maria);
       await cancel('one@example.test');
       expect(told()).toEqual(['maria@example.test']);
       const page = await pageOf(maria);
@@ -179,8 +194,8 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
 
     it('not taken in time, or left: the next person; after three times nobody is asked again; run twice, one offer', async () => {
       const id = await full();
-      const maria = (await join('Maria')).json.path as string;
-      const ben = (await join('Ben')).json.path as string;
+      const maria = await joined('Maria');
+      const ben = await joined('Ben');
       await cancel('two@example.test');
       expect((await pageOf(maria)).offer).toMatchObject({start: at(11)});
       const late = async () => {

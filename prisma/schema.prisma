@@ -2117,6 +2117,8 @@ model PollVote {
   timezone  String   @db.VarChar(64)
   /// Which booking and time they were last emailed about (`<booking>:<start ms>`, `<booking>:x` = cancelled).
   told      String?  @db.VarChar(40)
+  /// They come at the time chosen, but the booking has no place left for one more guest: no link of their own.
+  extra     Boolean  @default(false)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 

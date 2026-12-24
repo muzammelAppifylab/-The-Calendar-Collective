@@ -3,7 +3,7 @@
 -- `meeting_polls`: people tick the times that suit them, staff choose one. Each poll has its own one-off service
 --   (`appointments.one_off`), so the chosen time is booked like any other. Its page's address is signed from the id.
 -- `poll_times`: what is proposed. `poll_votes`: who answered, once per address; `told`: which booking and time they were last
---   emailed about.
+--   emailed about; `extra`: they come, but the booking has no place left for one more guest.
 -- `quick_rooms`: a meeting somebody starts now, without a booking; people come in with a link signed from its id.
 -- `appointments.connect_now`: clients may ask to talk to whoever is free right now. `host_presence`: who said "I'm available"
 --   (`seen_at`: their dashboard is open). `connect_requests`: who is waiting for an answer; one at a time per address.
@@ -45,6 +45,7 @@ CREATE TABLE "poll_votes" (
   "email" VARCHAR(254) NOT NULL,
   "timezone" VARCHAR(64) NOT NULL,
   "told" VARCHAR(40),
+  "extra" BOOLEAN NOT NULL DEFAULT false,
   "created_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updated_at" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "poll_votes_pkey" PRIMARY KEY ("id"),

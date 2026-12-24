@@ -129,6 +129,28 @@ describe.skipIf(!DATABASE_URL)('meeting polls (integration, real Postgres)', () 
     expect((await send(poll, 'Late', [a])).json.error).toBe('poll_closed');
   });
 
+  it('more people than a booking has places for: all of them hear the time, a move and a cancellation', async () => {
+    const poll = await make();
+    const {id: pollId} = poll;
+    const time = poll.timeList[0]!.id;
+    for (let i = 0; i < 12; i++) await db.pollVote.create({data: {pollId, name: `P ${i}`, email: `p${i}@example.test`, timezone: 'UTC', times: {create: [{timeId: time}]}}});
+    await answer(poll, 'Zoe Kim', []);
+    const {bookingId} = (await choose(poll, 0)).json.poll as Poll;
+    await runEffectsJob(db, {});
+    expect(await db.bookingGuest.count({where: {bookingId: bookingId!}})).toBe(10);
+    const of = (subject: string) => emails.filter(e => e.subject === `${subject}: Summer event`);
+    expect(of('The time is set')).toHaveLength(13);
+    expect(of('The time is set').filter(e => e.text!.includes('not expected')).map(e => e.to)).toEqual(['zoe@example.test']);
+    expect(of('The time is set').find(e => e.to === 'p11@example.test')!.text).toContain('1 High Street');
+    expect((await owner.post(`/site-api/bookings/admin/${bookingId}/move`, {start: at(16), outside: true})).status).toBe(200);
+    await runEffectsJob(db, {});
+    expect(of('New time').map(e => e.to)).toContain('p11@example.test');
+    expect(of('New time')).toHaveLength(12);
+    expect((await owner.post(`/site-api/bookings/admin/${bookingId}/cancel`, {reason: 'other'})).status).toBe(200);
+    await runEffectsJob(db, {});
+    expect(of('Cancelled')).toHaveLength(12);
+  });
+
   it('a move and a cancellation reach who was coming; then another time can be chosen', async () => {
     const poll = await make();
     const [a, b] = poll.timeList.map(t => t.id) as [number, number];

@@ -329,6 +329,10 @@ export const pollRoutes = new Hono()
           staff: {createdById: me, note: null},
         });
         await tx.meetingPoll.update({where: {id: poll.id}, data: {bookingId}, select: {id: true}});
+        // More people than a booking has places for: they are told too, without a link of their own.
+        const extra = rest.length ? can.slice(L.guests).map(v => v.id) : [];
+        await tx.pollVote.updateMany({where: {pollId: poll.id, extra: true, id: {notIn: extra}}, data: {extra: false}});
+        if (extra.length) await tx.pollVote.updateMany({where: {id: {in: extra}}, data: {extra: true}});
         return {bookingId, again: false};
       });
     } catch (error) {

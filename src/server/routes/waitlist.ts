@@ -13,7 +13,7 @@ import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {refHolds, refId} from '../signed-ref';
 import {dateIn, daysBetween, isCalendarDate, isTimeZone} from '../slots';
-import {joinList, leaveList, offerTimes, openTimes, waitingPage, waitingRows, waitMessage, waitPath} from '../waitlist';
+import {joinList, leaveList, offerTimes, openTimes, tellJoined, waitingPage, waitingRows, waitMessage, waitPath} from '../waitlist';
 import {guestMayBook, loadBookableAppointment} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
@@ -21,7 +21,8 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
 /**
  * The waiting list of a service (src/server/waitlist.ts, docs/API.md).
  *
- *   POST /site-api/waiting-list                      {appointment, name?, email?, timezone, from, until} → {path}: their page
+ *   POST /site-api/waiting-list                      {appointment, name?, email?, timezone, from, until} → {path}: their page; null without
+ *                                                    an account, whose page is emailed: anybody can type somebody else's address
  *   GET  /site-api/waiting-list/by-link/:ref         their place, and the time kept for them now
  *   POST /site-api/waiting-list/by-link/:ref/leave   off the list
  *
@@ -78,8 +79,9 @@ export const waitlistRoutes = new Hono()
     if (free) return c.json({...problem('times_free', 'There is a free time in those days already. Choose it in the calendar.'), start: free.start}, 409);
     const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until});
     if (!id) return c.json(problem('list_full', 'The waiting list is full. Try again another day.'), 409);
-    const path = await waitPath(id);
-    return c.json({path}, 201);
+    if (signedIn) return c.json({path: await waitPath(id)}, 201);
+    background(c, tellJoined(db, id));
+    return c.json({path: null}, 201);
   })
 
   .get('/by-link/:ref', withDb, async c => {

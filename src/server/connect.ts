@@ -66,13 +66,18 @@ export async function setPresence(db: Pick<PrismaClient, '$executeRaw'>, hostId:
     ON CONFLICT ("host_id") DO UPDATE SET "until" = EXCLUDED."until", "seen_at" = EXCLUDED."seen_at"`;
 }
 
-/** Asks. An address that waits already (a second window, another service) waits once, for the newest. ONE statement. */
-export async function askNow(db: Pick<PrismaClient, '$queryRaw'>, r: {appointmentId: number; name: string; email: string; timezone: string}): Promise<number> {
-  const [row] = await db.$queryRaw<{id: number}[]>`
-    INSERT INTO "connect_requests" ("appointment_id", "name", "email", "timezone") VALUES (${r.appointmentId}, ${r.name}, ${r.email}, ${r.timezone})
-    ON CONFLICT ("email") WHERE "status" = 'waiting' DO UPDATE SET "appointment_id" = EXCLUDED."appointment_id", "name" = EXCLUDED."name", "timezone" = EXCLUDED."timezone", "created_at" = now(), "seen_at" = now()
-    RETURNING "id"`;
-  return row!.id;
+/**
+ * Asks. An address that waits already (a second window, another service) waits once, for the newest: the older one stops, and
+ * its page never leads into the newer one's meeting (nobody proved the address is theirs). Null: asked twice in this moment.
+ */
+export async function askNow(db: PrismaClient, r: {appointmentId: number; name: string; email: string; timezone: string}): Promise<number | null> {
+  return db.$transaction(async tx => {
+    await tx.connectRequest.updateMany({where: {email: r.email, status: 'waiting'}, data: {status: 'left'}});
+    const [row] = await tx.$queryRaw<{id: number}[]>`
+      INSERT INTO "connect_requests" ("appointment_id", "name", "email", "timezone") VALUES (${r.appointmentId}, ${r.name}, ${r.email}, ${r.timezone})
+      ON CONFLICT ("email") WHERE "status" = 'waiting' DO NOTHING RETURNING "id"`;
+    return row?.id ?? null;
+  });
 }
 
 export async function connectPath(id: number): Promise<string | null> {

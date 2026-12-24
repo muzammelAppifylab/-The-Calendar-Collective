@@ -47,6 +47,24 @@ export async function joinList(db: Pick<PrismaClient, '$queryRaw'>, e: {appointm
   return row?.id ?? null;
 }
 
+/** "You are on the list", with their page: how somebody without an account sees or leaves it. The same days again: one email. */
+export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
+  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, replyTo: true}}}});
+  const path = e && (await waitPath(id));
+  if (!e || !path) return;
+  const [from, until] = [dayText(e.fromDate), dayText(e.untilDate)];
+  const say = (d: Date) => d.toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'long', timeZone: 'UTC'});
+  await sendNotice({
+    to: e.email,
+    contact: {...(await loadBookingSettings(db)), replyTo: e.appointment.replyTo},
+    subject: 'You are on the waiting list: {{title}}',
+    text: 'Hello {{name}},\n\nYou are on the waiting list for {{title}}, from {{from}} to {{until}}. We email you when a time opens on these days.\n\nOpen the page below to see your place or to leave the list. If you didn’t ask for this, leave it there.',
+    path,
+    key: `waiting-joined-${id}-${from}-${until}`,
+    template: {ref: 'waiting-joined', variables: {name: e.name, title: e.appointment.title, from: say(e.fromDate), until: say(e.untilDate)}},
+  });
+}
+
 /** Off the list; a time kept for them is anybody's again. */
 export async function leaveList(db: PrismaClient, where: Prisma.WaitlistEntryWhereInput): Promise<number[]> {
   const rows = await db.waitlistEntry.findMany({where, select: {id: true, offers: true, offerStart: true, appointmentId: true}, take: 100});
@@ -179,7 +197,8 @@ export async function waitlistCleanup(db: PrismaClient): Promise<void> {
   await db.$executeRaw`DELETE FROM "waitlist_entries" WHERE "until_date" < (now() - interval '1 day')::date OR ("offers" >= ${L.offers} AND "offer_until" < now())`;
   await tellOffers(db);
   const services = await db.$queryRaw<{id: number}[]>`
-    SELECT DISTINCT w."appointment_id" AS id FROM "waitlist_entries" w JOIN "appointments" a ON a."id" = w."appointment_id"
-    WHERE a."wait_min" > 0 AND a."status" = 'LIVE' AND (w."offer_until" IS NULL OR w."offer_until" <= now()) LIMIT 50`;
+    SELECT w."appointment_id" AS id FROM "waitlist_entries" w JOIN "appointments" a ON a."id" = w."appointment_id"
+    WHERE a."wait_min" > 0 AND a."status" = 'LIVE' AND (w."offer_until" IS NULL OR w."offer_until" <= now())
+    GROUP BY 1 ORDER BY random() LIMIT 50`;
   for (const {id} of services) await offerTimes(db, id).catch((error: Error) => console.warn(`[waiting list] service ${id}: ${error.message}`));
 }

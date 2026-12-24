@@ -73,8 +73,9 @@ export const connectRoutes = new Hono()
     if (refused) return c.json(invalid({email: refused}), 422);
     if (await isBlocked(db, input.email)) return c.json(problem('not_allowed', 'You can’t book this online. Please contact us instead.'), 403);
     if (!(await anybodyThere(db, a.id))) return c.json(problem('nobody_free', NOBODY), 409);
-    const path = await connectPath(await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone}));
-    return path ? c.json({path}, 201) : c.json(problem('nobody_free', NOBODY), 409);
+    const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone});
+    const path = asked && (await connectPath(asked));
+    return path ? c.json({path}, 201) : c.json(problem('try_again', 'You asked twice at once. Press the button again.'), 409);
   })
 
   .get('/by-link/:ref', withDb, async c => {
@@ -109,7 +110,9 @@ export const connectRoutes = new Hono()
     const gone = () => c.json(problem('gone', 'Somebody else answered, or the client stopped waiting.'), 409);
     const asked = id ? await db.connectRequest.findUnique({where: {id}, select: {appointment: {select: {slug: true}}}}) : null;
     const live = asked && (await loadBookableAppointment(db, asked.appointment.slug));
-    if (!live) return gone();
+    // Changed by the owner while they waited: no room any more.
+    const room = live?.locations.find(l => l.kind === 'PLATFORM_MEETING');
+    if (!live || !room) return gone();
     // The next whole minute: a meeting can't be made for a time that has passed.
     const start = new Date(Math.ceil((Date.now() + 1000) / 60_000) * 60_000);
     const end = new Date(start.getTime() + live.durationMin * 60_000);
@@ -135,7 +138,7 @@ export const connectRoutes = new Hono()
           priceKey: null,
           holdExpiresAt: null,
           linkHash: null,
-          location: a.locations.find(l => l.kind === 'PLATFORM_MEETING')!,
+          location: room,
           guests: [],
           utm: null,
           staff: {createdById: me, note: null},

@@ -1159,7 +1159,7 @@ host who pressed "I'm available now" (two hours at most, while their dashboard i
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/connect/available?appointment=<slug>` | PUBLIC: `{available}` |
-| `POST /site-api/connect/requests` | `{appointment, name, email, timezone}` → 201 `{path}`, the page to wait on (`/connect/<id>.<token>/`); one waiting request per address; 409 `nobody_free`; 403 `not_allowed` (a blocked person); 404; 422; 429 |
+| `POST /site-api/connect/requests` | `{appointment, name, email, timezone}` → 201 `{path}`, the page to wait on (`/connect/<id>.<token>/`); one waiting request per address, the newest (the older one's page says nobody is free); 409 `nobody_free`; 403 `not_allowed` (a blocked person); 404; 422; 429 |
 | `GET /site-api/connect/by-link/:ref` | `{title, slug, state: waiting \| taken \| nobody, joinPath, until}`; asked every 4 seconds, which keeps the request alive; it waits 3 minutes at most |
 | `POST /site-api/connect/by-link/:ref/leave` | stops waiting |
 | `GET /site-api/connect/mine` | hosts: `{services, until, requests}`: only for the services they host, without addresses; asking also says they are there |
@@ -1173,7 +1173,7 @@ booked within `waitMin` it goes to the next one; after three offers a person is 
 
 | Method + path | Answer |
 | --- | --- |
-| `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`); joining again changes the days; 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
+| `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`), `null` without an account: the page is emailed, since anybody can type somebody else's address; joining again changes the days; 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
 | `GET /site-api/waiting-list/by-link/:ref` | `{title, from, until, offer: {start, until, path} \| null}`; 404 once booked, left or over |
 | `POST /site-api/waiting-list/by-link/:ref/leave` | off the list; a time kept for them goes to the next one |
 | `GET /site-api/waiting-list?appointmentId=` | staff (`site:booking:read`, or a host for their own service): `{items}` in the order they are asked; addresses in full only with `site:booking:emails` |
