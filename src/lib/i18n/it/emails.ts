@@ -18,7 +18,7 @@ export const emails: Same<typeof source> = {
 
   'mail.where': 'Dove: {place}',
   'mail.whereAsk': 'Dove: di persona (le comunicheremo il luogo).',
-  'mail.callHost': 'Telefono: chiami {number}.',
+  'mail.callHost': 'Telefono: chiami il numero {number}.',
   'mail.hostCallsOn': 'Telefono: la chiameremo noi al suo numero che termina con {digits}.',
   'mail.hostCalls': 'Telefono: la chiameremo noi.',
   'mail.join': 'Partecipa: {link}',
@@ -27,7 +27,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Confermata: {title}',
   'mail.confirmed': 'La sua prenotazione è confermata.',
-  'mail.calendar': 'Aggiungi al suo calendario (Apple, Outlook)',
+  'mail.calendar': 'Aggiungi al calendario (Apple, Outlook)',
   'mail.change.both': 'Deve annullare o spostare? Usi il link in questa e-mail ({window}).',
   'mail.change.cancel': 'Deve annullare? Usi il link in questa e-mail ({window}).',
   'mail.change.move': 'Deve spostare? Usi il link in questa e-mail ({window}).',
@@ -112,7 +112,7 @@ export const emails: Same<typeof source> = {
     other: 'Le sue {count} prenotazioni per {title} sono confermate.',
   },
   'mail.set.link': 'Il link in questa e-mail le mostra tutte: ne modifichi una o annulli tutte quelle rimaste.',
-  'mail.set.calendar': 'Aggiungi tutte al suo calendario (Apple, Outlook)',
+  'mail.set.calendar': 'Aggiungi tutte al calendario (Apple, Outlook)',
   'mail.set.cancelled.subject': {one: 'Annullata: {count} prenotazione', many: 'Annullate: {count} prenotazioni', other: 'Annullate: {count} prenotazioni'},
   'mail.set.cancelled': {one: 'La sua prenotazione è annullata.', many: 'Le sue {count} prenotazioni sono annullate.', other: 'Le sue {count} prenotazioni sono annullate.'},
   'mail.set.cancelledOf': {

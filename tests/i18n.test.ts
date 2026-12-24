@@ -165,7 +165,7 @@ describe('saying a text', () => {
     {
       lang: 'de',
       own: {wordHost: 'Coach', wordGuest: 'Begleitung'},
-      host: 'Ab jetzt für Sie da (Coach): Ben.',
+      host: 'Ihre Buchung ist jetzt bei Ben (Coach).',
       guests: 'Begleitungen',
       days: {0: '0 Tage', 1: '1 Tag', 2: '2 Tage'},
       date: '4. Januar 2027',

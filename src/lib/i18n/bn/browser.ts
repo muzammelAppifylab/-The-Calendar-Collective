@@ -187,7 +187,7 @@ export const browser: Same<typeof source> = {
   'done.visit': '{title}: {when}',
   'redirect.go': 'এখনই যান',
   'redirect.continue': '{site} সাইটে যান',
-  'redirect.soon': '{left} সেকেন্ডে আপনাকে {site} সাইটে ফিরিয়ে নেওয়া হবে',
+  'redirect.soon': '{left} সেকেন্ড পরে আপনাকে {site} সাইটে ফিরিয়ে নেওয়া হবে',
 
   'connect.asking': 'অনুরোধ করা হচ্ছে…',
   'wait.first': 'আপনার সুবিধার প্রথম দিনটি বেছে নিন।',

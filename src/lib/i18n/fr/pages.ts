@@ -221,7 +221,7 @@ export const pages: Same<typeof source> = {
   'manage.until.cancel': 'Annulation possible jusqu’au : {time} ({before}).',
   'manage.until.move': 'Changement d’horaire possible jusqu’au : {time} ({before}).',
   'manage.closed': 'Les changements en ligne sont clos depuis : {time} ({before}).',
-  'manage.moveTo': 'Déplacer votre réservation à : {when} ?',
+  'manage.moveTo': 'Déplacer votre réservation au {when} ?',
   'manage.moveAsked': 'Votre {@host} vous demande de choisir un nouvel horaire.',
   'manage.moveAskedNote': 'Votre réservation reste inchangée tant que vous ne l’avez pas fait.',
   'manage.mind': 'Vous avez changé d’avis ?',

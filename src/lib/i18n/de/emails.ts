@@ -60,7 +60,7 @@ export const emails: Same<typeof source> = {
 
   'mail.moved.subject': 'Verschoben: {title}',
   'mail.moved': 'Neue Zeit für Ihre Buchung {title}: {when}.',
-  'mail.hostNow': 'Ab jetzt für Sie da ({@host}): {name}.',
+  'mail.hostNow': 'Ihre Buchung ist jetzt bei {name} ({@host}).',
   'mail.fileMoved': 'Die Kalenderdatei in Ihrer Bestätigungs-E-Mail enthält jetzt die neue Zeit.',
   'mail.fileMovedChange': 'Die Kalenderdatei in Ihrer Bestätigungs-E-Mail enthält jetzt die neue Zeit. Über den Link in Ihrer Bestätigungs-E-Mail können Sie den Termin erneut ändern.',
 
@@ -69,7 +69,7 @@ export const emails: Same<typeof source> = {
   'mail.mistake.subject': 'Unser Fehler: {title}',
   'mail.mistake': 'Wir haben Ihnen geschrieben, dass Sie {title} am {when} verpasst haben. Das war unser Fehler und ist korrigiert. Sie müssen nichts tun.',
 
-  'mail.handover.subject': 'Neue Zuständigkeit ({@host}): {title}',
+  'mail.handover.subject': 'Wechsel ({@host}): {title}',
   'mail.handover': 'Ihre Buchung für {title} am {when} ist jetzt bei {name}. Die Zeit bleibt gleich.',
   'mail.toChange.both': 'Über den Link in Ihrer Bestätigungs-E-Mail können Sie den Termin ändern oder stornieren.',
   'mail.toChange.cancel': 'Über den Link in Ihrer Bestätigungs-E-Mail können Sie stornieren.',

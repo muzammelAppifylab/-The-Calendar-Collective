@@ -2,12 +2,12 @@ import type {errors as source} from '../en/errors';
 import type {Same} from '../translate';
 
 export const errors: Same<typeof source> = {
-  'err.tooMany': 'Tentativas demais a partir daqui. Espere alguns minutos e tente de novo.',
+  'err.tooMany': 'Houve tentativas demais a partir desta conexão. Espere alguns minutos e tente de novo.',
   'err.busy': 'Muitas pessoas estão agendando agora. Tente de novo em instantes.',
   'err.changed': 'Este agendamento acabou de ser alterado. Recarregue a página para ver como está agora.',
   'err.linkDead': 'Este link não funciona. Use o link do seu e-mail mais recente.',
   'err.linkOld': 'Este link não funciona mais.',
-  'err.notOn': 'Este agendamento não está mais de pé.',
+  'err.notOn': 'Este agendamento não está mais ativo.',
 
   'err.service': 'Escolha o que você quer agendar.',
   'err.time': 'Escolha um horário.',
@@ -51,7 +51,7 @@ export const errors: Same<typeof source> = {
   'err.limit': 'Não é possível fazer mais agendamentos nesse período. Escolha outro horário.',
   'err.already': 'Este e-mail já tem um agendamento ou pedido futuro aqui. Use o link do e-mail dele para mudar, ou peça para receber o link de novo.',
   'err.alreadyOther': 'Este e-mail já tem um agendamento futuro de “{title}”. Nada foi agendado: deixe esse serviço de fora ou altere primeiro o outro agendamento.',
-  'err.another': 'Você já tem outro agendamento futuro deste serviço. Altere aquele.',
+  'err.another': 'Você já tem outro agendamento futuro deste serviço. Altere esse agendamento.',
   'err.many': {
     one: 'Você já tem {count} agendamento futuro deste serviço, que é o máximo permitido. Altere ou cancele esse agendamento primeiro.',
     many: 'Você já tem {count} agendamentos futuros deste serviço, que é o máximo permitido. Altere ou cancele um deles primeiro.',

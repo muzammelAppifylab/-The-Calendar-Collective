@@ -54,8 +54,8 @@ export const emails: Same<typeof source> = {
   'mail.cancelledByHost': 'Uw {@host} heeft uw boeking voor {title} op {when} geannuleerd.',
   'mail.refund': 'U krijgt uw betaling terug.',
   'mail.fileCancels': 'Hebt u de boeking in uw agenda gezet? Het agendabestand in uw bevestigingsmail annuleert die nu.',
-  'mail.tellGuests': 'We mailen uw {@guests} niet: laat het hun zelf weten.',
-  'mail.tellGuestsFile': 'We mailen uw {@guests} niet: laat het hun zelf weten. Hun agendabestanden zijn ook bijgewerkt.',
+  'mail.tellGuests': 'We mailen uw {@guests} niet: geef het zelf aan hen door.',
+  'mail.tellGuestsFile': 'We mailen uw {@guests} niet: geef het zelf aan hen door. Hun agendabestanden zijn ook bijgewerkt.',
   'mail.again': 'U kunt altijd een andere tijd boeken.',
 
   'mail.moved.subject': 'Verzet: {title}',

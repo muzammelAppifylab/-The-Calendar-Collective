@@ -182,7 +182,7 @@ export const browser: Same<typeof source> = {
   'where.linkInEmail': 'En ligne : le lien pour rejoindre est dans votre e-mail de confirmation',
 
   'done.booked': 'C’est réservé.',
-  'done.bookedTimes': {one: 'C’est réservé, {count} fois.', many: 'C’est réservé, {count} fois.', other: 'C’est réservé, {count} fois.'},
+  'done.bookedTimes': {one: 'C’est réservé : {count} séance.', many: 'C’est réservé : {count} séances.', other: 'C’est réservé : {count} séances.'},
   'done.sent': 'Une confirmation vous est envoyée par e-mail.',
   'done.sentTo': 'Une confirmation est envoyée à {email}. L’adresse est fausse ? Dites-le-nous et nous la corrigerons.',
   'done.requestSent': 'Demande envoyée.',

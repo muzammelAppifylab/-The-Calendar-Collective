@@ -49,13 +49,13 @@ export const errors: Same<typeof source> = {
   'err.notAvailable': 'Questo orario non è disponibile. Ne scelga un altro.',
   'err.noLonger': 'Questo orario non è più disponibile. Ne scelga un altro.',
   'err.limit': 'Non si possono fare altre prenotazioni in quel periodo. Scelga un altro orario.',
-  'err.already': 'Questo indirizzo e-mail ha già una prossima prenotazione o richiesta qui. Usi il link nella relativa e-mail per modificarla, o si faccia inviare di nuovo il link.',
-  'err.alreadyOther': 'Questo indirizzo e-mail ha già una prossima prenotazione per «{title}». Non è stato prenotato nulla: escluda questo servizio o modifichi prima l’altra prenotazione.',
-  'err.another': 'Ha già un’altra prossima prenotazione per questo servizio. Modifichi quella.',
+  'err.already': 'Questo indirizzo e-mail ha già una prenotazione o una richiesta futura qui. Usi il link nella relativa e-mail per modificarla, o si faccia inviare di nuovo il link.',
+  'err.alreadyOther': 'Questo indirizzo e-mail ha già una prenotazione futura per «{title}». Non è stato prenotato nulla: escluda questo servizio o modifichi prima l’altra prenotazione.',
+  'err.another': 'Ha già un’altra prenotazione futura per questo servizio. Modifichi quella.',
   'err.many': {
-    one: 'Ha già {count} prossima prenotazione per questo servizio, il massimo consentito. Prima la modifichi o la annulli.',
-    many: 'Ha già {count} prossime prenotazioni per questo servizio, il massimo consentito. Prima ne modifichi o ne annulli una.',
-    other: 'Ha già {count} prossime prenotazioni per questo servizio, il massimo consentito. Prima ne modifichi o ne annulli una.',
+    one: 'Ha già {count} prenotazione futura per questo servizio, il massimo consentito. Prima la modifichi o la annulli.',
+    many: 'Ha già {count} prenotazioni future per questo servizio, il massimo consentito. Prima ne modifichi o ne annulli una.',
+    other: 'Ha già {count} prenotazioni future per questo servizio, il massimo consentito. Prima ne modifichi o ne annulli una.',
   },
 
   'err.notOnline.cancelled': 'Questa prenotazione non può essere annullata online. Ci contatti.',
@@ -102,7 +102,7 @@ export const errors: Same<typeof source> = {
   'err.linkExpired': 'Questo link monouso è scaduto. Ce ne chieda uno nuovo.',
 
   'err.findEmail': 'Inserisca l’indirizzo e-mail con cui ha prenotato, ad esempio nome@esempio.it.',
-  'err.findSent': 'Se {email} ha una prossima prenotazione qui, il link è in arrivo. Controlli anche la cartella dello spam.',
+  'err.findSent': 'Se {email} ha una prenotazione futura qui, il link è in arrivo. Controlli anche la cartella dello spam.',
 
   'err.noList': 'Qui non c’è una lista d’attesa.',
   'err.dayPassed': 'Quel giorno è già passato.',

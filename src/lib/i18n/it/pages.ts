@@ -27,7 +27,7 @@ export const pages: Same<typeof source> = {
   'where.hostTells': 'Di persona: le comunicheremo il luogo',
   'place.IN_PERSON': 'Di persona',
   'place.PHONE_INVITEE': 'Telefonata: la chiameremo noi',
-  'place.PHONE_HOST': 'Telefonata: chiama lei',
+  'place.PHONE_HOST': 'Telefonata: è lei a chiamare',
   'place.LINK': 'Riunione online con un link dedicato',
   'place.PLATFORM_MEETING': 'Riunione online',
 
@@ -151,7 +151,7 @@ export const pages: Same<typeof source> = {
   'contact.hostIfChange': 'In caso di imprevisti, ci contatti.',
 
   'visits.together': 'Prenotate insieme',
-  'visits.all': {one: 'La sua prenotazione', many: 'Tutte le {count} prenotazioni', other: 'Tutte le {count} prenotazioni'},
+  'visits.all': {one: 'La sua prenotazione', many: 'Tutte e {count} le prenotazioni', other: 'Tutte e {count} le prenotazioni'},
   'visits.chainHint': 'Una dopo l’altra. Se sceglie un nuovo orario si spostano tutte; se ne annulla una si libera solo il suo orario.',
   'visits.hint': 'Apra una prenotazione per spostare o annullare solo quella.',
   'visits.this': 'Questa',
@@ -159,7 +159,7 @@ export const pages: Same<typeof source> = {
   'visits.openOne': 'Apri {title}, {when}',
   'visits.open': 'Apri',
   'visits.cancelLeft': {one: 'Annulla quella rimasta', many: 'Annulla le {count} rimaste', other: 'Annulla le {count} rimaste'},
-  'visits.cancelAll': {one: 'Annullare quella rimasta?', many: 'Annullarle tutte ({count})?', other: 'Annullarle tutte ({count})?'},
+  'visits.cancelAll': {one: 'Annullare quella rimasta?', many: 'Annullare tutte e {count}?', other: 'Annullare tutte e {count}?'},
   'visits.cancelNote': 'Gli orari tornano liberi. L’operazione non si può annullare.',
   'visits.yes': 'Sì, annulla tutte',
   'visits.no': 'Mantieni',
@@ -207,7 +207,7 @@ export const pages: Same<typeof source> = {
   'coming.change.move': 'Usi il link nell’e-mail di conferma per spostare la prenotazione.',
   'coming.moved': 'La prenotazione potrebbe essere stata spostata. Il link giusto è nella sua e-mail più recente.',
   'find.title': 'Trova la prenotazione',
-  'find.text': 'Inserisca l’e-mail con cui ha prenotato. Le invieremo un link per vedere, spostare o annullare ogni prossima prenotazione.',
+  'find.text': 'Inserisca l’e-mail con cui ha prenotato. Le invieremo un link per vedere, spostare o annullare ognuna delle sue prossime prenotazioni.',
   'find.send': 'Invia i miei link',
   'find.signedIn': 'Ha prenotato con il suo account? Veda le sue prenotazioni',
 

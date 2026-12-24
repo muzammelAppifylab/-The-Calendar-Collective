@@ -197,7 +197,7 @@ export const browser: Same<typeof source> = {
   'redirect.continue': 'Continuar para {site}',
   'redirect.soon': 'Voltando para {site} em {left} s',
 
-  'connect.asking': 'Perguntando…',
+  'connect.asking': 'Enviando o pedido…',
   'wait.first': 'Escolha o primeiro dia que serve para você.',
   'wait.last': 'Escolha o último dia que serve para você.',
   'wait.order': 'O último dia é antes do primeiro.',

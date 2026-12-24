@@ -81,7 +81,7 @@ export const pages: Same<typeof source> = {
   'guests.title': '{@Guests}',
   'guests.saveBelow': 'Wir schreiben Ihre {@guests} nicht an: Speichern Sie die Adressen unten, dann erhalten Sie für jede Person einen Link',
   'guests.forward': {
-    one: 'Wir verschicken an die zweite Person keine E-Mail: Bitte leiten Sie ihr den Link aus Ihrer Bestätigungs-E-Mail weiter',
+    one: 'Wir schreiben Ihre Begleitung nicht an: Bitte leiten Sie den Link aus Ihrer Bestätigungs-E-Mail selbst weiter',
     other: 'Wir schreiben Ihre {@guests} nicht an: Bitte leiten Sie jeder Person ihren Link aus Ihrer Bestätigungs-E-Mail weiter',
   },
   'guests.bringing': 'Kommen Sie nicht allein?',
@@ -157,7 +157,7 @@ export const pages: Same<typeof source> = {
   'visits.over': 'Vorbei',
   'visits.openOne': '{title} öffnen, {when}',
   'visits.open': 'Öffnen',
-  'visits.cancelLeft': {one: 'Den verbleibenden stornieren', other: 'Alle {count} verbleibenden stornieren'},
+  'visits.cancelLeft': {one: 'Restlichen stornieren', other: 'Restliche {count} stornieren'},
   'visits.cancelAll': {one: 'Den verbleibenden stornieren?', other: 'Alle {count} stornieren?'},
   'visits.cancelNote': 'Die Zeiten werden wieder frei. Das lässt sich nicht rückgängig machen.',
   'visits.yes': 'Ja, alle stornieren',
