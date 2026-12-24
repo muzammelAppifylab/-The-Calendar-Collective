@@ -1,8 +1,11 @@
 import type {ApiKeyItem, ApiReach} from '../lib/api-keys';
+import type {ComboChoice} from '../lib/combos';
+import type {StaffVisits} from '../lib/series';
 import type {
   AppointmentAdmin,
   AppointmentLocationInput,
   AppointmentsPage,
+  Assignment,
   BookingAdminDetail,
   BlockedClient,
   BookingAttention,
@@ -28,7 +31,9 @@ import type {
   OneOffLink,
   OwnerSettings,
   PlaceChange,
+  PoolHostInput,
   QuestionKind,
+  RrMode,
   ScheduleDetail,
   ScheduleSummary,
   ShowIf,
@@ -129,11 +134,18 @@ export interface AppointmentPayload extends LimitFields {
   /** Where it can meet, in order (1 to 5): guests choose one. */
   locations: AppointmentLocationInput[];
   hostId?: number;
-  /** SINGLE (default), ROUND_ROBIN or COLLECTIVE. Only for people who manage others' appointments. */
-  assignment?: 'SINGLE' | 'ROUND_ROBIN' | 'COLLECTIVE';
-  rrMode?: 'AVAILABILITY' | 'EQUAL';
+  /** SINGLE (default) or one with a pool of hosts. Only for people who manage others' appointments. */
+  assignment?: Assignment;
+  rrMode?: RrMode;
   /** The whole pool (replaces it); [] for SINGLE. */
-  hosts?: {userId: number; priority: number; active: boolean}[];
+  hosts?: PoolHostInput[];
+  /** Collective: clients choose who joins; both null = every host does. */
+  chooseMin?: number | null;
+  chooseMax?: number | null;
+  /** Clients may repeat it: the most visits at once; 0 = no. */
+  seriesMax?: number;
+  /** Services clients may add to it, by id, in order. */
+  combos?: number[];
   description: string;
   bufferBeforeMin: number;
   bufferAfterMin: number;
@@ -240,6 +252,8 @@ export interface StaffBookingPayload {
   duration: number;
   /** Round robin: the host; null = whoever is next. */
   hostId: number | null;
+  /** Where whoever books chooses who joins: they. */
+  hostIds?: number[];
   priceKey: string | null;
   note: string | null;
   /** Booked from a contact whose address or number is hidden from this person: the server takes them from it. */
@@ -411,8 +425,8 @@ export const bookingApi = {
   markPaid: (id: number, how: PaidHow | null) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/paid`, json('POST', {how}))),
   // ---- staff book for a client, move a booking, hand it over (site:booking:manage | manage_own) ----
   staffServices: () => read<{items: StaffService[]; truncated: boolean}>(siteFetch(`${BASE}/bookings/admin/services`)),
-  serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null) =>
-    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/services/${id}/slots${qs({...days, duration: String(duration), hostId: hostId ? String(hostId) : undefined})}`)),
+  serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null, hostIds: number[] = []) =>
+    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/services/${id}/slots${qs({...days, duration: String(duration), hostId: hostId ? String(hostId) : undefined, hostIds: hostIds.join(',')})}`)),
   /** `key`: one per attempt, the same on a retry (a double click books once). */
   bookForClient: (body: StaffBookingPayload, key: string) => {
     const init = json('POST', body);
@@ -439,6 +453,9 @@ export const bookingApi = {
   /** A no-show marked by mistake. */
   undoNoShow: (id: number) => read<{ok: true; status: 'CONFIRMED'}>(siteFetch(`${BASE}/bookings/admin/${id}/attended`, json('POST', {}))),
   /** Everyone in this booking's group session. */
+  /** Those booked in one go with this one, and cancelling all that are left. */
+  bookingVisits: (id: number) => read<StaffVisits>(siteFetch(`${BASE}/visits/admin/${id}`)),
+  cancelVisits: (id: number, reason: string) => read<{ok: true; cancelled: number}>(siteFetch(`${BASE}/visits/admin/${id}/cancel`, json('POST', reason ? {reason} : {}))),
   cancelSession: (id: number, reason: string) => read<{ok: true; cancelled: number}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel-session`, json('POST', reason ? {reason} : {}))),
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
@@ -472,6 +489,7 @@ export const bookingApi = {
     read<{profile: HostProfileAdmin}>(siteFetch(`${BASE}/hosts/manage`, json('PUT', body))),
 
   // ---- availability schedules and time off (site:schedule:manage for anyone's | manage_own for their own) ----
+  combos: (hostId?: number) => read<{services: ComboChoice[]}>(siteFetch(`${BASE}/combos${qs({hostId: hostId ? String(hostId) : undefined})}`)),
   schedules: (ownerId?: number) => read<{items: ScheduleSummary[]}>(siteFetch(`${BASE}/schedules${qs({ownerId: ownerId ? String(ownerId) : undefined})}`)),
   schedule: (id: number) => read<{schedule: ScheduleDetail}>(siteFetch(`${BASE}/schedules/${id}`)),
   createSchedule: (body: SchedulePayload) => read<{schedule: ScheduleDetail}>(siteFetch(`${BASE}/schedules`, json('POST', body))),

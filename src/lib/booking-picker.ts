@@ -54,6 +54,8 @@ export interface PickerOptions {
    * null or missing = its default. Read on every load: call `refresh()` after it changes.
    */
   duration?: () => number | null;
+  /** More of what the times are for (who joins, …): added to every read. Call `reload()` after it changes. */
+  extra?: () => Record<string, string>;
   /**
    * Where the time zone select lives (the booking page's details column: a globe row with
    * an always-visible select). Without it, a "Times in … · change" line sits under the grid.
@@ -269,9 +271,12 @@ export function bookableDays(options: PickerOptions, tz: string): {today: string
  * The days with open times in a range (at most `BOOKING_LIMITS.slotRangeDays`), for the duration chosen; null = it failed.
  * `opening`: what a visitor sees before turning a page (the site counts how often that is empty).
  */
+/** What `extra` says now, as part of a key: times read for one choice are not shown for another. */
+export const extraKey = (options: PickerOptions): string => new URLSearchParams(options.extra?.()).toString();
+
 export async function readSlots(options: PickerOptions, range: {from: string; to: string; tz: string}, opening = false): Promise<SlotDay[] | null> {
   try {
-    const qs = new URLSearchParams(range);
+    const qs = new URLSearchParams({...range, ...options.extra?.()});
     const duration = options.duration?.() ?? null;
     if (duration) qs.set('duration', String(duration));
     if (opening && !options.slotsPath) qs.set('first', '1');
@@ -447,7 +452,7 @@ export function createPicker(options: PickerOptions): Picker | null {
   let loadToken = 0;
   const cache = new Map<string, Map<string, Slot[]> | 'error'>();
   const durationNow = () => options.duration?.() ?? null;
-  const key = (m: string) => `${tz}|${m}|${durationNow() ?? ''}`;
+  const key = (m: string) => `${tz}|${m}|${durationNow() ?? ''}|${extraKey(options)}`;
   const firstWeekday = options.weekStartsOn ?? 1;
   const names = weekdayNames(firstWeekday);
   const uid = `cal-${Math.random().toString(36).slice(2, 8)}`;

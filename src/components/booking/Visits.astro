@@ -1,0 +1,103 @@
+---
+/**
+ * On the manage page of a booking made with others in one go (a repeat, several services back to back): all of them, each
+ * with the page to change it on, and "Cancel all that are left". `src/server/routes/visits.ts`.
+ */
+import {type BookingStatus} from '../../lib/booking';
+import {EVERY_LABELS, type Visits} from '../../lib/series';
+
+interface Props {
+  token: string;
+  set: Visits;
+}
+
+const {token, set} = Astro.props;
+const chain = set.kind === 'CHAIN';
+const STATUS: Record<BookingStatus, string> = {CONFIRMED: 'Confirmed', PENDING_APPROVAL: 'Waiting for an answer', PENDING_PAYMENT: 'Pending payment', CANCELLED: 'Cancelled', NO_SHOW: 'No-show'};
+const now = Date.now();
+const when = (v: Visits['visits'][number]) => {
+  const day = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: v.timezone}).format(new Date(v.startsAt));
+  const time = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', timeZone: v.timezone});
+  return `${day}, ${time.format(new Date(v.startsAt))}–${time.format(new Date(v.endsAt))}`;
+};
+const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() > now).length;
+---
+
+<section class="bk-manage-card bk-set" aria-labelledby="visits-title" data-visits data-token={token}>
+  <h2 id="visits-title" class="bk-step-title">{chain ? 'Booked together' : `All ${set.visits.length} visits`}</h2>
+  <p class="field-hint">
+    {chain ? 'One after the other. Choosing a new time moves them all; cancelling one frees only its time.' : `${set.every ? `${EVERY_LABELS[set.every]}. ` : ''}Open a visit to move or cancel only that one.`}
+  </p>
+  <ol class="bk-visits">
+    {
+      set.visits.map(v => (
+        <li data-left-out={v.status === 'CANCELLED' ? '' : undefined}>
+          <span class="bk-visit-when">
+            {chain && <strong>{v.title}: </strong>}
+            {when(v)}
+          </span>
+          <span class="bk-visit-state">{v.current ? 'This one' : v.status === 'CONFIRMED' && new Date(v.endsAt).getTime() < now ? 'Over' : STATUS[v.status]}</span>
+          {!v.current && v.path && (
+            <a href={v.path} aria-label={`Open ${v.title}, ${when(v)}`}>
+              Open
+            </a>
+          )}
+        </li>
+      ))
+    }
+  </ol>
+  {
+    left > 1 && (
+      <div>
+        <button class="button danger small-button" type="button" data-visits-open>
+          Cancel all {left} that are left
+        </button>
+        <div class="bk-confirm-box" data-visits-box role="group" aria-labelledby="visits-q" hidden>
+          <p id="visits-q">
+            <strong>Cancel all {left}?</strong> Their times go back on the calendar. This can’t be undone.
+          </p>
+          <p class="field-error" data-visits-error role="alert" hidden />
+          <div class="bk-actions">
+            <button class="button danger" type="button" data-visits-yes>
+              Yes, cancel them all
+            </button>
+            <button class="button ghost" type="button" data-visits-no>
+              Keep them
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+</section>
+
+<script>
+  import {postJson} from '../../lib/form';
+  import {siteFetch} from '../../platform/browser';
+
+  document.addEventListener('astro:page-load', () => {
+    const root = document.querySelector<HTMLElement>('[data-visits]');
+    const open = root?.querySelector<HTMLButtonElement>('[data-visits-open]');
+    const box = root?.querySelector<HTMLElement>('[data-visits-box]');
+    if (!root || !open || !box) return;
+    const yes = box.querySelector<HTMLButtonElement>('[data-visits-yes]')!;
+    const no = box.querySelector<HTMLButtonElement>('[data-visits-no]')!;
+    const error = box.querySelector<HTMLElement>('[data-visits-error]')!;
+    const show = (on: boolean) => {
+      box.hidden = !on;
+      open.hidden = on;
+      (on ? yes : open).focus();
+    };
+    open.addEventListener('click', () => show(true));
+    no.addEventListener('click', () => show(false));
+    yes.addEventListener('click', async () => {
+      yes.disabled = true;
+      error.hidden = true;
+      const {res, result} = await postJson(siteFetch, `/site-api/visits/${root.dataset.token}/cancel`, {});
+      if (res?.ok) return window.location.reload();
+      yes.disabled = false;
+      error.textContent = (!result.ok && result.message) || 'They could not be cancelled. Try again.';
+      error.hidden = false;
+    });
+  });
+</script>

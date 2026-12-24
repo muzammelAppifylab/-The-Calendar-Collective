@@ -13,6 +13,8 @@ import {guestLinks, guestPlaces, saveGuests} from '../booking-guests';
 import {sendMoveAsk} from '../booking-notices';
 import {maskEmail, staffScopeSql} from '../booking-queries';
 import {can} from '../can';
+import {CHAIN_GONE, chainMoveSlots, chainOf} from '../chain-moves';
+import {withOwnHosts} from '../choose-hosts';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
@@ -98,11 +100,15 @@ const bulkBody = validator('json', (value, c) => {
 async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: string; to: string; tz: string}) {
   c.header('Cache-Control', 'private, no-store');
   if (!changesOf(row, row.appointment).canMove) return noMove(c, row);
-  const a = await loadBookableAppointment(db, row.appointment.slug);
+  const live = await loadBookableAppointment(db, row.appointment.slug);
+  const a = live && (await withOwnHosts(db, live, row.id));
   if (!a || a.id !== row.appointmentId) return c.json(problem('not_bookable', 'This appointment is not taking bookings right now. Contact the host.'), 409);
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
-  const slots = range.end.getTime() <= now.getTime() ? [] : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
+  const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));
+  if (chain === 'gone') return c.json(problem('not_bookable', CHAIN_GONE), 409);
+  const free = async () => (chain ? chainMoveSlots(db, chain, range, now, true) : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)));
+  const slots = range.end.getTime() <= now.getTime() ? [] : (await free()).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
   const answer: SlotsAnswer = {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
   return c.json(answer);
 }

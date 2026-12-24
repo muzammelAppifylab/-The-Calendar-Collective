@@ -13,7 +13,7 @@
  * PageUp/PageDown previous/next week, Enter/Space choose. In the narrow list every time is an ordinary button.
  */
 import type {BookingLayout, Slot, SlotDay} from './booking';
-import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, fmt, hour12, hourToggle, longDate, pad, type Picker, type PickerOptions, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
+import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, fmt, hour12, hourToggle, longDate, pad, type Picker, type PickerOptions, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
 import {weekStartOf} from './week';
 import {hoursOfWeek, moveTime, slotsAt} from './week-view';
 
@@ -123,7 +123,7 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
 
   /* ---- data ---- */
   async function readWeek(shown: string, opening: boolean): Promise<SlotDay[] | null> {
-    const key = `${tz}|${shown}|${options.duration?.() ?? ''}`;
+    const key = `${tz}|${shown}|${options.duration?.() ?? ''}|${extraKey(options)}`;
     const hit = cache.get(key);
     if (hit) return hit;
     const from = shown < firstDay ? firstDay : shown;

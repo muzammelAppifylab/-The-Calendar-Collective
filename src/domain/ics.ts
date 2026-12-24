@@ -168,6 +168,13 @@ export interface BookingIcsInput {
   now: Date;
 }
 
+/** Several bookings' files as one: the first one's header, and every event. A cancelled one stays in it as cancelled. */
+export function joinIcs(files: readonly string[]): string {
+  const events = files.map(file => file.slice(file.indexOf('BEGIN:VEVENT'), file.indexOf('END:VCALENDAR')));
+  const published = files.find(file => file.includes('METHOD:PUBLISH')) ?? files[0]!;
+  return `${published.slice(0, published.indexOf('BEGIN:VEVENT'))}${events.join('')}END:VCALENDAR\r\n`;
+}
+
 /** The calendar file of one booking, as its invitee's link (or a guest's) serves it. */
 export function bookingIcs(b: BookingIcsInput): string {
   const cancelled = b.status === 'CANCELLED';

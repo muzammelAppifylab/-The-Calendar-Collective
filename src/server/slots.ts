@@ -388,8 +388,11 @@ export interface LimitHit {
   group?: number;
 }
 
+/** What counts against the limits of `rules`; null when it has none. */
+export const periodTally = (rules: SlotRules, intervals: readonly Interval[]): Tally | null => (isLimited(rules) ? tallyMeetings(rules, intervals) : null);
+
 /** The limits a new meeting on local `date` would pass (none = it may be booked). */
-function limitHits(rules: SlotRules, tally: Tally, date: string): LimitHit[] {
+export function limitHits(rules: SlotRules, tally: Pick<Tally, 'get'>, date: string): LimitHit[] {
   const keys = periodKeys(date);
   const year = rules.years?.[Number(date.slice(0, 4))];
   const hits: LimitHit[] = [];
@@ -648,6 +651,8 @@ export interface PoolMember {
   hostLimits: MeetingLimits | null;
   groups?: LimitGroupRule[];
   years?: YearCounts;
+  /** `FIXED_ROTATING`: needed for every time. */
+  fixed?: boolean;
 }
 
 /** The rules as one host of the pool is held to them. */
@@ -661,27 +666,42 @@ export interface RrStanding {
   rrCount: number;
   /** Epoch ms; null = never given a meeting since the pool last changed. */
   lastAssignedAt: number | null;
+  /** `SHARE`: their part of the meetings, against the others'. */
+  share?: number;
 }
 
 /**
  * The hosts that may be offered (and given) a round-robin meeting. `AVAILABILITY`: all of them.
- * `EQUAL`: every host fewer than EQUAL_AHEAD meetings ahead of the active host with the fewest, so a
+ * `SHARE`: all of them, too (the shares only order them). `EQUAL`: every host fewer than EQUAL_AHEAD meetings ahead of the active host with the fewest, so a
  * host who is far ahead waits until the others catch up (even when nobody else is free then).
  */
-export function countingHosts(mode: 'AVAILABILITY' | 'EQUAL', standings: readonly RrStanding[]): Set<number> {
+export function countingHosts(mode: 'AVAILABILITY' | 'EQUAL' | 'SHARE', standings: readonly RrStanding[]): Set<number> {
   if (mode !== 'EQUAL' || !standings.length) return new Set(standings.map(s => s.userId));
   const least = Math.min(...standings.map(s => s.rrCount));
   return new Set(standings.filter(s => s.rrCount < least + EQUAL_AHEAD).map(s => s.userId));
 }
 
 /**
- * Free hosts in the order a round-robin booking tries them: the highest priority first, then the one
- * given a meeting least recently (never = first), then at random (`random` in [0, 1)).
+ * How far each host is below their share once one more meeting is given (whole numbers, so equal is equal): of the
+ * N + 1 meetings, what their part of the shares comes to, minus what they have.
  */
-export function rankHosts<T extends RrStanding>(free: readonly T[], random: () => number = Math.random): T[] {
+export function belowShare(hosts: readonly RrStanding[]): Map<number, number> {
+  const all = hosts.reduce((sum, h) => sum + (h.share ?? 1), 0);
+  const meetings = hosts.reduce((sum, h) => sum + h.rrCount, 1);
+  return new Map(hosts.map(h => [h.userId, meetings * (h.share ?? 1) - h.rrCount * all]));
+}
+
+/**
+ * Free hosts in the order a round-robin booking tries them: the highest priority first, then the one
+ * given a meeting least recently (never = first), then at random (`random` in [0, 1)). `shares`: every host of the pool,
+ * for one that gives meetings by share: the host furthest below theirs comes before all that (`belowShare`).
+ */
+export function rankHosts<T extends RrStanding>(free: readonly T[], random: () => number = Math.random, shares: readonly RrStanding[] | null = null): T[] {
   const draws = new Map(free.map(h => [h.userId, random()]));
+  const below = shares ? belowShare(shares) : null;
   return [...free].sort(
     (x, y) =>
+      (below ? (below.get(y.userId) ?? 0) - (below.get(x.userId) ?? 0) : 0) ||
       y.priority - x.priority ||
       (x.lastAssignedAt ?? -Infinity) - (y.lastAssignedAt ?? -Infinity) ||
       draws.get(x.userId)! - draws.get(y.userId)!
@@ -689,28 +709,30 @@ export function rankHosts<T extends RrStanding>(free: readonly T[], random: () =
 }
 
 /**
- * True when round-robin counts start over: a host joined, left, or was switched on or off, or the
+ * True when round-robin counts start over: a host joined, left, was switched on or off, or became fixed or not, or the
  * distribution mode changed. A new priority alone keeps the counts.
  */
 export function poolChanged(
-  before: readonly {userId: number; active: boolean}[],
-  after: readonly {userId: number; active: boolean}[],
+  before: readonly {userId: number; active: boolean; fixed?: boolean}[],
+  after: readonly {userId: number; active: boolean; fixed?: boolean}[],
   modeBefore: string,
   modeAfter: string
 ): boolean {
   if (modeBefore !== modeAfter || before.length !== after.length) return true;
-  const was = new Map(before.map(h => [h.userId, h.active]));
-  return after.some(h => was.get(h.userId) !== h.active);
+  const state = (h: {active: boolean; fixed?: boolean}) => `${h.active}|${Boolean(h.fixed)}`;
+  const was = new Map(before.map(h => [h.userId, state(h)]));
+  return after.some(h => was.get(h.userId) !== state(h));
 }
 
 /**
  * The bookable slots of a pooled appointment. Each host is swept on their own intervals (`intervals`,
  * by calendar key) and their own limits; round robin offers a start when ANY host is free then (one
- * seat: pooled appointments are one-to-one), collective only when EVERY host is.
+ * seat: pooled appointments are one-to-one), collective only when EVERY host is, fixed and rotating when every fixed
+ * host is and one of the others.
  */
 export function computePoolSlots(
   rules: SlotRules,
-  assignment: 'ROUND_ROBIN' | 'COLLECTIVE',
+  assignment: 'ROUND_ROBIN' | 'COLLECTIVE' | 'FIXED_ROTATING',
   members: readonly PoolMember[],
   intervals: ReadonlyMap<number, readonly Interval[]>,
   range: {start: Date; end: Date},
@@ -718,6 +740,15 @@ export function computePoolSlots(
   limit = 5000
 ): ComputedSlot[] {
   if (!members.length) return [];
+  if (assignment === 'FIXED_ROTATING') {
+    // Everybody a booking would have, for each host whose turn it could be; any of those will do.
+    const fixed = members.filter(m => m.fixed);
+    const out = new Map<number, ComputedSlot>();
+    for (const m of members.filter(x => !x.fixed)) {
+      for (const slot of computePoolSlots(rules, 'COLLECTIVE', [...fixed, m], intervals, range, now, 5000)) out.set(slot.start.getTime(), slot);
+    }
+    return [...out.values()].sort((x, y) => x.start.getTime() - y.start.getTime()).slice(0, limit);
+  }
   const seen = new Map<number, {slot: ComputedSlot; hosts: number}>();
   // Everyone has to be free: times fit around everybody's meetings, not each host's own.
   const together = assignment === 'COLLECTIVE' && rules.startTimes === 'FIT' ? members.flatMap(m => intervals.get(m.key) ?? []) : undefined;
@@ -752,4 +783,17 @@ export function freeHostsAt(
       return found.length === 1 && found[0]!.start.getTime() === start.getTime();
     })
     .map(m => m.key);
+}
+
+/** `freeHostsAt` for a service with fixed hosts: the rotating ones free then, none while a fixed one isn't. */
+export function freeRotatingAt(
+  rules: SlotRules,
+  members: readonly PoolMember[],
+  intervals: ReadonlyMap<number, readonly Interval[]>,
+  start: Date,
+  now: Date
+): number[] {
+  const range = {start, end: new Date(start.getTime() + 1)};
+  const fixed = members.filter(m => m.fixed);
+  return members.filter(m => !m.fixed && computePoolSlots(rules, 'COLLECTIVE', [...fixed, m], intervals, range, now, 1).length === 1).map(m => m.key);
 }

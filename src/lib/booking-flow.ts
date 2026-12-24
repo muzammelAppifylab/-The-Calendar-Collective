@@ -13,6 +13,9 @@ import {
   type Slot,
 } from './booking';
 import {startRedirect} from './after-booking';
+import {startChoices} from './booking-choices';
+import {startRepeat} from './booking-repeat';
+import type {BookedSet} from './series';
 import {type ApprovalRule, needsApproval} from './approval';
 import {calendarLinks} from './booking-calendar';
 import {isAsked, type OwnWords, sayWith} from './booking-page';
@@ -141,7 +144,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const emailed = params.get('time');
   const initialStart = isoTime(params.get('start') ?? emailed);
   const initialDuration = params.get('duration');
+  // What else is ticked above the calendar: other times (a chosen time is let go: it may not fit).
+  const choices = startChoices(root, new URLSearchParams(params), () => otherTimes());
   if (params.has('start') || emailed !== null || initialDuration) {
+    for (const key of Object.keys(choices.query())) params.delete(key);
     params.delete('start');
     params.delete('time');
     params.delete('duration');
@@ -280,6 +286,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (chosen) back.set('start', chosen.start);
     const duration = durationInputs.length ? chosenDuration() : null;
     if (duration) back.set('duration', String(duration));
+    if (chosen) for (const [key, value] of Object.entries(choices.query())) back.set(key, value);
     const query = back.toString().replace(/^link=(&|$)/, 'link$1');
     return `/book/${encodeURIComponent(slug)}/${query ? `?${query}` : ''}`;
   };
@@ -326,6 +333,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       else timeNote('That time is gone. Choose another.');
     },
     duration: () => (durationInputs.length ? chosenDuration() : null),
+    extra: choices.query,
     tzHost: root.querySelector<HTMLElement>('[data-tz-host]'),
     twoColumns: framed,
     onSelect,
@@ -352,14 +360,20 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   for (const input of durationInputs) {
     input.addEventListener('change', () => {
       $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0);
-      // The times offered were for the other length.
-      others = [];
-      setAdding(false);
       showCost();
-      picker?.reload();
-      setLinks();
+      otherTimes();
     });
   }
+  function otherTimes() {
+    // The times offered were for the other choice.
+    others = [];
+    setAdding(false);
+    picker?.reload();
+    setLinks();
+  }
+
+  /** "Repeat": several visits booked in one go. */
+  const repeat = startRepeat(root, slug, () => showLabel());
 
   /* ---- offering several times ---- */
   function setAdding(on: boolean) {
@@ -409,11 +423,20 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (paid || !chosen || submit.disabled) return;
     const email = mode === 'user' ? (account?.email ?? null) : $<HTMLInputElement>('#bk-email', form).value.trim().toLowerCase();
     // Until an address is typed, nothing says it is a free one.
+    const visits = (repeat.body().repeat as {starts: string[]} | undefined)?.starts.length;
     const asks = needsApproval({approval, approvalNoticeMin, paid}, {start: new Date(chosen.start), now: new Date(), email: email || 'someone@work.example', offers: others.length + 1});
-    submit.textContent = asks ? 'Send request' : 'Confirm booking';
+    submit.textContent = asks ? 'Send request' : visits ? `Book ${visits} visits` : choices.services() > 1 ? `Book ${choices.services()} services` : 'Confirm booking';
     $('[data-request-note]', form).hidden = !asks;
   }
   $('#bk-email', form).addEventListener('input', showLabel);
+
+  /** Repeats and guests are for one service: with others ticked, neither is asked about. */
+  function showAlone(several: boolean) {
+    if (!root.querySelector('[data-combine]')) return;
+    repeat.away(several);
+    const guests = root.querySelector<HTMLElement>('[data-guests]');
+    if (guests) guests.hidden = several || Boolean(repeat.body().repeat);
+  }
 
   /* ---- keeping the time while the form is filled in ---- */
   /** One after the other: letting go never overtakes keeping. */
@@ -430,7 +453,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (hold === held?.token) hold = null;
     if (!holdMin || !mode) return;
     void queueHold(async () => {
-      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, hold, ...(linkToken ? {link: linkToken} : {})});
+      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {})});
       if (data?.error === 'slot_unavailable') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
@@ -506,7 +529,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     showOffers();
     showLabel();
     if (mode === 'user') void askPackages();
-    if (chosen) keepTime(chosen);
+    if (chosen) {
+      keepTime(chosen);
+      showAlone(choices.services() > 1);
+      repeat.show(chosen.start, zone, durationInputs.length ? chosenDuration() : null);
+    }
     $('#details-title', root).focus();
   }
 
@@ -614,6 +641,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const visit = usedPackage();
     const gateway = pay === 'ONLINE' ? form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value : undefined;
     if (gatewaysShown && pay === 'ONLINE' && !gateway) return {ok: false, message: 'Choose how you would like to pay.'};
+    const notYet = repeat.problem();
+    if (notYet) return {ok: false, message: notYet};
+    const visits = repeat.body();
     const body = {
       appointment: slug,
       start: chosen.start,
@@ -623,12 +653,14 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(Number.isInteger(place) ? {location: place} : {}),
       ...(phone ? {phone} : {}),
       ...(duration ? {duration} : {}),
+      ...choices.body(),
       ...(priceKey ? {priceKey} : {}),
       ...(pay && payChoice ? {payAt: pay} : {}),
       ...(visit ? {package: visit} : {}),
       ...(gateway ? {gateway} : {}),
       ...(linkToken ? {link: linkToken} : {}),
-      ...(guests.length ? {guests} : {}),
+      ...(guests.length && !visits.repeat && choices.services() === 1 ? {guests} : {}),
+      ...visits,
       ...(utm ? {utm} : {}),
       ...(others.length ? {offers: others.map(o => o.start)} : {}),
       ...(hold ? {hold} : {}),
@@ -652,6 +684,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       phone,
       guests.join(','),
       others.map(o => o.start).join(','),
+      JSON.stringify({...choices.body(), ...visits}),
     ];
     const {res, data, result} = await post(framed, '', body, {'idempotency-key': attemptKey(attempt)});
     // A final answer (anything but "no answer" or a server error) ends this attempt.
@@ -703,7 +736,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       linkFailed(result.message ?? 'This single-use link does not work.');
       return result;
     }
-    if (code === 'slot_unavailable') {
+    if (code === 'set_unavailable' && visits.repeat) {
+      repeat.refresh();
+      return result;
+    }
+    if (code === 'slot_unavailable' || code === 'set_unavailable') {
       timeGone(result.ok ? '' : (result.message ?? 'That time was just taken. Choose another.'));
       return {ok: false};
     }
@@ -786,7 +823,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     gatewaysShown = true;
   }
 
-  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords};
+  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
 
   function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
     // The ticket stands beside the panel on the booking page, in it in an embed.
@@ -817,6 +854,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const ticket = ticketParts(booking.startsAt, booking.endsAt, zone);
     $('[data-confirm-when]', done).textContent = `${ticket.weekday} ${ticket.day} ${ticket.month} · ${ticket.time}`;
     $('[data-confirm-tz]', done).textContent = zone.replaceAll('_', ' ');
+    if (booking.set) showSet(booking.set);
     drawBarcode($<SVGSVGElement>('[data-barcode]', done), `${slug}|${booking.startsAt}`);
     if (!request) celebrate($('[data-confetti]', done));
     $('[data-confirm-duration]', done).textContent = durationText(booking.appointment.durationMin);
@@ -863,6 +901,21 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
     $('[data-confirm]', done).focus();
     if (redirect) startRedirect($('[data-redirect]', done), redirect, framed ? {wait: false, target: '_top'} : {});
+  }
+
+  /** Booked in one go: every one of them on the ticket. Their calendar file is in the email, all in one. */
+  function showSet({kind, visits}: BookedSet) {
+    $('[data-confirm-title]', done).textContent = kind === 'SERIES' ? `You’re booked, ${visits.length} times.` : 'You’re booked.';
+    const list = $('[data-confirm-visits]', done);
+    list.replaceChildren(
+      ...visits.map(visit => {
+        const item = document.createElement('li');
+        item.textContent = `${kind === 'CHAIN' ? `${visit.title}: ` : ''}${whenText(visit.start, visit.end, zone)}`;
+        return item;
+      })
+    );
+    list.hidden = false;
+    $('[data-confirm-add]', done).hidden = true;
   }
 
   /** Decorative bars, the same for the same booking (seeded from its slug + start). */

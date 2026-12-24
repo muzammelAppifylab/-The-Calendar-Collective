@@ -20,11 +20,13 @@ import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
 import ContactLine from '../../../components/booking/ContactLine.astro';
+import Visits from '../../../components/booking/Visits.astro';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
 import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changesAllowed, cutoffText, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {sayWith, themeAttr} from '../../../lib/booking-page';
 import {toPayText} from '../../../lib/prices';
+import type {Visits as VisitsAnswer} from '../../../lib/series';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -45,6 +47,8 @@ const contact = settings?.settings;
 const say = sayWith(contact);
 const found = answer?.ok ? await read<{booking: BookingView; service: PublicAppointment | null}>(Promise.resolve(answer)) : null;
 const booking = found?.booking ?? null;
+/** Booked with others in one go: all of them. */
+const set = booking?.inSet ? await read<VisitsAnswer>(api.visits[':token'].$get({param: {token}})).catch(() => null) : null;
 const missing = !valid || answer?.status === 404;
 // The appointment's public view (calendar limits, host): only while the booking can still move.
 const appointment = found?.service ?? null;
@@ -391,6 +395,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             </div>
             <ContactLine contact={contact} />
           </section>
+          {set && <Visits token={token} set={set} />}
 
           {canMove && appointment && (
             <section class="bk-reschedule booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>

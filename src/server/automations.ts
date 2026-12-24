@@ -83,6 +83,8 @@ export interface NoticeBooking {
   checkoutId?: string | null;
   needsRefund?: boolean;
   guestsChanged?: boolean;
+  /** Booked with others in one go: its place among them. */
+  seriesPosition?: number | null;
 }
 
 const CONFIRMED_TRIGGERS: Trigger[] = ['booked', 'before_start', 'at_start', 'rescheduled', 'ended'];
@@ -96,7 +98,8 @@ export function noticePlan(b: NoticeBooking): {applies: Trigger[]; arms: Trigger
     // (`no-show`: it was marked by mistake and put right, at the same time.)
     const moved = !fresh && !['confirmed', 'rescheduled', 'no-show'].some(kind => b.lastNotice === `${kind}:${startMs}`);
     const arms: Trigger[] = ['before_start', 'at_start', 'ended'];
-    if (fresh) arms.push('booked');
+    // Several booked in one go are one booking to the client: said once, with the first.
+    if (fresh && !b.seriesPosition) arms.push('booked');
     if (moved) arms.push('rescheduled');
     if (fresh && b.approvedAt) arms.push('approved');
     if (fresh && b.checkoutId) arms.push('paid');

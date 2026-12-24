@@ -1,8 +1,9 @@
 import {Prisma} from '../generated/prisma/client';
-import {type Assignment, BOOKING_LIMITS as L, type StaffService} from '../lib/booking';
+import {type Assignment, BOOKING_LIMITS as L, isRotating, type StaffService} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
-import {durationsOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment} from './routes/appointments';
+import {withOwnHosts} from './choose-hosts';
+import {durationsOf, fixedKeysOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment, rotatingOf} from './routes/appointments';
 import {dateIn, timeIn, weekdayOf} from './slots';
 
 /**
@@ -32,11 +33,11 @@ export function outsideHours(a: LiveAppointment, start: Date): LiveAppointment {
   return {...a, weekly, overrides: [], trips: [], extra: [], startTimes: 'STEP'};
 }
 
-/** Round robin narrowed to one of its hosts; null when they aren't in its pool now. Pure. */
+/** Round robin narrowed to one of its hosts (and its fixed ones); null when they don't take turns in it now. Pure. */
 export function onlyHost(a: LiveAppointment, hostId: number): LiveAppointment | null {
-  if (!isPooled(a)) return null;
-  const pool = a.pool.filter(p => p.userId === hostId);
-  return pool.length ? {...a, pool} : null;
+  if (!isPooled(a) || !rotatingOf(a).some(p => p.userId === hostId)) return null;
+  const fixed = fixedKeysOf(a);
+  return {...a, pool: a.pool.filter(p => p.userId === hostId || fixed.includes(p.userId))};
 }
 
 /** The services `me` may book for a client: every LIVE one, or (`_own`) those they host or are in the pool of. */
@@ -44,13 +45,13 @@ const servicesOf = (all: boolean, me: number): Prisma.AppointmentWhereInput =>
   all ? {} : {OR: [{hostId: me}, {assignment: {not: 'SINGLE'}, pool: {some: {userId: me, active: true}}}]};
 
 /**
- * May this person book the service for a client? `any`: with whichever host; `me`: round robin where they are
- * only a member of the pool, so only with themselves; `no`. Pure.
+ * May this person book the service for a client? `any`: with whichever host; `me`: round robin where they only take
+ * turns, so only with themselves; `no`. Pure.
  */
 export function staffReach(a: LiveAppointment, all: boolean, me: number): 'any' | 'me' | 'no' {
   if (all || a.hostId === me) return 'any';
   if (!isPooled(a) || !a.pool.some(p => p.userId === me)) return 'no';
-  return a.assignment === 'ROUND_ROBIN' ? 'me' : 'any';
+  return rotatingOf(a).some(p => p.userId === me) ? 'me' : 'any';
 }
 
 const activeUsers = async (db: PrismaClient, ids: number[]) => {
@@ -72,9 +73,11 @@ export async function staffServices(db: PrismaClient, all: boolean, me: number, 
       durationOptions: true,
       hostId: true,
       assignment: true,
+      chooseMin: true,
+      chooseMax: true,
       ...legacySelect,
       locations: locationsSelect,
-      pool: {where: {active: true}, select: {userId: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
+      pool: {where: {active: true}, select: {userId: true, fixed: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
       prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
       lengthPrices: {select: {durationMin: true, priceKey: true}, take: L.durationOptions},
     },
@@ -82,8 +85,15 @@ export async function staffServices(db: PrismaClient, all: boolean, me: number, 
     take: STAFF_SERVICES_MAX + 1,
   });
   const page = rows.slice(0, STAFF_SERVICES_MAX);
-  const choices = (r: (typeof page)[number]) =>
-    r.assignment !== 'ROUND_ROBIN' ? [] : all || r.hostId === me ? r.pool.map(p => p.userId) : [me];
+  // With anyone whose turn it can be: the owner, whoever manages all, and a host who is always there.
+  const anyone = (r: (typeof page)[number]) => !isRotating(r.assignment) || all || r.hostId === me || r.pool.some(p => p.fixed && p.userId === me);
+  /** Collective, and whoever books says who joins (`chooseOf`). */
+  const choose = (r: (typeof page)[number]) => {
+    if (r.assignment !== 'COLLECTIVE' || !r.chooseMin || !r.chooseMax || r.pool.length < 2) return null;
+    const max = Math.min(r.chooseMax, r.pool.length);
+    return {min: Math.min(r.chooseMin, max), max};
+  };
+  const choices = (r: (typeof page)[number]) => (choose(r) ? r.pool.map(p => p.userId) : !isRotating(r.assignment) ? [] : anyone(r) ? r.pool.filter(p => !p.fixed).map(p => p.userId) : [me]);
   const hosts = page.flatMap(r => (r.assignment === 'SINGLE' && r.hostId ? [r.hostId] : []));
   const names = await activeUsers(db, [...new Set([...page.flatMap(choices), ...hosts])]);
   return {
@@ -95,8 +105,9 @@ export async function staffServices(db: PrismaClient, all: boolean, me: number, 
       durations: durationsOf(r),
       locations: locationsOf(r).map((l, position) => ({position, kind: l.kind, value: l.value})),
       assignment: r.assignment as Assignment,
+      choose: choose(r),
       hosts: choices(r).flatMap(id => (names.has(id) ? [{id, name: names.get(id)!}] : [])),
-      anyHost: r.assignment !== 'ROUND_ROBIN' || all || r.hostId === me,
+      anyHost: anyone(r),
       priceKeys: r.prices.map(p => p.priceKey),
       lengthPrices: r.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey})),
     })),
@@ -145,11 +156,15 @@ export type MoveTarget = {a: LiveAppointment; covering: boolean} | {refused: 'co
  * its host has left the pool). A collective meeting is everyone's, and a group session has one host for all its
  * people, so neither is handed over one booking at a time.
  */
-export async function moveTarget(db: PrismaClient, live: LiveAppointment, booking: {hostId: number | null}, hostId: number | null): Promise<MoveTarget> {
+export async function moveTarget(db: PrismaClient, live: LiveAppointment, booking: {id: number; hostId: number | null}, hostId: number | null): Promise<MoveTarget> {
   const a = forStaff(live);
   const changes = hostId !== null && hostId !== booking.hostId;
   if (isPooled(a)) {
-    if (a.assignment === 'COLLECTIVE') return changes ? {refused: 'collective'} : {a, covering: false};
+    if (a.assignment === 'COLLECTIVE') {
+      if (changes) return {refused: 'collective'};
+      const own = await withOwnHosts(db, a, booking.id);
+      return own ? {a: own, covering: false} : {refused: 'host_gone'};
+    }
     const wanted = hostId ?? booking.hostId;
     const one = wanted ? onlyHost(a, wanted) : null;
     if (one) return {a: one, covering: false};

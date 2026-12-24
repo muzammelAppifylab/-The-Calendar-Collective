@@ -2,12 +2,13 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {type AppointmentStatus, type WhyHost, type WhyNot, type WhyReason, type WhyServices, type WhyThing} from '../../lib/booking';
+import {type AppointmentStatus, isRotating, type WhyHost, type WhyNot, type WhyReason, type WhyServices, type WhyThing} from '../../lib/booking';
 import {Prisma} from '../../generated/prisma/client';
 import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
 import {freshenBusy} from '../calendar-sync';
+import {chooseOf} from '../choose-hosts';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {type Blocker, explainStart, rulesFor} from '../slots';
@@ -135,7 +136,7 @@ export const whyNotRoutes = new Hono()
     const now = new Date();
     const loaded = await loadIntervals(db, a, {start, end}, 0, true);
     const rules = slotRulesOf(a, minutes);
-    const together = a.assignment === 'COLLECTIVE' ? [...loaded.intervals.values()].flat() : undefined;
+    const together = a.assignment === 'COLLECTIVE' && !chooseOf(a) ? [...loaded.intervals.values()].flat() : undefined;
     const taking = new Set(poolMembers(a, loaded).map(m => m.key));
 
     const every: WhyReason[] = [];
@@ -152,7 +153,7 @@ export const whyNotRoutes = new Hono()
       return b;
     };
     const hosts: WhyHost[] = [];
-    const shown = keys.filter(k => (q.host === null || k === q.host) && (all || k === me || a.assignment !== 'ROUND_ROBIN'));
+    const shown = keys.filter(k => (q.host === null || k === q.host) && (all || k === me || !isRotating(a.assignment)));
     const names = new Map((shown.length ? await db.user.findMany({where: {id: {in: shown}}, select: {id: true, name: true}, take: shown.length}) : []).map(u => [u.id, u.name]));
     for (const key of shown) {
       const member = pooled ? a.pool.find(p => p.userId === key)! : null;
@@ -167,8 +168,12 @@ export const whyNotRoutes = new Hono()
       // Of somebody else in the team: that they can't, not what they have on or how much they take.
       hosts.push({id: key, name: names.get(key) || (key > 0 ? `User ${key}` : ''), reasons: see ? reasons : reasons.length ? [{kind: 'busy'}] : []});
     }
-    // The last word is the page's own: this start is on it, or it is not.
-    const offered = !every.length && slotsOf(a, loaded, {start, end: new Date(start.getTime() + 1)}, now, minutes).some(s => s.start.getTime() === start.getTime());
+    // The last word is the page's own: this start is on it, or it is not. Where clients choose who joins, enough of them
+    // must be free for somebody to be able to choose it.
+    const choose = chooseOf(a);
+    const offered = choose
+      ? !every.length && keys.filter(k => slotsOf({...a, pool: a.pool!.filter(p => p.userId === k), chosen: true}, loaded, {start, end: new Date(start.getTime() + 1)}, now, minutes).some(s => s.start.getTime() === start.getTime())).length >= choose.min
+      : !every.length && slotsOf(a, loaded, {start, end: new Date(start.getTime() + 1)}, now, minutes).some(s => s.start.getTime() === start.getTime());
     c.header('Cache-Control', 'private, no-store');
     return c.json({
       start: start.toISOString(),

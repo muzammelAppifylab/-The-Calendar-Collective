@@ -148,6 +148,8 @@ export const adminSelect = {
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
   createdById: true,
+  seriesId: true,
+  seriesPosition: true,
 } as const;
 
 export type AdminSelectRow = Prisma.BookingGetPayload<{select: typeof adminSelect}>;

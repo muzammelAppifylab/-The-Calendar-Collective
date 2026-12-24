@@ -1,6 +1,8 @@
 import {validator} from 'hono/validator';
 
 import {BOOKING_LIMITS as L} from '../lib/booking';
+import {parseHostKeys} from '../lib/choose-hosts';
+import {parseExtras} from '../lib/combos';
 import {problem} from '../platform/guards';
 import {daysBetween, isCalendarDate, isTimeZone} from './slots';
 
@@ -22,11 +24,15 @@ export const slotsQuery = validator('query', (value, c) => {
   if (!isCalendarDate(from)) fields.from = 'Give a start date like 2026-11-02.';
   if (!isCalendarDate(to)) fields.to = 'Give an end date like 2026-11-30.';
   if (!isTimeZone(tz)) fields.tz = 'Give a time zone like Europe/London.';
+  const hosts = parseHostKeys(value.hosts);
+  if (hosts === undefined) fields.hosts = 'Choose who joins again.';
+  const extras = parseExtras(value.with);
+  if (!extras) fields.extras = 'Choose the services again.';
   if (!Object.keys(fields).length) {
     const span = daysBetween(from, to);
     if (span < 0 || span >= L.slotRangeDays) fields.to = `Ask for 1 to ${L.slotRangeDays} days at a time.`;
   }
   if (Object.keys(fields).length) return c.json({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields}, 422);
   // `first`: what the booking page shows before anybody turns a page (counted when it is empty).
-  return {from, to, tz, duration, first: value.first === '1'};
+  return {from, to, tz, duration, hosts: hosts ?? null, extras: extras ?? [], first: value.first === '1'};
 });

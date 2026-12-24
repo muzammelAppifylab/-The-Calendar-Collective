@@ -20,6 +20,7 @@ import {wantsNotice} from './notice-choices';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
+import {sendSetNotice} from './set-notices';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
 
@@ -209,7 +210,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
  * help (email not set up, paused, refused), so the booking's other effects still run. Busy or today's
  * limit: throws, and the outbox row is tried again after its back-off.
  */
-async function trySend(notice: Notice, what: string): Promise<boolean> {
+export async function trySend(notice: Notice, what: string): Promise<boolean> {
   try {
     await sendNotice(notice);
     return true;
@@ -221,7 +222,7 @@ async function trySend(notice: Notice, what: string): Promise<boolean> {
 }
 
 /** A second email (the host's, after the invitee's): never holds the booking up. */
-async function bestEffort(notice: Notice, what: string): Promise<void> {
+export async function bestEffort(notice: Notice, what: string): Promise<void> {
   await sendNotice(notice).catch(error => console.warn(`[bookings] ${what}: ${(error as Error).message}`));
 }
 
@@ -259,6 +260,9 @@ const bookingForEmail = {
   cancelNote: true,
   cancelledAt: true,
   noShowAt: true,
+  rescheduledAt: true,
+  seriesId: true,
+  seriesPosition: true,
   confirmationSentAt: true,
   lastNotice: true,
   manageTokenHash: true,
@@ -359,13 +363,13 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
 }
 
 /** `With: Ana and Ben`: who the client meets (nothing while the owner hasn't given their name). */
-const withLine = (loaded: Pick<Loaded, 'hosts'>): string[] => {
+export const withLine = (loaded: Pick<Loaded, 'hosts'>): string[] => {
   const names = joinNames(loaded.hosts.flatMap(h => hostNameFor(h.name) ?? []));
   return names ? [`With: ${names}`] : [];
 };
 
 /** A host notice's key: the booking's own host keeps the one-host key; another host's ends in its id. */
-const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
+export const hostKey = (key: string, index: number, hostId: number) => (index === 0 ? key : `${key}-h${hostId}`);
 
 export type Loaded = NonNullable<Awaited<ReturnType<typeof loadForEmail>>>;
 
@@ -488,6 +492,9 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
 
   if (booking.status === 'PENDING_APPROVAL') return sendRequestSent(db, loaded, {when, hostWhen});
   if (booking.status === 'CANCELLED' && isRequestEnd(booking.cancelReason)) return sendRequestEnded(db, loaded, booking.cancelReason, {when, hostWhen});
+
+  // Made with others in one go: one email for all of them.
+  if (await sendSetNotice(db, loaded)) return;
 
   if (booking.status === 'CONFIRMED' && !booking.confirmationSentAt) {
     const paid = [(await moneyLine(db, booking)) ?? []].flat();
@@ -944,7 +951,7 @@ type Allowed = {allowCancel: boolean; allowMove: boolean};
 const changeWord = (a: Allowed) => (a.allowCancel ? (a.allowMove ? 'change or cancel' : 'cancel') : a.allowMove ? 'change' : null);
 
 /** Under a confirmation: what its link lets them change, and until when. Never a promise the service doesn't keep. */
-const changeLine = (loaded: Loaded): string => {
+export const changeLine = (loaded: Loaded): string => {
   const a = loaded.booking.appointment;
   const what = changesAllowed(a);
   return what
@@ -1226,14 +1233,16 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
           {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
         ],
       },
-      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, appointment: {select: {title: true}}},
+      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true, seriesId: true, appointment: {select: {title: true}}},
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
-      take: 10,
+      take: 60,
     }),
     loadBookingSettings(db),
   ]);
   const links: NonNullable<Notice['links']> = [];
-  for (const row of rows) {
+  // Booked in one go: the next one's link shows them all.
+  const each = rows.filter((row, i) => !row.seriesId || rows.findIndex(r => r.seriesId === row.seriesId) === i).slice(0, 10);
+  for (const row of each) {
     const token = await manageLinkToken(db, row);
     if (token) links.push({label: `${row.appointment.title}, ${formatWhen(row.startsAt, row.timezone)}`, url: siteLink(managePath(token))});
   }

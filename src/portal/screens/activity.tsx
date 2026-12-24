@@ -263,6 +263,8 @@ function describe(event: AuditRow): Line {
       return {who, what: `moved the bookings of service #${id} to its new address, number or link`, icon: 'pencil'};
     case 'booking_session_cancelled':
       return {who, what: `cancelled the whole group session of booking #${id}`, icon: 'x', tone: 'warning'};
+    case 'booking_set_cancelled':
+      return {who, what: `cancelled what was left of the bookings made with #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_link_resent':
       return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
     case 'contact_erased':

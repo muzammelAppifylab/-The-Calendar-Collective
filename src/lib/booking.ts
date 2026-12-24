@@ -7,6 +7,9 @@
 import type {ApprovalRule} from './approval';
 import type {LengthPrice, PaidHow, PayWhere} from './prices';
 import type {BookingRating, PublicRating} from './ratings';
+import type {ComboService} from './combos';
+import type {ChooseHosts} from './choose-hosts';
+import type {BookedSet} from './series';
 
 export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
 export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
@@ -20,16 +23,20 @@ export type AppointmentVisibility = (typeof APPOINTMENT_VISIBILITIES)[number];
 
 /**
  * Who hosts a booking: `SINGLE` (the appointment's host), `ROUND_ROBIN` (one host of its pool, picked
- * per booking) or `COLLECTIVE` (every active host of its pool at once).
+ * per booking), `COLLECTIVE` (every active host of its pool at once) or `FIXED_ROTATING` (the pool's fixed hosts, always
+ * there, and one of the others, picked per booking).
  */
-export const ASSIGNMENTS = ['SINGLE', 'ROUND_ROBIN', 'COLLECTIVE'] as const;
+export const ASSIGNMENTS = ['SINGLE', 'ROUND_ROBIN', 'COLLECTIVE', 'FIXED_ROTATING'] as const;
 export type Assignment = (typeof ASSIGNMENTS)[number];
+/** One host of the pool is picked for each booking (alone, or beside the fixed ones). */
+export const isRotating = (assignment: string | undefined): boolean => assignment === 'ROUND_ROBIN' || assignment === 'FIXED_ROTATING';
 
 /**
  * Round robin: `AVAILABILITY` shows every time any host is free and gives the booking to the highest
- * priority, then the host booked least recently; `EQUAL` also hides hosts 3 or more meetings ahead.
+ * priority, then the host booked least recently; `EQUAL` also hides hosts 3 or more meetings ahead. `SHARE` gives it to
+ * the free host furthest below their share of the meetings, then as `AVAILABILITY`.
  */
-export const RR_MODES = ['AVAILABILITY', 'EQUAL'] as const;
+export const RR_MODES = ['AVAILABILITY', 'EQUAL', 'SHARE'] as const;
 export type RrMode = (typeof RR_MODES)[number];
 
 /**
@@ -44,6 +51,9 @@ export type LocationKind = (typeof LOCATION_KINDS)[number];
 export const LOCATION_NEEDS_VALUE: ReadonlySet<LocationKind> = new Set(['PHONE_HOST', 'LINK']);
 export const LOCATION_HAS_VALUE: ReadonlySet<LocationKind> = new Set(['IN_PERSON', 'PHONE_HOST', 'LINK']);
 export const isLocationKind = (value: unknown): value is LocationKind => (LOCATION_KINDS as readonly unknown[]).includes(value);
+/** The kinds a rotating host may have their own of. */
+export const OWN_PLACE_KINDS = ['LINK', 'PHONE_HOST', 'IN_PERSON'] as const satisfies readonly LocationKind[];
+export type OwnPlaceKind = (typeof OWN_PLACE_KINDS)[number];
 
 /** What each kind is called on the booking page and in the dashboard. */
 export const LOCATION_LABELS: Record<LocationKind, string> = {
@@ -238,6 +248,8 @@ export const BOOKING_LIMITS = {
   /** A pooled appointment's hosts (round robin, collective), and their priority (1 lowest … 5 highest). */
   poolHosts: 20,
   priority: {min: 1, max: 5, default: 3},
+  /** `SHARE`: a host's part of the meetings, against the others' (any total). */
+  share: {min: 1, max: 100, default: 50},
   /** Locations an appointment offers (the invitee picks one), and durations (the default first). */
   locations: 5,
   durationOptions: 4,
@@ -396,6 +408,12 @@ export interface PublicAppointment {
   /** Round robin: null (the host is picked when the time is booked); collective: the first of its hosts. */
   host: {name: string} | null;
   assignment: Assignment;
+  /** Collective, and the client says which of its hosts join; null = all of them. */
+  choose: ChooseHosts | null;
+  /** Clients may repeat it: the most visits at once; 0 = no. */
+  repeatMax: number;
+  /** Services the client may add, done right after this one; [] = none. */
+  combos: ComboService[];
   /** Collective: the name of every host who will be there; otherwise empty. */
   hosts: {name: string}[];
   /** UNLISTED: the page is `noindex` and never cached by a browser or shared cache; it still books. */
@@ -535,6 +553,10 @@ export interface BookingView {
   fromPackage: boolean;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
+  /** Booked with others in one go: just now (`POST /bookings`), each of them. */
+  set?: BookedSet;
+  /** The same, on its manage page: `GET /site-api/visits/:token` has them all. */
+  inSet?: boolean;
   /** Its calendar entry's title and text, as the owner wrote them; `text` null = nothing of their own. */
   calendar: CalendarWords;
   /** A request that offers several times: every start, `startsAt` first. Read with its link only. */
@@ -577,12 +599,24 @@ export interface AppointmentSummary {
   lengthPrices: LengthPrice[];
 }
 
+export interface PoolHostPlace {
+  link: string | null;
+  phone: string | null;
+  address: string | null;
+}
+
 /** One host of a pooled appointment (`AppointmentAdmin.hosts`). */
 export interface PoolHost {
   userId: number;
   name: string;
   /** 1 (lowest) to 5 (highest): round robin offers a booking to the highest first. */
   priority: number;
+  /** `SHARE`: their part of the meetings, against the others' parts. */
+  share: number;
+  /** Their own link, number and address, used instead of the service's when they get the booking; null = none. */
+  place: PoolHostPlace;
+  /** `FIXED_ROTATING`: in every booking, never picked. */
+  fixed: boolean;
   /** False: kept in the pool but not booked (and not needed for a collective time). */
   active: boolean;
   /** Round robin: meetings given to this host since the pool last changed (a cancellation takes one back). */
@@ -594,6 +628,9 @@ export interface PoolHost {
 export interface PoolHostInput {
   userId: number;
   priority?: number;
+  share?: number;
+  place?: PoolHostPlace;
+  fixed?: boolean;
   active?: boolean;
 }
 
@@ -677,6 +714,13 @@ export interface AppointmentAdmin extends AppointmentSummary, LimitFields {
   rrMode: RrMode;
   /** The pool (round robin, collective), by priority then id; [] for `SINGLE`. */
   hosts: PoolHost[];
+  /** Collective: clients choose who joins, from so many to so many; both null = every host does. */
+  chooseMin: number | null;
+  chooseMax: number | null;
+  /** Clients may repeat it, at most so many visits; 0 = no. */
+  seriesMax: number;
+  /** Services of the same host clients may add to it, by id, in order (at most 5). */
+  combos: number[];
   weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   questions: InviteeQuestion[];
@@ -775,6 +819,8 @@ export interface BookingAdminRow {
   erased: boolean;
   /** The client pressed "Yes, I'm coming" for this time. */
   attending: boolean;
+  /** Made with others in one go (a repeat, several services): which of them it is. */
+  set?: {id: number; position: number} | null;
   /** The client was asked to choose a new time, and hasn't yet. */
   moveAsked: boolean;
 }
@@ -789,7 +835,9 @@ export interface StaffService {
   /** Every value whole: staff see the host's link and number. */
   locations: {position: number; kind: LocationKind; value: string | null}[];
   assignment: Assignment;
-  /** Round robin only: the hosts to choose from. */
+  /** Collective where clients choose who joins: how many of `hosts`; null = it isn't one. */
+  choose: {min: number; max: number} | null;
+  /** Round robin, or `choose`: the hosts to choose from. */
   hosts: {id: number; name: string}[];
   /** Round robin: leave the host to the usual order (false: only with yourself). */
   anyHost: boolean;

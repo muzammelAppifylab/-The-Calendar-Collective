@@ -5,7 +5,7 @@ import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 import type {AppointmentAdmin, AppointmentSummary} from '../../lib/booking';
 import {allPrices, isPriced} from '../../lib/prices';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
-import {bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
+import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
 import {appointmentQuery, appointmentsQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
@@ -212,7 +212,7 @@ export function Appointments() {
               )}
               <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
               {priceChip(a)}
-              {a.assignment !== 'SINGLE' && <Chip icon="users">{a.assignment === 'ROUND_ROBIN' ? 'Round robin' : 'Collective'}</Chip>}
+              {a.assignment !== 'SINGLE' && <Chip icon="users">{ASSIGNMENT_LABELS[a.assignment]}</Chip>}
               {a.host && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
               {a.type === 'STANDARD' && a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
             </ul>

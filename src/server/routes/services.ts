@@ -49,6 +49,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       CASE a."assignment"
         WHEN 'SINGLE' THEN CASE WHEN h."id" IS NOT NULL THEN ARRAY[h."name"::text] END
         WHEN 'COLLECTIVE' THEN pool."names"
+        WHEN 'FIXED_ROTATING' THEN pool."fixed"
       END AS "hosts",
       (SELECT array_agg(p."price_key"::text ORDER BY p."position") FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "priceKeys",
       (SELECT json_agg(json_build_object('minutes', p."duration_min", 'priceKey', p."price_key")) FROM "appointment_length_prices" p WHERE p."appointment_id" = a."id") AS "lengthPrices",
@@ -57,7 +58,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
     FROM "appointments" a
     LEFT JOIN "users" h ON h."id" = a."host_id" AND h."status" = 'active'
     LEFT JOIN LATERAL (
-      SELECT array_agg(u."name"::text ORDER BY u."id") AS "names"
+      SELECT array_agg(u."name"::text ORDER BY u."id") AS "names", array_agg(u."name"::text ORDER BY u."id") FILTER (WHERE ah."fixed") AS "fixed"
       FROM "appointment_hosts" ah
       JOIN "users" u ON u."id" = ah."user_id" AND u."status" = 'active'
       WHERE ah."appointment_id" = a."id" AND ah."active"

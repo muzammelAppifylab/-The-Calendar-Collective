@@ -374,6 +374,24 @@
   font-weight: 500;
 }
 
+.appt-form .pool-row > .form-grid {
+  flex: 1 1 100%;
+}
+
+.appt-form .pool-share {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.appt-form .pool-share input {
+  width: 4.5rem;
+}
+
+.appt-form .pool-share .num {
+  min-width: 3.5rem;
+}
+
 @media (max-width: 560px) {
   .appt-form .wizard-steps {
     gap: var(--space-3);
