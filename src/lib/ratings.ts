@@ -14,13 +14,13 @@ export const RATING_LIMITS = {
   low: 2,
 } as const;
 
-/** Best first, as the page lists them. */
+/** Best first, as the page lists them. `key`: as a client reads it. */
 export const STARS = [
-  {value: 5, label: 'Excellent'},
-  {value: 4, label: 'Good'},
-  {value: 3, label: 'Okay'},
-  {value: 2, label: 'Not good'},
-  {value: 1, label: 'Bad'},
+  {value: 5, label: 'Excellent', key: 'rate.excellent'},
+  {value: 4, label: 'Good', key: 'rate.good'},
+  {value: 3, label: 'Okay', key: 'rate.okay'},
+  {value: 2, label: 'Not good', key: 'rate.poor'},
+  {value: 1, label: 'Bad', key: 'rate.bad'},
 ] as const;
 
 export const starsWord = (stars: number) => STARS.find(s => s.value === stars)?.label ?? '';
@@ -47,6 +47,8 @@ export interface RatePage {
   timezone: string;
   state: 'open' | 'over';
   rating: {stars: number; comment: string; changeUntil: string} | null;
+  /** What the visit was booked in; missing = the site's default. */
+  language?: string;
 }
 
 /** What staff see on a booking. */

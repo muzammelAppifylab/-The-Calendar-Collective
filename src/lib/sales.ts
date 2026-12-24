@@ -1,3 +1,5 @@
+import type {Say} from './i18n/translate';
+
 /** Payment links and packages: what the pages, the dashboard and the Site API share. Browser-safe. */
 
 export const SALE_LIMITS = {
@@ -87,9 +89,9 @@ export const VALID_UNITS = ['DAYS', 'MONTHS'] as const;
 export type ValidUnit = (typeof VALID_UNITS)[number];
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-export const visitsText = (n: number) => count(n, 'visit', 'visits');
+export const visitsText = (n: number, t?: Say) => t?.('packs.visits', {count: n}) ?? count(n, 'visit', 'visits');
 /** "Good for 6 months from the day you buy it" is made of this. */
-export const validText = (n: number, unit: ValidUnit) => (unit === 'MONTHS' ? count(n, 'month', 'months') : count(n, 'day', 'days'));
+export const validText = (n: number, unit: ValidUnit, t?: Say) => t?.(unit === 'MONTHS' ? 'span.months' : 'span.days', {count: n}) ?? (unit === 'MONTHS' ? count(n, 'month', 'months') : count(n, 'day', 'days'));
 
 /** A package anybody can see on `/packages/` (`GET /site-api/packages`). */
 export interface PackageOffer {

@@ -11,7 +11,7 @@ import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-lan
 import {loadBookingSettings} from './routes/booking-settings';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {comingPath} from './attending';
-import {ratePath} from './ratings';
+import {ASK, ratePath} from './ratings';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
 import {wantsNotice} from './notice-choices';
@@ -447,14 +447,18 @@ export function answerValues(n: LoadedNotice): Record<string, string> {
   );
 }
 
-/** The button of the email after a visit (Booking settings › Ratings). */
-const RATE = 'Rate your visit';
-
-/** The rule's text; a reminder to the client that nobody rewrote (`DEFAULT_TEXTS`) is said in their language. Pure. */
+/** The rule's text; what nobody rewrote (a reminder to the client: `DEFAULT_TEXTS`; the email after a visit: `ASK`) is said in their language. Pure. */
 export function ruleText({rule, booking}: Pick<LoadedNotice, 'rule' | 'booking'>, {lang, t}: ClientLanguage): {subject: string; body: string} {
   const ours = DEFAULT_TEXTS.guest;
   if (lang === SOURCE || rule.recipient !== 'guest') return rule;
   const title = '{{event}}';
+  if (rule.askRating) {
+    const hello = booking.firstName || booking.lastName ? t('mail.hi', {name: '{{invitee_first_name}}'}) : t('mail.hiThere');
+    return {
+      subject: rule.subject === ASK.subject ? t('mail.rate.subject', {title}) : rule.subject,
+      body: rule.body === ASK.body ? [hello, t('mail.rate', {title}), t('mail.rate.why')].join('\n\n') : rule.body,
+    };
+  }
   const hi = booking.firstName || booking.lastName ? t('mail.hi', {name: '{{invitee_name}}'}) : t('mail.hiThere');
   return {
     subject: rule.subject === ours.subject ? t('mail.reminder.subject', {title}) : rule.subject,
@@ -483,7 +487,7 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
   // each booking's own: a value.
   const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
-  const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: RATE, path: rate} : null;
+  const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: language.t('mail.rate.open'), path: rate} : null;
   const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
   const text = !link ? body : `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;

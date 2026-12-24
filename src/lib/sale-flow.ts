@@ -4,11 +4,20 @@
  * `data-back?checkout=…`, which asks.
  */
 import {siteFetch} from '../platform/browser';
-import {type CheckoutResult, openCheckout} from './checkout-session';
+import {type CheckoutResult, NOT_LOADED, openCheckout} from './checkout-session';
 import {postJson} from './form';
+import {languageHeader, t} from './i18n/page';
+import {SOURCE} from './i18n/languages';
 import {attemptKey, forgetAttempt} from './idempotency';
 
 type Started = {id?: unknown; mode?: unknown; embedded?: unknown; redirectUrl?: unknown} | null;
+
+/** Why the payment didn't open: `openCheckout` says it in English. */
+const whyNot = (error: unknown): string => {
+  const message = error instanceof Error ? error.message : '';
+  if (message === NOT_LOADED) return t('sale.notLoaded');
+  return message && t.lang === SOURCE ? message : t('pay.notOpened');
+};
 
 /** Every `<form data-pay="/site-api/…" data-status="/site-api/…/status" data-back="/pay/…/">` on the page. */
 export function bindPayForms(root: ParentNode = document): void {
@@ -30,7 +39,7 @@ function bindPayForm(form: HTMLFormElement): void {
   const busy = (on: boolean) => {
     button.disabled = on;
     button.setAttribute('aria-busy', String(on));
-    button.textContent = on ? 'Opening checkout…' : label;
+    button.textContent = on ? t('book.opening') : label;
   };
   const back = (id: string) => `${form.dataset.back}?checkout=${encodeURIComponent(id)}`;
 
@@ -45,15 +54,15 @@ function bindPayForm(form: HTMLFormElement): void {
         onPaid: () => window.location.assign(back(checkout.id)),
         onDismiss: reason => {
           if (reason === 'failed') open = null;
-          say(reason === 'failed' ? 'The payment did not go through. Nothing was charged. Try again.' : 'The payment window was closed before paying. Press the button to open it again.');
+          say(reason === 'failed' ? t('sale.failed') : t('pay.closed'));
         },
       });
       if (outcome === 'element') {
         open = null;
-        say('This way to pay can’t open here. Choose another one, or try again later.');
-      } else if (outcome !== 'redirect') say('Finish paying in the payment window. This page goes on by itself.', false);
+        say(t('sale.notHere'));
+      } else if (outcome !== 'redirect') say(t('pay.finishWindow'), false);
     } catch (error) {
-      say(error instanceof Error ? error.message : 'The payment window could not be opened. Try again.');
+      say(whyNot(error));
     }
   };
 
@@ -62,12 +71,12 @@ function bindPayForm(form: HTMLFormElement): void {
     if (button.disabled) return;
     say('');
     const gateway = form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value ?? null;
-    if (!box.hidden && !gateway) return say('Choose how you would like to pay.');
+    if (!box.hidden && !gateway) return say(t('pay.choose'));
     busy(true);
     try {
       if (open) return await pay(open);
       const attempt = ['sale', form.dataset.pay, gateway];
-      const {res, data, result} = await postJson(siteFetch, form.dataset.pay!, {gateway}, {'idempotency-key': attemptKey(attempt)});
+      const {res, data, result} = await postJson(siteFetch, form.dataset.pay!, {gateway}, {'idempotency-key': attemptKey(attempt), ...languageHeader()});
       if (res && res.status < 500) forgetAttempt(attempt);
       const started = (data?.checkout ?? null) as Started;
       if (res?.status === 201 && started && typeof started.id === 'string') {
@@ -79,9 +88,9 @@ function bindPayForm(form: HTMLFormElement): void {
       }
       if (data?.error === 'choose_gateway' && Array.isArray(data.gateways)) {
         showWays(data.gateways as {slug: string; name: string}[]);
-        return say('Choose how you would like to pay, then continue.', false);
+        return say(t('pay.chooseThen'), false);
       }
-      say(result.ok ? 'The payment could not be opened. Try again.' : (result.message ?? 'That did not work. Try again in a moment.'));
+      say(result.ok ? t('sale.notOpened') : (result.message ?? t('form.failed')));
     } finally {
       busy(false);
     }

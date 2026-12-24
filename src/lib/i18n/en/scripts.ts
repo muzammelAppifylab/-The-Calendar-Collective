@@ -10,4 +10,16 @@ export const scripts = {
   'poll.save': 'Save my answer',
   'poll.tick': 'Tick the times you can come, or “None of these suit me”.',
   'poll.saved': 'Thank you, your answer is saved. We email you when a time is chosen. You can change it here until then.',
+
+  // How was your visit (rate/[ref].astro).
+  'rate.choose': 'Choose how it was.',
+  'rate.thanks': 'Thank you for telling us',
+
+  // Paying a link, a package or a ticket (sale-flow.ts), and the question before a checkout (buy-button.ts).
+  'sale.failed': 'The payment did not go through. Nothing was charged. Try again.',
+  'sale.notHere': 'This way to pay can’t open here. Choose another one, or try again later.',
+  'sale.notOpened': 'The payment could not be opened. Try again.',
+  'sale.notLoaded': 'The payment window could not be loaded. Check your connection or turn off any content blocker, then try again.',
+  'checkout.failed': 'Checkout did not open. Try again.',
+  'checkout.offline': 'Checkout did not open. Check your connection and try again.',
 } as const satisfies Catalogue;

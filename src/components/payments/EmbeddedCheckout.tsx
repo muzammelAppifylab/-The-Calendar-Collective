@@ -1,7 +1,7 @@
 import {loadStripe, type Stripe, type StripeElements} from '@stripe/stripe-js';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
-import {type CheckoutResult, CheckoutSession, type CheckoutState, type PaymentStep} from '../../lib/checkout-session';
+import {ALREADY_PAID_CODE, type CheckoutError, type CheckoutResult, CheckoutSession, type CheckoutState, NOT_LOADED, type PaymentStep, TRIAL_USED_CODE, TRIAL_USED_MESSAGE} from '../../lib/checkout-session';
 import {siteCheckoutTransport} from '../../lib/checkout-transport';
 
 /**
@@ -28,7 +28,50 @@ export interface EmbeddedCheckoutProps {
   result?: CheckoutResult | null;
   /** "Pay 19.99 USD" */
   payLabel?: string;
+  /** What it says, on a page in another language; none = English. */
+  words?: CheckoutWords;
 }
+
+const ENGLISH = {
+  payNow: 'Pay now',
+  ways: 'Loading the ways to pay…',
+  finish: 'Finish paying in the payment window.',
+  goesOn: 'This page goes on by itself once your payment is through.',
+  reopen: 'Reopen the payment window',
+  cancel: 'Cancel',
+  failed: 'The payment did not go through. Nothing was charged. Try again.',
+  closed: 'You closed the payment window. Nothing was charged.',
+  noTrial: 'Continue without the trial',
+  next: 'Continue',
+  how: 'How do you want to pay?',
+  choose: 'Choose how you want to pay.',
+  finishing: 'Finishing in the payment window…',
+  opening: 'Opening checkout…',
+  cantShow: 'This payment method cannot be shown on this page. Go back and try again later.',
+  formFailed: 'The payment form did not load. Reload the page to try again.',
+  declined: 'The payment did not go through. Try again.',
+  form: 'Loading the payment form…',
+  paying: 'Paying…',
+  notLoaded: NOT_LOADED,
+  notOpened: 'Checkout did not open. Try again.',
+  already: 'This has already been paid.',
+  trialUsed: TRIAL_USED_MESSAGE,
+};
+export type CheckoutWords = Record<keyof typeof ENGLISH, string>;
+
+/** A refusal: the platform's own words in English; in another language, ours for its code. */
+const problemOf = (error: CheckoutError, words: CheckoutWords | undefined): string =>
+  !words
+    ? error.message
+    : error.code === 'gateway_required'
+    ? words.choose
+    : error.code === ALREADY_PAID_CODE
+    ? words.already
+    : error.code === TRIAL_USED_CODE
+    ? words.trialUsed
+    : error.message === NOT_LOADED
+    ? words.notLoaded
+    : words.notOpened;
 
 /** The site's accent colour, so the provider's form matches (falls back to the provider's own). */
 const accent = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || undefined;
@@ -58,7 +101,8 @@ function useSession(props: EmbeddedCheckoutProps): [CheckoutSession, CheckoutSta
 }
 
 export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
-  const payLabel = props.payLabel ?? 'Pay now';
+  const words = props.words ?? ENGLISH;
+  const payLabel = props.payLabel ?? words.payNow;
   const [session, state] = useSession(props);
   const step = state.result?.embedded ?? null;
   const go = () => void session.continue().catch(() => undefined);
@@ -66,24 +110,24 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
   if (state.status === 'loading' || (state.status === 'idle' && !step)) {
     return (
       <p className="form-status" role="status">
-        Loading the ways to pay…
+        {words.ways}
       </p>
     );
   }
-  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} />;
+  if (step?.kind === 'element') return <ElementForm step={step} payLabel={payLabel} words={words} />;
   if (state.status === 'redirecting' && step?.kind === 'window') {
     return (
       <div className="embedded-checkout" aria-live="polite">
-        <p className="lede">Finish paying in the payment window.</p>
+        <p className="lede">{words.finish}</p>
         <p className="form-status" role="status">
-          This page goes on by itself once your payment is through.
+          {words.goesOn}
         </p>
         <p>
           <button type="button" className="button" onClick={() => void session.open()}>
-            Reopen the payment window
+            {words.reopen}
           </button>{' '}
           <button type="button" className="button button-secondary" onClick={() => session.cancel()}>
-            Cancel
+            {words.cancel}
           </button>
         </p>
       </div>
@@ -92,14 +136,14 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
 
   const choosing = !step && state.gateways.length > 1;
   const pending = state.status === 'submitting' || state.status === 'redirecting';
-  const message = state.error?.message ?? (state.closed === 'failed' ? 'The payment did not go through. Nothing was charged. Try again.' : state.closed ? 'You closed the payment window. Nothing was charged.' : null);
+  const message = state.error ? problemOf(state.error, props.words) : state.closed === 'failed' ? words.failed : state.closed ? words.closed : null;
   const tone = state.error && !state.trialUsed ? 'error' : undefined;
-  const label = state.trialUsed && !step ? 'Continue without the trial' : choosing || !step ? 'Continue' : payLabel;
+  const label = state.trialUsed && !step ? words.noTrial : choosing || !step ? words.next : payLabel;
   return (
     <div className="embedded-checkout">
       {choosing && (
         <fieldset className="checkout-ways">
-          <legend>How do you want to pay?</legend>
+          <legend>{words.how}</legend>
           {state.gateways.map(g => (
             <label className="checkout-way" key={g.slug}>
               <input type="radio" name="gateway" value={g.slug} checked={state.selectedGateway === g.slug} onChange={() => session.selectGateway(g.slug)} />
@@ -116,7 +160,7 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
         aria-busy={pending || undefined}
       >
         {pending && <span className="spinner" aria-hidden="true" />}
-        {pending ? (step?.kind === 'popup' ? 'Finishing in the payment window…' : 'Opening checkout…') : label}
+        {pending ? (step?.kind === 'popup' ? words.finishing : words.opening) : label}
       </button>
       <p className="form-status" data-tone={tone} role="status" aria-live="polite">
         {message ?? ''}
@@ -125,7 +169,7 @@ export default function EmbeddedCheckout(props: EmbeddedCheckoutProps) {
   );
 }
 
-function ElementForm({step, payLabel}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string}) {
+function ElementForm({step, payLabel, words}: {step: Extract<PaymentStep, {kind: 'element'}>; payLabel: string; words: CheckoutWords}) {
   const mountRef = useRef<HTMLDivElement>(null);
   const stripeRef = useRef<{stripe: Stripe; elements: StripeElements} | null>(null);
   const [ready, setReady] = useState(false);
@@ -135,7 +179,7 @@ function ElementForm({step, payLabel}: {step: Extract<PaymentStep, {kind: 'eleme
   useEffect(() => {
     let cancelled = false;
     if (step.gateway !== 'stripe') {
-      setError('This payment method cannot be shown on this page. Go back and try again later.');
+      setError(words.cantShow);
       return;
     }
     loadStripe(step.publishableKey, step.gatewayAccountId ? {stripeAccount: step.gatewayAccountId} : undefined)
@@ -148,7 +192,7 @@ function ElementForm({step, payLabel}: {step: Extract<PaymentStep, {kind: 'eleme
         payment.mount(mountRef.current);
         stripeRef.current = {stripe, elements};
       })
-      .catch(() => setError('The payment form did not load. Reload the page to try again.'));
+      .catch(() => setError(words.formFailed));
     return () => {
       cancelled = true;
     };
@@ -163,9 +207,9 @@ function ElementForm({step, payLabel}: {step: Extract<PaymentStep, {kind: 'eleme
       const confirm = step.clientSecret.startsWith('seti_') ? stripe.confirmSetup.bind(stripe) : stripe.confirmPayment.bind(stripe);
       // Success leaves the page for `returnUrl`; only a problem comes back here.
       const result = await confirm({elements, confirmParams: {return_url: step.returnUrl}});
-      setError(result.error?.message ?? 'The payment did not go through. Try again.');
+      setError(result.error?.message ?? words.declined);
     } catch {
-      setError('The payment did not go through. Try again.');
+      setError(words.declined);
     }
     setPending(false);
   }
@@ -175,12 +219,12 @@ function ElementForm({step, payLabel}: {step: Extract<PaymentStep, {kind: 'eleme
       <div ref={mountRef} className="embedded-checkout-form" />
       {!ready && !error && (
         <p className="form-status" role="status">
-          Loading the payment form…
+          {words.form}
         </p>
       )}
       <button type="button" className="button" onClick={pay} disabled={!ready || pending} aria-busy={pending || undefined}>
         {pending && <span className="spinner" aria-hidden="true" />}
-        {pending ? 'Paying…' : payLabel}
+        {pending ? words.paying : payLabel}
       </button>
       <p className="form-status" data-tone={error ? 'error' : undefined} role="status" aria-live="polite">
         {error ?? ''}

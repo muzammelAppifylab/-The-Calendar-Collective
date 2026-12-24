@@ -14,6 +14,7 @@ import {maskEmail} from '../booking-queries';
 import {can} from '../can';
 import {contactScope, detailsOf} from '../contact-store';
 import {handleOf} from '../contact-queries';
+import {answerIn, bookingLanguage, english} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {payLinkOf, payPath} from '../pay-links';
 import {sellingCatalogue} from '../payments/settings';
@@ -41,13 +42,7 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  *   POST /site-api/pay-links/sales/:id/refunded   the money of one payment (a link's or a package's) went back
  */
 const PAGE = 20;
-const NOT_FOUND = 'This payment link does not work. Ask for a new one.';
-const CLOSED = {
-  paid: 'This has been paid already. Nothing more is owed.',
-  refunded: 'This was paid and sent back. Ask for a new link.',
-  stopped: 'This payment link was stopped. Ask for a new one.',
-  expired: 'This payment link has run out. Ask for a new one.',
-} as const;
+const CLOSED = {paid: 'err.sale.paid', refunded: 'err.sale.refunded', stopped: 'err.sale.stopped', expired: 'err.sale.expired'} as const;
 
 type Row = NonNullable<Awaited<ReturnType<typeof payLinkOf>>>;
 
@@ -76,7 +71,7 @@ export const payRoutes = new Hono()
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     const first = await payLinkOf(db, c.req.param('ref'));
-    if (!first) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!first) return c.json(problem('not_found', answerIn(c)('err.sale.link')), 404);
     const payment = await paymentOf(c, db, first.id, checkoutParam(c.req.query('checkout')), true);
     // Read again after a payment was recorded just now.
     const [link, prices] = await Promise.all([payment?.status === 'paid' ? payLinkOf(db, c.req.param('ref')) : first, pricesNow(c, db)]);
@@ -90,7 +85,7 @@ export const payRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const link = await payLinkOf(db, c.req.param('ref'));
     const payment = link && (await paymentOf(c, db, link.id, checkoutParam(c.req.query('checkout')), false));
-    return payment ? c.json({status: payment.status}) : c.json(problem('not_found', NOT_FOUND), 404);
+    return payment ? c.json({status: payment.status}) : c.json(problem('not_found', answerIn(c)('err.sale.link')), 404);
   })
 
   .post('/:ref/checkout', gatewayBody, withViewer, refuseDemo, withDb, async c => {
@@ -101,12 +96,12 @@ export const payRoutes = new Hono()
     const key = idempotencyKeyOf(c.req.raw);
     if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each payment.'), 400);
     const found = await payLinkOf(db, ref);
-    if (!found) return c.json(problem('not_found', NOT_FOUND), 404);
+    if (!found) return c.json(problem('not_found', answerIn(c)('err.sale.link')), 404);
     // Somebody may have paid it in another window a moment ago.
     if (!found.reusable && payLinkState(found) === 'open') await confirmOpenSales(c, db, {payLinkId: found.id});
     const way = await wayToPay(c, db, found.priceKey, c.req.valid('json').gateway);
     if (way instanceof Response) return way;
-    const shut = (state: Exclude<ReturnType<typeof payLinkState>, 'open'>) => c.json(problem(`link_${state}`, CLOSED[state]), state === 'paid' ? 409 : 410);
+    const shut = (state: Exclude<ReturnType<typeof payLinkState>, 'open'>) => c.json(problem(`link_${state}`, answerIn(c)(CLOSED[state])), state === 'paid' ? 409 : 410);
 
     /** On the link's locked row: of two people paying one link at once, both get the SAME checkout. */
     const take = async (tx: Prisma.TransactionClient): Promise<{id: number} | {state: 'paid' | 'refunded' | 'stopped' | 'expired'}> => {
@@ -126,7 +121,7 @@ export const payRoutes = new Hono()
         ? (await idempotent(db, {scope: `pay-link:${found.id}`, key, request: {price: way.price, gateway: way.gateway, own: way.own?.id ?? null}}, take)).value
         : await db.$transaction(take);
     } catch (error) {
-      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', 'Reload the page and try again.'), 409);
+      if (error instanceof IdempotencyConflict) return c.json(problem('idempotency_conflict', answerIn(c)('err.sale.reload')), 409);
       throw error;
     }
     if ('state' in taken) return shut(taken.state);
@@ -292,18 +287,22 @@ export const payLinkRoutes = new Hono()
     const [[link], stored] = id ? await Promise.all([rowsOf(c, db, Prisma.sql`l."id" = ${id}`, 1), db.payLink.findUnique({where: {id}, select: {email: true}})]) : [[], null];
     if (!id || !link) return c.json(problem('not_found', 'No such payment link.'), 404);
     if (!stored?.email) return c.json(problem('no_email', 'This link has no client to send it to. Copy it instead.'), 409);
-    if (link.state !== 'open') return c.json(problem('not_allowed', `This link can’t be paid any more: ${CLOSED[link.state].toLowerCase()}`), 409);
+    if (link.state !== 'open') return c.json(problem('not_allowed', `This link can’t be paid any more: ${english(CLOSED[link.state]).toLowerCase()}`), 409);
     if (!link.path) return c.json(problem('email_not_sent', 'Links can’t be sent from here. Copy it instead.'), 503);
     if (await overLimit(c, db, {kind: 'message', account: me})) return tooMany(c);
     try {
       const contact = await loadBookingSettings(db);
+      // Agreed with the business, not started on a page: in the site's default language.
+      const language = bookingLanguage(null, contact);
+      const {t} = language;
       await sendNotice({
         to: stored.email,
         contact,
-        subject: 'To pay: {{title}}',
+        language,
+        subject: t('mail.paylink.subject', {title: '{{title}}'}),
         // Pressed twice in a minute: one email.
         key: `pay-link-${id}-${Math.floor(Date.now() / 60_000)}`,
-        text: 'Hello,\n\nHere is the link to pay for {{title}}. The page shows the amount before you pay.',
+        text: `${t('mail.greet')}\n\n${t('mail.paylink', {title: '{{title}}'})}`,
         path: link.path,
         template: {ref: 'pay-link', variables: {title: link.title}},
       });

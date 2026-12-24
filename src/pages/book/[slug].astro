@@ -134,7 +134,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     <Base site={site} viewer={viewer} title={t('page.book', {title: appointment.title})} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
-        {paid && <TestModeBadge />}
+        {paid && <TestModeBadge t={t} />}
         {appointment.bannerUrl && <img class="bk-banner" src={appointment.bannerUrl} alt="" width="1600" height="400" decoding="async" fetchpriority="high" data-banner />}
         <div
           class:list={['booking-shell', 'book-panel', tag]}

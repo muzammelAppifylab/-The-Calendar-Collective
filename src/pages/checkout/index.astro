@@ -15,10 +15,15 @@ import EmbeddedCheckout from '../../components/payments/EmbeddedCheckout';
 import CheckoutAskForm from '../../components/payments/CheckoutAskForm.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
+import {themeAttr} from '../../lib/booking-page';
 import {formatMoney} from '../../lib/format';
+import {dateTag} from '../../lib/i18n/dates';
+import {cut, SLOT} from '../../lib/i18n/translate';
+import type {BookingSettings} from '../../lib/booking';
 import {paidWhen, type PaidBooking} from '../../lib/paid-booking';
 import {allowEmbeddedCheckout, type EmbeddedCheckout as Embedded, type PaymentGateway} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
 
 export const prerender = false;
@@ -42,19 +47,24 @@ const id = q.get('id') ?? '';
 const error = q.get('error');
 const askPrice = !id && /^[a-z0-9][a-z0-9-]{0,62}$/.test(q.get('price') ?? '') ? q.get('price')! : null;
 const api = backend(Astro.request);
-const [{site, viewer}, found, ways] = await Promise.all([
+const [{site, viewer}, found, ways, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   id ? read<Answer>(api.checkout[':id'].$get({param: {id}})) : Promise.resolve(null),
   askPrice ? read<{gateways: PaymentGateway[]}>(api.checkout.gateways.$get({query: {price: askPrice}})) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
+const language = pageLanguage(Astro.request, settings?.settings, null, ['checkout']);
+const {t} = language;
+/** How money is written; English as before. */
+const tag = language.lang === 'en' ? undefined : t.tag;
 const checkout = found?.checkout ?? null;
 if (checkout?.status === 'paid') return Astro.redirect(`/thanks/?checkout=${encodeURIComponent(checkout.id)}`, 303);
 // What it pays for: the service, the time, and until when that time is kept.
 const booking = found?.booking ?? null;
-const when = booking ? paidWhen(booking) : null;
+const when = booking ? paidWhen(booking, t) : null;
 // Let go (they booked another time, or it ran out): paying for it would only be a refund. Never offered.
 const letGo = booking?.status === 'CANCELLED';
-const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
+const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat(dateTag(t), {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
 const embedded = checkout?.status === 'open' && !letGo ? checkout.embedded : null;
 // The provider's hosts on THIS page only: its form (element) or its popup's script. A payment
 // window is another window, so it needs nothing here.
@@ -81,41 +91,75 @@ if (island) for (const g of gateways) allowEmbeddedCheckout(Astro.csp, g.slug);
 if (!embedded && !ask) Astro.response.status = error ? 422 : 404;
 
 const MESSAGES: Record<string, string> = {
-  e_payments_not_ready: 'This shop is not taking payments yet. Try again later.',
-  e_price_not_found: 'That item is no longer for sale.',
-  e_quantity: 'Choose a quantity from 1 to 99.',
-  e_site_payments_gateway_unavailable: 'That way to pay is not available right now. Choose another one.',
+  e_payments_not_ready: t('checkout.notReady'),
+  e_price_not_found: t('checkout.gone'),
+  e_quantity: t('checkout.quantity'),
+  e_site_payments_gateway_unavailable: t('checkout.wayGone'),
 };
-const message = error ? (MESSAGES[error.toLowerCase()] ?? 'Checkout did not open. Go back and try again.') : null;
+const message = error ? (MESSAGES[error.toLowerCase()] ?? t('checkout.goBackAgain')) : null;
+const total = checkout ? formatMoney(checkout.amountCents, checkout.currency, tag) : '';
+const [beforeTitle, afterTitle] = cut(t('checkout.with', {title: SLOT, host: booking?.host ?? ''}));
+const [beforeLink, afterLink] = cut(t('checkout.held', {time: heldUntil ?? '', link: SLOT}));
+const letGoText = cut(t('checkout.letGoText', {title: SLOT, when: SLOT, zone: when?.zone ?? ''}));
+/** What the payment form says (a React island): only a page in another language sends them with it. */
+const words =
+  language.lang === 'en'
+    ? undefined
+    : {
+        payNow: t('checkout.payNow'),
+        ways: t('checkout.ways'),
+        finish: t('pay.finish'),
+        goesOn: t('checkout.goesOn'),
+        reopen: t('checkout.reopen'),
+        cancel: t('checkout.cancel'),
+        failed: t('sale.failed'),
+        closed: t('checkout.youClosed'),
+        noTrial: t('checkout.noTrial'),
+        next: t('checkout.continue'),
+        how: t('checkout.how'),
+        choose: t('checkout.chooseWay'),
+        finishing: t('checkout.finishing'),
+        opening: t('book.opening'),
+        cantShow: t('checkout.cantShow'),
+        formFailed: t('checkout.formFailed'),
+        declined: t('checkout.declined'),
+        form: t('checkout.form'),
+        paying: t('checkout.paying'),
+        notLoaded: t('sale.notLoaded'),
+        notOpened: t('checkout.failed'),
+        already: t('checkout.already'),
+        trialUsed: t('checkout.trialUsed'),
+      };
 ---
 
-<Base site={site} viewer={viewer} title="Checkout" noindex>
+<Base site={site} viewer={viewer} title={t('checkout.title')} noindex bare={!language.plain} theme={language.plain ? undefined : themeAttr(settings?.settings.bookingTheme)} language={language}>
   <main id="main" tabindex="-1" class="wrap narrow section">
-    <TestModeBadge mode={checkout?.mode ?? null} />
+    <TestModeBadge mode={checkout?.mode ?? null} t={t} />
     {
       embedded && checkout ? (
         <>
-          <h1>Checkout</h1>
+          <h1>{t('checkout.title')}</h1>
           {booking && when && (
             <p class="lede">
-              <strong>{booking.appointment.title}</strong>{booking.host && ` with ${booking.host}`}<br />
+              {booking.host && beforeTitle}<strong>{booking.appointment.title}</strong>{booking.host && afterTitle}<br />
               <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone})
             </p>
           )}
-          <p class="lede">Total {formatMoney(checkout.amountCents, checkout.currency)}</p>
+          <p class="lede">{t('checkout.total', {amount: total})}</p>
           {booking && heldUntil && (
-            <p class="notice">This time is kept for you until {heldUntil}. Pay before then to book it. <a href={`/book/${booking.appointment.slug}/`}>Choose another time</a></p>
+            <p class="notice">{beforeLink}<a href={`/book/${booking.appointment.slug}/`}>{t('outcome.another')}</a>{afterLink}</p>
           )}
           <EmbeddedCheckout
             client:only="react"
             price={checkout.price}
             result={{id: checkout.id, mode: checkout.mode, embedded}}
-            payLabel={`Pay ${formatMoney(checkout.amountCents, checkout.currency)}`}
+            payLabel={t('sale.pay', {amount: total})}
+            words={words}
           />
         </>
       ) : ask ? (
         <>
-          <h1>Checkout</h1>
+          <h1>{t('checkout.title')}</h1>
           {island && (
             <EmbeddedCheckout
               client:only="react"
@@ -123,36 +167,37 @@ const message = error ? (MESSAGES[error.toLowerCase()] ?? 'Checkout did not open
               quantity={Number(ask.quantity) || 1}
               successPath={ask.successPath}
               cancelPath={ask.cancelPath}
+              words={words}
             />
           )}
-          {ask.trialUsed && <p class="lede">You've already used the free trial for this. Continue to pay now without a trial.</p>}
+          {ask.trialUsed && <p class="lede">{t('checkout.trialUsed')}</p>}
           {island ? (
             <noscript>
-              <CheckoutAskForm ask={ask} gateways={choosing ? gateways : []} />
+              <CheckoutAskForm ask={ask} gateways={choosing ? gateways : []} t={t} />
             </noscript>
           ) : (
-            <CheckoutAskForm ask={ask} gateways={choosing ? gateways : []} />
+            <CheckoutAskForm ask={ask} gateways={choosing ? gateways : []} t={t} />
           )}
           <p>
-            <a href={ask.cancelPath.startsWith('/') && !ask.cancelPath.startsWith('//') ? ask.cancelPath : '/'}>Go back</a>
+            <a href={ask.cancelPath.startsWith('/') && !ask.cancelPath.startsWith('//') ? ask.cancelPath : '/'}>{t('checkout.goBack')}</a>
           </p>
         </>
       ) : letGo && booking && when ? (
         <>
-          <h1>This time is no longer kept for you</h1>
+          <h1>{t('checkout.letGo')}</h1>
           <p class="lede">
-            <strong>{booking.appointment.title}</strong>, <time datetime={booking.startsAt}>{when.date} · {when.time}</time> ({when.zone}). Nothing was charged here. If you booked another time since, it is in your bookings.
+            {letGoText[0]}<strong>{booking.appointment.title}</strong>{letGoText[1]}<time datetime={booking.startsAt}>{when.date} · {when.time}</time>{letGoText[2]}
           </p>
           <p>
-            <a class="button" href={`/book/${booking.appointment.slug}/`}>Choose a time</a> <a href="/dashboard/my-bookings">Your bookings</a>
+            <a class="button" href={`/book/${booking.appointment.slug}/`}>{t('checkout.choose')}</a> <a href="/dashboard/my-bookings">{t('checkout.bookings')}</a>
           </p>
         </>
       ) : (
         <>
-          <h1>{message ? 'Checkout did not open' : 'This checkout has ended'}</h1>
-          <p class="lede">{message ?? 'It was finished or it expired. Start again from the page you were buying on.'}</p>
+          <h1>{message ? t('checkout.notOpen') : t('checkout.ended')}</h1>
+          <p class="lede">{message ?? t('checkout.endedText')}</p>
           <p>
-            <a class="button" href="/">Back to home</a>
+            <a class="button" href="/">{t('page.backHome')}</a>
           </p>
         </>
       )

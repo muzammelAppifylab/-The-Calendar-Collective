@@ -11,4 +11,21 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.other': 'Alguien ya respondió con esta dirección. Para cambiar esa respuesta, usa el navegador desde el que se envió.',
   'err.poll.full': 'Esta encuesta ya tiene {max} respuestas, el máximo que admite.',
   'err.poll.again': 'Recarga la página y responde de nuevo.',
+
+  'err.rate.none': 'Esta visita no se puede valorar.',
+  'err.rate.max': 'Como máximo, {max} caracteres.',
+  'err.rate.over': 'Ya no se puede cambiar. Gracias por contárnoslo.',
+
+  'err.sale.link': 'Este enlace de pago no funciona. Pide uno nuevo.',
+  'err.sale.paid': 'Esto ya está pagado. No debes nada más.',
+  'err.sale.refunded': 'Esto se pagó y se devolvió. Pide un enlace nuevo.',
+  'err.sale.stopped': 'Este enlace de pago se ha desactivado. Pide uno nuevo.',
+  'err.sale.expired': 'Este enlace de pago ha caducado. Pide uno nuevo.',
+  'err.sale.reload': 'Recarga la página e inténtalo de nuevo.',
+  'err.sale.cant': 'Ahora mismo no se puede pagar. Inténtalo más tarde o contacta con nosotros.',
+  'err.sale.one': 'Aquí las entradas se pagan de una en una. Elige una y vuelve a apuntarte para la siguiente.',
+  'err.sale.over': 'Ese pago ha terminado. Empieza de nuevo.',
+  'err.sale.package': 'Este bono no está a la venta.',
+  'err.sale.none': 'No existe ese pago.',
+  'err.sale.bought': 'Acabas de comprar este bono. Recarga la página para verlo.',
 };

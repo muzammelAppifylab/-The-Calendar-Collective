@@ -67,7 +67,7 @@ const reload = Astro.url.pathname + Astro.url.search;
   booking && when ? (
     <main id="main" tabindex="-1" class="book-page">
       <div class="wrap">
-        <TestModeBadge mode={checkout?.mode ?? null} />
+        <TestModeBadge mode={checkout?.mode ?? null} t={t} />
         <div class:list={['booking-confirm', 'bk-pass', tag]}>
           <div class="bk-pass-head">
             <span class:list={['confirm-mark', {'is-pending': !good}]} aria-hidden="true">
@@ -136,7 +136,7 @@ const reload = Astro.url.pathname + Astro.url.search;
     </main>
   ) : (
     <main id="main" tabindex="-1" class="wrap narrow section center">
-      <TestModeBadge mode={checkout?.mode ?? null} />
+      <TestModeBadge mode={checkout?.mode ?? null} t={t} />
       <h1>{title}</h1>
       <p class="lede">{lede}</p>
       <p>

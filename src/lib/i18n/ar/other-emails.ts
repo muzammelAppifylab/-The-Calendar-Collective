@@ -13,4 +13,13 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.later': 'الاجتماع عبر الإنترنت. سيرسل إليك {@host} رابط الانضمام.',
   'mail.poll.without': 'ذكرتَ أن هذا الوقت لا يناسبك، فلا ننتظر حضورك.',
   'mail.poll.calendar': 'في صفحتك ملف تقويم لإضافته إلى تقويمك.',
+
+  'mail.rate.subject': 'كيف كان {title}؟',
+  'mail.rate': 'شكرًا لحضورك {title}. كيف كان؟',
+  'mail.rate.why': 'لن يستغرق ذلك سوى ثوانٍ، ويساعدنا على التحسّن.',
+  'mail.rate.open': 'قيّم زيارتك',
+
+  'mail.greet': 'مرحبًا،',
+  'mail.paylink.subject': 'للدفع: {title}',
+  'mail.paylink': 'هذا رابط الدفع مقابل {title}. تعرض الصفحة المبلغ قبل أن تدفع.',
 };
