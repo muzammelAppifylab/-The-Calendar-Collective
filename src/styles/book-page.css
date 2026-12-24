@@ -607,6 +607,52 @@ body:has(.book-page) {
   margin: 0 var(--space-5) var(--space-4);
 }
 
+/* The host asked for a new time: first on the page. */
+.notice.bk-move-asked {
+  margin: var(--space-3) 0 var(--space-4);
+  background: var(--accent-soft);
+}
+
+/* Who they bring, changed after booking. */
+.bk-guest-form {
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 var(--space-5) var(--space-4);
+}
+
+.bk-guest-form[hidden] {
+  display: none;
+}
+
+.bk-guest-form p {
+  margin: 0;
+}
+
+.bk-guest-links {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bk-guest-links[hidden] {
+  display: none;
+}
+
+.bk-guest-links li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bk-guest-links li > span {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 /* The service's own picture above the panel, as wide as it. */
 .bk-banner {
   display: block;
@@ -1138,6 +1184,10 @@ body:has(.book-page) {
   .bk-details-card > .notice,
   .bk-details-card > .bk-confirm-box {
     margin-inline: var(--space-4);
+  }
+
+  .bk-guest-form {
+    padding-inline: var(--space-4);
   }
 }
 

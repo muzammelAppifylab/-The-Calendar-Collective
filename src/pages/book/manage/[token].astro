@@ -7,11 +7,14 @@
  *   GET  /site-api/bookings/by-token/:token              the booking (BookingView)
  *   POST /site-api/bookings/by-token/:token/cancel       cancel {reason?} (until the appointment's cutoff: `changesCloseAt`)
  *   POST /site-api/bookings/by-token/:token/reschedule   {start, timezone} move to a free time
+ *   GET  /site-api/bookings/by-token/:token/slots        the times it may move to
+ *   PUT  /site-api/bookings/by-token/:token/guests       {guests} who they bring; answers each guest's own links
  *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
  *   /b/<token>/join                                       the platform meeting (a fresh link per click)
  *
  * Reschedule reuses the booking page's calendar (`src/lib/booking-picker.ts`), for the booking's own
- * duration: a move keeps the length and the location chosen (step 2.4).
+ * duration: a move keeps the length and the location chosen (step 2.4). When the host asked for a new time, the calendar is
+ * open from the start. What may be changed at all is the service's choice (`allowCancel`, `allowMove`).
  */
 import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
@@ -19,7 +22,7 @@ import '../../../styles/book-page.css';
 import ContactLine from '../../../components/booking/ContactLine.astro';
 import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
-import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, cutoffText, durationText, locationIcon, type PublicAppointment} from '../../../lib/booking';
+import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changesAllowed, cutoffText, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {sayWith, themeAttr} from '../../../lib/booking-page';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
@@ -39,13 +42,11 @@ const [{site, viewer}, answer, settings] = await Promise.all([
 ]);
 const contact = settings?.settings;
 const say = sayWith(contact);
-const booking = answer?.ok ? ((await read<{booking: BookingView}>(Promise.resolve(answer)))?.booking ?? null) : null;
+const found = answer?.ok ? await read<{booking: BookingView; service: PublicAppointment | null}>(Promise.resolve(answer)) : null;
+const booking = found?.booking ?? null;
 const missing = !valid || answer?.status === 404;
-// The appointment's public view (calendar limits, host) only when the booking can still move.
-const appointment =
-  booking && booking.status === 'CONFIRMED' && booking.canChange
-    ? ((await read<{appointment: PublicAppointment}>(api.appointments[':slug'].$get({param: {slug: booking.appointment.slug}})))?.appointment ?? null)
-    : null;
+// The appointment's public view (calendar limits, host): only while the booking can still move.
+const appointment = found?.service ?? null;
 if (!booking) {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');
@@ -71,7 +72,9 @@ const STATUS: Record<BookingStatus, {key: string; label: string; icon: 'check' |
 };
 const status = booking ? STATUS[booking.status] : null;
 const request = booking?.status === 'PENDING_APPROVAL';
-const canChange = Boolean(booking && booking.status === 'CONFIRMED' && booking.canChange);
+const canMove = Boolean(booking?.canMove);
+const canCancel = Boolean(booking?.canCancel);
+const passed = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) <= new Date());
 const place = booking?.location ?? null;
 const meeting = booking?.platformMeeting
   ? `/b/${token}/join`
@@ -107,7 +110,7 @@ const calendar =
           endAt: new Date(booking.endsAt),
           timezone: booking.timezone,
           location: place?.kind === 'IN_PERSON' ? (place.value ?? 'In person') : place?.kind === 'LINK' ? place.value : place?.kind === 'PHONE_HOST' ? `Phone: ${place.value}` : null,
-          details: [booking.calendar.text, 'Join, change or cancel this booking from your confirmation email.'].filter(Boolean).join('\n\n'),
+          details: [booking.calendar.text, entryNote(booking)].filter(Boolean).join('\n\n'),
         }),
       }
     : null;
@@ -136,6 +139,17 @@ const closes = (() => {
     return {text: booking.changesCloseAt, before: cutoffText(before)};
   }
 })();
+/** The line under the buttons: what they may still do, and until when. */
+const foot = (() => {
+  if (!booking || !closes) return null;
+  if (request) return say('It isn’t booked yet. You get an email as soon as the host answers.');
+  if (booking.status !== 'CONFIRMED') return null;
+  const ask = `${contact?.contactEmail || contact?.contactPhone ? 'Contact us' : say('Contact the host')} if your plans change.`;
+  const allowed = changesAllowed(booking);
+  if (passed && canMove) return 'This visit has passed, but you can still move it to a new time.';
+  if (!allowed) return ask;
+  return booking.canChange ? `You can ${allowed} until ${closes.text} (${closes.before}).` : `Changes online closed ${closes.text} (${closes.before}). ${ask}`;
+})();
 // The type's colour (`.tag-N`) when the public view was read; the picker adds it otherwise.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 ---
@@ -157,6 +171,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           data-until={appointment?.bookingUntil ?? undefined}
           data-zone={appointment?.lockTimezone ? appointment.timezone : undefined}
           data-request={request ? '1' : undefined}
+          data-ask={booking.moveAsked ? '1' : undefined}
           data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
@@ -170,6 +185,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             <h1 id="manage-title" class="bk-manage-title">
               {booking.appointment.title}
             </h1>
+
+            {booking.moveAsked && (
+              <p class="notice bk-move-asked" data-move-asked>
+                <strong>{say('The host asks you to choose a new time.')}</strong> Your booking stays as it is until you do.
+              </p>
+            )}
 
             <div class="bk-details-card">
               <div class="bk-details-main">
@@ -228,15 +249,19 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                       )}
                     </dd>
                   </div>
-                  {booking.guests.length > 0 && (
-                    <div class="fact">
+                  {(booking.guests.length > 0 || booking.canEditGuests) && (
+                    <div class="fact" data-guest-row hidden={!booking.guests.length}>
                       <dt>
                         <Icon name="users" size={16} />
                         <span class="visually-hidden">{say('Guests')}</span>
                       </dt>
                       <dd>
-                        <span>{booking.guests.join(', ')}</span>
-                        <span class="fact-hint">We don’t email {say(booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link')} in your confirmation email</span>
+                        <span data-guest-names>{booking.guests.join(', ')}</span>
+                        <span class="fact-hint">
+                          We don’t email {booking.canEditGuests
+                            ? say('your guests: save them below to get a link for each one')
+                            : `${say(booking.guests.length === 1 ? 'your guest: forward them the link' : 'your guests: forward each one their link')} in your confirmation email`}
+                        </span>
                       </dd>
                     </div>
                   )}
@@ -266,22 +291,55 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </div>
               )}
 
-              {canChange || request ? (
+              {booking.canEditGuests && (
+                <div data-guest-editor>
+                  <div class="bk-details-add">
+                    <span class="bk-details-label">{say('Bringing guests?')}</span>
+                    <div class="bk-add-buttons">
+                      <button class="button ghost small-button" type="button" data-guests-open aria-expanded="false" aria-controls="bk-guest-form">
+                        {say(booking.guests.length ? 'Change guests' : 'Add guests')}
+                      </button>
+                    </div>
+                  </div>
+                  <form class="bk-guest-form" id="bk-guest-form" data-guests-form novalidate hidden>
+                    <div class="field">
+                      <label for="bk-guests-edit">{say('Your guests’ email addresses')}</label>
+                      <textarea id="bk-guests-edit" rows="3" spellcheck="false" autocomplete="off" data-guests-text aria-describedby="bk-guests-edit-hint">{booking.guests.join('\n')}</textarea>
+                      <p class="field-hint" id="bk-guests-edit-hint">{say(`One per line, at most ${BOOKING_LIMITS.guests}. We don’t email your guests: you get a link to send each one.`)}</p>
+                    </div>
+                    <p class="field-error" data-guests-error role="alert" hidden></p>
+                    <div class="bk-actions">
+                      <button class="button" type="submit" data-guests-save>
+                        {say('Save guests')}
+                      </button>
+                      <button class="button ghost" type="button" data-guests-close>
+                        Close
+                      </button>
+                    </div>
+                    <ul class="bk-guest-links" data-guest-links hidden></ul>
+                    <p class="field-hint" role="status" data-guests-status></p>
+                  </form>
+                </div>
+              )}
+
+              {canMove || canCancel ? (
                 <>
                   <div class="bk-details-add" data-manage-actions>
-                    <span class="bk-details-label">{request ? 'Changed your mind?' : 'Need to change it?'}</span>
+                    <span class="bk-details-label">{request ? 'Changed your mind?' : passed ? 'Need another time?' : 'Need to change it?'}</span>
                     <div class="bk-add-buttons">
-                      {canChange && (
+                      {canMove && appointment && (
                         <button class="button ghost small-button" type="button" data-reschedule-open>
                           Pick a new time
                         </button>
                       )}
-                      <button class="button danger small-button" type="button" data-cancel-open>
-                        {request ? 'Take back the request' : 'Cancel booking'}
-                      </button>
+                      {canCancel && (
+                        <button class="button danger small-button" type="button" data-cancel-open>
+                          {request ? 'Take back the request' : 'Cancel booking'}
+                        </button>
+                      )}
                     </div>
                   </div>
-                  <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
+                  {canCancel && <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
                     <p id="cancel-q">
                       <strong>{request ? 'Take back this request?' : 'Cancel this booking?'}</strong> {say('The host is told and the time goes back on the calendar. This can’t be undone.')}
                     </p>
@@ -299,27 +357,23 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                         {request ? 'Keep my request' : 'Keep my booking'}
                       </button>
                     </div>
-                  </div>
-                  <p class="bk-details-foot" data-manage-policy>
-                    {request ? say('It isn’t booked yet. You get an email as soon as the host answers.') : `You can cancel or reschedule until ${closes?.text} (${closes?.before}).`}
-                  </p>
+                  </div>}
+                  {foot && <p class="bk-details-foot" data-manage-policy>{foot}</p>}
                 </>
               ) : booking.status === 'CONFIRMED' ? (
-                <p class="bk-details-foot">
-                  Changes online closed {closes?.text} ({closes?.before}). {contact?.contactEmail || contact?.contactPhone ? 'Contact us' : say('Contact the host')} if your plans change.
-                </p>
+                <p class="bk-details-foot">{foot}</p>
               ) : booking.status === 'PENDING_PAYMENT' ? (
                 <p class="bk-details-foot">This booking is waiting for its payment. It is confirmed as soon as the payment goes through.</p>
               ) : booking.status === 'CANCELLED' ? (
                 <p class="bk-details-foot">
-                  This booking is cancelled. <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>Book another time</a>
+                  This booking is cancelled. {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>Book another time</a>}
                 </p>
               ) : null}
             </div>
             <ContactLine contact={contact} />
           </section>
 
-          {canChange && appointment && (
+          {canMove && appointment && (
             <section class="bk-reschedule booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>
               <h2 id="reschedule-title" class="bk-step-title" tabindex="-1">
                 Pick a new time
@@ -347,7 +401,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               </button>
             </section>
           )}
-          {canChange && !appointment && <p class="muted">{say('Rescheduling online isn’t available for this appointment right now. You can still cancel.')}</p>}
+          {canMove && !appointment && <p class="muted">{say('Rescheduling online isn’t available for this appointment right now.')}{canCancel && ' You can still cancel.'}</p>}
         </div>
       ) : missing ? (
         <div class="wrap narrow section center">
@@ -376,7 +430,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 <script>
   import {ticketParts, whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
-  import type {BookingView, Slot} from '../../../lib/booking';
+  import type {BookingView, GuestLink, Slot} from '../../../lib/booking';
   import {siteFetch} from '../../../platform/browser';
 
   /** Pending: spinner + present-tense label, aria-busy, disabled. Returns a reset. */
@@ -397,9 +451,9 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     };
   }
 
-  async function post(path: string, body: unknown): Promise<{ok: boolean; data: Record<string, unknown> | null}> {
+  async function post(path: string, body: unknown, method = 'POST'): Promise<{ok: boolean; data: Record<string, unknown> | null}> {
     try {
-      const res = await siteFetch(path, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+      const res = await siteFetch(path, {method, headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
       const data = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       return {ok: res.ok, data};
     } catch {
@@ -456,6 +510,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       actions?.remove();
       q<HTMLElement>('[data-manage-policy]')?.remove();
       q<HTMLElement>('[data-reschedule]')?.remove();
+      q<HTMLElement>('[data-move-asked]')?.remove();
+      q<HTMLElement>('[data-guest-editor]')?.remove();
       const badge = q<HTMLElement>('[data-status-badge]');
       if (badge) {
         badge.dataset.status = 'cancelled';
@@ -477,7 +533,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     let zone = 'UTC';
     let pickerMade = false;
 
-    openButton?.addEventListener('click', () => {
+    const openMove = (focus: boolean) => {
       if (!panel) return;
       panel.hidden = false;
       if (!pickerMade) {
@@ -485,6 +541,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         openPicker({
           root: panel,
           slug: root.dataset.slug ?? '',
+          slotsPath: `${base}/slots`,
           capacity: Number(root.dataset.capacity) || 1,
           layout: root.dataset.layout,
           weekStartsOn: Number(root.dataset.weekStart ?? 1),
@@ -496,7 +553,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           nextLabel: 'Choose',
           onSelect(slot, tz) {
             zone = tz;
-            if (!slot && moveBox) moveBox.hidden = true;
+            // The question is about the time chosen before: another one is asked again.
+            if (moveBox && slot?.start !== chosen?.start) moveBox.hidden = true;
           },
           onNext(slot, tz) {
             chosen = slot;
@@ -508,8 +566,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           },
         });
       }
-      panel.querySelector<HTMLElement>('#reschedule-title')?.focus();
-    });
+      if (focus) panel.querySelector<HTMLElement>('#reschedule-title')?.focus();
+    };
+    openButton?.addEventListener('click', () => openMove(true));
+    // The host asked for a new time: the calendar is what they came for.
+    if (root.dataset.ask) openMove(false);
     const close = () => {
       if (panel) panel.hidden = true;
       openButton?.focus();
@@ -548,9 +609,83 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       }
       if (moveBox) moveBox.hidden = true;
       if (panel) panel.hidden = true;
+      // Said about the old time.
+      q<HTMLElement>('[data-manage-policy]')?.remove();
+      q<HTMLElement>('[data-move-asked]')?.remove();
       say('Done. Your booking has moved, and we’ve emailed you the new time.');
       statusLine.tabIndex = -1;
       statusLine.focus();
+    });
+
+    /* ---- guests ---- */
+    const guestForm = q<HTMLFormElement>('[data-guests-form]');
+    const guestOpen = q<HTMLButtonElement>('[data-guests-open]');
+    const guestText = q<HTMLTextAreaElement>('[data-guests-text]');
+    const guestError = q<HTMLElement>('[data-guests-error]');
+    const showGuests = (on: boolean) => {
+      if (!guestForm) return;
+      guestForm.hidden = !on;
+      guestOpen?.setAttribute('aria-expanded', String(on));
+      (on ? guestText : guestOpen)?.focus();
+    };
+    guestOpen?.addEventListener('click', () => showGuests(guestForm?.hidden ?? false));
+    q<HTMLButtonElement>('[data-guests-close]')?.addEventListener('click', () => showGuests(false));
+    /** A guest's own link, to send them: nobody here emails guests. */
+    const copyButton = (label: string, url: string, email: string) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'button ghost small-button';
+      button.textContent = label;
+      button.setAttribute('aria-label', `${label} for ${email}`);
+      button.addEventListener('click', async () => {
+        const copied = await navigator.clipboard.writeText(url).then(
+          () => true,
+          () => false,
+        );
+        const status = q<HTMLElement>('[data-guests-status]');
+        if (status) status.textContent = copied ? 'Link copied.' : 'Copy did not work.';
+        button.textContent = copied ? 'Copied' : 'Copy did not work';
+        window.setTimeout(() => (button.textContent = label), 2000);
+      });
+      return button;
+    };
+    guestForm?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const save = q<HTMLButtonElement>('[data-guests-save]');
+      if (!save || !guestText || save.disabled) return;
+      if (guestError) guestError.hidden = true;
+      const guests = [...new Set(guestText.value.split(/[\s,;]+/).map(g => g.trim().toLowerCase()).filter(Boolean))];
+      const reset = busy(save, 'Saving…', []);
+      const {ok, data} = await post(`${base}/guests`, {guests}, 'PUT');
+      reset();
+      if (!ok) {
+        const wrong = Object.values((data?.fields ?? {}) as Record<string, string>)[0];
+        fail(guestError, wrong ? {message: wrong} : data);
+        return;
+      }
+      const links = ((data?.guests ?? []) as GuestLink[]);
+      guestText.value = links.map(g => g.email).join('\n');
+      const names = q<HTMLElement>('[data-guest-names]');
+      if (names) names.textContent = links.map(g => g.email).join(', ');
+      const row = q<HTMLElement>('[data-guest-row]');
+      if (row) row.hidden = !links.length;
+      const list = q<HTMLElement>('[data-guest-links]');
+      if (list) {
+        list.hidden = !links.length;
+        list.replaceChildren(
+          ...links.map(g => {
+            const item = document.createElement('li');
+            const name = document.createElement('span');
+            name.textContent = g.email;
+            item.append(name);
+            if (g.calendarUrl) item.append(copyButton('Copy calendar link', g.calendarUrl, g.email));
+            if (g.joinUrl) item.append(copyButton('Copy joining link', g.joinUrl, g.email));
+            return item;
+          }),
+        );
+      }
+      const status = q<HTMLElement>('[data-guests-status]');
+      if (status) status.textContent = links.length ? 'Saved. Send each one their own link.' : 'Saved.';
     });
   });
 </script>

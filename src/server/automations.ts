@@ -227,7 +227,7 @@ const noticeSelect = {
       locationKind: true,
       locationValue: true,
       appointment: {
-        select: {slug: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true},
+        select: {slug: true, oneOff: true, title: true, ...appointmentLocationSelect, hostId: true, timezone: true},
       },
       hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, orderBy: {id: 'asc'}, take: 1},
@@ -300,7 +300,7 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, forHo
     location: whereLine(where, {platform}, forHost, say),
     // The owner who hasn't given their name yet is "your host" to a client.
     host_name: joinNames(hosts.flatMap(h => hostNameFor(h.name) ?? [])) || (hosts.length ? (forHost ? 'your host' : say('your host')) : ''),
-    booking_url: siteLink(`/book/${a.slug}/`),
+    booking_url: siteLink(a.oneOff ? '/' : `/book/${a.slug}/`),
   };
 }
 

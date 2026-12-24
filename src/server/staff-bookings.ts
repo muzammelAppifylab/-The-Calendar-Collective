@@ -3,6 +3,7 @@ import {type Assignment, BOOKING_LIMITS as L, type StaffService} from '../lib/bo
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
 import {durationsOf, isPooled, type LiveAppointment} from './routes/appointments';
+import {dateIn, timeIn, weekdayOf} from './slots';
 
 /**
  * What staff need to book for a client, and to move a booking or hand it to another host (the routes are in
@@ -17,6 +18,17 @@ export const HOST_CHOICES_MAX = 100;
 
 /** The appointment by staff's rules: bookable from now, as far ahead as any appointment may allow. Pure. */
 export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max, bookingFrom: null, bookingUntil: null});
+
+/**
+ * `a` with this one time added to its hours, for staff who book outside them. Everything else about it stays: other
+ * bookings, busy calendars, seats, limits and the notice staff have (none). Pure.
+ */
+export function outsideHours(a: LiveAppointment, start: Date): LiveAppointment {
+  const [h, m] = timeIn(start, a.timezone).split(':').map(Number);
+  const startMin = h! * 60 + m!;
+  // To the end of the longest meeting, past midnight too: only `start` itself is ever asked for.
+  return {...a, weekly: [{weekday: weekdayOf(dateIn(start, a.timezone)), startMin, endMin: startMin + 2 * L.durationMin.max}], overrides: []};
+}
 
 /** Round robin narrowed to one of its hosts; null when they aren't in its pool now. Pure. */
 export function onlyHost(a: LiveAppointment, hostId: number): LiveAppointment | null {
@@ -48,7 +60,8 @@ const activeUsers = async (db: PrismaClient, ids: number[]) => {
 /** The "New booking" form's services, by title: two reads (the services, then their round-robin hosts' names). */
 export async function staffServices(db: PrismaClient, all: boolean, me: number): Promise<{items: StaffService[]; truncated: boolean}> {
   const rows = await db.appointment.findMany({
-    where: {status: 'LIVE', ...servicesOf(all, me)},
+    // A one-off meeting books only through its link, by the person it was made for.
+    where: {status: 'LIVE', oneOff: false, ...servicesOf(all, me)},
     select: {
       id: true,
       slug: true,

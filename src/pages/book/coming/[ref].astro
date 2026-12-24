@@ -9,7 +9,7 @@ import '../../../styles/book-page.css';
 
 import ContactLine from '../../../components/booking/ContactLine.astro';
 import Base from '../../../layouts/Base.astro';
-import type {BookingSettings, ComingBooking} from '../../../lib/booking';
+import {type BookingSettings, changesAllowed, type ComingBooking} from '../../../lib/booking';
 import {sayWith, themeAttr} from '../../../lib/booking-page';
 import {backend, read} from '../../../server/backend';
 import {pageContext} from '../../../server/page';
@@ -44,6 +44,7 @@ const when = (() => {
     return booking.startsAt;
   }
 })();
+const changes = booking && changesAllowed(booking);
 const on = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) > new Date());
 const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not available right now') : !on ? 'This booking isn’t on any more' : booking.attending ? 'See you there' : 'Are you coming?';
 ---
@@ -75,7 +76,8 @@ const title = !booking ? (missing ? 'This link doesn’t work any more' : 'Not a
             )}
             {on && (
               <p class="muted" data-coming-note>
-                {booking.attending ? say('The host knows you are coming.') : 'Can’t make it?'} Use the link in your confirmation email to cancel or pick another time.
+                {booking.attending ? say('The host knows you are coming.') : 'Can’t make it?'}{' '}
+                {changes ? `Use the link in your confirmation email to ${changes}.` : contact?.contactEmail || contact?.contactPhone ? 'Contact us if your plans change.' : say('Contact the host if your plans change.')}
               </p>
             )}
           </>

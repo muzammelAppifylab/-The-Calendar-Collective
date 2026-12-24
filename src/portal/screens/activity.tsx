@@ -46,6 +46,7 @@ function describe(event: AuditRow): Line {
     kind === 'user' && id ? (onSelf ? 'themselves' : (event.targetName ?? `user #${id}`)) : 'someone';
   const role = kind === 'role' && id ? `the “${id}” role` : 'a role';
   const meta = event.meta ?? {};
+  const many = `${typeof meta.bookings === 'number' ? meta.bookings : 'several'} booking${meta.bookings === 1 ? '' : 's'}`;
 
   switch (event.action) {
     case 'user_registered':
@@ -202,6 +203,26 @@ function describe(event: AuditRow): Line {
       return {who, what: `undid the no-show on booking #${id}`, icon: 'check-circle'};
     case 'booking_message_sent':
       return {who, what: `emailed the client of booking #${id}`, icon: 'mail'};
+    case 'booking_move_asked':
+      return {who, what: `asked the client of booking #${id} to choose a new time`, icon: 'calendar'};
+    case 'booking_guests_changed':
+      return {who, what: `changed the guests of booking #${id}`, icon: 'users'};
+    case 'booking_guest_no_show':
+      return {who, what: `marked that a guest of booking #${id} didn’t come`, icon: 'user-x'};
+    case 'booking_guest_came':
+      return {who, what: `took back that a guest of booking #${id} didn’t come`, icon: 'users'};
+    case 'booking_host_no_show':
+      return {who, what: `marked that the host of booking #${id} didn’t come`, icon: 'user-x'};
+    case 'booking_host_came':
+      return {who, what: `took back that the host of booking #${id} didn’t come`, icon: 'users'};
+    case 'bookings_cancel':
+      return {who, what: `cancelled ${many} at once`, icon: 'x'};
+    case 'bookings_no_show':
+      return {who, what: `marked ${many} as no-shows at once`, icon: 'user-x'};
+    case 'bookings_approve':
+      return {who, what: `approved ${many} at once`, icon: 'check'};
+    case 'bookings_decline':
+      return {who, what: `declined ${many} at once`, icon: 'x'};
     case 'booking_place_changed':
       return {who, what: `changed where booking #${id} meets`, icon: 'pencil'};
     case 'booking_places_changed':

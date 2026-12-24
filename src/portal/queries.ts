@@ -248,9 +248,9 @@ export const staffServicesQuery = queryOptions({
   queryFn: () => bookingApi.staffServices(),
 });
 
-/** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones the booking page offers. Always read again: others book meanwhile. */
+/** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones my own booking can move to. Always read again: others book meanwhile. */
 export const staffSlotsQuery = (
-  source: {kind: 'service'; id: number; hostId: number | null; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; slug: string; duration: number},
+  source: {kind: 'service'; id: number; hostId: number | null; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; id: number},
   days: {from: string; to: string; tz: string}
 ) =>
   queryOptions({
@@ -260,7 +260,15 @@ export const staffSlotsQuery = (
         ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId)
         : source.kind === 'booking'
           ? bookingApi.bookingSlots(source.id, days, source.hostId)
-          : bookingApi.publicSlots(source.slug, days, source.duration),
+          : bookingApi.mySlots(source.id, days),
+    staleTime: 0,
+  });
+
+/** The free times clients see (`token`: through a single-use link). */
+export const publicSlotsQuery = (slug: string, days: {from: string; to: string; tz: string}, duration: number, token: string | null) =>
+  queryOptions({
+    queryKey: ['bookings', 'slots', 'public', slug, duration, days],
+    queryFn: () => bookingApi.publicSlots(slug, days, duration, token),
     staleTime: 0,
   });
 

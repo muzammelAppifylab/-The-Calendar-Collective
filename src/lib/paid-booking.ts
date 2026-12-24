@@ -14,7 +14,8 @@ export interface PaidBooking {
   endsAt: string;
   /** The booking's own time zone (the one it was booked in). */
   timezone: string;
-  appointment: {title: string; slug: string; tag: number | null};
+  /** `bookAgain`: its page takes another booking. `changes`: they may cancel or move it by themselves. */
+  appointment: {title: string; slug: string; tag: number | null; bookAgain: boolean; changes: boolean};
   /** As the client may see it: the host's link once confirmed, their own number masked. */
   location: BookingLocation;
   /** Who it is with; null when nobody is named. */

@@ -102,7 +102,7 @@ describe.skipIf(!DATABASE_URL)('the booking behind a payment (integration, real 
       status: 'CONFIRMED',
       startsAt: start.toISOString(),
       timezone: 'Asia/Dhaka',
-      appointment: {title: 'Consultation', slug: 'consultation', tag: 6},
+      appointment: {title: 'Consultation', slug: 'consultation', tag: 6, bookAgain: true, changes: true},
       location: {kind: 'LINK', value: 'https://meet.example.test/room'},
     });
     const google = new URL((mine.json.booking as PaidBooking).googleUrl!);

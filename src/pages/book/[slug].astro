@@ -29,6 +29,11 @@
  * asks whether the link still books (`POST /site-api/one-off-links/status`) and sends it in the
  * booking's JSON body.
  *
+ * A one-off meeting answers like an unknown address without its link. The fragment never reaches this server, so the first
+ * visit gets a neutral page whose script puts the token in a cookie for this one address and loads the page again; the
+ * cookie goes to the Site API as a header. The same neutral page is shown for any unknown `?link` address: it says nothing
+ * about what exists.
+ *
  * A link may fill the form in (`?name=…&email=…&a1=…`) and carry a campaign's tags (`utm_…`, saved on the booking):
  * `src/lib/booking-prefill.ts`. Follow-on questions show once the question they follow has their answer. The look and
  * our words for host, guest and appointment are the owner's (Booking settings).
@@ -46,6 +51,7 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, sayWith, themeAttr} from '../../lib/booking-page';
+import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
 import {formatMoney} from '../../lib/format';
 import {listPrices, type Price} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
@@ -55,11 +61,12 @@ import {SITE} from '../../content/site';
 export const prerender = false;
 
 const slug = Astro.params.slug ?? '';
+const linkCookie = linkCookieOf(Astro.request.headers.get('cookie'));
 // In PARALLEL: the appointment does not depend on the visitor.
 const [{site, viewer}, answer, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
   backend(Astro.request)
-    .appointments[':slug'].$get({param: {slug}})
+    .appointments[':slug'].$get({param: {slug}}, linkCookie ? {headers: {[LINK_HEADER]: linkCookie}} : undefined)
     .catch(() => null),
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
@@ -74,7 +81,7 @@ if (!appointment) {
 // header) and out of every browser and shared cache, as its API answer.
 const unlisted = appointment?.visibility === 'UNLISTED';
 // A single-use link: the same, and no `Referer` leaves this page (Base `secretInUrl`).
-const viaLink = Astro.url.searchParams.has('link');
+const viaLink = Astro.url.searchParams.has('link') || linkCookie !== null;
 if (unlisted || viaLink) {
   Astro.response.headers.set('Cache-Control', 'private, no-store');
   Astro.response.headers.set('X-Robots-Tag', 'noindex');
@@ -173,6 +180,20 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         </div>
       </main>
     </Base>
+  ) : missing && Astro.url.searchParams.has('link') ? (
+    <Base site={site} viewer={viewer} title="Opening your link" noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)}>
+      <main id="main" tabindex="-1" class="book-page">
+        <div class="wrap narrow section center" data-link-gate data-slug={slug} data-had-link={linkCookie ? '1' : '0'}>
+          <p class="t-label">Booking</p>
+          <h1 class="t-display-m" tabindex="-1" data-gate-title>Opening your link</h1>
+          <p class="lede" role="status" data-gate-text>One moment.</p>
+          <noscript>
+            <p class="notice">Turn on JavaScript to open this link and book.</p>
+          </noscript>
+          <ContactLine contact={own} />
+        </div>
+      </main>
+    </Base>
   ) : missing ? (
     <Base site={site} viewer={viewer} title="Page not found" noindex>
       <NotFound site={site} />
@@ -191,9 +212,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
 <script>
   import {startBooking} from '../../lib/booking-flow';
+  import {openLinkGate} from '../../lib/one-off-gate';
 
   document.addEventListener('astro:page-load', () => {
     const root = document.querySelector<HTMLElement>('[data-booking]');
     if (root) startBooking(root);
+    const gate = document.querySelector<HTMLElement>('[data-link-gate]');
+    if (gate) void openLinkGate(gate);
   });
 </script>

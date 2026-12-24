@@ -27,6 +27,7 @@ import {
   type LegacyLocationKind,
   type LocationKind,
   LOCATION_HAS_VALUE,
+  MOVE_PAST_DAYS,
   type PlaceChange,
   isLocationKind,
   minutesToTime,
@@ -87,6 +88,8 @@ import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredL
 import {enqueueFrom, kickEffects} from '../effects';
 import {lockCalendars} from '../host-locks';
 import {hostNameFor} from '../owner-address';
+import {noteEmptySearch} from '../empty-searches';
+import {mayOpen} from '../one-off-access';
 
 /**
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
@@ -104,7 +107,7 @@ import {hostNameFor} from '../owner-address';
  *   GET    /site-api/appointments/prices                   one-time prices of the catalogue (the price picker)
  *   GET    /site-api/appointments/host-limits?hostId=      a host's meeting limits (default: mine)
  *   PUT    /site-api/appointments/host-limits              {hostId?, maxPerDay, maxPerWeek, maxPerMonth}
- *   GET    /site-api/appointments/manage?before=&status=&type=&search=
+ *   GET    /site-api/appointments/manage?before=&status=&type=&search=   (one-off meetings only with `type=ONE_OFF`)
  *   GET    /site-api/appointments/manage/:id
  *   POST   /site-api/appointments/manage
  *   PATCH  /site-api/appointments/manage/:id
@@ -139,6 +142,11 @@ const pageSelect = {
   offerTimes: true,
   holdMin: true,
   bookingLayout: true,
+  oneOff: true,
+  maxUpcoming: true,
+  allowCancel: true,
+  allowMove: true,
+  movePastDays: true,
 } as const;
 
 const dayOf = (date: Date | null) => date?.toISOString().slice(0, 10) ?? null;
@@ -160,6 +168,11 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   offerTimes: row.offerTimes,
   holdMin: row.holdMin,
   bookingLayout: row.bookingLayout as BookingLayout,
+  oneOff: row.oneOff,
+  maxUpcoming: row.maxUpcoming,
+  allowCancel: row.allowCancel,
+  allowMove: row.allowMove,
+  movePastDays: row.movePastDays,
 });
 
 const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
@@ -221,6 +234,14 @@ export interface LiveAppointment {
   offerTimes: number;
   holdMin: number;
   bookingLayout: BookingLayout;
+  /** Made for one meeting: books only through a working single-use link (`one-off-access.ts`). */
+  oneOff: boolean;
+  /** Upcoming bookings one client may have, where they may have several; null = no limit. */
+  maxUpcoming: number | null;
+  /** What the invitee may do by themselves, and for how many days after a visit they may still move it. */
+  allowCancel: boolean;
+  allowMove: boolean;
+  movePastDays: number;
   bannerUrl: string | null;
   /** The schedule its hours come from (`weekly`, `overrides` and `timezone` are already that schedule's); null = its own. */
   scheduleId?: number | null;
@@ -251,8 +272,8 @@ export interface LivePoolHost {
   hostLimits: MeetingLimits | null;
 }
 
-/** `v29`: entries from before the layouts are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v29:${slug}`;
+/** `v30`: entries from before the layouts, one-off meetings and what clients may change are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v30:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -617,6 +638,8 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     guestBookingAllowed: guestMayBook(a, settings),
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
+    allowCancel: a.allowCancel,
+    allowMove: a.allowMove,
     bookingFrom: a.bookingFrom,
     bookingUntil: a.bookingUntil,
     lockTimezone: a.lockTimezone,
@@ -658,7 +681,7 @@ export function safeHttpsUrl(value: string): string | null {
 }
 
 /** `Intro Call (30 min)!` → `intro-call-30-min` */
-function slugify(text: string): string {
+export function slugify(text: string): string {
   return (
     text
       .toLowerCase()
@@ -700,6 +723,10 @@ export interface AppointmentInput {
   notifyNoShow?: boolean;
   allowGuests?: boolean;
   allowRepeat?: boolean;
+  maxUpcoming?: number | null;
+  allowCancel?: boolean;
+  allowMove?: boolean;
+  movePastDays?: number;
   cancelCutoffMin?: number | null;
   /** Both dates (`YYYY-MM-DD`), or null for "days ahead". */
   bookingDates?: {from: string; until: string} | null;
@@ -1079,6 +1106,20 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   // Guests and the invitee's cutoff (step 2.5): guests on by default (as Calendly); an empty cutoff = 240.
   if (need('allowGuests')) input.allowGuests = bool('allowGuests', true);
   if (need('allowRepeat')) input.allowRepeat = bool('allowRepeat', false);
+  if (has('maxUpcoming')) {
+    const n = L.maxUpcoming;
+    input.maxUpcoming = optionalInt('maxUpcoming', n.min, n.max, `Allow ${n.min} to ${n.max} upcoming bookings for one client, or no limit.`);
+    if (input.maxUpcoming && v.allowRepeat === false) fields.maxUpcoming = 'A limit needs clients who may book several times.';
+    // A limit of several says several are allowed.
+    else if (input.maxUpcoming) input.allowRepeat = true;
+  }
+  // One at a time: a limit kept from before would say something else.
+  if (input.allowRepeat === false && (has('allowRepeat') || !partial)) input.maxUpcoming = null;
+  for (const key of ['allowCancel', 'allowMove'] as const) if (has(key)) input[key] = bool(key, true);
+  if (has('movePastDays')) {
+    if ((MOVE_PAST_DAYS as readonly unknown[]).includes(v.movePastDays)) input.movePastDays = v.movePastDays as number;
+    else fields.movePastDays = `Choose ${MOVE_PAST_DAYS.join(', ')} days.`;
+  }
   if (has('cancelCutoffMin')) {
     const n = L.cancelCutoffMin;
     input.cancelCutoffMin = optionalInt('cancelCutoffMin', n.min, n.max, `Changes close 0 to ${n.max} minutes (30 days) before the start, or leave it empty for ${L.changeCutoffMin}.`);
@@ -1261,10 +1302,13 @@ const appointmentBody = (partial: boolean) =>
     return input;
   });
 
+/** The list's type filter: a type, or the one-off meetings (left out of every other choice). */
+const ONE_OFF = 'ONE_OFF';
+
 const listQuery = validator('query', value => ({
   before: typeof value.before === 'string' ? value.before : '',
   status: typeof value.status === 'string' && (APPOINTMENT_STATUSES as readonly string[]).includes(value.status) ? value.status : '',
-  type: typeof value.type === 'string' && (APPOINTMENT_TYPES as readonly string[]).includes(value.type) ? value.type : '',
+  type: typeof value.type === 'string' && (value.type === ONE_OFF || (APPOINTMENT_TYPES as readonly string[]).includes(value.type)) ? value.type : '',
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
 
@@ -1286,7 +1330,8 @@ export const slotsQuery = validator('query', (value, c) => {
     if (span < 0 || span >= L.slotRangeDays) fields.to = `Ask for 1 to ${L.slotRangeDays} days at a time.`;
   }
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {from, to, tz, duration};
+  // `first`: what the booking page shows before anybody turns a page (counted when it is empty).
+  return {from, to, tz, duration, first: value.first === '1'};
 });
 
 const idOf = (value: unknown) => {
@@ -1362,6 +1407,7 @@ const summarySelect = {
   hostId: true,
   assignment: true,
   updatedAt: true,
+  oneOff: true,
   // The payment plans, in the same query (a join).
   prices: {select: {priceKey: true}, orderBy: {position: 'asc' as const}, take: L.priceKeys},
 } satisfies Prisma.AppointmentSelect;
@@ -1385,6 +1431,7 @@ type SummaryRow = {
   hostId: number | null;
   assignment: string;
   updatedAt: Date;
+  oneOff: boolean;
   prices: {priceKey: string}[];
 };
 
@@ -1404,6 +1451,7 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   host: row.hostId && hosts.has(row.hostId) ? {id: row.hostId, name: hosts.get(row.hostId)!} : null,
   assignment: row.assignment as Assignment,
   updatedAt: row.updatedAt.toISOString(),
+  oneOff: row.oneOff,
   priceKeys: row.prices.map(p => p.priceKey),
 });
 
@@ -1545,7 +1593,7 @@ function questionWrites(stored: readonly StoredQuestion[], sent: readonly SentQu
 /** A question's stored choices, as strings (anything else in the JSON is dropped). */
 const choicesOf = (json: Prisma.JsonValue): string[] => (Array.isArray(json) ? json.filter((c): c is string => typeof c === 'string') : []);
 
-const childData = (input: AppointmentInput) => ({
+export const childData = (input: AppointmentInput) => ({
   ...(input.hosts?.length && input.assignment && input.assignment !== 'SINGLE' ? {pool: {create: input.hosts}} : {}),
   ...(input.weeklyHours ? {weeklyHours: {create: input.weeklyHours}} : {}),
   ...(input.dateOverrides ? {dateOverrides: {create: overrideData(input.dateOverrides)}} : {}),
@@ -1572,7 +1620,7 @@ export function startingReminders(input: Pick<AppointmentInput, 'reminderMin' | 
 }
 
 /** The scalar columns of an input (children go through `childData`; the reminder is automations; durations through `durationPlan`; the banner through `bannerFor`). */
-function scalarData(input: AppointmentInput) {
+export function scalarData(input: AppointmentInput) {
   const {
     weeklyHours: _w,
     dateOverrides: _d,
@@ -1620,10 +1668,10 @@ export function isOverlapError(error: unknown): boolean {
   );
 }
 
-const NOT_HOSTS_SCHEDULE = "Choose one of the host's schedules, or this appointment's own hours.";
+export const NOT_HOSTS_SCHEDULE = "Choose one of the host's schedules, or this appointment's own hours.";
 
 /** True when `scheduleId` is null (its own hours) or a schedule `hostId` owns. One indexed read. */
-async function scheduleOf(db: PrismaClient, hostId: number | null, scheduleId: number | null | undefined): Promise<boolean> {
+export async function scheduleOf(db: PrismaClient, hostId: number | null, scheduleId: number | null | undefined): Promise<boolean> {
   if (!scheduleId) return true;
   if (!hostId) return false;
   return Boolean(await db.availabilitySchedule.findFirst({where: {id: scheduleId, ownerId: hostId}, select: {id: true}}));
@@ -1858,7 +1906,8 @@ export const appointmentRoutes = new Hono()
         ...(scope === 'all' ? {} : {hostId: c.var.viewer.id!}),
         ...(cursor ? {id: {lt: cursor}} : {}),
         ...(status ? {status} : {}),
-        ...(type ? {type} : {}),
+        oneOff: type === ONE_OFF,
+        ...(type && type !== ONE_OFF ? {type} : {}),
         ...(search ? {title: {contains: search, mode: 'insensitive' as const}} : {}),
       },
       orderBy: {id: 'desc'},
@@ -1967,11 +2016,13 @@ export const appointmentRoutes = new Hono()
             pool: editSelect.pool,
             prices: adminSelect.prices,
             bannerFileId: true,
+            oneOff: true,
           },
         })
       : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     if ((found.type === 'MAGIC_SLOT' || input.type === 'MAGIC_SLOT') && !magic) return forbidden(c);
+    if (found.oneOff && input.visibility === 'PUBLIC') return c.json(invalid({visibility: 'A one-off meeting is only booked through its own link, so it can’t be public.'}), 422);
     if (input.hostId !== undefined && input.hostId !== found.hostId) {
       if (scope !== 'all' && input.hostId !== me) return forbidden(c);
     }
@@ -2232,7 +2283,7 @@ export const appointmentRoutes = new Hono()
 
   .get('/:slug', withDb, async c => {
     const [appointment, settings] = await Promise.all([loadLiveAppointment(c.var.db, c.req.param('slug')), loadBookingSettings(c.var.db)]);
-    if (!appointment || appointment.hostGone) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!appointment || appointment.hostGone || !(await mayOpen(c, c.var.db, appointment))) return c.json(problem('not_found', 'No such appointment.'), 404);
     if (appointment.visibility === 'UNLISTED') {
       // Reachable by its link only: kept out of search, and no shared cache may keep or replay it
       // (Event `routes/events.ts`). Its link still books.
@@ -2243,9 +2294,9 @@ export const appointmentRoutes = new Hono()
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {
-    const {from, to, tz, duration} = c.req.valid('query');
+    const {from, to, tz, duration, first} = c.req.valid('query');
     const appointment = await loadLiveAppointment(c.var.db, c.req.param('slug'));
-    if (!appointment || appointment.hostGone) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!appointment || appointment.hostGone || !(await mayOpen(c, c.var.db, appointment))) return c.json(problem('not_found', 'No such appointment.'), 404);
     const durationMin = duration ?? appointment.durationMin;
     if (!appointment.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
     const now = new Date();
@@ -2254,6 +2305,8 @@ export const appointmentRoutes = new Hono()
     // Wholly outside notice + window: no database read. Otherwise ONE query, then the in-memory sweep.
     const loaded = range.end.getTime() <= opens || range.start.getTime() >= closes ? null : await loadIntervals(c.var.db, appointment, range, 0, true);
     const slots = loaded ? slotsOf(appointment, loaded, range, now, durationMin) : [];
+    // The page's first look, and nothing at all: counted for the owner who asked to hear of it, after the answer.
+    if (first && !slots.length && range.end.getTime() > now.getTime()) background(c, noteEmptySearch(c.var.db, appointment.id));
     c.header('Cache-Control', 'no-store');
     const answer: SlotsAnswer = {tag: appointment.tag ?? null, timezone: tz, from, to, days: groupByDate(slots, tz)};
     return c.json(answer);

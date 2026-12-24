@@ -9,6 +9,8 @@ import type {
   BookingNeed,
   BookingSettings,
   BookingsPage,
+  BulkAction,
+  BulkAnswer,
   BookingStatus,
   CalendarBookings,
   DateOverrideInput,
@@ -25,6 +27,8 @@ import type {
   ScheduleDetail,
   ScheduleSummary,
   ShowIf,
+  GuestLink,
+  OneOffMeeting,
   SlotsAnswer,
   StaffService,
   CalendarConnection,
@@ -39,6 +43,7 @@ import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
 import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
 import type {AutomationRule, Recipient, Trigger} from '../lib/automations';
+import {LINK_HEADER} from '../lib/one-off-link';
 import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
@@ -150,6 +155,13 @@ export interface AppointmentPayload {
   allowGuests?: boolean;
   /** One person may have several upcoming bookings of it. */
   allowRepeat?: boolean;
+  /** With `allowRepeat`: at most this many upcoming ones; null = no limit. */
+  maxUpcoming?: number | null;
+  /** The client may cancel, or move, their booking themselves. */
+  allowCancel?: boolean;
+  allowMove?: boolean;
+  /** Days after it ended they may still move a visit; 0 = not at all. */
+  movePastDays?: number;
   /** Minutes before the start the invitee's own cancel and reschedule close; null = 240. */
   cancelCutoffMin?: number | null;
   /** Create only: the reminder it starts with (its first automations); an edit refuses them (422). */
@@ -207,13 +219,26 @@ export interface StaffBookingPayload {
   note: string | null;
   /** Booked from a contact whose address or number is hidden from this person: the server takes them from it. */
   contact?: {id: string; email: boolean; phone: boolean};
+  /** A time outside the service's hours. */
+  outside?: true;
+}
+
+/** What the dashboard sends to make a one-off meeting. */
+export interface OneOffMeetingPayload {
+  title: string;
+  durationMin: number;
+  location: AppointmentLocationInput;
+  hostId?: number;
+  timezone: string;
+  /** `YYYY-MM-DD`: the last day it can be booked. */
+  lastDay: string;
 }
 
 type SlotDays = {from: string; to: string; tz: string};
 
 export interface AppointmentFilter {
   status: '' | 'DRAFT' | 'LIVE';
-  type: '' | 'STANDARD' | 'MAGIC_SLOT';
+  type: '' | 'STANDARD' | 'MAGIC_SLOT' | 'ONE_OFF';
   search: string;
 }
 
@@ -249,15 +274,25 @@ export const bookingApi = {
   joinMyBooking: (id: number) => read<{url: string}>(siteFetch(`${BASE}/bookings/mine/${id}/join`)),
   cancelMyBooking: (id: number, reason = '') => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/cancel`, json('POST', reason ? {reason} : {}))),
   moveMyBooking: (id: number, body: {start: string; timezone: string}) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/reschedule`, json('POST', body))),
-  /** The times the public booking page offers. */
-  publicSlots: (slug: string, days: SlotDays, duration: number) =>
-    read<SlotsAnswer>(siteFetch(`${BASE}/appointments/${encodeURIComponent(slug)}/slots${qs({...days, duration: String(duration)})}`)),
+  /** The times my own booking can move to (its own time isn't in its way). */
+  mySlots: (id: number, days: SlotDays) => read<SlotsAnswer>(siteFetch(`${BASE}/bookings/mine/${id}/slots${qs(days)}`)),
+  saveMyGuests: (id: number, guests: string[]) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/mine/${id}/guests`, json('PUT', {guests}))),
+  /** The times the public booking page offers; `token`: opened with a single-use link. */
+  publicSlots: (slug: string, days: SlotDays, duration: number, token: string | null) =>
+    read<SlotsAnswer>(
+      siteFetch(`${BASE}/appointments/${encodeURIComponent(slug)}/slots${qs({...days, duration: String(duration)})}`, token ? {headers: {[LINK_HEADER]: token}} : undefined)
+    ),
   // ---- appointments (site:appointment:manage | manage_own) ----
   appointments: (filter: AppointmentFilter, before?: string) =>
     read<AppointmentsPage>(siteFetch(`${BASE}/appointments/manage${qs({before, ...filter})}`)),
   appointment: (id: number) => read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`)),
   createAppointment: (body: AppointmentPayload) =>
     read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
+  /** A meeting for one person: its service and its link at once. `key`: one per attempt, the same on a retry. */
+  makeOneOffMeeting: (body: OneOffMeetingPayload, key: string) => {
+    const init = json('POST', body);
+    return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
+  },
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
     read<{appointment: AppointmentAdmin; places: (PlaceChange & {bookings: number})[]}>(siteFetch(`${BASE}/appointments/manage/${id}`, json('PATCH', body))),
   // ---- a service's picture: ask, send it to the storage (`putFile`), have it checked ----
@@ -319,8 +354,17 @@ export const bookingApi = {
   bookingSlots: (id: number, days: SlotDays, hostId: number | null) =>
     read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/${id}/slots${qs({...days, hostId: hostId ? String(hostId) : undefined})}`)),
   handoverHosts: (id: number) => read<HandoverHosts>(siteFetch(`${BASE}/bookings/admin/${id}/hosts`)),
-  moveBooking: (id: number, body: {start?: string; hostId?: number; place?: string}) =>
+  moveBooking: (id: number, body: {start?: string; hostId?: number; place?: string; outside?: true}) =>
     read<{ok: true; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/move`, json('POST', body))),
+  /** The client is asked to choose a new time, by email. */
+  askMove: (id: number, message: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/ask-move`, json('POST', message ? {message} : {}))),
+  /** Guests in, and out by their place; answers every guest's own links. */
+  editGuests: (id: number, body: {add: string[]; remove: number[]}) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/admin/${id}/guests`, json('POST', body))),
+  guestNoShow: (id: number, position: number, missed: boolean) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/guests/${position}/no-show`, json('POST', {missed}))),
+  hostNoShow: (id: number, missed: boolean) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/host-no-show`, json('POST', {missed}))),
+  /** One action on many bookings: the ones that can't are named, with why. */
+  bulkBookings: ({ids, action, reason}: {ids: number[]; action: BulkAction; reason: string}) =>
+    read<BulkAnswer>(siteFetch(`${BASE}/bookings/admin/bulk`, json('POST', {ids, action, ...(reason ? {reason} : {})}))),
   /** An email to the client of a booking: whoever writes it never sees the address. */
   messageClient: (id: number, message: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/message`, json('POST', {message}))),
   /** Another address, number or link for one booking: the client and its hosts are told. */

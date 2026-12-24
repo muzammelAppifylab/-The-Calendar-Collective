@@ -3,7 +3,7 @@
  * Step 3 of booking: the ticket (check + title, the booking, a barcode, add to calendar), or "Request sent." while the
  * host still has to answer. Filled in and shown by `src/lib/booking-flow.ts`.
  */
-import {durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
+import {changesAllowed, durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
 import Icon from '../home/Icon.astro';
 
 interface Props {
@@ -15,6 +15,7 @@ interface Props {
 
 const {appointment, priceText, say} = Astro.props;
 const places = appointment.locations ?? [];
+const changes = changesAllowed(appointment);
 const firstDuration = durationText(appointment.durationMin);
 /** What the ticket says about where, before the answer fills in the chosen one. */
 const whereHint = ({kind, value, later}: Partial<(typeof places)[number]>) =>
@@ -95,7 +96,7 @@ const initials = (name: string) =>
           <a class="button ghost small-button" data-cal-ics href="#" download="booking.ics">Apple / .ics</a>
         </div>
       </div>
-      <p class="bk-pass-note" data-confirm-note>Need to change it? Use the link in your confirmation email to cancel or pick another time.</p>
+      <p class="bk-pass-note" data-confirm-note>{changes ? `Need to change it? Use the link in your confirmation email to ${changes}.` : say('Plans changed? Contact the host.')}</p>
     </div>
   </div>
   <p class="confirm-redirect" data-redirect hidden></p>
