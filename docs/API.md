@@ -24,8 +24,11 @@ in `src/server/automations.ts`.
 - `tz` / `timezone` are IANA zones (`Europe/London`); in the browser:
   `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Languages (off until the owner offers more than English, `docs/LANGUAGES.md`): a page for clients sends its language as
-  `x-client-language: es`; the `message` and `fields` of the booking routes are then in it, `error` never changes. A booking
-  made with it keeps it, while the owner offers it: `BookingView` has `language` only then. Shared answers never depend on it.
+  `x-client-language: es`; the `message` and `fields` of the routes for clients (booking, events, polls, ratings, payment
+  links, packages, the waiting list, talk now, rooms, start forms) are then in it, `error` never changes. A booking, a ticket, a
+  poll answer, a place on the waiting list and a request to talk now keep it, while the owner offers it: `BookingView`, a ticket
+  (`/events/by-link/:ref`), a rating, a waiting place, a request and the joining answer have `language` only then. Shared
+  answers never depend on it.
 
 ## Permissions (catalogue codenames, `src/server/permissions.ts`)
 
