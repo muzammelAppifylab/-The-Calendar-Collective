@@ -198,6 +198,22 @@ describe.skipIf(!DATABASE_URL)('hosts matched by skill or language (integration,
     expect((await match(null, lena)).json).toMatchObject({match: null});
   });
 
+  it('"Ask clients": a question made from the list, once, and matched by at once', async () => {
+    const ask = (who: Browser, id: number, kind = 'Language') => who.post(`/site-api/host-tags/match/${id}/ask`, {kind});
+    // This one asks already, with the same names: its own question is used.
+    expect((await ask(admin, service)).json).toMatchObject({match: {questionId: question, kind: 'Language', nobody: 'ANYONE'}});
+    expect(await db.inviteeQuestion.count({where: {appointmentId: service}})).toBe(2);
+
+    const bare = await makeService({title: 'Bare call', questions: [{label: 'Company', kind: 'text', required: false}]});
+    expect((await ask(lena, bare)).status).toBe(404);
+    expect((await ask(admin, bare, 'Region')).json.fields).toHaveProperty('kind');
+    expect((await ask(admin, bare, 'language')).status).toBe(200);
+    expect((await ask(admin, bare)).status).toBe(200);
+    const questions = await db.inviteeQuestion.findMany({where: {appointmentId: bare}, orderBy: {position: 'asc'}, select: {id: true, label: true, kind: true, required: true, choices: true}});
+    expect(questions).toMatchObject([{label: 'Company'}, {label: 'Which language would you like?', kind: 'select', required: true, choices: ['French', 'Greek', 'No preference']}]);
+    expect((await admin.get(`/site-api/host-tags/match/${bare}`)).json).toMatchObject({match: {questionId: questions[1]!.id, kind: 'Language', nobody: 'ANYONE'}});
+  });
+
   it('the list: unique whatever the letters, active people, only for who manages every host page', async () => {
     expect((await admin.post('/site-api/host-tags', {kind: 'LANGUAGE', name: 'french'})).status).toBe(409);
     expect((await admin.post('/site-api/host-tags', {kind: 'Skill', name: 'Tax', people: [999_999]})).status).toBe(422);

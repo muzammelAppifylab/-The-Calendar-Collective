@@ -29,7 +29,7 @@ const whereHint = ({kind, value, later}: Partial<(typeof places)[number]>) =>
         ? t('where.phoneInEmail')
         : t('where.linkInEmail');
 const tag = typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
-const kind = appointment.type === 'MAGIC_SLOT' ? t('kind.magic') : t(appointment.capacity > 1 ? 'kind.group' : 'kind.one');
+const kind = t(appointment.capacity > 1 ? 'kind.group' : 'kind.one');
 /** "Maria Lopez" → "ML": the host's mark on the ticket. */
 const initials = (name: string) =>
   name.trim().split(/\s+/).slice(0, 2).map(word => word[0]!.toUpperCase()).join('') || '·';

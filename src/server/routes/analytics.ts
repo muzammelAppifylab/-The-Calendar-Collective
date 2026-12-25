@@ -5,6 +5,7 @@ import {validator} from 'hono/validator';
 import {ANALYTICS_LIMITS as L} from '../../lib/analytics';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {type AnalyticsScope, rangeLength, readAnalytics, statsToday} from '../analytics';
+import {readCampaigns} from '../campaign-report';
 import {PERMISSIONS} from '../permissions';
 import {readPopularTimes} from '../popular-times';
 import {readRatings} from '../ratings';
@@ -21,6 +22,9 @@ import {addDays, isCalendarDate} from '../slots';
  *
  *   GET /site-api/analytics/popular-times   the same query: when meetings take place, by weekday and hour
  *       (src/server/popular-times.ts)
+ *
+ *   GET /site-api/analytics/campaigns   the same query: bookings made through a link with campaign tags, by source and
+ *       campaign (src/server/campaign-report.ts)
  *
  *   GET /site-api/analytics/ratings   the same query: what clients gave the visits of these days, by service and by host
  *       (src/server/ratings.ts)
@@ -93,6 +97,15 @@ export const analyticsRoutes = new Hono()
     const popular = await readPopularTimes(c.var.db, {...q, scope});
     c.header('Cache-Control', 'private, no-store');
     return c.json({popular});
+  })
+
+  .get('/campaigns', analyticsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    const q = c.req.valid('query');
+    const scope = await scopeOf(c, q.hostId);
+    if (!scope) return noHost(c);
+    const campaigns = await readCampaigns(c.var.db, {...q, scope});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({campaigns});
   })
 
   .get('/ratings', analyticsQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {

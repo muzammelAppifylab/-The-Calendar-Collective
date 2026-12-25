@@ -1,14 +1,15 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 import {type ComponentProps, useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
-import {type Money, PAY_LINK_FILTERS, PAY_LINK_WORDS, type PayLinkFilter, type PayLinkRow, SALE_LIMITS as L, type SaleItem} from '../../lib/sales';
+import {type Money, PAY_LINK_FILTERS, PAY_LINK_WORDS, type PayLinkFilter, type PayLinkRow, REFUND_HOW, SALE_LIMITS as L, type SaleItem} from '../../lib/sales';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatMoney, formatWhen, localDateKey} from '../booking-shared';
 import {payLinkQuery, payLinksQuery, salePricesQuery} from '../queries';
 import {when} from '../shared';
-import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * Payment links (the "Payment links" tab of Payments, `/site-api/pay-links`): a page a client pays on for something that
@@ -52,6 +53,7 @@ export function SalePayments({payments, canManage, onDone}: {payments: SaleItem[
               <Badge>Refunded</Badge>
             ) : (
               <>
+                {p.partRefund && <Badge>{moneyText(p.partRefund)} given back</Badge>}
                 {p.needsRefund && <Badge tone="warning">Refund owed</Badge>}
                 {canManage && (
                   <Button
@@ -60,7 +62,7 @@ export function SalePayments({payments, canManage, onDone}: {payments: SaleItem[
                     onClick={() =>
                       void confirm({
                         title: 'Mark this payment as refunded?',
-                        body: 'This only writes it down. Send the money back in your payment provider first.',
+                        body: `This only writes it down. ${REFUND_HOW}`,
                         confirmLabel: 'Mark refunded',
                         pendingLabel: 'Saving…',
                         action: () => refunded.mutateAsync(p.id),
@@ -148,9 +150,14 @@ export function NewPayLink({open, person, onClose, onMade}: {open: boolean; pers
         <Field id="f-title" label="What is it for?" hint="The client sees this, like “Logo design, second half”." error={form.error('title')}>
           <input {...form.field('title')} maxLength={L.title} />
         </Field>
-        <Field id="f-priceKey" label="Price" hint="The prices on this page’s Set up tab." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price" hint="You choose one of your prices. Another amount needs its own price first." error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
+        <p>
+          <Link className={buttonClass({variant: 'link', size: 'sm'})} to="/payments" search={{}} onClick={onClose}>
+            Add a price
+          </Link>
+        </p>
         {!person && (
           <Field id="f-email" label="Client’s email" optional hint="So you can send them the link from here. Nothing is sent until you press Send." error={form.error('email')}>
             <input {...form.field('email')} type="email" maxLength={254} autoComplete="off" />

@@ -123,4 +123,19 @@ export const emails = {
 
   'mail.reminder.subject': 'Reminder: {title}',
   'mail.reminder': 'A reminder of your booking: {title}.',
+
+  // What an email the owner adds starts with (automations.ts `ruleText`).
+  'mail.ready.booked': 'Thank you for booking {title}.',
+  'mail.ready.start.subject': 'Starting now: {title}',
+  'mail.ready.start': 'Your booking starts now: {title}.',
+  'mail.ready.thanks.subject': 'Thank you: {title}',
+  'mail.ready.thanks': 'Thank you for coming to {title}.',
+  'mail.ready.paid.subject': 'Payment received: {title}',
+  'mail.ready.paid': 'We have received your payment for {title}. Thank you!',
+  'mail.ready.guests': 'The guest list of your booking has changed: {title}.',
+
+  // The link for who ticked news on the booking form.
+  'mail.news.yes': 'Yes, send me news by email',
+
+  'sms.reminder': '{site}: a reminder of {title}, {when}. Reply STOP to stop these texts.',
 } as const satisfies Catalogue;

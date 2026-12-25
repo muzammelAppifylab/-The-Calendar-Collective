@@ -11,8 +11,8 @@ import {
   verifyStripeWebhook,
   webhookIpAllowed,
 } from '../../platform/payment-providers';
-import {checkoutSelect, confirmProviderCheckout, type ProviderCheckoutRow, recordProviderRefund} from '../payments/provider-checkout';
-import {getPaypalCapture, isPaypalOrderId} from '../payments/paypal-orders';
+import {checkoutSelect, confirmProviderCheckout, type ProviderCheckoutRow, recordProviderPartRefund, recordProviderRefund} from '../payments/provider-checkout';
+import {getPaypalCapture, getPaypalRefunded, isPaypalOrderId} from '../payments/paypal-orders';
 import {getStripeCharge} from '../payments/stripe-charges';
 
 /**
@@ -95,10 +95,10 @@ async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
     if (event.type === 'charge.refunded' && id) {
       const charge = await getStripeCharge(id);
       if (!charge.ok) throw new Error('charge re-read failed');
-      if (charge.data.refunded && charge.data.paymentIntentId) {
-        const row = await byPayment(db, 'stripe', charge.data.paymentIntentId);
-        if (row) await recordProviderRefund(db, row.id, 'stripe');
-      }
+      const row = charge.data.paymentIntentId ? await byPayment(db, 'stripe', charge.data.paymentIntentId) : null;
+      if (!row) return;
+      if (charge.data.refunded) await recordProviderRefund(db, row.id, 'stripe');
+      else await recordProviderPartRefund(db, row.id, charge.data.refundedMinor, charge.data.currency);
     }
     return;
   }
@@ -145,8 +145,12 @@ async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
     if (!isPaypalOrderId(captureId)) return;
     const capture = await getPaypalCapture(captureId);
     if (!capture.ok) throw new Error('capture re-read failed');
-    if (capture.data.status !== 'refunded') return;
     const row = await byPayment(db, 'paypal', captureId);
-    if (row) await recordProviderRefund(db, row.id, 'paypal');
+    if (!row) return;
+    if (capture.data.status === 'refunded') return recordProviderRefund(db, row.id, 'paypal');
+    if (!isPaypalOrderId(id)) return;
+    const back = await getPaypalRefunded(id);
+    if (!back.ok) throw new Error('refund re-read failed');
+    if (back.data.amountMinor && back.data.currency) await recordProviderPartRefund(db, row.id, back.data.amountMinor, back.data.currency);
   }
 }

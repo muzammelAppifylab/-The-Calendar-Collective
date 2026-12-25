@@ -28,7 +28,7 @@ export function PopularTimesCard({filter, filtered}: {filter: AnalyticsFilter; f
   const nameOf = (t: PopularTime) => `${weekdayName(t.weekday)}, ${hourText(t.hour)}`;
 
   return (
-    <Card title="Popular times" description={`When meetings take place${data ? ` (times in ${data.timezone})` : ''}. Requests and cancelled bookings don’t count; a group session counts once.`}>
+    <Card title="Popular times" description={`When meetings take place${data?.timezone ? ` (times in ${data.timezone.replace(/_/g, ' ')})` : data?.meetings ? ' (each in its service’s own time zone)' : ''}. Requests and cancelled bookings don’t count; a group session counts once.`}>
       {query.error && !data ? (
         <ErrorNote error={query.error} />
       ) : !data ? (

@@ -33,6 +33,8 @@ const things = (list: WhyThing[]) =>
           ? `Somebody is filling the form in for ${t.title ?? 'a service'} right now`
           : t.kind === 'time_off'
             ? `Time off${t.title ? `: ${t.title}` : ''}`
+            : t.kind === 'event'
+              ? `Hosts the event${t.title ? ` “${t.title}”` : ''}`
             : `Busy in ${t.title ?? 'a connected calendar'}`}
       <span className="muted"> ({span(t)})</span>
     </li>
@@ -220,7 +222,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
     <Drawer
       open={open}
       onClose={onClose}
-      title="Why can’t people book this time?"
+      title="Why is a time missing?"
       description="Choose a service and a time: this checks it the way the booking page does, and says what is in the way."
       onSubmit={event => {
         event.preventDefault();

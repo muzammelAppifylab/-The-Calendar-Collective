@@ -21,7 +21,6 @@ describe('parseAppointment', () => {
     const {input, fields} = parseAppointment(valid, false);
     expect(fields).toEqual({});
     expect(input).toMatchObject({
-      type: 'STANDARD',
       status: 'DRAFT',
       locations: [{kind: 'PLATFORM_MEETING', value: null}],
       bookingWindowDays: 60,
@@ -45,7 +44,6 @@ describe('parseAppointment', () => {
       {
         title: '',
         durationMin: 3,
-        type: 'VIP',
         timezone: 'Nowhere/Land',
         meetingUrl: 'javascript:alert(1)',
         confirmationRedirectUrl: 'http://example.com',
@@ -59,7 +57,7 @@ describe('parseAppointment', () => {
       false
     );
     expect(Object.keys(fields).sort()).toEqual(
-      ['confirmationRedirectUrl', 'durationMin', 'meetingUrl', 'priceKeys', 'slug', 'timezone', 'title', 'type', 'weeklyHours'].sort()
+      ['confirmationRedirectUrl', 'durationMin', 'meetingUrl', 'priceKeys', 'slug', 'timezone', 'title', 'weeklyHours'].sort()
     );
     expect(fields.weeklyHours).toMatch(/overlap/);
   });

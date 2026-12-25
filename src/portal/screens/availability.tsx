@@ -1,7 +1,7 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
-import {BOOKING_LIMITS as L, type ScheduleDetail, type ScheduleSummary, type TimeOff} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type Colleagues, type ScheduleDetail, type ScheduleSummary, type TimeOff} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi, type SchedulePayload, type TimeOffPayload} from '../booking-api';
 import {
@@ -128,7 +128,7 @@ function ScheduleDrawer({
 
   const weekError = server.weeklyHours ?? (tried ? (checkWeek(week) ?? undefined) : undefined);
   const overridesError = server.dateOverrides ?? (tried ? (checkOverrides(overrides) ?? undefined) : undefined);
-  const tripsError = server.trips ?? (tried ? (checkTrips(trips) ?? undefined) : undefined);
+  const tripsError = server.trips ?? (tried ? (checkTrips(trips, form.values.timezone) ?? undefined) : undefined);
 
   const save = useMutation({
     mutationFn: (body: SchedulePayload) => (isNew ? bookingApi.createSchedule(body) : bookingApi.updateSchedule(editingId!, body)),
@@ -154,7 +154,7 @@ function ScheduleDrawer({
 
   const submit = form.submit(values => {
     setTried(true);
-    if (checkWeek(week) || checkOverrides(overrides) || checkTrips(trips)) return;
+    if (checkWeek(week) || checkOverrides(overrides) || checkTrips(trips, form.values.timezone)) return;
     save.mutate({
       ...(isNew && ownerId ? {ownerId} : {}),
       name: values.name.trim(),
@@ -222,7 +222,7 @@ function ScheduleDrawer({
             <Field id="f-name" label="Name" error={form.error('name')}>
               <input {...form.field('name')} autoComplete="off" placeholder="Working hours" />
             </Field>
-            <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="The hours below are in this zone; guests see times in their own.">
+            <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="The hours below are in this zone; clients see times in their own.">
               <Select {...form.field('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
             </Field>
             <Switch
@@ -233,7 +233,7 @@ function ScheduleDrawer({
               disabled={Boolean(editing?.isDefault)}
             />
             <HoursEditor week={week} setWeek={setWeek} overrides={overrides} setOverrides={setOverrides} weekError={weekError} overridesError={overridesError} />
-            <TripsEditor trips={trips} setTrips={setTrips} zone={browserTimeZone()} error={tripsError} />
+            <TripsEditor trips={trips} setTrips={setTrips} error={tripsError} />
             {otherError && <ErrorNote error={save.error!} title="Not saved" />}
           </div>
         </ReadOnlyFields>
@@ -243,6 +243,24 @@ function ScheduleDrawer({
 }
 
 /* --------------------------------- time off --------------------------------- */
+
+/** What clients will really see once this colleague is named, as the booking page works it out (src/server/colleagues.ts). Pure. */
+export function coverResult({items, services}: Colleagues, id: number): {tone: 'info' | 'warning'; title: string; text: string} | null {
+  const colleague = items.find(c => c.id === id);
+  if (!colleague) return null;
+  const {name, same, page} = colleague;
+  const rest = services.filter(title => !same.includes(title));
+  const list = (titles: string[]) => `${titles.slice(0, 3).map(title => `“${title}”`).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}`;
+  if (!services.length) return {tone: 'warning', title: 'Clients will see no link', text: 'Only live services with one host send clients to a colleague. There are none here now.'};
+  if (page || !rest.length)
+    return {
+      tone: 'info',
+      title: `Clients see: Book with ${name}`,
+      text: [same.length ? `${list(same)}: the link opens the same service of ${name}.` : '', rest.length ? `${list(rest)}: the link opens ${name}’s page.` : ''].filter(Boolean).join(' '),
+    };
+  const why = `${name} has no service with the same name and no public page. Give both services the same name, or ask ${name} to make a page under “Your page”.`;
+  return same.length ? {tone: 'warning', title: `Clients see “Book with ${name}” on ${list(same)} only`, text: `Not on ${list(rest)}: ${why}`} : {tone: 'warning', title: 'Clients will see no link', text: why};
+}
 
 const TIME_OFF_EMPTY = {startDate: '', endDate: '', startsAt: '', endsAt: '', note: '', cover: ''};
 type TimeOffValues = typeof TIME_OFF_EMPTY;
@@ -336,6 +354,7 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
     if (editing?.cover && !list.some(o => o.value === String(editing.cover!.id))) list.push({value: String(editing.cover.id), label: `${editing.cover.name} (nothing to book now)`});
     return [{value: '', label: 'Nobody'}, ...list];
   }, [colleagues.data, editing]);
+  const covering = form.values.cover && colleagues.data ? coverResult(colleagues.data, Number(form.values.cover)) : null;
 
   const save = useMutation({
     mutationFn: (body: TimeOffPayload) => (editing ? bookingApi.updateTimeOff(editing.id, body) : bookingApi.addTimeOff(body)),
@@ -441,6 +460,11 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
             <Select {...form.field('cover')} options={coverOptions} />
           </Field>
         )}
+        {covering && (
+          <Notice tone={covering.tone} title={covering.title}>
+            {covering.text}
+          </Notice>
+        )}
         {otherError && <ErrorNote error={save.error!} title="Not saved" />}
       </div>
     </Drawer>
@@ -470,6 +494,14 @@ export function Availability() {
   const [holidaysOpen, setHolidaysOpen] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
   const [timeOffDrawer, setTimeOffDrawer] = useState<'new' | TimeOff | null>(null);
+
+  // Late in the year: who closed on holidays this year hasn't closed on any of the next one yet.
+  const now = new Date();
+  const nextYear = now.getFullYear() + 1;
+  const defaultId = schedules.data?.items.find(s => s.isDefault)?.id ?? 0;
+  const usual = useQuery({...scheduleQuery(defaultId), enabled: !readOnly && now.getMonth() >= 10 && defaultId > 0});
+  const closedIn = (year: number) => Boolean(usual.data?.schedule.dateOverrides.some(o => o.date.startsWith(`${year}-`)));
+  const holidaysMissing = now.getMonth() >= 10 && closedIn(nextYear - 1) && !closedIn(nextYear);
 
   const makeDefault = useMutation({
     mutationFn: (s: ScheduleSummary) => bookingApi.updateSchedule(s.id, {isDefault: true}),
@@ -591,7 +623,7 @@ export function Availability() {
         actions={
           <>
             <Button variant="secondary" icon="search" onClick={() => setWhyOpen(true)}>
-              Check a time
+              Why is a time missing?
             </Button>
             {readOnly ? (
               <ReadOnlyBadge />
@@ -619,7 +651,7 @@ export function Availability() {
       <Card
         flush
         title="Schedules"
-        description={full ? `A host keeps at most ${L.schedulesPerHost} schedules.` : 'Pick one in an appointment’s Availability; the default is where new appointments start.'}
+        description={full ? `A host keeps at most ${L.schedulesPerHost} schedules.` : holidaysMissing ? `The public holidays of ${nextYear} are not in your schedules yet.` : 'Pick one in an appointment’s Availability; the default is where new appointments start.'}
         actions={
           readOnly || !schedules.data?.items.length ? undefined : (
             <Button variant="secondary" icon="calendar" onClick={() => setHolidaysOpen(true)}>

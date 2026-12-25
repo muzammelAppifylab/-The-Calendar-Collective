@@ -7,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {MAX_EMAIL_BATCH, sendEmailBatch} from '../platform/email';
 import {baseUrl, noticeHtml} from './booking-notices';
 import type {Handle} from './contact-store';
+import {filled} from './email-values';
 import {type EventNews, eventNews} from './event-notices';
 
 /**
@@ -182,7 +183,7 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
         sent = await sendEmailBatch(baseUrl(), {
           ...letter.content,
           idempotencyKey: `news-${id}-part-${part + 1}${letter.suffix}`,
-          recipients: event ? await event.recipients(letter.rows) : letter.rows.map(p => ({email: p.email!, variables: {first_name: p.first_name}})),
+          recipients: event ? await event.recipients(letter.rows) : letter.rows.map(p => ({email: p.email!, variables: filled({first_name: p.first_name})})),
         });
       } catch (error) {
         // A bare local checkout, as the other emails: counted as sent.

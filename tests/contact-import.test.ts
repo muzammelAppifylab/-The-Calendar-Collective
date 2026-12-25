@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {IMPORT_LIMITS, importCell, importParts, mapColumns, parseCsv, readImportFile, splitName, sumResults} from '../src/lib/contact-import';
+import {columnNames, IMPORT_LIMITS, importCell, importParts, mapColumns, parseCsv, readImportFile, sampleFile, splitName, sumResults} from '../src/lib/contact-import';
 import {cleanFieldValue, CONTACT_ID_RE, dealMoney, isDay, parseDealAmount} from '../src/lib/contacts';
 import {csvRow} from '../src/server/csv';
 import {planRows, readRows} from '../src/server/contact-import';
@@ -36,15 +36,40 @@ describe('reading a CSV file', () => {
     });
   });
 
+  it('Calendly’s file of meetings: the client’s name, email and number, never the host’s', () => {
+    const questions = Array.from({length: 10}, (_, i) => [`Question ${i + 1}`, `Response ${i + 1}`]).flat();
+    const header = ['Team', 'User Name', 'User Email', 'Invitee Name', 'Invitee First Name', 'Invitee Last Name', 'Invitee Email', 'Invitee Time Zone', 'Text Reminder Number', 'Event Type Name', ...questions, ...Array.from({length: 25}, (_, i) => `More ${i}`)];
+    const cells = header.map(name => ({'User Name': 'Sam Host', 'User Email': 'sam@x.test', 'Invitee Name': 'Ana Lopez', 'Invitee First Name': 'Ana', 'Invitee Last Name': 'Lopez', 'Invitee Email': 'ana@x.test', 'Text Reminder Number': '+1 555-010-0199'})[name] ?? '');
+    const file = readImportFile(`${header.join(',')}\n${cells.join(',')}`);
+    if ('error' in file) throw new Error(file.error);
+    const read = readRows({header: file.header, rows: file.rows}, []);
+    expect(read).toMatchObject({rows: [{email: 'ana@x.test', first: 'Ana', last: 'Lopez', phone: '+15550100199'}], skipped: []});
+    expect(mapColumns(['Invitee Name', 'Invitee Email'], []).columns).toEqual({name: 0, email: 1});
+  });
+
   it('a file that can’t be used says why; an address twice counts once', () => {
     const wrong = (text: string) => (readImportFile(text) as {error?: string}).error;
     expect(wrong('')).toMatch(/empty/);
     expect(wrong('Name,Phone\nAna,1')).toMatch(/Email/);
     expect(wrong('Email')).toMatch(/no people/);
     expect(wrong(`Email\n${'a@x.test\n'.repeat(IMPORT_LIMITS.rows + 1)}`)).toMatch(/at most 5,000/);
-    expect(wrong(`${Array.from({length: 41}, (_, i) => `c${i}`).join(',')}\n1`)).toMatch(/40 columns/);
+    expect(wrong(`${Array.from({length: 81}, (_, i) => `c${i}`).join(',')}\n1`)).toMatch(/80 columns/);
     const file = readImportFile('Name,Email\nAna,A@x.test\nBen,b@x.test\nAna again,a@x.test');
     expect(file).toMatchObject({rows: [{line: 2}, {line: 3}], skipped: [{line: 4, reason: 'Same email as line 2.'}]});
+  });
+
+  it('a file with other column names: it says so, and is read again with the names somebody chose', () => {
+    const text = 'Nom,Courriel,Ville\nAna,a@x.test,Paris\nBen,b@x.test,Lyon';
+    expect(readImportFile(text)).toMatchObject({error: expect.stringMatching(/which column/), columns: ['Nom', 'Courriel', 'Ville']});
+    expect(columnNames(['Nom', 'E-Mail', 'plan', 'Ville'], [{id: 7, name: 'Plan'}])).toEqual(['', 'Email', 'Plan', '']);
+    const file = readImportFile(text, ['Name', 'Email', '']);
+    expect(file).toMatchObject({header: ['Name', 'Email', ''], rows: [{line: 2, cells: ['Ana', 'a@x.test', 'Paris']}, {line: 3}]});
+    expect(mapColumns((file as {header: string[]}).header, [])).toEqual({columns: {name: 0, email: 1}, own: [], unused: []});
+  });
+
+  it('the example file reads back, the owner’s own fields included', () => {
+    const file = readImportFile(sampleFile([{name: 'Size, "EU"'}]));
+    expect(file).toMatchObject({header: ['Name', 'Email', 'Phone', 'Company', 'Size, "EU"'], rows: [{cells: ['Maria Lopez', 'maria@example.com', '+44 20 7946 0000', 'Acme Ltd', '']}], skipped: []});
   });
 
   it('parts fit a request, in order, nobody lost', () => {

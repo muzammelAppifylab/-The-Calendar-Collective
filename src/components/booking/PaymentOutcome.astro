@@ -154,7 +154,7 @@ const reload = Astro.url.pathname + Astro.url.search;
 }
 
 <script>
-  import {startRedirect} from '../../lib/after-booking';
+  import {offerNextPage} from '../../lib/after-booking';
 
   // While the payment is being confirmed: look again every 3 seconds (at most 10 times).
   document.addEventListener('astro:page-load', () => {
@@ -168,13 +168,8 @@ const reload = Astro.url.pathname + Astro.url.search;
     })();
     if (!retry) {
       store?.removeItem('thanks-tries');
-      // On to the owner's own page: by itself the first time, with a link only when they come back to this one.
       const next = document.querySelector<HTMLElement>('[data-next]');
-      const seen = `thanks-next:${window.location.search}`;
-      if (next?.dataset.next) {
-        startRedirect(next, next.dataset.next, {wait: store?.getItem(seen) !== '1'});
-        store?.setItem(seen, '1');
-      }
+      if (next?.dataset.next) offerNextPage(next, next.dataset.next);
       return;
     }
     const tries = Number(store?.getItem('thanks-tries') ?? 0);

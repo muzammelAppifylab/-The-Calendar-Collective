@@ -24,6 +24,7 @@ export const scripts: Same<typeof source> = {
   'waiting.left': 'আপনি অপেক্ষমাণ তালিকা থেকে বেরিয়ে গেছেন',
   'waiting.leftText': 'এ বিষয়ে আর ইমেইল পাঠাব না।',
   'address.done': 'এই ঠিকানায় বুকিংয়ের ইমেইল যাবে',
+  'news.done': 'এখন থেকে আপনি আমাদের খবর ইমেইলে পাবেন',
 
   'start.tick': 'এগিয়ে যেতে এই ঘরে টিক দিন।',
   'start.sending': 'একটু অপেক্ষা করুন…',

@@ -82,13 +82,13 @@ export function RatingSettings({settings, loading, readOnly}: {settings: Booking
   return (
     <Card title="Ratings" description="Ask clients how their visit was. You see it on the booking and in Analytics.">
       {!settings ? (
-        loading ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>
+        loading ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>
       ) : (
         <div className="bs-rows">
           <div className="bs-row">
             <Switch
               label="Ask clients to rate their visit"
-              description="One email after the visit: 1 to 5, and a comment if they like. For bookings made or changed from now on. The hosts get an email about a rating of 1 or 2."
+              description="One email after the visit: 1 to 5, and a comment if they like. For bookings made or changed from now on. The hosts get an email about a rating of 1 or 2, unless they turned that off."
               checked={Boolean(now.ratingsEnabled)}
               pending={save.isPending && save.variables.ratingsEnabled !== undefined}
               disabled={readOnly || save.isPending}
@@ -100,7 +100,7 @@ export function RatingSettings({settings, loading, readOnly}: {settings: Booking
               <div className="bs-row">
                 <Switch
                   label="Show the average on the booking page"
-                  description={`Each service’s own, once ${L.publicFrom} clients rated it. What they write is never shown.`}
+                  description={`Each service’s own, once ${L.publicFrom} different clients rated it. What they write is never shown.`}
                   checked={Boolean(now.ratingsPublic)}
                   pending={save.isPending && save.variables.ratingsPublic !== undefined}
                   disabled={readOnly || save.isPending}
@@ -108,7 +108,7 @@ export function RatingSettings({settings, loading, readOnly}: {settings: Booking
                 />
               </div>
               <p className="muted">
-                Change the email’s words, or when it goes, in <Link to="/automations">Automations</Link>.
+                Change the email’s words, or when it goes, in <Link to="/emails">Emails</Link>. A client who comes back is asked at most once in {L.askAgainDays} days.
               </p>
             </>
           )}

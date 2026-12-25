@@ -8,6 +8,9 @@ import {localDateKey} from './booking-shared';
 export type CalendarMode = 'month' | 'week' | 'day';
 export const CALENDAR_MODES: CalendarMode[] = ['month', 'week', 'day'];
 
+/** What the calendar opens in: the week, or on a phone (as in bookings-calendar.css) the day. */
+export const firstMode = (): CalendarMode => (window.matchMedia('(max-width: 640px)').matches ? 'day' : 'week');
+
 export const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 export const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 /** The first day of the week holding `d`. */

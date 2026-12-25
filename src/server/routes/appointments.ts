@@ -6,7 +6,6 @@ import {
   type Assignment,
   ASSIGNMENTS,
   APPOINTMENT_STATUSES,
-  APPOINTMENT_TYPES,
   APPOINTMENT_VISIBILITIES,
   BOOKING_LAYOUTS,
   type BookingLayout,
@@ -15,7 +14,6 @@ import {
   type AppointmentsPage,
   type AppointmentStatus,
   type AppointmentSummary,
-  type AppointmentType,
   BOOKING_LIMITS as L,
   type HostLimits,
   type LimitFields,
@@ -124,6 +122,7 @@ import {hostNameFor, joinNames} from '../owner-address';
 import {noteEmptySearch} from '../empty-searches';
 import {mayOpen} from '../one-off-access';
 import {publicRating} from '../ratings';
+import {remindsClients, textsOn} from '../texts';
 
 /**
  * Appointments: the bookable types hosts publish (docs/API.md has every request and answer).
@@ -146,7 +145,7 @@ import {publicRating} from '../ratings';
  *   POST   /site-api/appointments/manage
  *   PATCH  /site-api/appointments/manage/:id
  *   DELETE /site-api/appointments/manage/:id
- * Creating, switching to or editing a MAGIC_SLOT also needs `site:appointment:magic_slot`. The four GETs also let in
+ * The four GETs also let in
  * `site:setup:read` (every host's, read-only; `src/server/read-access.ts`); the writes never do.
  */
 
@@ -232,12 +231,12 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
 });
 
 /** Its prices: the service's own, in order, and those of its lengths. */
-const priceSelect = {
+export const priceSelect = {
   prices: {select: {priceKey: true}, orderBy: {position: 'asc'}, take: L.priceKeys},
   lengthPrices: {select: {durationMin: true, priceKey: true}, orderBy: {durationMin: 'asc'}, take: L.durationOptions},
 } as const;
 
-const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
+export const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
   row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
 
 /** What every question has: a service's, and a start form's (src/server/routing.ts). */
@@ -260,7 +259,6 @@ export interface LiveAppointment {
   id: number;
   tag: number | null;
   slug: string;
-  type: AppointmentType;
   title: string;
   description: string;
   /** Its texts in other languages; left out while nothing is written. */
@@ -343,6 +341,8 @@ export interface LiveAppointment {
   pool?: LivePoolHost[];
   /** A package that covers it is on sale (`/packages/`; a save of the package clears this entry). */
   packages: boolean;
+  /** It has a coupon, so the form asks for a code (a save of the coupon clears this entry; one that ends stays asked for until then). Missing on entries cached before coupons. */
+  coupons?: boolean;
   /** Collective: clients choose who joins (`choose-hosts.ts`); `chosen`: `pool` is the choice already, not every host. */
   chooseMin: number | null;
   chooseMax: number | null;
@@ -421,7 +421,6 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       id: true,
       tag: true,
       slug: true,
-      type: true,
       title: true,
       description: true,
       texts: true,
@@ -463,6 +462,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
       },
       questions: {select: questionSelect, orderBy: {position: 'asc'}, take: L.questions},
       packages: {where: {package: {onSale: true}}, select: {packageId: true}, take: 1},
+      coupons: {where: {closedAt: null, OR: [{expiresAt: null}, {expiresAt: {gt: new Date()}}]}, select: {id: true}, take: 1},
       ...priceSelect,
       combos: comboSelect,
     },
@@ -492,7 +492,6 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     id: row.id,
     tag: row.tag,
     slug: row.slug,
-    type: row.type as AppointmentType,
     title: row.title,
     description: row.description,
     ...textsOf(row.texts),
@@ -522,6 +521,7 @@ export async function readAppointment(db: PrismaClient, slug: string, statuses: 
     priceKeys: row.prices.map(p => p.priceKey),
     lengthPrices: lengthPricesOf(row),
     packages: row.packages.length > 0,
+    coupons: row.coupons.length > 0,
     limits: limitsOf(row),
     hostLimits: profile ?? null,
     assignment: row.assignment as Assignment,
@@ -828,7 +828,6 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
   return {
     slug: a.slug,
     tag: a.tag ?? null,
-    type: a.type,
     title: a.title,
     description: a.description,
     ...textsOf(a.texts, ['title', 'description', 'policyText']),
@@ -855,6 +854,9 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     payWhere: a.payWhere,
     free: !isPriced(a),
     packages: isPriced(a) && a.packages,
+    coupons: isPriced(a) && a.coupons === true,
+    // Said by the page's own read, which asks whether a reminder goes to its clients.
+    textReminder: false,
     guestBookingAllowed: guestMayBook(a, settings),
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
@@ -917,7 +919,6 @@ export {slugify};
 
 export interface AppointmentInput {
   tag?: number | null;
-  type?: AppointmentType;
   title?: string;
   slug?: string;
   durationMin?: number;
@@ -1248,7 +1249,7 @@ export function poolProblems(assignment: Assignment, capacity: number, hosts: re
 }
 
 /** The most a service's own texts take in other languages: as what they typed. */
-const SERVICE_TEXT_RULES = {
+export const SERVICE_TEXT_RULES = {
   title: {max: L.title},
   description: {max: L.description, long: true},
   policyText: {max: L.policyText, long: true},
@@ -1257,14 +1258,14 @@ const SERVICE_TEXT_RULES = {
   matchText: {max: TAG_LIMITS.nobodyText, long: true},
 } satisfies Record<(typeof SERVICE_TEXTS)[number], FieldRule>;
 
-function questionTexts(raw: unknown, choices: readonly string[]): {texts: OwnTexts} | {error: string} {
+export function questionTexts(raw: unknown, choices: readonly string[]): {texts: OwnTexts} | {error: string} {
   const keys = new Set(['label', ...choices.map(choiceKey)]);
   const sent = raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.fromEntries(Object.entries(raw).filter(([key]) => !key.startsWith('=') || keys.has(key))) : raw;
   return parseTexts(sent, Object.fromEntries([...keys].map(key => [key, {max: key === 'label' ? L.questionLabel : L.optionLength}])));
 }
 
 /** All of a service's texts in other languages, its questions' too: over the limit, what to say. */
-const tooManyTexts = (texts: unknown, questions: readonly {texts?: unknown}[]): Fields | null =>
+export const tooManyTexts = (texts: unknown, questions: readonly {texts?: unknown}[]): Fields | null =>
   bytesOf(texts) + questions.reduce((sum, q) => sum + (q.texts ? bytesOf(q.texts) : 0), 0) > OWN_TEXTS_BYTES ? {texts: TOO_MUCH} : null;
 
 /** Checks a create (`partial = false`) or an edit (`partial = true`) field by field. Pure. */
@@ -1311,11 +1312,6 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     return ok ?? undefined;
   };
 
-  if (need('type')) {
-    const type = v.type ?? 'STANDARD';
-    if (!(APPOINTMENT_TYPES as readonly unknown[]).includes(type)) fields.type = 'Choose Standard or Magic Slot.';
-    else input.type = type as AppointmentType;
-  }
   if (has('tag')) input.tag = optionalInt('tag', L.tag.min, L.tag.max, `Choose a colour tag from ${L.tag.min} to ${L.tag.max}.`);
   if (need('title')) input.title = text('title', L.title, 1, `A title needs 1 to ${L.title} characters.`);
   if (has('slug') && v.slug !== '' && v.slug !== null) {
@@ -1498,7 +1494,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   // The reminder an appointment STARTS with (its first automations, step 2.2). After that its reminders
   // are automations (`/site-api/automations`): an edit can't set them here.
   if (partial && (has('reminderMin') || has('hostReminders'))) {
-    fields[has('reminderMin') ? 'reminderMin' : 'hostReminders'] = 'Reminders are automations now: change them on the Automations screen.';
+    fields[has('reminderMin') ? 'reminderMin' : 'hostReminders'] = 'Reminders are changed on the Emails screen.';
   } else {
     if (has('reminderMin')) {
       input.reminderMin = optionalInt('reminderMin', L.reminderMin.min, L.reminderMin.max, `A reminder goes ${L.reminderMin.min} to ${L.reminderMin.max} minutes before.`);
@@ -1662,13 +1658,13 @@ const appointmentBody = (partial: boolean) =>
     return input;
   });
 
-/** The list's type filter: a type, or the one-off meetings (left out of every other choice). */
+/** The list's `type` filter: the one-off meetings, left out of the list otherwise. */
 const ONE_OFF = 'ONE_OFF';
 
 const listQuery = validator('query', value => ({
   before: typeof value.before === 'string' ? value.before : '',
   status: typeof value.status === 'string' && (APPOINTMENT_STATUSES as readonly string[]).includes(value.status) ? value.status : '',
-  type: typeof value.type === 'string' && (value.type === ONE_OFF || (APPOINTMENT_TYPES as readonly string[]).includes(value.type)) ? value.type : '',
+  type: typeof value.type === 'string' && value.type === ONE_OFF ? ONE_OFF : '',
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
 
@@ -1687,7 +1683,6 @@ const adminSelect = {
   texts: true,
   matchQuestionId: true,
   matchText: true,
-  type: true,
   status: true,
   visibility: true,
   position: true,
@@ -1740,7 +1735,6 @@ const summarySelect = {
   tag: true,
   slug: true,
   title: true,
-  type: true,
   status: true,
   visibility: true,
   position: true,
@@ -1763,7 +1757,6 @@ type SummaryRow = {
   tag: number | null;
   slug: string;
   title: string;
-  type: string;
   status: string;
   visibility: string;
   position: number;
@@ -1788,7 +1781,6 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   tag: row.tag,
   slug: row.slug,
   title: row.title,
-  type: row.type as AppointmentType,
   status: row.status as AppointmentStatus,
   visibility: row.visibility as AppointmentVisibility,
   position: row.position,
@@ -2088,7 +2080,6 @@ const poolIds = (row: {hostId: number | null; pool: {userId: number}[]}) => [row
 const editSelect = {
   id: true,
   slug: true,
-  type: true,
   hostId: true,
   assignment: true,
   rrMode: true,
@@ -2336,8 +2327,7 @@ export const appointmentRoutes = new Hono()
     const input = c.req.valid('json');
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
-    if (input.type === 'MAGIC_SLOT' && !magic) return forbidden(c);
+    const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     // Hosts with `_own` only create appointments they (or their team) host; staff may name any active user.
     // A template has no host: whoever manages every service makes one, or a team's admin one of their team's.
     if (input.isTemplate) {
@@ -2403,7 +2393,7 @@ export const appointmentRoutes = new Hono()
       row = await db.appointment.create({data: {...data, slug: `${base.slice(0, 80)}-${crypto.randomUUID().slice(0, 6)}`}, select: adminSelect});
     }
     await cache.del(SITEMAP_KEY);
-    await audit(db, {actorUserId: me, action: 'appointment_created', target: ['appointment', row.id], meta: {type: row.type, assignment: row.assignment}});
+    await audit(db, {actorUserId: me, action: 'appointment_created', target: ['appointment', row.id], meta: {assignment: row.assignment}});
     const hosts = await hostNames(db, poolIds(row));
     return c.json({appointment: toAdmin(row, hosts)}, 201);
   })
@@ -2413,7 +2403,7 @@ export const appointmentRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
-    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const owned = {id: id ?? 0, ...servicesOfWho(reach)};
     const found = id
       ? await db.appointment.findFirst({
@@ -2421,7 +2411,6 @@ export const appointmentRoutes = new Hono()
           select: {
             id: true,
             slug: true,
-            type: true,
             hostId: true,
             groupId: true,
             durationMin: true,
@@ -2442,7 +2431,6 @@ export const appointmentRoutes = new Hono()
         })
       : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
-    if ((found.type === 'MAGIC_SLOT' || input.type === 'MAGIC_SLOT') && !magic) return forbidden(c);
     const managed = managedProblems(found, {...input}, found);
     if (Object.keys(managed).length) return c.json(invalid(managed), 422);
     if (found.oneOff && input.visibility === 'PUBLIC') return c.json(invalid({visibility: 'A one-off meeting is only booked through its own link, so it can’t be public.'}), 422);
@@ -2616,9 +2604,6 @@ export const appointmentRoutes = new Hono()
       ...saved.copies.map(slug => cache.del(cacheKey(slug))),
       found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
-      input.type && input.type !== before.type
-        ? audit(db, {actorUserId: me, action: 'appointment_type_changed', target: ['appointment', row.id], meta: {type: input.type}})
-        : null,
       input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
         ? audit(db, {
             actorUserId: me,
@@ -2692,13 +2677,12 @@ export const appointmentRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const id = idOf(c.req.param('id'));
-    const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
+    const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const where = {id: id ?? 0, ...servicesOfWho(reach)};
-    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, type: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
+    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     if (found.isTemplate) return c.json(problem('template', 'Delete a template in Templates: its copies are looked after there.'), 409);
     if (found.templateId) return c.json(problem('managed', 'Your admin gave this service to its host. Set it to Draft to hide it, or take the host off the template.'), 409);
-    if (found.type === 'MAGIC_SLOT' && !magic) return forbidden(c);
     try {
       const {count} = await db.appointment.deleteMany({where});
       if (!count) return c.json(problem('not_found', 'No such appointment.'), 404);
@@ -2717,14 +2701,14 @@ export const appointmentRoutes = new Hono()
 
   // ---- public ----
   // Registered before `/:slug`. Only what is listed: LIVE, PUBLIC (an UNLISTED one is reached by its link
-  // only) and STANDARD (Magic Slots are embeds, not pages to index); the host pages listing at least one.
+  // only); the host pages listing at least one.
   // Both reads together on a miss (one round trip). Indexes: appointments(status, id); appointments(host_id, id).
   .get('/sitemap', withDb, async c => {
     const db = c.var.db;
     const items = await cache.getOrSet(SITEMAP_KEY, DAY_SECONDS, async () => {
       const [rows, hosts, teams] = await Promise.all([
         db.appointment.findMany({
-          where: {status: 'LIVE', type: 'STANDARD', visibility: 'PUBLIC'},
+          where: {status: 'LIVE', visibility: 'PUBLIC'},
           select: {slug: true, updatedAt: true},
           orderBy: {id: 'desc'},
           take: SITEMAP_LIMIT,
@@ -2733,7 +2717,7 @@ export const appointmentRoutes = new Hono()
           SELECT hp."slug", GREATEST(hp."updated_at", max(a."updated_at")) AS "updated_at"
           FROM "host_profiles" hp
           JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active'
-          JOIN "appointments" a ON a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+          JOIN "appointments" a ON a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
             AND (a."host_id" = hp."user_id" OR EXISTS (
               SELECT 1 FROM "appointment_hosts" ah WHERE ah."appointment_id" = a."id" AND ah."user_id" = hp."user_id" AND ah."active"))
           WHERE hp."slug" IS NOT NULL
@@ -2743,7 +2727,7 @@ export const appointmentRoutes = new Hono()
         // A team's page while it is on, with at least one service listed on it (as `listed-services.ts`).
         db.$queryRaw<{slug: string; updated_at: Date}[]>`
           SELECT g."slug", GREATEST(g."updated_at", max(a."updated_at")) AS "updated_at"
-          FROM "host_groups" g JOIN "appointments" a ON a."group_id" = g."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+          FROM "host_groups" g JOIN "appointments" a ON a."group_id" = g."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
           WHERE g."page_on" GROUP BY g."id" ORDER BY g."id" LIMIT 50`,
       ]);
       return {
@@ -2764,8 +2748,12 @@ export const appointmentRoutes = new Hono()
       c.header('X-Robots-Tag', 'noindex');
       c.header('Cache-Control', 'private, no-store');
     }
-    const [rating, extras] = await Promise.all([settings.ratingsEnabled && settings.ratingsPublic ? publicRating(c.var.db, appointment.id) : null, extrasOf(c.var.db, appointment)]);
-    return c.json({appointment: {...publicAppointment(appointment, settings, extras), rating}});
+    const [rating, extras, textReminder] = await Promise.all([
+      settings.ratingsEnabled && settings.ratingsPublic ? publicRating(c.var.db, appointment.id) : null,
+      extrasOf(c.var.db, appointment),
+      textsOn(settings) && remindsClients(c.var.db, appointment.id),
+    ]);
+    return c.json({appointment: {...publicAppointment(appointment, settings, extras), rating, textReminder}});
   })
 
   .get('/:slug/slots', slotsQuery, withDb, async c => {

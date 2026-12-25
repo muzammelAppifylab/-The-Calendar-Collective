@@ -3,6 +3,7 @@ import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
+import {type Extra, EXTRAS, isExtra} from '../../lib/extras';
 import {CORRECTION_LIMITS, correctionProblem, correctionsFor, correctionsOf, type Translations} from '../../lib/i18n/corrections';
 import {isLang, type Lang, LANGS, SOURCE} from '../../lib/i18n/languages';
 import type {Entry} from '../../lib/i18n/translate';
@@ -24,15 +25,17 @@ import {requireReadOr} from '../read-access';
  * Site-wide booking settings (one row in `platform_settings`).
  *
  *   GET /site-api/booking-settings     public: {settings: {guestBookingEnabled, guestPayEnabled, contactEmail, contactPhone, privacyUrl,
- *                                       bookingTheme, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic,
+ *                                       bookingTheme, bookingAccent, wordHost, wordGuest, wordEvent, weekStartsOn, ratingsEnabled, ratingsPublic,
  *                                       newsEnabled, newsText, unfinishedEnabled, unfinishedHours, and once clients may read
  *                                       another language than English: clientLanguage, clientLanguages, and what is written
- *                                       in them: texts (the words, newsText), corrections}}
+ *                                       in them: texts (the words, newsText), corrections; smsEnabled while text reminders are on}}
  *   PUT /site-api/booking-settings     `site:booking:settings`: any of them, `ownerEmail` and `tellNoTimes` (one left out stays as it is)
  *   GET /site-api/booking-settings/owner   `site:booking:settings`: {ownerEmail, tellNoTimes}: where the site owner's booking emails go, and
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
  *                                       why booking emails can't go out (src/server/email-status.ts)
+ *   GET /site-api/booking-settings/extras   whoever is signed in: {on: ['events', …]}, the bigger tools the dashboard shows (src/lib/extras.ts)
+ *   PUT /site-api/booking-settings/extras   `site:booking:settings`: {name, on}: one of them
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
  *   GET /site-api/booking-settings/translations/:language   the same readers: our texts in it, and the owner's corrections
  *   PUT /site-api/booking-settings/translations   `site:booking:settings`: {language, key, text}: one of them corrected (null = ours again)
@@ -40,8 +43,8 @@ import {requireReadOr} from '../read-access';
  * Read on every booking and public appointment read, so it is cached (cleared on save).
  */
 
-/** `v10`: with the owner's words in other languages, and their corrections of ours. */
-const SETTINGS_KEY = 'booking:settings:v10';
+/** `v11`: with the main colour. */
+const SETTINGS_KEY = 'booking:settings:v11';
 const WEEK = 7 * 86_400;
 const DEFAULTS: BookingSettings = {
   guestBookingEnabled: true,
@@ -50,6 +53,7 @@ const DEFAULTS: BookingSettings = {
   contactPhone: null,
   privacyUrl: null,
   bookingTheme: 'LIGHT',
+  bookingAccent: null,
   wordHost: null,
   wordGuest: null,
   wordEvent: null,
@@ -68,6 +72,7 @@ const select = {
   contactPhone: true,
   privacyUrl: true,
   bookingTheme: true,
+  bookingAccent: true,
   wordHost: true,
   wordGuest: true,
   wordEvent: true,
@@ -78,21 +83,23 @@ const select = {
   newsText: true,
   unfinishedEnabled: true,
   unfinishedHours: true,
+  smsEnabled: true,
   clientLanguage: true,
   clientLanguages: true,
   texts: true,
   corrections: true,
 } as const;
 
-type SettingsRow = Omit<BookingSettings, 'bookingTheme' | 'clientLanguage' | 'clientLanguages' | 'texts' | 'corrections'> & {bookingTheme: string; clientLanguage: string; clientLanguages: unknown; texts: unknown; corrections: unknown};
+type SettingsRow = Omit<BookingSettings, 'bookingTheme' | 'smsEnabled' | 'clientLanguage' | 'clientLanguages' | 'texts' | 'corrections'> & {bookingTheme: string; smsEnabled: boolean; clientLanguage: string; clientLanguages: unknown; texts: unknown; corrections: unknown};
 
 /** A row as the site reads it (`booking_theme` is checked by the database). English alone: nothing about languages. */
-function settingsOf({clientLanguage, clientLanguages, texts, corrections, ...row}: SettingsRow): BookingSettings {
+function settingsOf({smsEnabled, clientLanguage, clientLanguages, texts, corrections, ...row}: SettingsRow): BookingSettings {
   const others = Array.isArray(clientLanguages) ? clientLanguages.filter(isLang) : [];
   const corrected = correctionsOf(corrections);
   return {
     ...row,
     bookingTheme: row.bookingTheme as BookingTheme,
+    ...(smsEnabled ? {smsEnabled} : {}),
     ...(clientLanguage === SOURCE && !others.length ? {} : {clientLanguage, clientLanguages: others, ...textsOf(texts), ...(corrected ? {corrections: corrected} : {})}),
   };
 }
@@ -115,6 +122,9 @@ export async function loadBookingSettings(db: PrismaClient): Promise<BookingSett
     return row ? settingsOf(row) : DEFAULTS;
   });
 }
+
+/** After a change made elsewhere (text-reminders.ts). */
+export const clearBookingSettings = () => cache.del(SETTINGS_KEY);
 
 /** An https page, as it is stored; null when it isn't one. */
 function httpsUrl(value: unknown): string | null {
@@ -190,6 +200,10 @@ const settingsBody = validator('json', (value, c) => {
     if ((BOOKING_THEMES as readonly unknown[]).includes(v.bookingTheme)) input.bookingTheme = v.bookingTheme as BookingTheme;
     else fields.bookingTheme = 'Choose light, dark or automatic.';
   }
+  if (v.bookingAccent !== undefined) {
+    if (v.bookingAccent === null || (typeof v.bookingAccent === 'number' && Number.isInteger(v.bookingAccent) && v.bookingAccent >= 1 && v.bookingAccent <= 6)) input.bookingAccent = v.bookingAccent;
+    else fields.bookingAccent = 'Choose a colour from the list.';
+  }
   if (v.weekStartsOn !== undefined) {
     if (typeof v.weekStartsOn === 'number' && Number.isInteger(v.weekStartsOn) && v.weekStartsOn >= 0 && v.weekStartsOn <= 6) input.weekStartsOn = v.weekStartsOn;
     else fields.weekStartsOn = 'Choose a day of the week.';
@@ -245,6 +259,13 @@ const correctionBody = validator('json', (value, c) => {
 });
 const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 
+const extrasOn = (row: {extras: string[]} | null | undefined): {on: Extra[]} => ({on: EXTRAS.filter(x => row?.extras.includes(x))});
+const extraBody = validator('json', (value, c) => {
+  const v = (value ?? {}) as Record<string, unknown>;
+  if (!isExtra(v.name) || typeof v.on !== 'boolean') return c.json(problem('invalid_input', 'Choose one of the tools, on or off.'), 422);
+  return {name: v.name, on: v.on};
+});
+
 export const bookingSettingsRoutes = new Hono()
   .get('/', withDb, async c => {
     const settings = await loadBookingSettings(c.var.db);
@@ -262,7 +283,24 @@ export const bookingSettingsRoutes = new Hono()
   .get('/owner', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
     const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, tellNoTimes: true}});
     c.header('Cache-Control', 'private, no-store');
-    return c.json({ownerEmail: row?.ownerEmail ?? null, tellNoTimes: row?.tellNoTimes ?? false} satisfies OwnerSettings);
+    return c.json({ownerEmail: row?.ownerEmail ?? null, tellNoTimes: row?.tellNoTimes ?? true} satisfies OwnerSettings);
+  })
+
+  // Which screens to show: nothing private, but nothing a client needs either.
+  .get('/extras', withViewer, requireAuth, withDb, async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(extrasOn(await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {extras: true}})));
+  })
+
+  // One at a time, in one statement: two people turning on two of them at once lose neither.
+  .put('/extras', extraBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
+    const {name, on} = c.req.valid('json');
+    const [row] = await c.var.db.$queryRaw<{extras: string[]}[]>`
+      INSERT INTO "platform_settings" AS p ("id", "extras", "updated_at") VALUES (1, CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, now())
+      ON CONFLICT ("id") DO UPDATE SET "extras" = array_remove(p."extras", ${name}::text) || CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, "updated_at" = now()
+      RETURNING "extras"`;
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'booking_settings_changed', target: ['booking_settings', '1'], meta: {changed: ['extras'], [name]: on}});
+    return c.json(extrasOn(row));
   })
 
   // Whether online meetings on the platform can start: asked by the setup guide once a live service uses them.
@@ -270,7 +308,8 @@ export const bookingSettingsRoutes = new Hono()
     const usage = await meetingUsage(c.req.url).catch(() => null);
     c.header('Cache-Control', 'private, no-store');
     // Null: no Site Key here, or the platform didn't answer. Unknown is never shown as "not set up".
-    return c.json({available: usage?.ok ? usage.data.available : null});
+    // `available` alone is true without a package too: `blocked` says what is missing (src/platform/meetings.ts).
+    return c.json({available: usage?.ok ? usage.data.available && !usage.data.blocked : null});
   })
 
   // Our texts in one language, with the English they come from: read when "Correct a text" is opened.
@@ -323,7 +362,7 @@ export const bookingSettingsRoutes = new Hono()
       });
     }
     if (!row) {
-      const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} automations for every appointment already. Delete one first: this email is one more.`};
+      const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} emails of your own for every appointment already. Delete one first: this email is one more.`};
       return c.json({...problem('invalid_input', fields.ratingsEnabled), fields}, 422);
     }
     const settings = settingsOf(row);

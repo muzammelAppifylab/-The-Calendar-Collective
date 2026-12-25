@@ -74,6 +74,19 @@
 
 /* ---- a person's card ---- */
 
+.import-start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.screen-contacts .contact-tick {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
 .contact-lists {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));

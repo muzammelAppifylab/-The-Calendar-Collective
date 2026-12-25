@@ -2,9 +2,11 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import type {AppointmentSummary} from '../../lib/booking';
-import {byKind, type MatchSettings, type Nobody, sameTag, TAG_LIMITS as L} from '../../lib/host-tags';
+import {byKind, type MatchDetail, type MatchSettings, type Nobody, sameTag, TAG_LIMITS as L} from '../../lib/host-tags';
 import {ApiError} from '../api';
+import {useMe} from '../shared';
 import {matchQuery, tagApi} from '../tag-api';
+import {TagDrawer} from './host-tags';
 import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useToast} from '../ui';
 
 /**
@@ -29,6 +31,16 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
       onClose();
     },
   });
+  const [adding, setAdding] = useState(false);
+  const canAdd = Boolean(useMe().data?.abilities.manageHostProfiles);
+  const ask = useMutation({
+    mutationFn: (what: string) => tagApi.askMatch(service!.id, what),
+    onSuccess: answer => {
+      queryClient.setQueryData(matchQuery(service!.id).queryKey, answer);
+      void queryClient.invalidateQueries({queryKey: ['appointments']});
+      toast.success('Clients are asked now, and matched by their answer.');
+    },
+  });
   useEffect(() => {
     if (!service || !saved) return;
     const m = saved.match;
@@ -47,7 +59,38 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
   const tags = kinds.find(k => sameTag(k.kind, kind))?.tags ?? [];
   const errors = save.error instanceof ApiError ? save.error.fields : {};
   const possible = Boolean(saved && saved.questions.length && saved.tags.length);
+  /** A question of theirs that offers some of a kind already, but not all: asking a second time would be odd. */
+  const asked = (k: (typeof kinds)[number]) => {
+    const offers = (name: string, q: MatchDetail['questions'][number]) => q.options.some(o => sameTag(o, name));
+    return saved?.questions.find(q => k.tags.some(t => offers(t.name, q)) && !k.tags.every(t => offers(t.name, q)));
+  };
+  /** The question made from the list: one button for each kind. */
+  const askButtons = !readOnly && !saved?.match && (
+    <div className="form-stack">
+      {kinds.map(k => {
+        const similar = asked(k);
+        if (similar)
+          return (
+            <p key={k.kind} className="muted">
+              You ask “{similar.label}” already. Tick “Match by an answer” to use it, or add the missing answers to it: {k.tags.filter(t => !similar.options.some(o => sameTag(o, t.name))).map(t => t.name).join(', ')}.
+            </p>
+          );
+        return (
+        <div key={k.kind}>
+          <Button variant="secondary" icon="plus" pending={ask.isPending && ask.variables === k.kind} pendingLabel="Adding the question…" disabled={ask.isPending} onClick={() => ask.mutate(k.kind)}>
+            Ask clients which {k.kind.toLowerCase()} they want
+          </Button>
+          <p className="muted">
+            They choose from: {k.tags.map(t => t.name).join(', ')}, or “No preference”.
+          </p>
+        </div>
+        );
+      })}
+      {ask.error && <ErrorNote error={ask.error} title="The question was not added" />}
+    </div>
+  );
   return (
+    <>
     <Drawer
       open={service !== null}
       onClose={onClose}
@@ -83,11 +126,23 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
       ) : !saved ? (
         <LoadingBlock rows={4} />
       ) : !possible ? (
-        <Notice tone="info" title={saved.tags.length ? 'Add a question first' : 'Say what your hosts speak or know first'}>
-          {saved.tags.length
-            ? 'This service needs a question where the client picks one answer out of a list, like “Which language?”, asked of everybody.'
-            : 'Add skills or languages in Users, under Teams, and tick the hosts who have them.'}
-        </Notice>
+        saved.tags.length ? (
+          askButtons || <p className="muted">Clients are not asked anything to match them by yet.</p>
+        ) : (
+          <Notice
+            tone="info"
+            title="Say what your hosts speak or know first"
+            action={
+              canAdd &&
+              !readOnly && (
+                <Button size="sm" variant="secondary" icon="plus" onClick={() => setAdding(true)}>
+                  New skill or language
+                </Button>
+              )
+            }>
+            Like “Language: French”, with the hosts who have it. {canAdd ? '' : 'Somebody who manages the hosts can add them.'}
+          </Notice>
+        )
       ) : (
         <fieldset className="form-stack match-form" disabled={readOnly || save.isPending}>
           <Checkbox label="Match by an answer" description="The client answers before they see the times. The waiting list and “talk now” are not used then." checked={on} onChange={setOn} />
@@ -139,9 +194,20 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
               )}
             </>
           )}
+          {!on && askButtons}
           {save.error && !Object.keys(errors).length && <ErrorNote error={save.error} title="Not saved" />}
         </fieldset>
       )}
     </Drawer>
+    {/* Beside the drawer: its form is its own. */}
+    <TagDrawer
+      tag={adding ? 'new' : null}
+      kinds={[]}
+      onClose={() => {
+        setAdding(false);
+        void queryClient.invalidateQueries({queryKey: ['host-tags']});
+      }}
+    />
+    </>
   );
 }

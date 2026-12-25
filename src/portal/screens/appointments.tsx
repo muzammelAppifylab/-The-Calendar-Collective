@@ -3,10 +3,11 @@ import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
 
 import {type AppointmentAdmin, type AppointmentSummary, isRotating} from '../../lib/booking';
+import {EXTRAS} from '../../lib/extras';
 import {allPrices, isPriced} from '../../lib/prices';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
-import {appointmentQuery, appointmentsQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
+import {appointmentQuery, appointmentsQuery, extrasQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
 import {useMe} from '../shared';
 import {
   Badge,
@@ -35,6 +36,7 @@ import {AppointmentDrawer} from './appointment-form';
 import {HostLimitsDrawer} from './host-limits';
 import {MatchHostsDrawer} from './match-hosts';
 import {EmailTimesDrawer} from './email-times';
+import {EmbedDrawer} from './embeds';
 import {Events} from './events';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
@@ -72,9 +74,6 @@ export function Appointments() {
   const abilities = me.data?.abilities;
   const readOnly = Boolean(abilities && !abilities.manageAppointments && !abilities.manageOwnAppointments);
   const eventsOnly = readOnly && !abilities?.seeSetup;
-  const canMagic = Boolean(abilities?.manageMagicSlots);
-  // A read-only viewer may open (view) a Magic Slot; only an editor without the Magic Slot permission can't.
-  const canOpenMagic = canMagic || readOnly;
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const params = useSearch({from: '/appointments'});
@@ -86,7 +85,10 @@ export function Appointments() {
   const seesTemplates = Boolean(abilities?.manageAppointments || abilities?.seeSetup || mine.data?.items.length);
   /** Forms send to any service: only for whoever manages them all. */
   const seesForms = Boolean(abilities?.manageAppointments || abilities?.seeSetup);
-  const [view, setView] = useState<'services' | 'templates' | 'forms'>('services');
+  // In the address, so a refresh or a link stays on the tab.
+  const view = params.tab === 'templates' && seesTemplates ? 'templates' : params.tab === 'forms' && seesForms ? 'forms' : 'services';
+  // The bigger tools show once the owner turned them on. A link to one opens it all the same (a ticket's code at the door).
+  const extras = useQuery(extrasQuery).data?.on ?? [];
 
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
   const [search, setSearch] = useState('');
@@ -99,6 +101,7 @@ export function Appointments() {
   const [limitsOpen, setLimitsOpen] = useState(false);
   // The appointment whose single-use links are open (its ⋯ menu).
   const [linksFor, setLinksFor] = useState<Row | null>(null);
+  const [embedFor, setEmbedFor] = useState<Row | null>(null);
   const [timesFor, setTimesFor] = useState<Row | null>(null);
   const [matchFor, setMatchFor] = useState<Row | null>(null);
   const [oneOffOpen, setOneOffOpen] = useState(false);
@@ -107,13 +110,18 @@ export function Appointments() {
   const [newEvent, setNewEvent] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
+  // Always read again: the form fills once, and saving an older copy would undo what another drawer or screen changed.
+  const openService = (id: number) => {
+    queryClient.removeQueries({queryKey: appointmentQuery(id).queryKey});
+    setDrawer(id);
+  };
 
   // "+ Create" → New appointment: everyone who reaches this screen may create (the
   // button below is always shown). Open the drawer, then drop the param so a reload
   // or Back does not open it again.
   useEffect(() => {
     if (params.new !== 1 && !params.edit && !params.limits) return;
-    if (params.edit) setDrawer(params.edit);
+    if (params.edit) openService(params.edit);
     else if (params.limits) setLimitsOpen(true);
     else if (!readOnly) setDrawer('new');
     void navigate({to: '/appointments', search: {}, replace: true});
@@ -181,21 +189,18 @@ export function Appointments() {
   const row = (a: Row) => {
     const busy = busyKey === a.id;
     const otherBusy = busyKey !== null && !busy;
-    const locked = a.type === 'MAGIC_SLOT' && !canOpenMagic;
     const live = a.status === 'LIVE';
     const items: MenuItem[] = [
       readOnly
-        ? {label: 'View', icon: 'eye', onSelect: () => setDrawer(a.id)}
-        : {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(a.id), disabled: locked},
-      {label: 'Single-use links', icon: 'link', onSelect: () => setLinksFor(a), disabled: locked},
+        ? {label: 'View', icon: 'eye', onSelect: () => openService(a.id)}
+        : {label: 'Edit', icon: 'pencil', onSelect: () => openService(a.id)},
+      {label: 'Link for one client', icon: 'link', onSelect: () => setLinksFor(a)},
       // A one-off meeting's times open only through its link: they are copied where the link is made.
-      ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a), disabled: locked} as MenuItem] : []),
+      ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a)} as MenuItem] : []),
       ...(a.waitMin > 0 ? [{label: 'Waiting list', icon: 'clock', onSelect: () => setWaitingFor(a)} as MenuItem] : []),
-      ...(isRotating(a.assignment) ? [{label: 'Match clients to hosts', icon: 'users', onSelect: () => setMatchFor(a), disabled: locked} as MenuItem] : []),
-      ...(a.type === 'MAGIC_SLOT' && canOpenMagic
-        ? [{label: 'Embed code', icon: 'code' as const, onSelect: () => void navigate({to: '/embeds', search: {id: a.id}})}]
-        : []),
-      ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a), disabled: locked}] satisfies MenuItem[])),
+      ...(isRotating(a.assignment) ? [{label: 'Match clients to hosts', icon: 'users', onSelect: () => setMatchFor(a)} as MenuItem] : []),
+      ...(live && !a.oneOff ? [{label: 'Embed code', icon: 'code', onSelect: () => setEmbedFor(a)} as MenuItem] : []),
+      ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a)}] satisfies MenuItem[])),
     ];
     return (
       <li key={a.id} className="appt-row" aria-busy={busy || undefined}>
@@ -203,14 +208,9 @@ export function Appointments() {
           <TypeTile appointment={a} />
           <div className="appt-main">
             <div className="appt-title-line">
-              <button type="button" className="appt-title link-button" onClick={() => setDrawer(a.id)} disabled={busyKey !== null || locked}>
+              <button type="button" className="appt-title link-button" onClick={() => openService(a.id)} disabled={busyKey !== null}>
                 {a.title}
               </button>
-              {a.type === 'MAGIC_SLOT' && (
-                <Badge tone="brand" icon="sparkles">
-                  Magic Slot
-                </Badge>
-              )}
               {a.oneOff && (
                 <Badge tone="neutral" icon="user">
                   One-off
@@ -233,7 +233,7 @@ export function Appointments() {
               {priceChip(a)}
               {a.assignment !== 'SINGLE' && <Chip icon="users">{ASSIGNMENT_LABELS[a.assignment]}</Chip>}
               {a.host && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
-              {a.type === 'STANDARD' && a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
+              {a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
             </ul>
           </div>
         </div>
@@ -250,7 +250,7 @@ export function Appointments() {
               size="sm"
               variant="ghost"
               className="appt-copy"
-              label={a.oneOff ? `“${a.title}” opens only with its single-use link: make one in the ⋯ menu` : live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
+              label={a.oneOff ? `“${a.title}” opens only with its link for one client: make one in the ⋯ menu` : live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
               disabled={busyKey !== null || !live || a.oneOff}
               onClick={() => void copyLink(a)}
             />
@@ -271,7 +271,7 @@ export function Appointments() {
               }
               checked={live}
               pending={busy && setStatus.isPending}
-              disabled={readOnly || otherBusy || locked || (busy && remove.isPending)}
+              disabled={readOnly || otherBusy || (busy && remove.isPending)}
               onChange={on => toggleLive(a, on)}
             />
           </div>
@@ -282,7 +282,7 @@ export function Appointments() {
             icon="external"
             size="sm"
             variant="ghost"
-            label={a.oneOff ? `“${a.title}” opens only with its single-use link` : live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
+            label={a.oneOff ? `“${a.title}” opens only with its link for one client` : live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
             disabled={busyKey !== null || !live || a.oneOff}
             onClick={() => void window.open(bookingUrl(a.slug), '_blank', 'noopener,noreferrer')}
           />
@@ -352,7 +352,7 @@ export function Appointments() {
             Clear filters
           </Button>
         }>
-        Try another title, or show every status and type.
+        Try another title, or show every status.
       </EmptyState>
     ) : (
       <EmptyState
@@ -396,9 +396,7 @@ export function Appointments() {
             value={filter.type}
             onChange={event => setFilter(current => ({...current, type: event.target.value as AppointmentFilter['type']}))}
             options={[
-              {value: '', label: 'All types'},
-              {value: 'STANDARD', label: 'Standard'},
-              {value: 'MAGIC_SLOT', label: 'Magic Slot'},
+              {value: '', label: 'Services'},
               {value: 'ONE_OFF', label: 'One-off meetings'},
             ]}
           />
@@ -444,13 +442,20 @@ export function Appointments() {
             <>
               {readOnly && <ReadOnlyBadge />}
               <Menu
-                label="More: polls, one-off meetings and limits"
+                label="More"
                 items={[
-                  {label: 'Meeting polls', icon: 'calendar-check', onSelect: () => setPollsOpen(true)},
                   ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
                   {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
+                  ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
+                    ? ['separator', {label: 'More tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/booking-settings', hash: 'more-tools'})}] as MenuItem[]
+                    : []),
                 ]}
               />
+              {view === 'services' && extras.includes('polls') && (
+                <Button variant="secondary" icon="calendar-check" onClick={() => setPollsOpen(true)}>
+                  Meeting polls
+                </Button>
+              )}
               {!readOnly && view === 'services' && (
                 <Button icon="plus" onClick={() => setDrawer('new')}>
                   New appointment
@@ -463,15 +468,12 @@ export function Appointments() {
       <Tabs
         label="What to see"
         value={onEvents ? 'events' : view}
-        onChange={tab => {
-          if (tab !== 'events') setView(tab);
-          if (onEvents || tab === 'events') void navigate({to: '/appointments', search: tab === 'events' ? {tab} : {}});
-        }}
+        onChange={tab => void navigate({to: '/appointments', search: tab === 'services' ? {} : {tab}})}
         items={[
           ...(eventsOnly ? [] : [{value: 'services', label: 'Services'} as const]),
-          {value: 'events', label: 'Events'},
-          ...(!eventsOnly && seesTemplates ? [{value: 'templates', label: 'Templates'} as const] : []),
-          ...(!eventsOnly && seesForms ? [{value: 'forms', label: 'Forms'} as const] : []),
+          ...(onEvents || extras.includes('events') ? [{value: 'events', label: 'Events'} as const] : []),
+          ...(!eventsOnly && seesTemplates && (view === 'templates' || extras.includes('templates')) ? [{value: 'templates', label: 'Templates'} as const] : []),
+          ...(!eventsOnly && seesForms && (view === 'forms' || extras.includes('routing')) ? [{value: 'forms', label: 'Forms'} as const] : []),
         ]}>
         {onEvents ? (
           <Events
@@ -504,6 +506,7 @@ export function Appointments() {
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
       <MatchHostsDrawer service={matchFor} onClose={() => setMatchFor(null)} readOnly={readOnly} />
+      <EmbedDrawer service={embedFor} onClose={() => setEmbedFor(null)} />
       <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
       <WaitingListDrawer service={waitingFor} readOnly={readOnly} onClose={() => setWaitingFor(null)} />
       <PollsDrawer open={pollsOpen} readOnly={readOnly} onClose={() => setPollsOpen(false)} />

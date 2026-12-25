@@ -184,10 +184,10 @@ async function tellOffers(db: PrismaClient, appointmentId?: number): Promise<voi
         contact: {...contact, replyTo: e.appointment.replyTo},
         language,
         subject: t('mail.offer.subject', {title: '{{title}}'}),
-        text: [t('mail.dear', {name: '{{name}}'}), t('mail.offer', {title: '{{title}}', when: '{{when}}'}), t('mail.offer.keep', {until: '{{until}}'})].join('\n\n'),
+        text: [t('mail.dear', {name: '{{name}}'}), t('mail.offer', {title: '{{title}}', when: '{{when}}'}), t('mail.offer.keep', {until: '{{until}}'}), ...(e.offers >= L.offers ? [t('mail.offer.last')] : [])].join('\n\n'),
         path,
         key: `waiting-${e.id}-${e.offers}`,
-        template: {ref: 'waiting-offer', variables: {name: e.name, title: titleIn(e.appointment, language.lang), when: formatWhen(e.offerStart!, e.timezone, whenTag(language)), until: formatWhen(e.offerUntil!, e.timezone, whenTag(language))}},
+        template: {ref: e.offers >= L.offers ? 'waiting-offer-last' : 'waiting-offer', variables: {name: e.name, title: titleIn(e.appointment, language.lang), when: formatWhen(e.offerStart!, e.timezone, whenTag(language)), until: formatWhen(e.offerUntil!, e.timezone, whenTag(language))}},
       });
     } catch (error) {
       console.warn(`[waiting list] entry ${e.id}: ${(error as Error).message}`);

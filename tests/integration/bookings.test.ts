@@ -91,9 +91,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect(Object.keys(bad.json.fields as object).sort()).toEqual(['durationMin', 'title']);
   });
 
-  it('Magic Slot needs its permission; a host only reaches appointments they host', async () => {
-    expect((await admin.post('/site-api/appointments/manage', appointment({type: 'MAGIC_SLOT', title: 'Embed'}))).status).toBe(201);
-    expect((await host.post('/site-api/appointments/manage', appointment({type: 'MAGIC_SLOT', title: 'Mine'}))).status).toBe(403);
+  it('a host only reaches appointments they host', async () => {
     const adminId = await userId('admin@example.test');
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'Theirs', hostId: adminId}))).status).toBe(403);
     const mine = await host.post('/site-api/appointments/manage', appointment({title: 'Host call'}));
@@ -107,8 +105,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await host.delete(`/site-api/appointments/manage/${otherId}`)).status).toBe(404);
     const list = await host.get('/site-api/appointments/manage?before=');
     expect((list.json.items as {title: string; priceKeys: string[]}[]).map(i => [i.title, i.priceKeys])).toEqual([['Host call', []]]);
-    // The admin sees all of them; the Magic Slot one included.
-    expect(((await admin.get('/site-api/appointments/manage?before=')).json.items as unknown[]).length).toBe(4 - 1);
+    // The admin sees all of them.
+    expect(((await admin.get('/site-api/appointments/manage?before=')).json.items as unknown[]).length).toBe(2);
   });
 
   it('public reads: LIVE only, never the meeting link; slots in the visitor zone', async () => {
@@ -322,7 +320,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     expect((await member.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(403);
     expect((await admin.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: false})).status).toBe(200);
-    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false, guestPayEnabled: false, contactEmail: null, contactPhone: null, privacyUrl: null, bookingTheme: 'LIGHT', wordHost: null, wordGuest: null, wordEvent: null, weekStartsOn: 1, ratingsEnabled: false, ratingsPublic: false, newsEnabled: false, newsText: '', unfinishedEnabled: false, unfinishedHours: 24});
+    expect((await new Browser(app).get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: false, guestPayEnabled: false, contactEmail: null, contactPhone: null, privacyUrl: null, bookingTheme: 'LIGHT', bookingAccent: null, wordHost: null, wordGuest: null, wordEvent: null, weekStartsOn: 1, ratingsEnabled: false, ratingsPublic: false, newsEnabled: false, newsText: '', unfinishedEnabled: false, unfinishedHours: 24});
     const refused = await new Browser(app, '198.51.100.9').post('/site-api/bookings', guest());
     expect(refused.status).toBe(401);
     expect(refused.json.error).toBe('sign_in_required');
@@ -386,9 +384,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await host.get(`/site-api/bookings/admin/${adminBooking.id}`)).status).toBe(404);
     expect((await host.post(`/site-api/bookings/admin/${adminBooking.id}/cancel`)).status).toBe(404);
 
-    // Filters: search, type, status, today.
+    // Filters: search, status, today.
     expect(((await admin.get('/site-api/bookings/admin?when=all&search=lopez')).json.items as unknown[]).length).toBe(1);
-    expect(((await admin.get('/site-api/bookings/admin?when=all&type=MAGIC_SLOT')).json.items as unknown[]).length).toBe(0);
     expect(((await admin.get('/site-api/bookings/admin?when=today&tz=UTC')).json.items as unknown[]).length).toBe(0);
     expect((await admin.get('/site-api/bookings/admin?when=someday')).status).toBe(422);
 

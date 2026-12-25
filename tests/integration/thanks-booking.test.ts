@@ -29,7 +29,7 @@ describe('what the thanks pages say', () => {
 
   it("shows the time in the booking's own time zone, and where in words", () => {
     const when = paidWhen({startsAt: '2026-12-24T23:30:00.000Z', endsAt: '2026-12-25T00:15:00.000Z', timezone: 'Asia/Dhaka'});
-    expect(when).toEqual({date: 'Friday 25 December 2026', time: '05:30 – 06:15', zone: 'Asia/Dhaka'});
+    expect(when).toEqual({date: 'Friday 25 December 2026', time: '5:30 AM – 6:15 AM', zone: 'Asia/Dhaka'});
     expect(paidWhere({kind: 'IN_PERSON', value: '1 High Street'})).toBe('1 High Street');
     expect(paidWhere({kind: 'PHONE_INVITEE', value: '•••• 0000'})).toBe('Phone call: the host calls you on •••• 0000');
     expect(paidWhere({kind: 'PLATFORM_MEETING', value: null})).toMatch(/^Online/);

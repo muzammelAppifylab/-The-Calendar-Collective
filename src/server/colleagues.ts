@@ -1,5 +1,5 @@
 import {Prisma} from '../generated/prisma/client';
-import {type AwayNotice, BOOKING_LIMITS as L} from '../lib/booking';
+import {type AwayNotice, BOOKING_LIMITS as L, type Colleagues} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {hostNameFor} from './owner-address';
 import {isPooled, type LiveAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotsOf} from './routes/appointments';
@@ -14,18 +14,39 @@ import {dateIn} from './slots';
 /** Colleagues offered at most, and services of one that are looked at for a free time. */
 const COLLEAGUES_MAX = 200;
 const SERVICES_LOOKED_AT = 5;
+/** Services of the host that is away, whose names are looked for. */
+const SERVICES_NAMED = 100;
+
+/** Two services with one name: how a colleague's service is found. */
+const sameName = (title: string) => title.trim().toLowerCase();
 /** How far into the time off a free time of the colleague is looked for. */
 const LOOK_AHEAD_MS = 42 * 86_400_000;
 
 /** SQL: `u` is an active person with a LIVE, public, one-host service of their own. */
 const BOOKABLE = Prisma.sql`u."status" = 'active' AND EXISTS (
     SELECT 1 FROM "appointments" a
-    WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD' AND a."assignment" = 'SINGLE')`;
+    WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."assignment" = 'SINGLE')`;
 
-/** Who may cover for `hostId`, by name. */
-export const colleaguesOf = (db: PrismaClient, hostId: number) =>
-  db.$queryRaw<{id: number; name: string}[]>`
-    SELECT u."id", u."name" FROM "users" u WHERE u."id" <> ${hostId} AND ${BOOKABLE} ORDER BY u."name", u."id" LIMIT ${COLLEAGUES_MAX}`;
+/** Who may cover for `hostId`, by name, and what of theirs `awayNotice` could link to. */
+export async function colleaguesOf(db: PrismaClient, hostId: number): Promise<Colleagues> {
+  const own = await db.appointment.findMany({
+    where: {hostId, status: 'LIVE', assignment: 'SINGLE'},
+    select: {title: true},
+    orderBy: [{position: 'asc'}, {id: 'asc'}],
+    take: SERVICES_NAMED,
+  });
+  const services = [...new Set(own.map(s => s.title))];
+  const names = services.map(sameName);
+  const rows = await db.$queryRaw<{id: number; name: string; page: boolean; titles: string[]}[]>`
+    SELECT u."id", u."name",
+      EXISTS (SELECT 1 FROM "host_profiles" p WHERE p."user_id" = u."id" AND p."slug" IS NOT NULL) AS "page",
+      ARRAY(
+        SELECT DISTINCT lower(btrim(a."title")) FROM "appointments" a
+        WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."assignment" = 'SINGLE'
+          AND lower(btrim(a."title")) = ANY(${names}::text[])) AS "titles"
+    FROM "users" u WHERE u."id" <> ${hostId} AND ${BOOKABLE} ORDER BY u."name", u."id" LIMIT ${COLLEAGUES_MAX}`;
+  return {services, items: rows.map(({titles, ...u}) => ({...u, same: services.filter(title => titles.includes(sameName(title)))}))};
+}
 
 export async function mayCover(db: PrismaClient, hostId: number, coverId: number): Promise<boolean> {
   if (hostId === coverId) return false;
@@ -38,7 +59,7 @@ export async function mayCover(db: PrismaClient, hostId: number, coverId: number
  * whose colleague can be booked then. Costs nothing unless a colleague was named (`loaded.covered`).
  */
 export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: LoadedIntervals, range: {start: Date; end: Date}, now: Date): Promise<AwayNotice | null> {
-  if (isPooled(a) || a.type !== 'STANDARD') return null;
+  if (isPooled(a)) return null;
   const block = loaded.covered
     .filter(b => b.hostId === a.hostId && b.to > now.getTime() && b.from < range.end.getTime() && b.to > range.start.getTime())
     .sort((x, y) => x.from - y.from)[0];
@@ -46,7 +67,7 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
   const [user, services, profile] = await Promise.all([
     db.user.findFirst({where: {id: block.by, status: 'active'}, select: {name: true}}),
     db.appointment.findMany({
-      where: {hostId: block.by, status: 'LIVE', visibility: 'PUBLIC', type: 'STANDARD', assignment: 'SINGLE'},
+      where: {hostId: block.by, status: 'LIVE', visibility: 'PUBLIC', assignment: 'SINGLE'},
       select: {slug: true, title: true},
       orderBy: [{position: 'asc'}, {id: 'asc'}],
       take: L.hostPageAppointments,
@@ -61,7 +82,7 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
     const other = await loadLiveAppointment(db, slug);
     return other && !other.hostGone ? slotsOf(other, await loadIntervals(db, other, span, 0, true), span, now).length > 0 : false;
   };
-  const same = services.find(s => s.title.trim().toLowerCase() === a.title.trim().toLowerCase());
+  const same = services.find(s => sameName(s.title) === sameName(a.title));
   const notice = {
     host: hostNameFor(a.hostName),
     from: dateIn(block.from, a.timezone),

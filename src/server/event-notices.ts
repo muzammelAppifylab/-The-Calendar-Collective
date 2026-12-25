@@ -8,8 +8,10 @@ import {DontRetry, sendJob} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import type {sendEmailBatch} from '../platform/email';
 import {baseUrl, noticeHtml, sendNotice, siteLink} from './booking-notices';
+import {kickCampaign} from './campaigns';
 import {bookingLanguage, type ClientLanguage} from './client-language';
-import {expireHolds, ticketPath} from './events';
+import {filled} from './email-values';
+import {expireHolds, lockEvent, ticketPath} from './events';
 import {loadBookingSettings} from './routes/booking-settings';
 
 /**
@@ -19,7 +21,7 @@ import {loadBookingSettings} from './routes/booking-settings';
  * (`event_signups.tell`), a sender claims it, and its key is made from the sign-up: told once, however many senders there are.
  * Asked for by an `event-emails` job; what a job lost goes with the 15-minute cleanup.
  *
- * Everybody's: "it moved", "it is off". A campaign (campaigns.ts) with `event_id`, to who had a ticket when it was sent. It is
+ * Everybody's: "it moved", "it is off", "it is tomorrow" (one reminder, `events.remind`). A campaign (campaigns.ts) with `event_id`, to who had a ticket when it was sent. It is
  * about something they signed up for, so it is transactional and needs no yes to news. An event never holds two that are
  * still being sent: the newer one stops the older one.
  *
@@ -171,11 +173,35 @@ export async function sendTicketAgain(db: PrismaClient, id: number): Promise<boo
 export async function eventCleanup(db: PrismaClient): Promise<void> {
   await expireHolds(db);
   await sendTicketEmails(db);
+  await remindEvents(db);
+}
+
+/**
+ * One reminder a day before (`events.remind`), to who has a ticket then. Marked in the same transaction as it is written down,
+ * so two runs send it once. An event made less than a day ahead has none: everybody just got their ticket.
+ */
+export async function remindEvents(db: PrismaClient): Promise<void> {
+  const due = await db.$queryRaw<{id: number}[]>`
+    SELECT "id" FROM "events" WHERE "status" = 'LIVE' AND "remind" AND "reminded_at" IS NULL AND "ends_at" > now()
+      AND "starts_at" > now() + interval '1 hour' AND "starts_at" <= now() + interval '1 day' AND "created_at" < "starts_at" - interval '1 day'
+    ORDER BY "starts_at" LIMIT 20`;
+  for (const {id} of due) {
+    const campaign = await db.$transaction(async tx => {
+      if (!(await lockEvent(tx, id))) return null;
+      const e = await tx.event.findFirst({where: {id, status: 'LIVE', remindedAt: null}, select: {id: true, title: true, createdById: true}});
+      if (!e) return null;
+      // An email about a new time is still going out: it says the same.
+      const busy = await tx.campaign.findFirst({where: {eventId: id, status: 'sending'}, select: {id: true}});
+      await tx.event.update({where: {id}, data: {remindedAt: new Date()}, select: {id: true}});
+      return busy ? null : startNotice(tx, e, 'reminder', e.createdById);
+    });
+    if (campaign) await kickCampaign(baseUrl(), campaign);
+  }
 }
 
 /* ------------------------------- everybody ------------------------------- */
 
-type Kind = 'moved' | 'cancelled';
+type Kind = 'moved' | 'cancelled' | 'reminder';
 
 /**
  * Writes down that everybody with a ticket is told, and who they are, in the caller's transaction (behind the event's lock, and
@@ -210,13 +236,15 @@ export interface EventNews {
 export async function eventNews(db: PrismaClient, eventId: number, notice: string | null): Promise<EventNews | null> {
   const [e, contact] = await Promise.all([db.event.findUnique({where: {id: eventId}}), loadBookingSettings(db)]);
   if (!e) return null;
-  const moved = notice === 'moved';
+  const reminder = notice === 'reminder';
+  // Both say when and where it is, only to who still comes.
+  const moved = notice === 'moved' || reminder;
   const same = (name: string, value: string) => ({name, default: value});
   const letter = ({t, lang}: ClientLanguage) => {
     const body = [
       t('mail.dear', {name: '{{name}}'}),
       ...(moved
-        ? [t('mail.event.moved', TAGS), [t('mail.when', TAGS), t('mail.where', {place: '{{where}}'})].join('\n'), t('mail.event.good')]
+        ? [t(reminder ? 'mail.event.soon' : 'mail.event.moved', TAGS), [t('mail.when', TAGS), t('mail.where', {place: '{{where}}'})].join('\n'), ...(reminder ? [] : [t('mail.event.good')])]
         : [t('mail.event.off', TAGS), t('mail.event.refund')]),
       contactLine(contact, t),
     ]
@@ -227,7 +255,7 @@ export async function eventNews(db: PrismaClient, eventId: number, notice: strin
       suffix,
       content: {
         stream: 'transactional' as const,
-        subject: t(moved ? 'mail.event.moved.subject' : 'mail.event.off.subject', TAGS),
+        subject: t(reminder ? 'mail.event.soon.subject' : moved ? 'mail.event.moved.subject' : 'mail.event.off.subject', TAGS),
         text: `${body}\n\n{{ticket_url}}`,
         html: noticeHtml(body, [], '{{ticket_url}}', t('mail.ticket.page'), lang),
         ...(contact.contactEmail ? {replyTo: contact.contactEmail} : {}),
@@ -245,12 +273,18 @@ export async function eventNews(db: PrismaClient, eventId: number, notice: strin
       const by = Map.groupBy(rows, r => bookingLanguage(r.locale, contact).lang);
       return [...by.values()].map(group => ({rows: group, ...letter(bookingLanguage(group[0]!.locale, contact))}));
     },
-    may: moved ? Prisma.sql`EXISTS (SELECT 1 FROM "event_signups" s WHERE s."id" = "campaign_recipients"."signup_id" AND s."status" = 'CONFIRMED')` : Prisma.sql`true`,
+    // A reminder that had to wait (the day's emails were used up) is not sent once the event has started.
+    may:
+      reminder && e.startsAt <= new Date()
+        ? Prisma.sql`false`
+        : moved
+          ? Prisma.sql`EXISTS (SELECT 1 FROM "event_signups" s WHERE s."id" = "campaign_recipients"."signup_id" AND s."status" = 'CONFIRMED')`
+          : Prisma.sql`true`,
     recipients: rows =>
       Promise.all(
         rows.map(async r => {
           const path = r.signup_id ? await ticketPath(r.signup_id) : null;
-          return {email: r.email!, variables: {name: r.first_name, ...(path ? {ticket_url: siteLink(path)} : {})}};
+          return {email: r.email!, variables: filled({name: r.first_name, ...(path ? {ticket_url: siteLink(path)} : {})})};
         })
       ),
   };

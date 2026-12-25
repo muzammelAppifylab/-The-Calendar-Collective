@@ -5,7 +5,7 @@ import {BOOKING_LIMITS as L, durationText, type LocationKind, type OneOffMeeting
 import {attemptKey, forgetAttempt} from '../../lib/idempotency';
 import {ApiError} from '../api';
 import {bookingApi, type OneOffMeetingPayload} from '../booking-api';
-import {copyText, localDateKey, LOCATION_LABELS} from '../booking-shared';
+import {copyText, localDateKey, PLACE_CHOICES} from '../booking-shared';
 import {addDays} from '../calendar-dates';
 import {browserTimeZone} from '../queries';
 import {useHostChoices} from '../team-api';
@@ -135,7 +135,7 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
                 form.set('place', event.target.value);
                 form.set('value', '');
               }}
-              options={PLACES.map(kind => ({value: kind, label: LOCATION_LABELS[kind]}))}
+              options={PLACES.map(kind => ({value: kind, label: PLACE_CHOICES[kind]}))}
             />
           </Field>
           {VALUE[place] && (

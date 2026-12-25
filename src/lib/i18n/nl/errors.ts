@@ -92,6 +92,10 @@ export const errors: Same<typeof source> = {
   'err.pkgEarly': 'Uw pakket ‘{name}’ is geldig tot {date}. Kies een eerdere tijd, of boek zonder het pakket.',
   'err.pkgEmpty': 'In uw pakket ‘{name}’ zitten geen afspraken meer. Boek zonder het pakket.',
 
+  'err.coupon.none': 'Deze code werkt niet voor deze boeking. Controleer hoe u hem hebt geschreven.',
+  'err.coupon.ended': 'Deze code is verlopen.',
+  'err.coupon.used': 'Deze code is al zo vaak gebruikt als mogelijk is.',
+
   'err.linkNotFound': 'Deze eenmalige link werkt niet. Vraag uw {@host} om een nieuwe.',
   'err.linkUsed': 'Deze eenmalige link is al gebruikt. Vraag uw {@host} om een nieuwe.',
   'err.linkExpired': 'Deze eenmalige link is verlopen. Vraag uw {@host} om een nieuwe.',

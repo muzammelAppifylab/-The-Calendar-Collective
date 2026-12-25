@@ -10,6 +10,8 @@ import {formatMoney} from '../booking-shared';
 import {eventApi, eventQuery} from '../event-api';
 import {nextKey, timeZones} from '../hours-editor';
 import {browserTimeZone, pricesQuery} from '../queries';
+import {useMe} from '../shared';
+import {useHostChoices} from '../team-api';
 import {Button, Checkbox, Drawer, ErrorNote, Field, FormGroup, IconButton, LoadingBlock, Select, useConfirm, useForm, useToast} from '../ui';
 
 /** A new event, or changing one (the "Events" tab of Appointments). Every time is on the clock of the event's own zone. */
@@ -44,6 +46,11 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
   const [banner, setBanner] = useState<EventDetail['banner']>(null);
   const [uploading, setUploading] = useState(false);
   const [live, setLive] = useState(false);
+  const [hostId, setHostId] = useState('');
+  const [remind, setRemind] = useState(true);
+  const me = useMe();
+  const myId = me.data?.viewer.id ?? null;
+  const hosts = useHostChoices(Boolean(me.data?.abilities.manageAppointments && me.data.abilities.manageUsers), open);
   /** What the server said about the rows: `kinds.0`, `agenda.2`, `kinds`, `banner`. */
   const [wrong, setWrong] = useState<Record<string, string>>({});
   const [seen, setSeen] = useState('');
@@ -66,6 +73,8 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
     started.current = f?.startsAt ?? '';
     setBanner(event?.banner ?? null);
     setLive(f?.live ?? false);
+    setHostId(f ? String(f.hostId ?? '') : String(myId ?? ''));
+    setRemind(f?.remind ?? true);
     setWrong({});
     setSeen(event?.seen ?? '');
   };
@@ -139,6 +148,8 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
         opensAt: v.opensAt || null,
         closesAt: v.closesAt || null,
         seats: numberOf(v.seats),
+        hostId: hostId ? Number(hostId) : null,
+        remind,
         live,
         // On an event of one day only the hour was asked.
         agenda: agenda.map(a => ({at: oneDay ? `${day}T${a.at.slice(11)}` : a.at, title: a.title.trim(), speaker: a.speaker.trim()})),
@@ -155,6 +166,13 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
     setAgenda(all => all.map(a => (a.key === key ? {...a, ...change} : a)));
     setWrong({});
   };
+  const others = (hosts.data?.users ?? []).filter(u => u.id !== myId).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
+  const hostOptions = [
+    ...(myId ? [{value: String(myId), label: 'Me'}] : []),
+    ...others,
+    ...(hostId && hostId !== String(myId) && !others.some(o => o.value === hostId) ? [{value: hostId, label: 'Its host now'}] : []),
+    {value: '', label: 'Nobody'},
+  ];
   const catalogue = prices.data?.prices ?? [];
   const priceOptions = (now: string) => [
     {value: '', label: 'Free'},
@@ -235,6 +253,17 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
           ) : (
             <p className="muted">{`People join from their ticket. You open the room here, ${L.roomEarlyMin} minutes before the start at the earliest. It uses your meeting minutes, lasts ${L.roomMin / 60} hours at most (opening early counts) and holds ${L.roomPeople} people, you included. A smaller meetings package holds fewer: you are told when you save.`}</p>
           )}
+
+          <Field id="ev-host" label="Who hosts it" error={wrong.hostId} hint={hostId ? 'Once it is public, clients can’t book this person at that time.' : 'Nobody’s time is kept free.'}>
+            <Select
+              id="ev-host"
+              value={hostId}
+              onChange={e => setHostId(e.target.value)}
+              aria-invalid={wrong.hostId ? true : undefined}
+              aria-describedby={wrong.hostId ? 'ev-host-error' : 'ev-host-hint'}
+              options={hostOptions}
+            />
+          </Field>
 
           <fieldset className="ev-rows">
             <legend>Tickets</legend>
@@ -332,6 +361,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
               </Field>
             </FormGroup>
           </div>
+          <Checkbox label="Remind people" description="One email the day before, to everybody with a ticket." checked={remind} onChange={setRemind} />
           <Checkbox label="Public" description="People see it on your site and can get tickets. Left off, only your team sees it." checked={live} onChange={setLive} />
           {unshown && <ErrorNote error={unshown} title="Not saved" />}
         </div>

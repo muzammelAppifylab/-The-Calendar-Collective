@@ -16,6 +16,7 @@ const DONE: Record<BulkAction, string> = {cancel: 'Cancelled', no_show: 'Marked'
  * them; the server checks each again and says which it left alone.
  */
 export function useBulk(rows: BookingAdminRow[] | undefined) {
+  const shown = (rows ?? []).slice(0, L.bulk);
   const [on, setOn] = useState(false);
   const [ids, setIds] = useState<ReadonlySet<number>>(new Set());
   const picked = (rows ?? []).filter(row => ids.has(row.id));
@@ -28,6 +29,9 @@ export function useBulk(rows: BookingAdminRow[] | undefined) {
       setIds(new Set());
     },
     clear: () => setIds(new Set()),
+    /** The rows on the screen, as many as one action takes; null when they are all chosen. */
+    all: shown.every(row => ids.has(row.id)) ? null : () => setIds(new Set(shown.map(row => row.id))),
+    allText: (rows?.length ?? 0) > L.bulk ? `Select the first ${L.bulk}` : 'Select all shown',
     has: (id: number) => ids.has(id),
     full: picked.length >= L.bulk,
     toggle: (id: number) =>
@@ -40,22 +44,21 @@ export function useBulk(rows: BookingAdminRow[] | undefined) {
 }
 export type Bulk = ReturnType<typeof useBulk>;
 
-export function BulkBar({bulk, now}: {bulk: Bulk; now: number}) {
+type Left = {names: Map<number, string>; skipped: BulkAnswer['skipped']} | null;
+
+/** One action on many bookings: asked first, done, and what the server left alone (`left`). */
+export function useBulkAction() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
-  const [left, setLeft] = useState<{names: Map<number, string>; skipped: BulkAnswer['skipped']} | null>(null);
+  const [left, setLeft] = useState<Left>(null);
   const run = useMutation({
     mutationFn: (body: {ids: number[]; action: BulkAction; reason: string}) => bookingApi.bulkBookings(body),
     onSettled: () => queryClient.invalidateQueries({queryKey: ['bookings']}),
   });
-  const {picked} = bulk;
-  const choices = bulkChoices(picked, now);
-  const reachable = picked.filter(b => b.invitee.email).length;
-  const told = `${reachable === 0 ? 'Nobody has an email address, so nobody is told' : `${reachable} ${reachable === 1 ? 'person' : 'people'} can be told by email`}`;
-
-  const ask = (action: BulkAction) => {
-    const rows = picked;
+  const ask = (rows: BookingAdminRow[], action: BulkAction, onDone?: () => void) => {
+    const reachable = rows.filter(b => b.invitee.email).length;
+    const told = `${reachable === 0 ? 'Nobody has an email address, so nobody is told' : `${reachable} ${reachable === 1 ? 'person' : 'people'} can be told by email`}`;
     let reason = '';
     let answer: BulkAnswer | null = null;
     const paid = action === 'cancel' && rows.some(b => refundNote(b));
@@ -88,16 +91,27 @@ export function BulkBar({bulk, now}: {bulk: Bulk; now: number}) {
       if (!ok || !answer) return;
       if (answer.done) toast.success(`${DONE[action]} ${many(answer.done)}.`);
       setLeft(answer.skipped.length ? {names: new Map(rows.map(b => [b.id, `${b.invitee.name}, ${formatWhen(b.startsAt)}`])), skipped: answer.skipped} : null);
-      bulk.clear();
+      onDone?.();
     });
   };
+  return {ask, left, forget: () => setLeft(null)};
+}
+export type BulkDo = ReturnType<typeof useBulkAction>;
 
+export function BulkBar({bulk, act, now}: {bulk: Bulk; act: BulkDo; now: number}) {
+  const {picked} = bulk;
+  const choices = bulkChoices(picked, now);
+  const ask = (action: BulkAction) => act.ask(picked, action, bulk.clear);
   return (
-    <>
       <div className="bulk-bar" role="group" aria-label="Chosen bookings">
         <p role="status">
           <span className="num">{picked.length}</span> chosen{bulk.full ? `, the most at once` : ''}
         </p>
+        {bulk.all && (
+          <Button size="sm" variant="ghost" onClick={bulk.all}>
+            {bulk.allText}
+          </Button>
+        )}
         {picked.length > 0 && !choices.length && <p className="muted">Nothing fits all of these. Choose bookings of one kind.</p>}
         {choices.includes('approve') && (
           <Button size="sm" onClick={() => ask('approve')}>
@@ -123,23 +137,27 @@ export function BulkBar({bulk, now}: {bulk: Bulk; now: number}) {
           size="sm"
           variant="ghost"
           onClick={() => {
-            setLeft(null);
+            act.forget();
             bulk.stop();
           }}>
           Done
         </Button>
       </div>
-      {left && (
-        <Notice tone="warning" title={`${many(left.skipped.length)} left as ${left.skipped.length === 1 ? 'it was' : 'they were'}`}>
-          <ul className="bulk-left">
-            {left.skipped.map(s => (
-              <li key={s.id}>
-                {left.names.get(s.id) ?? `Booking ${s.id}`}: {s.reason}
-              </li>
-            ))}
-          </ul>
-        </Notice>
-      )}
-    </>
+  );
+}
+
+/** What the last action left alone, and why. */
+export function BulkLeft({left}: {left: Left}) {
+  if (!left) return null;
+  return (
+    <Notice tone="warning" title={`${many(left.skipped.length)} left as ${left.skipped.length === 1 ? 'it was' : 'they were'}`}>
+      <ul className="bulk-left">
+        {left.skipped.map(s => (
+          <li key={s.id}>
+            {left.names.get(s.id) ?? `Booking ${s.id}`}: {s.reason}
+          </li>
+        ))}
+      </ul>
+    </Notice>
   );
 }

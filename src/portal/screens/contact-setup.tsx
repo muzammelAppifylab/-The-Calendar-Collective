@@ -26,7 +26,7 @@ type Item = NamedItem & {kind?: FieldKind; options?: string[]};
 const optionsOf = (text: string) => text.split('\n').map(x => x.trim()).filter(Boolean);
 
 /** Add one, or change its name (and a choice's options). */
-function ItemForm({part, item, onClose}: {part: SetupPart; item: Item | null; onClose: () => void}) {
+export function ItemForm({part, item, onAdded, onClose}: {part: SetupPart; item: Item | null; onAdded?: (id: number) => void; onClose: () => void}) {
   const words = WORDS[part];
   const queryClient = useQueryClient();
   const form = useForm({name: item?.name ?? '', kind: item?.kind ?? 'text', options: (item?.options ?? []).join('\n')} as Record<'name' | 'kind' | 'options', string>, {
@@ -34,13 +34,18 @@ function ItemForm({part, item, onClose}: {part: SetupPart; item: Item | null; on
     options: [],
   });
   const choice = part === 'fields' && form.values.kind === 'choice';
-  const save = useMutation<unknown, Error, Record<'name' | 'kind' | 'options', string>>({
-    mutationFn: v => {
+  const save = useMutation<{id?: number}, Error, Record<'name' | 'kind' | 'options', string>>({
+    mutationFn: async v => {
       const options = choice ? {options: optionsOf(v.options)} : {};
-      return item ? contactApi.editItem(part, item.id, {name: v.name, ...options}) : contactApi.addItem(part, {name: v.name, ...(part === 'fields' ? {kind: v.kind as FieldKind} : {}), ...options});
+      if (item) {
+        await contactApi.editItem(part, item.id, {name: v.name, ...options});
+        return {};
+      }
+      return contactApi.addItem(part, {name: v.name, ...(part === 'fields' ? {kind: v.kind as FieldKind} : {}), ...options});
     },
-    onSuccess: () => {
+    onSuccess: ({id}) => {
       void queryClient.invalidateQueries({queryKey: ['contacts']});
+      if (id) onAdded?.(id);
       onClose();
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),

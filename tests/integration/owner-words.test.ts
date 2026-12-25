@@ -172,7 +172,8 @@ describe.skipIf(!DATABASE_URL)('the owner’s words in each language (integratio
     expect(page('en').say('Contact the host.')).toBe('Contact the coach.');
     await make();
     expect((await book({news: true}, 'es')).status).toBe(201);
-    expect(JSON.stringify(await db.emailConsent.findMany())).toContain('Quiero noticias');
+    // An address somebody typed: the words wait on the booking for the link in its confirmation, which is in Spanish too.
+    expect((await db.booking.findFirstOrThrow({select: {newsWording: true}})).newsWording).toBe('Quiero noticias');
     // A correction of the words alone leaves the others.
     expect((await put({texts: {wordHost: {}}})).json.settings).toMatchObject({wordHost: 'Coach', texts: {newsText: {es: 'Quiero noticias'}}});
   });
@@ -279,7 +280,8 @@ describe.skipIf(!DATABASE_URL)('the owner’s words in each language (integratio
     expect(talk.status, JSON.stringify(talk.json)).toBe(201);
     expect((await visitor().get(`/site-api/connect/by-link/${String(talk.json.path).split('/')[2]}`)).json).toMatchObject(both);
 
-    expect((await visitor().request('POST', '/site-api/unfinished-bookings', {appointment: 'intro-call', on: true, email: 'one@example.test', firstName: 'One', lastName: 'B'}, said('es'))).status).toBe(202);
+    const one = await signedIn(app, 'one@example.test', undefined, '203.0.113.9');
+    expect((await one.request('POST', '/site-api/unfinished-bookings', {appointment: 'intro-call', on: true, firstName: 'One', lastName: 'B'}, said('es'))).status).toBe(202);
     await db.$executeRaw`UPDATE "unfinished_bookings" SET "due_at" = now() - interval '1 minute'`;
     emails.length = 0;
     expect(await sendUnfinished(db)).toBe(1);

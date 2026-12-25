@@ -10,7 +10,9 @@ export const RATING_LIMITS = {
   changeDays: 7,
   /** Days after the visit it can still be rated. */
   rateDays: 60,
-  /** The booking page shows an average from this many ratings on. */
+  /** Somebody who comes often is asked at most once in this many days. */
+  askAgainDays: 90,
+  /** The booking page shows an average once this many different clients rated the service. */
   publicFrom: 5,
   /** This many stars or fewer: the hosts are told. */
   low: 2,

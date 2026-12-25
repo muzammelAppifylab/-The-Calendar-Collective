@@ -186,6 +186,7 @@ export const browser: Same<typeof source> = {
   },
   'package.pay': 'الدفع مقابل هذه الزيارة',
   'package.paid': 'مدفوع من باقتك',
+  'coupon.on': 'رمزك صالح. السعر هو {price}.',
   'pay.choose': 'اختر طريقة الدفع.',
   'pay.chooseThen': 'اختر طريقة الدفع ثم تابع.',
   'pay.atLocation': '{amount}، يُدفع في المكان',
@@ -227,9 +228,7 @@ export const browser: Same<typeof source> = {
   'done.or': 'أو {when}',
   'done.with': 'مع {host}',
   'done.visit': '{title}: {when}',
-  'redirect.go': 'انتقل الآن',
   'redirect.continue': 'المتابعة إلى {site}',
-  'redirect.soon': 'ستعود إلى {site} خلال {left} ث',
 
   'connect.asking': 'جارٍ الإرسال…',
   'wait.first': 'اختر أول يوم يناسبك.',

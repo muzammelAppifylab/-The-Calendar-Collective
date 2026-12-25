@@ -2,7 +2,7 @@ import {queryOptions, useQuery} from '@tanstack/react-query';
 
 import {isPriced} from '../lib/prices';
 import {bookingApi} from './booking-api';
-import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, schedulesQuery} from './queries';
+import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, pricesQuery, schedulesQuery} from './queries';
 import type {Me} from './shared';
 import type {IconName} from './ui';
 
@@ -10,6 +10,8 @@ export interface SetupStep {
   label: string;
   detail: string;
   done: boolean | undefined;
+  /** Still being read. `done` undefined without it: it could not be read, and nothing waits for it. */
+  waiting?: boolean;
   to?: string;
   icon: IconName;
 }
@@ -40,6 +42,8 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
   const items = live.data?.items;
   const paid = Boolean(items?.some(isPriced));
   const payments = useQuery({...paymentsQuery, enabled: paid && Boolean(abilities?.managePayments)});
+  // The site's own checkout says itself whether it can take a payment.
+  const prices = useQuery({...pricesQuery, enabled: payments.data?.provider === 'platform'});
   const meetings = useQuery({...meetingsReadyQuery, enabled: settings && Boolean(items?.some(a => a.locationKinds.includes('PLATFORM_MEETING')))});
 
   const steps: SetupStep[] = [];
@@ -51,6 +55,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       detail: 'When people can book you.',
       // A service may carry its own hours instead.
       done: schedules.data ? schedules.data.items.length > 0 || Boolean(items?.length) : undefined,
+      waiting: schedules.isPending,
       to: '/availability',
       icon: 'clock',
     });
@@ -63,7 +68,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
     }
   }
   if (services) {
-    steps.push({label: 'Publish your first service', detail: 'What people book, how long it takes and where.', done: items ? items.length > 0 : undefined, to: '/appointments', icon: 'calendar'});
+    steps.push({label: 'Publish your first service', detail: 'What people book, how long it takes and where.', done: items ? items.length > 0 : undefined, waiting: live.isPending, to: '/appointments', icon: 'calendar'});
   }
   if (settings) {
     const contact = booking.data?.settings;
@@ -71,6 +76,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       label: 'Say how clients reach you',
       detail: 'An email or phone number, shown on booking pages and in emails.',
       done: contact ? Boolean(contact.contactEmail || contact.contactPhone) : undefined,
+      waiting: booking.isPending,
       to: '/booking-settings',
       icon: 'phone',
     });
@@ -79,6 +85,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
         label: 'Say where your own booking emails go',
         detail: 'Your account has no email address here, so new bookings can’t reach you yet.',
         done: owner.data && contact ? Boolean(owner.data.ownerEmail || contact.contactEmail) : undefined,
+        waiting: owner.isPending || booking.isPending,
         to: '/booking-settings',
         icon: 'mail',
       });
@@ -87,8 +94,9 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
   }
   if (payments.data) {
     const {provider, providers} = payments.data;
-    const ready = provider === 'platform' || Boolean(providers.find(p => p.provider === provider)?.ready);
-    steps.push({label: 'Set up payments', detail: 'You have a paid service: connect where the money goes.', done: ready, to: '/payments', icon: 'credit-card'});
+    const own = provider !== 'platform';
+    const ready = own ? Boolean(providers.find(p => p.provider === provider)?.ready) : prices.data?.ready;
+    steps.push({label: 'Set up payments', detail: 'You have a paid service: connect where the money goes.', done: ready, waiting: !own && prices.isPending, to: '/payments', icon: 'credit-card'});
   }
   if (meetings.data) {
     steps.push({

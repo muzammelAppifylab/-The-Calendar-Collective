@@ -1406,6 +1406,16 @@ body:has(.book-page) {
   resize: vertical;
 }
 
+/* "I have a code": the code and its button on one line. */
+.bk-code {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+}
+.bk-code input {
+  text-transform: uppercase;
+}
+
 /* Under the booking panel and the manage card: the lost link, and how to reach the business. */
 .bk-help {
   display: flex;

@@ -43,7 +43,7 @@ const lede = !room
   : room.host ? t('room.invites', {name: room.host}) : t('room.invited');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">{t('place.PLATFORM_MEETING')}</p>

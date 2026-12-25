@@ -197,6 +197,15 @@ export interface PaypalCaptureState {
   orderId: string | null;
 }
 
+/** How much of its capture went back so far, as PayPal has it now: read from a refund, never from the event's body. */
+export async function getPaypalRefunded(refundId: string): Promise<ProviderResult<{amountMinor: number | null; currency: string | null}>> {
+  if (!isPaypalOrderId(refundId)) return fail(422, 'invalid_input');
+  const res = await paypal<Record<string, unknown>>('GET', `/v2/payments/refunds/${refundId}`, {timeoutMs: READ_TIMEOUT_MS});
+  if (!res.ok) return res;
+  if (res.data.id !== refundId) return fail(502, 'bad_response');
+  return {ok: true, data: minorOf((res.data.seller_payable_breakdown as {total_refunded_amount?: unknown} | undefined)?.total_refunded_amount)};
+}
+
 /** A capture as PayPal has it now: a refund event is re-read here, never taken from its body. */
 export async function getPaypalCapture(captureId: string): Promise<ProviderResult<PaypalCaptureState>> {
   if (!isPaypalOrderId(captureId)) return fail(422, 'invalid_input');

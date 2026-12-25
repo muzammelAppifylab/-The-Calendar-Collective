@@ -169,7 +169,7 @@ export const timeOffRoutes = new Hono()
     const host = await ownerFor(c, c.var.db, c.req.valid('query').owner);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({items: await colleaguesOf(c.var.db, host)} satisfies Colleagues);
+    return c.json((await colleaguesOf(c.var.db, host)) satisfies Colleagues);
   })
 
   .get('/', ownerQuery('hostId'), withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.SCHEDULE_MANAGE, {orOwn: true}), withDb, async c => {

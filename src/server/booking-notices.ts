@@ -12,20 +12,25 @@ import {dirOf, type Lang, SOURCE} from '../lib/i18n/languages';
 import {inLanguage, titleIn} from '../lib/own-texts';
 import {moneyLine} from './booking-money';
 import type {NoticeTopic} from '../lib/notice-choices';
+import {RATING_LIMITS} from '../lib/ratings';
+import {REFUND_HOW} from '../lib/sales';
 import {bookingLanguage, type ClientLanguage, english} from './client-language';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {filled} from './email-values';
 import {tellEmptySearches} from './empty-searches';
 import {calendarKey} from './google-calendar';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, isPlatformMeeting, type StoredLocation, whereLine} from './locations';
 import {linkUsesBack} from './link-uses';
 import {wantsNotice} from './notice-choices';
+import {newsLinks} from './news-link';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
 import {sendSetNotice} from './set-notices';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
+import {purgeTexts} from './texts';
 
 export {whereLine};
 
@@ -198,7 +203,7 @@ export async function sendNotice(notice: Notice): Promise<void> {
       html: noticeHtml(body, links, link, notice.language?.t('mail.open'), notice.language?.lang),
       ...(replyOf(notice.contact) ? {replyTo: replyOf(notice.contact)!} : {}),
       ...(notice.template
-        ? {template: {ref: `${notice.template.ref}${notice.language && notice.language.lang !== SOURCE ? `-${notice.language.lang}` : ''}`, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: notice.template.variables}
+        ? {template: {ref: `${notice.template.ref}${notice.language && notice.language.lang !== SOURCE ? `-${notice.language.lang}` : ''}`, variables: Object.keys(notice.template.variables).map(name => ({name}))}, variables: filled(notice.template.variables)}
         : {}),
       tags: ['booking'],
       idempotencyKey: notice.key,
@@ -285,6 +290,7 @@ const bookingForEmail = {
   confirmationSentAt: true,
   lastNotice: true,
   manageTokenHash: true,
+  newsWording: true,
   holdExpiresAt: true,
   needsRefund: true,
   checkoutId: true,
@@ -377,6 +383,8 @@ export async function loadForEmail(db: PrismaClient, bookingId: number) {
     language,
     /** The service's title, for the client; the hosts read `booking.appointment.title`. */
     title: titleIn(booking.appointment, language.lang),
+    /** They ticked news, and their address is still to say so itself (news-link.ts). */
+    news: settings.newsEnabled && booking.newsWording !== null,
     /** The client's name is known: greeted by it. */
     named: name !== null,
     handedOver,
@@ -564,7 +572,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             changeLine(loaded),
             ...guests,
           ].join('\n'),
-          links: calendarLinks(loaded, token),
+          links: [...calendarLinks(loaded, token), ...(await newsLinks(loaded))],
           path: managePath(token),
         },
         `confirmation ${booking.id}`
@@ -667,7 +675,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     const byHost = booking.cancelReason === 'host';
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
     const refund = booking.needsRefund ? [t('mail.refund')] : [];
-    const refundOwed = booking.needsRefund ? ['', 'It was paid for, so a refund is owed. Refund it in your payment provider, then mark it as refunded in your dashboard.'] : [];
+    const refundOwed = booking.needsRefund ? ['', `It was paid for, so a refund is owed. ${REFUND_HOW} Then mark it as refunded in your dashboard.`] : [];
     // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
     if (inviteeEmail && a.notifyCancelled) {
       notices.push(
@@ -841,13 +849,58 @@ async function sendRequestSent(db: PrismaClient, loaded: Loaded, at: {when: stri
             '',
             `Approve or decline it in your dashboard.${answerBy ? ` Without an answer it is refused by itself on ${answerBy}.` : ''}`,
           ].join('\n'),
-          path: '/dashboard/bookings',
+          path: REQUESTS_PATH,
         },
         `request ${booking.id}`
       )
     )
   );
   if (handedOver) await settleChanges(db, booking);
+}
+
+/** Where a host answers requests: the bookings that wait for one. */
+const REQUESTS_PATH = '/dashboard/bookings?needs=answer';
+
+/**
+ * Requests that will soon be refused by themselves: their hosts are reminded once, a day before that, or halfway when
+ * there is less time than two days. Not for one with under two hours to answer: its first email is that fresh.
+ */
+async function remindOfRequests(db: PrismaClient, now: Date): Promise<void> {
+  const due = Prisma.sql`"status" = 'PENDING_APPROVAL' AND "request_reminded_at" IS NULL AND "erased_at" IS NULL AND "hold_expires_at" > ${now}
+    AND "hold_expires_at" - "created_at" >= interval '2 hours'
+    AND "hold_expires_at" - LEAST(interval '24 hours', ("hold_expires_at" - "created_at") / 2) <= ${now}`;
+  // Marked first: two runs at once never send two, and one that fails isn't tried again.
+  const rows = await db.$queryRaw<{id: number}[]>`
+    UPDATE "bookings" SET "request_reminded_at" = ${now}
+    WHERE "id" IN (SELECT "id" FROM "bookings" WHERE ${due} ORDER BY "hold_expires_at" LIMIT 50 FOR UPDATE SKIP LOCKED) AND ${due}
+    RETURNING "id"`;
+  for (const {id} of rows) {
+    const loaded = await loadForEmail(db, id);
+    if (!loaded || loaded.booking.status !== 'PENDING_APPROVAL' || !loaded.booking.holdExpiresAt) continue;
+    const {booking, inviteeName, hosts} = loaded;
+    const a = booking.appointment;
+    await Promise.all(
+      hosts.map(
+        host =>
+          host.wants('request') &&
+          bestEffort(
+            {
+              to: host.email,
+              subject: `Still waiting for your answer: ${a.title}`,
+              key: `booking-${id}-request-reminder-h${host.id}`,
+              text: [
+                `${inviteeName} asked for ${a.title} (${minutesOf(booking)} minutes) and has no answer yet.`,
+                ...timesLines(booking, a.timezone, 'Times they offered:'),
+                '',
+                `Without an answer it is refused by itself on ${formatWhen(booking.holdExpiresAt!, a.timezone)}.`,
+              ].join('\n'),
+              path: REQUESTS_PATH,
+            },
+            `request reminder ${id}`
+          )
+      )
+    );
+  }
 }
 
 /** A request that didn't become a booking: whoever didn't do it is told, once. */
@@ -1204,7 +1257,7 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
           key: hostKey(`${keyBase}-host`, i, host.id),
           text: [
             `${inviteeName} paid for ${a.title} on ${at.hostWhen} after their hold ran out, and the time was taken by then.`,
-            'The booking is cancelled. Refund the payment in your payment provider.',
+            `The booking is cancelled, and a refund is owed. ${REFUND_HOW}`,
           ].join('\n'),
           path: '/dashboard/bookings',
         },
@@ -1375,6 +1428,8 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     ${linkUsesBack(Prisma.sql`c`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     SELECT count(*) FROM h`;
+  // 1b2. The ones still in time to answer.
+  await remindOfRequests(db, now);
   // 1c. Times kept for a form nobody finished: they stopped counting when they ran out.
   await db.$executeRaw`DELETE FROM "slot_holds" WHERE "expires_at" < ${new Date(now.getTime() - 3_600_000)}`;
   // 2. The rate-limit ledger keeps a day. Up to 50,000 rows a run (200,000 an hour at one run per 15 minutes),
@@ -1405,10 +1460,13 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     ORDER BY b."created_at" LIMIT 100`;
   if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
   // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
-  //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`).
+  //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`). That a
+  //    client was asked how a visit was is known for as long as they are not asked again.
   await db.$executeRaw`
     DELETE FROM "booking_notices" WHERE "id" IN (
       SELECT "id" FROM "booking_notices" WHERE "status" <> 'pending' AND "due_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
+        AND ("status" <> 'sent' OR "due_at" < ${new Date(now.getTime() - (RATING_LIMITS.askAgainDays + 1) * 86_400_000)}
+          OR "rule_id" NOT IN (SELECT "id" FROM "notification_rules" WHERE "ask_rating"))
       ORDER BY "due_at" LIMIT 5000
     )`;
   // 5. Single-use links go 30 days after they expired (used up or not), 5,000 at a time (index `one_off_links_expires_at_idx`).
@@ -1419,6 +1477,8 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     )`;
   // 6. Webhook deliveries go 30 days after they were made (delivered or not), 5,000 at a time (step 2.6).
   await purgeWebhookDeliveries(db, now);
+  //    So do text reminders.
+  await purgeTexts(db, now);
   // 7. Calendar and meeting sync rows go 90 days after their booking ended (docs/CALENDLY-PARITY-DESIGN.md),
   //    5,000 at a time: read in booking order on `booking_syncs_booking_id_host_id_target_key`, each booking by its
   //    primary key. The oldest bookings come first and their rows go, so a run reads little past what it deletes.

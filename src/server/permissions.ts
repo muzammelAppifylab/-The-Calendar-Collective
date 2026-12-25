@@ -40,15 +40,6 @@ export const CATALOGUE = definePermissions({
     ability: 'manageOwnAppointments',
     roles: ['admin', 'host'],
   },
-  /** Magic Slot appointments: create, switch to and edit (owners and admins). */
-  MAGIC_SLOT_MANAGE: {
-    codename: 'site:appointment:magic_slot',
-    title: 'Manage Magic Slots',
-    description: 'Create and edit Magic Slot appointments (the embeddable kind).',
-    group: 'Appointments',
-    ability: 'manageMagicSlots',
-    roles: ['admin'],
-  },
   /** Every host's availability schedules and time off (`/dashboard/availability`). */
   SCHEDULE_MANAGE: {
     codename: 'site:schedule:manage',
@@ -175,7 +166,7 @@ export const CATALOGUE = definePermissions({
     ability: 'manageWebhooks',
   },
   /**
-   * See the booking setup without changing it: appointments (Magic Slots included), availability, automations,
+   * See the booking setup without changing it: appointments, availability, automations,
    * single-use links, host pages and limits, booking settings. Every GET of those screens lets it in and shows every
    * host's rows; every write still needs its manage codename (`src/server/read-access.ts`). The store preview's
    * read-only demo admin holds it (`prisma/demo-login.sql`).
@@ -183,7 +174,7 @@ export const CATALOGUE = definePermissions({
   SETUP_READ: {
     codename: 'site:setup:read',
     title: 'See the booking setup',
-    description: 'See every appointment, availability, automation, single-use link, host page and the booking settings, without changing them.',
+    description: 'See every appointment, availability, email, link for one client, host page and the booking settings, without changing them.',
     group: 'Appointments',
     ability: 'seeSetup',
     roles: ['admin'],

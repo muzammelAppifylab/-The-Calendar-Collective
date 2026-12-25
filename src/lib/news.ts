@@ -65,6 +65,20 @@ export const MOMENT_LABELS: Record<Moment, string> = {
   date_field: 'Every year on a date you keep',
 };
 
+/** What a new automatic email starts with. `site`: where clients book. */
+export function readyNews(moment: Moment, site: string): {subject: string; body: string} {
+  const text = (subject: string, ...paragraphs: string[]) => ({subject, body: [`Hi ${FIRST_NAME_TAG},`, ...paragraphs].join('\n\n')});
+  const book = `Choose a time that suits you: ${site}`;
+  switch (moment) {
+    case 'after_last':
+      return text('We would love to see you again', 'It has been a while since your last visit. We would love to see you again.', book);
+    case 'after_first':
+      return text('Thank you for your first visit', 'Thank you for coming to us for the first time. We hope you liked it.', book);
+    default:
+      return text('Happy birthday', 'Happy birthday from all of us! We wish you a lovely day.');
+  }
+}
+
 export interface AutoMessage {
   id: number;
   moment: Moment;

@@ -99,11 +99,18 @@
   flex: 1 1 14rem;
 }
 
-.host-absence {
+.agenda-rows > .bk-together {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+.agenda-rows > .bk-together p {
+  margin: 0;
 }
 
 .email-times-more summary {

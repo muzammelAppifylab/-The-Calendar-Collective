@@ -54,6 +54,26 @@ They are in the template's main version now. They are not on a live site yet: th
 
 Almost all new options are off until the owner turns them on, so a simple business still sees a simple site.
 
+## 25 December: simpler, safer, and five more features (not merged yet)
+
+**Simpler**
+- One screen, **Emails**, for everything the site sends: booking emails, news, and what the team gets. "Automations" is gone.
+- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Booking settings › More tools. A site that uses one already keeps it on.
+- A new form starts with one question and a service for each answer. A new host sees one line of hours, not a table.
+- The type "Magic Slot" is gone: every live service has an embed code.
+- One main colour for all booking pages and embeds, out of six that are easy to read.
+
+**Safer**
+- News goes only to people who proved the address is theirs. "Come back" emails need a yes too.
+- An event takes its host's time, and people get one reminder the day before.
+- The secret of a webhook is locked in the database. A failed message can be sent again.
+
+**New**
+- Coupons: a code opens a cheaper price (C40).
+- Text reminders through the owner's Twilio account (C34).
+- Notices in Slack (C69), and webhooks that can say who booked, for Zapier (C65).
+- Import contacts from a Calendly export (K68).
+
 ## What is left before owners get it
 
 1. Try it on a real site: a real payment, email, online meeting and Google calendar. So far it has only run on a test copy.
@@ -63,7 +83,7 @@ Almost all new options are off until the owner turns them on, so a simple busine
 ## Decisions we need
 
 - **Phone app:** do we offer the paid add-on with this template?
-- **Outside services:** which come first? SMS, Zoom, WhatsApp, Slack or others.
-- **EzyStudio:** which of the 18 should the platform team start? They include one-click Google and Outlook calendars, coupons, invoices and call transcripts.
+- **Outside services:** which come next? Zoom, WhatsApp or others.
+- **EzyStudio:** which of the 18 should the platform team start? They include one-click Google and Outlook calendars, invoices and call transcripts.
 
 The full list, feature by feature: [FEATURE-LIST.md](FEATURE-LIST.md).

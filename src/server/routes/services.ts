@@ -18,7 +18,7 @@ import {listTexts} from '../../lib/own-texts';
  *
  * "Someone to take it" is an ACTIVE user: a single service's host (one without a host is nobody's in particular,
  * and still books), or (round robin, collective) at least one
- * active member of its pool. A draft, an UNLISTED one and a Magic Slot are never listed.
+ * active member of its pool. A draft and an UNLISTED one are never listed.
  *
  * ONE query and no cache: suspending a host must take their services off at once, and nothing about a
  * suspension could clear a cached list. Indexes: appointments(status, id), users_pkey, and the
@@ -65,7 +65,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       JOIN "users" u ON u."id" = ah."user_id" AND u."status" = 'active'
       WHERE ah."appointment_id" = a."id" AND ah."active"
     ) pool ON a."assignment" <> 'SINGLE'
-    WHERE a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+    WHERE a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
       AND CASE WHEN a."assignment" = 'SINGLE' THEN a."host_id" IS NULL OR h."id" IS NOT NULL ELSE pool."names" IS NOT NULL END
     ORDER BY a."position", a."id"
     LIMIT ${SERVICES_MAX}`;

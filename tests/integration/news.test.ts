@@ -85,11 +85,35 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
       await book({email: 'odd@example.test', start: slot(12), news: 'yes'});
       await book({email: 'Yes@Example.test', start: slot(13), news: true});
       await book({email: undefined, start: slot(14), news: true}, member);
-      const rows = await db.emailConsent.findMany({orderBy: {email: 'asc'}});
-      expect(rows.map(r => [r.email, r.kind, r.wording, r.source])).toEqual([
-        ['member@example.test', 'news', 'Send me your monthly letter', 'booking'],
-        ['yes@example.test', 'news', 'Send me your monthly letter', 'booking'],
-      ]);
+      const rows = async () => (await db.emailConsent.findMany({orderBy: {email: 'asc'}})).map(r => [r.email, r.kind, r.wording, r.source]);
+      // Anybody can type anybody's address: only one that is known to be theirs counts at once.
+      const mine = ['member@example.test', 'news', 'Send me your monthly letter', 'booking'];
+      expect(await rows()).toEqual([mine]);
+      const link = (email: string) => /\/news\/([\w.-]+)\//.exec(emails.find(e => e.to === email && e.subject?.startsWith('Confirmed'))!.text ?? '')?.[1];
+      expect([link('no@example.test'), link('odd@example.test'), link('member@example.test')]).toEqual([undefined, undefined, undefined]);
+      const ref = link('yes@example.test')!;
+      // Opening it is not a yes (mail scanners open every link); pressing its button is, in the words they ticked.
+      await settings({newsText: 'Other words'});
+      expect((await visitor().get(`/site-api/news/${ref}`)).json).toEqual({wording: 'Send me your monthly letter', language: null, done: false});
+      expect(await rows()).toEqual([mine]);
+      const other = `${ref.slice(0, -1)}${ref.endsWith('A') ? 'B' : 'A'}`;
+      expect([(await visitor().get(`/site-api/news/${other}`)).status, (await visitor().post(`/site-api/news/${other}`, {})).status]).toEqual([404, 404]);
+      expect((await visitor().post(`/site-api/news/${ref}`, {})).status).toBe(200);
+      expect(await rows()).toEqual([mine, ['yes@example.test', 'news', 'Send me your monthly letter', 'booking']]);
+      expect((await visitor().get(`/site-api/news/${ref}`)).json.done).toBe(true);
+      // They said yes: the next confirmation doesn't ask again.
+      emails.length = 0;
+      await db.booking.updateMany({data: {releasedAt: new Date()}});
+      await book({email: 'yes@example.test', start: slot(15), news: true});
+      expect(link('yes@example.test')).toBeUndefined();
+      // Staff corrected the address: the old link says yes for nobody, and none works while the site sends no news.
+      const b = await db.booking.findFirstOrThrow({where: {email: 'yes@example.test', newsWording: {not: null}}});
+      await db.booking.update({where: {id: b.id}, data: {email: 'right@example.test'}});
+      expect((await visitor().post(`/site-api/news/${ref}`, {})).status).toBe(404);
+      await db.booking.update({where: {id: b.id}, data: {email: 'yes@example.test'}});
+      await settings({newsEnabled: false});
+      expect((await visitor().post(`/site-api/news/${ref}`, {})).status).toBe(404);
+      await settings({newsEnabled: true});
       // A refused booking says nothing.
       expect((await visitor().post('/site-api/bookings', guest({email: 'late@example.test', start: slot(13), news: true}))).status).toBe(409);
       expect(await db.emailConsent.count()).toBe(2);
@@ -99,7 +123,7 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
     });
 
     it('is the person’s to stop and to give again; staff can only stop it', async () => {
-      expect((await member.get('/site-api/notice-choices')).json).toEqual({choices: null, news: null});
+      expect((await member.get('/site-api/notice-choices')).json).toEqual({choices: null, ratings: false, news: null});
       expect((await member.request('PUT', '/site-api/notice-choices', {news: true})).status).toBe(409);
       expect((await member.request('PUT', '/site-api/notice-choices', {booked: false})).status).toBe(403);
       await settings({newsEnabled: true});
@@ -313,50 +337,70 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
   });
 
   describe('a booking not finished', () => {
-    const note = (over: Json = {}, by = visitor()) => by.post('/site-api/unfinished-bookings', {appointment: 'intro-call', on: true, email: 'maria@example.test', firstName: 'Maria', lastName: 'Lopez', ...over});
+    const note = (by: Browser, over: Json = {}) => by.post('/site-api/unfinished-bookings', {appointment: 'intro-call', on: true, firstName: 'Maria', lastName: 'Lopez', ...over});
     const due = () => db.$executeRaw`UPDATE "unfinished_bookings" SET "due_at" = now() - interval '1 minute'`;
 
-    it('one email, only to an address known to be theirs; the answer never says which', async () => {
-      expect((await note()).status).toBe(202);
+    it('one email, only to a signed-in client’s own address; an address somebody typed gets nothing', async () => {
+      expect((await note(member)).status).toBe(202);
       expect(await db.unfinishedBooking.count()).toBe(0);
       await settings({unfinishedEnabled: true, unfinishedHours: 3});
-      // Never booked here: nothing is kept, and the answer is the same.
-      const unknown = await note();
+      // A stranger types the address of an old client: the same answer, and nothing is kept.
+      await visited('maria@example.test', 40, 'Maria');
+      const stranger = await note(visitor(), {email: 'maria@example.test'});
       expect(await db.unfinishedBooking.count()).toBe(0);
       expect(await db.emailConsent.count()).toBe(0);
-      await visited('maria@example.test', 40, 'Maria');
-      const known = await note();
-      expect([known.status, known.json]).toEqual([unknown.status, unknown.json]);
-      expect((await note({email: 'someone@else.test', firstName: 'Ivy'}, member)).status).toBe(202);
-      expect((await db.unfinishedBooking.findMany({orderBy: {email: 'asc'}})).map(u => u.email)).toEqual(['maria@example.test', 'member@example.test']);
+      const own = await note(member, {email: 'someone@else.test'});
+      expect([own.status, own.json]).toEqual([stranger.status, stranger.json]);
+      expect((await db.unfinishedBooking.findMany()).map(u => u.email)).toEqual(['member@example.test']);
       emails.length = 0;
       expect(await sendUnfinished(db)).toBe(0);
       await due();
-      expect(await sendUnfinished(db)).toBe(2);
+      expect(await sendUnfinished(db)).toBe(1);
       expect(await sendUnfinished(db)).toBe(0);
-      expect(emails.map(e => e.to).sort()).toEqual(['maria@example.test', 'member@example.test']);
-      const mail = emails.find(e => e.to === 'maria@example.test')!;
+      expect(emails.map(e => e.to)).toEqual(['member@example.test']);
+      const mail = emails[0]!;
       expect(mail).toMatchObject({subject: 'Finish booking Intro call?', path: '/book/intro-call/'});
       expect(mail.html).not.toContain('link.invalid');
       // The link gives back what they typed, to whoever holds it; the address isn't in it.
       const link = mail.text!.match(/https?:\/\/\S+$/)![0];
-      expect(link).not.toContain('maria');
+      expect(link).not.toContain('member');
       const ref = link.split('#again=')[1]!;
-      expect((await visitor().post('/site-api/unfinished-bookings/open', {ref})).json).toEqual({name: 'Maria Lopez', email: 'maria@example.test'});
+      expect((await visitor().post('/site-api/unfinished-bookings/open', {ref})).json).toEqual({name: 'Maria Lopez', email: 'member@example.test'});
       expect((await visitor().post('/site-api/unfinished-bookings/open', {ref: `${ref.slice(0, -2)}aa`})).status).toBe(404);
       // Told once about a service is told.
-      await note();
+      await note(member);
       await due();
       expect(await sendUnfinished(db)).toBe(0);
     });
 
+    it('arrives when the page sent no name, as it does for a signed-in client: their account’s is used', async () => {
+      await settings({unfinishedEnabled: true});
+      await db.user.updateMany({where: {email: 'member@example.test'}, data: {name: 'Ana Maria Lopez'}});
+      await note(member, {firstName: '', lastName: ''});
+      expect(await db.unfinishedBooking.findFirst({select: {firstName: true, lastName: true}})).toEqual({firstName: 'Ana', lastName: 'Maria Lopez'});
+      emails.length = 0;
+      await due();
+      expect(await sendUnfinished(db)).toBe(1);
+      expect(emails.map(e => e.to)).toEqual(['member@example.test']);
+      expect(emails[0]!.text).toContain('Ana');
+      // Kept without a name (before this was so): the email still goes out.
+      await db.unfinishedBooking.updateMany({data: {firstName: '', sentAt: null}});
+      await db.$executeRaw`UPDATE "unfinished_bookings" SET "id" = "id" + 1000`;
+      emails.length = 0;
+      expect(await sendUnfinished(db)).toBe(1);
+      expect(emails).toHaveLength(1);
+    });
+
     it('not when they booked meanwhile, unticked it, stopped their yes, or it is off again', async () => {
       await settings({unfinishedEnabled: true});
-      for (const [i, name] of ['booked', 'unticked', 'stopped', 'left'].entries()) await visited(`${name}@example.test`, 40 + i);
-      for (const name of ['booked', 'unticked', 'stopped', 'left']) await note({email: `${name}@example.test`});
+      const by: Record<string, Browser> = {};
+      for (const [i, name] of ['booked', 'unticked', 'stopped', 'left'].entries()) {
+        by[name] = await signedIn(app, `${name}@example.test`, undefined, `203.0.113.${20 + i}`);
+        await note(by[name]);
+      }
       expect(await db.unfinishedBooking.count()).toBe(4);
-      await book({email: 'booked@example.test', start: slot(20)});
-      await note({email: 'unticked@example.test', on: false});
+      expect((await by.booked!.post('/site-api/bookings', {appointment: 'intro-call', start: slot(20), timezone: 'UTC', answers: {}})).status).toBe(201);
+      await note(by.unticked!, {on: false});
       await db.emailConsent.updateMany({where: {email: 'stopped@example.test'}, data: {stoppedAt: new Date()}});
       emails.length = 0;
       await due();
@@ -366,31 +410,5 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
       expect(await sendUnfinished(db)).toBe(1);
       expect(emails.map(e => e.to)).toEqual(['left@example.test']);
     });
-  });
-
-  it('the monthly summary: on the 1st, once, to who asked, with what they may see', async () => {
-    const first = `${today().slice(0, 8)}01`;
-    const last = addDays(first, -1);
-    monthlyDeps.now = () => new Date(`${first}T07:00:00Z`).getTime();
-    await db.platformSetting.update({where: {id: 1}, data: {statsFrom: new Date(`${addDays(last, -80)}T00:00:00Z`), statsThrough: new Date(`${last}T00:00:00Z`)}});
-    const a = await db.appointment.findFirstOrThrow();
-    const hostId = await userId('host@example.test');
-    const day = (d: string, created: number, cancelled = 0) => [0, hostId].map(h => ({day: new Date(`${d}T00:00:00Z`), appointmentId: a.id, hostId: h, created, cancelled, rescheduled: 0, noShow: 1}));
-    await db.bookingDailyStat.createMany({data: [...day(last, 5, 2), ...day(addDays(last, -40), 3)]});
-    for (const who of [admin, host]) expect((await who.request('PUT', '/site-api/notice-choices', {monthly: true})).status).toBe(200);
-    // Asked for it, staff no more.
-    await db.noticeChoice.create({data: {userId: await userId('member@example.test'), monthly: true}});
-    await Promise.all([sendMonthly(db), sendMonthly(db)]);
-    await sendMonthly(db);
-    expect(emails.map(e => e.to).sort()).toEqual(['admin@example.test', 'host@example.test']);
-    const mail = emails.find(e => e.to === 'admin@example.test')!;
-    expect(mail.text).toContain('Booked: 5');
-    expect(mail.text).toContain('Cancelled: 2');
-    expect(mail.text).toContain('Booked most: Intro call, 5 times');
-    expect(mail.text).toMatch(/^All bookings in /);
-    expect(emails.find(e => e.to === 'host@example.test')!.text).toMatch(/^Your bookings in /);
-    monthlyDeps.now = () => new Date(`${addDays(first, 9)}T07:00:00Z`).getTime();
-    await db.noticeChoice.updateMany({data: {monthlySent: null}});
-    expect(await sendMonthly(db)).toBe(0);
   });
 });

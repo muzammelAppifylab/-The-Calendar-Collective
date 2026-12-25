@@ -25,7 +25,7 @@ const language = pageLanguage(Astro.request, found?.settings);
 const {t} = language;
 ---
 
-<Base site={site} viewer={viewer} noindex title={t('find.title')} theme={themeAttr(found?.settings.bookingTheme)} bare={!language.plain} privacyUrl={language.plain ? null : found?.settings.privacyUrl} language={language}>
+<Base site={site} viewer={viewer} noindex title={t('find.title')} theme={themeAttr(found?.settings.bookingTheme)} accent={found?.settings.bookingAccent} bare={!language.plain} privacyUrl={language.plain ? null : found?.settings.privacyUrl} language={language}>
   <main id="main" tabindex="-1" class="wrap auth-wrap section">
     <div class="card auth-card">
       <h1>{t('find.title')}</h1>

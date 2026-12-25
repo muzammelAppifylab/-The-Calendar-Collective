@@ -3,6 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {wakeCampaigns} from '../../src/server/campaigns';
+import {remindEvents, startNotice} from '../../src/server/event-notices';
 import {addDays} from '../../src/server/slots';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, meetingCap, meetings, ownerSignedIn, resetDatabase, signedIn, storedFiles, userId} from './support/harness';
 import {chargeOf, payPlatform, payStripe, refundPlatform, resetMoney, sessionOf, stripeSays, useStripe} from './support/money';
@@ -63,6 +64,81 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     return browser;
   };
   const about = (subject: string) => emails.filter(m => m.subject?.startsWith(subject)).map(m => m.to).sort();
+
+  it('takes its host’s time while it is public: moved with it, given back when it is a draft, off or nobody’s', async () => {
+    const me = (await db.user.findFirstOrThrow({select: {id: true}})).id;
+    const made = await owner.post('/site-api/appointments/manage', {title: 'Haircut', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', weeklyHours: Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'})), questions: []});
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const book = (hour: number, email = `c${hour}@example.test`) =>
+      guest().request('POST', '/site-api/bookings', {appointment: 'haircut', start: `${day()}T${hour}:00:00.000Z`, durationMin: 60, timezone: 'UTC', firstName: 'Cara', lastName: 'Lane', email, answers: [], location: 0}, key());
+    const free = async (hour: number) => {
+      const r = await guest().get(`/site-api/appointments/haircut/slots?from=${day()}&to=${day()}&tz=UTC`);
+      expect(r.status).toBe(200);
+      return JSON.stringify(r.json).includes(`"start":"${day()}T${hour}:00:00.000Z"`);
+    };
+    const draft = await make({live: false});
+    expect(draft.form).toMatchObject({hostId: me, remind: true});
+    expect(await free(18)).toBe(true);
+    expect((await save(draft, {live: true})).status).toBe(200);
+    expect([await free(17), await free(18), await free(19), await free(20)]).toEqual([true, false, false, true]);
+    expect((await book(18)).json.error).toBe('slot_unavailable');
+    expect((await owner.get('/site-api/time-off')).json.items).toEqual([]);
+    expect((await save(draft, {startsAt: `${day()}T10:00`, endsAt: `${day()}T11:00`})).status).toBe(200);
+    expect([await free(10), await free(18)]).toEqual([false, true]);
+    // A booking that is there already stays, and staff see it.
+    expect((await book(12)).status).toBe(201);
+    expect((await save(draft, {endsAt: `${day()}T13:00`})).json.event).toMatchObject({hostBookings: 1});
+    expect((await save(draft, {hostId: null})).json.event).toMatchObject({hostBookings: 0});
+    expect(await free(10)).toBe(true);
+    expect((await save(draft, {hostId: 987654})).json.fields).toHaveProperty('hostId');
+    expect((await save(draft, {hostId: me})).status).toBe(200);
+    expect(await free(10)).toBe(false);
+    expect((await owner.post(`${ADMIN}/${draft.id}/cancel`, {})).status).toBe(200);
+    expect(await free(10)).toBe(true);
+  });
+
+  it('reminds everybody with a ticket once, the day before, only when it is wanted', async () => {
+    const e = await make();
+    const off = await make({title: 'Quiet talk', remind: false});
+    await signUp(e, 'Maria');
+    await signUp(off, 'Ben');
+    await remindEvents(db);
+    expect(about('Reminder')).toEqual([]);
+    await db.$executeRaw`UPDATE "events" SET "starts_at" = now() + interval '20 hours', "ends_at" = now() + interval '22 hours', "created_at" = now() - interval '5 days'`;
+    await Promise.all([remindEvents(db), remindEvents(db)]);
+    await wakeCampaigns(db);
+    await remindEvents(db);
+    expect(about('Reminder')).toEqual(['maria@example.test']);
+    expect(emails.find(m => m.subject?.startsWith('Reminder'))?.text).toContain('/ticket/');
+    expect((await one(e)).notice).toMatchObject({kind: 'reminder', total: 1});
+  });
+
+  it('no reminder right after "moved" or a new ticket, and none once the event has started', async () => {
+    const soon = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString().slice(0, 16);
+    const at = async (e: Json, hours: number, over: Json = {}) => {
+      const put = await save(e, {startsAt: soon(hours), endsAt: soon(hours + 2), tell: true, ...over});
+      expect(put.status, JSON.stringify(put.json)).toBe(200);
+    };
+    const e = await make();
+    await signUp(e, 'Maria');
+    const draft = await make({title: 'Late talk', live: false});
+    await db.$executeRaw`UPDATE "events" SET "created_at" = now() - interval '5 days'`;
+    await at(e, 20);
+    await at(draft, 20, {live: true});
+    await signUp(draft, 'Ben');
+    await wakeCampaigns(db);
+    await remindEvents(db);
+    await wakeCampaigns(db);
+    expect(about('Reminder')).toEqual([]);
+
+    // One that waits until the event has started stays unsent, and can't be sent again.
+    await db.$executeRaw`UPDATE "events" SET "reminded_at" = NULL WHERE "id" = ${e.id}`;
+    await db.$transaction(tx => startNotice(tx, {id: e.id, title: 'x'}, 'reminder', 1));
+    await db.$executeRaw`UPDATE "events" SET "starts_at" = now() - interval '1 minute' WHERE "id" = ${e.id}`;
+    await wakeCampaigns(db);
+    expect(about('Reminder')).toEqual([]);
+    expect((await owner.post(`${ADMIN}/${e.id}/notice/again`, {})).status).toBe(409);
+  });
 
   it('is for who may change it: nobody, a client, a host with their own, and the read-only role', async () => {
     const e = await make();

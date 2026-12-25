@@ -18,13 +18,16 @@ export type Trip = TripInput & {key: number};
 export const tripsOf = (list: TripInput[]): Trip[] => list.map(t => ({...t, key: nextKey()}));
 export const tripsPayload = (list: Trip[]): TripInput[] => list.map(({key: _key, ...t}) => t);
 
-export function checkTrips(list: Trip[]): string | null {
+/** `zone`: the schedule's own. */
+export function checkTrips(list: Trip[], zone: string): string | null {
   for (const t of list) if (!DATE_RE.test(t.from) || !DATE_RE.test(t.until) || t.until < t.from) return 'Each trip needs a first day, and a last day that is not before it.';
+  if (list.some(t => !t.timezone)) return 'Say where you will be: choose the time zone there.';
+  if (list.some(t => t.timezone === zone)) return `A trip needs another time zone than the schedule’s (${zone.replaceAll('_', ' ')}): in the same one nothing changes.`;
   const sorted = [...list].sort((a, b) => (a.from < b.from ? -1 : 1));
   return sorted.some((t, i) => i > 0 && t.from <= sorted[i - 1]!.until) ? 'Two trips can’t be on the same day.' : null;
 }
 
-export function TripsEditor({trips, setTrips, zone, error}: {trips: Trip[]; setTrips: Dispatch<SetStateAction<Trip[]>>; zone: string; error?: string}) {
+export function TripsEditor({trips, setTrips, error}: {trips: Trip[]; setTrips: Dispatch<SetStateAction<Trip[]>>; error?: string}) {
   const set = (key: number, patch: Partial<Trip>) => setTrips(current => current.map(t => (t.key === key ? {...t, ...patch} : t)));
   return (
     <div className="overrides-editor" role="group" aria-labelledby="trips-title" aria-describedby="trips-hint">
@@ -34,10 +37,10 @@ export function TripsEditor({trips, setTrips, zone, error}: {trips: Trip[]; setT
             In another time zone
           </p>
           <InfoTip id="trips-hint" label="About trips">
-            For days you work from somewhere else. The hours above stay the same, read in that place’s time: 9 to 5 means 9 to 5 there.
+            For days you work from somewhere else. The hours above stay the same, read in that place’s time: 9 to 5 means 9 to 5 there. Services with their own custom hours are not changed.
           </InfoTip>
         </div>
-        <Button variant="secondary" size="sm" icon="plus" disabled={trips.length >= L.trips} onClick={() => setTrips(current => [...current, {key: nextKey(), from: '', until: '', timezone: zone}])}>
+        <Button variant="secondary" size="sm" icon="plus" disabled={trips.length >= L.trips} onClick={() => setTrips(current => [...current, {key: nextKey(), from: '', until: '', timezone: ''}])}>
           Add trip
         </Button>
       </div>
@@ -55,7 +58,7 @@ export function TripsEditor({trips, setTrips, zone, error}: {trips: Trip[]; setT
               </div>
               <div className="field trip-zone">
                 <label htmlFor={`trip-${t.key}-z`}>Time zone there</label>
-                <Select id={`trip-${t.key}-z`} value={t.timezone} onChange={e => set(t.key, {timezone: e.target.value})} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
+                <Select id={`trip-${t.key}-z`} value={t.timezone} onChange={e => set(t.key, {timezone: e.target.value})} options={[{value: '', label: 'Where will you be?'}, ...timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))]} />
               </div>
               <IconButton icon="x" size="sm" label={`Remove trip ${i + 1}`} onClick={() => setTrips(current => current.filter(x => x.key !== t.key))} />
             </li>

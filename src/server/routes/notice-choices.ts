@@ -16,8 +16,9 @@ import {loadBookingSettings} from './booking-settings';
 /**
  * Which emails I get (Your account › Emails). Always the viewer's own: nobody sets another person's.
  *
- *   GET /site-api/notice-choices   {choices, news}: `choices` about bookings, null for somebody who has none to hear of (no
- *                                  `site:booking:read` / `_own`); `news`: the site's news emails, null when it sends none
+ *   GET /site-api/notice-choices   {choices, ratings, news}: `choices` about bookings, null for somebody who has none to hear
+ *                                  of (no `site:booking:read` / `_own`); `ratings`: clients are asked how a visit was;
+ *                                  `news`: the site's news emails, null when it sends none
  *   PUT /site-api/notice-choices   any of the choices, and `news`: true or false
  */
 const KEYS = Object.keys(ALL_NOTICES) as (keyof NoticeChoices)[];
@@ -40,7 +41,7 @@ async function answerFor(db: PrismaClient, viewer: Viewer, hears: boolean): Prom
     email ? db.emailConsent.findUnique({where: {email_kind: {email, kind: 'news'}}, select: {stoppedAt: true}}) : null,
   ]);
   const on = Boolean(yes && !yes.stoppedAt);
-  return {choices, news: settings.newsEnabled || on ? {on, text: settings.newsText || DEFAULT_WORDING} : null};
+  return {choices, ratings: settings.ratingsEnabled, news: settings.newsEnabled || on ? {on, text: settings.newsText || DEFAULT_WORDING} : null};
 }
 
 export const noticeChoiceRoutes = new Hono()

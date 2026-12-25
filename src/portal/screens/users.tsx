@@ -10,7 +10,7 @@ import {type FormEvent, useState} from 'react';
 import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
-import {leavingQuery, rolesQuery, usersQuery} from '../queries';
+import {extrasQuery, leavingQuery, rolesQuery, usersQuery} from '../queries';
 import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
 import {ago, useMe, when} from '../shared';
@@ -376,6 +376,7 @@ export function Users() {
   }
 
   const filtered = Boolean(filter.email || filter.status);
+  const extras = useQuery(extrasQuery).data?.on ?? [];
 
   return (
     <div className="app-page screen-users">
@@ -393,7 +394,7 @@ export function Users() {
 
       <Tabs
         label="Users by status"
-        items={STATUS_TABS.filter(t => (t.value === 'invites' ? abilities?.manageRoles : t.value === 'teams' ? abilities?.manageGroups || abilities?.manageHostProfiles || abilities?.seeSetup : true))}
+        items={STATUS_TABS.filter(t => (t.value === 'invites' ? abilities?.manageRoles : t.value === 'teams' ? extras.includes('teams') && (abilities?.manageGroups || abilities?.manageHostProfiles || abilities?.seeSetup) : true))}
         value={tab}
         onChange={next => {
           setTab(next);

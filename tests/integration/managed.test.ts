@@ -202,7 +202,7 @@ describe.skipIf(!DATABASE_URL)('managed services (integration, real Postgres)', 
 
   it('a template takes no host, no pool, no schedule and never goes live, and is deleted in Templates', async () => {
     const t = await template();
-    for (const change of [{status: 'LIVE'}, {hostId: id.sara}, {assignment: 'ROUND_ROBIN', hosts: [{userId: id.sara}]}, {type: 'MAGIC_SLOT'}, {groupId: sales}]) {
+    for (const change of [{status: 'LIVE'}, {hostId: id.sara}, {assignment: 'ROUND_ROBIN', hosts: [{userId: id.sara}]}, {groupId: sales}]) {
       expect((await edit(admin, t, change)).status, JSON.stringify(change)).toBe(422);
     }
     expect((await admin.delete(`/site-api/appointments/manage/${t}`)).status).toBe(409);

@@ -12,7 +12,7 @@ import {
   normalizePhone,
   type Slot,
 } from './booking';
-import {startRedirect} from './after-booking';
+import {offerNextPage} from './after-booking';
 import {startChoices} from './booking-choices';
 import {startRepeat} from './booking-repeat';
 import type {BookedSet} from './series';
@@ -25,6 +25,7 @@ import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
 import {bindMatch, carriedBy, forgetStart, takeStart} from './booking-ask';
 import {offerReminder, openAgain} from './booking-unfinished';
+import {couponCode} from './coupons';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {type HeldTime, forgetHeld, takeHeld} from './held-time';
@@ -48,11 +49,11 @@ const isoTime = (text: string | null): string | null => {
 const PHONE_RE = /^[+()0-9\s.-]{5,32}$/;
 
 /** The visitor as the server sees them (the editor Preview fills it in in the browser). */
-export async function me(): Promise<{name: string | null; email: string | null} | null> {
+export async function me(): Promise<{name: string | null; email: string | null; emailVerified?: boolean} | null> {
   try {
     const res = await siteFetch('/site-api/me', {headers: {accept: 'application/json'}});
-    const body = (await res.json()) as {viewer?: {state?: string; name?: string | null; email?: string | null}};
-    return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null, email: body.viewer.email ?? null} : null;
+    const body = (await res.json()) as {viewer?: {state?: string; name?: string | null; email?: string | null; emailVerified?: boolean}};
+    return body.viewer?.state === 'user' ? {name: body.viewer.name ?? null, email: body.viewer.email ?? null, emailVerified: body.viewer.emailVerified === true} : null;
   } catch {
     return null;
   }
@@ -92,7 +93,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   let chosen: Slot | null = null;
   let zone = 'UTC';
   let mode: 'guest' | 'user' | null = null;
-  let account: {name: string | null; email: string | null} | null = null;
+  let account: {name: string | null; email: string | null; emailVerified?: boolean} | null = null;
   let bound = false;
   const approval = (root.dataset.approval ?? 'OFF') as ApprovalRule;
   const approvalNoticeMin = Number(root.dataset.approvalNotice) || 0;
@@ -112,7 +113,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   let gatewaysShown = false;
   // A booking paid at the owner's own provider (Payments screen): its started checkout, kept so pressing
   // the button again re-opens the SAME checkout (the time is held for it) instead of booking again.
-  let providerCheckout: {start: string; ref: string; thanks: string; result: CheckoutResult} | null = null;
+  let providerCheckout: {start: string; code: string; ref: string; thanks: string; result: CheckoutResult} | null = null;
 
   // A single-use link: its token BEFORE anything rewrites the address (below drops the fragment).
   const viaLink = root.dataset.link === '1';
@@ -170,7 +171,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   };
   // What the chosen length costs (nothing here for a free service): the page's price, the prices to pick from, the button.
   const costs = JSON.parse(form.dataset.costs ?? '[]') as LengthCost[];
-  const cost = () => costs.find(c => c.minutes === chosenDuration()) ?? costs[0];
+  const usualCost = () => costs.find(c => c.minutes === chosenDuration()) ?? costs[0];
+  // "I have a code" (a service with coupons): the price it opens, as the server said it for that length.
+  const codeBox = form.querySelector<HTMLElement>('[data-coupon]');
+  const codeInput = codeBox?.querySelector('input') ?? null;
+  let coupon: {code: string; minutes: number; price: string} | null = null;
+  let codeAsked = 0;
+  const cost = () => {
+    const now = usualCost();
+    return now && coupon?.minutes === now.minutes ? {minutes: now.minutes, text: coupon.price, keys: ['coupon']} : now;
+  };
   const priceChoice = form.querySelector<HTMLElement>('[data-price-choice]');
   // Paid at the visit: always, or as the client ticks. Null: nothing to pay for this length.
   const payChoice = form.querySelector<HTMLElement>('[data-pay-choice]');
@@ -192,7 +202,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const now = cost();
     if (!now) return;
     // Until a length is chosen by hand the page keeps "From …".
-    if (durationInputs.length) for (const el of document.querySelectorAll('[data-price-text]')) el.textContent = now.text;
+    if (durationInputs.length || codeAsked) for (const el of document.querySelectorAll('[data-price-text]')) el.textContent = now.text;
     showPay();
   };
   /** The button, and the ways to pay online, follow where they pay. */
@@ -200,7 +210,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const now = cost();
     const visit = usedPackage() !== null;
     if (priceChoice) priceChoice.hidden = visit || (now?.keys.length ?? 0) < 2;
-    for (const el of [payChoice, payNote]) if (el) el.hidden = visit || !now?.keys.length;
+    for (const el of [payChoice, payNote, codeBox]) if (el) el.hidden = visit || !now?.keys.length;
     if (now && !submit.disabled) submit.textContent = payLabel(now, payAt() !== 'ONLINE', t);
     $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
   };
@@ -227,6 +237,57 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     );
     showPay();
   };
+  /** What they typed in the open field; '' = no code. */
+  const typedCode = () => (codeBox && !codeBox.hidden && codeInput && !codeInput.closest<HTMLElement>('.field')!.hidden ? couponCode(codeInput.value) : '');
+  const sayCode = (message: string, wrong = false) => {
+    const note = $('[data-coupon-note]', codeBox!);
+    note.textContent = message;
+    note.hidden = !message;
+    note.className = wrong ? 'field-error' : 'field-hint';
+    if (wrong) codeInput!.setAttribute('aria-invalid', 'true');
+    else codeInput!.removeAttribute('aria-invalid');
+  };
+  /** Asks what the typed code costs at the chosen length; true = that price is on the page now (or there is no code). */
+  const useCode = async (): Promise<boolean> => {
+    const turn = ++codeAsked;
+    const code = typedCode();
+    const minutes = usualCost()?.minutes;
+    coupon = null;
+    showCost();
+    sayCode('');
+    if (!code || !minutes) return true;
+    const {data, result} = await postJson(siteFetch, '/site-api/coupons/check', {appointment: slug, duration: minutes, code});
+    if (turn !== codeAsked) return false;
+    if (typeof data?.price !== 'string') {
+      sayCode((!result.ok && (result.fields?.coupon ?? result.message)) || '', true);
+      return false;
+    }
+    coupon = {code, minutes, price: data.price};
+    sayCode(t('coupon.on', {price: data.price}));
+    showCost();
+    return true;
+  };
+  codeBox?.querySelector('[data-coupon-open]')?.addEventListener('click', event => {
+    const button = event.currentTarget as HTMLButtonElement;
+    codeInput!.closest<HTMLElement>('.field')!.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+    button.hidden = true;
+    codeInput!.focus();
+  });
+  codeBox?.querySelector('[data-coupon-use]')?.addEventListener('click', () => void useCode());
+  codeInput?.addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    // Their code, not the whole form.
+    event.preventDefault();
+    void useCode();
+  });
+  codeInput?.addEventListener('input', () => {
+    // Another code than the one the price is for: the usual price again until it is checked.
+    codeAsked++;
+    coupon = null;
+    sayCode('');
+    showCost();
+  });
   let packagesAsked = false;
   const askPackages = async () => {
     if (!packageBox || packagesAsked) return showPackages();
@@ -241,9 +302,17 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const phoneField = root.querySelector<HTMLElement>('[data-phone-field]');
   const chosenPlace = (): HTMLInputElement | null => form.querySelector<HTMLInputElement>('input[name="location"]:checked');
   const phoneNeeded = () => Boolean(phoneField && (placeCount === 1 || chosenPlace()?.dataset.kind === 'PHONE_INVITEE'));
+  // "Text me a reminder": to the number they are called on, else to one they give for it.
+  const textMe = form.querySelector<HTMLInputElement>('input[name="textMe"]');
+  const textField = form.querySelector<HTMLElement>('[data-text-field]');
+  const showTextField = () => {
+    if (textField) textField.hidden = !textMe?.checked || phoneNeeded();
+  };
+  textMe?.addEventListener('change', showTextField);
   for (const input of form.querySelectorAll<HTMLInputElement>('input[name="location"]')) {
     input.addEventListener('change', () => {
       if (phoneField) phoneField.hidden = !phoneNeeded();
+      showTextField();
     });
   }
 
@@ -281,7 +350,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   };
   prefillForm(form, linked);
   if (initialChoice) showCost();
-  offerReminder(form, slug);
   showQuestions();
   form.addEventListener('change', showQuestions);
 
@@ -386,6 +454,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     input.addEventListener('change', () => {
       $('[data-confirm-duration]', done).textContent = durationText(chosenDuration() ?? 0, t);
       showCost();
+      if (typedCode()) void useCode();
       otherTimes();
     });
   }
@@ -576,6 +645,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     bound = true;
     for (const el of root.querySelectorAll<HTMLElement>('[data-bk-guest]')) el.hidden = as !== 'guest';
     $('[data-bk-user]', root).hidden = as !== 'user';
+    // Only an address its owner confirmed is written to (routes/unfinished.ts): no tick that does nothing.
+    if (as === 'user' && account?.emailVerified) offerReminder(form, slug);
     const max = (n: number) => rules.maxLength(n, t('form.max', {max: n}));
     const fieldRules: Record<string, Rule[]> = {};
     if (as === 'guest') {
@@ -605,6 +676,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
                 ? null
                 : t('form.phone'),
       ];
+    }
+    if (textField) {
+      // Kept by the browser over a reload: the field follows the tick.
+      showTextField();
+      fieldRules.textPhone = [value => (textField.hidden ? null : !value.trim() ? t('form.phoneNeeded') : normalizePhone(value) ? null : t('form.phone'))];
     }
     for (const field of questions) {
       /** Only while it is asked. */
@@ -641,7 +717,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     bindForm(form, {
       rules: fieldRules,
       pendingLabel: () => (t(payAt() === 'ONLINE' ? 'book.opening' : 'book.sending')),
-      submit: () => book(as),
+      // The button says the price as it is after the try (a code may have changed it).
+      submit: () => book(as).finally(() => window.setTimeout(showPay)),
     });
   }
 
@@ -652,7 +729,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       showStep(pick);
       return {ok: false, message: t('book.timeFirst')};
     }
-    if (providerCheckout && providerCheckout.start === chosen.start && !usedPackage()) return payAtProvider(providerCheckout);
+    const code = usedPackage() ? '' : typedCode();
+    if (code && (coupon?.code !== code || coupon.minutes !== usualCost()?.minutes) && !(await useCode())) {
+      codeInput!.focus();
+      return {ok: false};
+    }
+    if (providerCheckout && providerCheckout.start === chosen.start && providerCheckout.code === code && !usedPackage()) return payAtProvider(providerCheckout);
     providerCheckout = null;
     const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
     const answers: Record<string, string | boolean | string[]> = {};
@@ -662,6 +744,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const guests = guestsField && !guestsField.hidden ? guestList(value('guests')) : [];
     const place = placeCount > 1 ? Number(chosenPlace()?.value ?? NaN) : 0;
     const phone = phoneNeeded() ? value('phone') : '';
+    const texts = textMe?.checked ? {textMe: true, ...(textField!.hidden ? {} : {textPhone: value('textPhone')})} : null;
     const priceKey = priceChoice && !priceChoice.hidden ? form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value : undefined;
     const pay = payAt();
     const visit = usedPackage();
@@ -678,9 +761,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       answers,
       ...(Number.isInteger(place) ? {location: place} : {}),
       ...(phone ? {phone} : {}),
+      ...texts,
       ...(duration ? {duration} : {}),
       ...choices.body(),
       ...(priceKey ? {priceKey} : {}),
+      ...(code ? {coupon: code} : {}),
       ...(pay && payChoice ? {payAt: pay} : {}),
       ...(visit ? {package: visit} : {}),
       ...(gateway ? {gateway} : {}),
@@ -704,11 +789,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       gateway ?? '',
       ...(payChoice ? [pay ?? ''] : []),
       ...(visit ? [`package-${visit}`] : []),
+      ...(code ? [`code-${code}`] : []),
       as === 'guest' ? value('email') : '',
       linkToken ? 'link' : '',
       String(duration ?? ''),
       String(place),
       phone,
+      ...(texts ? [`text-${texts.textPhone ?? ''}`] : []),
       guests.join(','),
       others.map(o => o.start).join(','),
       JSON.stringify({...choices.body(), ...visits}),
@@ -730,7 +817,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       }
       const started = providerCheckoutOf(checkout);
       if (started) {
-        providerCheckout = {start: body.start, ...started};
+        providerCheckout = {start: body.start, code, ...started};
         return payAtProvider(providerCheckout);
       }
       // Booked: what the link filled in was for this time. (Kept for a paid one until it is paid: they may come back.)
@@ -740,7 +827,15 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
       return {ok: true};
     }
-    const code = typeof data?.error === 'string' ? data.error : '';
+    const refused = typeof data?.error === 'string' ? data.error : '';
+    // The code stopped working meanwhile: said under it, with the usual price again.
+    if (!result.ok && result.fields?.coupon && codeInput) {
+      coupon = null;
+      showCost();
+      sayCode(result.fields.coupon, true);
+      codeInput.focus();
+      return {ok: false};
+    }
     // Signed in, the name and email fields aren't on the page: what is wrong with them is said above the button.
     if (!result.ok && result.fields && as === 'user') {
       const {firstName: _first, lastName: _last, email: _email, ...rest} = result.fields;
@@ -756,27 +851,27 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         delete result.fields[key];
       }
     }
-    if (code === 'choose_gateway' && Array.isArray(data?.gateways)) {
+    if (refused === 'choose_gateway' && Array.isArray(data?.gateways)) {
       showGateways(data.gateways as {slug: string; name: string}[]);
       return {ok: false, message: t('pay.chooseThen')};
     }
-    if (LINK_CODES.has(code)) {
+    if (LINK_CODES.has(refused)) {
       linkFailed(result.message ?? t('link.broken'));
       return result;
     }
-    if (code === 'no_match' && !result.ok) {
+    if (refused === 'no_match' && !result.ok) {
       timeGone(result.message ?? t('match.nobody'));
       return {ok: false};
     }
-    if (code === 'set_unavailable' && visits.repeat) {
+    if (refused === 'set_unavailable' && visits.repeat) {
       repeat.refresh();
       return result;
     }
-    if (code === 'slot_unavailable' || code === 'set_unavailable') {
+    if (refused === 'slot_unavailable' || refused === 'set_unavailable') {
       timeGone(result.ok ? '' : (result.message ?? t('time.taken')));
       return {ok: false};
     }
-    if (code === 'sign_in_required') {
+    if (refused === 'sign_in_required') {
       mode = null;
       form.hidden = true;
       if (signin) signin.hidden = false;
@@ -934,7 +1029,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $<HTMLAnchorElement>('[data-cal-outlook]', done).href = links.outlook;
     $<HTMLAnchorElement>('[data-cal-ics]', done).href = links.ics;
     $('[data-confirm]', done).focus();
-    if (redirect) startRedirect($('[data-redirect]', done), redirect, framed ? {wait: false, target: '_top'} : {});
+    if (redirect) offerNextPage($('[data-redirect]', done), redirect, framed ? '_top' : undefined);
   }
 
   /** Booked in one go: every one of them on the ticket. Their calendar file is in the email, all in one. */

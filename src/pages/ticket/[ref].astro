@@ -66,7 +66,7 @@ const again = lost && lost !== 'event' && !event!.over;
 const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-ticket={ticket ? ref : undefined} data-status={ticket?.status} data-slug={event?.slug}>
       {held && <TestModeBadge t={t} />}

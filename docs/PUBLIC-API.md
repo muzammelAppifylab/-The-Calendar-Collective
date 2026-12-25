@@ -37,6 +37,9 @@ same list as the routes, and a test compares it with what the API answers.
 | `GET /contacts?search&cursor`, `GET /contacts/{id}` | all | |
 | `DELETE /contacts/{id}`, `POST /contacts/erase` `{email}` | all | erase a client's details; no undo; refused while they have a booking to come or a refund owed |
 
+To be told of bookings instead of asking, use a webhook (docs/API.md "Owner: outgoing webhooks"): its message holds the client's
+name, email and phone only when `includeClient` is on.
+
 Each runs the dashboard's own route, so its rules hold: clashes, limits, seats, locks, emails, webhooks, calendars. Errors
 are the Site API's `{error, message, fields?}`. No cookies are read and no CORS header is sent: call it from a server, not
 from a web page (the key would be public there).

@@ -221,6 +221,9 @@ export function sayWith(own: RoleWords | null | undefined, several: (word: strin
 /** `<html data-theme>` of the booking pages: null follows the visitor's own setting. */
 export const themeAttr = (theme: BookingTheme | undefined): 'light' | 'dark' | null => (theme === 'DARK' ? 'dark' : theme === 'AUTO' ? null : 'light');
 
+/** The class that gives a page the owner's main colour (booking.css); none = the site's own. */
+export const accentClass = (accent: number | null | undefined): string | undefined => (accent && accent >= 1 && accent <= 6 ? `ms-accent-tag-${accent}` : undefined);
+
 /* ------------------------------ what the page's script reads ------------------------------ */
 
 /** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */

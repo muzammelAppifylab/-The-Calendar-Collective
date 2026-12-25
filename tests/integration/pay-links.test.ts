@@ -102,6 +102,10 @@ describe.skipIf(!DATABASE_URL)('payment links (integration, real Postgres)', () 
     await failPlatform(id);
     await payPlatform(id);
     expect((await one(link.id)).link).toMatchObject({state: 'paid', paid: 1, refundOwed: false});
+    // A part of it went back: still paid, and staff see how much.
+    await refundPlatform(id, false);
+    const part = await db.sale.findFirstOrThrow({where: {checkoutId: id}, select: {status: true, partRefundMinor: true}});
+    expect(part).toEqual({status: 'PAID', partRefundMinor: 1});
     // The provider sent it back.
     await refundPlatform(id);
     await refundPlatform(id);

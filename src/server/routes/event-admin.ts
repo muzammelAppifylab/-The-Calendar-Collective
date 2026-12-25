@@ -15,10 +15,12 @@ import {kickCampaign} from '../campaigns';
 import {can} from '../can';
 import {refuseDemo} from '../demo-guard';
 import {clearEvents, eventDetail, eventList, type ParsedEvent, parseEvent, peopleOf, personById} from '../event-store';
+import {blockHost} from '../event-hosts';
 import {kickTicketEmails, sendTicketAgain, startNotice} from '../event-notices';
 import {BINDS, dropSignUp, EventStop, lockEvent, lockSignUp, takenSeats} from '../events';
 import {sellingCatalogue} from '../payments/settings';
 import {PERMISSIONS} from '../permissions';
+import {reachesHost, reachOf} from '../reach';
 import {readScope, requireReadOr} from '../read-access';
 import {slugify} from './appointments';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
@@ -120,7 +122,14 @@ const closeRoom = (c: Context, meetingId: string | null) => {
 const scalars = (e: ParsedEvent) => ({
   title: e.title, description: e.description, startsAt: e.startsAt, endsAt: e.endsAt, timezone: e.timezone, placeKind: e.place.kind, placeValue: e.place.value,
   opensAt: e.opensAt, closesAt: e.closesAt, seats: e.seats, status: e.live ? 'LIVE' : 'DRAFT',
+  ...(e.hostId === undefined ? {} : {hostId: e.hostId}), ...(e.remind === undefined ? {} : {remind: e.remind}),
 });
+/** Somebody whose calendar they look after, with an active account; whoever hosts it already may stay. */
+async function hostFields(c: Context, db: PrismaClient, event: ParsedEvent, had: number | null): Promise<Record<string, string>> {
+  if (!event.hostId || event.hostId === had) return {};
+  if (event.hostId !== viewerOf(c).id && !reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), event.hostId)) return {hostId: 'Choose yourself, or somebody whose bookings you manage.'};
+  return (await db.user.findFirst({where: {id: event.hostId, status: 'active'}, select: {id: true}})) ? {} : {hostId: 'This person has no active account here.'};
+}
 const agendaRows = (e: ParsedEvent) => e.agenda.map((a, position) => ({position, startsAt: a.at, title: a.title, speaker: a.speaker}));
 const kindRow = (k: ParsedEvent['kinds'][number], position: number) => ({position, name: k.name, priceKey: k.priceKey, seats: k.seats, maxPerPerson: k.perPerson});
 
@@ -147,7 +156,7 @@ export const eventAdminRoutes = new Hono()
     if (!key) return c.json(problem('idempotency_key_required', 'Send an Idempotency-Key header (16 to 64 letters, digits, - or _) with each new event.'), 400);
     const {event, fields} = parseEvent(await c.req.json().catch(() => null));
     if (!fields.startsAt && event.startsAt <= new Date()) fields.startsAt = 'Choose a time from now on.';
-    if (!Object.keys(fields).length) Object.assign(fields, await priceFields(c, db, event, new Set()), await roomFields(c, event));
+    if (!Object.keys(fields).length) Object.assign(fields, await priceFields(c, db, event, new Set()), await roomFields(c, event), await hostFields(c, db, event, null));
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
     const banner = await bannerFor(db, event.bannerFileId, me, null);
     if (!banner) return c.json(invalid({banner: BANNER_GONE}), 422);
@@ -155,13 +164,15 @@ export const eventAdminRoutes = new Hono()
     try {
       const {value, replayed} = await idempotent(db, {scope: `event-new:${me}`, key, request: event}, async tx => {
         const taken = await tx.event.findUnique({where: {slug: base}, select: {id: true}});
-        return tx.event.create({
+        const made = await tx.event.create({
           data: {
-            ...scalars(event), ...banner, slug: taken ? `${base}-${crypto.randomUUID().slice(0, 6)}` : base, createdById: me,
+            hostId: me, ...scalars(event), ...banner, slug: taken ? `${base}-${crypto.randomUUID().slice(0, 6)}` : base, createdById: me,
             agenda: {create: agendaRows(event)}, kinds: {create: event.kinds.map(kindRow)},
           },
           select: {id: true},
         });
+        await blockHost(tx, made.id);
+        return made;
       });
       if (!replayed) await audit(db, {actorUserId: me, action: 'event_created', target: ['event', value.id], meta: {live: event.live, kinds: event.kinds.length}});
       await clearEvents();
@@ -177,11 +188,11 @@ export const eventAdminRoutes = new Hono()
   .put('/:id', ...manage, async c => {
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const found = await db.event.findFirst({where: await reach(c, PERMISSIONS.APPOINTMENT_MANAGE), select: {id: true, bannerFileId: true, status: true, placeKind: true, seats: true, kinds: {select: {priceKey: true, seats: true}}}});
+    const found = await db.event.findFirst({where: await reach(c, PERMISSIONS.APPOINTMENT_MANAGE), select: {id: true, bannerFileId: true, status: true, placeKind: true, seats: true, hostId: true, kinds: {select: {priceKey: true, seats: true}}}});
     if (!found) return noEvent(c);
     const raw = (await c.req.json().catch(() => null)) as {seen?: unknown; tell?: unknown} | null;
     const {event, fields} = parseEvent(raw);
-    if (!Object.keys(fields).length) Object.assign(fields, await priceFields(c, db, event, new Set(found.kinds.flatMap(k => (k.priceKey ? [k.priceKey] : [])))), await roomFields(c, event, found.status === 'LIVE' && found.placeKind === 'ROOM' ? (mostTickets(found) ?? 0) : 0));
+    if (!Object.keys(fields).length) Object.assign(fields, await priceFields(c, db, event, new Set(found.kinds.flatMap(k => (k.priceKey ? [k.priceKey] : [])))), await roomFields(c, event, found.status === 'LIVE' && found.placeKind === 'ROOM' ? (mostTickets(found) ?? 0) : 0), await hostFields(c, db, event, found.hostId));
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
     const banner = await bannerFor(db, event.bannerFileId, me, found.bannerFileId);
     if (!banner) return c.json(invalid({banner: BANNER_GONE}), 422);
@@ -229,11 +240,16 @@ export const eventAdminRoutes = new Hono()
           if (kept[i]) await tx.eventTicketKind.update({where: {id: kept[i]!}, data: kindRow(k, i), select: {id: true}});
           else await tx.eventTicketKind.create({data: {...kindRow(k, i), eventId: found.id}, select: {id: true}});
         }
+        // A new start has a reminder of its own. Not when it is so near that the email about the new time, or the ticket, just came.
+        const near = event.live && event.startsAt.getTime() <= Date.now() + 86_400_000;
+        const newStart = now.startsAt.getTime() !== event.startsAt.getTime();
+        const reminded = near && (newStart || now.status !== 'LIVE') ? {remindedAt: new Date()} : newStart ? {remindedAt: null} : {};
         await tx.event.update({
           where: {id: found.id},
-          data: {...scalars(event), ...banner, ...(moved ? {version: {increment: 1}} : {}), ...(newRoom ? {meetingId: null} : {}), agenda: {create: agendaRows(event)}},
+          data: {...scalars(event), ...banner, ...(moved ? {version: {increment: 1}} : {}), ...(newRoom ? {meetingId: null} : {}), ...reminded, agenda: {create: agendaRows(event)}},
           select: {id: true},
         });
+        await blockHost(tx, found.id);
         return {moved, room: newRoom ? now.meetingId : null, notice: holders.length ? await startNotice(tx, {id: found.id, title: event.title}, 'moved', me) : null};
       }, DATA);
     } catch (error) {
@@ -286,6 +302,7 @@ export const eventAdminRoutes = new Hono()
         await tx.eventSignup.updateMany({where: {eventId: found.id, status: {in: ['CONFIRMED', 'HELD']}}, data: {status: 'CANCELLED', cancelReason: 'event', cancelledAt: now, holdExpiresAt: null, tell: null, tellAt: null}});
         const owed = await tx.sale.updateMany({where: {eventSignup: {eventId: found.id, cancelReason: 'event'}, status: 'PAID'}, data: {needsRefund: true}});
         await tx.event.update({where: {id: found.id}, data: {status: 'CANCELLED', cancelledAt: now, version: {increment: 1}, meetingId: null}, select: {id: true}});
+        await blockHost(tx, found.id);
         return {notice, owed: owed.count, room};
       }, {timeout: 30_000});
     } catch (error) {
@@ -305,7 +322,8 @@ export const eventAdminRoutes = new Hono()
     const db = c.var.db;
     const found = await db.event.findFirst({where: await reach(c, PERMISSIONS.APPOINTMENT_MANAGE), select: {id: true}});
     if (!found) return noEvent(c);
-    const last = await db.campaign.findFirst({where: {eventId: found.id}, orderBy: {id: 'desc'}, select: {id: true}});
+    const last = await db.campaign.findFirst({where: {eventId: found.id}, orderBy: {id: 'desc'}, select: {id: true, eventNotice: true, event: {select: {startsAt: true}}}});
+    if (last?.eventNotice === 'reminder' && last.event && last.event.startsAt <= new Date()) return c.json(problem('over', 'This event has started, so a reminder is too late.'), 409);
     // Its parts keep their keys: nobody gets it twice.
     const done = last ? await db.campaign.updateMany({where: {id: last.id, status: 'stopped', recipients: {some: {status: 'waiting'}}}, data: {status: 'sending', problem: null, finishedAt: null, tries: 0, nextAt: new Date()}}) : null;
     if (!done?.count) return c.json(problem('nothing_left', 'There is nothing left to send.'), 409);

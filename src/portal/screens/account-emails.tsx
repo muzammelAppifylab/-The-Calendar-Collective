@@ -16,14 +16,14 @@ export function EmailChoices() {
     onError: error => toast.danger(error.message),
   });
   if (query.error || !query.data) return <Card title="Emails">{query.error ? <ErrorNote error={query.error} /> : <LoadingBlock rows={4} />}</Card>;
-  const {choices, news} = query.data;
+  const {choices, ratings, news} = query.data;
   const saving = (key: string) => save.isPending && save.variables !== undefined && key in save.variables;
   return (
     <>
       {choices && (
-        <Card title="Emails about your bookings" description="A booking handed to you, a new address, and a refund that is owed always reach you.">
+        <Card title="Emails about your bookings" description="These always reach you: a booking handed to you or to somebody else, a new address, phone number or joining link, and a refund that is owed.">
           <div className="form-stack">
-            {([...NOTICE_TOPICS, 'monthly'] as const).map(key => (
+            {([...NOTICE_TOPICS, 'monthly'] as const).filter(key => key !== 'lowRating' || ratings).map(key => (
               <Switch key={key} label={NOTICE_LABELS[key].title} description={NOTICE_LABELS[key].description} checked={choices[key]} pending={saving(key)} onChange={on => save.mutate({[key]: on})} />
             ))}
           </div>

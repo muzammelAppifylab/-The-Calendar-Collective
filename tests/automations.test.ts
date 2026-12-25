@@ -1,7 +1,10 @@
 import {describe, expect, it} from 'vitest';
 
-import {type ConditionFacts, conditionsMet, describeConditions, describeWhen, parseConditions, templateProblem} from '../src/lib/automations';
-import {noticePlan, noticeVerdict} from '../src/server/automations';
+import {type ConditionFacts, conditionsMet, DEFAULT_TEXTS, describeConditions, describeWhen, offsetUnit, parseConditions, READY_TEXTS, templateProblem, TRIGGERS} from '../src/lib/automations';
+import {BUILT_IN_EMAILS, EMAIL_GROUPS, secondEmail} from '../src/lib/built-in-emails';
+import {LANGS} from '../src/lib/i18n/languages';
+import {noticePlan, noticeVerdict, ruleText} from '../src/server/automations';
+import {clientLanguage} from '../src/server/client-language';
 import {parseRule} from '../src/server/routes/automations';
 
 /** Automations' pure parts (step 2.2): tags, which triggers a booking's state arms, when a claimed notice goes. */
@@ -89,7 +92,62 @@ describe('parseRule', () => {
   });
 });
 
+describe('what a new automation starts with', () => {
+  const booking = {firstName: 'Ana', lastName: ''};
+  const tags = (text: string) => [...text.matchAll(/\{\{\s*(\w+)\s*\}\}/g)].map(m => m[1]).sort();
+
+  it('fits its moment and its reader, and only holds tags we know', () => {
+    for (const trigger of TRIGGERS)
+      for (const reader of ['guest', 'host'] as const) {
+        const {subject, body} = READY_TEXTS[reader][trigger];
+        expect([templateProblem(subject), templateProblem(body), subject.length <= 150], `${reader} ${trigger}`).toEqual([null, null, true]);
+      }
+    expect(READY_TEXTS.guest.before_start).toBe(DEFAULT_TEXTS.guest);
+    expect(new Set(TRIGGERS.map(t => READY_TEXTS.guest[t].body)).size).toBe(TRIGGERS.length);
+    expect(new Set(TRIGGERS.map(t => READY_TEXTS.host[t].subject)).size).toBe(TRIGGERS.length);
+  });
+
+  it('reaches each client in their own language while nobody rewrote it, with the same tags', () => {
+    for (const trigger of TRIGGERS) {
+      const rule = {recipient: 'guest', ...READY_TEXTS.guest[trigger]};
+      expect(ruleText({rule, booking}, clientLanguage('en'))).toEqual({subject: rule.subject, body: rule.body, written: 'en'});
+      for (const lang of LANGS.filter(l => l !== 'en')) {
+        const said = ruleText({rule, booking}, clientLanguage(lang));
+        expect([said.written, tags(said.subject), tags(said.body)], `${lang} ${trigger}`).toEqual([lang, tags(rule.subject), tags(rule.body)]);
+        expect([said.subject === rule.subject, said.body === rule.body], `${lang} ${trigger}`).toEqual([false, false]);
+      }
+    }
+    // The reminder's words on another moment (as they were made before) are still ours; the owner's own never change.
+    expect(ruleText({rule: {recipient: 'guest', ...DEFAULT_TEXTS.guest}, booking}, clientLanguage('es')).subject).toBe('Recordatorio: {{event}}');
+    expect(ruleText({rule: {recipient: 'guest', subject: 'Mine', body: READY_TEXTS.guest.ended.body}, booking}, clientLanguage('de'))).toEqual({subject: 'Mine', body: 'Guten Tag {{invitee_name}},\n\nVielen Dank für Ihren Termin: {{event}}.', written: 'de'});
+  });
+});
+
+describe('the emails a booking sends by itself', () => {
+  const on = {cancelled: true, noShow: true};
+  const rule = (trigger: (typeof TRIGGERS)[number], recipient: 'guest' | 'host' | 'address' = 'guest', offsetMin = 0) => ({trigger, recipient, offsetMin});
+
+  it('every moment is in one group, and every group has a place for ours', () => {
+    expect(EMAIL_GROUPS.flatMap(g => g.triggers).sort()).toEqual([...TRIGGERS].sort());
+    expect(EMAIL_GROUPS.every(g => BUILT_IN_EMAILS.some(b => b.group === g.value))).toBe(true);
+  });
+
+  it('says when an own email would be the second one for the same person', () => {
+    expect(secondEmail(rule('booked'), on)).toContain('confirmation');
+    expect(secondEmail(rule('cancelled', 'host'), on)).toContain('Cancelled');
+    // Nothing of ours goes then, or not to them, or much earlier.
+    expect([secondEmail(rule('ended'), on), secondEmail(rule('no_show', 'host'), on), secondEmail(rule('booked', 'address'), on), secondEmail(rule('booked', 'guest', 1440), on)]).toEqual([null, null, null, null]);
+    // The client's is turned off; the hosts' has no switch.
+    expect([secondEmail(rule('cancelled'), {...on, cancelled: false}), secondEmail(rule('no_show'), {...on, noShow: false})]).toEqual([null, null]);
+    expect(secondEmail(rule('cancelled', 'host'), {...on, cancelled: false})).not.toBeNull();
+  });
+});
+
 describe('describeWhen', () => {
+  it('shows minutes in the biggest unit that says them whole', () => {
+    expect([0, 5, 60, 90, 120, 1440, 2880, 1500].map(offsetUnit)).toEqual([1, 1, 60, 1, 60, 1440, 1440, 60]);
+  });
+
   it('says when in words', () => {
     expect(describeWhen({trigger: 'before_start', offsetMin: 60})).toBe('1 hour before it starts');
     expect(describeWhen({trigger: 'before_start', offsetMin: 2880})).toBe('2 days before it starts');

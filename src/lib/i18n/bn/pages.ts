@@ -16,7 +16,6 @@ export const pages: Same<typeof source> = {
   'word.when': 'কখন',
   'word.where': 'কোথায়',
   'word.with': 'সঙ্গে',
-  'kind.magic': 'Magic Slot',
   'kind.group': 'গ্রুপ সেশন',
   'kind.one': 'একক সেশন',
 
@@ -56,6 +55,9 @@ export const pages: Same<typeof source> = {
   'form.nameLabel': 'আপনার নাম',
   'form.yourEmail': 'আপনার ইমেইল',
   'unfinished.offer': 'বুকিং শেষ না করলে আমাকে একবার ইমেইল করুন।',
+  'text.me': 'আমাকে এসএমএসে মনে করিয়ে দিন',
+  'text.number': 'মোবাইল নম্বর',
+  'text.hint': 'দেশের কোডসহ লিখুন, যেমন +880। এসএমএস বন্ধ করতে যেকোনো এসএমএসের উত্তরে STOP লিখুন। আপনার মোবাইল অপারেটর এসএমএসের জন্য টাকা কাটতে পারে।',
   'news.default': 'আমাকে খবর ও অফার ইমেইল করুন। যেকোনো সময় আমি তা বন্ধ করতে পারব।',
 
   'package.title': 'আপনার আগাম মূল্য দেওয়া অ্যাপয়েন্টমেন্ট আছে',
@@ -74,6 +76,9 @@ export const pages: Same<typeof source> = {
   'pay.later': 'এখন কিছু দিতে হবে না: সেখানে গিয়ে টাকা দেবেন।',
   'pay.how': 'কীভাবে টাকা দিতে চান?',
   'pay.toPay': 'সেখানে গিয়ে দিতে হবে: {amount}',
+  'coupon.have': 'আমার কাছে একটি কোড আছে',
+  'coupon.label': 'কোড',
+  'coupon.use': 'কোড ব্যবহার করুন',
 
   'guests.add': '{@Guests} যোগ করুন',
   'guests.emails': '{@Guests}দের ইমেইল',

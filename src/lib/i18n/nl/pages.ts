@@ -16,7 +16,6 @@ export const pages: Same<typeof source> = {
   'word.when': 'Wanneer',
   'word.where': 'Waar',
   'word.with': 'Met',
-  'kind.magic': 'Magic Slot',
   'kind.group': 'Groepssessie',
   'kind.one': 'Individueel',
 
@@ -56,6 +55,9 @@ export const pages: Same<typeof source> = {
   'form.nameLabel': 'Uw naam',
   'form.yourEmail': 'Uw e-mail',
   'unfinished.offer': 'Stuur mij één e-mail als ik mijn boeking niet afrond.',
+  'text.me': 'Stuur mij een herinnering per sms',
+  'text.number': 'Mobiel nummer',
+  'text.hint': 'Met uw landnummer, zoals +31. Beantwoord een sms met STOP om er geen meer te krijgen. Uw provider kan kosten rekenen voor sms.',
   'news.default': 'Mail mij nieuws en aanbiedingen. Ik kan me altijd weer afmelden.',
 
   'package.title': 'U hebt vooraf betaalde afspraken',
@@ -74,6 +76,9 @@ export const pages: Same<typeof source> = {
   'pay.later': 'U hoeft nu niets te betalen: u betaalt op locatie.',
   'pay.how': 'Hoe wilt u betalen?',
   'pay.toPay': 'Te betalen op locatie: {amount}',
+  'coupon.have': 'Ik heb een code',
+  'coupon.label': 'Code',
+  'coupon.use': 'Code gebruiken',
 
   'guests.add': '{@Guests} toevoegen',
   'guests.emails': 'E-mailadressen van uw {@guests}',

@@ -5,6 +5,7 @@ import {CONTACT_LIMITS as L, type ContactCard, type ContactReminder, type TodoIt
 import {ApiError} from '../api';
 import {formatWhen, localDateKey} from '../booking-shared';
 import {contactApi, contactSetupQuery, todoQuery} from '../contact-api';
+import {ItemForm} from './contact-setup';
 import {Badge, Button, Card, Checkbox, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, useConfirm, useForm, useToast} from '../ui';
 
 /** The parts of a contact staff write themselves (the drawer of contacts.tsx), and "To do". */
@@ -19,17 +20,29 @@ const useSaved = () => {
 };
 
 /** The lists they are on: a tick saves at once. */
-export function ListsCard({id, card}: {id: string; card: ContactCard}) {
+export function ListsCard({id, card, canSetUp}: {id: string; card: ContactCard; canSetUp: boolean}) {
   const saved = useSaved();
   const toast = useToast();
   const setup = useQuery(contactSetupQuery);
   const put = useMutation({mutationFn: ({list, on}: {list: number; on: boolean}) => contactApi.onList(id, list, on), onSuccess: saved, onError: error => toast.danger(error.message)});
+  const [adding, setAdding] = useState(false);
   const lists = setup.data?.lists ?? [];
-  if (!lists.length) return null;
+  const canAdd = canSetUp && card.canEdit && Boolean(setup.data) && lists.length < L.lists;
+  if (!lists.length && !canAdd) return null;
   const on = lists.filter(l => card.lists.includes(l.id));
   return (
-    <Card title="Lists">
-      {card.canEdit ? (
+    <Card
+      title="Lists"
+      description={lists.length ? undefined : 'Put people in groups of your own, like “VIP” or “Winter course”.'}
+      actions={
+        canAdd && (
+          <Button variant="secondary" size="sm" icon="plus" onClick={() => setAdding(true)}>
+            New list
+          </Button>
+        )
+      }>
+      {adding && <ItemForm part="lists" item={null} onAdded={list => put.mutate({list, on: true})} onClose={() => setAdding(false)} />}
+      {!lists.length ? null : card.canEdit ? (
         <div className="contact-lists">
           {lists.map(l => (
             <Checkbox key={l.id} label={l.name} checked={card.lists.includes(l.id)} disabled={put.isPending} onChange={checked => put.mutate({list: l.id, on: checked})} />

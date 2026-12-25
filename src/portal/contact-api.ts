@@ -51,6 +51,7 @@ export const contactApi = {
   edit: (id: string, body: CardPatch) => send<Done>('PATCH', `/${id}/card`, body),
   favourite: (id: string, on: boolean) => send<Done>('PUT', `/${id}/favourite`, {on}),
   onList: (id: string, list: number, on: boolean) => send<Done>('PUT', `/${id}/lists/${list}`, {on}),
+  manyOnList: (list: number, ids: string[]) => send<{added: number}>('POST', `/lists/${list}`, {ids}),
   notes: (id: string, cursor?: string) => get<NotesPage>(`/${id}/notes${after(cursor)}`),
   addNote: (id: string, body: string) => send<{id: number}>('POST', `/${id}/notes`, {body}),
   deleteNote: (id: string, note: number) => send<Done>('DELETE', `/${id}/notes/${note}`),

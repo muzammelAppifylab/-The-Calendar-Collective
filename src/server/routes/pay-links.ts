@@ -134,7 +134,7 @@ export const payRoutes = new Hono()
 /* --------------------------------- staff --------------------------------- */
 
 /** `site:payments:view` or `:manage`: may look. */
-const canSee = createMiddleware<{Variables: {viewer: Viewer}}>(async (c, next) => {
+export const canSee = createMiddleware<{Variables: {viewer: Viewer}}>(async (c, next) => {
   if ((await can(c, PERMISSIONS.PAYMENTS_VIEW)) || (await can(c, PERMISSIONS.PAYMENTS_MANAGE))) return next();
   return forbidden(c);
 });
@@ -164,7 +164,7 @@ const stopBody = validator('json', (value, c) => {
   return typeof stopped === 'boolean' ? {stopped} : c.json(invalid({stopped: 'Say whether it is stopped.'}), 422);
 });
 
-export const saleSelect = {id: true, amountMinor: true, currency: true, email: true, paidAt: true, needsRefund: true, refundedAt: true} as const;
+export const saleSelect = {id: true, amountMinor: true, currency: true, email: true, paidAt: true, needsRefund: true, refundedAt: true, partRefundMinor: true} as const;
 /** One payment as staff see it; the payer's address in full only for who may see addresses. */
 export const saleItem = (s: Prisma.SaleGetPayload<{select: typeof saleSelect}>, fullEmails: boolean): SaleItem => ({
   id: s.id,
@@ -173,6 +173,7 @@ export const saleItem = (s: Prisma.SaleGetPayload<{select: typeof saleSelect}>, 
   paidAt: s.paidAt?.toISOString() ?? null,
   needsRefund: s.needsRefund,
   refundedAt: s.refundedAt?.toISOString() ?? null,
+  partRefund: s.partRefundMinor && !s.refundedAt ? {amountMinor: s.partRefundMinor, currency: s.currency} : null,
 });
 
 type LinkSqlRow = {id: number; title: string; price_key: string; email: string | null; reusable: boolean; valid_until: Date | null; closed_at: Date | null; sent_at: Date | null; created_at: Date; paid: number; refunded: number; owed: boolean};

@@ -113,7 +113,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
   const ids = {} as {
     ownerAppointment: number;
     hostAppointment: number;
-    magic: number;
+    unlisted: number;
     ownerSchedule: number;
     hostSchedule: number;
     ownerTimeOff: number;
@@ -143,7 +143,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       return (r.json[key] as {id: number}).id;
     };
     ids.ownerAppointment = await made(owner.post('/site-api/appointments/manage', appointment()), 'appointment');
-    ids.magic = await made(owner.post('/site-api/appointments/manage', appointment({type: 'MAGIC_SLOT', title: 'Embed me'})), 'appointment');
+    ids.unlisted = await made(owner.post('/site-api/appointments/manage', appointment({visibility: 'UNLISTED', title: 'Embed me'})), 'appointment');
     ids.hostAppointment = await made(host.post('/site-api/appointments/manage', appointment({title: 'Host call'})), 'appointment');
     ids.ownerSchedule = await made(owner.post('/site-api/schedules', schedule()), 'schedule');
     ids.hostSchedule = await made(host.post('/site-api/schedules', schedule({name: 'Host hours'})), 'schedule');
@@ -205,12 +205,11 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       '/site-api/auth/two-factor',
       '/site-api/booking-settings/email',
       '/site-api/booking-settings/meetings',
-      // Appointments (+ the appointment form, Magic Slot embeds, host limits, single-use links)
+      // Appointments (+ the appointment form, host limits, single-use links)
       '/site-api/appointments/manage',
-      '/site-api/appointments/manage?type=MAGIC_SLOT',
       `/site-api/appointments/manage/${ids.ownerAppointment}`,
       `/site-api/appointments/manage/${ids.hostAppointment}`,
-      `/site-api/appointments/manage/${ids.magic}`,
+      `/site-api/appointments/manage/${ids.unlisted}`,
       '/site-api/appointments/host-limits',
       `/site-api/appointments/host-limits?hostId=${hostId}`,
       `/site-api/one-off-links?appointmentId=${ids.ownerAppointment}`,
@@ -229,6 +228,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       // Your page
       '/site-api/hosts/manage',
       `/site-api/hosts/manage?hostId=${hostId}`,
+      '/site-api/hosts/manage/people',
       // Bookings, Contacts, Analytics
       '/site-api/bookings/admin',
       '/site-api/bookings/admin/attention',
@@ -266,7 +266,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
 
     // Read is "all": every host's rows, not only the demo's (it has none).
     const appointments = (await demo.get('/site-api/appointments/manage')).json.items as {id: number}[];
-    expect(appointments.map(a => a.id).sort()).toEqual([ids.ownerAppointment, ids.magic, ids.hostAppointment].sort());
+    expect(appointments.map(a => a.id).sort()).toEqual([ids.ownerAppointment, ids.unlisted, ids.hostAppointment].sort());
     expect(((await demo.get(`/site-api/schedules?ownerId=${hostId}`)).json.items as {id: number}[]).map(s => s.id)).toEqual([ids.hostSchedule]);
     expect(((await demo.get(`/site-api/time-off?hostId=${ownerId}`)).json.items as {note: string}[]).map(t => t.note)).toEqual(['Owner off']);
     expect(((await demo.get('/site-api/automations')).json.items as {id: number}[]).map(r => r.id)).toEqual([ids.globalRule]);
@@ -284,13 +284,13 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
     const before = await snapshot();
     const secret = (await db.webhookSubscription.findUniqueOrThrow({where: {id: ids.webhook}, select: {secret: true}})).secret;
     const writes: [string, string, unknown?][] = [
-      // Appointments, the form, Magic Slot embeds, host limits
+      // Appointments, the form, host limits
       ['POST', '/site-api/appointments/manage', appointment({title: 'Demo call'})],
-      ['POST', '/site-api/appointments/manage', appointment({type: 'MAGIC_SLOT', title: 'Demo embed'})],
+      ['POST', '/site-api/appointments/manage', appointment({visibility: 'UNLISTED', title: 'Demo embed'})],
       ['PATCH', `/site-api/appointments/manage/${ids.ownerAppointment}`, {title: 'Changed by the demo'}],
-      ['PATCH', `/site-api/appointments/manage/${ids.magic}`, {title: 'Changed by the demo'}],
+      ['PATCH', `/site-api/appointments/manage/${ids.unlisted}`, {title: 'Changed by the demo'}],
       ['DELETE', `/site-api/appointments/manage/${ids.hostAppointment}`],
-      ['DELETE', `/site-api/appointments/manage/${ids.magic}`],
+      ['DELETE', `/site-api/appointments/manage/${ids.unlisted}`],
       ['PUT', '/site-api/appointments/host-limits', {maxPerDay: 3, maxPerWeek: null, maxPerMonth: null}],
       ['PUT', '/site-api/appointments/host-limits', {hostId, maxPerDay: 3, maxPerWeek: null, maxPerMonth: null}],
       // Contacts: the card, notes, reminders, favourites, lists, import, deals, the setup

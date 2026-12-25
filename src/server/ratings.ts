@@ -8,6 +8,7 @@ import type {PrismaClient} from '../platform/db';
 import type {AnalyticsScope} from './analytics';
 import {hostOfSql} from './booking-queries';
 import {formatWhen, sendNotice, signedToken} from './booking-notices';
+import {wantsNotice} from './notice-choices';
 import {withOwnerAddress} from './owner-address';
 import {signedId} from './pay-links';
 import {peopleOf} from './reach';
@@ -78,7 +79,8 @@ export async function saveRating(db: Pick<PrismaClient, '$executeRaw'>, bookingI
 const PER_RUN = 20;
 
 /**
- * Tells a visit's hosts of a low rating, once (`told_at`), never with the comment: that stays behind the sign-in. Claimed
+ * Tells a visit's hosts of a low rating, once (`told_at`), never with the comment: that stays behind the sign-in. Not a host
+ * who turned these off (Your account › Emails). Claimed
  * before it is sent, so the request and the cleanup never both tell. `bookingId`: just now; without it, the ones that did
  * not go out before.
  */
@@ -99,7 +101,8 @@ export async function tellLowRatings(db: PrismaClient, bookingId?: number): Prom
   });
   const hostIdsOf = (b: (typeof bookings)[number]) => [...new Set([b.hostId ?? b.appointment.hostId, ...b.hosts.map(h => h.hostId)])].filter((id): id is number => typeof id === 'number' && id > 0);
   const ids = [...new Set(bookings.flatMap(hostIdsOf))];
-  const [users, settings] = await Promise.all([
+  const [wants, users, settings] = await Promise.all([
+    wantsNotice(db, ids),
     ids.length ? db.user.findMany({where: {id: {in: ids}, status: 'active'}, select: {id: true, email: true}, take: ids.length}) : [],
     db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, contactEmail: true}}),
   ]);
@@ -108,7 +111,7 @@ export async function tellLowRatings(db: PrismaClient, bookingId?: number): Prom
   for (const b of bookings) {
     const hosts = hostIdsOf(b).flatMap(id => (address.get(id) ? [{id, to: address.get(id)!}] : []));
     // No host to reach: the business.
-    const people = hosts.length ? hosts : [{id: 0, to: settings?.ownerEmail ?? settings?.contactEmail ?? ''}];
+    const people = hosts.length ? hosts.filter(h => wants(h.id, 'lowRating')) : [{id: 0, to: settings?.ownerEmail ?? settings?.contactEmail ?? ''}];
     try {
       for (const p of people) {
         await sendNotice({
@@ -133,14 +136,18 @@ export async function tellLowRatings(db: PrismaClient, bookingId?: number): Prom
 const publicKey = (appointmentId: number) => `appointment:${appointmentId}:rating:v1`;
 export const clearPublicRating = (appointmentId: number) => cache.del(publicKey(appointmentId));
 
-/** A service's average for its booking page: null below `publicFrom` ratings. Visits that still count, and never a comment. */
+/**
+ * A service's average for its booking page: null until `publicFrom` different clients rated it (one who comes back and rates
+ * again is one client; an erased one is nobody any more). Visits that still count, and never a comment.
+ */
 export async function publicRating(db: Pick<PrismaClient, '$queryRaw'>, appointmentId: number): Promise<PublicRating | null> {
   const {rating} = await cache.getOrSet(publicKey(appointmentId), 3600, async () => {
-    const [row] = await db.$queryRaw<{average: number | null; count: number}[]>`
-      SELECT round(avg(r."stars"), 1)::float8 AS "average", count(*)::int AS "count"
-      FROM "booking_ratings" r JOIN "bookings" b ON b."id" = r."booking_id" AND b."status" = 'CONFIRMED'
+    const [row] = await db.$queryRaw<{average: number | null; count: number; clients: number}[]>`
+      SELECT round(avg(r."stars"), 1)::float8 AS "average", count(*)::int AS "count",
+        count(DISTINCT COALESCE(b."email", lower(u."email"), b."user_id"::text))::int AS "clients"
+      FROM "booking_ratings" r JOIN "bookings" b ON b."id" = r."booking_id" AND b."status" = 'CONFIRMED' LEFT JOIN "users" u ON u."id" = b."user_id"
       WHERE r."appointment_id" = ${appointmentId}`;
-    return {rating: row && row.average !== null && row.count >= L.publicFrom ? {average: row.average, count: row.count} : null};
+    return {rating: row && row.average !== null && row.clients >= L.publicFrom ? {average: row.average, count: row.count} : null};
   });
   return rating;
 }

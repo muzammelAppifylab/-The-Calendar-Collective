@@ -451,7 +451,7 @@
   }
 }
 
-/* ================================================ Magic Slot embeds ==
+/* ================================================ embed code ==
  * Zapier's share / settings pattern: a settings panel on the left in grouped
  * sections; on the right a code field with its own bar (label + Copy), then
  * the preview. The right column stays in view while the options scroll.
@@ -595,17 +595,35 @@
   }
 }
 
-/* ================================================== Automations ==
- * The variables list in the rule drawer, and the preview's plain text (the drawer is drawn outside the
- * screen, so these are named, not scoped to `.screen-automations`).
+/* ================================================== Emails ==
+ * The lists by moment, and what is in the drawer of one email (drawn outside the screen, so these are named, not scoped).
  */
 
-.automation-variables {
+.booking-emails {
   display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  gap: var(--space-5);
+}
+
+.booking-email-line {
+  display: block;
+}
+
+/* The same moment and state under one another in every group. */
+.booking-emails .data-table th:first-child {
+  width: 38%;
+}
+
+.insert-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.form-stack .input-with-unit {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(7rem, auto);
+  gap: var(--space-2);
 }
 
 .automation-preview {

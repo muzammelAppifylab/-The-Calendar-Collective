@@ -4,31 +4,16 @@ import {postJson} from './form';
 import {languageHeader} from './i18n/page';
 
 /** BROWSER: "Email me once if I don't finish booking" (src/server/unfinished.ts). The booking goes on whatever comes of it. */
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-
+/** Shown once the page knows the client is signed in: their address is theirs, a typed one could be anybody's. */
 export function offerReminder(form: HTMLFormElement, slug: string): void {
   const box = form.querySelector<HTMLInputElement>('[data-unfinished]');
-  if (!box) return;
+  const field = form.querySelector<HTMLElement>('[data-unfinished-field]');
+  if (!box || !field) return;
+  field.hidden = false;
   const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
-  /** The address the server was last told of. */
-  let told: string | null = null;
-  const send = (on: boolean, email: string) =>
-    void postJson(siteFetch, '/site-api/unfinished-bookings', {appointment: slug, on, email, firstName: value('firstName'), lastName: value('lastName')}, languageHeader()).catch(() => {});
-  const tell = () => {
-    // A signed-in client has no address to type: theirs is known.
-    const typed = form.querySelector<HTMLElement>('[data-bk-guest]')?.hidden ? '' : value('email').toLowerCase();
-    const ready = typed ? EMAIL_RE.test(typed) : Boolean(form.querySelector<HTMLElement>('[data-bk-guest]')?.hidden);
-    if (box.checked && ready && told !== typed) {
-      if (told) send(false, told);
-      send(true, typed);
-      told = typed;
-    } else if (!box.checked && told !== null) {
-      send(false, told);
-      told = null;
-    }
-  };
-  box.addEventListener('change', tell);
-  (form.elements.namedItem('email') as HTMLInputElement | null)?.addEventListener('change', tell);
+  box.addEventListener('change', () => {
+    void postJson(siteFetch, '/site-api/unfinished-bookings', {appointment: slug, on: box.checked, firstName: value('firstName'), lastName: value('lastName')}, languageHeader()).catch(() => {});
+  });
 }
 
 /** `#again=…`: stays in this browser until it is asked for, and leaves the address at once. */

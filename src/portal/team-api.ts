@@ -36,7 +36,7 @@ export const templateQuery = (id: number) => queryOptions({queryKey: ['templates
 export const teamUrl = (slug: string) => `${window.location.origin}/team/${encodeURIComponent(slug)}/`;
 
 /**
- * Whom the viewer may choose as a host. `all`: they may pick anybody (every active account, as before). Otherwise the people
+ * Whom the viewer may choose as a host. `all`: they may pick any host (everybody with a role that takes bookings). Otherwise the people
  * of the teams they are an admin of; no team = nobody to choose, and `canPick` is false. `data.users` has the shape the
  * pickers read. The server checks every choice again.
  */

@@ -24,6 +24,7 @@ export const scripts: Same<typeof source> = {
   'waiting.left': 'U staat niet meer op de wachtlijst',
   'waiting.leftText': 'We mailen u hier niet meer over.',
   'address.done': 'Dit adres krijgt e-mails over boekingen',
+  'news.done': 'U krijgt ons nieuws voortaan per e-mail',
 
   'start.tick': 'Vink dit vakje aan om verder te gaan.',
   'start.sending': 'Een ogenblik…',

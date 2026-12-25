@@ -4,7 +4,7 @@ import {type FormEvent, useState} from 'react';
 import {isAsked} from '../../lib/booking-page';
 import {type HistoryRow, ROUTING_LIMITS as L, type RoutingQuestion, type RoutingSummary} from '../../lib/routing';
 import {ApiError} from '../api';
-import {copyText, formatWhen} from '../booking-shared';
+import {copyText, formatWhen, saveBlob} from '../booking-shared';
 import {type HistoryFilter, routingApi, routingFormQuery, routingFormsQuery, routingHistoryQuery, routingNumbersQuery, startEmbed, startUrl} from '../routing-api';
 import {useMe} from '../shared';
 import {Badge, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, Select, useConfirm, useToast} from '../ui';
@@ -141,14 +141,7 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
   const rows = list.data?.pages.flatMap(page => page.items);
   const csv = useMutation({
     mutationFn: () => routingApi.csv(id, filter),
-    onSuccess: blob => {
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${form?.slug ?? 'form'}-answers.csv`;
-      a.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-    },
+    onSuccess: blob => saveBlob(blob, `${form?.slug ?? 'form'}-answers.csv`),
     onError: error => toast.danger(error.message),
   });
   const columns: Column<HistoryRow>[] = [

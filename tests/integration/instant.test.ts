@@ -6,7 +6,7 @@ import {connectCleanup} from '../../src/server/connect';
 import {runEffectsJob} from '../../src/server/effects';
 import {addDays} from '../../src/server/slots';
 import {offerTimes, waitlistCleanup, waitPath} from '../../src/server/waitlist';
-import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, meetingMode, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** "Talk now" (K5): the first host to answer gets it, once. The waiting list (K15): one time, one person, one email, in order. */
 type Json = Record<string, any>;
@@ -72,6 +72,26 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
       expect(await mine()).toMatchObject({until: null});
       expect(await available()).toBe(false);
       expect((await host.post(`/site-api/bookings/admin/${b.id}/meeting/start`)).status).toBe(200);
+    });
+
+    it('without a meetings package nobody can be available, and nobody is booked or emailed', async () => {
+      await service({connectNow: true});
+      await on();
+      await ask();
+      const id = (await mine()).requests[0].id;
+      meetingMode.current = 'needs_package';
+      try {
+        const refused = await host.post(`/site-api/connect/requests/${id}/accept`);
+        expect([refused.status, refused.json.error]).toEqual([409, 'needs_package']);
+        expect([await db.booking.count(), emails.length]).toEqual([0, 0]);
+        // Still asking: the next host with a room can answer.
+        expect((await mine()).requests).toHaveLength(1);
+        await on(host, false);
+        expect((await on()).json.error).toBe('needs_package');
+        expect(await db.hostPresence.count()).toBe(0);
+      } finally {
+        meetingMode.current = 'ok';
+      }
     });
 
     it('ends when the dashboard is closed, the client leaves or nobody answers in time', async () => {

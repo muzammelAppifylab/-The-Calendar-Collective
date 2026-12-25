@@ -25,6 +25,7 @@ import Icon from '../../../components/home/Icon.astro';
 import Base from '../../../layouts/Base.astro';
 import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
+import {CLOCK, clockTag} from '../../../lib/i18n/dates';
 import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {Visits as VisitsAnswer} from '../../../lib/series';
 import {bookingIn, serviceIn} from '../../../lib/own-texts';
@@ -134,8 +135,8 @@ const ticket = (b: BookingView) => {
       return '';
     }
   };
-  const time = {hour: '2-digit', minute: '2-digit', hourCycle: 'h23'} as const;
-  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: t('when.range', {from: part(time), to: part(time, b.endsAt)})};
+  const clock = (at: string) => new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: b.timezone}).format(new Date(at));
+  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: t('when.range', {from: clock(b.startsAt), to: clock(b.endsAt)})};
 };
 const shown = booking ? ticket(booking) : null;
 // When the invitee's own changes close (the appointment's cutoff before the start), in the booking's zone.
@@ -167,7 +168,7 @@ const moveTo = cut(t('manage.moveTo', {when: SLOT}));
 const withHost = cut(t('done.with', {host: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={t(booking ? 'manage.title' : missing ? 'manage.notFound' : 'page.unavailable')} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language} languageSave={booking ? `/site-api/bookings/by-token/${token}/language` : undefined}>
+<Base site={site} viewer={viewer} title={t(booking ? 'manage.title' : missing ? 'manage.notFound' : 'page.unavailable')} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language} languageSave={booking ? `/site-api/bookings/by-token/${token}/language` : undefined}>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {

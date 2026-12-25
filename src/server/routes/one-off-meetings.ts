@@ -119,7 +119,7 @@ export const oneOffMeetingRoutes = new Hono().post(
     }
     const {id, slug, link} = done.value;
     if (!done.replayed) {
-      await audit(db, {actorUserId: me, action: 'appointment_created', target: ['appointment', id], meta: {type: 'STANDARD', assignment: 'SINGLE', oneOff: true, linkId: link}});
+      await audit(db, {actorUserId: me, action: 'appointment_created', target: ['appointment', id], meta: {assignment: 'SINGLE', oneOff: true, linkId: link}});
     }
     c.header('Cache-Control', 'private, no-store');
     const answer: OneOffMeeting = {id, slug, title: input.title!, path: linkPath(slug, token), expiresAt: expiresAt.toISOString()};

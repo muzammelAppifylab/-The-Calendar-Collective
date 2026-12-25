@@ -75,8 +75,8 @@ async function inTheWay(db: PrismaClient, a: LiveAppointment, host: number, star
       WHERE sh."host_id" = ${host} AND sh."expires_at" > now() AND sh."seat_key" <> ${seat} AND sh."blocked_from" < ${hi}::timestamptz AND sh."blocked_to" > ${lo}::timestamptz
       LIMIT 3)
     UNION ALL
-    (SELECT CASE WHEN bb."kind" = 1 THEN 'time_off' ELSE 'calendar' END, bb."starts_at", bb."ends_at",
-        CASE WHEN bb."kind" = 1 THEN bb."note" ELSE COALESCE(NULLIF(cc."label", ''), CASE WHEN ${whole} THEN cc."calendar_id" END) END, NULL, true
+    (SELECT CASE bb."kind" WHEN 1 THEN 'time_off' WHEN 3 THEN 'event' ELSE 'calendar' END, bb."starts_at", bb."ends_at",
+        CASE bb."kind" WHEN 1 THEN bb."note" WHEN 3 THEN (SELECT ev."title" FROM "events" ev WHERE ev."id" = bb."event_id") ELSE COALESCE(NULLIF(cc."label", ''), CASE WHEN ${whole} THEN cc."calendar_id" END) END, NULL, true
       FROM "busy_blocks" bb LEFT JOIN "connected_calendars" cc ON cc."id" = bb."calendar_ref"
       WHERE bb."host_id" = ${host} AND tstzrange(bb."starts_at", bb."ends_at") && tstzrange(${lo}::timestamptz, ${hi}::timestamptz) AND ${blocksService(a.id, Prisma.sql`bb`)}
       ORDER BY bb."starts_at" LIMIT 5)`;

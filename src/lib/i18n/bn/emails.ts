@@ -117,4 +117,17 @@ export const emails: Same<typeof source> = {
 
   'mail.reminder.subject': 'মনে করিয়ে দিচ্ছি: {title}',
   'mail.reminder': 'আপনার বুকিংয়ের কথা মনে করিয়ে দিচ্ছি: {title}।',
+
+  'mail.ready.booked': 'বুক করার জন্য ধন্যবাদ: {title}।',
+  'mail.ready.start.subject': 'এখনই শুরু হচ্ছে: {title}',
+  'mail.ready.start': 'আপনার বুকিং এখনই শুরু হচ্ছে: {title}।',
+  'mail.ready.thanks.subject': 'ধন্যবাদ: {title}',
+  'mail.ready.thanks': 'আসার জন্য ধন্যবাদ: {title}।',
+  'mail.ready.paid.subject': 'পেমেন্ট পেয়েছি: {title}',
+  'mail.ready.paid': 'আমরা আপনার পেমেন্ট পেয়েছি: {title}। ধন্যবাদ!',
+  'mail.ready.guests': 'আপনার বুকিংয়ের {@guests} তালিকা বদলেছে: {title}।',
+
+  'mail.news.yes': 'হ্যাঁ, আমাকে খবর ইমেইল করুন',
+
+  'sms.reminder': '{site}: {title}-এর কথা মনে করিয়ে দিচ্ছি, {when}। এসএমএস বন্ধ করতে STOP লিখে উত্তর দিন।',
 };

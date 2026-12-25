@@ -8,7 +8,7 @@ import {Button, Checkbox, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, No
 
 /**
  * "Add public holidays" on Availability: a country and years, the list with ticks, and the ticked ones become closed
- * dates of one schedule (`POST /site-api/schedules/:id/holidays`). A date the schedule already has is shown as done and
+ * dates of every schedule, or of one (`POST /site-api/schedules/:id/holidays`, once per schedule). A date a schedule already has is shown as done and
  * never added again. Holidays only some regions keep start without a tick.
  */
 
@@ -28,6 +28,9 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
   const toast = useToast();
   const thisYear = new Date().getFullYear();
   const [scheduleId, setScheduleId] = useState(0);
+  /** Into every schedule of this host: a holiday is one for all their hours. */
+  const [all, setAll] = useState(true);
+  const everywhere = all && schedules.length > 1;
   const [country, setCountry] = useState('');
   const [years, setYears] = useState<number[]>([]);
   /** What the host changed by hand, by date; else a whole-country holiday is ticked. */
@@ -37,14 +40,25 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
   const offered = useMemo(() => [...(countries.data?.countries ?? [])].map(value => ({value, label: countryName(value)})).sort((a, b) => a.label.localeCompare(b.label)), [countries.data]);
   const yearChoices = [thisYear, thisYear + 1, thisYear + 2].filter(y => countries.data && y >= countries.data.from && y <= countries.data.to);
   const list = useQuery({...holidaysQuery(country, years), enabled: open && Boolean(country) && years.length > 0});
-  const schedule = useQuery({...scheduleQuery(scheduleId), enabled: open && scheduleId > 0});
+  const schedule = useQuery({...scheduleQuery(scheduleId), enabled: open && scheduleId > 0 && !everywhere});
 
   const save = useMutation({
-    mutationFn: (dates: string[]) => hoursApi.addHolidays(scheduleId, dates),
+    // One after the other: a second press after a failure adds only what is missing.
+    mutationFn: async (dates: string[]) => {
+      let added = 0;
+      for (const id of everywhere ? schedules.map(s => s.id) : [scheduleId]) added = Math.max(added, (await hoursApi.addHolidays(id, dates)).added);
+      return {added};
+    },
+    onSettled: () => queryClient.invalidateQueries({queryKey: ['schedules']}),
     onSuccess: ({added}) => {
-      void queryClient.invalidateQueries({queryKey: ['schedules']});
+      const days = added === 1 ? '1 day' : `${added} days`;
+      if (everywhere) {
+        toast.success(added ? `${days} off added to all your schedules.` : 'Those days were already in your schedules.');
+        onClose();
+        return;
+      }
       const name = schedules.find(s => s.id === scheduleId)?.name ?? 'the schedule';
-      toast.success(added ? `${added === 1 ? '1 day' : `${added} days`} off added to “${name}”.` : 'Those days were already in this schedule.');
+      toast.success(added ? `${days} off added to “${name}”.` : 'Those days were already in this schedule.');
       onClose();
     },
   });
@@ -55,6 +69,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
     // Late in the year, the next one is what people came for.
     setYears(new Date().getMonth() >= 9 ? [thisYear, thisYear + 1] : [thisYear]);
     setTicks({});
+    setAll(true);
     save.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -75,7 +90,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
     }
     return [...out.values()];
   }, [list.data]);
-  const has = useMemo(() => new Set(schedule.data?.schedule.dateOverrides.map(o => o.date)), [schedule.data]);
+  const has = useMemo(() => new Set(everywhere ? [] : schedule.data?.schedule.dateOverrides.map(o => o.date)), [schedule.data, everywhere]);
   const ticked = (d: (typeof days)[number]) => !has.has(d.date) && (ticks[d.date] ?? d.regions === null);
   const chosen = days.filter(ticked).map(d => d.date);
   const free = days.filter(d => !has.has(d.date));
@@ -90,7 +105,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
       onClose={close}
       dismissible={!save.isPending}
       title="Add public holidays"
-      description="The days you tick become days off in one schedule. You can change or remove each of them there later."
+      description="The days you tick become days off in your schedules. You can change or remove each of them there later. Services with their own custom hours are not changed."
       onSubmit={event => {
         event.preventDefault();
         if (chosen.length && !tooMany) save.mutate(chosen);
@@ -100,7 +115,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
           <Button variant="secondary" onClick={close} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Adding…" disabled={!chosen.length || tooMany || !schedule.data || list.isPending}>
+          <Button type="submit" pending={save.isPending} pendingLabel="Adding…" disabled={!chosen.length || tooMany || (!everywhere && !schedule.data) || list.isPending}>
             {chosen.length ? `Add ${chosen.length} as days off` : 'Add as days off'}
           </Button>
         </>
@@ -111,9 +126,12 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
         <LoadingBlock rows={4} />
       ) : (
         <div className="form-stack">
-          <Field id="f-holiday-schedule" label="Schedule">
-            <Select id="f-holiday-schedule" value={String(scheduleId)} onChange={event => setScheduleId(Number(event.target.value))} options={schedules.map(s => ({value: String(s.id), label: s.name}))} />
-          </Field>
+          {schedules.length > 1 && <Checkbox label="Add to all schedules" description="A day a schedule already has stays as it is." checked={all} onChange={setAll} />}
+          {!everywhere && (
+            <Field id="f-holiday-schedule" label="Schedule">
+              <Select id="f-holiday-schedule" value={String(scheduleId)} onChange={event => setScheduleId(Number(event.target.value))} options={schedules.map(s => ({value: String(s.id), label: s.name}))} />
+            </Field>
+          )}
           <Field id="f-holiday-country" label="Country">
             <Select
               id="f-holiday-country"
@@ -134,7 +152,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
           {schedule.error && <ErrorNote error={schedule.error} title="The schedule could not load" />}
           {!country || !years.length ? null : list.error ? (
             <ErrorNote error={list.error} title="The holidays could not load" />
-          ) : list.isPending || schedule.isPending ? (
+          ) : list.isPending || (!everywhere && schedule.isPending) ? (
             <LoadingBlock rows={6} />
           ) : !days.length ? (
             <EmptyState icon="calendar" title="No holidays left in these years">

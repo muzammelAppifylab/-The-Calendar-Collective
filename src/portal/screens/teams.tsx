@@ -2,7 +2,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import {GROUP_LIMITS as L, type GroupDetail, type GroupInput, type GroupSummary} from '../../lib/groups';
-import {ApiError} from '../api';
+import {api, ApiError, read} from '../api';
 import {copyText} from '../booking-shared';
 import {useMe} from '../shared';
 import {groupPeopleQuery, groupQuery, groupsQuery, teamApi, teamUrl} from '../team-api';
@@ -35,6 +35,19 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
     if (person) setMembers([...members, {userId: person.id, name: person.name, canHost: person.canHost, isAdmin: false, active: true}]);
   };
   const stuck = members.filter(m => m.isAdmin && !m.canHost);
+  const abilities = useMe().data?.abilities;
+  const queryClient = useQueryClient();
+  const giveHost = useMutation({
+    mutationFn: async (ids: number[]) => {
+      for (const userId of ids) await read(api['role-access'][':slug'].members.$post({param: {slug: 'host'}, json: {userId}}));
+    },
+    onSuccess: (_answer, ids) => {
+      setMembers(members.map(m => (ids.includes(m.userId) ? {...m, canHost: true} : m)));
+      void queryClient.invalidateQueries({queryKey: ['groups', 'people']});
+      void queryClient.invalidateQueries({queryKey: ['roles']});
+      void queryClient.invalidateQueries({queryKey: ['users']});
+    },
+  });
   return (
     <fieldset className="form-section">
       <legend>People</legend>
@@ -70,8 +83,19 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
           </div>
         )}
         {stuck.length > 0 && (
-          <Notice tone="warning">{`${stuck.map(m => m.name).join(', ')} can’t see bookings yet, so being an admin here does nothing. Give them a role like Host first.`}</Notice>
+          <Notice
+            tone="warning"
+            action={
+              abilities?.updateUsers && (
+                <Button size="sm" variant="secondary" pending={giveHost.isPending} pendingLabel="Saving…" onClick={() => giveHost.mutate(stuck.map(m => m.userId))}>
+                  Give the Host role
+                </Button>
+              )
+            }>
+            {`${stuck.map(m => m.name).join(', ')} can’t see bookings yet, so being an admin here does nothing without a role like Host.`}
+          </Notice>
         )}
+        {giveHost.error && <ErrorNote error={giveHost.error} title="The role was not given" />}
         {error && (
           <p className="field-error" role="alert">
             {error}

@@ -8,7 +8,6 @@ import {
   ANSWER_LINE_MAX,
   ANSWER_NUMBER_RE,
   ANSWER_URL_RE,
-  APPOINTMENT_TYPES,
   type BookingAnswer,
   type CalendarBookings,
   type ComingBooking,
@@ -36,7 +35,6 @@ import {
   PRICE_KEY_RE,
   type SlotsAnswer,
   SLUG_RE,
-  type AppointmentType,
   isRotating,
 } from '../../lib/booking';
 import {STATS_TIMEZONE} from '../../lib/analytics';
@@ -75,6 +73,7 @@ import {isBlocked} from '../blocked';
 import {claimCookie, claimedBooking} from '../claims';
 import {answerIn, answerWith, bookingLanguage, english, localeOf} from '../client-language';
 import {sayYes} from '../consents';
+import {keepNewsTick} from '../news-link';
 import {needsApproval} from '../../lib/approval';
 import {formatMoney} from '../../lib/format';
 import {isLang, languageOf, offered, offeredOne, SOURCE} from '../../lib/i18n/languages';
@@ -84,6 +83,9 @@ import {type Due, dueOf, dueText, refundOwed} from '../booking-money';
 import {addDays, bookingSpan, daysBetween, dateIn, freeHostsAt, freeRotatingAt, groupByDate, hasLimit, hasMinuteLimit, isCalendarDate, isStart, isTimeZone, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
 import {packageProblem, takeVisit, visitsBack} from '../packages';
+import {openCoupon, takeCoupon} from '../coupons';
+import {textsOn} from '../texts';
+import {couponCode} from '../../lib/coupons';
 import {bookingCheckoutId, type ProviderPriceRow, startProviderCheckout} from '../payments/provider-checkout';
 import {pickedProvider} from '../payments/settings';
 import {withChosen, withOwnHosts, withStaffChoice} from '../choose-hosts';
@@ -236,8 +238,11 @@ const LIMITS = {
   hold: {max: 30, windowMin: 10},
   /** Ticking "Email me if I don't finish", or opening the link of that email. */
   unfinished: {max: 30, windowMin: 10},
+  export: {max: 30, windowMin: 60},
   /** Forms that send people to the right place, answered from one IP (routes/start.ts). */
   start: {max: 30, windowMin: 10},
+  /** Coupon codes tried from one IP (routes/coupons.ts). */
+  code: {max: 20, windowMin: 10},
 } as const;
 /** `weight`: how many sends it stands for (1 by default). `account`: counted for that signed-in account, not the IP. */
 /** `repeats`: the service (its slug) being booked; one that allows several bookings per person takes `REPEAT_MAX`. */
@@ -359,16 +364,24 @@ export interface NewBooking {
   staff?: {createdById: number; note: string | null};
   /** Paid with a visit of this package of theirs (`client_packages.id`), taken in the statement that books. */
   packageId?: number | null;
+  /** The coupon that opened `priceKey` (coupons.ts); one of its uses is taken in the statement that books. */
+  couponId?: number | null;
+  /** They ticked "Text me a reminder": the number for it (texts.ts); null = no tick. */
+  textPhone?: string | null;
   /** Made with others in one go (`booking-sets.ts`). `again`: the same service again, on purpose: "one upcoming per person" is about the set. */
   series?: {id: number; position: number; again: boolean};
 }
+
+/** What a booking takes one of, beside its time: a visit of a package, or a use of a coupon. */
+type Spent = 'package' | 'coupon';
+const spentBy = (b: NewBooking): Spent | null => (b.packageId ? 'package' : b.couponId ? 'coupon' : null);
 
 /** Why a booking or a move was refused inside its transaction (thrown: it rolls the attempt and its key back). */
 export class Refused extends Error {
   /** Which of several bookings made in one go it is about. */
   at?: {start: Date; title: string};
   /** `changed`: the time is free, but the booking was changed (moved, cancelled) meanwhile. `many`: the client has as many upcoming bookings of it as they may. `nobody`: no host is free at every one of several times. */
-  constructor(readonly reason: 'slot' | 'nobody' | 'limit' | 'already' | 'many' | 'busy' | 'changed' | 'package' | LinkProblem) {
+  constructor(readonly reason: 'slot' | 'nobody' | 'limit' | 'already' | 'many' | 'busy' | 'changed' | Spent | LinkProblem) {
     super(reason);
   }
 }
@@ -694,7 +707,7 @@ async function firstFree(
   who: Booker | null,
   cte: (key: number) => Prisma.Sql,
   viaLink = false,
-  viaPackage = false,
+  spends: Spent | null = null,
   fixed: readonly number[] = []
 ): Promise<number> {
   if (!order.length) throw new Refused('slot');
@@ -708,7 +721,7 @@ async function firstFree(
       const tryHost = async (key: number): Promise<number | null> => {
         const row = (await tx.$queryRaw<CheckRow[]>(cte(key)))[0];
         if (row?.id) return row.id;
-        const bad = (viaPackage ? packageRefusal(row) : null) ?? (viaLink ? linkRefusal(row) : null);
+        const bad = (spends ? spentRefusal(row, spends) : null) ?? (viaLink ? linkRefusal(row) : null);
         if (bad) throw bad;
         if (row?.many) throw new Refused('many');
         if (row?.dup) throw new Refused('already');
@@ -767,12 +780,12 @@ function linkRefusal(row: CheckRow | undefined): Refused | null {
   return free ? new Refused('link_used') : null;
 }
 
-/** Paid with a package and the time was free, but nothing was booked: no visit could be taken (or the link was used meanwhile: the route looks). */
-const packageRefusal = (row: CheckRow | undefined): Refused | null =>
-  row?.has_seat && !row.clash && !row.over_limit && !row.dup && !row.many && (row.link === null || row.link === undefined || row.link === 'ok') ? new Refused('package') : null;
+/** With a package or a coupon and the time was free, but nothing was booked: no visit or use could be taken (or the link was used meanwhile: the route looks). */
+const spentRefusal = (row: CheckRow | undefined, spends: Spent): Refused | null =>
+  row?.has_seat && !row.clash && !row.over_limit && !row.dup && !row.many && (row.link === null || row.link === undefined || row.link === 'ok') ? new Refused(spends) : null;
 
-const refusal = (row: CheckRow | undefined, viaLink = false, viaPackage = false): Refused =>
-  (viaPackage ? packageRefusal(row) : null) ??
+const refusal = (row: CheckRow | undefined, viaLink = false, spends: Spent | null = null): Refused =>
+  (spends ? spentRefusal(row, spends) : null) ??
   (viaLink ? linkRefusal(row) : null) ??
   new Refused(row?.many ? 'many' : row?.dup ? 'already' : row?.over_limit ? 'limit' : row?.has_seat && !row.clash ? 'changed' : 'slot');
 
@@ -831,19 +844,21 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
         }
       : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`, id: Prisma.sql`NULL::int`};
     const visit = b.packageId && b.userId ? takeVisit(b.packageId, b.userId, a.id, b.start, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
+    const coupon = b.couponId ? takeCoupon(b.couponId, a.id, b.priceKey, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const sql = Prisma.sql`
       WITH ${ctes},
       ${link.cte}
       ${visit?.cte ?? Prisma.empty}
+      ${coupon?.cte ?? Prisma.empty}
       b AS (
         INSERT INTO "bookings" ("appointment_id", "starts_at", "ends_at", "user_id", "email", "first_name", "last_name",
-          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "utm", "due_minor", "due_currency", "client_package_id", "hosts_chosen", "series_id", "series_position", "released_at", "locale", "created_at", "updated_at")
+          "status", "timezone", "answers", "price_key", "hold_expires_at", "host_id", "location_kind", "location_value", "one_off_link_id", "created_by_id", "host_note", "utm", "due_minor", "due_currency", "client_package_id", "coupon_id", "text_phone", "text_yes_at", "hosts_chosen", "series_id", "series_position", "released_at", "locale", "created_at", "updated_at")
         SELECT ${a.id}, ${b.start}, ${b.end}, ${b.userId}::int, ${b.email}, ${b.firstName}, ${b.lastName},
           ${b.status}, ${b.timezone}, ${JSON.stringify(b.answers)}::jsonb, ${b.priceKey}, ${b.holdExpiresAt}::timestamptz, ${bookingHost}::int,
-          ${b.location.kind}, ${roundRobin ? placeWith(a.id, bookingHost!, b.location) : Prisma.sql`${b.location.value}`}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null}, ${b.utm ? JSON.stringify(b.utm) : null}::jsonb, ${b.due?.minor ?? null}::int, ${b.due?.currency ?? null}, ${visit ? b.packageId! : null}::int, ${a.chosen === true}, ${b.series?.id ?? null}::int, ${b.series?.position ?? null}::smallint,
+          ${b.location.kind}, ${roundRobin ? placeWith(a.id, bookingHost!, b.location) : Prisma.sql`${b.location.value}`}, ${link.id}, ${b.staff?.createdById ?? null}::int, ${b.staff?.note ?? null}, ${b.utm ? JSON.stringify(b.utm) : null}::jsonb, ${b.due?.minor ?? null}::int, ${b.due?.currency ?? null}, ${visit ? b.packageId! : null}::int, ${b.couponId ?? null}::int, ${b.textPhone ?? null}, ${b.textPhone ? now : null}::timestamptz, ${a.chosen === true}, ${b.series?.id ?? null}::int, ${b.series?.position ?? null}::smallint,
           -- Several bookings per person allowed (or more visits of one repeat): made already released from the "one upcoming" indexes.
           (SELECT CASE WHEN "allow_repeat" OR ${b.series?.again === true} THEN ${now}::timestamptz END FROM ap), ${b.locale ?? null}, ${now}, ${now}
-        FROM chk WHERE ${free} ${link.gate} ${visit?.gate ?? Prisma.empty}
+        FROM chk WHERE ${free} ${link.gate} ${visit?.gate ?? Prisma.empty} ${coupon?.gate ?? Prisma.empty}
         RETURNING "id", "version", "status"
       ),
       hb AS (
@@ -899,13 +914,13 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
     // Inside the caller's transaction when there is one: a replayed key never reaches here.
     const order = await roundRobinOrder(db, a, b.start, b.end, new Date());
     const fixed = fixedKeysOf(a);
-    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([...fixed, key], key, true).sql, b.linkHash !== null, Boolean(b.packageId), fixed);
+    return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([...fixed, key], key, true).sql, b.linkHash !== null, spentBy(b), fixed);
   }
   const keys = calendarKeysOf(a);
   if (!keys.length) throw new Refused('slot');
   const {sql, lo, hi} = insert(keys, isPooled(a) ? organizerOf(a) : a.hostId, false);
   const row = await underLocks(db, a, keys, freeHolds(a, keys, lo, hi, who, LOCKED), sql);
-  if (!row?.id) throw refusal(row, b.linkHash !== null, Boolean(b.packageId));
+  if (!row?.id) throw refusal(row, b.linkHash !== null, spentBy(b));
   return row.id;
 }
 
@@ -1028,7 +1043,7 @@ export async function moveIfFree(
   if (isRotating(a.assignment)) {
     const order = await roundRobinOrder(db, a, start, end, new Date(), booking.id, booking.hostId);
     const fixed = fixedKeysOf(a);
-    await firstFree(db, a, order, spanOf(a, start, end), null, key => move([...fixed, key], key, true).sql, false, false, fixed);
+    await firstFree(db, a, order, spanOf(a, start, end), null, key => move([...fixed, key], key, true).sql, false, null, fixed);
     return;
   }
   const keys = calendarKeysOf(a);
@@ -1263,9 +1278,13 @@ export const readBooking = (value: unknown, c: Context) => {
   // One of their packages pays for it (`GET /packages/mine`): whose it is, and whether it has a visit left, is the statement's to say.
   const usePackage = v.package === undefined || v.package === null ? null : typeof v.package === 'number' ? idOf(v.package) : undefined;
   if (usePackage === undefined) fields.package = t('err.packageAgain');
+  // A coupon's code: which price it opens is the server's to say.
+  const coupon = typeof v.coupon === 'string' && v.coupon.trim() ? couponCode(v.coupon.slice(0, 80)) : null;
   const hold = typeof v.hold === 'string' && LINK_TOKEN_RE.test(v.hold) ? v.hold : null;
   // Only a tick is a yes; anything else is none.
   const news = v.news === true;
+  const textMe = v.textMe === true;
+  const textPhone = typeof v.textPhone === 'string' && v.textPhone.trim() ? v.textPhone.slice(0, 40) : null;
   const hosts = parseHostKeys(v.hosts);
   if (hosts === undefined) fields.hosts = t('err.hostsAgain');
   const repeat = parseRepeat(v.repeat);
@@ -1283,6 +1302,8 @@ export const readBooking = (value: unknown, c: Context) => {
     offers,
     hold,
     news,
+    textMe,
+    textPhone,
     hosts: hosts ?? null,
     repeat: repeat ?? null,
     extras: extras ?? [],
@@ -1303,6 +1324,7 @@ export const readBooking = (value: unknown, c: Context) => {
     utm: cleanUtm(v.utm),
     priceKey,
     package: usePackage ?? null,
+    coupon,
     /** Where they pay, on a service that lets them choose. */
     payAt: v.payAt === 'ONLINE' || v.payAt === 'LOCATION' ? v.payAt : null,
     gateway,
@@ -1713,10 +1735,8 @@ const calendarQuery = validator('query', (value, c) => {
   if (!fields.from && !fields.to && (daysBetween(from, to) < 0 || daysBetween(from, to) >= L.calendarRangeDays)) {
     fields.to = `Choose at most ${L.calendarRangeDays} days.`;
   }
-  const type = typeof value.type === 'string' && value.type ? value.type : '';
-  if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {tz, from, to, type: type as AppointmentType | ''};
+  return {tz, from, to};
 });
 
 function toAdminRow(
@@ -1738,7 +1758,6 @@ function toAdminRow(
       id: row.appointment.id,
       slug: row.appointment.slug,
       title: row.appointment.title,
-      type: row.appointment.type as AppointmentType,
       group: row.appointment.capacity > 1,
     },
     // In full: staff and hosts call the invitee's number and use the host's link.
@@ -1756,6 +1775,7 @@ function toAdminRow(
     guestCount: row.guests.length,
     needsRefund: row.needsRefund,
     refundedAt: row.refundedAt?.toISOString() ?? null,
+    partRefund: row.partRefundMinor && row.partRefundCurrency && !row.refundedAt ? {amountMinor: row.partRefundMinor, currency: row.partRefundCurrency} : null,
     createdAt: row.createdAt.toISOString(),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
     hosts: row.hosts.map(h => ({id: h.hostId, name: hostNamesOf.get(h.hostId) ?? `User ${h.hostId}`})),
@@ -1980,10 +2000,24 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     if (!guestsAllowed(a)) fields.guests = t('err.noGuests');
     else if (booker && input.guests.includes(booker)) fields.guests = t('err.yourself');
   }
+  // A text beside each reminder email, to the number they are called on or the one they gave for it. Turned off meanwhile: none.
+  let textPhone: string | null = null;
+  if (input.textMe && textsOn(settings)) {
+    const called = 'location' in where && where.location.kind === 'PHONE_INVITEE' ? where.location.value : null;
+    textPhone = normalizePhone(called ?? input.textPhone);
+    if (!textPhone && !fields.phone) fields.textPhone = t(input.textPhone ? 'form.phone' : 'form.phoneNeeded');
+  }
   let priceKey: string | null = null;
+  let couponId: number | null = null;
   if (paid && !packageId) {
-    priceKey = input.priceKey ?? (priceKeys.length === 1 ? priceKeys[0]! : null);
-    if (!priceKey || !priceKeys.includes(priceKey)) fields.priceKey = t('err.price');
+    const coupon = input.coupon ? await openCoupon(db, a.id, durationMin, input.coupon) : null;
+    if (coupon) {
+      if ('problem' in coupon) fields.coupon = t(coupon.problem);
+      else [couponId, priceKey] = [coupon.id, coupon.priceKey];
+    } else {
+      priceKey = input.priceKey ?? (priceKeys.length === 1 ? priceKeys[0]! : null);
+      if (!priceKey || !priceKeys.includes(priceKey)) fields.priceKey = t('err.price');
+    }
     if (a.payWhere === 'CHOICE' && !input.payAt) fields.payAt = t('pay.choose');
   }
   // Paid at the visit: booked at once, with what it costs written on it. Everything about a checkout is only for `pays`.
@@ -2089,6 +2123,8 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     holdHash: input.hold ? await sha256Hex(input.hold) : null,
     claimed,
     packageId,
+    couponId,
+    textPhone,
   };
   const already = () => c.json(problem('already_booked', t('err.already')), 409);
   await checkCalendars(db, among, input.start, together?.visits.at(-1)!.end ?? end);
@@ -2112,6 +2148,8 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
           durationMin,
           ...(atLocation ? {payAt: 'LOCATION'} : {}),
           ...(packageId ? {package: packageId} : {}),
+          ...(couponId ? {coupon: couponId} : {}),
+          ...(textPhone ? {textPhone} : {}),
           ...(input.guests.length ? {guests: input.guests} : {}),
           ...(offers.length > 1 ? {offers: offers.map(o => o.toISOString())} : {}),
           ...(a.chosen ? {hosts: calendarKeysOf(a)} : {}),
@@ -2124,7 +2162,12 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         for (const booked of ids) await keepTags(tx, booked, matched.tags);
         if (came) await markBooked(tx, came.id, ids[0]!);
         // The words are the owner's as they are now (or ours, in the page's language), not what the page says it showed.
-        if (input.news && settings.newsEnabled && bookerEmail) await sayYes(tx, {email: bookerEmail, kind: 'news', wording: ownText(settings.texts, 'newsText', t.lang) || settings.newsText || t('news.default'), source: 'booking'});
+        if (input.news && settings.newsEnabled && bookerEmail) {
+          const wording = ownText(settings.texts, 'newsText', t.lang) || settings.newsText || t('news.default');
+          // A yes at once only from an address known to be theirs; a typed one says so from its own mailbox (news-link.ts).
+          if (signedIn && viewer.emailVerified) await sayYes(tx, {email: bookerEmail, kind: 'news', wording, source: 'booking'});
+          else await keepNewsTick(tx, ids, bookerEmail, wording);
+        }
         return {id: ids[0]!};
       }
     );
@@ -2139,6 +2182,13 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         const why = await packageProblem(db, packageId!, userId!, a.id, input.start, t);
         // Nothing is wrong with it: the single-use link was used in the same moment.
         return why ? c.json(problem('package_unavailable', why), 409) : input.link ? linkProblem(c, 'link_used') : c.json(problem('package_unavailable', t('err.package')), 409);
+      }
+      if (error.reason === 'coupon') {
+        // Its last use went to somebody else in the same moment (or staff stopped it); else it was the link's.
+        const now = await openCoupon(db, a.id, durationMin, input.coupon!);
+        if (!('problem' in now) && !now.full && input.link) return linkProblem(c, 'link_used');
+        const why = t('problem' in now ? now.problem : 'err.coupon.used');
+        return c.json({...problem('coupon_unavailable', why), fields: {coupon: why}}, 409);
       }
       if (error.reason === 'link_not_found' || error.reason === 'link_used' || error.reason === 'link_expired') return linkProblem(c, error.reason);
       // Of several in one go: which one, for the page to mark it.
@@ -2208,7 +2258,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   const claim = signedIn ? null : await claimCookie(c.req.url, id);
   if (claim) c.header('Set-Cookie', claim, {append: true});
 
-  // The checkout never started: the hold is cancelled and its time freed, the single-use link gets its use
+  // The checkout never started: the hold is cancelled and its time freed, the single-use link and the coupon get their use
   // back (nothing was booked), and the attempt's key is freed with it: a retry (the page keeps the key after a
   // 5xx) makes a NEW attempt, never a checkout for this cancelled booking whose payment nothing would accept.
   const releaseHold = () => db.$executeRaw`
@@ -2219,11 +2269,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         RETURNING "id"
       ),
       ${releaseHosts(Prisma.sql`c`)},
-      lk AS (
-        UPDATE "one_off_links" SET "uses" = "uses" - 1
-        WHERE "token_hash" = ${draft.linkHash} AND "uses" > 0 AND EXISTS (SELECT 1 FROM c)
-        RETURNING "id"
-      ),
+      ${linkUsesBack(Prisma.sql`c`)},
       k AS (
         DELETE FROM "idempotency_keys" WHERE "scope" = ${scope} AND "key" = ${key} AND EXISTS (SELECT 1 FROM c)
         RETURNING "id"
@@ -2783,7 +2829,6 @@ export const bookingRoutes = new Hono()
       where: {
         startsAt: {gte: zonedToUtc(q.from, 0, q.tz), lt: zonedToUtc(addDays(q.to, 1), 0, q.tz)},
         status: {not: 'CANCELLED'},
-        ...(q.type ? {appointment: {type: q.type}} : {}),
         ...bookingsOfWho(read),
       },
       select: {
@@ -2795,7 +2840,7 @@ export const bookingRoutes = new Hono()
         email: true,
         firstName: true,
         lastName: true,
-        appointment: {select: {id: true, title: true, tag: true, type: true, hostId: true, groupId: true}},
+        appointment: {select: {id: true, title: true, tag: true, hostId: true, groupId: true}},
         hosts: {where: {hostId: {in: peopleOf(manage)}}, select: {hostId: true}, take: L.poolHosts},
       },
       orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
@@ -2814,7 +2859,7 @@ export const bookingRoutes = new Hono()
         status: r.status as BookingStatus,
         startsAt: r.startsAt.toISOString(),
         endsAt: r.endsAt.toISOString(),
-        appointment: {id: r.appointment.id, title: r.appointment.title, tag: r.appointment.tag, type: r.appointment.type as AppointmentType},
+        appointment: {id: r.appointment.id, title: r.appointment.title, tag: r.appointment.tag},
         invitee: {name: [r.firstName, r.lastName].filter(Boolean).join(' ') || (r.userId ? users.get(r.userId)?.name : '') || 'Unknown'},
         canMove: r.status === 'CONFIRMED' && r.endsAt.getTime() > now && mine(r),
         emailed: Boolean(r.email || r.userId),

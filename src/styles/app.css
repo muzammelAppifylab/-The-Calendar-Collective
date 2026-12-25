@@ -2702,7 +2702,7 @@ legend > .field-label-row {
 }
 
 /* =================================================== booking screens ==
- * Appointments, Bookings, Magic Slot embeds, the overview's Upcoming card.
+ * Appointments, Bookings, embed code, the overview's Upcoming card.
  * Shared booking pieces (tags, agenda, status badges, embed) are in booking.css.
  */
 
@@ -3528,19 +3528,7 @@ legend > .field-label-row {
   margin: 0;
 }
 
-/* ---- Magic Slot embeds ---- */
-.screen-embeds .embed-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 22rem) minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
-
-@media (max-width: 960px) {
-  .screen-embeds .embed-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* ---- Embed code ---- */
 
 .screen-embeds .field-label {
   font-weight: 500;
@@ -3570,27 +3558,6 @@ legend > .field-label-row {
 
 .screen-embeds .embed-preview.is-pill .embed-preview-frame {
   height: 560px;
-}
-
-.screen-embeds .embed-preview-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.screen-embeds .embed-preview-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-  font-size: 0.875rem;
-}
-
-.screen-embeds .embed-preview-actions .embed-preview-meta {
-  margin-top: 0;
 }
 
 /* ---- Overview: Upcoming ---- */
@@ -3811,6 +3778,28 @@ legend > .field-label-row {
 }
 
 /* ---- Appointments: the forms that send people to the right place ---- */
+.routing-simple {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.routing-simple th {
+  padding: 0 var(--space-2) var(--space-1) 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  text-align: left;
+}
+
+.routing-simple td {
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+}
+
+.routing-simple td:last-child {
+  width: 1%;
+  padding-inline-end: 0;
+}
+
 .routing-form .routing-conditions {
   display: grid;
   gap: var(--space-3);
@@ -3861,4 +3850,27 @@ legend > .field-label-row {
   padding: 0;
   list-style: none;
   overflow-wrap: anywhere;
+}
+
+/* Booking settings: the owner's texts still to be written in a language, what they typed under each box. */
+.texts-to-write {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.texts-to-write li {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+
+.texts-to-write .field {
+  width: 100%;
+}
+
+.texts-to-write .field-hint {
+  white-space: pre-line;
 }

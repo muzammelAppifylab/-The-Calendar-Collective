@@ -6,6 +6,7 @@ import {
   Link,
   lazyRouteComponent,
   Outlet,
+  redirect,
   useMatches,
   useNavigate,
   useRouter,
@@ -38,11 +39,11 @@ import {
   BOOKING_TABS,
   browserTimeZone,
   defaultBookingView,
+  extrasQuery,
   firstAuditQuery,
   myBookingsQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
-  MAGIC_SLOT_FILTER,
   NO_APPOINTMENT_FILTER,
   firstUsersQuery,
   healthQuery,
@@ -62,7 +63,7 @@ import {
 } from './queries';
 import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
-import {visibleRange} from './calendar-dates';
+import {firstMode, visibleRange} from './calendar-dates';
 import {useMe, useSite} from './shared';
 import {
   Avatar,
@@ -146,14 +147,14 @@ export function RouteError({error}: ErrorComponentProps) {
   );
 }
 
-/** `ability`: shown when the visitor has it (a list: ANY of them). */
-type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]};
+/** `ability`: shown when the visitor has it (a list: ANY of them), or every one of `together`. */
+type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]; together?: (keyof Abilities)[]};
 
 /** Backend only (`site-mode.json`): no website, so no link back to it. */
 const hasWebsite = !backendOnly;
 
 const allowed = (item: NavItem, abilities: Abilities | undefined) =>
-  !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]);
+  !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]) || Boolean(item.together?.every(ability => abilities?.[ability]));
 
 /**
  * The sidebar: one flat list, no group headings. `ability` hides an item the
@@ -164,12 +165,12 @@ const NAV_ITEMS: NavItem[] = [
   // Who only has bookings finds the events there: the list of people and the door.
   {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
   {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
-  {to: '/automations', label: 'Automations', icon: 'zap', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup']},
+  // Its News part is for who manages every booking and sees the addresses.
+  {to: '/emails', label: 'Emails', icon: 'mail', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup'], together: ['manageBookings', 'seeBookingEmails']},
   {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile', 'seeSetup']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/contacts', label: 'Contacts', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
   {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/embeds', label: 'Magic Slot embeds', icon: 'sparkles', ability: ['manageMagicSlots', 'seeSetup']},
   {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: ['manageBookingSettings', 'seeSetup']},
   {to: '/webhooks', label: 'Webhooks and API', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks', 'manageApiKeys']},
   {to: '/payments', label: 'Payments', icon: 'credit-card', ability: ['managePayments', 'seePayments']},
@@ -510,17 +511,18 @@ const appointmentsRoute = createRoute({
   staticData: {title: 'Appointments'},
   // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events'; event?: number; code?: string} => {
+  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} => {
     const edit = Number(search.edit);
     if (search.tab === 'events') {
       const event = Number(search.event);
       const code = readCode(String(search.code ?? ''));
-      return {tab: 'events', ...(Number.isSafeInteger(event) && event > 0 ? {event, ...(code ? {code} : {})} : {})};
+      return {tab: 'events' as const, ...(Number.isSafeInteger(event) && event > 0 ? {event, ...(code ? {code} : {})} : {})};
     }
+    if (search.tab === 'templates' || search.tab === 'forms') return {tab: search.tab};
     return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {})};
   },
   loader: ({context: {queryClient}}) =>
-    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(meQuery)),
+    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
 });
 const availabilityRoute = createRoute({
@@ -531,17 +533,31 @@ const availabilityRoute = createRoute({
     warm(queryClient.ensureQueryData(schedulesQuery(null)), queryClient.ensureInfiniteQueryData(timeOffQuery(null)), queryClient.ensureQueryData(hostCalendarsQuery(null)), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/availability'), 'Availability'),
 });
+const emailsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/emails',
+  staticData: {title: 'Emails'},
+  // `?appointment=12`: one service's booking emails (the appointment form links here). `?tab=news&add=1`: a new automatic email.
+  validateSearch: (search: Record<string, unknown>): {tab?: 'news' | 'team'; appointment?: number; add?: 1} => {
+    const tab = (['news', 'team'] as const).find(item => item === search.tab);
+    if (tab) return {tab, ...(tab === 'news' && Number(search.add) === 1 ? {add: 1 as const} : {})};
+    const id = Number(search.appointment);
+    return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/emails'), 'Emails'),
+});
+/** Its address before it was "Emails": saved links go on working. */
 const automationsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/automations',
-  staticData: {title: 'Automations'},
-  // `?appointment=12`: open on one appointment's automations (the appointment form links here).
   validateSearch: (search: Record<string, unknown>): {appointment?: number} => {
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
   },
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER))),
-  component: lazyRouteComponent(() => import('./screens/automations'), 'Automations'),
+  beforeLoad: ({search}) => {
+    throw redirect({to: '/emails', search, replace: true});
+  },
 });
 const webhooksRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -556,6 +572,8 @@ const paymentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/payments',
   staticData: {title: 'Payments'},
+  // `?tab=`: links from other screens (a price to add) open the right one.
+  validateSearch: (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
   component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
 });
@@ -586,7 +604,7 @@ const bookingsRoute = createRoute({
             .ensureQueryData(bookingSettingsQuery)
             .then(s => s.settings.weekStartsOn)
             .catch(() => 1)
-            .then(first => queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange('month', new Date(), first), tz: browserTimeZone(), type: ''})))
+            .then(first => queryClient.ensureQueryData(bookingCalendarQuery({...visibleRange(firstMode(), new Date(), first), tz: browserTimeZone()})))
         : queryClient.ensureInfiniteQueryData(bookingsQuery(bookingFilterOf(defaultBookingView(deps.tab, deps.needs))))
     ),
   component: lazyRouteComponent(() => import('./screens/bookings'), 'Bookings'),
@@ -598,6 +616,10 @@ const contactsRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals' | 'emails'} => {
     const tab = (['companies', 'todo', 'deals', 'emails'] as const).find(item => item === search.tab);
     return tab ? {tab} : {};
+  },
+  // Where news emails were before.
+  beforeLoad: ({search}) => {
+    if (search.tab === 'emails') throw redirect({to: '/emails', search: {tab: 'news'}, replace: true});
   },
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(contactSetupQuery), queryClient.ensureInfiniteQueryData(contactsQuery({}))),
   component: lazyRouteComponent(() => import('./screens/contacts'), 'Contacts'),
@@ -626,17 +648,13 @@ const analyticsRoute = createRoute({
   },
   component: lazyRouteComponent(() => import('./screens/analytics'), 'Analytics'),
 });
+// Its code is in every live service's menu now: an old bookmark still lands somewhere.
 const embedsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/embeds',
-  staticData: {title: 'Magic Slot embeds'},
-  // `?id=12`: open on one Magic Slot (the Appointments row's "Embed" link).
-  validateSearch: (search: Record<string, unknown>): {id?: number} => {
-    const id = Number(search.id);
-    return Number.isSafeInteger(id) && id > 0 ? {id} : {};
+  beforeLoad: () => {
+    throw redirect({to: '/appointments', replace: true});
   },
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(MAGIC_SLOT_FILTER))),
-  component: lazyRouteComponent(() => import('./screens/embeds'), 'Embeds'),
 });
 const bookingSettingsRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -669,6 +687,7 @@ export const routeTree = rootRoute.addChildren([
   myBookingsRoute,
   appointmentsRoute,
   availabilityRoute,
+  emailsRoute,
   automationsRoute,
   webhooksRoute,
   paymentsRoute,

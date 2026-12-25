@@ -333,6 +333,31 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect((await new Browser(app, '198.51.100.6').get('/site-api/automations')).status).toBe(401);
   });
 
+  it('the two built-in emails with a switch: on or off for every service at once, by who manages them all', async () => {
+    const make = async (who: Browser, title: string) => ((await who.post('/site-api/appointments/manage', appointment({title}))).json.appointment as {id: number}).id;
+    const mine = await make(host, 'Intro call');
+    await make(admin, 'Yoga');
+    const path = '/site-api/automations/built-in';
+    expect((await admin.get(path)).json).toEqual({services: 2, cancelled: 2, noShow: 2});
+    expect((await host.request('PATCH', `/site-api/appointments/manage/${mine}`, {notifyCancelled: false})).status).toBe(200);
+    expect((await admin.get(path)).json).toEqual({services: 2, cancelled: 1, noShow: 2});
+    expect((await admin.request('PUT', path, {noShow: false})).json).toEqual({services: 2, cancelled: 1, noShow: 0});
+    expect((await admin.request('PUT', path, {cancelled: true})).json).toEqual({services: 2, cancelled: 2, noShow: 0});
+    expect((await admin.request('PUT', path, {cancelled: 'no'})).status).toBe(422);
+    expect((await admin.request('PUT', path, {})).status).toBe(422);
+    for (const who of [host, other, member]) expect([(await who.get(path)).status, (await who.request('PUT', path, {cancelled: false})).status]).toEqual([403, 403]);
+    expect(await db.appointment.count({where: {notifyCancelled: true, notifyNoShow: false}})).toBe(2);
+    // The client's email is off, so the client hears nothing; the host does.
+    expect((await admin.request('PUT', path, {cancelled: false})).status).toBe(200);
+    expect((await new Browser(app, '198.51.100.7').post('/site-api/bookings', guest())).status).toBe(201);
+    await runEffectsJob(db, {});
+    emails.length = 0;
+    const {id} = await bookingOf('maria@example.test');
+    expect((await host.post(`/site-api/bookings/admin/${id}/cancel`, {})).status).toBe(200);
+    await runEffectsJob(db, {});
+    expect(emails.map(e => e.to)).toEqual(['host@example.test']);
+  });
+
   it('caps, order and checks: 10 per appointment, reorder keeps the set, offsets per trigger', async () => {
     const made = await admin.post('/site-api/appointments/manage', appointment());
     const appointmentId = (made.json.appointment as {id: number}).id;

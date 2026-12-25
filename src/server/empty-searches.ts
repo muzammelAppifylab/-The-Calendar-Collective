@@ -2,7 +2,7 @@ import type {PrismaClient} from '../platform/db';
 import {sendNotice} from './booking-notices';
 
 /**
- * Visitors who open a booking page and find no free time at all (`platform_settings.tell_no_times`, off by default). Counted
+ * Visitors who open a booking page and find no free time at all (`platform_settings.tell_no_times`, on for a new site; nothing is sent without an address). Counted
  * per service and day (UTC), nothing about the visitor; the 15-minute cleanup tells the site, at most once a week for one
  * service, once a day has had `ENOUGH` of them or is over.
  */
@@ -62,7 +62,7 @@ export async function tellEmptySearches(db: PrismaClient, now = new Date()): Pro
         text: [
           `Visitors looked for a time for ${row.title} ${times(Number(row.hits))} ${when} and found none.`,
           '',
-          'Add hours in Availability, or let people book further ahead in the service itself, so they can book.',
+          'Open Availability and press “Why is a time missing?”: choose the service and a time, and it says what is in the way. Often it is too few hours, or a service that can’t be booked far enough ahead.',
           '',
           'You get this at most once a week for each service. You can turn it off in Booking settings.',
         ].join('\n'),

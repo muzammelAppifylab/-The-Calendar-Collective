@@ -10,6 +10,7 @@ import {previewEmail, sendEmail} from '../../platform/email';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {baseUrl} from '../booking-notices';
 import {type AudienceInput, countAudience, kickCampaign, newsContent, startCampaign} from '../campaigns';
+import {filled} from '../email-values';
 import {stopYes} from '../consents';
 import {handleOf} from '../contact-queries';
 import {contactScope, findPerson, type Handle} from '../contact-store';
@@ -18,7 +19,7 @@ import {withOwnerAddress} from '../owner-address';
 import {PERMISSIONS} from '../permissions';
 
 /**
- * Contacts › Emails (src/server/campaigns.ts): one email to many contacts, and the automatic ones. Only people with a saved
+ * Emails › News (src/server/campaigns.ts): one email to many contacts, and the automatic ones. Only people with a saved
  * yes ever get them. For staff who manage every booking AND may see addresses.
  *
  *   GET    /site-api/contacts/emails                    {yes, messages}
@@ -176,7 +177,7 @@ export const contactEmailRoutes = new Hono()
       const sent = await sendEmail(baseUrl(), {
         ...newsContent(subject, body, 'contact-news-test'),
         to: mine.email,
-        variables: {first_name: (me.name ?? '').split(' ')[0] ?? ''},
+        variables: filled({first_name: (me.name ?? '').split(' ')[0] ?? ''}),
         // The same text asked for twice is one email.
         idempotencyKey: `news-test-${me.id}-${(await sha256Hex(`${subject}\n${body}`)).slice(0, 24)}`,
       });

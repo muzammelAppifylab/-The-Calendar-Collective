@@ -181,7 +181,6 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     id: 0,
     tag: null,
     slug: '',
-    type: 'STANDARD',
     title: '',
     description: '',
     durationMin,

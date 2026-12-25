@@ -10,8 +10,9 @@ export const CONNECT_LIMITS = {
   goneSec: 45,
   /** The same for a host's dashboard: a browser lets a hidden tab ask once a minute. */
   hostGoneSec: 150,
-  /** Seconds between two questions of an open page. */
-  askSec: 4,
+  /** Seconds between two questions of an open page while nothing tells it (the owner has no Realtime pack), and while something does. */
+  askSec: 10,
+  liveSec: 30,
   name: 80,
 } as const;
 

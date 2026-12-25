@@ -31,6 +31,7 @@ import {
   Sparkline,
   Stat,
 } from '../ui';
+import {CampaignsCard} from './campaigns-card';
 import {PopularTimesCard} from './popular-times';
 import {RatingsCard} from './ratings';
 
@@ -318,6 +319,7 @@ export function Analytics() {
 
       <PopularTimesCard filter={filter} filtered={filtered} />
       <RatingsCard filter={filter} filtered={filtered} />
+      <CampaignsCard filter={filter} />
 
       <div className="analytics-tables">
         <Card title="By appointment" description="Most booked first." flush>

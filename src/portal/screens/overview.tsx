@@ -2,7 +2,9 @@ import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminRow} from '../../lib/booking';
+import {REFUND_HOW} from '../../lib/sales';
 import {backendOnly} from '../../platform/backend-only';
+import {describe} from '../activity-words';
 import {ConnectCard} from '../connect-now';
 import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
 import {
@@ -18,7 +20,7 @@ import {
 } from '../queries';
 import {type SetupStep, useBookingSetup} from '../setup-steps';
 import {ago, pageCount, useMe, when} from '../shared';
-import {Badge, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
+import {buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
 
 /**
  * `/` of the dashboard: a greeting, what needs attention, stat tiles, then
@@ -69,8 +71,9 @@ export function Overview() {
   const firstName = firstNameOf(viewer);
 
   // The checklist: only steps this person can do, each done from real data; taking bookings first.
+  const booking = useBookingSetup(me.data);
   const steps: SetupStep[] = [
-    ...useBookingSetup(me.data),
+    ...booking,
     {
       label: 'Confirm your email',
       detail: 'So you can always get back in.',
@@ -81,6 +84,7 @@ export function Overview() {
       label: 'Turn on two-step sign-in',
       detail: 'A code from your phone, so a password alone is not enough.',
       done: twoFactor.data?.enabled,
+      waiting: twoFactor.isPending,
       to: '/account',
       icon: 'lock',
     },
@@ -90,6 +94,7 @@ export function Overview() {
       label: 'Give someone else admin access',
       detail: 'So it never depends on one person.',
       done: users.data ? users.data.users.filter(user => user.roles.some(role => role === 'admin' || role === 'owner')).length > 1 : undefined,
+      waiting: users.isPending,
       to: '/users',
       icon: 'user-plus',
     });
@@ -104,13 +109,15 @@ export function Overview() {
     },
     {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
     {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings || seesSetup)},
-    {label: 'Magic Slot embeds', detail: 'Booking slots on any page.', to: '/embeds', icon: 'sparkles', show: Boolean(abilities?.manageMagicSlots || seesSetup)},
     {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
     {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
   ];
   const quick = shortcuts.filter(item => item.show).slice(0, 4);
   const done = steps.filter(step => step.done).length;
   const setupLeft = steps.some(step => step.done === false);
+  /** Clients can't book yet: that comes before anything else on this page. */
+  const firstThings = booking.some(step => step.done === false);
+  const known = steps.every(step => step.done !== undefined || !step.waiting);
 
   // Recent activity (or, without the audit log, a way to the account). It sits beside the
   // checklist when this person sees no bookings, else full width under Upcoming.
@@ -136,22 +143,31 @@ export function Overview() {
         </div>
       ) : recent.length ? (
         <ul className="list">
-          {recent.map(event => (
-            <li key={event.id} className="list-row">
-              <span className="list-row-icon">
-                <Icon name="activity" size={16} />
-              </span>
-              <div className="list-row-text">
-                <p className="list-row-title">
-                  {event.actor?.name ?? 'System'} <span className="muted">· {event.action.replaceAll('_', ' ')}</span>
-                </p>
-                {event.targetName && event.targetName !== event.actor?.name && <p className="list-row-sub">{event.targetName}</p>}
-              </div>
-              <time className="list-row-end" dateTime={event.createdAt} title={when(event.createdAt)}>
-                {ago(event.createdAt)}
-              </time>
-            </li>
-          ))}
+          {recent.map(event => {
+            const line = describe(event);
+            return (
+              <li key={event.id} className="list-row">
+                <span className="list-row-icon">
+                  <Icon name={line.icon} size={16} />
+                </span>
+                <div className="list-row-text">
+                  <p className="list-row-title">
+                    {line.who ? (
+                      <>
+                        {line.who} <span className="muted">{line.what}</span>
+                      </>
+                    ) : (
+                      line.what
+                    )}
+                  </p>
+                  {line.detail && <p className="list-row-sub">{line.detail}</p>}
+                </div>
+                <time className="list-row-end" dateTime={event.createdAt} title={when(event.createdAt)}>
+                  {ago(event.createdAt)}
+                </time>
+              </li>
+            );
+          })}
         </ul>
       ) : (
         <EmptyState icon="activity" title="Nothing yet">
@@ -165,6 +181,46 @@ export function Overview() {
         Open your account
         <Icon name="arrow-right" size={16} />
       </Link>
+    </Card>
+  );
+
+  // First on the page until clients can book; then beside the bookings, and gone once every step is done.
+  const checklist = (
+    <Card
+      title="Get started"
+      description={`${done} of ${steps.length} done`}
+      flush
+      className="checklist-card">
+      <div className="card-body checklist-progress">
+        <ProgressBar value={done} max={steps.length} label="Setup progress" />
+      </div>
+      <ul className="list">
+        {steps.map(step => {
+          const body = (
+            <>
+              <span className="checklist-mark" data-done={step.done ? '' : undefined}>
+                <Icon name="check" size={14} />
+              </span>
+              <span className="list-row-text">
+                <span className="list-row-title">{step.label}</span>
+                <span className="list-row-sub">{step.detail}</span>
+              </span>
+              {step.to && !step.done && <Icon name="chevron-right" size={16} className="muted" />}
+            </>
+          );
+          return (
+            <li key={step.label} className="list-row checklist-row" data-done={step.done ? '' : undefined}>
+              {step.to && !step.done ? (
+                <Link className="checklist-link" to={step.to}>
+                  {body}
+                </Link>
+              ) : (
+                body
+              )}
+            </li>
+          );
+        })}
+      </ul>
     </Card>
   );
 
@@ -230,7 +286,7 @@ export function Overview() {
               See {refunds === 1 ? 'it' : 'them'}
             </Link>
           }>
-          A paid booking was cancelled. Send the money back in your payment provider, then mark it as refunded.
+          A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
         </Notice>
       )}
       {health.data && !health.data.siteKey && (
@@ -241,7 +297,9 @@ export function Overview() {
 
       <ConnectCard />
 
-      {me.data && (
+      {firstThings && checklist}
+
+      {me.data && known && !firstThings && (
         <section className="overview-section" aria-labelledby="overview-quick-title">
           <h3 id="overview-quick-title" className="overview-section-title">
             Start here
@@ -357,46 +415,10 @@ export function Overview() {
           activityCard
         )}
 
-        <Card
-          title={setupLeft ? 'Get started' : 'All set'}
-          description={`${done} of ${steps.length} done`}
-          actions={!setupLeft && <Badge tone="success" icon="check">Done</Badge>}
-          flush
-          className="checklist-card">
-          <div className="card-body checklist-progress">
-            <ProgressBar value={done} max={steps.length} label="Setup progress" />
-          </div>
-          <ul className="list">
-            {steps.map(step => {
-              const body = (
-                <>
-                  <span className="checklist-mark" data-done={step.done ? '' : undefined}>
-                    <Icon name="check" size={14} />
-                  </span>
-                  <span className="list-row-text">
-                    <span className="list-row-title">{step.label}</span>
-                    <span className="list-row-sub">{step.detail}</span>
-                  </span>
-                  {step.to && !step.done && <Icon name="chevron-right" size={16} className="muted" />}
-                </>
-              );
-              return (
-                <li key={step.label} className="list-row checklist-row" data-done={step.done ? '' : undefined}>
-                  {step.to && !step.done ? (
-                    <Link className="checklist-link" to={step.to}>
-                      {body}
-                    </Link>
-                  ) : (
-                    body
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
+        {setupLeft && !firstThings ? checklist : seesBookings && activityCard}
       </div>
 
-      {seesBookings && activityCard}
+      {seesBookings && setupLeft && !firstThings && activityCard}
     </div>
   );
 }

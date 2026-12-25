@@ -2,7 +2,9 @@ import type {PrismaClient} from '../../platform/db';
 import {EVENT_BITS, type WebhookEvent} from '../../lib/webhooks';
 import {type Loaded, locationOf, minutesOf, sendNotice} from '../booking-notices';
 import {withOwnerAddress} from '../owner-address';
+import {hintOf, isPlain, lockSecret, unlockSecret} from './seal';
 import {signWebhook, ulid} from './sign';
+import {slackBody, slackLink} from './slack';
 import {webhookUrlProblem} from './url';
 
 /**
@@ -27,7 +29,11 @@ import {webhookUrlProblem} from './url';
  *      until 8 tries or 24 hours, then given up (`failed`). A subscription whose deliveries have failed for
  *      24 hours (`failing_since`) is turned off (`failing`), and its owner told by email (`notify_email`,
  *      else the address of the person who made it; the platform owner has none: logged).
- * Payloads hold ids, times and the appointment, never a token, an address, a phone number or a name.
+ * Payloads hold ids, times and the appointment, never a token, an address, a phone number or a name; the client's own only in
+ * a webhook whose owner ticked it (`include_client`). Erasing a client deletes the deliveries of their bookings (erase.ts).
+ *
+ * The Slack notices (`slack.ts`) are one more row of the same table (`kind = 'slack'`): the same queue, retries and turning off,
+ * another message, and the site's own secret as its address.
  */
 
 /** Tests swap `fetch` (no real outbound call in a test). */
@@ -60,28 +66,39 @@ export interface PostOutcome {
   gone: boolean;
   /** Its HTTP status (null: no answer). */
   status: number | null;
-  /** A short code when it failed: `timeout`, `network`, `redirect`, `http`, `refused_url`. */
+  /** A short code when it failed: `timeout`, `network`, `redirect`, `http`, `refused_url`, `no_link`, `no_secret`. */
   error: string | null;
 }
 
 /** One signed POST. Never throws, never follows a redirect, never reads the answer's body. */
 export async function postWebhook(target: {url: string; secret: string}, eventId: string, body: string): Promise<PostOutcome> {
   if (webhookUrlProblem(target.url)) return {ok: false, gone: false, status: null, error: 'refused_url'};
+  const secret = await unlockSecret(target.secret);
+  // Locked by another `JWT_SECRET`: a message nobody can check is not sent.
+  if (!secret) return {ok: false, gone: false, status: null, error: 'no_secret'};
   // Per try, so a receiver's freshness window holds for a retry; the id and body never change.
   const timestamp = Math.floor(Date.now() / 1000);
+  return post(target.url, body, {
+    'webhook-id': eventId,
+    'webhook-timestamp': String(timestamp),
+    'webhook-signature': await signWebhook(secret, eventId, timestamp, body),
+  });
+}
+
+/** One message to the owner's Slack. The link is read now: a new one on the Secrets page is used by the next try. */
+export async function postSlack(body: string): Promise<PostOutcome> {
+  const link = slackLink();
+  return link.state === 'ready' ? post(link.url, body, {}) : {ok: false, gone: false, status: null, error: 'no_link'};
+}
+
+async function post(url: string, body: string, headers: Record<string, string>): Promise<PostOutcome> {
   try {
-    const res = await webhookDeps.fetch(target.url, {
+    const res = await webhookDeps.fetch(url, {
       method: 'POST',
       redirect: 'manual',
       signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
       body,
-      headers: {
-        'content-type': 'application/json',
-        'user-agent': USER_AGENT,
-        'webhook-id': eventId,
-        'webhook-timestamp': String(timestamp),
-        'webhook-signature': await signWebhook(target.secret, eventId, timestamp, body),
-      },
+      headers: {'content-type': 'application/json', 'user-agent': USER_AGENT, ...headers},
     });
     await res.body?.cancel().catch(() => {});
     // A redirect is never followed: the signed body would go to an address that was never checked.
@@ -159,9 +176,9 @@ export function planWebhook(b: PlanBooking, mark: WebhookMark | null): WebhookPl
 /**
  * The body (the exact bytes signed and stored): Standard Webhooks' `{type, timestamp, data}`. Ids, times,
  * the appointment and the location's kind; never a token, an email address, a phone number, a name, the
- * answers or the cancel note.
+ * answers or the cancel note. `client`: with who booked, for a webhook that asked for it.
  */
-export function webhookBody(loaded: Loaded, plan: Pick<WebhookPlan, 'event' | 'previous'>, now = new Date()): string {
+export function webhookBody(loaded: Loaded, plan: Pick<WebhookPlan, 'event' | 'previous'>, now = new Date(), client = false): string {
   const b = loaded.booking;
   const iso = (ms: number) => new Date(ms).toISOString();
   const data: Record<string, unknown> = {
@@ -178,6 +195,7 @@ export function webhookBody(loaded: Loaded, plan: Pick<WebhookPlan, 'event' | 'p
       userId: b.userId,
       guestCount: b.guests.length,
       location: {kind: locationOf(b).kind},
+      ...(client ? {client: clientOf(loaded)} : {}),
     },
   };
   if (plan.event === 'booking.rescheduled') data.previous = plan.previous ? {startsAt: iso(plan.previous.startMs), endsAt: iso(plan.previous.endMs)} : null;
@@ -186,11 +204,21 @@ export function webhookBody(loaded: Loaded, plan: Pick<WebhookPlan, 'event' | 'p
   return JSON.stringify({type: plan.event, timestamp: now.toISOString(), data});
 }
 
+/** Who booked: what they gave; null for what they didn't. */
+function clientOf(loaded: Loaded): {name: string | null; email: string | null; phone: string | null} {
+  const where = locationOf(loaded.booking);
+  return {
+    name: loaded.named ? loaded.inviteeName : null,
+    email: loaded.inviteeEmail,
+    phone: (where.kind === 'PHONE_INVITEE' && where.value) || null,
+  };
+}
+
 /**
  * The outbox drain's webhook step for one booking (safe to repeat). One read (which events any active
  * subscription wants, and the booking's mark); with neither, done. Else, when there is something new, ONE
  * statement: a delivery per subscription that wants the event (each once) and the new mark. Answers how many
- * deliveries it queued.
+ * deliveries it queued. A client erased while this ran gets none: their name would stay behind in it.
  */
 export async function webhookStep(db: Pick<PrismaClient, '$queryRaw'>, loaded: Loaded): Promise<number> {
   const b = loaded.booking;
@@ -202,16 +230,21 @@ export async function webhookStep(db: Pick<PrismaClient, '$queryRaw'>, loaded: L
   const plan = planWebhook(b, mark);
   if (!plan) return 0;
   const wanted = (Number(read.mask ?? 0) & EVENT_BITS[plan.event]) !== 0;
-  const body = webhookBody(loaded, plan);
+  const now = new Date();
+  const body = webhookBody(loaded, plan, now);
+  const withClient = webhookBody(loaded, plan, now, true);
+  const slack = slackBody(loaded, plan, mark);
   const [row] = await db.$queryRaw<{queued: number}[]>`
-    WITH s AS (
-      SELECT "id" FROM "webhook_subscriptions"
-      WHERE ${wanted} AND "status" = 'active' AND ("events" & ${EVENT_BITS[plan.event]}::int) <> 0
-      ORDER BY "id" LIMIT 20
+    WITH b AS (SELECT "id" FROM "bookings" WHERE "id" = ${b.id} AND "erased_at" IS NULL FOR SHARE),
+    s AS (
+      SELECT w."id", CASE WHEN w."kind" = 'slack' THEN ${slack}::text WHEN w."include_client" THEN ${withClient} ELSE ${body} END AS "body"
+      FROM "webhook_subscriptions" w, b
+      WHERE ${wanted} AND w."status" = 'active' AND (w."events" & ${EVENT_BITS[plan.event]}::int) <> 0
+      ORDER BY w."id" LIMIT 21
     ),
     d AS (
       INSERT INTO "webhook_deliveries" ("subscription_id", "event_id", "event", "booking_id", "booking_version", "body")
-      SELECT s."id", ${ulid()}, ${plan.event}, ${b.id}, ${b.version}, ${body} FROM s
+      SELECT s."id", ${ulid()}, ${plan.event}, ${b.id}, ${b.version}, s."body" FROM s WHERE s."body" IS NOT NULL
       ON CONFLICT ("subscription_id", "booking_id", "booking_version", "event") DO NOTHING
       RETURNING "id"
     ),
@@ -258,6 +291,7 @@ interface Claimed {
   url: string;
   secret: string;
   sub_status: string;
+  kind: string;
 }
 
 /** Takes up to `limit` due rows, soonest first, and sets when each may be taken again (its back-off): ONE statement. */
@@ -276,7 +310,7 @@ async function claimDeliveries(db: Pick<PrismaClient, '$queryRaw'>, limit: numbe
       )
       RETURNING w."id", w."subscription_id", w."event_id", w."body", w."attempts", w."created_at"
     )
-    SELECT c.*, s."url", s."secret", s."status" AS "sub_status"
+    SELECT c.*, s."url", s."secret", s."status" AS "sub_status", s."kind"
     FROM c JOIN "webhook_subscriptions" s ON s."id" = c."subscription_id"`;
 }
 
@@ -292,6 +326,7 @@ interface Disabled {
   id: number;
   status: 'gone' | 'failing';
   url: string;
+  kind: string;
   notify_email: string | null;
   created_by: number;
   updated_at: Date;
@@ -333,7 +368,7 @@ async function settleBatch(db: Pick<PrismaClient, '$queryRaw'>, rows: Settled[],
         OR (v."o" = 'ok' AND s."failing_since" IS NOT NULL)
         OR (v."o" = 'fail' AND (s."failing_since" IS NULL OR s."failing_since" <= now() - interval '24 hours'))
       )
-      RETURNING s."id", s."status", s."url", s."notify_email", s."created_by", s."updated_at"
+      RETURNING s."id", s."status", s."url", s."kind", s."notify_email", s."created_by", s."updated_at"
     )
     -- \`d\` runs to completion whether or not it is read (as every data-modifying WITH).
     SELECT * FROM x WHERE "status" <> 'active'`;
@@ -352,10 +387,11 @@ async function tellOwner(db: PrismaClient, subs: Disabled[]): Promise<void> {
   for (const sub of subs) {
     const maker = byId.get(sub.created_by);
     const to = sub.notify_email ?? (maker || null);
+    const slack = sub.kind === 'slack';
     // The host only: a hook URL's path is often its secret.
-    let host = 'your receiver';
+    let host = slack ? 'Slack' : 'your receiver';
     try {
-      host = new URL(sub.url).host;
+      if (!slack) host = new URL(sub.url).host;
     } catch {
       // stored URLs always parse
     }
@@ -369,9 +405,9 @@ async function tellOwner(db: PrismaClient, subs: Disabled[]): Promise<void> {
         : `every delivery to ${host} has failed for 24 hours.`;
     await sendNotice({
       to,
-      subject: 'A webhook was turned off',
+      subject: slack ? 'Your Slack notices were turned off' : 'A webhook was turned off',
       key: `webhook-${sub.id}-off-${sub.status}-${new Date(sub.updated_at).getTime()}`,
-      text: [
+      text: slack ? SLACK_OFF : [
         'Hello,',
         '',
         `Your webhook to ${host} was turned off: ${why}`,
@@ -381,6 +417,13 @@ async function tellOwner(db: PrismaClient, subs: Disabled[]): Promise<void> {
     }).catch(error => console.warn(`[webhooks] notice for webhook ${sub.id} not sent: ${(error as Error).message}`.slice(0, 300)));
   }
 }
+
+const SLACK_OFF = [
+  'Hello,',
+  '',
+  'Your booking site could not send its messages to Slack, so it stopped.',
+  'Make a new link in Slack and put it on the app’s Secrets page. Then turn Slack on again in your dashboard (Webhooks and API).',
+].join('\n');
 
 /** Posts due deliveries until none are due, `budgetMs` is spent or `maxPerRun` started. */
 export async function drainWebhooks(db: PrismaClient, opts: WebhookDrainOptions = {}): Promise<WebhookDrainResult> {
@@ -400,6 +443,10 @@ export async function drainWebhooks(db: PrismaClient, opts: WebhookDrainOptions 
     const claimed = await claimDeliveries(db, take);
     started += claimed.length;
     if (!claimed.length) break;
+    // Those from before secrets were locked. Never over a new one made meanwhile.
+    for (const [id, secret] of new Map(claimed.flatMap(r => (isPlain(r.secret) ? [[r.subscription_id, r.secret] as const] : [])))) {
+      await db.$executeRaw`UPDATE "webhook_subscriptions" SET "secret" = ${await lockSecret(secret)}, "secret_hint" = ${hintOf(secret)} WHERE "id" = ${id} AND "secret" = ${secret}`;
+    }
     const settled: Settled[] = [];
     const subs = new Map<number, SubOutcome>();
     const note = (id: number, o: SubOutcome) => {
@@ -425,7 +472,7 @@ export async function drainWebhooks(db: PrismaClient, opts: WebhookDrainOptions 
           out.settled++;
           continue;
         }
-        const r = await postWebhook({url: row.url, secret: row.secret}, row.event_id, row.body);
+        const r = row.kind === 'slack' ? await postSlack(row.body) : await postWebhook({url: row.url, secret: row.secret}, row.event_id, row.body);
         if (r.ok) {
           settled.push({id: row.id, status: 'delivered', code: r.status, error: null});
           note(row.subscription_id, 'ok');
@@ -461,19 +508,40 @@ export async function drainWebhooks(db: PrismaClient, opts: WebhookDrainOptions 
  * "Send a test": one signed `webhook.test` POST now (no retry), kept in the subscription's deliveries.
  * Never changes the subscription's failing clock.
  */
-export async function sendTestWebhook(db: PrismaClient, sub: {id: number; url: string; secret: string}): Promise<PostOutcome & {eventId: string}> {
+export async function sendTestWebhook(db: PrismaClient, sub: {id: number; url: string; secret: string; kind: string}): Promise<PostOutcome & {eventId: string}> {
   const eventId = ulid();
-  const body = JSON.stringify({
+  const slack = sub.kind === 'slack';
+  const body = slack ? JSON.stringify({text: 'A test from your booking site. New, moved and cancelled bookings show here.'}) : JSON.stringify({
     type: 'webhook.test',
     timestamp: new Date().toISOString(),
     data: {subscriptionId: sub.id, message: 'A test from your booking site. Your receiver is connected.'},
   });
-  const r = await postWebhook(sub, eventId, body);
+  const r = await (slack ? postSlack(body) : postWebhook(sub, eventId, body));
   await db.$executeRaw`
     INSERT INTO "webhook_deliveries" ("subscription_id", "event_id", "event", "body", "status", "attempts", "response_code", "last_error", "delivered_at", "claimed_at")
     VALUES (${sub.id}, ${eventId}, 'webhook.test', ${body}, ${r.ok ? 'delivered' : 'failed'}, 1, ${r.status}::smallint, ${r.error},
       ${r.ok ? new Date() : null}::timestamptz, NULL)`;
   return {...r, eventId};
+}
+
+/* --------------------------------- send again --------------------------------- */
+
+/** One given-up message once more, now: the same id and body, so a receiver that did get it knows it. Null: nothing to send. */
+export async function sendAgain(db: PrismaClient, subscriptionId: number, deliveryId: bigint): Promise<PostOutcome | null> {
+  // Taken by one click: a second one within ten seconds finds nothing.
+  const [row] = await db.$queryRaw<{event_id: string; body: string; url: string; secret: string}[]>`
+    UPDATE "webhook_deliveries" w SET "claimed_at" = now(), "attempts" = LEAST(w."attempts" + 1, 999)
+    FROM "webhook_subscriptions" s
+    WHERE w."id" = ${deliveryId} AND w."subscription_id" = ${subscriptionId} AND s."id" = w."subscription_id" AND s."kind" = 'webhook'
+      AND w."status" = 'failed' AND w."event" <> 'webhook.test' AND (w."claimed_at" IS NULL OR w."claimed_at" < now() - interval '10 seconds')
+    RETURNING w."event_id", w."body", s."url", s."secret"`;
+  if (!row) return null;
+  const r = await postWebhook(row, row.event_id, row.body);
+  await db.$executeRaw`
+    UPDATE "webhook_deliveries" SET "status" = ${r.ok ? 'delivered' : 'failed'}, "response_code" = ${r.status}::smallint, "last_error" = ${r.error},
+      "delivered_at" = ${r.ok ? new Date() : null}::timestamptz
+    WHERE "id" = ${deliveryId}`;
+  return r;
 }
 
 /* ---------------------------------- cleanup ---------------------------------- */

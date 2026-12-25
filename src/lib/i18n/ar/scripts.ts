@@ -24,6 +24,7 @@ export const scripts: Same<typeof source> = {
   'waiting.left': 'خرجت من قائمة الانتظار',
   'waiting.leftText': 'لن نراسلك بشأنها بعد الآن.',
   'address.done': 'يستقبل هذا العنوان رسائل الحجوزات',
+  'news.done': 'ستصلك أخبارنا عبر البريد الإلكتروني من الآن فصاعدًا',
 
   'start.tick': 'ضع علامة في هذا المربع للمتابعة.',
   'start.sending': 'لحظة من فضلك…',

@@ -74,6 +74,21 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
     await giveRole('other@example.test', 'host', HOST_CODENAMES);
   });
 
+  it('the host pickers get every host and no client, however many clients signed up after them', async () => {
+    await db.user.createMany({data: Array.from({length: 30}, (_, i) => ({email: `client${i}@example.test`, name: `Client ${i}`, passwordHash: 'x', emailVerifiedAt: new Date()}))});
+    const {status, json} = await admin.get('/site-api/hosts/manage/people');
+    expect(status).toBe(200);
+    const ids = (json.items as {id: number; canHost: boolean}[]).map(p => p.id);
+    expect(ids).toEqual(expect.arrayContaining([await userId('host@example.test'), await userId('other@example.test'), await userId('admin@example.test')]));
+    expect(ids).not.toContain(await userId('member@example.test'));
+    expect(ids).not.toContain(await userId('client0@example.test'));
+    // Names only: no address of anybody.
+    expect(JSON.stringify(json)).not.toContain('@');
+    // Whoever may not see the accounts gets nothing.
+    expect((await host.get('/site-api/hosts/manage/people')).status).toBe(403);
+    expect((await member.get('/site-api/hosts/manage/people')).status).toBe(403);
+  });
+
   it('an unlisted appointment is missing from the host page and the sitemap, but its link still books', async () => {
     expect((await host.request('PUT', '/site-api/hosts/manage', {slug: 'maria-lopez', bio: 'Coach.', timezone: 'Europe/London'})).status).toBe(200);
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'Open call'}))).status).toBe(201);
@@ -110,7 +125,7 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
     expect((await new Browser(app, '192.0.2.53').get('/site-api/appointments/secret-call')).headers.get('x-robots-tag')).toBeNull();
   });
 
-  it('a draft is never listed; Magic Slots are not either; the page keeps the host order', async () => {
+  it('a draft is never listed; one only for people with the link is not either; the page keeps the host order', async () => {
     expect((await host.request('PUT', '/site-api/hosts/manage', {slug: 'maria-lopez', bio: '', timezone: 'UTC'})).status).toBe(200);
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'Draft call', status: 'DRAFT'}))).status).toBe(201);
     expect(await listedOn('maria-lopez')).toEqual([]);
@@ -121,9 +136,8 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'Second', position: 2}))).status).toBe(201);
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'First', position: 1}))).status).toBe(201);
     expect((await host.post('/site-api/appointments/manage', appointment({title: 'Also second', position: 2}))).status).toBe(201);
-    // An admin's Magic Slot hosted by this host: an embed, never listed.
-    const magic = await admin.post('/site-api/appointments/manage', appointment({title: 'Embed me', type: 'MAGIC_SLOT', hostId: await userId('host@example.test')}));
-    expect(magic.status).toBe(201);
+    const secret = await admin.post('/site-api/appointments/manage', appointment({title: 'Embed me', visibility: 'UNLISTED', hostId: await userId('host@example.test')}));
+    expect(secret.status).toBe(201);
     expect(await listedOn('maria-lopez')).toEqual(['first', 'second', 'also-second']);
     expect((await sitemap()).hosts.map(h => h.slug)).toEqual(['maria-lopez']);
     expect((await sitemap()).appointments.map(a => a.slug).sort()).toEqual(['also-second', 'first', 'second']);

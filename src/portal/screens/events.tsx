@@ -195,7 +195,7 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
           {e.notice && (
             <Notice
               tone={e.notice.status === 'stopped' ? 'warning' : e.notice.status === 'sent' ? 'success' : 'info'}
-              title={e.notice.kind === 'moved' ? 'Email about the new time or place' : 'Email that it is off'}
+              title={e.notice.kind === 'reminder' ? 'Reminder' : e.notice.kind === 'moved' ? 'Email about the new time or place' : 'Email that it is off'}
               action={
                 e.notice.status === 'stopped' && !readOnly ? (
                   <Button size="sm" variant="secondary" pending={again.isPending} pendingLabel="Sending…" onClick={() => again.mutate()}>
@@ -208,6 +208,11 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
             </Notice>
           )}
           {again.error && <ErrorNote error={again.error} />}
+          {e.hostBookings > 0 && (
+            <Notice tone="warning" title={e.hostBookings === 1 ? 'Its host has a booking at that time' : `Its host has ${e.hostBookings} bookings at that time`}>
+              They were made before, so they stay. Move or cancel them in Bookings.
+            </Notice>
+          )}
           <Card title={takenText(e)} description={e.held ? `${seatsText(e.held)} more kept while people pay` : undefined} actions={<Badge tone={state!.tone}>{state!.text}</Badge>}>
             <div className="form-stack">
               <ul className="ev-kinds" aria-label="Tickets">

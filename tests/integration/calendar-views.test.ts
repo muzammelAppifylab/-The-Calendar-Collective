@@ -180,6 +180,27 @@ describe.skipIf(!DATABASE_URL)('calendar views (integration, real Postgres)', ()
     });
   });
 
+  it('where bookings came from: by source and campaign, only what counts, and only their own', async () => {
+    expect((await sara.post('/site-api/appointments/manage', service())).status).toBe(201);
+    const book = async (hour: number, utm: object | undefined, who = `c${hour}@example.test`) =>
+      expect((await visitor().post('/site-api/bookings', {appointment: 'haircut', start: slot(hour), timezone: 'UTC', firstName: 'Ann', lastName: 'B', email: who, answers: {}, ...(utm ? {utm} : {})})).status).toBe(201);
+    await book(9, {source: 'newsletter', campaign: 'summer'});
+    await book(11, {source: 'newsletter', campaign: 'summer'});
+    await book(13, {source: 'instagram'});
+    await book(15, undefined);
+    const of = async (who: Browser, query = '') => (await who.get(`/site-api/analytics/campaigns${query}`)).json.campaigns as {items: unknown[]; more: boolean};
+    const all = [{source: 'newsletter', campaign: 'summer', bookings: 2}, {source: 'instagram', campaign: null, bookings: 1}];
+    expect(await of(viewer)).toMatchObject({items: all, more: false});
+    expect((await of(sara)).items).toEqual(all);
+    expect((await of(bob)).items).toEqual([]);
+    // A request nobody said yes to is not a booking.
+    await db.booking.updateMany({where: {email: 'c13@example.test'}, data: {status: 'CANCELLED', cancelReason: 'declined'}});
+    expect((await of(viewer)).items).toEqual(all.slice(0, 1));
+    expect((await of(viewer, `?from=${addDays(today(), -9)}&to=${addDays(today(), -5)}`)).items).toEqual([]);
+    expect((await sara.get(`/site-api/analytics/campaigns?hostId=${bobId}`)).status).toBe(404);
+    expect((await member.get('/site-api/analytics/campaigns')).status).toBe(403);
+  });
+
   describe('popular times', () => {
     const read = async (who: Browser, query = '') => {
       const res = await who.get(`/site-api/analytics/popular-times${query}`);
@@ -206,6 +227,12 @@ describe.skipIf(!DATABASE_URL)('calendar views (integration, real Postgres)', ()
 
       const all = await read(admin);
       expect(all).toMatchObject({from: addDays(today(), -29), to: today(), timezone: 'UTC', meetings: 5});
+      // By the service's own clock: 14:00 UTC is 20:00 in Dhaka, and what starts at 18:00 UTC is the next day there.
+      await db.appointment.update({where: {id: cut}, data: {timezone: 'Asia/Dhaka'}});
+      const dhaka = await read(admin, `?appointmentId=${cut}`);
+      expect([dhaka.timezone, cell(dhaka, 3, 20), cell(dhaka, 4, 15), dhaka.meetings]).toEqual(['Asia/Dhaka', 3, 1, 4]);
+      expect((await read(admin)).timezone).toBeNull();
+      await db.appointment.update({where: {id: cut}, data: {timezone: 'UTC'}});
       expect([cell(all, 3, 14), cell(all, 4, 9), cell(all, 5, 18), all.times.length]).toEqual([3, 1, 1, 3]);
       expect((await read(admin, `?from=${addDays(today(), -40)}&to=${addDays(today(), -40)}`)).meetings).toBe(1);
       expect((await read(admin, `?from=${addDays(today(), -4)}&to=${addDays(today(), -3)}`)).meetings).toBe(3);

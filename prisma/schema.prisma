@@ -449,7 +449,7 @@ model Job {
 /// A bookable appointment type: a host's availability people book slots from.
 model Appointment {
   id                      Int       @id @default(autoincrement())
-  /// `STANDARD` or `MAGIC_SLOT` (Magic Slot: holders of `site:appointment:magic_slot` only).
+  /// Always `STANDARD`: every service can be embedded. Not read; leaves in a later release.
   type                    String    @default("STANDARD") @db.VarChar(12)
   title                   String    @db.VarChar(120)
   /// Colour tag from the design system (1–6); null = the default.
@@ -609,6 +609,7 @@ model Appointment {
   unfinished      UnfinishedBooking[]
   emptySearches   EmptySearch[]
   oneOffLinks     OneOffLink[]
+  coupons         Coupon[]
   locations       AppointmentLocation[]
   slotHolds       SlotHold[]
   connectRequests ConnectRequest[]
@@ -906,10 +907,14 @@ model Booking {
   answers            Json      @default("[]") @db.JsonB
   /// The campaign tags of the link it was booked through (`{source, medium, campaign, term, content}`); null = none.
   utm                Json?     @db.JsonB
+  /// They ticked news beside an address that is not proven: those words, until the link in their confirmation says yes to them.
+  newsWording        String?   @map("news_wording") @db.VarChar(300)
   priceKey           String?   @map("price_key") @db.VarChar(63)
   checkoutId         String?   @unique @map("checkout_id") @db.VarChar(80)
   /// A PENDING_PAYMENT or PENDING_APPROVAL booking holds its seat until then (a request: until it would start).
   holdExpiresAt      DateTime? @map("hold_expires_at") @db.Timestamptz(3)
+  /// When the hosts were reminded that this request still waits for their answer (once); null = not yet.
+  requestRemindedAt  DateTime? @map("request_reminded_at") @db.Timestamptz(3)
   cancelledAt        DateTime? @map("cancelled_at") @db.Timestamptz(3)
   /// `invitee`, `host`, `payment_failed`, `payment_timeout`, `paid_slot_taken`; of a request: `declined`, `withdrawn`, `not_answered`.
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
@@ -928,12 +933,20 @@ model Booking {
   duePaidAt          DateTime? @map("due_paid_at") @db.Timestamptz(3)
   duePaidHow         String?   @map("due_paid_how") @db.VarChar(5)
   duePaidById        Int?      @map("due_paid_by_id")
+  /// Paid online: how much of it the payment company gave back so far (a part; all of it is `refunded_at`).
+  partRefundMinor    Int?      @map("part_refund_minor")
+  partRefundCurrency String?   @map("part_refund_currency") @db.Char(3)
   /// The prepaid package a visit was taken from (`client_packages.id`, no foreign key); null = not from one.
   clientPackageId    Int?      @map("client_package_id")
   /// The client's details were erased when they asked (src/server/erase.ts); the booking stays for the numbers.
   erasedAt           DateTime? @map("erased_at") @db.Timestamptz(3)
   /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
   oneOffLinkId       Int?      @map("one_off_link_id")
+  /// The coupon that opened its price (`coupons.id`, no foreign key).
+  couponId           Int?      @map("coupon_id")
+  /// The number for text reminders, and when they ticked "Text me a reminder"; null = no yes, no text.
+  textPhone          String?   @map("text_phone") @db.VarChar(16)
+  textYesAt          DateTime? @map("text_yes_at") @db.Timestamptz(3)
   noShowAt           DateTime? @map("no_show_at") @db.Timestamptz(3)
   /// The client pressed "Yes, I'm coming" for this time (a move clears it).
   attendingAt        DateTime? @map("attending_at") @db.Timestamptz(3)
@@ -986,6 +999,7 @@ model Booking {
   syncs             BookingSync[]
   providerCheckouts ProviderCheckout[]
   notices           BookingNotice[]
+  reminderTexts     BookingText[]
   guests            BookingGuest[]
   offers            BookingOffer[]
   rating            BookingRating?
@@ -1129,7 +1143,7 @@ model HostProfile {
   @@map("host_profiles")
 }
 
-/// Time a host can't be booked: their time off (`kind` 1) and what is in their Google calendar (2; 3 is kept for another).
+/// Time a host can't be booked: their time off (`kind` 1), what is in their Google calendar (2) and the events they host (3).
 /// `host_id` is the key `booking_hosts` uses (the host's `users.id`, or minus the appointment's id when it
 /// has no host). The slot read and the booking check subtract these, read on the GiST index
 /// `busy_blocks_host_range_idx` (host, tstzrange(starts_at, ends_at)) in the migration; Prisma's schema
@@ -1146,8 +1160,12 @@ model BusyBlock {
   coverHostId Int?     @map("cover_host_id")
   /// Kind 2: the `connected_calendars` row it was read from.
   calendarRef Int?     @map("calendar_ref")
+  /// Kind 3: the public event that takes this time (src/server/event-hosts.ts).
+  eventId     Int?     @unique @map("event_id")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Cascade)
 
   @@map("busy_blocks")
 }
@@ -1300,7 +1318,7 @@ model BookingAttempt {
   /// `book`, `manage`, `guestEmail` (a guest booker's address, hashed, in `ipHash`), `guestInvite` (an
   /// added guest's address, hashed), `guests` (the IP's guest budget: `weight` guests in one row), `staffBook`
   /// (one staff account), `findLink` (an IP asking for its links), `findEmail` (the address, hashed), `calendar`
-  /// (one account connecting a calendar) or `message` (one staff account writing to clients).
+  /// (one account connecting a calendar), `code` (coupon codes tried from an IP) or `message` (one staff account writing to clients).
   kind      String   @db.VarChar(16)
   ipHash    String   @map("ip_hash") @db.Char(64)
   /// How many sends this attempt stands for (1–100; CHECK in the migration).
@@ -1332,6 +1350,8 @@ model PlatformSetting {
   privacyUrl          String?   @map("privacy_url") @db.VarChar(500)
   /// How the booking pages look: `LIGHT`, `DARK` or `AUTO` (the visitor's own setting). CHECK in the migration.
   bookingTheme        String    @default("LIGHT") @map("booking_theme") @db.VarChar(5)
+  /// Their main colour: 1 to 6, one of the app's own (`.ms-accent-tag-N`, readable on light and dark); null = the site's.
+  bookingAccent       Int?      @map("booking_accent") @db.SmallInt
   /// The owner's own words for "host", "guest" and "appointment" wherever clients read them; null = ours.
   wordHost            String?   @map("word_host") @db.VarChar(30)
   wordGuest           String?   @map("word_guest") @db.VarChar(30)
@@ -1339,7 +1359,7 @@ model PlatformSetting {
   /// The first day of the week in calendars and in "This week": 0 = Sunday … 6 = Saturday. CHECK in the migration.
   weekStartsOn        Int       @default(1) @map("week_starts_on") @db.SmallInt
   /// Email the site when visitors find no free time (`empty_searches`).
-  tellNoTimes         Boolean   @default(false) @map("tell_no_times")
+  tellNoTimes         Boolean   @default(true) @map("tell_no_times")
   /// Clients rate a visit by email after it (`booking_ratings`), and a service's average is on its booking page from 5 on.
   ratingsEnabled      Boolean   @default(false) @map("ratings_enabled")
   ratingsPublic       Boolean   @default(false) @map("ratings_public")
@@ -1354,6 +1374,8 @@ model PlatformSetting {
   /// A tick box on the booking form: one email this many hours (1..48) later when they don't finish.
   unfinishedEnabled   Boolean   @default(false) @map("unfinished_enabled")
   unfinishedHours     Int       @default(24) @map("unfinished_hours") @db.SmallInt
+  /// Clients may ask for a text beside each reminder email (src/server/texts.ts).
+  smsEnabled          Boolean   @default(false) @map("sms_enabled")
   /// Languages for clients (src/lib/i18n): what they read when nothing says otherwise, and the others offered (a JSON array
   /// of codes). CHECKs in the migration.
   clientLanguage      String    @default("en") @map("client_language") @db.VarChar(8)
@@ -1362,6 +1384,8 @@ model PlatformSetting {
   /// `{language: {key: text}}` (src/lib/i18n/corrections.ts).
   texts               Json      @default("{}") @db.JsonB
   corrections         Json      @default("{}") @db.JsonB
+  /// The bigger tools the dashboard shows (src/lib/extras.ts); none to begin with. CHECK in the migration. Staff only.
+  extras              String[]  @default([])
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -1473,6 +1497,7 @@ model NoticeChoice {
   cancelled   Boolean   @default(true)
   request     Boolean   @default(true)
   reminder    Boolean   @default(true)
+  lowRating   Boolean   @default(true) @map("low_rating")
   monthly     Boolean   @default(false)
   /// The month (its first day) whose summary went out last.
   monthlySent DateTime? @map("monthly_sent") @db.Date
@@ -1537,7 +1562,7 @@ model Campaign {
   id          Int       @id @default(autoincrement())
   messageId   Int?      @map("message_id")
   onDay       DateTime? @map("on_day") @db.Date
-  /// An email to everybody with a ticket of this event (src/server/event-notices.ts), and why: `moved` or `cancelled`.
+  /// An email to everybody with a ticket of this event (src/server/event-notices.ts), and why: `moved`, `cancelled` or `reminder`.
   eventId     Int?      @map("event_id")
   eventNotice String?   @map("event_notice") @db.VarChar(9)
   subject     String    @db.VarChar(150)
@@ -1604,6 +1629,26 @@ model BookingNotice {
   @@map("booking_notices")
 }
 
+/// A text reminder (src/server/texts.ts): one per booking, rule and start (`armed_for`). `status`: `pending`, `sending` (Twilio
+/// was asked; never asked again unless it said "not now"), `sent`, `skipped` or `failed`. `error`: a code, never a sentence.
+model BookingText {
+  id        BigInt   @id @default(autoincrement())
+  bookingId Int      @map("booking_id")
+  ruleId    Int      @map("rule_id")
+  armedFor  DateTime @map("armed_for") @db.Timestamptz(3)
+  status    String   @default("pending") @db.VarChar(8)
+  attempts  Int      @default(0) @db.SmallInt
+  nextAt    DateTime @default(now()) @map("next_at") @db.Timestamptz(3)
+  error     String?  @db.VarChar(20)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  booking Booking @relation(fields: [bookingId], references: [id], onDelete: Cascade)
+
+  @@unique([bookingId, ruleId, armedFor])
+  @@index([createdAt])
+  @@map("booking_texts")
+}
+
 /// A single-use link (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.3, src/server/routes/one-off-links.ts):
 /// books ONE appointment, even an UNLISTED one, up to `max_uses` times before `expires_at`. Only the SHA-256
 /// of its token is kept (the token is shown once, when it is made). A booking spends a use in its own
@@ -1628,6 +1673,29 @@ model OneOffLink {
   @@map("one_off_links")
 }
 
+/// A coupon (src/server/coupons.ts): `code` opens the price `price_key` for bookings of `duration_min` minutes of one
+/// service. `uses` is counted in the statement that books; `max_uses` null = as often as people like. `closed_at`: stopped.
+/// One open coupon per service, code and length (partial unique index in the migration), CHECKs there too.
+model Coupon {
+  id            Int       @id @default(autoincrement())
+  code          String    @db.VarChar(32)
+  appointmentId Int       @map("appointment_id")
+  durationMin   Int       @map("duration_min")
+  priceKey      String    @map("price_key") @db.VarChar(63)
+  maxUses       Int?      @map("max_uses")
+  uses          Int       @default(0)
+  expiresAt     DateTime? @map("expires_at") @db.Timestamptz(3)
+  closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
+  /// Who made it (`users.id`, no foreign key).
+  createdBy     Int       @map("created_by")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@index([appointmentId])
+  @@map("coupons")
+}
+
 /// An outgoing webhook (docs/CALENDLY-PARITY-DESIGN.md "Outgoing webhooks", step 2.6,
 /// src/server/routes/webhooks.ts): booking events POSTed to `url`, signed with the Standard Webhooks scheme
 /// (src/server/webhooks/sign.ts). `events`: a bitmask (1 created, 2 cancelled, 4 rescheduled, 8 no-show).
@@ -1641,8 +1709,16 @@ model WebhookSubscription {
   events       Int
   status       String    @default("active") @db.VarChar(10)
   failingSince DateTime? @map("failing_since") @db.Timestamptz(3)
-  secret       String    @db.VarChar(60)
+  /// Locked (src/server/webhooks/seal.ts); a plain `whsec_…` from before is locked when it is used next.
+  secret       String    @db.VarChar(200)
+  /// Its last 4 characters; null: read them from the plain one.
+  secretHint   String?   @map("secret_hint") @db.VarChar(4)
   notifyEmail  String?   @map("notify_email") @db.VarChar(254)
+  /// Its messages hold the client's name, email and phone (only somebody who may see full addresses turns it on).
+  includeClient Boolean  @default(false) @map("include_client")
+  /// `webhook`, or `slack`: the one row of the Slack notices, with an empty `url` and `secret` (the link is a site secret).
+  /// Partial unique index (one `slack`) and CHECK in the migration.
+  kind         String    @default("webhook") @db.VarChar(8)
   /// Who made it (`users.id`, no foreign key).
   createdBy    Int       @map("created_by")
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -2090,6 +2166,8 @@ model Sale {
   /// `OPEN`, `PAID`, `FAILED` or `REFUNDED`.
   status        String    @default("OPEN") @db.VarChar(8)
   checkoutId    String?   @unique @map("checkout_id") @db.VarChar(80)
+  /// How much of it went back so far (a part, in minor units); all of it is `REFUNDED`.
+  partRefundMinor Int?    @map("part_refund_minor")
   paidAt        DateTime? @map("paid_at") @db.Timestamptz(3)
   needsRefund   Boolean   @default(false) @map("needs_refund")
   refundedAt    DateTime? @map("refunded_at") @db.Timestamptz(3)
@@ -2522,7 +2600,7 @@ model RoutingEntry {
   @@map("routing_entries")
 }
 
-/// Something with a date that people sign up for (`/events/<slug>/`, src/server/events.ts): not a service, nobody's calendar.
+/// Something with a date that people sign up for (`/events/<slug>/`, src/server/events.ts): not a service. Once public it takes its host's time.
 model Event {
   id           Int       @id @default(autoincrement())
   slug         String    @unique @db.VarChar(100)
@@ -2550,6 +2628,11 @@ model Event {
   version      Int       @default(0)
   /// `users.id`, no foreign key.
   createdById  Int       @map("created_by_id")
+  /// Whose time it takes (`users.id`, no foreign key); null = nobody's.
+  hostId       Int?      @map("host_id")
+  /// Everybody with a ticket gets one reminder a day before; when it was started (null again when the event moves).
+  remind       Boolean   @default(true)
+  remindedAt   DateTime? @map("reminded_at") @db.Timestamptz(3)
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -2558,6 +2641,7 @@ model Event {
   kinds     EventTicketKind[]
   signups   EventSignup[]
   campaigns Campaign[]
+  busy      BusyBlock?
 
   @@index([status, endsAt])
   @@index([createdById])

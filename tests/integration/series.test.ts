@@ -225,6 +225,28 @@ describe.skipIf(!DATABASE_URL)('a booking that repeats (integration, real Postgr
     expect((list.json.items as {set: object | null; appointment: {id: number}}[]).map(b => [b.appointment.id, b.set])).toEqual([[id, {id: expect.any(Number), position: 1}]]);
   });
 
+  it('a host who turned an email off gets none for a set either, unless a refund is owed; the news link is in the one email', async () => {
+    await service();
+    const quiet = (body: Record<string, boolean>) => admin.request('PUT', '/site-api/notice-choices', body);
+    expect((await quiet({booked: false, cancelled: false})).status).toBe(200);
+    expect((await admin.request('PUT', '/site-api/booking-settings', {newsEnabled: true})).status).toBe(200);
+    emails.length = 0;
+    expect((await book(weekly(3), {email: 'set@example.test', news: true})).status).toBe(201);
+    const [confirmed, ...more] = mails('set@example.test');
+    expect(more).toHaveLength(0);
+    const ref = /\/news\/([\w.-]+)\//.exec(confirmed!.text ?? '')![1]!;
+    expect((await visitor().post(`/site-api/news/${ref}`, {})).status).toBe(200);
+    expect((await db.emailConsent.findMany({select: {email: true}})).map(r => r.email)).toEqual(['set@example.test']);
+    expect((await visitor().post(`/site-api/visits/${tokenOf('set@example.test')}/cancel`, {})).status).toBe(200);
+    expect(mails('admin@example.test')).toHaveLength(0);
+    expect(mails('set@example.test')).toHaveLength(2);
+    // Money to give back: they hear of it all the same.
+    expect((await book(weekly(2, 12), {email: 'paid@example.test'})).status).toBe(201);
+    await db.booking.updateMany({where: {email: 'paid@example.test'}, data: {needsRefund: true}});
+    expect((await visitor().post(`/site-api/visits/${tokenOf('paid@example.test')}/cancel`, {})).status).toBe(200);
+    expect(mails('admin@example.test').map(e => e.subject)).toEqual(['Cancelled: Lesson']);
+  });
+
   it('a corrected address gets the whole set again, the old link shows nothing', async () => {
     await service();
     expect((await book(weekly(3), {email: 'wrong@example.test'})).status).toBe(201);

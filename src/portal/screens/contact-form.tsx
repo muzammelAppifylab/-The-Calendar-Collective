@@ -5,6 +5,7 @@ import {normalizePhone} from '../../lib/booking';
 import {cleanFieldValue, cleanLine, CONTACT_LIMITS as L, type ContactCard, type ContactFieldDef, type ContactRow} from '../../lib/contacts';
 import {ApiError} from '../api';
 import {type CardPatch, contactApi, contactSetupQuery} from '../contact-api';
+import {ItemForm} from './contact-setup';
 import {Button, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
 
 const PHONE_WRONG = 'Enter the phone number with its country code, like +44 20 7946 0000.';
@@ -81,7 +82,7 @@ function OwnInput({def, field}: {def: ContactFieldDef; field: ReturnType<ReturnT
 }
 
 /** "Edit details": what staff wrote over what they booked with. Only what changed is sent, so two people editing don't undo each other. */
-export function EditContact({contact, card, hidden, onClose}: {contact: ContactRow; card: ContactCard; hidden: boolean; onClose: () => void}) {
+export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact: ContactRow; card: ContactCard; hidden: boolean; canSetUp: boolean; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const setup = useQuery(contactSetupQuery);
@@ -102,7 +103,7 @@ export function EditContact({contact, card, hidden, onClose}: {contact: ContactR
         own(d.id),
         [
           (v: string) => {
-            const clean = v === initial[own(d.id)] ? null : cleanFieldValue(d, v);
+            const clean = v === (initial[own(d.id)] ?? '') ? null : cleanFieldValue(d, v);
             return clean && 'error' in clean ? clean.error : null;
           },
         ],
@@ -128,7 +129,9 @@ export function EditContact({contact, card, hidden, onClose}: {contact: ContactR
     else onClose();
   });
   const booked = contact.bookings > 0;
+  const [adding, setAdding] = useState(false);
   return (
+    <>
     <Drawer
       open
       onClose={onClose}
@@ -169,8 +172,18 @@ export function EditContact({contact, card, hidden, onClose}: {contact: ContactR
             <OwnInput def={d} field={form.field(own(d.id))} />
           </Field>
         ))}
+        {canSetUp && setup.data && defs.length < L.fields && (
+          <div>
+            <Button variant="secondary" size="sm" icon="plus" onClick={() => setAdding(true)}>
+              New field
+            </Button>
+          </div>
+        )}
         {save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length) && <ErrorNote error={save.error} />}
       </div>
     </Drawer>
+    {/* Beside the drawer, not in it: its form is not part of this one. */}
+    {adding && <ItemForm part="fields" item={null} onClose={() => setAdding(false)} />}
+    </>
   );
 }

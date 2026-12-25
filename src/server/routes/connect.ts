@@ -6,14 +6,14 @@ import {CONNECT_LIMITS as L} from '../../lib/instant';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {meetingUsage} from '../../platform/meetings';
 import {isBlocked} from '../blocked';
 import {answerIn, localeOf} from '../client-language';
-import {anybodyThere, askNow, connectMessage, connectMine, connectPage, connectPath, lockRequest, setPresence} from '../connect';
+import {anybodyThere, askNow, connectMine, connectPage, connectPath, hostChannel, hostsThere, lockRequest, requestChannel, requestIdOf, setPresence, tellChannels} from '../connect';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects, runBookingEffects} from '../effects';
 import {emailRefusal} from '../../lib/booking-page';
 import {PERMISSIONS} from '../permissions';
-import {refHolds, refId} from '../signed-ref';
 import {isTimeZone} from '../slots';
 import {forStaff, onlyHost, outsideHours} from '../staff-bookings';
 import {connectAllowed, loadBookableAppointment} from './appointments';
@@ -27,6 +27,7 @@ import {checkCalendars, idOf, insertIfFree, invalid, overLimit, Refused, tooMany
  *   POST /site-api/connect/requests                 {appointment, name, email, timezone} → {path}: its waiting page
  *   GET  /site-api/connect/by-link/:ref             waiting, taken (with the way in) or nobody; asking keeps it alive
  *   POST /site-api/connect/by-link/:ref/leave       stops waiting
+ *   POST /site-api/realtime/connect/:ref       {token}: hears at once when somebody answers (platform realtime); 404 without it
  *
  * Hosts (`site:booking:manage`, or `_own`), each only for the services they host:
  *   GET  /site-api/connect/mine                     am I available, and who asks; asking keeps me available
@@ -48,10 +49,15 @@ const onBody = validator('json', (value, c) => {
   const on = (value as {on?: unknown} | null)?.on;
   return typeof on === 'boolean' ? {on} : c.json(invalid({on: 'Say whether you are available.'}), 422);
 });
-const requestId = async (ref: string): Promise<number | null> => {
-  const id = refId(ref);
-  return id && (await refHolds(ref, connectMessage(id))) ? id : null;
-};
+
+/** Why a meeting can't start now, in the owner's words; null = it can, or the platform didn't say. */
+async function noRoom(requestUrl: string): Promise<string | null> {
+  const usage = await meetingUsage(requestUrl).catch(() => null);
+  if (!usage?.ok || (usage.data.available && !usage.data.blocked)) return null;
+  return usage.data.blocked === 'trial' || usage.data.blocked === 'needs_app_plan'
+    ? 'Online meetings start working once this app is on a paid plan in EzyStudio.'
+    : 'Online meetings need a meetings package. The owner adds it in EzyStudio, under Plugins, Meetings.';
+}
 
 export const connectRoutes = new Hono()
   .get('/available', withDb, async c => {
@@ -75,20 +81,24 @@ export const connectRoutes = new Hono()
     if (!(await anybodyThere(db, a.id))) return c.json(problem('nobody_free', t('err.nobodyFree')), 409);
     const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone, locale: localeOf(c, settings)});
     const path = asked && (await connectPath(asked));
+    if (asked) background(c, hostsThere(db, a.id).then(ids => tellChannels(c.req.url, ids.map(hostChannel))));
     return path ? c.json({path}, 201) : c.json(problem('try_again', t('err.twice')), 409);
   })
 
   .get('/by-link/:ref', withDb, async c => {
     c.header('Cache-Control', 'private, no-store');
-    const id = await requestId(c.req.param('ref'));
+    const id = await requestIdOf(c.req.param('ref'));
     const page = id && (await connectPage(c.var.db, id));
     return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.talk.gone')), 404);
   })
 
   .post('/by-link/:ref/leave', withDb, async c => {
-    const id = await requestId(c.req.param('ref'));
+    const id = await requestIdOf(c.req.param('ref'));
     if (!id) return c.json(problem('not_found', answerIn(c)('err.talk.gone')), 404);
-    await c.var.db.connectRequest.updateMany({where: {id, status: 'waiting'}, data: {status: 'left'}});
+    const db = c.var.db;
+    const {count} = await db.connectRequest.updateMany({where: {id, status: 'waiting'}, data: {status: 'left'}});
+    const row = count ? await db.connectRequest.findUnique({where: {id}, select: {appointmentId: true}}) : null;
+    if (row) background(c, hostsThere(db, row.appointmentId).then(ids => tellChannels(c.req.url, ids.map(hostChannel))));
     return c.json({ok: true});
   })
 
@@ -99,7 +109,11 @@ export const connectRoutes = new Hono()
 
   .post('/mine', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), onBody, withDb, async c => {
     const db = c.var.db;
-    await setPresence(db, c.var.viewer.id!, c.req.valid('json').on);
+    const {on} = c.req.valid('json');
+    // A client would wait for a room that can't open.
+    const missing = on ? await noRoom(c.req.url) : null;
+    if (missing) return c.json(problem('needs_package', missing), 409);
+    await setPresence(db, c.var.viewer.id!, on);
     return c.json(await connectMine(db, c.var.viewer.id!));
   })
 
@@ -113,6 +127,9 @@ export const connectRoutes = new Hono()
     // Changed by the owner while they waited: no room any more.
     const room = live?.locations.find(l => l.kind === 'PLATFORM_MEETING');
     if (!live || !room) return gone();
+    // Before the booking and its emails, never after: without a room nobody is booked.
+    const missing = await noRoom(c.req.url);
+    if (missing) return c.json(problem('needs_package', missing), 409);
     // The next whole minute: a meeting can't be made for a time that has passed.
     const start = new Date(Math.ceil((Date.now() + 1000) / 60_000) * 60_000);
     const end = new Date(start.getTime() + live.durationMin * 60_000);
@@ -158,6 +175,8 @@ export const connectRoutes = new Hono()
     await audit(db, {actorUserId: me, action: 'connect_answered', target: ['booking', bookingId]});
     // Both are waiting: its room and emails at once, not with the next run (which finds them done).
     await runBookingEffects(db, c.req.url, bookingId).catch((error: Error) => console.warn(`[connect] booking ${bookingId}: ${error.message}`));
+    // The client's page goes in; other hosts stop seeing the request.
+    background(c, hostsThere(db, live.id).then(ids => tellChannels(c.req.url, [requestChannel(id!), ...ids.map(hostChannel)])));
     background(c, kickEffects(c.req.url));
     return c.json({bookingId}, 201);
   });

@@ -18,7 +18,7 @@ const RULES = {
   name: [(v: string) => (v.trim() ? null : 'Give it a name, like French.')],
 };
 
-function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; kinds: string[]; onClose: () => void}) {
+export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; kinds: string[]; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const old = tag !== null && tag !== 'new' ? tag : null;

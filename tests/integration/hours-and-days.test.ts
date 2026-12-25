@@ -143,7 +143,7 @@ describe.skipIf(!DATABASE_URL)('days and hours (integration, real Postgres)', ()
       const theirs = await create(other, {title: 'intro CALL', slug: 'other-intro', weeklyHours: allWeek('09:00', '10:00')});
       const otherId = await userId('other@example.test');
       const colleagues = await host.get('/site-api/time-off/colleagues');
-      expect((colleagues.json.items as {id: number}[]).map(c => c.id)).toEqual([otherId]);
+      expect(colleagues.json).toMatchObject({services: ['Intro call'], items: [{id: otherId, same: ['Intro call'], page: false}]});
 
       // Without a colleague the answer has nothing new in it.
       const plain = await host.post('/site-api/time-off', away(day));
@@ -177,6 +177,7 @@ describe.skipIf(!DATABASE_URL)('days and hours (integration, real Postgres)', ()
       const before = await notice('intro-call', day);
       await db.hostProfile.upsert({where: {userId: otherId}, create: {userId: otherId, slug: 'ben-page'}, update: {slug: 'ben-page'}});
       expect(before ?? null).toBeNull();
+      expect((await host.get('/site-api/time-off/colleagues')).json).toMatchObject({services: ['Intro call'], items: [{id: otherId, same: [], page: true}]});
       expect(await notice('intro-call', day)).toMatchObject({service: null, page: 'ben-page'});
     });
 

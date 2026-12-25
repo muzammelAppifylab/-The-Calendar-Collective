@@ -196,6 +196,21 @@ export async function markBookingRefunded(db: Pick<NonNullable<ReturnType<typeof
     WHERE "checkout_id" = ${checkoutId} AND "refunded_at" IS NULL`;
 }
 
+/**
+ * A part of the payment went back (`minor` = all that went back so far): staff see it on the booking and on the sale.
+ * It is still paid, and a refund that is owed stays owed. The bigger number stays, so a late message changes nothing.
+ */
+export async function recordPartRefund(db: Pick<NonNullable<ReturnType<typeof getDb>>, '$executeRaw'>, checkoutId: string, minor: number, currency: string): Promise<void> {
+  if (!Number.isSafeInteger(minor) || minor <= 0 || minor > 2_147_483_647 || !/^[A-Z]{3}$/.test(currency)) return;
+  await db.$executeRaw`
+    WITH s AS (
+      UPDATE "sales" SET "part_refund_minor" = GREATEST("part_refund_minor", ${minor}::int), "updated_at" = now()
+      WHERE "checkout_id" = ${checkoutId} AND "refunded_at" IS NULL AND "currency" = ${currency}
+    )
+    UPDATE "bookings" SET "part_refund_minor" = GREATEST("part_refund_minor", ${minor}::int), "part_refund_currency" = ${currency}, "updated_at" = now()
+    WHERE "checkout_id" = ${checkoutId} AND "refunded_at" IS NULL`;
+}
+
 /** Rolls `settlePaid` back: the time is gone even without the buyer's own other holds. */
 class StillTaken extends Error {}
 
@@ -228,6 +243,10 @@ async function settlePaid(
     await tx.$queryRaw`
       SELECT l."id" FROM "one_off_links" l JOIN "bookings" b ON b."one_off_link_id" = l."id"
       WHERE b."id" = ${id} FOR UPDATE OF l`;
+    // And its coupon's, for the same reason.
+    await tx.$queryRaw`
+      SELECT k."id" FROM "coupons" k JOIN "bookings" b ON b."coupon_id" = k."id"
+      WHERE b."id" = ${id} FOR UPDATE OF k`;
     // The same person's bookings of this appointment whose meeting has ended are released (as the booking
     // route does), so only an UPCOMING one of theirs counts below (and the partial unique indexes agree).
     await tx.$executeRaw`
@@ -258,7 +277,7 @@ async function settlePaid(
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
-        SELECT "id", "appointment_id", "email", "user_id", "status", "one_off_link_id" FROM "bookings"
+        SELECT "id", "appointment_id", "email", "user_id", "status", "one_off_link_id", "coupon_id" FROM "bookings"
         WHERE "id" = ${id} AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})
           AND ("status" = 'PENDING_PAYMENT' OR ("status" = 'CANCELLED' AND "cancel_reason" = 'payment_timeout'))
         FOR UPDATE
@@ -279,6 +298,10 @@ async function settlePaid(
           OR EXISTS (
             SELECT 1 FROM me JOIN "one_off_links" l ON l."id" = me."one_off_link_id"
             WHERE me."status" = 'CANCELLED' AND l."uses" >= l."max_uses")
+          -- So was its coupon's last use.
+          OR EXISTS (
+            SELECT 1 FROM me JOIN "coupons" k ON k."id" = me."coupon_id"
+            WHERE me."status" = 'CANCELLED' AND k."uses" >= k."max_uses")
           -- The same person has another upcoming booking of this appointment (the one-upcoming-booking indexes),
           -- unless it may be booked more than once.
           OR EXISTS (
@@ -325,6 +348,13 @@ async function settlePaid(
           AND EXISTS (SELECT 1 FROM b)
         RETURNING l."id"
       ),
+      -- And its coupon's.
+      cr AS (
+        UPDATE "coupons" k SET "uses" = k."uses" + 1
+        FROM me, g WHERE NOT g.taken AND me."status" = 'CANCELLED' AND k."id" = me."coupon_id" AND (k."max_uses" IS NULL OR k."uses" < k."max_uses")
+          AND EXISTS (SELECT 1 FROM b)
+        RETURNING k."id"
+      ),
       -- Its effects (meeting, confirmation, reminder; or the refund notices) go through the outbox, with it.
       fx AS (${enqueueFrom(Prisma.sql`b`)})
       SELECT (SELECT "id" FROM b) AS id, (SELECT taken FROM g) AS taken`;
@@ -367,7 +397,11 @@ export const paymentHooks = definePaymentHooks({
       where: {checkoutId: refund.checkoutId},
       data: {status: refund.full ? 'refunded' : 'partially_refunded'},
     });
-    if (!refund.full) return;
+    if (!refund.full) {
+      // `amountCents` is this refund only; the platform also sends the total so far, which its type doesn't name.
+      const total = (refund as Refund & {refundedTotalCents?: number | null}).refundedTotalCents;
+      return recordPartRefund(db, refund.checkoutId, total ?? refund.amountCents, refund.currency.toUpperCase());
+    }
     await markBookingRefunded(db, refund.checkoutId);
     await refundSale(db, {checkoutId: refund.checkoutId});
   },

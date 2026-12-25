@@ -1,4 +1,5 @@
 import {siteFetch} from '../platform/browser';
+import {connectRealtime} from '../platform/realtime-client';
 import {t} from './i18n/page';
 import {CONNECT_LIMITS as L, type ConnectPage} from './instant';
 
@@ -11,6 +12,7 @@ export function bindConnect(root: HTMLElement): void {
   let ended = false;
   const say = (title: string, lede: string) => {
     ended = true;
+    stop();
     window.clearTimeout(timer);
     $('title').textContent = title;
     $('lede').textContent = lede;
@@ -40,7 +42,34 @@ export function bindConnect(root: HTMLElement): void {
     show();
     if (!ended) next();
   };
-  const next = () => (timer = window.setTimeout(ask, L.askSec * 1000));
+  // Told at once with the owner's Realtime pack; asking stays, slower, and says this page is open.
+  let told = false;
+  let stop = () => {};
+  const next = () => {
+    // One at a time, also when an answer comes while another is still being asked for.
+    window.clearTimeout(timer);
+    timer = window.setTimeout(ask, (told ? L.liveSec : L.askSec) * 1000);
+  };
+  const listen = async () => {
+    // Asked first: without the pack nothing would answer, and it would try to connect again and again.
+    const tokenUrl = `/site-api/realtime/connect/${root.dataset.connect}`;
+    const has = await siteFetch(tokenUrl, {method: 'POST'}).then(res => res.ok, () => false);
+    if (!has || ended) return;
+    const live = connectRealtime({tokenUrl});
+    // A second request in the same visit has another channel than the connection's token: refused, so it goes on asking.
+    let refused = false;
+    const off = live.onStatus(status => (told = status === 'open' && !refused));
+    const leave = live.subscribe(
+      `private-connect-request.${root.dataset.connect!.split('.')[0]}`,
+      'connect.changed',
+      () => {
+        window.clearTimeout(timer);
+        void ask();
+      },
+      () => ((refused = true), (told = false))
+    );
+    stop = () => (off(), leave());
+  };
   $('leave').addEventListener('click', () => {
     ended = true;
     window.clearTimeout(timer);
@@ -48,7 +77,10 @@ export function bindConnect(root: HTMLElement): void {
     window.location.assign(`/book/${encodeURIComponent(page.slug)}/`);
   });
   // The public pages change without leaving the document.
-  document.addEventListener('astro:before-swap', () => ((ended = true), window.clearTimeout(timer)), {once: true});
+  document.addEventListener('astro:before-swap', () => ((ended = true), stop(), window.clearTimeout(timer)), {once: true});
   show();
-  if (!ended) next();
+  if (!ended) {
+    next();
+    void listen();
+  }
 }

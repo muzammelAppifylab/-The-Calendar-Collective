@@ -255,6 +255,17 @@ export const bookingToolRoutes = new Hono()
     return c.json({guests: await guestLinks(db, id, fullEmails ? undefined : maskEmail)});
   })
 
+  // The same links as after a change, whenever staff need them again.
+  .get('/admin/:id/guests/links', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    c.header('Cache-Control', 'private, no-store');
+    const [where, fullEmails] = await Promise.all([id ? staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id) : null, can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const row = where && (await c.var.db.booking.findFirst({where, select: {id: true, status: true, endsAt: true, erasedAt: true}}));
+    if (!row) return c.json(problem('not_found', NO_BOOKING), 404);
+    if (row.status !== 'CONFIRMED' || row.erasedAt || row.endsAt.getTime() <= Date.now()) return c.json({guests: []});
+    return c.json({guests: await guestLinks(c.var.db, row.id, fullEmails ? undefined : maskEmail)});
+  })
+
   // Nobody is emailed: it is for the record (the drawer and the bookings file).
   .post('/admin/:id/guests/:position/no-show', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), missedBody, withDb, async c => {
     const id = idOf(c.req.param('id'));

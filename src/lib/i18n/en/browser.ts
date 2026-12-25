@@ -164,6 +164,7 @@ export const browser = {
   'package.use': {one: 'Use my package “{name}” ({count} left)', other: 'Use my package “{name}” ({count} left)'},
   'package.pay': 'Pay for this visit',
   'package.paid': 'Paid with your package',
+  'coupon.on': 'Your code works. The price is {price}.',
   'pay.choose': 'Choose how you would like to pay.',
   'pay.chooseThen': 'Choose how you would like to pay, then continue.',
   'pay.atLocation': '{amount}, to pay at the location',
@@ -200,9 +201,7 @@ export const browser = {
   'done.or': 'or {when}',
   'done.with': 'With {host}',
   'done.visit': '{title}: {when}',
-  'redirect.go': 'Go now',
   'redirect.continue': 'Continue to {site}',
-  'redirect.soon': 'Taking you back to {site} in {left} s',
 
   // Talk now, and the waiting list.
   'connect.asking': 'Asking…',

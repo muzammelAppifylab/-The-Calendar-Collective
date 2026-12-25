@@ -19,6 +19,14 @@ export async function sayYes(db: Pick<PrismaClient, '$executeRaw'>, input: {emai
     WHERE e."stopped_at" IS NOT NULL`;
 }
 
+/** Who of these said yes to news and never stopped it (lower-case addresses). */
+export async function saidYes(db: Pick<PrismaClient, 'emailConsent'>, emails: readonly string[]): Promise<Set<string>> {
+  const asked = [...new Set(emails)];
+  if (!asked.length) return new Set();
+  const rows = await db.emailConsent.findMany({where: {email: {in: asked}, kind: 'news', stoppedAt: null}, select: {email: true}, take: asked.length});
+  return new Set(rows.map(r => r.email));
+}
+
 /** They want no more of it (every kind when none is named). */
 export async function stopYes(db: Pick<PrismaClient, 'emailConsent'>, email: string, kind?: ConsentKind): Promise<number> {
   const done = await db.emailConsent.updateMany({where: {email: email.trim().toLowerCase(), stoppedAt: null, ...(kind ? {kind} : {})}, data: {stoppedAt: new Date()}});

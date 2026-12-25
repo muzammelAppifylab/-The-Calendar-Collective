@@ -3,6 +3,7 @@ import {useState} from 'react';
 
 import type {BookingAdminDetail, BookingAdminRow} from '../../lib/booking';
 import {PAID_HOW, PAID_HOW_LABELS, type PaidHow, toPayText} from '../../lib/prices';
+import {REFUND_HOW} from '../../lib/sales';
 import {bookingApi} from '../booking-api';
 import {formatMoney, formatWhen} from '../booking-shared';
 import {Button, Card, ErrorNote, Field, Select} from '../ui';
@@ -23,7 +24,7 @@ export function paymentText(b: BookingAdminRow, priceName: (key: string) => stri
 export function refundNote(b: BookingAdminRow): string | null {
   if (b.refundedAt) return null;
   if (b.due) return b.due.paidAt ? 'They paid at the location, so you will owe them a refund: give it back the way they paid.' : null;
-  return b.priceKey && !b.staffMade ? 'They paid online, so you will owe them a refund: send it in your payment provider.' : null;
+  return b.priceKey && !b.staffMade ? `They paid online, so you will owe them a refund. ${REFUND_HOW}` : null;
 }
 
 /** In a booking's drawer: a payment at the location, marked as made (or taken back). */

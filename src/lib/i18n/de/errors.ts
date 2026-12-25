@@ -92,6 +92,10 @@ export const errors: Same<typeof source> = {
   'err.pkgEarly': 'Ihr Paket „{name}“ gilt bis zum {date}. Wählen Sie eine frühere Zeit oder buchen Sie ohne das Paket.',
   'err.pkgEmpty': 'In Ihrem Paket „{name}“ sind keine Termine mehr übrig. Buchen Sie ohne das Paket.',
 
+  'err.coupon.none': 'Dieser Code gilt für diese Buchung nicht. Bitte prüfen Sie die Schreibweise.',
+  'err.coupon.ended': 'Dieser Code ist abgelaufen.',
+  'err.coupon.used': 'Dieser Code wurde bereits so oft verwendet, wie es möglich ist.',
+
   'err.linkNotFound': 'Dieser Einmal-Link funktioniert nicht. Bitten Sie uns um einen neuen.',
   'err.linkUsed': 'Dieser Einmal-Link wurde bereits verwendet. Bitten Sie uns um einen neuen.',
   'err.linkExpired': 'Dieser Einmal-Link ist abgelaufen. Bitten Sie uns um einen neuen.',

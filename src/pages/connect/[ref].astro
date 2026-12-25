@@ -41,7 +41,7 @@ const title = page ? t('talk.finding') : missing ? t('paylink.broken') : t('page
 const lede = page ? t('talk.keepOpen') : missing ? t('talk.askAgain') : t('page.ourSide');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center" data-connect={page ? ref : undefined} data-page={page ? JSON.stringify(page) : undefined}>
       <p class="t-label">{page ? titleIn(page, language.lang) : t('place.PLATFORM_MEETING')}</p>
