@@ -30,7 +30,7 @@ interface Props {
 const {appointment: a, priceText, headingLevel = 'h1', sticky = false, siteName, say = text => text, t} = Astro.props;
 const Heading = headingLevel;
 const hostName = a.host?.name ?? null;
-const kind = a.type === 'MAGIC_SLOT' ? t('kind.magic') : t(a.capacity > 1 ? 'kind.group' : 'kind.one');
+const kind = t(a.capacity > 1 ? 'kind.group' : 'kind.one');
 // Several durations or locations: the invitee chooses on the page (the picker, the form).
 const duration = durationsText(a.durationOptions?.length ? a.durationOptions : [a.durationMin], t);
 const rating = cut(t('rating.of', {average: SLOT}));

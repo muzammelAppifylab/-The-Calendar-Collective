@@ -61,6 +61,8 @@ export const EXPORT_READ_BUDGET_MS = 40_000;
  * the file holds what was read (`truncated`). 100,000 rows of long answers and notes would be ~100 MB.
  */
 export const EXPORT_MAX_BYTES = 32 * 1024 * 1024;
+/** A direct export past this is made by the job instead: an answer of a few megabytes at most. */
+const DIRECT_MAX_CHARS = 4 * 1024 * 1024;
 /** The upload is cut off this long after the run started (ms): a slow PUT fails inside the job's 60 s, not past it. */
 export const EXPORT_STOP_MS = 55_000;
 /** A running export older than this stopped (its job was lost or gave up): it reads as failed, and the cleanup marks it so. */
@@ -392,6 +394,47 @@ async function* eventBatches(db: PrismaClient, r: Row, limit: number): AsyncGene
   }
 }
 
+/** An export's header row, its batches, and (bookings) the services seen in them. */
+async function readExport(db: PrismaClient, r: Row, who: Reach, limit: number): Promise<{header: string; batches: AsyncGenerator<Batch>; seen: Set<number>}> {
+  const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
+  const seen = new Set<number>();
+  return {
+    header: CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : r.kind === 'event' ? EVENT_HEADER : BOOKING_HEADER),
+    batches: r.kind === 'contacts' ? contactBatches(db, r, who, limit, own) : r.kind === 'event' ? eventBatches(db, r, limit) : bookingBatches(db, r, who, limit, seen),
+    seen,
+  };
+}
+
+/**
+ * A small list, made while they wait and sent straight to the browser: nothing is stored, so it works on a site without file
+ * storage. Null = more than `EXPORT_LIMITS.directRows` rows, or too big: that one is made by the job.
+ */
+export async function exportNow(
+  db: PrismaClient,
+  input: {userId: number; kind: ExportKind; filter: Record<string, string>; scope: 'all' | 'own'; fullEmails: boolean; fileName: string}
+): Promise<{fileName: string; rows: number; csv: string} | null> {
+  const r: Row = {
+    id: 0, user_id: input.userId, kind: input.kind, filter: input.filter, scope: input.scope, full_emails: input.fullEmails, status: 'running', rows: 0, truncated: false,
+    file_name: input.fileName, file_id: null, error: null, appointment_ids: [], reach_key: '', created_at: new Date(), finished_at: null,
+  };
+  const {header, batches} = await readExport(db, r, await readReach(db, r.user_id), L.directRows + 1);
+  let csv = header;
+  let rows = 0;
+  for await (const batch of batches) {
+    rows += batch.length;
+    if (rows > L.directRows) return null;
+    csv += batch.map(csvRow).join('');
+    if (csv.length > DIRECT_MAX_CHARS) return null;
+  }
+  await audit(db, {
+    actorUserId: r.user_id,
+    action: 'booking_export_downloaded',
+    target: ['list', r.kind],
+    meta: {kind: r.kind, rows, direct: true, scope: r.scope, emails: r.full_emails, ...filterFacts(r)},
+  });
+  return {fileName: r.file_name, rows, csv};
+}
+
 export interface ExportResult {
   rows: number;
   bytes: number;
@@ -415,10 +458,8 @@ export async function buildExport(db: PrismaClient, r: Row, requestUrl: string |
   const encoder = new TextEncoder();
   // Whose rows: the requester's own, and the teams they look after NOW (kept on the row: the download asks again).
   const who = await readReach(db, r.user_id);
-  const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
-  const chunks: Uint8Array[] = [encoder.encode(CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : r.kind === 'event' ? EVENT_HEADER : BOOKING_HEADER))];
-  const seen = new Set<number>();
-  const batches = r.kind === 'contacts' ? contactBatches(db, r, who, L.maxRows + 1, own) : r.kind === 'event' ? eventBatches(db, r, L.maxRows + 1) : bookingBatches(db, r, who, L.maxRows + 1, seen);
+  const {header, batches, seen} = await readExport(db, r, who, L.maxRows + 1);
+  const chunks: Uint8Array[] = [encoder.encode(header)];
   const batchMs: number[] = [];
   let rows = 0;
   let bytes = chunks[0]!.byteLength;
@@ -492,7 +533,7 @@ function filterFacts(r: Row): Record<string, string | number | boolean | null> {
   if (r.kind === 'event') return {eventId: text('eventId')};
   return r.kind === 'contacts'
     ? {search: Boolean(text('search')), list: text('list'), company: Boolean(text('company')), favourites: Boolean(text('favourites'))}
-    : {when: text('when') ?? 'upcoming', from: text('from'), to: text('to'), status: text('status'), type: text('type'), appointmentId: text('appointmentId'), search: Boolean(text('search'))};
+    : {when: text('when') ?? 'upcoming', from: text('from'), to: text('to'), status: text('status'), appointmentId: text('appointmentId'), search: Boolean(text('search'))};
 }
 
 /**

@@ -2,7 +2,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
-import {siteLink} from '../../src/server/booking-notices';
+import {runBookingCleanup, siteLink} from '../../src/server/booking-notices';
 import {runEffectsJob} from '../../src/server/effects';
 import {ratePath, tellLowRatings} from '../../src/server/ratings';
 import {addDays} from '../../src/server/slots';
@@ -178,6 +178,64 @@ describe.skipIf(!DATABASE_URL)('ratings (integration, real Postgres)', () => {
     expect(lowMails()).toHaveLength(2);
   });
 
+  it('a host who turned low ratings off gets none, and nobody else gets it instead', async () => {
+    await set({ratingsEnabled: true, contactEmail: 'studio@example.test'});
+    expect((await host.get('/site-api/notice-choices')).json).toMatchObject({ratings: true, choices: {lowRating: true}});
+    expect((await host.request('PUT', '/site-api/notice-choices', {lowRating: false})).status).toBe(200);
+    await rate(await visited(), 1);
+    await tellLowRatings(db);
+    await expect.poll(async () => (await db.bookingRating.findFirstOrThrow({select: {toldAt: true}})).toldAt).not.toBeNull();
+    expect(lowMails()).toHaveLength(0);
+    expect((await host.request('PUT', '/site-api/notice-choices', {lowRating: true})).status).toBe(200);
+    await rate(await visited(12), 1);
+    await expect.poll(() => lowMails().map(e => e.to)).toEqual(['host@example.test']);
+  });
+
+  it('somebody who comes often is asked at most once in 90 days', async () => {
+    await set({ratingsEnabled: true});
+    const asked = () => emails.filter(e => e.subject === 'How was Massage?').length;
+    const drain = async () => {
+      await db.$executeRaw`UPDATE "booking_notices" SET "due_at" = now() - interval '1 second' WHERE "status" = 'pending'`;
+      await runEffectsJob(db, {});
+    };
+    const again = async (hour: number) => {
+      const id = await book(hour);
+      await db.booking.update({where: {id}, data: {email: 'maria@example.test', releasedAt: new Date()}});
+      return id;
+    };
+    // Two visits whose emails are due at once: one email.
+    const [first, second] = [await again(10), await again(12)];
+    await runEffectsJob(db, {});
+    await drain();
+    expect(asked()).toBe(1);
+    expect((await db.bookingNotice.findMany({where: {bookingId: {in: [first, second]}}, select: {status: true}})).map(n => n.status).sort()).toEqual(['sent', 'skipped']);
+    await again(14);
+    await runEffectsJob(db, {});
+    await drain();
+    expect(asked()).toBe(1);
+    // Somebody else is asked as ever.
+    await book(16);
+    await runEffectsJob(db, {});
+    await drain();
+    expect(asked()).toBe(2);
+    // The cleanup keeps what says they were asked, and 91 days later they are asked again.
+    await db.$executeRaw`UPDATE "booking_notices" SET "due_at" = now() - interval '80 days', "sent_at" = now() - interval '80 days' WHERE "status" = 'sent'`;
+    await runBookingCleanup(db);
+    expect(await db.bookingNotice.count({where: {status: 'sent'}})).toBe(2);
+    await db.$executeRaw`UPDATE "booking_notices" SET "sent_at" = now() - interval '91 days' WHERE "status" = 'sent'`;
+    const late = await again(18);
+    await runEffectsJob(db, {});
+    await drain();
+    expect(asked()).toBe(3);
+    // One who rated a visit lately isn't asked either.
+    await db.$executeRaw`UPDATE "booking_notices" SET "sent_at" = now() - interval '91 days' WHERE "status" = 'sent'`;
+    await db.bookingRating.create({data: {bookingId: late, appointmentId: 1, stars: 5}});
+    await again(20);
+    await runEffectsJob(db, {});
+    await drain();
+    expect(asked()).toBe(3);
+  });
+
   it('staff read it on the booking, in the file and in Analytics; a host only their own', async () => {
     await set({ratingsEnabled: true});
     await service(owner, 'Yoga');
@@ -220,6 +278,19 @@ describe.skipIf(!DATABASE_URL)('ratings (integration, real Postgres)', () => {
     expect(await shown()).toBeNull();
     await set({ratingsPublic: true, ratingsEnabled: false});
     expect(await shown()).toBeNull();
+  });
+
+  it('one client who rated five visits is one client: no average yet', async () => {
+    await set({ratingsEnabled: true, ratingsPublic: true});
+    const shown = async () => ((await guest().get('/site-api/appointments/massage')).json.appointment as {rating: unknown}).rating;
+    const ids: number[] = [];
+    for (let i = 0; i < 9; i++) ids.push(await book(8 + i));
+    await db.booking.updateMany({where: {id: {in: ids.slice(0, 5)}}, data: {email: 'maria@example.test', releasedAt: new Date()}});
+    for (const [i, id] of ids.entries()) await ended(id, 1 + i);
+    for (const id of ids.slice(0, 8)) await rate(id, 5);
+    expect(await shown()).toBeNull();
+    await rate(ids[8]!, 5);
+    expect(await shown()).toEqual({average: 5, count: 9});
   });
 
   it('erasing the client clears their words and closes the link', async () => {

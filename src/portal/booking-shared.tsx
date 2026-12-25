@@ -1,4 +1,4 @@
-import type {AppointmentType, Assignment, BookingStatus, LocationKind} from '../lib/booking';
+import type {Assignment, BookingStatus, LocationKind} from '../lib/booking';
 import {Icon, type IconName, type Tone} from './ui';
 
 /**
@@ -25,15 +25,16 @@ export const tagOf = (appointment: {id: number; tag?: number | null}): TagN => {
 };
 export const tagClass = (appointment: {id: number; tag?: number | null}) => `tag-${tagOf(appointment)}`;
 
-export const TYPE_LABELS: Record<AppointmentType, string> = {STANDARD: 'Standard', MAGIC_SLOT: 'Magic Slot'};
 /** What each kind of location is called in the dashboard (the host's view). */
 export const LOCATION_LABELS: Record<LocationKind, string> = {
   IN_PERSON: 'In person',
-  PHONE_INVITEE: 'Phone: you call the guest',
-  PHONE_HOST: 'Phone: the guest calls you',
+  PHONE_INVITEE: 'Phone: you call the client',
+  PHONE_HOST: 'Phone: the client calls you',
   LINK: 'Your meeting link',
   PLATFORM_MEETING: 'Online meeting (here)',
 };
+/** The same in the lists a place is chosen from: a pasted link is where Zoom, Meet and Teams go, so they are named. */
+export const PLACE_CHOICES: Record<LocationKind, string> = {...LOCATION_LABELS, LINK: 'Zoom, Google Meet, Teams (paste your link)'};
 export const LOCATION_ICONS: Record<LocationKind, IconName> = {
   IN_PERSON: 'map-pin',
   PHONE_INVITEE: 'phone',
@@ -42,11 +43,11 @@ export const LOCATION_ICONS: Record<LocationKind, IconName> = {
   PLATFORM_MEETING: 'video',
 };
 
-/** A type's icon tile: `.type-tile.tag-N` (sparkles for a Magic Slot). */
-export function TypeTile({appointment, small}: {appointment: {id: number; type: AppointmentType}; small?: boolean}) {
+/** A type's icon tile: `.type-tile.tag-N`. */
+export function TypeTile({appointment, small}: {appointment: {id: number}; small?: boolean}) {
   return (
     <span className={`type-tile ${small ? 'is-sm ' : ''}${tagClass(appointment)}`} aria-hidden="true">
-      <Icon name={appointment.type === 'MAGIC_SLOT' ? 'sparkles' : 'calendar'} size={small ? 16 : 18} />
+      <Icon name="calendar" size={small ? 16 : 18} />
     </span>
   );
 }
@@ -95,6 +96,16 @@ export const formatMoney = (amountCents: number, currency: string) => {
   }
 };
 
+/** Hand a file to the browser's downloads. */
+export function saveBlob(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}
+
 /** Copy text to the clipboard; false when the browser refuses. */
 export async function copyText(text: string): Promise<boolean> {
   try {
@@ -129,7 +140,7 @@ export function whenChip(start: string, end: string, now: number): {label: strin
   return null;
 }
 
-/** Who meets the guest, on a service's card. */
+/** Who meets the client, on a service's card. */
 export const ASSIGNMENT_LABELS: Record<Assignment, string> = {
   SINGLE: 'One host',
   ROUND_ROBIN: 'Round robin',

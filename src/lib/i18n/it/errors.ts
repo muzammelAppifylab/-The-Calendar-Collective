@@ -97,6 +97,10 @@ export const errors: Same<typeof source> = {
   'err.pkgEarly': 'Il suo pacchetto «{name}» è valido fino al giorno {date}. Scelga un orario precedente o prenoti senza usarlo.',
   'err.pkgEmpty': 'Nel suo pacchetto «{name}» non restano appuntamenti. Prenoti senza usarlo.',
 
+  'err.coupon.none': 'Questo codice non vale per questa prenotazione. Controlli come è scritto.',
+  'err.coupon.ended': 'Questo codice è scaduto.',
+  'err.coupon.used': 'Questo codice è già stato usato tutte le volte possibili.',
+
   'err.linkNotFound': 'Questo link monouso non funziona. Ce ne chieda uno nuovo.',
   'err.linkUsed': 'Questo link monouso è già stato usato. Ce ne chieda uno nuovo.',
   'err.linkExpired': 'Questo link monouso è scaduto. Ce ne chieda uno nuovo.',

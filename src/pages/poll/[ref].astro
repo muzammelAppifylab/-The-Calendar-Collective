@@ -47,7 +47,7 @@ const [beforeZone, afterZone] = cut(t('poll.zone', {zone: SLOT}));
 const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section poll" data-poll={poll ? ref : undefined} data-state={poll?.state}>
       <p class="t-label">{open ? t('poll.label') : t('poll.meeting')}</p>

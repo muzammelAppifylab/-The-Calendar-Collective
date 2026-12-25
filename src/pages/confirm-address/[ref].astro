@@ -36,7 +36,7 @@ const {t} = language;
 const title = !state ? (missing ? t('address.broken') : t('page.unavailable')) : state.confirmed ? t('address.done') : t('address.ask');
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">{t('address.label')}</p>

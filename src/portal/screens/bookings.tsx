@@ -1,10 +1,11 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, useEffect, useState} from 'react';
+import {type FormEvent, Fragment, useEffect, useState} from 'react';
 
 import {ANSWER_EMAIL_RE, ANSWER_URL_RE, BOOKING_LIMITS as L, type BookingAdminRow, type BookingAnswer, type BookingNeed, DATE_RE, type Utm} from '../../lib/booking';
 import {UTM_KEYS} from '../../lib/booking-page';
 import {CONTACT_LIMITS} from '../../lib/contacts';
+import {REFUND_HOW} from '../../lib/sales';
 import {bookingApi} from '../booking-api';
 import {
   BOOKING_STATUS,
@@ -39,10 +40,10 @@ import {BookingCalendar} from './booking-calendar';
 import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
 import {PayAtLocation, paymentText, refundNote} from './booking-pay';
-import {BookingGuests, HostAbsence} from './booking-guests';
+import {BookingGuests, WhoCame} from './booking-guests';
 import {BookingRatingCard} from './ratings';
 import {BookingVisits} from './booking-visits';
-import {BulkBar, useBulk} from './bulk-bookings';
+import {BulkBar, BulkLeft, useBulk, useBulkAction} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
 import {RoomsDrawer} from './rooms';
@@ -97,7 +98,7 @@ const NEEDS_EMPTY: Record<BookingNeed, {title: string; text: string}> = {
 };
 
 const CANCEL_REASONS: Record<string, string> = {
-  invitee: 'Cancelled by the guest',
+  invitee: 'Cancelled by the client',
   host: 'Cancelled by the host',
   payment_failed: 'The payment failed',
   payment_timeout: 'The payment was not finished in time',
@@ -115,9 +116,9 @@ const EMPTY_TITLES: Record<BookingTab, string> = {
 };
 const EMPTY_TEXT: Record<BookingTab, string> = {
   upcoming: 'Bookings show here, by day, as people book your appointments.',
-  pending: 'Paid bookings wait here until the guest finishes paying (30 minutes at most).',
+  pending: 'Paid bookings wait here until the client finishes paying (30 minutes at most).',
   past: 'Bookings move here once their time has passed.',
-  cancelled: 'Bookings cancelled by a guest, a host or an unfinished payment show here.',
+  cancelled: 'Bookings cancelled by a client, a host or an unfinished payment show here.',
 };
 
 type Row = BookingAdminRow;
@@ -185,7 +186,7 @@ function AnswerValue({answer}: {answer: BookingAnswer}) {
 
 /**
  * The hosts' own note on a booking (step 2.8): written by a host of the booking or staff who manage bookings,
- * read by everyone who may see the booking here, never by the guest. Plain text; saved as typed (trimmed).
+ * read by everyone who may see the booking here, never by the client. Plain text; saved as typed (trimmed).
  */
 function HostNote({id, note, canEdit}: {id: number; note: string | null; canEdit: boolean}) {
   const queryClient = useQueryClient();
@@ -221,7 +222,7 @@ function HostNote({id, note, canEdit}: {id: number; note: string | null; canEdit
     save.mutate();
   };
   return (
-    <Card title="Host note" description="For you and other staff: the guest never sees it, nor do their emails or webhooks.">
+    <Card title="Host note" description="For you and other staff: the client never sees it, nor do their emails or webhooks.">
       <form className="form-stack" onSubmit={onSubmit} noValidate>
         <Field id="host-note" label="Note" optional hint={`${text.length.toLocaleString()} of ${max.toLocaleString()} characters`} error={error ?? undefined}>
           <textarea
@@ -317,6 +318,7 @@ export function Bookings() {
   const [placing, setPlacing] = useState<Row | null>(null);
   const [asking, setAsking] = useState<Row | null>(null);
   const bulk = useBulk(rows);
+  const act = useBulkAction();
 
   const attention = useQuery({...attentionQuery, enabled: canManage});
   const requests = attention.data?.requests ?? 0;
@@ -350,16 +352,16 @@ export function Bookings() {
   const busyKey = (cancel.isPending && cancel.variables?.id) || (cancelSession.isPending && cancelSession.variables?.id) || (attended.isPending && attended.variables?.id) || (noShow.isPending && noShow.variables) || (startMeeting.isPending && startMeeting.variables) || (refunded.isPending && refunded.variables) || (resend.isPending && resend.variables?.id) || null;
 
   const askCancel = (b: Row) => {
-    // The optional reason (step 2.5): kept on the booking and sent to the guest in their cancelled email.
+    // The optional reason (step 2.5): kept on the booking and sent to the client in their cancelled email.
     let reason = '';
     void confirm({
       title: `Cancel ${b.invitee.name}'s booking?`,
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the guest is told if cancellation emails are on.`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the client is told if cancellation emails are on.`}
           {refundNote(b) && ` ${refundNote(b)}`}
           <span className="field">
-            <label htmlFor="staff-cancel-reason">Reason (optional, the guest sees it)</label>
+            <label htmlFor="staff-cancel-reason">Reason (optional, the client sees it)</label>
             <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
           </span>
         </>
@@ -396,7 +398,7 @@ export function Bookings() {
   const askNoShow = (b: Row) =>
     void confirm({
       title: `Mark ${b.invitee.name} as a no-show?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. The guest is told if no-show emails are on.`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. The client is told if no-show emails are on.`,
       confirmLabel: 'Mark as no-show',
       pendingLabel: 'Saving…',
       action: () => noShow.mutateAsync(b.id),
@@ -405,7 +407,7 @@ export function Bookings() {
   const askRefunded = (b: Row) =>
     void confirm({
       title: `Mark ${b.invitee.name}'s payment as refunded?`,
-      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it: send the money back ${b.due ? 'the way they paid' : 'in your payment provider'} first.`,
+      body: `${b.appointment.title}, ${formatWhen(b.startsAt)}. This only records it. ${b.due ? 'Give the money back the way they paid first.' : REFUND_HOW}`,
       confirmLabel: 'Mark as refunded',
       pendingLabel: 'Saving…',
       tone: 'primary',
@@ -446,7 +448,19 @@ export function Bookings() {
     day.rows.push(row);
   }
 
-  const filtered = calendar ? Boolean(view.type) : Boolean(view.search || view.type || view.hostId || view.needs || view.date !== 'any');
+  /** Requests for one session of a service with several places: answered in one go above the first of them. */
+  const sessionOf = (b: Row) => (b.status === 'PENDING_APPROVAL' && b.appointment.group ? `${b.appointment.id} ${b.startsAt}` : null);
+  const sessions = new Map<string, Row[]>();
+  for (const row of rows ?? []) {
+    const key = sessionOf(row);
+    if (key) sessions.set(key, [...(sessions.get(key) ?? []), row]);
+  }
+  const togetherAt = (b: Row): Row[] | null => {
+    const all = sessions.get(sessionOf(b) ?? '');
+    return canManage && !bulk.on && all && all.length > 1 && all[0] === b ? all.slice(0, L.bulk) : null;
+  };
+
+  const filtered = !calendar && Boolean(view.search || view.hostId || view.needs || view.date !== 'any');
   const rowError = startMeeting.error ?? resend.error ?? attended.error;
 
   const actionsFor = (b: Row) => {
@@ -502,9 +516,9 @@ export function Bookings() {
     ];
     return (
       <>
-        {cancellable && !started && (
-          <Button variant="ghost" size="sm" className="hide-mobile" onClick={() => askCancel(b)} disabled={busyKey !== null} aria-label={`Cancel ${b.invitee.name}'s booking`}>
-            Cancel
+        {live && (
+          <Button size="sm" icon="video" onClick={() => startMeeting.mutate(b.id)} disabled={busyKey !== null} aria-label={`Start the meeting with ${b.invitee.name}`}>
+            Start meeting
           </Button>
         )}
         <Menu label={`Actions for ${b.invitee.name}'s booking`} disabled={busyKey !== null} items={items} />
@@ -569,7 +583,7 @@ export function Bookings() {
       </span>
     </div>
   ) : !rows?.length ? (
-    needs && !view.search && !view.type && !view.hostId && view.date === 'any' ? (
+    needs && !view.search && !view.hostId && view.date === 'any' ? (
       <EmptyState
         icon="check-circle"
         title={NEEDS_EMPTY[needs].title}
@@ -612,8 +626,20 @@ export function Bookings() {
           <ul className="agenda-rows">
             {day.rows.map(b => {
               const chip = b.status === 'CONFIRMED' ? whenChip(b.startsAt, b.endsAt, now) : null;
+              const together = togetherAt(b);
               return (
-                <li key={b.id} className="bk-row" data-status={BOOKING_STATUS[b.status]?.data} aria-busy={busyKey === b.id || undefined}>
+                <Fragment key={b.id}>
+                {together && (
+                  <li className="bk-together">
+                    <p>
+                      <strong>{together.length} requests</strong> for {b.appointment.title}, {formatTimeRange(b.startsAt, b.endsAt)}
+                    </p>
+                    <Button size="sm" variant="secondary" icon="check" onClick={() => act.ask(together, 'approve')}>
+                      Approve all
+                    </Button>
+                  </li>
+                )}
+                <li className="bk-row" data-status={BOOKING_STATUS[b.status]?.data} aria-busy={busyKey === b.id || undefined}>
                   {/* Like a Zap run: the status first, as an icon + word. */}
                   <div className="bk-status">
                     {bulk.on && <input type="checkbox" className="bk-pick" checked={bulk.has(b.id)} disabled={bulk.full && !bulk.has(b.id)} onChange={() => bulk.toggle(b.id)} aria-label={`Choose ${b.invitee.name}’s booking, ${formatWhen(b.startsAt)}`} />}
@@ -663,6 +689,7 @@ export function Bookings() {
                     <div className="bk-actions">{actionsFor(b)}</div>
                   </div>
                 </li>
+                </Fragment>
               );
             })}
           </ul>
@@ -690,7 +717,8 @@ export function Bookings() {
         </Notice>
       )}
 
-      {bulk.on && <BulkBar bulk={bulk} now={now} />}
+      {bulk.on && <BulkBar bulk={bulk} act={act} now={now} />}
+      <BulkLeft left={act.left} />
       {showsRows ? body : <Card flush>{body}</Card>}
       <LoadMore query={list} />
     </div>
@@ -702,7 +730,7 @@ export function Bookings() {
         title="Bookings"
         description={`${calendar ? 'Every active booking on a calendar' : 'Every booking, by day'}, in your time (${filter.tz.replaceAll('_', ' ')}).`}
         actions={<>
-          {!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, type: filter.type, hostId: filter.hostId, needs: filter.needs, search: filter.search}} />}
+          {!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, hostId: filter.hostId, needs: filter.needs, search: filter.search}} />}
           {canManage && (
             <Button variant="secondary" icon="video" onClick={() => setRoomOpen(true)}>
               Start a room
@@ -737,22 +765,6 @@ export function Bookings() {
             />
             </div>
           )}
-          <div className="bk-filter">
-            <Icon name="layers" size={16} className="bk-filter-icon" />
-            <label className="bk-filter-label" htmlFor="bk-filter-type">
-              Type
-            </label>
-            <Select
-              id="bk-filter-type"
-              value={view.type}
-              onChange={event => setView(current => ({...current, type: event.target.value as BookingView['type']}))}
-              options={[
-                {value: '', label: 'All types'},
-                {value: 'STANDARD', label: 'Standard'},
-                {value: 'MAGIC_SLOT', label: 'Magic Slot'},
-              ]}
-            />
-          </div>
           {!calendar && canManage && (
             <div className="bk-filter">
               <Icon name="bell" size={16} className="bk-filter-icon" />
@@ -779,7 +791,7 @@ export function Bookings() {
           {!calendar && (
           <form className="bk-search" role="search" onSubmit={onSearch} noValidate>
             <SearchInput
-              label={abilities?.seeBookingEmails ? 'Search bookings by guest name or email' : 'Search bookings by guest name'}
+              label={abilities?.seeBookingEmails ? 'Search bookings by client name or email' : 'Search bookings by client name'}
               placeholder={abilities?.seeBookingEmails ? 'Name or email' : 'Search by name'}
               value={search}
               maxLength={80}
@@ -838,7 +850,7 @@ export function Bookings() {
       </div>
 
       {calendar ? (
-        <BookingCalendar type={view.type} tz={filter.tz} onOpen={setViewing} />
+        <BookingCalendar tz={filter.tz} onOpen={setViewing} />
       ) : needs ? (
         listPanel
       ) : (
@@ -880,13 +892,13 @@ export function Bookings() {
             {canManage && d.status === 'PENDING_APPROVAL' && <AnswerRequest key={`answer-${d.id}`} booking={d} onDone={() => setViewing(null)} />}
             <DefinitionList
               items={[
-                {label: 'Guest', value: d.invitee.name},
+                {label: 'Client', value: d.invitee.name},
                 // The full address only reaches holders of `site:booking:emails` (masked otherwise, by the server).
                 ...(d.invitee.email ? [{label: 'Email', value: d.invitee.email}] : []),
-                {label: 'Booked as', value: d.bookedBy ? `Booked by staff (${d.bookedBy})` : d.invitee.kind === 'guest' ? 'Guest (no account)' : 'Signed-in account'},
+                {label: 'Booked as', value: d.bookedBy ? `Booked by staff (${d.bookedBy})` : d.invitee.kind === 'guest' ? 'No account' : 'Signed-in account'},
                 ...(d.utm ? [{label: 'Came from', value: <span className="answer-text">{utmText(d.utm)}</span>}] : []),
                 ...(d.offers.length > 1 ? [] : [{label: 'When', value: <span className="num">{`${formatDay(d.startsAt)}, ${formatTimeRange(d.startsAt, d.endsAt)}`}</span>}]),
-                {label: 'Guest time zone', value: d.timezone.replaceAll('_', ' ')},
+                {label: 'Client’s time zone', value: d.timezone.replaceAll('_', ' ')},
                 {
                   label: 'Appointment',
                   value: (
@@ -900,7 +912,8 @@ export function Bookings() {
                 {label: 'Status', value: <BookingStatusBadge status={d.status} />},
                 ...(d.attending ? [{label: 'Coming?', value: 'Yes, they said so in the reminder.'}] : []),
                 {label: 'Payment', value: paymentOf(d)},
-                ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed: send it ${d.due ? 'back the way they paid' : 'in your payment provider'}, then mark it as refunded.`}] : []),
+                ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed. ${d.due ? 'Give it back the way they paid.' : REFUND_HOW} Then mark it as refunded.`}] : []),
+                ...(d.partRefund ? [{label: 'Given back', value: `${formatMoney(d.partRefund.amountMinor, d.partRefund.currency)} of what they paid`}] : []),
                 ...(d.refundedAt ? [{label: 'Refunded', value: when(d.refundedAt)}] : []),
                 ...(d.moveAsked ? [{label: 'New time', value: 'The client was asked to choose one, and hasn’t yet.'}] : []),
                 ...(d.cancelReason ? [{label: 'What happened', value: CANCEL_REASONS[d.cancelReason] ?? d.cancelReason}] : []),
@@ -913,7 +926,7 @@ export function Bookings() {
             />
             <PayAtLocation key={`pay-${d.id}`} booking={d} canManage={canManage} />
             <BookingRatingCard booking={d} />
-            <HostAbsence booking={d} />
+            <WhoCame booking={d} canManage={canManage} onClient={came => (came ? attended.mutate(d) : askNoShow(d))} />
             {d.set && <BookingVisits key={`visits-${d.id}`} booking={d} canManage={canManage} />}
             <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />
             <HostNote key={`note-${d.id}`} id={d.id} note={d.hostNote} canEdit={d.canEditNote} />

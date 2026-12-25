@@ -163,6 +163,11 @@ export const otherPages: Same<typeof source> = {
   'address.text': 'Deze site wil u e-mails over zijn boekingen sturen. Er wordt niets verstuurd voordat u akkoord gaat.',
   'address.yes': 'Ja, stuur ze hierheen',
 
+  'news.label': 'Nieuws per e-mail',
+  'news.ask': 'Ons nieuws per e-mail ontvangen?',
+  'news.yes': 'Ja, stuur het mij',
+  'news.stop': 'In elke nieuwsmail staat een link om u af te melden.',
+
   'start.go': 'Verder',
   'start.noscript': 'Zet JavaScript aan om dit formulier te versturen.',
   'start.again': 'Mijn antwoorden wijzigen',

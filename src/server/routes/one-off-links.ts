@@ -24,7 +24,7 @@ import {requireReadOr} from '../read-access';
  * its own statement (`routes/bookings.ts`); a cancel never gives it back.
  *
  * Holders of `site:appointment:manage` (every appointment) or `site:appointment:manage_own` (those they
- * host); a MAGIC_SLOT also needs `site:appointment:magic_slot`. The GET also lets in `site:setup:read` (every
+ * host). The GET also lets in `site:setup:read` (every
  * appointment's links, read-only). Anything else is a 404, never a 403:
  *   GET    /site-api/one-off-links?appointmentId=   the appointment's ACTIVE links, newest first
  *   POST   /site-api/one-off-links                  {appointmentId, maxUses?, expiresInDays?} → 201 {link, path}
@@ -62,14 +62,11 @@ export const linkProblem = (c: Context, code: LinkProblem) => c.json(problem(cod
 
 /**
  * SQL: the appointment `a` is one the viewer may make links for (fixed fragments). On the GET (`reading`),
- * `site:setup:read` sees every appointment's, Magic Slots included.
+ * `site:setup:read` sees every appointment's.
  */
 async function appointmentScope(c: Context, reading = false): Promise<Prisma.Sql> {
   if (reading && (await permissionScope(c, PERMISSIONS.SETUP_READ)) === 'all') return Prisma.sql`true`;
-  const [reach, magic] = await Promise.all([reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), can(c, PERMISSIONS.MAGIC_SLOT_MANAGE)]);
-  const mine = serviceSql(reach);
-  const type = magic ? Prisma.sql`true` : Prisma.sql`a."type" <> 'MAGIC_SLOT'`;
-  return Prisma.sql`(${mine} AND ${type})`;
+  return serviceSql(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE));
 }
 
 type LinkRow = {id: number; appointment_id: number; max_uses: number; uses: number; expires_at: Date; created_at: Date};

@@ -79,7 +79,12 @@ export interface SaleItem {
   paidAt: string | null;
   needsRefund: boolean;
   refundedAt: string | null;
+  /** Only a part of it went back so far; null = nothing, or all of it. */
+  partRefund: Money | null;
 }
+
+/** Where staff send money back: nothing is refunded from this dashboard. */
+export const REFUND_HOW = 'Send the money back first. Paid with EzyStudio payments: in EzyStudio, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
 
 export const PAY_LINK_FILTERS = ['open', 'paid', 'refund'] as const;
 export type PayLinkFilter = (typeof PAY_LINK_FILTERS)[number];

@@ -327,7 +327,7 @@
   }
 }
 
-/* Compact week strip (Magic Slot embed): the same .cal-day buttons in a row. */
+/* Compact week strip (the embed): the same .cal-day buttons in a row. */
 .cal-week {
   display: grid;
   grid-auto-flow: column;
@@ -847,10 +847,6 @@
   box-shadow: var(--shadow-md);
 }
 
-.type-card.is-magic {
-  border-color: var(--accent);
-}
-
 .type-card-head {
   display: flex;
   align-items: center;
@@ -1122,7 +1118,7 @@
   .agenda-actions { grid-area: actions; }
 }
 
-/* -------------------------------------------------- Magic Slot embed -- */
+/* -------------------------------------------------- embed -- */
 
 /* Inline: rendered at /embed/<slug>/ in an iframe; quieter than the page
    (no outer shadow: the host's page owns that). */
@@ -1234,17 +1230,6 @@
 .ms-dialog .ms-embed {
   box-shadow: var(--shadow-lg);
 }
-
-/* Host accent: ONLY these presets (?accent=tag-3), never a free hex.
-   --tag-N-fill is the theme-correct solid (tag ink in light, tag in dark), so
-   --accent-ink text on it is >= 7:1 in both themes. The focus ring is
-   re-declared above on .ms-embed / .ms-pill so it follows the preset. */
-.ms-accent-tag-1 { --accent: var(--tag-1-fill); --accent-soft: var(--tag-1-soft); --accent-text: var(--tag-1-ink); --accent-hover: color-mix(in srgb, var(--tag-1-fill) 85%, var(--ink)); }
-.ms-accent-tag-2 { --accent: var(--tag-2-fill); --accent-soft: var(--tag-2-soft); --accent-text: var(--tag-2-ink); --accent-hover: color-mix(in srgb, var(--tag-2-fill) 85%, var(--ink)); }
-.ms-accent-tag-3 { --accent: var(--tag-3-fill); --accent-soft: var(--tag-3-soft); --accent-text: var(--tag-3-ink); --accent-hover: color-mix(in srgb, var(--tag-3-fill) 85%, var(--ink)); }
-.ms-accent-tag-4 { --accent: var(--tag-4-fill); --accent-soft: var(--tag-4-soft); --accent-text: var(--tag-4-ink); --accent-hover: color-mix(in srgb, var(--tag-4-fill) 85%, var(--ink)); }
-.ms-accent-tag-5 { --accent: var(--tag-5-fill); --accent-soft: var(--tag-5-soft); --accent-text: var(--tag-5-ink); --accent-hover: color-mix(in srgb, var(--tag-5-fill) 85%, var(--ink)); }
-.ms-accent-tag-6 { --accent: var(--tag-6-fill); --accent-soft: var(--tag-6-soft); --accent-text: var(--tag-6-ink); --accent-hover: color-mix(in srgb, var(--tag-6-fill) 85%, var(--ink)); }
 
 /* Dashboard snippet screen: code block + copy, live preview beside it. */
 .ms-snippet {

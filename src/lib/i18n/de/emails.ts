@@ -120,4 +120,17 @@ export const emails: Same<typeof source> = {
 
   'mail.reminder.subject': 'Erinnerung: {title}',
   'mail.reminder': 'Wir erinnern Sie an Ihre Buchung: {title}.',
+
+  'mail.ready.booked': 'Vielen Dank für Ihre Buchung: {title}.',
+  'mail.ready.start.subject': 'Es geht los: {title}',
+  'mail.ready.start': 'Ihr Termin beginnt jetzt: {title}.',
+  'mail.ready.thanks.subject': 'Vielen Dank: {title}',
+  'mail.ready.thanks': 'Vielen Dank für Ihren Termin: {title}.',
+  'mail.ready.paid.subject': 'Zahlung erhalten: {title}',
+  'mail.ready.paid': 'Wir haben Ihre Zahlung für {title} erhalten. Vielen Dank!',
+  'mail.ready.guests': 'Bei Ihrer Buchung hat sich die Liste der {@guests} geändert: {title}.',
+
+  'mail.news.yes': 'Ja, Neuigkeiten per E-Mail erhalten',
+
+  'sms.reminder': '{site}: Erinnerung an {title}, {when}. Antworten Sie mit STOP, um keine SMS mehr zu erhalten.',
 };

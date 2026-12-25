@@ -380,7 +380,9 @@ export function Menu({
     else if (event.key === 'ArrowUp') focusItem(at - 1);
     else if (event.key === 'Home') focusItem(0);
     else if (event.key === 'End') focusItem(nodes.length - 1);
-    else if (event.key === 'Escape' || event.key === 'Tab') return close(event.key === 'Escape');
+    else if (event.key === 'Tab') return close(false);
+    // Inside a drawer only the menu closes.
+    else if (event.key === 'Escape') close();
     else return;
     event.preventDefault();
   };
@@ -433,7 +435,8 @@ export function Menu({
               )
             )}
           </div>,
-          document.body
+          // What is outside an open dialog can't be pressed.
+          button.current?.closest('dialog') ?? document.body
         )}
     </>
   );

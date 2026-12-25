@@ -2,7 +2,6 @@ import type {Context} from 'hono';
 
 import {Prisma} from '../generated/prisma/client';
 import {
-  APPOINTMENT_TYPES,
   type BookingAnswer,
   BOOKING_FILTERS,
   BOOKING_LIMITS as L,
@@ -47,7 +46,6 @@ export type AdminFilter = {
   from: string;
   to: string;
   status: string;
-  type: string;
   appointmentId: number | undefined;
   /** Only bookings with this host. */
   hostId?: number;
@@ -72,8 +70,6 @@ export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | 
   }
   const status = typeof value.status === 'string' && value.status ? value.status : '';
   if (status && !(BOOKING_STATUSES as readonly string[]).includes(status)) fields.status = 'Choose a status.';
-  const type = typeof value.type === 'string' && value.type ? value.type : '';
-  if (type && !(APPOINTMENT_TYPES as readonly string[]).includes(type)) fields.type = 'Choose a type.';
   const appointmentId = typeof value.appointmentId === 'string' && value.appointmentId ? idOf(value.appointmentId) : undefined;
   const hostId = typeof value.hostId === 'string' && value.hostId ? idOf(value.hostId) : undefined;
   if (value.hostId && !hostId) fields.hostId = 'Choose a host.';
@@ -81,7 +77,7 @@ export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | 
   if (needs && !(BOOKING_NEEDS as readonly string[]).includes(needs)) fields.needs = 'Choose what to show.';
   const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
   if (Object.keys(fields).length) return {fields};
-  return {when, tz, from, to, status, type, appointmentId, ...(hostId ? {hostId} : {}), ...(needs ? {needs: needs as BookingNeed} : {}), search};
+  return {when, tz, from, to, status, appointmentId, ...(hostId ? {hostId} : {}), ...(needs ? {needs: needs as BookingNeed} : {}), search};
 }
 
 /** The [start, end) of a filter in the admin's zone, and its order. Pure. */
@@ -132,6 +128,8 @@ export const adminSelect = {
   cancelNote: true,
   needsRefund: true,
   refundedAt: true,
+  partRefundMinor: true,
+  partRefundCurrency: true,
   erasedAt: true,
   attendingAt: true,
   moveAskedAt: true,
@@ -142,7 +140,7 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, type: true, capacity: true, ...appointmentLocationSelect}},
+  appointment: {select: {id: true, slug: true, title: true, capacity: true, ...appointmentLocationSelect}},
   syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
@@ -245,7 +243,6 @@ export async function adminBookingsWhere(
       window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
       q.status ? {status: q.status} : {},
       q.appointmentId ? {appointmentId: q.appointmentId} : {},
-      q.type ? {appointment: {type: q.type}} : {},
       q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},
       q.needs === 'refund' ? {needsRefund: true} : {},
       // On its partial index (`bookings_to_pay_idx`).

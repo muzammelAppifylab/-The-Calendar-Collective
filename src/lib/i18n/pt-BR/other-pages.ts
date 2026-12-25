@@ -163,6 +163,11 @@ export const otherPages: Same<typeof source> = {
   'address.text': 'Este site quer enviar a você e-mails sobre os agendamentos dele. Nada será enviado até você aceitar.',
   'address.yes': 'Sim, enviar para cá',
 
+  'news.label': 'Novidades por e-mail',
+  'news.ask': 'Quer receber nossas novidades por e-mail?',
+  'news.yes': 'Sim, quero receber',
+  'news.stop': 'Todo e-mail de novidades tem um link para deixar de receber.',
+
   'start.go': 'Continuar',
   'start.noscript': 'Ative o JavaScript para enviar este formulário.',
   'start.again': 'Mudar minhas respostas',

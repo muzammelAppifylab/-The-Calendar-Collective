@@ -92,6 +92,10 @@ export const errors = {
   'err.pkgEarly': 'Your package “{name}” is good until {date}. Choose an earlier time, or book without it.',
   'err.pkgEmpty': 'Your package “{name}” has no visits left. Book without it.',
 
+  'err.coupon.none': 'This code doesn’t work for this booking. Check how it is written.',
+  'err.coupon.ended': 'This code has ended.',
+  'err.coupon.used': 'This code has been used as many times as it can be.',
+
   'err.linkNotFound': 'This single-use link does not work. Ask the host for a new one.',
   'err.linkUsed': 'This single-use link has already been used. Ask the host for a new one.',
   'err.linkExpired': 'This single-use link has expired. Ask the host for a new one.',

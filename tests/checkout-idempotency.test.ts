@@ -39,6 +39,15 @@ describe('one key per purchase attempt', () => {
     expect(attemptKey(['x'])).not.toBe(kept);
   });
 
+  it('makes a key where the browser has no randomUUID (the embed on a plain http website)', () => {
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', {getRandomValues: real.getRandomValues.bind(real)});
+    const first = attemptKey(['framed', 1]);
+    expect(first).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    expect(attemptKey(['framed', 1])).toBe(first);
+    expect(attemptKey(['framed', 2])).not.toBe(first);
+  });
+
   it('a retry after a lost answer sends the same key; a refusal gets a new one', async () => {
     const sent: string[] = [];
     let answer: () => never = () => {

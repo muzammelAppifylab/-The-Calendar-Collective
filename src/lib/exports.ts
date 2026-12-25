@@ -11,6 +11,8 @@ export const EXPORT_LIMITS = {
   batch: 1000,
   /** The most rows one file holds; a bigger list is cut there (`truncated`): narrow the filter. */
   maxRows: 100_000,
+  /** A list this small comes straight to the browser: no job, no file storage. */
+  directRows: 2000,
   /** A finished file can be downloaded this long, then it is deleted. */
   keepHours: 24,
 } as const;
@@ -32,6 +34,11 @@ export interface ExportStatus {
   finishedAt: string | null;
   /** When a ready file stops being downloadable (and is deleted). */
   expiresAt: string | null;
+}
+
+/** `POST /site-api/exports/now`: the whole file, or null when the list is too long for it. */
+export interface DirectExport {
+  file: {fileName: string; rows: number; csv: string} | null;
 }
 
 /** The Bookings list's filter, as `GET /site-api/bookings/admin` takes it. */

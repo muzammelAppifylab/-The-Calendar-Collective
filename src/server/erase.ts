@@ -7,7 +7,7 @@ import {enqueueFrom} from './effects';
  * A client asked to be forgotten (docs/EVERYDAY-BOOKING-CASES.md, job 14). Their name, address, phone, answers,
  * notes and reasons leave every booking they made, their guests' addresses with them; their address leaves the
  * bookings they were somebody's guest of, their first name the hosts' Google calendars (the outbox takes those events
- * out), the orders of these bookings and the webhook deliveries kept for them.
+ * out), the orders of these bookings, the webhook deliveries and the text reminders kept for them.
  * What staff kept about them (`contacts`: name, number, company, own fields, notes, lists, reminders, favourites, deals)
  * is deleted, for somebody who never booked too.
  * The bookings themselves stay (time, service, host, status, what was paid) so the numbers still add up.
@@ -90,6 +90,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
         DELETE FROM "webhook_deliveries"
         WHERE "subscription_id" IN (SELECT "id" FROM "webhook_subscriptions") AND "booking_id" = ANY(${ids}::int[])
       ),
+      tx AS (DELETE FROM "booking_texts" WHERE "booking_id" = ANY(${ids}::int[])),
       -- Only bookings of a host who connected one: an erased booking's run does that and nothing else (effects.ts).
       fx AS (${enqueueFrom(Prisma.sql`(
         SELECT b."id", b."version" FROM "bookings" b
@@ -109,9 +110,9 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
       o AS (UPDATE "orders" SET "email" = NULL, "user_id" = NULL, "updated_at" = now() WHERE "checkout_id" = ANY(${checkouts}::text[]))
       UPDATE "bookings" SET
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,
-        "utm" = NULL, "locale" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
+        "utm" = NULL, "news_wording" = NULL, "locale" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
         "location_value" = CASE WHEN "location_kind" = 'PHONE_INVITEE' THEN '' ELSE "location_value" END,
-        "attending_at" = NULL, "erased_at" = now(), "updated_at" = now()
+        "attending_at" = NULL, "text_phone" = NULL, "text_yes_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "id" = ANY(${ids}::int[])`;
     return {done: ids.length};
   });

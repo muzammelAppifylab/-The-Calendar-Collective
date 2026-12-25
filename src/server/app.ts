@@ -17,10 +17,13 @@ import {apiKeyRoutes} from './routes/api-keys';
 import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
+import {ownTextRoutes} from './routes/own-texts';
 import {packageRoutes} from './routes/packages';
+import {couponRoutes} from './routes/coupons';
 import {payLinkRoutes, payRoutes} from './routes/pay-links';
 import {ratingRoutes} from './routes/ratings';
 import {connectRoutes} from './routes/connect';
+import {realtimeRoutes} from './routes/realtime';
 import {waitlistRoutes} from './routes/waitlist';
 import {pollRoutes} from './routes/polls';
 import {providerAdminRoutes} from './routes/provider-admin';
@@ -32,6 +35,7 @@ import {automationRoutes} from './routes/automations';
 import {blockedClientRoutes} from './routes/blocked-clients';
 import {bannerRoutes} from './routes/banners';
 import {bookingSettingsRoutes} from './routes/booking-settings';
+import {textReminderRoutes} from './routes/text-reminders';
 import {bookingMoneyRoutes} from './routes/booking-money';
 import {bookingToolRoutes} from './routes/booking-tools';
 import {bookingRoutes} from './routes/bookings';
@@ -48,6 +52,7 @@ import {hostRoutes} from './routes/hosts';
 import {limitGroupRoutes} from './routes/limit-groups';
 import {unfinishedRoutes} from './routes/unfinished';
 import {noticeChoiceRoutes} from './routes/notice-choices';
+import {newsRoutes} from './routes/news';
 import {noticeAddressRoutes} from './routes/notice-addresses';
 import {oneOffLinkRoutes} from './routes/one-off-links';
 import {oneOffMeetingRoutes} from './routes/one-off-meetings';
@@ -99,6 +104,8 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /bookings/...  own times, guests, many at once          routes/booking-tools.ts
  *   *    /bookings/...  paid at the location                     routes/booking-money.ts
  *   *    /packages/...          prepaid visits                       routes/packages.ts
+ *   *    /text-reminders  texts beside the reminder emails     routes/text-reminders.ts
+ *   *    /coupons/...   codes that open a cheaper price         routes/coupons.ts
  *   *    /pay/..., /pay-links/...  payment links                 routes/pay-links.ts
  *   *    /events/...    events, sign-up, a ticket's own page     routes/events.ts; staff: /events/admin/... routes/event-admin.ts
  *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
@@ -109,6 +116,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /automations/... emails a booking sends by rule          routes/automations.ts
  *   *    /unfinished-bookings  one email to who doesn't finish     routes/unfinished.ts
  *   *    /notice-choices which emails I get about bookings       routes/notice-choices.ts
+ *   *    /news/:ref     who ticked news says yes from their mailbox routes/news.ts
  *   *    /notice-addresses/... fixed addresses automations go to  routes/notice-addresses.ts
  *   *    /one-off-links/... single-use booking links              routes/one-off-links.ts
  *   *    /webhooks/...  outgoing webhooks (booking events out)    routes/webhooks.ts
@@ -128,7 +136,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|pay|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|news|pay|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -148,6 +156,8 @@ export const app = new Hono()
   // Booking inside another website's frame, where the CSRF cookie never arrives: BEFORE `csrf`, always as nobody
   // (it never reads who is signed in), with its own body limit (routes/embed-bookings.ts).
   .route('/embed-bookings', embedBookingRoutes)
+  // Live-update tokens: the platform's browser half asks without the token. They change nothing (routes/realtime.ts).
+  .route('/realtime', realtimeRoutes)
   .use(csrf)
   // No route here takes a big body; uploads never pass through the Worker.
   .use(bodyLimit({maxSize: 64 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)}))
@@ -210,6 +220,7 @@ export const app = new Hono()
   .route('/pay', payRoutes)
   .route('/pay-links', payLinkRoutes)
   .route('/packages', packageRoutes)
+  .route('/coupons', couponRoutes)
   .route('/ratings', ratingRoutes)
   .route('/appointments', appointmentRoutes)
   .route('/bookings', bookingRoutes)
@@ -218,6 +229,7 @@ export const app = new Hono()
   .route('/blocked-clients', blockedClientRoutes)
   .route('/banners', bannerRoutes)
   .route('/booking-settings', bookingSettingsRoutes)
+  .route('/text-reminders', textReminderRoutes)
   // Before the schedules themselves: `/holidays` is no schedule's id.
   .route('/schedules', scheduleHolidayRoutes)
   .route('/schedules', scheduleRoutes)
@@ -235,7 +247,9 @@ export const app = new Hono()
   .route('/routing', routingRoutes)
   .route('/start', startRoutes)
   .route('/services', serviceRoutes)
+  .route('/own-texts', ownTextRoutes)
   .route('/automations', automationRoutes)
+  .route('/news', newsRoutes)
   .route('/notice-addresses', noticeAddressRoutes)
   .route('/notice-choices', noticeChoiceRoutes)
   .route('/unfinished-bookings', unfinishedRoutes)

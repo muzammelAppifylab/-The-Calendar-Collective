@@ -414,6 +414,30 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     expect(new TextDecoder().decode(file.bytes!).split('\n').filter(Boolean)).toHaveLength(4);
   });
 
+  it('a small list comes at once, with no job and no file storage; a long one is left to the job', async () => {
+    const mine = await appointment('Intro call', hostId);
+    const theirs = await appointment('Other call', otherId);
+    await manyBookings(mine, 3, 'a');
+    await manyBookings(theirs, 2, 'b', 50);
+    const now = async (by: Browser, body: object = {kind: 'bookings', filter: {when: 'past', tz: 'UTC'}}) => {
+      const res = await by.post('/site-api/exports/now', body);
+      return {status: res.status, file: (res.json.file ?? null) as {fileName: string; rows: number; csv: string} | null};
+    };
+    const all = await now(admin);
+    expect(all.status).toBe(200);
+    const [header, ...rows] = parseCsv(all.file!.csv.slice(1));
+    expect([all.file!.csv.charCodeAt(0), header!.length, rows.length, all.file!.rows]).toEqual([0xfeff, rows[0]!.length, 5, 5]);
+    expect(rows[0]![header!.indexOf('Email')]).toBe('a•••@example.test');
+    // A host's own only; nothing without the permission; nothing is stored either way.
+    expect((await now(host)).file!.rows).toBe(3);
+    expect((await now(reader)).status).toBe(403);
+    expect((await now(new Browser(app, '203.0.113.40'))).status).toBe(401);
+    expect([await db.bookingExport.count(), storedFiles.size]).toEqual([0, 0]);
+    expect(await db.auditEvent.count({where: {action: 'booking_export_downloaded'}})).toBe(2);
+    await manyBookings(mine, 2000, 'c', 100);
+    expect(await now(admin)).toEqual({status: 200, file: null});
+  }, 60_000);
+
   it('one running export per person; ten an hour; no storage fails it in words; a day later the file is gone', async () => {
     const a = await appointment('Intro call', hostId);
     await manyBookings(a, 2, 'x');

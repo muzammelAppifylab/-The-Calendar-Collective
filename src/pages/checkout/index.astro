@@ -17,7 +17,7 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
 import {themeAttr} from '../../lib/booking-page';
 import {formatMoney} from '../../lib/format';
-import {dateTag} from '../../lib/i18n/dates';
+import {CLOCK, clockTag, dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {BookingSettings} from '../../lib/booking';
 import {paidWhen, type PaidBooking} from '../../lib/paid-booking';
@@ -65,7 +65,7 @@ const booking = found?.booking ?? null;
 const when = booking ? paidWhen(booking, t) : null;
 // Let go (they booked another time, or it ran out): paying for it would only be a refund. Never offered.
 const letGo = booking?.status === 'CANCELLED';
-const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat(dateTag(t), {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
+const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
 const embedded = checkout?.status === 'open' && !letGo ? checkout.embedded : null;
 // The provider's hosts on THIS page only: its form (element) or its popup's script. A payment
 // window is another window, so it needs nothing here.
@@ -133,7 +133,7 @@ const words =
       };
 ---
 
-<Base site={site} viewer={viewer} title={t('checkout.title')} noindex bare={!language.plain} theme={language.plain ? undefined : themeAttr(settings?.settings.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={t('checkout.title')} noindex bare={!language.plain} theme={language.plain ? undefined : themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="wrap narrow section">
     <TestModeBadge mode={checkout?.mode ?? null} t={t} />
     {

@@ -9,10 +9,10 @@ import {noticeAddressesQuery} from '../queries';
 import {Button, ErrorNote, Field, IconButton, LoadingBlock, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * Which fixed address an automation goes to (the front desk), and the list itself, kept right here: each one gets a
- * link first, and nothing else before somebody there pressed the button (src/server/notice-addresses.ts).
+ * The fixed addresses booking emails may go to (the front desk). Each gets a link first, and nothing else before somebody
+ * there pressed the button (src/server/notice-addresses.ts). `onRemoved`: one is gone.
  */
-export function AddressPicker({value, onChange, error, readOnly}: {value: number | null; onChange: (id: number | null) => void; error?: string; readOnly: boolean}) {
+export function AddressList({readOnly, onRemoved}: {readOnly: boolean; onRemoved?: (id: number) => void}) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -49,23 +49,13 @@ export function AddressPicker({value, onChange, error, readOnly}: {value: number
       pendingLabel: 'Removing…',
       action: () => remove.mutateAsync(item.id),
     }).then(ok => {
-      if (ok && value === item.id) onChange(null);
+      if (ok) onRemoved?.(item.id);
     });
-  if (list.isPending) return <LoadingBlock rows={2} />;
-  if (list.error) return <ErrorNote error={list.error} title="The addresses could not load" />;
   const waiting = items.filter(i => !i.confirmed);
   const add1 = form.submit(v => add.mutate({label: v.label.trim(), email: v.email.trim()}));
   return (
     <div className="form-stack">
-      <Field id="f-addressId" label="Address" error={error} hint={items.some(i => i.confirmed) ? 'It gets what a host would read, not the client’s own number or address unless you may see them.' : 'Add one: it can be used once somebody there has confirmed.'}>
-        <Select
-          id="f-addressId"
-          value={value === null ? '' : String(value)}
-          onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}
-          options={[{value: '', label: 'Choose an address'}, ...items.filter(i => i.confirmed || i.id === value).map(i => ({value: String(i.id), label: `${i.label} (${i.email})`}))]}
-        />
-      </Field>
-      {items.length > 0 && !readOnly && (
+      {items.length > 0 ? (
         <ul className="list automation-addresses" aria-label="Addresses">
           {items.map(i => (
             <li key={i.id} className="list-row">
@@ -74,20 +64,22 @@ export function AddressPicker({value, onChange, error, readOnly}: {value: number
                 <span className="list-row-sub">{i.email}</span>
               </span>
               <StatusBadge tone={i.confirmed ? 'success' : 'warning'}>{i.confirmed ? 'Confirmed' : 'Waiting for them'}</StatusBadge>
-              {!i.confirmed && (
+              {!i.confirmed && !readOnly && (
                 <Button size="sm" variant="ghost" pending={again.isPending && again.variables === i.id} pendingLabel="Sending…" onClick={() => again.mutate(i.id)}>
                   Send again
                 </Button>
               )}
-              <IconButton icon="trash" size="sm" label={`Remove ${i.label}`} onClick={() => askRemove(i)} />
+              {!readOnly && <IconButton icon="trash" size="sm" label={`Remove ${i.label}`} onClick={() => askRemove(i)} />}
             </li>
           ))}
         </ul>
+      ) : (
+        readOnly && <p className="muted">None yet.</p>
       )}
       {waiting.length > 0 && !readOnly && <p className="field-hint">Nothing is sent to an address before it confirmed.</p>}
       {!readOnly &&
         (adding ? (
-          // Not a form of its own: it sits inside the automation's.
+          // Not a form of its own: it may sit inside the email's.
           <div className="form-stack automation-condition">
             <Field id="f-label" label="Name" error={form.error('label')}>
               <input {...form.field('label')} placeholder="Front desk" autoComplete="off" />
@@ -114,6 +106,27 @@ export function AddressPicker({value, onChange, error, readOnly}: {value: number
             </div>
           )
         ))}
+    </div>
+  );
+}
+
+/** Which of them an email goes to, and the list itself right below. */
+export function AddressPicker({value, onChange, error, readOnly}: {value: number | null; onChange: (id: number | null) => void; error?: string; readOnly: boolean}) {
+  const list = useQuery(noticeAddressesQuery);
+  const items = list.data?.items ?? [];
+  if (list.isPending) return <LoadingBlock rows={2} />;
+  if (list.error) return <ErrorNote error={list.error} title="The addresses could not load" />;
+  return (
+    <div className="form-stack">
+      <Field id="f-addressId" label="Address" error={error} hint={items.some(i => i.confirmed) ? 'It gets what a host would read, not the client’s own number or address unless you may see them.' : 'Add one: it can be used once somebody there has confirmed.'}>
+        <Select
+          id="f-addressId"
+          value={value === null ? '' : String(value)}
+          onChange={e => onChange(e.target.value ? Number(e.target.value) : null)}
+          options={[{value: '', label: 'Choose an address'}, ...items.filter(i => i.confirmed || i.id === value).map(i => ({value: String(i.id), label: `${i.label} (${i.email})`}))]}
+        />
+      </Field>
+      {!readOnly && <AddressList readOnly={false} onRemoved={id => id === value && onChange(null)} />}
     </div>
   );
 }

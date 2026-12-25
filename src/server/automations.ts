@@ -1,8 +1,11 @@
 import {Prisma} from '../generated/prisma/client';
-import {answersIn, answerTag, type Condition, conditionsMet, DEFAULT_TEXTS, type Recipient, type Trigger, VARIABLES, type VariableName} from '../lib/automations';
+import {answersIn, answerTag, bringsBack, type Condition, conditionsMet, READY_TEXTS, type Recipient, type Trigger, TRIGGERS, VARIABLES, type VariableName} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
 import {englishOnly, type Lang, offered, SOURCE} from '../lib/i18n/languages';
+import type {Say} from '../lib/i18n/translate';
+import {RULE_TOPICS} from '../lib/notice-choices';
 import {choiceText, ownText, textsOf, titleIn} from '../lib/own-texts';
+import {RATING_LIMITS} from '../lib/ratings';
 import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
@@ -10,11 +13,14 @@ import {sendEmail} from '../platform/email';
 import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
 import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
+import {saidYes, stopYes} from './consents';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {comingPath} from './attending';
 import {ASK, ratePath} from './ratings';
 import {kickEffects} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
+import {filled} from './email-values';
+import {queueText} from './texts';
 import {wantsNotice} from './notice-choices';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
 
@@ -256,6 +262,7 @@ const noticeSelect = {
       startsAt: true,
       endsAt: true,
       attendingAt: true,
+      textPhone: true,
       timezone: true,
       locale: true,
       firstName: true,
@@ -309,6 +316,35 @@ async function visitsOf(db: PrismaClient, notices: LoadedNotice[]): Promise<Visi
   return new Map(rows.map(r => [r.id, {came: r.came, again: r.again}]));
 }
 
+/**
+ * The rating emails of this batch that don't go: their client was asked after another visit, or rated one, in the last 90
+ * days (`askAgainDays`). Of two that are due at once, the first one taken goes.
+ */
+async function askedLately(db: PrismaClient, notices: LoadedNotice[]): Promise<ReadonlySet<bigint>> {
+  const ids = notices.filter(n => n.rule.askRating).map(n => n.id);
+  if (!ids.length) return new Set();
+  const rows = await db.$queryRaw<{id: bigint}[]>`
+    WITH me AS (
+      SELECT n."id", n."claimed_at", n."rule_id", b."id" AS "booking_id", COALESCE(b."email", lower(u."email")) AS "email",
+        COALESCE(b."user_id", (SELECT a."id" FROM "users" a WHERE a."email" = b."email")) AS "account"
+      FROM "booking_notices" n JOIN "bookings" b ON b."id" = n."booking_id" LEFT JOIN "users" u ON u."id" = b."user_id" WHERE n."id" = ANY(${ids}::bigint[])
+    ),
+    x AS (
+      SELECT me."id", o."id" AS "other" FROM me JOIN "bookings" o ON o."user_id" = me."account" AND o."id" <> me."booking_id"
+      UNION ALL
+      SELECT me."id", o."id" FROM me JOIN "bookings" o ON o."email" = me."email" AND o."user_id" IS NULL AND o."id" <> me."booking_id"
+    )
+    SELECT me."id" FROM me WHERE EXISTS (
+      SELECT 1 FROM x JOIN "booking_notices" n ON n."booking_id" = x."other" AND n."rule_id" = me."rule_id"
+      WHERE x."id" = me."id" AND ((n."status" = 'sent' AND n."sent_at" > now() - make_interval(days => ${RATING_LIMITS.askAgainDays}::int))
+        OR (n."status" = 'pending' AND n."claimed_at" IS NOT NULL AND (n."claimed_at", n."id") < (me."claimed_at", me."id")))
+    ) OR EXISTS (
+      SELECT 1 FROM x JOIN "booking_ratings" r ON r."booking_id" = x."other"
+      WHERE x."id" = me."id" AND r."created_at" > now() - make_interval(days => ${RATING_LIMITS.askAgainDays}::int)
+    )`;
+  return new Set(rows.map(r => r.id));
+}
+
 type Answered = {questionId?: number | null; kind?: string; value?: string | null; values?: string[] | null};
 const answersOf = (n: LoadedNotice): Answered[] => (Array.isArray(n.booking.answers) ? (n.booking.answers as Answered[]) : []);
 
@@ -334,14 +370,18 @@ interface Batch {
   notices: LoadedNotice[];
   people: Map<number, Person>;
   visits: Visits;
-  /** Hosts who asked not to be sent reminders. */
-  noReminders: ReadonlySet<number>;
+  /** What each host chose to hear of (Your account › Emails). */
+  wants: Awaited<ReturnType<typeof wantsNotice>>;
+  /** Rating emails to somebody who was asked not long ago. */
+  asked: ReadonlySet<bigint>;
   replyTo: string | null;
   /** Clients are asked how a visit was (Booking settings › Ratings). */
   ratings: boolean;
   settings: BookingSettings;
   /** The other languages of the questions whose answers a client's email tells: a choice is told in theirs. */
   choices: ReadonlyMap<number, unknown>;
+  /** Who said yes to news, of the clients an email would bring back. */
+  yes: ReadonlySet<string>;
 }
 
 /** The batch's notices with their rules and bookings (one read), and the people they go to (one read). */
@@ -359,27 +399,34 @@ async function loadBatch(db: PrismaClient, ids: bigint[]): Promise<Batch> {
   }
   const toHosts = [...new Set(notices.filter(n => n.rule.recipient === 'host').flatMap(n => hostIdsOf(n.booking)))];
   // Only where clients read another language, and only for the emails that tell an answer.
-  const asked = !englishOnly(offered(settings)) ? [...new Set(notices.filter(n => n.rule.recipient === 'guest').flatMap(n => answersIn(everyText(n.rule))))] : [];
-  const [users, visits, choices, questions] = await Promise.all([
+  const told = !englishOnly(offered(settings)) ? [...new Set(notices.filter(n => n.rule.recipient === 'guest').flatMap(n => answersIn(everyText(n.rule))))] : [];
+  const [users, visits, wants, questions, asked] = await Promise.all([
     userIds.size
       ? db.user.findMany({where: {id: {in: [...userIds]}, status: 'active'}, select: {id: true, email: true, name: true}, take: userIds.size})
       : [],
     visitsOf(db, notices),
     wantsNotice(db, toHosts),
-    asked.length ? db.inviteeQuestion.findMany({where: {id: {in: asked}}, select: {id: true, texts: true}, take: asked.length}) : [],
+    told.length ? db.inviteeQuestion.findMany({where: {id: {in: told}}, select: {id: true, texts: true}, take: told.length}) : [],
+    askedLately(db, notices),
   ]);
   const reached = await withOwnerAddress(db, users);
   return {
     notices,
     people: new Map(reached.map(u => [u.id, {email: u.email, name: u.name}])),
     visits,
-    noReminders: new Set(toHosts.filter(id => !choices(id, 'reminder'))),
+    wants,
+    asked,
     replyTo: settings.contactEmail,
     ratings: settings.ratingsEnabled,
     settings,
     choices: new Map(questions.map(q => [q.id, q.texts])),
+    yes: await saidYes(db, notices.filter(n => comesBack(n)).flatMap(n => clientOf(n.booking, new Map(reached.map(u => [u.id, u.email]))))),
   };
 }
+
+/** The rule brings the client back: marketing. */
+const comesBack = (n: LoadedNotice) => bringsBack({recipient: n.rule.recipient, conditions: conditionsOf(n)});
+const clientOf = (b: LoadedNotice['booking'], emails: ReadonlyMap<number, string>): string[] => [b.email ?? (b.userId ? emails.get(b.userId) : undefined)].flatMap(e => (e ? [e.toLowerCase()] : []));
 
 /** Everyone it is booked with: the booking's own host first, then every other host (collective). */
 function hostIdsOf(b: LoadedNotice['booking']): number[] {
@@ -464,10 +511,32 @@ export function answerValues(n: LoadedNotice, lang: Lang = SOURCE, choices: Batc
   );
 }
 
+const TITLE = '{{event}}';
+const facts = (t: Say) => [t('mail.when', {when: '{{when}}'}), '{{location}}'];
+const againLines = (t: Say) => [t('mail.again'), '{{booking_url}}'];
+const about = {title: TITLE, when: '{{when}}'};
+
+/** `READY_TEXTS.guest` in any language: a subject, and the lines under the greeting. */
+const SAID: Record<Trigger, (t: Say) => {subject: string; lines: string[]}> = {
+  booked: t => ({subject: t('mail.again.subject', {title: TITLE}), lines: [t('mail.ready.booked', {title: TITLE}), ...facts(t)]}),
+  before_start: t => ({subject: t('mail.reminder.subject', {title: TITLE}), lines: [t('mail.reminder', {title: TITLE}), ...facts(t)]}),
+  at_start: t => ({subject: t('mail.ready.start.subject', {title: TITLE}), lines: [t('mail.ready.start', {title: TITLE}), '{{location}}']}),
+  ended: t => ({subject: t('mail.ready.thanks.subject', {title: TITLE}), lines: [t('mail.ready.thanks', {title: TITLE})]}),
+  rescheduled: t => ({subject: t('mail.moved.subject', {title: TITLE}), lines: [t('mail.moved', about), '{{location}}']}),
+  cancelled: t => ({subject: t('mail.cancelled.subject', {title: TITLE}), lines: [t('mail.cancelled', about), ...againLines(t)]}),
+  no_show: t => ({subject: t('mail.missed.subject', {title: TITLE}), lines: [t('mail.missed', about), ...againLines(t)]}),
+  requested: t => ({subject: t('mail.requested.subject', {title: TITLE}), lines: [t('mail.requested')]}),
+  approved: t => ({subject: t('mail.confirmed.subject', {title: TITLE}), lines: [t('mail.confirmed'), ...facts(t)]}),
+  declined: t => ({subject: t('mail.notBooked.subject', {title: TITLE}), lines: [t('mail.declined', about), ...againLines(t)]}),
+  paid: t => ({subject: t('mail.ready.paid.subject', {title: TITLE}), lines: [t('mail.ready.paid', {title: TITLE}), ...facts(t)]}),
+  refund_owed: t => ({subject: t('mail.cancelled.subject', {title: TITLE}), lines: [t('mail.cancelled', about), t('mail.refund')]}),
+  guests_changed: t => ({subject: t('mail.again.subject', {title: TITLE}), lines: [t('mail.ready.guests', {title: TITLE}), ...facts(t)]}),
+};
+
 /**
- * The rule's text for a client: what is written for their language; else ours, for one nobody rewrote (a reminder:
- * `DEFAULT_TEXTS`; the email after a visit: `ASK`); else as it was typed. `written`: the language its body is really in
- * (`typedIn`: the one the owner types in). Pure.
+ * The rule's text for a client: what is written for their language; else ours, for one nobody rewrote (whichever of
+ * `READY_TEXTS` it is, also when the rule is about another moment; the email after a visit: `ASK`); else as it was typed.
+ * `written`: the language its body is really in (`typedIn`: the one the owner types in). Pure.
  */
 export function ruleText(
   {rule, booking}: {rule: Pick<LoadedNotice['rule'], 'recipient' | 'subject' | 'body'> & {askRating?: boolean; texts?: unknown}; booking: Pick<LoadedNotice['booking'], 'firstName' | 'lastName'>},
@@ -475,24 +544,25 @@ export function ruleText(
   typedIn: Lang = SOURCE
 ): {subject: string; body: string; written: Lang} {
   if (rule.recipient !== 'guest') return {subject: rule.subject, body: rule.body, written: SOURCE};
-  const ours = rule.askRating ? ASK : DEFAULT_TEXTS.guest;
   const subject = ownText(rule.texts, 'subject', lang);
   const body = ownText(rule.texts, 'body', lang);
+  // Which of ours each is, untouched.
+  const of = (field: 'subject' | 'body') => TRIGGERS.find(trigger => READY_TEXTS.guest[trigger][field] === rule[field]);
+  const ourBody = rule.askRating ? rule.body === ASK.body : of('body') !== undefined;
   // Ours, unless it is said in another language, is in English.
-  if (lang === SOURCE) return {subject: subject || rule.subject, body: body || rule.body, written: body || rule.body === ours.body ? SOURCE : typedIn};
-  const title = '{{event}}';
+  if (lang === SOURCE) return {subject: subject || rule.subject, body: body || rule.body, written: body || ourBody ? SOURCE : typedIn};
   const hi = booking.firstName || booking.lastName ? t('mail.hi', {name: rule.askRating ? '{{invitee_first_name}}' : '{{invitee_name}}'}) : t('mail.hiThere');
+  const [ourSubject, bodyOf] = [of('subject'), of('body')];
   const said = rule.askRating
-    ? {subject: t('mail.rate.subject', {title}), body: [hi, t('mail.rate', {title}), t('mail.rate.why')].join('\n\n')}
-    : {subject: t('mail.reminder.subject', {title}), body: `${hi}\n\n${t('mail.reminder', {title})}\n${t('mail.when', {when: '{{when}}'})}\n{{location}}`};
-  return {
-    subject: subject || (rule.subject === ours.subject ? said.subject : rule.subject),
-    written: body || rule.body === ours.body ? lang : typedIn,
-    body: body || (rule.body === ours.body ? said.body : rule.body),
-  };
+    ? {
+        subject: rule.subject === ASK.subject ? t('mail.rate.subject', {title: TITLE}) : null,
+        body: rule.body === ASK.body ? [hi, t('mail.rate', {title: TITLE}), t('mail.rate.why')].join('\n\n') : null,
+      }
+    : {subject: ourSubject ? SAID[ourSubject](t).subject : null, body: bodyOf ? `${hi}\n\n${SAID[bodyOf](t).lines.join('\n')}` : null};
+  return {subject: subject || (said.subject ?? rule.subject), written: body || ourBody ? lang : typedIn, body: body || (said.body ?? rule.body)};
 }
 
-/** The template every automation email declares: every variable (values always sent, empty or not). */
+/** The template every automation email declares: every variable (an empty one is left out of what is sent). */
 const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
 
 /**
@@ -500,7 +570,7 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * text, escaped once; the values are the platform's to fill and escape). Hosts get a link to their
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
-async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
+async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
   const {subject, body, written} = ruleText(n, language, offered(settings)[0]);
   // Each language of a template has a ref of its own.
   const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}`;
@@ -514,19 +584,21 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
   const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
   const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: language.t('mail.rate.open'), path: rate} : null;
+  const marketing = comesBack(n);
   const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
   const text = !link ? body : `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
       to,
+      ...(marketing ? {stream: 'marketing' as const} : {}),
       subject,
       text,
       html: noticeHtml(body, [], link, ask?.label, written, language.lang),
       template: ask
         ? {ref: `${ref}-${ask.name}`, variables: [...declared, {name: `${ask.name}_url`, url: true}]}
         : {ref, variables: declared},
-      variables: ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables,
+      variables: filled(ask ? {...variables, [`${ask.name}_url`]: siteLink(ask.path)} : variables),
       tags: ['booking', 'automation'],
       // A client's reply goes to the service's own address, or the business (Booking settings › Contact details).
       ...(replyTo && toClient ? {replyTo} : {}),
@@ -539,7 +611,11 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
     }
     throw error;
   }
-  if (sent.ok) return void (await noteEmailSent());
+  if (sent.ok) {
+    // They used the link to stop: their yes ends here too.
+    if (marketing && sent.messages.some(m => m.reason === 'suppressed_unsubscribe')) await stopYes(db, to[0]!);
+    return void (await noteEmailSent());
+  }
   // The owner hears of a problem only they can fix (the dashboard's notice).
   await noteEmailProblem(sent.problem);
   // The problem only: the message can hold an address.
@@ -548,7 +624,7 @@ async function sendRuleEmail(n: LoadedNotice, to: string[], values: Record<strin
 }
 
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
-async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: number): Promise<Settle | null> {
+async function workNotice(db: PrismaClient, n: LoadedNotice, batch: Batch, attempts: number, now: number): Promise<Settle | null> {
   const {people, replyTo, settings} = batch;
   const verdict = noticeVerdict({trigger: n.rule.trigger as Trigger, active: n.rule.active, armedFor: n.armedFor}, n.booking, now);
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
@@ -556,19 +632,23 @@ async function workNotice(n: LoadedNotice, batch: Batch, attempts: number, now: 
   if (verdict) return verdict;
   // Its page answers nobody while ratings are off.
   if (n.rule.askRating && !batch.ratings) return 'cancelled';
-  if (!holds(n, batch.visits)) return 'skipped';
+  if (!holds(n, batch.visits) || batch.asked.has(n.id)) return 'skipped';
   const forHost = n.rule.recipient === 'host';
-  const reminds = n.rule.trigger === 'before_start' || n.rule.trigger === 'at_start';
   const b = n.booking;
+  // As the built-in email about the same thing: a cancelled booking with a refund owed always reaches them.
+  const topic = b.needsRefund && n.rule.trigger === 'cancelled' ? undefined : RULE_TOPICS[n.rule.trigger as Trigger];
   const to = forHost
-    ? hostIdsOf(b).flatMap(id => (reminds && batch.noReminders.has(id) ? [] : people.get(id)?.email || []))
+    ? hostIdsOf(b).flatMap(id => (topic && !batch.wants(id, topic) ? [] : people.get(id)?.email || []))
     : n.rule.recipient === 'address'
     ? n.rule.address?.confirmedAt ? [n.rule.address.email] : []
     : [b.email ?? (b.userId ? people.get(b.userId)?.email : undefined)].filter((e): e is string => Boolean(e));
   if (!to.length) return 'skipped';
+  if (comesBack(n) && !batch.yes.has(to[0]!.toLowerCase())) return 'skipped';
   try {
+    // They asked for a text too: it goes with this reminder (texts.ts), once, whatever becomes of the email.
+    if (n.rule.recipient === 'guest' && n.rule.trigger === 'before_start' && b.textPhone && settings.smsEnabled) await queueText(db, b.id, n.rule.id, b.startsAt);
     const language = n.rule.recipient === 'guest' ? bookingLanguage(b.locale, settings) : clientLanguage(SOURCE, settings);
-    await sendRuleEmail(n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language, batch);
+    await sendRuleEmail(db, n, to, variablesFor(n, people, n.rule.recipient as Recipient, language), forHost, replyTo, language, batch);
     return 'sent';
   } catch (error) {
     const message = (error as Error)?.message ?? 'error';
@@ -621,7 +701,7 @@ export async function drainNotices(db: PrismaClient, opts: NoticeDrainOptions = 
       while (next < notices.length) {
         const n = notices[next++]!;
         const attempts = attemptsOf.get(String(n.id)) ?? 1;
-        const status = await workNotice(n, loaded, attempts, now());
+        const status = await workNotice(db, n, loaded, attempts, now());
         if (status) settled.push({id: n.id, version: n.version, status});
         if (status === 'sent') out.sent++;
         else if (status) out.settled++;

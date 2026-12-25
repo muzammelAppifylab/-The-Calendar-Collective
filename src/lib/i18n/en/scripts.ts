@@ -31,6 +31,7 @@ export const scripts = {
   'waiting.left': 'You left the waiting list',
   'waiting.leftText': 'We won’t email you about it any more.',
   'address.done': 'This address gets booking emails',
+  'news.done': 'You get our news by email from now on',
 
   // A form that sends people to the right place (start-flow.ts).
   'start.tick': 'Tick this box to go on.',

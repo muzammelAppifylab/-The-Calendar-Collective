@@ -85,7 +85,7 @@ Astro.response.status = status === 404 ? 404 : status === 410 ? 410 : status ===
 if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60');
 ---
 
-<Base site={site} viewer={viewer} title={t('join.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={t('join.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">{t('manage.title')}</p>

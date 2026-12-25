@@ -63,6 +63,10 @@ function fillTemplate(source: string | undefined, values: Record<string, string>
   return source.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, name: string) => (escape ? esc(values[name] ?? '') : (values[name] ?? '')));
 }
 
+/** The platform reads an empty text as nothing, and a variable must be a text: a send with an empty one is refused (422). */
+const emptyVariable = (values: Record<string, unknown> | undefined) => Object.values(values ?? {}).some(v => typeof v !== 'string' || v === '');
+const refused = () => new Response(JSON.stringify({errors: [{code: 'E_VALIDATION_ERROR', message: 'The variable must be a string'}]}), {status: 422});
+
 /** `sendEmail()` keys seen (key → body): the same key again sends nothing, with another body it is a conflict. */
 const appEmailKeys = new Map<string, string>();
 
@@ -95,6 +99,8 @@ export const meetingCap: {current: number | null} = {current: null};
 function fakeMeetings(method: string, path: string, body: Record<string, unknown> | null): Response {
   const json = (status: number, payload: unknown) => new Response(JSON.stringify(payload), {status});
   const error = (status: number, code: string) => json(status, {errors: [{code, message: code}]});
+  // As the platform answers: `available` stays true without a package, `blocked` says why nothing can start.
+  if (method === 'GET' && path === '/usage' && meetingMode.current === 'needs_package') return json(200, {data: {available: true, blocked: 'needs_package', package: null, maxPeople: 1, maxMinutes: 300}});
   if (meetingMode.current === 'needs_package') return error(402, 'E_MEETING_NEEDS_PACKAGE');
   const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: false, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
   if (method === 'POST' && path === '') {
@@ -239,6 +245,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
     const raw = String(init?.body ?? '{}');
     const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {to: string[]; replyTo?: string};
+    if (emptyVariable(body.variables)) return refused();
     const seen = appEmailKeys.get(key);
     if (seen !== undefined && seen !== raw) {
       return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
@@ -264,6 +271,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (appEmailMode.current !== 'ok') return new Response(JSON.stringify({errors: [{code: appEmailMode.current, message: 'refused'}]}), {status: 422});
     const raw = String(init?.body ?? '{}');
     const body = JSON.parse(raw) as NonNullable<SentEmail['sent']> & {stream?: string; recipients: {email: string; variables?: Record<string, string>}[]};
+    if (body.recipients.some(r => emptyVariable(r.variables))) return refused();
     const seen = appEmailKeys.get(key);
     if (seen !== undefined && seen !== raw) return new Response(JSON.stringify({errors: [{code: 'E_EMAIL_IDEMPOTENCY_CONFLICT'}]}), {status: 409});
     if (seen === undefined) {
@@ -401,7 +409,7 @@ export async function resetDatabase() {
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
-  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false, "news_enabled" = false, "news_text" = \'\', "unfinished_enabled" = false, "unfinished_hours" = 24, "client_language" = \'en\', "client_languages" = \'[]\', "texts" = \'{}\', "corrections" = \'{}\'');
+  await db.$executeRawUnsafe('UPDATE "platform_settings" SET "guest_booking_enabled" = true, "guest_pay_enabled" = false, "stats_from" = NULL, "stats_through" = NULL, "email_problem" = NULL, "email_problem_at" = NULL, "contact_email" = NULL, "contact_phone" = NULL, "owner_email" = NULL, "privacy_url" = NULL, "booking_theme" = \'LIGHT\', "word_host" = NULL, "word_guest" = NULL, "word_event" = NULL, "deals_enabled" = false, "week_starts_on" = 1, "tell_no_times" = false, "ratings_enabled" = false, "ratings_public" = false, "news_enabled" = false, "news_text" = \'\', "unfinished_enabled" = false, "unfinished_hours" = 24, "sms_enabled" = false, "booking_accent" = NULL, "client_language" = \'en\', "client_languages" = \'[]\', "texts" = \'{}\', "corrections" = \'{}\', "extras" = \'{}\'');
   // The Site Cache stand-in (memory) keeps public reads between tests: start empty.
   setCacheModeForTests('memory');
   emails.length = 0;

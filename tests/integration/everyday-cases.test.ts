@@ -5,7 +5,7 @@ import {app} from '../../src/server/app';
 import {loadForEmail, sendBookingNotices} from '../../src/server/booking-notices';
 import {markBookingRefunded} from '../../src/server/payments-hooks';
 import {addDays} from '../../src/server/slots';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
+import {meetingMode, Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
  * The everyday cases of docs/EVERYDAY-BOOKING-CASES.md, against a real Postgres: a host who leaves, a refund owed, a
@@ -386,7 +386,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect((await put(admin, {contactEmail: 'Hello@Salon.test', contactPhone: '+44 20 7946 0000'})).status).toBe(200);
       // The switch alone still works, and leaves them.
       expect((await put(admin, {guestBookingEnabled: true})).status).toBe(200);
-      expect((await visitor().get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: true, guestPayEnabled: false, contactEmail: 'hello@salon.test', contactPhone: '+442079460000', privacyUrl: null, bookingTheme: 'LIGHT', wordHost: null, wordGuest: null, wordEvent: null, weekStartsOn: 1, ratingsEnabled: false, ratingsPublic: false, newsEnabled: false, newsText: '', unfinishedEnabled: false, unfinishedHours: 24});
+      expect((await visitor().get('/site-api/booking-settings')).json.settings).toEqual({guestBookingEnabled: true, guestPayEnabled: false, contactEmail: 'hello@salon.test', contactPhone: '+442079460000', privacyUrl: null, bookingTheme: 'LIGHT', bookingAccent: null, wordHost: null, wordGuest: null, wordEvent: null, weekStartsOn: 1, ratingsEnabled: false, ratingsPublic: false, newsEnabled: false, newsText: '', unfinishedEnabled: false, unfinishedHours: 24});
       await make();
       await booked();
       const mail = mailTo('maria@example.test', 'Confirmed')[0]!;
@@ -513,6 +513,10 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
 
   it('the setup guide’s meetings check is for people who see the settings', async () => {
     expect((await member.get('/site-api/booking-settings/meetings')).status).toBe(403);
-    expect((await admin.get('/site-api/booking-settings/meetings')).status).toBe(200);
+    expect((await admin.get('/site-api/booking-settings/meetings')).json).toEqual({available: true});
+    // Without a package the platform still says `available`: the guide must not.
+    meetingMode.current = 'needs_package';
+    expect((await admin.get('/site-api/booking-settings/meetings')).json).toEqual({available: false});
+    meetingMode.current = 'ok';
   });
 });

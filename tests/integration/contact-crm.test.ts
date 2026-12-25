@@ -260,13 +260,26 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     expect((await host.request('PUT', `/site-api/contacts/${g}/favourite`, {on: false})).status).toBe(200);
     expect(await list(host, '?favourites=1')).toEqual([]);
     expect((await put(host, false)).status).toBe(200);
+
+    // Several at once: who the viewer may not change is left out, whoever is on it already isn't counted.
+    const many = (who: Browser, ids: unknown, id = vip) => who.post(`/site-api/contacts/lists/${id}`, {ids});
+    const saved = `c${(await db.contact.create({data: {email: 'nobody-booked@example.test', source: 'manual'}, select: {id: true}})).id}`;
+    expect((await many(other, [g, saved])).json).toEqual({added: 0});
+    expect((await many(host, [g, saved, g])).json).toEqual({added: 1});
+    expect((await many(admin, [g, saved])).json).toEqual({added: 1});
+    expect((await many(reader, [g])).status).toBe(403);
+    expect((await many(admin, [g], 999)).status).toBe(404);
+    for (const wrong of [[], ['x1'], 'g1', Array.from({length: 51}, (_, i) => `c${i + 1}`)]) expect((await many(admin, wrong)).status, JSON.stringify(wrong)).toBe(422);
     expect((await owner.request('DELETE', `/site-api/contacts/setup/lists/${vip}`)).status).toBe(200);
   });
 
   it('reminders: one’s own, soonest first, done or deleted; emailed once to their own address, only when asked', async () => {
     const g = `g${await booking({appointmentId: mine, email: 'maria@example.test', firstName: 'Maria'})}`;
     const remind = (who: Browser, body: object) => who.post(`/site-api/contacts/${g}/reminders`, body);
+    expect((await setup(host)).has).toEqual({companies: false, reminders: false});
     expect((await remind(host, {body: 'Call back', dueAt: inDays(3)})).status).toBe(201);
+    expect((await setup(host)).has.reminders).toBe(true);
+    expect((await setup(admin)).has.reminders).toBe(false);
     const soon = await remind(host, {body: 'Send the <b>offer</b>', dueAt: inDays(1), byEmail: true});
     expect(soon.status).toBe(201);
     expect((await remind(admin, {body: 'Mine', dueAt: inDays(2)})).status).toBe(201);

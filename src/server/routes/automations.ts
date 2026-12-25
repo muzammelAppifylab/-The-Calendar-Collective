@@ -16,6 +16,7 @@ import {
   type Trigger,
   VARIABLES,
 } from '../../lib/automations';
+import type {BuiltInSwitches} from '../../lib/built-in-emails';
 import type {Prisma} from '../../generated/prisma/client';
 import type {Lang} from '../../lib/i18n/languages';
 import {bytesOf, englishName, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, RULE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
@@ -45,6 +46,8 @@ import {loadBookingSettings} from './booking-settings';
  *   DELETE /site-api/automations/:id
  *   PUT    /site-api/automations/order             {appointmentId, ids}: the scope's rules in their new order
  *   POST   /site-api/automations/preview           {subject, body, recipient}: as a reader gets it, sample values
+ *   GET    /site-api/automations/built-in          for how many services the two built-in emails with a switch are on
+ *   PUT    /site-api/automations/built-in          {cancelled?, noShow?}: on or off for every service (`manage` only)
  * Every one also takes `addressId` (recipient `address`: a confirmed fixed address; holders of `manage` only), `conditions`
  * ("only if", at most 3) and `answerFallback` (written where a question of the service has no answer).
  * A rule's trigger and appointment are fixed once made (make another instead): its pending notices are
@@ -87,8 +90,8 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
   const need = (key: string) => has(key) || !partial;
 
   if (partial) {
-    if (has('trigger')) fields.trigger = 'The trigger can’t change. Make a new automation instead.';
-    if (has('appointmentId')) fields.appointmentId = 'The appointment can’t change. Make a new automation instead.';
+    if (has('trigger')) fields.trigger = 'The trigger can’t change. Make a new email instead.';
+    if (has('appointmentId')) fields.appointmentId = 'The appointment can’t change. Make a new email instead.';
   } else {
     if (v.appointmentId === null || v.appointmentId === undefined) input.appointmentId = null;
     else if (idOf(v.appointmentId) && typeof v.appointmentId === 'number') input.appointmentId = v.appointmentId;
@@ -269,7 +272,7 @@ async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scop
 }
 
 const capOf = (appointmentId: number | null) => (appointmentId === null ? L.globalRules : L.perAppointment);
-const notFound = (c: Context) => c.json(problem('not_found', 'No such automation.'), 404);
+const notFound = (c: Context) => c.json(problem('not_found', 'No such email.'), 404);
 
 const scopeQuery = validator('query', (value, c) => {
   const raw = value.appointmentId;
@@ -288,6 +291,24 @@ const orderBody = validator('json', (value, c) => {
   }
   return {appointmentId, ids: ids as number[]};
 });
+
+const builtInBody = validator('json', (value, c) => {
+  const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
+  const {cancelled, noShow} = v;
+  const fields: Fields = {};
+  if (cancelled !== undefined && typeof cancelled !== 'boolean') fields.cancelled = 'Choose on or off.';
+  if (noShow !== undefined && typeof noShow !== 'boolean') fields.noShow = 'Choose on or off.';
+  if (cancelled === undefined && noShow === undefined) fields.cancelled = 'Choose on or off.';
+  return Object.keys(fields).length ? c.json(invalid(fields), 422) : {cancelled: cancelled as boolean | undefined, noShow: noShow as boolean | undefined};
+});
+
+/** For how many services each is on (a meeting with one person is no service of its own). ONE statement. */
+async function builtInOf(db: Pick<PrismaClient, '$queryRaw'>): Promise<BuiltInSwitches> {
+  const [row] = await db.$queryRaw<{services: number; cancelled: number; no_show: number}[]>`
+    SELECT count(*)::int AS "services", (count(*) FILTER (WHERE "notify_cancelled"))::int AS "cancelled", (count(*) FILTER (WHERE "notify_no_show"))::int AS "no_show"
+    FROM "appointments" WHERE NOT "one_off"`;
+  return {services: row?.services ?? 0, cancelled: row?.cancelled ?? 0, noShow: row?.no_show ?? 0};
+}
 
 const previewBody = validator('json', (value, c) => {
   // Seen only, so the address needn't be chosen yet.
@@ -312,6 +333,24 @@ export const automationRoutes = new Hono()
     });
     c.header('Cache-Control', 'private, no-store');
     return c.json({items: rows.map(toRule)});
+  })
+
+  .get('/built-in', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE), withDb, async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json(await builtInOf(c.var.db));
+  })
+
+  .put('/built-in', builtInBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE), withDb, async c => {
+    const {cancelled, noShow} = c.req.valid('json');
+    const db = c.var.db;
+    // A template and its hosts' copies change together, so nothing in a copy differs from what its template locks.
+    await db.$executeRaw`
+      UPDATE "appointments" SET "notify_cancelled" = COALESCE(${cancelled ?? null}::boolean, "notify_cancelled"), "notify_no_show" = COALESCE(${noShow ?? null}::boolean, "notify_no_show"), "updated_at" = now()
+      WHERE "notify_cancelled" <> COALESCE(${cancelled ?? null}::boolean, "notify_cancelled") OR "notify_no_show" <> COALESCE(${noShow ?? null}::boolean, "notify_no_show")`;
+    for (const [email, on] of [['cancelled', cancelled], ['no_show', noShow]] as const) {
+      if (on !== undefined) await audit(db, {actorUserId: c.var.viewer.id, action: on ? 'built_in_email_on' : 'built_in_email_off', target: ['built_in_email', email]});
+    }
+    return c.json(await builtInOf(db));
   })
 
   .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
@@ -353,7 +392,7 @@ export const automationRoutes = new Hono()
     if (wrong) return c.json(invalid(wrong), 422);
     if (existing.length >= capOf(appointmentId)) {
       const where = appointmentId === null ? 'for every appointment' : 'per appointment';
-      return c.json(problem('too_many_automations', `At most ${capOf(appointmentId)} automations ${where}. Delete one first.`), 409);
+      return c.json(problem('too_many_automations', `At most ${capOf(appointmentId)} emails of your own ${where}. Delete one first.`), 409);
     }
     const row = await db.notificationRule.create({
       data: {

@@ -133,4 +133,17 @@ export const emails: Same<typeof source> = {
 
   'mail.reminder.subject': 'Rappel : {title}',
   'mail.reminder': 'Nous vous rappelons votre réservation : {title}.',
+
+  'mail.ready.booked': 'Merci pour votre réservation : {title}.',
+  'mail.ready.start.subject': 'C’est maintenant : {title}',
+  'mail.ready.start': 'Votre réservation commence maintenant : {title}.',
+  'mail.ready.thanks.subject': 'Merci : {title}',
+  'mail.ready.thanks': 'Merci d’avoir choisi {title}.',
+  'mail.ready.paid.subject': 'Paiement reçu : {title}',
+  'mail.ready.paid': 'Nous avons bien reçu votre paiement pour {title}. Merci !',
+  'mail.ready.guests': 'La liste des {@guests} de votre réservation a changé : {title}.',
+
+  'mail.news.yes': 'Oui, m’envoyer les actualités par e-mail',
+
+  'sms.reminder': '{site} : rappel pour {title}, {when}. Répondez STOP pour ne plus recevoir de SMS.',
 };

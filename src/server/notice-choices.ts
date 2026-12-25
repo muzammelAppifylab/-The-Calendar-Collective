@@ -3,7 +3,7 @@ import type {PrismaClient} from '../platform/db';
 
 /** Which emails each staff member chose (`notice_choices`; no row: all of them). Read by the drain, once per batch. */
 
-export const choicesSelect = {booked: true, moved: true, cancelled: true, request: true, reminder: true, monthly: true} as const;
+export const choicesSelect = {booked: true, moved: true, cancelled: true, request: true, reminder: true, lowRating: true, monthly: true} as const;
 
 export async function choicesOf(db: Pick<PrismaClient, 'noticeChoice'>, userId: number): Promise<NoticeChoices> {
   return (await db.noticeChoice.findUnique({where: {userId}, select: choicesSelect})) ?? ALL_NOTICES;

@@ -152,7 +152,7 @@ export function Profile() {
               <Field id="f-bio" label="Bio" optional error={form.error('bio')} info={`A few lines about you, at most ${L.bio} characters.`}>
                 <textarea {...form.field('bio')} rows={4} />
               </Field>
-              <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="Where you are. Guests always see times in their own zone.">
+              <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="Where you are. Clients always see times in their own zone.">
                 <Select {...form.field('timezone')} options={zones} />
               </Field>
             </ReadOnlyFields>

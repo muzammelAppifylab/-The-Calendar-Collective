@@ -62,7 +62,7 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
   privacyUrl={contact?.privacyUrl}
   bare={!language.plain}
   language={language}
-  theme={themeAttr(contact?.bookingTheme)}>
+  theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent}>
   <main id="main" tabindex="-1" class="book-page host-page">
     <div class="wrap">
       <div class="book-panel host-panel">

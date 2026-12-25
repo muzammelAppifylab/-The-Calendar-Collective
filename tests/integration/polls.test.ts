@@ -204,6 +204,22 @@ describe.skipIf(!DATABASE_URL)('meeting polls (integration, real Postgres)', () 
     expect(emails.filter(e => e.subject?.startsWith('The time is set'))).toHaveLength(2);
   });
 
+  it('opened again, it keeps its times again, and says which were booked meanwhile', async () => {
+    const poll = await make({keepFree: true});
+    const close = (closed: boolean) => owner.post(`/site-api/polls/${poll.id}/close`, {closed});
+    await close(true);
+    expect(await db.slotHold.count()).toBe(0);
+    const again = await close(false);
+    expect(again.json).not.toHaveProperty('taken');
+    expect(await db.slotHold.count()).toBe(3);
+    await close(true);
+    const host = await userId((await db.user.findFirstOrThrow({select: {email: true}})).email!);
+    await db.$executeRaw`INSERT INTO "busy_blocks" ("host_id", "kind", "starts_at", "ends_at", "updated_at") VALUES (${host}, 1, ${new Date(at(12))}, ${new Date(at(13))}, now())`;
+    const partly = await close(false);
+    expect([partly.status, partly.json.taken]).toEqual([200, [at(12)]]);
+    expect((await db.slotHold.findMany({orderBy: {blockedFrom: 'asc'}})).map(h => h.blockedFrom.toISOString())).toEqual([at(10), at(14)]);
+  });
+
   it('kept times are nobody else’s until the poll is closed or booked', async () => {
     const service = await owner.post('/site-api/appointments/manage', {title: 'Massage', durationMin: 60, timezone: 'UTC', minNoticeMin: 0, status: 'LIVE', visibility: 'PUBLIC', weeklyHours: Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'})), questions: []});
     expect(service.status, JSON.stringify(service.json)).toBe(201);

@@ -15,9 +15,6 @@ import type {ChooseHosts} from './choose-hosts';
 import type {BookedSet} from './series';
 import type {ManagedCopy} from './managed';
 
-export const APPOINTMENT_TYPES = ['STANDARD', 'MAGIC_SLOT'] as const;
-export type AppointmentType = (typeof APPOINTMENT_TYPES)[number];
-
 export const APPOINTMENT_STATUSES = ['DRAFT', 'LIVE'] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
@@ -413,7 +410,6 @@ export interface PublicAppointment {
   slug: string;
   /** Colour tag 1–6 (design system); null = default. */
   tag: number | null;
-  type: AppointmentType;
   title: string;
   description: string;
   /** Its texts in other languages (`serviceIn`, src/lib/own-texts.ts); left out while nothing is written. */
@@ -451,6 +447,10 @@ export interface PublicAppointment {
   /** Nothing about it costs money, whatever the length. */
   /** A package that covers it is on sale (`/packages/`). */
   packages: boolean;
+  /** It has a coupon: the form asks whether they have a code. */
+  coupons: boolean;
+  /** Clients may tick "Text me a reminder". */
+  textReminder: boolean;
   free: boolean;
   /** True when a guest (not signed in) may book: free AND guest booking on. */
   guestBookingAllowed: boolean;
@@ -607,7 +607,6 @@ export interface AppointmentSummary {
   tag: number | null;
   slug: string;
   title: string;
-  type: AppointmentType;
   status: AppointmentStatus;
   visibility: AppointmentVisibility;
   /** Its place on the host page, lowest first. */
@@ -822,7 +821,6 @@ export interface BookingAdminRow {
     id: number;
     slug: string;
     title: string;
-    type: AppointmentType;
     /** Several clients share one session. */
     group: boolean;
   };
@@ -852,6 +850,8 @@ export interface BookingAdminRow {
   needsRefund: boolean;
   /** Its payment went back (the provider said so, or staff marked it); null = no. */
   refundedAt: string | null;
+  /** Only a part of it went back so far (the payment company said so); null = nothing, or all of it. */
+  partRefund: {amountMinor: number; currency: string} | null;
   createdAt: string;
   /** A confirmed booking with a platform meeting: its host starts it from the dashboard. */
   platformMeeting: boolean;
@@ -947,7 +947,7 @@ export interface CalendarBooking {
   status: BookingStatus;
   startsAt: string;
   endsAt: string;
-  appointment: {id: number; title: string; tag: number | null; type: AppointmentType};
+  appointment: {id: number; title: string; tag: number | null};
   invitee: {name: string};
   /** The viewer may move it: confirmed, not over, and theirs to manage. */
   canMove: boolean;
@@ -1027,9 +1027,9 @@ export interface WhyServices {
   items: {id: number; title: string; status: AppointmentStatus; durations: number[]; hosts: {id: number; name: string}[]}[];
 }
 
-/** Something in the way of a time. `title`: the service, the time off's note, or the calendar. */
+/** Something in the way of a time. `title`: the service, the time off's note, the calendar, or the event they host. */
 export interface WhyThing {
-  kind: 'booking' | 'held' | 'time_off' | 'calendar';
+  kind: 'booking' | 'held' | 'time_off' | 'calendar' | 'event';
   startsAt: string;
   endsAt: string;
   title: string | null;
@@ -1144,9 +1144,14 @@ export interface TimeOff {
   cover: {id: number; name: string} | null;
 }
 
-/** `GET /site-api/time-off/colleagues`: active hosts with something public to book. */
+/**
+ * `GET /site-api/time-off/colleagues`: active hosts with something public to book. `same`: the names of this host's own live
+ * services they have one of too; `page`: they have a public page, for the others.
+ */
 export interface Colleagues {
-  items: {id: number; name: string}[];
+  items: {id: number; name: string; same: string[]; page: boolean}[];
+  /** The names of this host's own live services (a team's never send anybody to a colleague). */
+  services: string[];
 }
 
 export interface TimeOffPage {
@@ -1209,6 +1214,8 @@ export interface BookingSettings {
   privacyUrl: string | null;
   /** How the booking pages look. */
   bookingTheme: BookingTheme;
+  /** Their main colour, one of the six tags' (1 to 6); null = the site's own. */
+  bookingAccent: number | null;
   /** The owner's own words for "host", "guest" and "appointment", one of each ("Coach"); null = ours. */
   wordHost: string | null;
   wordGuest: string | null;
@@ -1225,6 +1232,8 @@ export interface BookingSettings {
   /** The form offers one email to somebody who doesn't finish booking, this many hours later. */
   unfinishedEnabled: boolean;
   unfinishedHours: number;
+  /** Text reminders are on (`/site-api/text-reminders`); left out while they are off. */
+  smsEnabled?: true;
   /** Languages for clients (src/lib/i18n/languages.ts): what they read when nothing says otherwise, and the others offered. Both left out while it is English alone. */
   clientLanguage?: string;
   clientLanguages?: string[];

@@ -97,7 +97,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     </p>
     {
       unfinished && (
-        <div class="field">
+        <div class="field" data-unfinished-field hidden>
           <label class="bk-check" for="bk-unfinished">
             <input id="bk-unfinished" name="unfinished" type="checkbox" value="true" data-unfinished />
             <span>{t('unfinished.offer')}</span>
@@ -132,6 +132,23 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
           <input id="bk-phone" name="phone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 20 7946 0000" aria-describedby="bk-phone-hint" />
           <p class="field-hint" id="bk-phone-hint">{say(t('form.phoneHint'))}</p>
         </div>
+      )
+    }
+    {
+      appointment.textReminder && (
+        <>
+          <div class="field">
+            <label class="bk-check" for="bk-text-me">
+              <input id="bk-text-me" name="textMe" type="checkbox" value="true" aria-describedby="bk-text-me-hint" />
+              <span>{t('text.me')}</span>
+            </label>
+            <p class="field-hint" id="bk-text-me-hint">{t('text.hint')}</p>
+          </div>
+          <div class="field" data-text-field hidden>
+            <label for="bk-text-phone">{t('text.number')} <span class="bk-required">{t('form.required')}</span></label>
+            <input id="bk-text-phone" name="textPhone" type="tel" autocomplete="tel" inputmode="tel" maxlength="32" placeholder="+44 7700 900123" />
+          </div>
+        </>
       )
     }
 
@@ -268,6 +285,25 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         <p class="notice" data-pay-note hidden={!first.keys.length}>
           {t('pay.later')}
         </p>
+      )
+    }
+    {
+      paid && appointment.coupons && (
+        <div class="bk-guests" data-coupon hidden={!first.keys.length}>
+          <button class="button link bk-add-guests" type="button" data-coupon-open aria-expanded="false" aria-controls="bk-coupon-field">
+            {t('coupon.have')}
+          </button>
+          <div class="field" id="bk-coupon-field" data-coupon-field hidden>
+            <label for="bk-coupon">{t('coupon.label')}</label>
+            <div class="bk-code">
+              <input id="bk-coupon" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="40" aria-describedby="bk-coupon-note" />
+              <button class="button ghost" type="button" data-coupon-use>
+                {t('coupon.use')}
+              </button>
+            </div>
+            <p class="field-hint" id="bk-coupon-note" data-coupon-note role="status" hidden></p>
+          </div>
+        </div>
       )
     }
     <fieldset class="bk-choices" data-gateways hidden>

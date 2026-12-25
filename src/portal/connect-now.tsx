@@ -1,11 +1,13 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect} from 'react';
 
+import {useChannel} from '../platform/realtime-client';
+
 import {durationText} from '../lib/booking';
 import {CONNECT_LIMITS as L} from '../lib/instant';
 import {bookingApi} from './booking-api';
 import {formatTime} from './booking-shared';
-import {connectQuery} from './queries';
+import {connectQuery, liveUpdatesQuery} from './queries';
 import {useMe} from './shared';
 import {Button, Card, ErrorNote, Notice} from './ui';
 
@@ -53,6 +55,10 @@ export function ConnectBar() {
     onSettled: () => Promise.all([queryClient.invalidateQueries({queryKey: connectQuery.queryKey}), queryClient.invalidateQueries({queryKey: ['bookings']})]),
   });
   const requests = data?.requests ?? [];
+  // Only while they are available: nobody else opens a connection.
+  const myId = useMe().data?.viewer.id;
+  const live = useQuery({...liveUpdatesQuery, enabled: Boolean(data?.until)}).data === true;
+  useChannel(live && data?.until && myId ? `private-connect-host.${myId}` : null, 'connect.changed', () => void queryClient.invalidateQueries({queryKey: connectQuery.queryKey}));
   // Seen from another tab too.
   useEffect(() => {
     if (!requests.length) return;

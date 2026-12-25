@@ -1,380 +1,112 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate, useSearch} from '@tanstack/react-router';
-import {useEffect, useMemo, useState} from 'react';
+import {type ReactNode, useMemo, useState} from 'react';
 
-import {
-  answersIn,
-  answerTag,
-  AUTOMATION_LIMITS as L,
-  type AutomationRule,
-  type Condition,
-  DEFAULT_TEXTS,
-  describeConditions,
-  describeWhen,
-  OFFSET_LABELS,
-  parseConditions,
-  type Recipient,
-  templateProblem,
-  TRIGGER_LABELS,
-  TRIGGERS,
-  type Trigger,
-  VARIABLES,
-} from '../../lib/automations';
-import {ApiError} from '../api';
-import {type AutomationPayload, bookingApi} from '../booking-api';
-import {appointmentQuery, appointmentsQuery, automationsQuery, hostsQuery, NO_APPOINTMENT_FILTER} from '../queries';
+import {AUTOMATION_LIMITS as L, type AutomationRule, describeConditions, describeWhen, type Recipient} from '../../lib/automations';
+import {BUILT_IN_EMAILS, type BuiltInEmail, type BuiltInSwitch, EMAIL_GROUPS, secondEmail} from '../../lib/built-in-emails';
+import {NEWS_LIMITS, UNFINISHED_WORDING} from '../../lib/news';
+import {bookingApi} from '../booking-api';
+import {appointmentQuery, appointmentsQuery, automationsQuery, bookingSettingsQuery, builtInEmailsQuery, hostsQuery, NO_APPOINTMENT_FILTER} from '../queries';
 import {useMe} from '../shared';
-import {type Choices, namesFrom, OnlyIf} from './automation-conditions';
-import type {OwnTexts} from '../../lib/own-texts';
-import {AddressPicker} from './notice-addresses';
-import {OtherLanguages} from './other-languages';
-import {
-  Badge,
-  Button,
-  Card,
-  type Column,
-  DataTable,
-  Drawer,
-  EmptyState,
-  ErrorNote,
-  Field,
-  IconButton,
-  LoadingBlock,
-  Menu,
-  Notice,
-  PageHeader,
-  ReadOnlyBadge,
-  ReadOnlyFields,
-  rules,
-  Select,
-  Switch,
-  useConfirm,
-  useForm,
-  useToast,
-} from '../ui';
+import {followUp, RuleDrawer} from './automation-editor';
+import {type Choices, namesFrom} from './automation-conditions';
+import {TextRemindersCard} from './text-reminders';
+import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, type MenuItem, ReadOnlyBadge, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * `/dashboard/automations` (holders of `manageAppointments`, or `manageOwnAppointments` for the
- * appointments they host): emails a booking sends by rule (`/site-api/automations`): reminders before
- * it starts, a note when it is booked, rescheduled, cancelled or missed, a follow-up after it ends.
- * Each list is one scope: every appointment (the global rules; `manage` only) or one appointment
- * (`?appointment=<id>`). The words are the owner's, with `{{variables}}` the platform fills in for each
- * reader. A rule's trigger and appointment are fixed once made. A viewer with only `seeSetup` (the store
- * demo) sees every scope's rules, read-only.
+ * Emails › Booking emails: everything a booking sends, by moment. The built-in emails (src/lib/built-in-emails.ts) and the
+ * owner's own (`/site-api/automations`), one list. Each list is one scope: every appointment (`manageAppointments`) or one
+ * (`?appointment=<id>`; `manageOwnAppointments` for those they host). A rule's moment and appointment are fixed once made. A
+ * viewer with only `seeSetup` sees every scope, read-only.
  */
 
-const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The guest', host: 'The host (every host of a group meeting)', address: 'A fixed address (the front desk)'};
-const TO: Record<Recipient, string> = {guest: 'Guest', host: 'Host', address: 'Fixed address'};
+const TO: Record<Recipient, string> = {guest: 'Client', host: 'Host', address: 'Fixed address'};
 
-type Values = {trigger: string; offsetMin: string; recipient: string; subject: string; body: string; answerFallback: string};
-const EMPTY: Values = {answerFallback: '', trigger: 'before_start', offsetMin: '60', recipient: 'guest', subject: DEFAULT_TEXTS.guest.subject, body: DEFAULT_TEXTS.guest.body};
+type Row = {kind: 'ours'; email: BuiltInEmail} | {kind: 'own'; rule: AutomationRule} | {kind: 'unfinished'};
+const keyOf = (row: Row) => (row.kind === 'ours' ? row.email.id : row.kind === 'own' ? row.rule.id : row.kind);
 
-/** Under a text of ours that nobody rewrote. */
-const OURS = 'Empty: our own reminder, already in their language.';
+const onOff = (on: boolean) => <StatusBadge tone={on ? 'success' : 'neutral'}>{on ? 'On' : 'Off'}</StatusBadge>;
 
-// Answers are checked against the service's questions on saving (`questionProblem`).
-const tags = (value: string) => templateProblem(value, new Set(answersIn(value)));
-
-/** What a new automation starts from: nothing, or the one it follows up. */
-type Start = Pick<AutomationRule, 'trigger' | 'offsetMin' | 'recipient' | 'conditions'> | null;
-
-/** The second email of two: to who hasn't answered the first, or hasn't come back. */
-function followUp(rule: AutomationRule): Start {
-  if (rule.trigger === 'before_start') {
-    return {trigger: 'before_start', offsetMin: Math.max(L.beforeStartMin, Math.min(180, Math.floor(rule.offsetMin / 2))), recipient: 'guest', conditions: [{kind: 'not_coming'}]};
-  }
-  return rule.trigger === 'ended' ? {trigger: 'ended', offsetMin: Math.min(L.offsetMin.max, rule.offsetMin + 14 * 1440), recipient: 'guest', conditions: [{kind: 'not_rebooked'}]} : null;
-}
-const RULES = {
-  subject: [rules.required('Write a subject.'), rules.maxLength(L.subject, `At most ${L.subject} characters.`), tags],
-  body: [rules.required('Write the email.'), rules.maxLength(L.body, `At most ${L.body} characters.`), tags],
-  offsetMin: [rules.wholeNumber(`Give 0 to ${L.offsetMin.max} minutes (30 days).`)],
-};
-
-/** The offset's own check (it depends on the trigger). */
-function offsetError(trigger: Trigger, raw: string): string | undefined {
-  if (trigger === 'at_start') return undefined;
-  const n = Number(raw);
-  if (!/^\d+$/.test(raw.trim()) || n > L.offsetMin.max) return `Give 0 to ${L.offsetMin.max} minutes (30 days).`;
-  if (trigger === 'before_start' && n < L.beforeStartMin) return `Send it at least ${L.beforeStartMin} minutes before the start.`;
-  return undefined;
-}
-
-function RuleDrawer({
-  open,
-  editing,
-  start,
-  appointmentId,
-  choices,
-  mayUseAddress,
-  onClose,
-  readOnly,
-}: {
-  open: boolean;
-  editing: AutomationRule | null;
-  start: Start;
-  appointmentId: number | null;
-  choices: Choices;
-  /** A fixed address: only somebody who manages every service. */
-  mayUseAddress: boolean;
-  onClose: () => void;
-  /** Shown, never saved or previewed (`seeSetup` only). */
-  readOnly: boolean;
-}) {
+/** How long after they stopped the one email to who didn't finish booking goes. */
+function UnfinishedDrawer({hours, onClose}: {hours: number; onClose: () => void}) {
   const queryClient = useQueryClient();
-  const toast = useToast();
-  const form = useForm<Values>(EMPTY, RULES);
-  const [active, setActive] = useState(true);
-  const [ask, setAsk] = useState(false);
-  // In other languages; undefined = none, and nothing about them is sent.
-  const [texts, setTexts] = useState<OwnTexts | undefined>(undefined);
-  const [tried, setTried] = useState(false);
-  const [conditions, setConditions] = useState<Condition[]>([]);
-  const [addressId, setAddressId] = useState<number | null>(null);
-  const v = form.values;
-  const trigger = v.trigger as Trigger;
-
-  useEffect(() => {
-    if (!open) return;
-    setTried(false);
-    save.reset();
-    preview.reset();
-    if (editing) {
-      form.reset({trigger: editing.trigger, offsetMin: String(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body, answerFallback: editing.answerFallback});
-      setActive(editing.active);
-      setAsk(editing.askAttending);
-      setTexts(editing.texts);
-      setConditions(editing.conditions);
-      setAddressId(editing.addressId);
-    } else {
-      form.reset(start ? {...EMPTY, trigger: start.trigger, offsetMin: String(start.offsetMin), recipient: start.recipient} : EMPTY);
-      setConditions(start?.conditions ?? []);
-      setAddressId(null);
-      setActive(true);
-      setAsk(false);
-      setTexts(undefined);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, editing]);
-
-  const parsed = parseConditions(conditions, appointmentId !== null);
-  const conditionError = form.error('conditions' as never) ?? (tried && 'error' in parsed ? parsed.error : undefined);
-  const toAddress = v.recipient === 'address';
-  const addressError = form.error('addressId' as never) ?? (tried && toAddress && addressId === null ? 'Choose an address.' : undefined);
-  const asked = answersIn([v.subject, v.body, ...Object.values(texts ?? {}).flatMap(by => Object.values(by))].join('\n'));
-  const insert = (tag: string) => form.set('body', `${v.body}${/\s$/.test(v.body) || !v.body ? '' : ' '}{{${tag}}}`);
-
-  /** Only a client's email before the start can ask. */
-  const canAsk = trigger === 'before_start' && v.recipient === 'guest';
-  const offsetMessage = form.error('offsetMin') ?? (tried ? offsetError(trigger, v.offsetMin) : undefined);
-
+  const form = useForm({unfinishedHours: String(hours)}, {
+    unfinishedHours: [v => (/^\d{1,2}$/.test(v.trim()) && Number(v) >= NEWS_LIMITS.unfinishedHours.min && Number(v) <= NEWS_LIMITS.unfinishedHours.max ? null : `Give ${NEWS_LIMITS.unfinishedHours.min} to ${NEWS_LIMITS.unfinishedHours.max} hours.`)],
+  });
   const save = useMutation({
-    mutationFn: (body: AutomationPayload) =>
-      editing ? bookingApi.updateAutomation(editing.id, body) : bookingApi.createAutomation({...body, appointmentId, trigger}),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({queryKey: ['automations']});
-      toast.success(editing ? 'Automation saved.' : 'Automation added. It applies to bookings made or changed from now on.');
+    mutationFn: (unfinishedHours: number) => bookingApi.saveSettings({unfinishedHours}),
+    onSuccess: data => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       onClose();
     },
-    onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
-  const preview = useMutation({
-    mutationFn: () => bookingApi.previewAutomation({subject: v.subject.trim(), body: v.body.trim(), recipient: v.recipient as Recipient, answerFallback: v.answerFallback.trim()}),
-  });
-
-  const submit = form.submit(values => {
-    setTried(true);
-    if (offsetError(trigger, values.offsetMin) || 'error' in parsed || (toAddress && addressId === null)) return;
-    save.mutate({
-      offsetMin: trigger === 'at_start' ? 0 : Number(values.offsetMin),
-      recipient: values.recipient as Recipient,
-      subject: values.subject.trim(),
-      body: values.body.trim(),
-      active,
-      askAttending: canAsk && ask,
-      addressId: toAddress ? addressId : null,
-      conditions: parsed.conditions,
-      answerFallback: values.answerFallback.trim(),
-      ...(texts ? {texts} : {}),
-    });
-  });
-
-  const close = () => {
-    if (!save.isPending) onClose();
-  };
-  const otherError = save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length);
-  const offsetLabel = OFFSET_LABELS[trigger];
-
   return (
     <Drawer
-      open={open}
-      onClose={close}
+      open
+      onClose={onClose}
       dismissible={!save.isPending}
-      title={readOnly ? 'Automation' : editing ? 'Edit automation' : 'New automation'}
-      description={
-        readOnly ? 'You can see this automation but not change it.' : 'An email each booking sends at the moment you choose. Bookings made or changed from now on follow it.'
-      }
-      onSubmit={event => {
-        if (readOnly) return event.preventDefault();
-        setTried(true);
-        submit(event);
-      }}
+      title="When they don’t finish booking"
+      description="One email with a link that fills in what they had typed."
+      onSubmit={form.submit(v => save.mutate(Number(v.unfinishedHours)))}
       footer={
-        readOnly ? (
-          <>
-            <ReadOnlyBadge />
-            <Button variant="secondary" onClick={close}>
-              Close
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button variant="secondary" onClick={close} disabled={save.isPending}>
-              Cancel
-            </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-              {editing ? 'Save automation' : 'Add automation'}
-            </Button>
-          </>
-        )
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
+            Cancel
+          </Button>
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+            Save
+          </Button>
+        </>
       }>
-      <ReadOnlyFields readOnly={readOnly}>
-        <div className="form-stack">
-          <Field id="f-trigger" label="When" hint={editing ? 'Fixed once made: add a new automation for another moment.' : undefined}>
-            <Select
-              {...form.field('trigger')}
-              disabled={Boolean(editing)}
-              options={TRIGGERS.map(t => ({value: t, label: TRIGGER_LABELS[t]}))}
-            />
-          </Field>
-          {offsetLabel && (
-            <Field id="f-offsetMin" label={offsetLabel} error={offsetMessage} hint={`0 to ${L.offsetMin.max} (30 days). 60 = an hour, 1440 = a day.`}>
-              <input {...form.field('offsetMin')} inputMode="numeric" />
-            </Field>
-          )}
-          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Booking settings.' : undefined}>
-            <Select
-              {...form.field('recipient')}
-              disabled={editing?.askRating}
-              options={(['guest', 'host', ...(mayUseAddress || toAddress ? (['address'] as const) : [])] as const).map(r => ({value: r, label: RECIPIENT_LABELS[r]}))}
-            />
-          </Field>
-          {toAddress && <AddressPicker value={addressId} onChange={setAddressId} error={addressError} readOnly={readOnly} />}
-          <p className="field-hint automation-sentence">
-            Sent {(offsetError(trigger, v.offsetMin) ? TRIGGER_LABELS[trigger] : describeWhen({trigger, offsetMin: Number(v.offsetMin)})).replace(/^./, ch => ch.toLowerCase())}
-            {'error' in parsed || !parsed.conditions.length ? '' : `, ${describeConditions(parsed.conditions, namesFrom(choices))}`}.
-          </p>
-          <OnlyIf value={conditions} onChange={setConditions} choices={choices} error={conditionError} />
-          <Field id="f-subject" label="Subject" error={form.error('subject')}>
-            <input {...form.field('subject')} autoComplete="off" />
-          </Field>
-          <Field id="f-body" label="Email" error={form.error('body')} hint="Plain text: a blank line starts a new paragraph.">
-            <textarea {...form.field('body')} rows={8} />
-          </Field>
-          {canAsk && (
-            <Switch
-              label="Ask if they are coming"
-              description="Adds a “Yes, I’m coming” button. You see on the booking who pressed it."
-              checked={ask}
-              onChange={setAsk}
-            />
-          )}
-          <Card title="Variables" description="Type one in the subject or the email: each reader gets their own value.">
-            <ul className="automation-variables">
-              {VARIABLES.map(variable => (
-                <li key={variable.name}>
-                  <code>{`{{${variable.name}}}`}</code> <span className="muted">{variable.help}</span>
-                </li>
-              ))}
-              {choices.questions.map(q => (
-                <li key={q.id}>
-                  <code>{`{{${answerTag(q.id)}}}`}</code> <span className="muted">Their answer to “{q.label}”</span>{' '}
-                  {!readOnly && (
-                    <Button variant="link" size="sm" onClick={() => insert(answerTag(q.id))} aria-label={`Add the answer to “${q.label}”`}>
-                      Add
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          </Card>
-          {asked.length > 0 && (
-            <Field id="f-answerFallback" label="When they didn’t answer" optional error={form.error('answerFallback')} hint="Written in place of the missing answer. Empty: nothing.">
-              <input {...form.field('answerFallback')} maxLength={L.answerFallback} placeholder="not given" autoComplete="off" />
-            </Field>
-          )}
-          {v.recipient === 'guest' && (
-            <OtherLanguages
-              alone
-              readOnly={readOnly}
-              errors={save.error instanceof ApiError ? save.error.fields : undefined}
-              parts={[
-                {
-                  texts,
-                  onChange: setTexts,
-                  fields: [
-                    {field: 'subject', label: 'Subject', typed: v.subject, max: L.subject, hint: v.subject === DEFAULT_TEXTS.guest.subject ? OURS : undefined},
-                    {field: 'body', label: 'Email', typed: v.body, max: L.body, long: true, hint: v.body === DEFAULT_TEXTS.guest.body ? OURS : undefined},
-                    ...(asked.length ? [{field: 'answerFallback', label: 'When they didn’t answer', typed: v.answerFallback, max: L.answerFallback}] : []),
-                  ],
-                },
-              ]}
-            />
-          )}
-          <Switch label="On" description="Off: nothing more is sent for it, and emails it had planned are cancelled." checked={active} onChange={setActive} />
-          {!readOnly && (
-            <div>
-              <Button variant="secondary" icon="eye" pending={preview.isPending} pendingLabel="Previewing…" onClick={() => preview.mutate()}>
-                Preview with sample values
-              </Button>
-            </div>
-          )}
-          {preview.error && <ErrorNote error={preview.error} title="No preview" />}
-          {preview.data && (
-            <Notice tone="info" title={preview.data.preview.subject}>
-              <span className="automation-preview">{preview.data.preview.text}</span>
-            </Notice>
-          )}
-          {otherError && <ErrorNote error={save.error!} title="Not saved" />}
-        </div>
-      </ReadOnlyFields>
+      <div className="form-stack">
+        <Field id="f-unfinishedHours" label="Hours later" error={form.error('unfinishedHours')}>
+          <input {...form.field('unfinishedHours')} inputMode="numeric" maxLength={2} autoComplete="off" />
+        </Field>
+        {save.error && <ErrorNote error={save.error} title="Not saved" />}
+      </div>
     </Drawer>
   );
 }
 
-export function Automations() {
+/** `emailing`: they see the emails that need a yes (Emails › News). `onComeBack`: a new "come back" email there. */
+export function BookingEmails({appointment, onAppointment, emailing, onComeBack}: {appointment: number | undefined; onAppointment: (id: number | undefined) => void; emailing: boolean; onComeBack: () => void}) {
   const me = useMe();
   const abilities = me.data?.abilities;
-  const readOnly = Boolean(abilities && !abilities.manageAppointments && !abilities.manageOwnAppointments);
+  // Who manages no appointments sees only the one email of the site's own settings here.
+  const rulesToo = Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || abilities?.seeSetup);
+  const readOnly = !abilities?.manageAppointments && !abilities?.manageOwnAppointments;
   // Every scope, the global rules included: `manageAppointments`, or seeing them read-only (`seeSetup`).
-  const canAll = Boolean(abilities?.manageAppointments || readOnly);
-  const search = useSearch({from: '/automations'});
-  const navigate = useNavigate({from: '/automations'});
+  const canAll = Boolean(abilities?.manageAppointments || (readOnly && abilities?.seeSetup));
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
 
-  const appointments = useInfiniteQuery(appointmentsQuery(NO_APPOINTMENT_FILTER));
+  const appointments = useInfiniteQuery({...appointmentsQuery(NO_APPOINTMENT_FILTER), enabled: rulesToo});
   const loaded = appointments.data?.pages.flatMap(page => page.items) ?? [];
   // The list shown: ?appointment=, else every appointment (manage), else the first one they host.
-  const scope: number | null = search.appointment ?? (canAll ? null : (loaded[0]?.id ?? null));
-  const waiting = !canAll && search.appointment === undefined && !loaded.length;
-  const list = useQuery({...automationsQuery(scope), enabled: Boolean(me.data) && (scope !== null || canAll)});
+  const scope: number | null = appointment ?? (canAll ? null : (loaded[0]?.id ?? null));
+  const waiting = rulesToo && !canAll && appointment === undefined && !loaded.length;
+  const list = useQuery({...automationsQuery(scope), enabled: rulesToo && (scope !== null || canAll)});
+  // The ones for every appointment go out for this one too.
+  const everywhere = useQuery({...automationsQuery(null), enabled: canAll && scope !== null});
   const items = list.data?.items;
 
   const [drawer, setDrawer] = useState<'new' | AutomationRule | {follow: AutomationRule} | null>(null);
+  const [hours, setHours] = useState(false);
   const following = drawer !== null && typeof drawer === 'object' && 'follow' in drawer ? drawer.follow : null;
   const editing = drawer !== null && typeof drawer === 'object' && !('follow' in drawer) ? drawer : null;
-  // The service's questions (their answers may be used), and the hosts, for "only if".
-  const service = useQuery({...appointmentQuery(scope ?? 0), enabled: scope !== null && Boolean(me.data)});
-  const people = useQuery({...hostsQuery, enabled: Boolean(abilities?.manageUsers)});
+  // The service's questions (their answers may be used) and its two switches; the hosts, for "only if".
+  const service = useQuery({...appointmentQuery(scope ?? 0), enabled: rulesToo && scope !== null});
+  const all = useQuery({...builtInEmailsQuery, enabled: canAll && scope === null});
+  const settings = useQuery({...bookingSettingsQuery, enabled: emailing}).data?.settings;
+  const people = useQuery({...hostsQuery, enabled: rulesToo && Boolean(abilities?.manageUsers)});
   const viewer = me.data?.viewer;
-  const choices: Choices = {
-    one: scope !== null,
+  const choicesFor = (of: number | null): Choices => ({
+    one: of !== null,
     services: loaded.map(a => ({id: a.id, title: a.title})),
     hosts: people.data?.users.map(u => ({id: u.id, name: u.name || `User ${u.id}`})) ?? (viewer?.id ? [{id: viewer.id, name: viewer.name ?? 'You'}] : []),
-    questions: service.data?.appointment.questions ?? [],
-  };
+    questions: of === null ? [] : (service.data?.appointment.questions ?? []),
+  });
+  const editScope = editing ? editing.appointmentId : following ? following.appointmentId : scope;
 
   const options = useMemo(() => {
     const list = loaded.map(a => ({value: String(a.id), label: a.title}));
@@ -382,120 +114,211 @@ export function Automations() {
     return canAll ? [{value: '', label: 'Every appointment'}, ...list] : list;
   }, [loaded, scope, canAll]);
 
+  /** For how many of the services shown here a built-in email with a switch is on. */
+  const one = service.data?.appointment;
+  const counts = scope === null ? all.data : one && {services: 1, cancelled: Number(one.notifyCancelled), noShow: Number(one.notifyNoShow)};
+  // Until it is known: on, as every service starts.
+  const switches: Record<BuiltInSwitch, boolean> = {cancelled: counts?.cancelled !== 0, noShow: counts?.noShow !== 0};
+  /** A host's copy of a template: its admin set these. */
+  const locked = Boolean(one?.managed?.locks.includes('texts'));
+
   const refresh = () => queryClient.invalidateQueries({queryKey: ['automations']});
+  const failed = (error: Error) => toast.danger(error.message);
   const toggle = useMutation({
     mutationFn: (rule: AutomationRule) => bookingApi.updateAutomation(rule.id, {active: !rule.active}),
     onSuccess: ({rule}) => {
       toast.success(rule.active ? 'Turned on.' : 'Turned off. Emails it had planned are cancelled.');
       return refresh();
     },
-    onError: error => toast.danger(error.message),
+    onError: failed,
   });
-  const move = useMutation({
-    mutationFn: ({rule, by}: {rule: AutomationRule; by: -1 | 1}) => {
-      const ids = (items ?? []).map(r => r.id);
-      const at = ids.indexOf(rule.id);
-      [ids[at], ids[at + by]] = [ids[at + by]!, ids[at]!];
-      return bookingApi.orderAutomations(scope, ids);
+  const turn = useMutation({
+    mutationFn: async ({email, on}: {email: BuiltInSwitch; on: boolean}) => {
+      if (scope === null) queryClient.setQueryData(builtInEmailsQuery.queryKey, await bookingApi.turnBuiltInEmails({[email]: on}));
+      else await bookingApi.updateAppointment(scope, email === 'cancelled' ? {notifyCancelled: on} : {notifyNoShow: on});
+      await Promise.all([queryClient.invalidateQueries({queryKey: ['appointment']}), queryClient.invalidateQueries({queryKey: ['appointments']}), refresh()]);
     },
-    onSuccess: data => queryClient.setQueryData(automationsQuery(scope).queryKey, data),
-    onError: error => toast.danger(error.message),
+    onSuccess: (_, {on}) => toast.success(on ? 'Turned on.' : 'Turned off.'),
+    onError: failed,
+  });
+  const unfinished = useMutation({
+    mutationFn: (unfinishedEnabled: boolean) => bookingApi.saveSettings({unfinishedEnabled}),
+    onSuccess: data => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
+      toast.success(data.settings.unfinishedEnabled ? 'Turned on.' : 'Turned off.');
+    },
+    onError: failed,
   });
   const remove = useMutation({mutationFn: (id: number) => bookingApi.deleteAutomation(id), onSuccess: refresh});
 
   const cap = scope === null ? L.globalRules : L.perAppointment;
   const full = (items?.length ?? 0) >= cap;
 
-  const menu = (rule: AutomationRule, index: number) =>
-    readOnly ? (
-      <Menu label={`Actions for ${rule.subject}`} items={[{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}]} />
-    ) : (
-      <Menu
-        label={`Actions for ${rule.subject}`}
-        items={[
-          {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(rule)},
-          ...(followUp(rule) && !full ? [{label: 'Add a follow-up', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
-          {label: rule.active ? 'Turn off' : 'Turn on', icon: rule.active ? 'ban' : 'check', onSelect: () => toggle.mutate(rule)},
-          {label: 'Move up', icon: 'arrow-up', disabled: index === 0, onSelect: () => move.mutate({rule, by: -1})},
-          {label: 'Move down', icon: 'arrow-down', disabled: index === (items?.length ?? 0) - 1, onSelect: () => move.mutate({rule, by: 1})},
-          'separator',
-          {
-            label: 'Delete',
-            icon: 'trash',
-            danger: true,
-            onSelect: () =>
-              void confirm({
-                title: `Delete “${rule.subject}”?`,
-                body: 'It is removed for good, and the emails it had planned are not sent.',
-                confirmLabel: 'Delete automation',
-                pendingLabel: 'Deleting…',
-                action: () => remove.mutateAsync(rule.id),
-              }).then(ok => ok && toast.success('Automation deleted.')),
-          },
-        ]}
-      />
-    );
-
-  const orderColumn: Column<AutomationRule> = {
-    key: 'order',
-    header: 'Order',
-    width: 'shrink',
-    hideOnMobile: true,
-    cell: rule => {
-      const index = items?.indexOf(rule) ?? 0;
-      return (
-        <span className="row-actions">
-          <IconButton icon="arrow-up" label="Move up" size="sm" disabled={index === 0 || move.isPending} onClick={() => move.mutate({rule, by: -1})} />
-          <IconButton icon="arrow-down" label="Move down" size="sm" disabled={index === (items?.length ?? 0) - 1 || move.isPending} onClick={() => move.mutate({rule, by: 1})} />
-        </span>
-      );
-    },
+  const menu = (rule: AutomationRule) => {
+    const actions: MenuItem[] = [
+      {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(rule)},
+      ...(followUp(rule) && !(full && rule.appointmentId === scope) ? [{label: 'Add a second reminder', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
+      ...(rule.trigger === 'ended' && emailing ? [{label: 'Add a “come back” email', icon: 'plus' as const, onSelect: onComeBack}] : []),
+      {label: rule.active ? 'Turn off' : 'Turn on', icon: rule.active ? 'ban' : 'check', onSelect: () => toggle.mutate(rule)},
+      'separator',
+      {
+        label: 'Delete',
+        icon: 'trash',
+        danger: true,
+        onSelect: () =>
+          void confirm({
+            title: `Delete “${rule.subject}”?`,
+            body: 'It is removed for good, and the emails it had planned are not sent.',
+            confirmLabel: 'Delete email',
+            pendingLabel: 'Deleting…',
+            action: () => remove.mutateAsync(rule.id),
+          }).then(ok => ok && toast.success('Email deleted.')),
+      },
+    ];
+    return <Menu label={`Actions for ${rule.subject}`} items={readOnly ? [{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}] : actions} />;
   };
-  const columns: Column<AutomationRule>[] = [
-    // Reordering is a change: not for a read-only viewer.
-    ...(readOnly ? [] : [orderColumn]),
+
+  /** Its state, and what may be done about it. */
+  const state = (row: Row): {status: ReactNode; actions: ReactNode} => {
+    if (row.kind === 'own') return {status: onOff(row.rule.active), actions: menu(row.rule)};
+    if (row.kind === 'unfinished') {
+      const on = Boolean(settings?.unfinishedEnabled);
+      return {
+        status: settings ? onOff(on) : null,
+        actions: abilities?.manageBookingSettings && settings && (
+          <Menu
+            label="Actions for the email to who doesn’t finish booking"
+            disabled={unfinished.isPending}
+            items={[
+              {label: on ? 'Turn off' : 'Turn on', icon: on ? 'ban' : 'check', onSelect: () => unfinished.mutate(!on)},
+              {label: 'Change when it goes', icon: 'clock', onSelect: () => setHours(true)},
+            ]}
+          />
+        ),
+      };
+    }
+    const {turns, when} = row.email;
+    if (!turns) return {status: <span className="muted">Always on</span>, actions: null};
+    if (!counts) return {status: null, actions: null};
+    const on = counts[turns];
+    const some = on > 0 && on < counts.services;
+    return {
+      status: some ? <StatusBadge tone="warning">{`On for ${on} of ${counts.services}`}</StatusBadge> : onOff(switches[turns]),
+      actions: !readOnly && !locked && (
+        <Menu
+          label={`Actions for the client’s email: ${when.toLowerCase()}`}
+          disabled={turn.isPending}
+          items={[
+            ...(some || !on ? [{label: some ? 'Turn on for every service' : 'Turn on', icon: 'check' as const, onSelect: () => turn.mutate({email: turns, on: true})}] : []),
+            ...(on ? [{label: some ? 'Turn off for every service' : 'Turn off', icon: 'ban' as const, onSelect: () => turn.mutate({email: turns, on: false})}] : []),
+          ]}
+        />
+      ),
+    };
+  };
+
+  const twice = (rule: AutomationRule) => (rule.active && !rule.conditions.length ? secondEmail(rule, switches) : null);
+  const columns: Column<Row>[] = [
     {
       key: 'when',
       header: 'When',
-      cell: rule => (
-        <span className="cell-title">
-          {describeWhen(rule)} {rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {!rule.active && <Badge>Off</Badge>}
-          {rule.conditions.length > 0 && <span className="automation-if">{describeConditions(rule.conditions, namesFrom(choices))}</span>}
-        </span>
-      ),
+      cell: row =>
+        row.kind === 'ours' ? (
+          <span className="cell-title">
+            {row.email.when} <Badge>Built in</Badge>
+          </span>
+        ) : row.kind === 'unfinished' ? (
+          <span className="cell-title">
+            When they don’t finish booking <Badge>Built in</Badge>
+          </span>
+        ) : (
+          <span className="cell-title">
+            {describeWhen(row.rule)} {row.rule.askRating && <Badge tone="info">Asks for a rating</Badge>} {scope !== null && row.rule.appointmentId === null && <Badge>Every appointment</Badge>}{' '}
+            {twice(row.rule) && <Badge tone="warning">Second email</Badge>}
+            {row.rule.conditions.length > 0 && <span className="automation-if">{describeConditions(row.rule.conditions, namesFrom(choicesFor(scope)))}</span>}
+            {twice(row.rule) && <span className="automation-if">{`The built-in ${twice(row.rule)} goes to them at the same moment.`}</span>}
+          </span>
+        ),
     },
-    {key: 'to', header: 'To', width: 'shrink', cell: rule => TO[rule.recipient]},
-    {key: 'subject', header: 'Subject', hideOnMobile: true, cell: rule => rule.subject},
-    {key: 'actions', header: 'Actions', actions: true, cell: rule => menu(rule, items?.indexOf(rule) ?? 0)},
+    {
+      key: 'email',
+      header: 'Email',
+      cell: row =>
+        row.kind === 'own' ? (
+          <>
+            <span className="muted">{TO[row.rule.recipient]}:</span> {row.rule.subject}
+          </>
+        ) : row.kind === 'unfinished' ? (
+          <>
+            <span className="muted">Client:</span> {`A link to go on, ${settings?.unfinishedHours ?? 24} hours later. Only to signed-in clients who ticked “${UNFINISHED_WORDING}”`}
+          </>
+        ) : (
+          <>
+            {row.email.guest && (
+              <span className="booking-email-line">
+                <span className="muted">Client:</span> {row.email.guest}
+              </span>
+            )}
+            {row.email.host && (
+              <span className="booking-email-line">
+                <span className="muted">Host:</span> {row.email.host}
+              </span>
+            )}
+          </>
+        ),
+    },
+    {key: 'status', header: 'Status', width: 'shrink', cell: row => state(row).status},
+    {key: 'actions', header: 'Actions', actions: true, cell: row => state(row).actions},
   ];
 
-  const busy = (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (move.isPending && move.variables?.rule.id) || null;
+  // Of the ones for every appointment, those that can be about this one.
+  const shared = (everywhere.data?.items ?? []).filter(r => r.conditions.every(c => c.kind !== 'service' || c.ids.includes(scope ?? 0)));
+  const rows = (group: (typeof EMAIL_GROUPS)[number]): Row[] => {
+    const own = [...(items ?? []), ...(scope === null ? [] : shared)].filter(r => group.triggers.includes(r.trigger));
+    const ours = BUILT_IN_EMAILS.filter(e => e.group === group.value);
+    const order = (r: AutomationRule) => group.triggers.indexOf(r.trigger);
+    return [
+      ...(group.value === 'visit' && emailing && scope === null ? [{kind: 'unfinished' as const}] : []),
+      ...ours.map(email => ({kind: 'ours' as const, email})),
+      ...own.sort((a, b) => order(a) - order(b) || a.offsetMin - b.offsetMin).map(rule => ({kind: 'own' as const, rule})),
+    ];
+  };
+  const busy = (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (turn.isPending && (turn.variables.email === 'cancelled' ? 'cancelled' : 'no_show')) || null;
+  const table = (caption: string, list: Row[]) => <DataTable caption={caption} columns={columns} rows={list} rowKey={keyOf} busyKey={busy} />;
+  const hoursDrawer = hours && settings && <UnfinishedDrawer hours={settings.unfinishedHours} onClose={() => setHours(false)} />;
 
+  if (!rulesToo) {
+    return (
+      <div className="booking-emails">
+        <Card flush title="Before and after">
+          {table('Before and after', [{kind: 'unfinished'}])}
+        </Card>
+        {hoursDrawer}
+      </div>
+    );
+  }
   return (
-    <div className="app-page screen-automations">
-      <PageHeader
-        title="Automations"
-        description="Reminders and other emails each booking sends on its own: before it starts, when it is booked, moved or cancelled, after it ends."
+    <div className="booking-emails">
+      <Card
         actions={
           readOnly ? (
             <ReadOnlyBadge />
           ) : (
             <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || waiting || (scope === null && !canAll)}>
-              New automation
+              New email
             </Button>
           )
         }
-      />
-      <Card>
-        <Field id="f-automation-scope" label="Applies to" hint={scope === null ? 'Every appointment, as well as each appointment’s own automations.' : 'Only this appointment, as well as the ones for every appointment.'}>
-          <Select
-            id="f-automation-scope"
-            value={scope === null ? '' : String(scope)}
-            onChange={event => void navigate({search: event.target.value ? {appointment: Number(event.target.value)} : {}})}
-            options={options}
-            disabled={appointments.isPending && !canAll}
-          />
-        </Field>
+        title="Emails for">
+        <Select
+          id="f-automation-scope"
+          aria-label="Emails for"
+          value={scope === null ? '' : String(scope)}
+          onChange={event => onAppointment(event.target.value ? Number(event.target.value) : undefined)}
+          options={options}
+          disabled={appointments.isPending && !canAll}
+        />
+        {full && <p className="field-hint">{`At most ${cap} emails of your own here. Delete one to add another.`}</p>}
         {appointments.hasNextPage && (
           <Button variant="link" pending={appointments.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void appointments.fetchNextPage()}>
             Load more appointments
@@ -509,37 +332,37 @@ export function Automations() {
           <ErrorNote error={appointments.error} title="Your appointments could not load" />
         ) : (
           <EmptyState icon="calendar" title="No appointments yet">
-            Make an appointment first: its automations are set up here.
+            Make an appointment first: its emails are set up here.
           </EmptyState>
         )
+      ) : list.error && !items ? (
+        <ErrorNote error={list.error} title="The emails could not load" />
+      ) : !items ? (
+        <LoadingBlock rows={6} />
       ) : (
-        <Card flush title="Emails" description={full ? `At most ${cap} automations here. Delete one to add another.` : 'Sent in this order when two are due at once.'}>
-          <DataTable
-            caption="Automations"
-            columns={columns}
-            rows={items}
-            rowKey={rule => rule.id}
-            loading={list.isPending}
-            error={list.error}
-            busyKey={busy}
-            empty={
-              <EmptyState
-                icon="zap"
-                title="No automations here yet"
-                action={
-                  readOnly ? undefined : (
-                    <Button icon="plus" onClick={() => setDrawer('new')}>
-                      New automation
-                    </Button>
-                  )
-                }>
-                Add a reminder before the start, a thank-you after the end, or a note when a booking is cancelled.
-              </EmptyState>
-            }
-          />
-        </Card>
+        <>
+        {everywhere.error && !everywhere.data && <ErrorNote error={everywhere.error} title="The emails for every service could not load" />}
+        {EMAIL_GROUPS.map(group => (
+          <Card key={group.value} flush title={group.label}>
+            {table(group.label, rows(group))}
+          </Card>
+        ))}
+        </>
       )}
-      <RuleDrawer open={drawer !== null} editing={editing} start={following && followUp(following)} appointmentId={scope} choices={choices} mayUseAddress={Boolean(abilities?.manageAppointments)} onClose={() => setDrawer(null)} readOnly={readOnly} />
+      {/* One switch for the whole site: not under one service. */}
+      {scope === null && canAll && <TextRemindersCard />}
+      <RuleDrawer
+        open={drawer !== null}
+        editing={editing}
+        start={following && followUp(following)}
+        appointmentId={editScope}
+        choices={choicesFor(editScope)}
+        switches={switches}
+        mayUseAddress={Boolean(abilities?.manageAppointments)}
+        onClose={() => setDrawer(null)}
+        readOnly={readOnly}
+      />
+      {hoursDrawer}
     </div>
   );
 }

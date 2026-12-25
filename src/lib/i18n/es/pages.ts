@@ -16,7 +16,6 @@ export const pages: Same<typeof source> = {
   'word.when': 'Cuándo',
   'word.where': 'Dónde',
   'word.with': 'Con',
-  'kind.magic': 'Magic Slot',
   'kind.group': 'Sesión en grupo',
   'kind.one': 'Individual',
 
@@ -56,6 +55,9 @@ export const pages: Same<typeof source> = {
   'form.nameLabel': 'Tu nombre',
   'form.yourEmail': 'Tu correo electrónico',
   'unfinished.offer': 'Quiero recibir un correo, solo uno, si no termino la reserva.',
+  'text.me': 'Envíame un recordatorio por SMS',
+  'text.number': 'Número de móvil',
+  'text.hint': 'Con el prefijo de tu país, como +34. Responde STOP a un SMS para dejar de recibirlos. Tu operador puede cobrarte los SMS.',
   'news.default': 'Quiero recibir novedades y ofertas por correo. Puedo darme de baja cuando quiera.',
 
   'package.title': 'Tienes visitas prepagadas',
@@ -74,6 +76,9 @@ export const pages: Same<typeof source> = {
   'pay.later': 'No pagas nada ahora: pagas en el lugar de la cita.',
   'pay.how': '¿Cómo quieres pagar?',
   'pay.toPay': 'A pagar en el lugar de la cita: {amount}',
+  'coupon.have': 'Tengo un código',
+  'coupon.label': 'Código',
+  'coupon.use': 'Usar código',
 
   'guests.add': 'Añadir {@guests}',
   'guests.emails': 'Correos de tus {@guests}',

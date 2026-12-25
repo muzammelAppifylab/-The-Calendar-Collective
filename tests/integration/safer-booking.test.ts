@@ -146,6 +146,30 @@ describe.skipIf(!DATABASE_URL)('safer booking (integration, real Postgres)', () 
       expect(await last()).toMatchObject({status: 'CANCELLED', cancelReason: 'not_answered'});
     });
 
+    it('a request still waiting is told to its host once more, a day before it ends', async () => {
+      await make({approval: 'ALWAYS'}, host);
+      await book({start: slot(10, 3)});
+      const {id} = await last();
+      const reminders = () => emails.filter(e => e.subject === 'Still waiting for your answer: Intro call');
+      expect(emails.find(e => e.subject === 'New request: Intro call')!.text).toContain('/dashboard/bookings?needs=answer');
+      await runBookingCleanup(db);
+      expect(reminders()).toHaveLength(0);
+      const from = (created: number, ends: number) => db.booking.update({where: {id}, data: {createdAt: new Date(Date.now() - created * 3_600_000), holdExpiresAt: new Date(Date.now() + ends * 3_600_000)}});
+      // Under two hours to answer: its first email is that fresh. Three hours: only from halfway.
+      await from(1, 0.5);
+      await runBookingCleanup(db);
+      await from(1, 2);
+      await runBookingCleanup(db);
+      expect(reminders()).toHaveLength(0);
+      await from(48, 23);
+      await Promise.all([runBookingCleanup(db), runBookingCleanup(db)]);
+      expect(reminders()).toHaveLength(1);
+      expect(reminders()[0]!.text).toContain('Maria Lopez');
+      expect(reminders()[0]!.text).toContain('/dashboard/bookings?needs=answer');
+      await runBookingCleanup(db);
+      expect(reminders()).toHaveLength(1);
+    });
+
     it('only when it starts soon, or only from a free address', async () => {
       const a = await make({approval: 'SHORT_NOTICE', approvalNoticeMin: 4320});
       expect((await book()).json.booking).toMatchObject({status: 'PENDING_APPROVAL'});

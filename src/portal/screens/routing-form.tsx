@@ -9,6 +9,7 @@ import {routingApi, routingChoicesQuery, routingFormQuery} from '../routing-api'
 import {Button, Checkbox, Drawer, ErrorNote, Field, IconButton, LoadingBlock, ReadOnlyFields, Select, useToast} from '../ui';
 import {checkQuestions, FollowOn, optionsOf, type Question, QUESTION_KIND_LABELS} from './appointment-form';
 import {conditionsOf, type EditRule, emptyRule, newCondition, RuleEditor} from './routing-rule';
+import {fromSimple, type Simple, SimpleForm, simpleOf} from './routing-simple';
 
 /**
  * One form that sends people to the right place, being made or changed: its questions, its rules top to bottom, and
@@ -30,6 +31,8 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
   const [questions, setQuestions] = useState<Question[]>([]);
   const [rules, setRules] = useState<EditRule[]>([]);
   const [last, setLast] = useState<EditRule>(() => emptyRule(0));
+  // One question and a service per answer: how a form starts, and how one that says no more than that opens. Null: the whole editor.
+  const [simple, setSimple] = useState<Simple | null>(null);
   const [problem, setProblem] = useState('');
 
   const save = useMutation({
@@ -47,10 +50,8 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
     setTitle(form?.title ?? '');
     setSlug(form?.slug ?? '');
     setIntro(form?.intro ?? '');
-    setLive(form?.live ?? false);
-    setQuestions(
-      asked.map(({q, key}) => ({key, label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n'), showIf: q.showIf && asked[q.showIf.position] ? {key: asked[q.showIf.position]!.key, answer: q.showIf.answer} : null}))
-    );
+    setLive(form?.live ?? true);
+    const nextQuestions: Question[] = asked.map(({q, key}) => ({key, label: q.label, kind: q.kind, required: q.required, options: q.options.join('\n'), showIf: q.showIf && asked[q.showIf.position] ? {key: asked[q.showIf.position]!.key, answer: q.showIf.answer} : null}));
     const edit = (r: RoutingDetail['last']): EditRule => ({
       ...r,
       key: nextKey(),
@@ -60,8 +61,12 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
         return {key: nextKey(), question: q?.key ?? 0, op: c.op, text: offered ? '' : c.values.join(', '), picks: offered ? c.values : []};
       }),
     });
-    setRules((form?.rules ?? []).map(edit));
-    setLast(form ? edit(form.last) : emptyRule(nextKey()));
+    const nextRules = (form?.rules ?? []).map(edit);
+    setQuestions(nextQuestions);
+    setRules(nextRules);
+    setLast(form ? edit(form.last) : {...emptyRule(nextKey()), toText: 'Please write to us, and we will help you choose.'});
+    const row = () => ({key: nextKey(), answer: '', service: '', rule: null});
+    setSimple(form ? simpleOf(nextQuestions, nextRules, nextKey) : {label: '', rows: [row(), row()]});
   };
   useEffect(() => {
     if (id === null || saved === undefined) return;
@@ -87,8 +92,17 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
     setRules(current => current.map(r => ({...r, conditions: r.conditions.filter(c => c.question !== key)})));
   };
 
+  const showAll = () => {
+    if (!simple) return;
+    const all = fromSimple(simple, questions[0], nextKey);
+    setQuestions(all.questions);
+    setRules(all.rules);
+    setSimple(null);
+  };
+
   const submit = () => {
-    const wrong = checkQuestions(questions);
+    const form = simple ? fromSimple(simple, questions[0], nextKey) : {questions, rules};
+    const wrong = checkQuestions(form.questions);
     setProblem(wrong ?? '');
     if (wrong) return;
     const out = ({key: _key, conditions: _conditions, ...r}: EditRule, conditions: RoutingInput['last']['conditions']) => ({...r, name: r.name.trim(), toText: r.toText.trim(), conditions});
@@ -97,11 +111,11 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
       slug: slug.trim(),
       intro: intro.trim(),
       live,
-      questions: questions.map(q => {
-        const at = q.showIf ? questions.findIndex(x => x.key === q.showIf!.key) : -1;
+      questions: form.questions.map(q => {
+        const at = q.showIf ? form.questions.findIndex(x => x.key === q.showIf!.key) : -1;
         return {label: q.label.trim(), kind: q.kind, required: q.required, options: isChoiceKind(q.kind) ? optionsOf(q) : [], showIf: at >= 0 ? {position: at, answer: q.showIf!.answer} : null};
       }),
-      rules: rules.map(r => out(r, conditionsOf(r, questions))),
+      rules: form.rules.map(r => out(r, conditionsOf(r, form.questions))),
       last: out(last, []),
     });
   };
@@ -116,7 +130,7 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
       onClose={onClose}
       dismissible={!save.isPending}
       title={id === 'new' ? 'New form' : (saved?.title ?? 'Form')}
-      description="A few questions, then the right service, host or page."
+      description={simple ? 'One question, and each answer leads to a service.' : 'A few questions, then the right service, host or page.'}
       onSubmit={
         readOnly
           ? undefined
@@ -151,6 +165,21 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
             <Field id="f-routing-title" label="Title" error={errors.title}>
               <input id="f-routing-title" value={title} maxLength={L.title} placeholder="Find the right person" aria-invalid={errors.title ? true : undefined} aria-describedby={errors.title ? 'f-routing-title-error' : undefined} onChange={event => setTitle(event.target.value)} />
             </Field>
+            {simple && (
+              <>
+                <SimpleForm value={simple} choices={choices.data} error={questionError || Object.entries(errors).find(([at]) => at.startsWith('rules'))?.[1]} max={L.rules} nextKey={nextKey} onChange={setSimple} />
+                <RuleEditor rule={last} index={null} count={0} questions={questions} choices={choices.data} error={errors.last} nextKey={nextKey} onChange={patch => setLast(current => ({...current, ...patch}))} />
+                <Checkbox label="Live" description="Anybody with the link can answer it. Off: only you see it." checked={live} onChange={setLive} />
+                <div>
+                  <Button variant="secondary" size="sm" onClick={showAll}>
+                    More rules
+                  </Button>
+                  <p className="muted">For more questions, hosts’ pages, other websites, and rules that look at several answers.</p>
+                </div>
+              </>
+            )}
+            {!simple && (
+            <>
             <Field id="f-routing-intro" label="A few words" optional error={errors.intro}>
               <textarea id="f-routing-intro" rows={2} value={intro} maxLength={L.intro} onChange={event => setIntro(event.target.value)} />
             </Field>
@@ -238,6 +267,8 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
               </div>
               <RuleEditor rule={last} index={null} count={0} questions={questions} choices={choices.data} error={errors.last} nextKey={nextKey} onChange={patch => setLast(current => ({...current, ...patch}))} />
             </fieldset>
+            </>
+            )}
             {save.error && !questionError && <ErrorNote error={save.error} title="Not saved" />}
           </div>
         </ReadOnlyFields>

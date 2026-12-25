@@ -53,7 +53,7 @@ const description = team
 
 {
   team ? (
-    <Base site={site} viewer={viewer} title={t('host.title', {name: team.name})} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)} language={language}>
+    <Base site={site} viewer={viewer} title={t('host.title', {name: team.name})} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)} accent={contact?.settings.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">

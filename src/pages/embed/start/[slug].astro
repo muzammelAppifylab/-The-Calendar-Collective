@@ -16,6 +16,7 @@ import LanguageSelect from '../../../components/booking/LanguageSelect.astro';
 import StartForm from '../../../components/booking/StartForm.astro';
 import {SITE} from '../../../content/site';
 import type {BookingSettings} from '../../../lib/booking';
+import {accentClass} from '../../../lib/booking-page';
 import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {PublicForm} from '../../../lib/routing';
 import {backend, read} from '../../../server/backend';
@@ -39,7 +40,8 @@ const {t} = language;
 /** It depends on who asks as soon as there are languages to choose from. */
 const personal = language.langs.length > 1;
 Astro.response.headers.set('Cache-Control', personal ? 'private, no-store' : form ? 'public, max-age=60' : 'no-store');
-Astro.response.headers.set('Content-Security-Policy', 'frame-ancestors *');
+// Added to Astro's own policy: a header set here is replaced by it (as in `../[slug].astro`).
+Astro.csp?.insertDirective('frame-ancestors *');
 
 const siteName = siteAnswer?.site?.name || SITE.name;
 const params = Astro.url.searchParams;
@@ -63,7 +65,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
   <body class="bk-embed-page">
     <ClientTexts language={language} />
     <main id="main">
-      <div class:list={['ms-embed', accentN && `ms-accent-tag-${accentN}`]}>
+      <div class:list={['ms-embed', accentClass(accentN ? Number(accentN) : settings?.settings.bookingAccent)]}>
         {
           form ? (
             <StartForm form={form} privacyUrl={settings?.settings.privacyUrl ?? null} t={t} />

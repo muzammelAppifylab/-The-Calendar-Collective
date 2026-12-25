@@ -6,14 +6,16 @@ import {plural, sayWith} from '../../lib/booking-page';
 import type {OwnTexts} from '../../lib/own-texts';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
+import {TAG_NAMES, TAGS} from '../booking-shared';
 import {bookingSettingsQuery, ownerSettingsQuery} from '../queries';
 import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
 import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
+import {MoreTools} from './more-tools';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
-import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
+import {Button, Card, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
@@ -34,7 +36,7 @@ export function BookingSettings() {
     onSuccess: (data, body) => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       if (body.guestPayEnabled !== undefined) toast.success(body.guestPayEnabled ? 'People can pay without an account.' : 'People now need an account to pay.');
-      else toast.success(body.guestBookingEnabled ? 'Guests can book without an account.' : 'Guests now need an account to book.');
+      else toast.success(body.guestBookingEnabled ? 'Clients can book without an account.' : 'Clients now need an account to book.');
     },
   });
   const saved = {...settings.data?.settings, ...(save.isPending ? save.variables : {})};
@@ -43,53 +45,8 @@ export function BookingSettings() {
     <div className="app-page app-page-narrow screen-booking-settings">
       <PageHeader title="Booking settings" description="Rules for every appointment on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
 
-      <Card title="Who can book" description="A service can still ask its own clients to sign in: under Before it is booked, when you edit it.">
-        {settings.error ? (
-          <EmptyState
-            icon="alert"
-            title="The settings could not load"
-            action={
-              <Button variant="secondary" icon="refresh" onClick={() => void settings.refetch()} pending={settings.isFetching} pendingLabel="Trying…">
-                Try again
-              </Button>
-            }>
-            {settings.error.message}
-          </EmptyState>
-        ) : settings.isPending ? (
-          <LoadingBlock rows={1} />
-        ) : (
-          <div className="bs-rows">
-            <div className="bs-row">
-              <Switch
-                label="Allow guest booking"
-                description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
-                checked={Boolean(saved.guestBookingEnabled)}
-                pending={save.isPending && save.variables.guestBookingEnabled !== undefined}
-                disabled={readOnly || save.isPending}
-                onChange={on => save.mutate({guestBookingEnabled: on})}
-              />
-            </div>
-            {saved.guestBookingEnabled && (
-              <div className="bs-row">
-                <Switch
-                  label="Allow paying without an account"
-                  description="On: people can book and pay for paid appointments as a guest too. Off: they sign in or create an account to pay."
-                  checked={Boolean(saved.guestPayEnabled)}
-                  pending={save.isPending && save.variables.guestPayEnabled !== undefined}
-                  disabled={readOnly || save.isPending}
-                  onChange={on => save.mutate({guestPayEnabled: on})}
-                />
-              </div>
-            )}
-            {save.error && <ErrorNote error={save.error} title="Not saved" />}
-          </div>
-        )}
-      </Card>
-
-      {me.data?.abilities.manageBookings && <BlockedPeople />}
-
       <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
-        {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">Load the settings above first.</p>}
+        {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
       </Card>
 
       {me.data?.abilities.manageBookingSettings && (
@@ -112,6 +69,49 @@ export function BookingSettings() {
         </Card>
       )}
 
+      <Card title="Who can book" description="A service can still ask its own clients to sign in: under Before it is booked, when you edit it.">
+        {settings.error ? (
+          <EmptyState
+            icon="alert"
+            title="The settings could not load"
+            action={
+              <Button variant="secondary" icon="refresh" onClick={() => void settings.refetch()} pending={settings.isFetching} pendingLabel="Trying…">
+                Try again
+              </Button>
+            }>
+            {settings.error.message}
+          </EmptyState>
+        ) : settings.isPending ? (
+          <LoadingBlock rows={1} />
+        ) : (
+          <div className="bs-rows">
+            <div className="bs-row">
+              <Switch
+                label="Allow booking without an account"
+                description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
+                checked={Boolean(saved.guestBookingEnabled)}
+                pending={save.isPending && save.variables.guestBookingEnabled !== undefined}
+                disabled={readOnly || save.isPending}
+                onChange={on => save.mutate({guestBookingEnabled: on})}
+              />
+            </div>
+            {saved.guestBookingEnabled && (
+              <div className="bs-row">
+                <Switch
+                  label="Allow paying without an account"
+                  description="On: people can book and pay for paid appointments without an account too. Off: they sign in or create an account to pay."
+                  checked={Boolean(saved.guestPayEnabled)}
+                  pending={save.isPending && save.variables.guestPayEnabled !== undefined}
+                  disabled={readOnly || save.isPending}
+                  onChange={on => save.mutate({guestPayEnabled: on})}
+                />
+              </div>
+            )}
+            {save.error && <ErrorNote error={save.error} title="Not saved" />}
+          </div>
+        )}
+      </Card>
+
       {me.data?.abilities.manageBookingSettings && (
         <Card title="When nobody can find a time" description="A booking page without a single free time turns people away, and nobody tells you.">
           {owner.data ? <TellNoTimes on={owner.data.tellNoTimes} reachable={Boolean(owner.data.ownerEmail || settings.data?.settings.contactEmail)} /> : owner.error ? <ErrorNote error={owner.error} /> : <LoadingBlock rows={1} />}
@@ -120,19 +120,9 @@ export function BookingSettings() {
 
       <RatingSettings settings={settings.data?.settings} loading={settings.isPending} readOnly={readOnly} />
 
-      <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
-        {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
-      </Card>
+      <MoreTools readOnly={readOnly} />
 
-      <Card title="First day of the week" description="In the calendar clients book from, in your own calendar and in “This week”.">
-        {settings.data ? <WeekStartSetting value={settings.data.settings.weekStartsOn} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">Load the settings above first.</p>}
-      </Card>
-
-      <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
-        {settings.data ? <WordsForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={3} /> : <p className="muted">Load the settings above first.</p>}
-      </Card>
-
-      {settings.data && <ClientLanguages settings={settings.data.settings} readOnly={readOnly} />}
+      {me.data?.abilities.manageBookings && <BlockedPeople />}
 
       <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
         {settings.data ? (
@@ -147,11 +137,24 @@ export function BookingSettings() {
             onSaved={() => queryClient.invalidateQueries({queryKey: bookingSettingsQuery.queryKey, exact: true})}
           />
         ) : settings.error ? (
-          <p className="muted">Load the settings above first.</p>
+          <p className="muted">The settings could not load. Try again under “Who can book”.</p>
         ) : (
           <LoadingBlock rows={1} />
         )}
       </Card>
+
+      <FormGroup title="Look and words" summary="Light or dark, main colour, first day of the week, your own words, languages.">
+        <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
+          {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} accent={settings.data.settings.bookingAccent} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
+        </Card>
+        <Card title="First day of the week" description="In the calendar clients book from, in your own calendar and in “This week”.">
+          {settings.data ? <WeekStartSetting value={settings.data.settings.weekStartsOn} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
+        </Card>
+        <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
+          {settings.data ? <WordsForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={3} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
+        </Card>
+        {settings.data && <ClientLanguages settings={settings.data.settings} readOnly={readOnly} />}
+      </FormGroup>
     </div>
   );
 }
@@ -227,11 +230,11 @@ function TellNoTimes({on, reachable}: {on: boolean; reachable: boolean}) {
 }
 
 /** Applies at once, like a switch. */
-function LookSetting({theme, readOnly}: {theme: Settings['bookingTheme']; readOnly: boolean}) {
+function LookSetting({theme, accent, readOnly}: {theme: Settings['bookingTheme']; accent: Settings['bookingAccent']; readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const save = useMutation({
-    mutationFn: (bookingTheme: Settings['bookingTheme']) => bookingApi.saveSettings({bookingTheme}),
+    mutationFn: (look: Partial<Pick<Settings, 'bookingTheme' | 'bookingAccent'>>) => bookingApi.saveSettings(look),
     onSuccess: data => {
       queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
       toast.success('Saved. Your booking pages have the new look.');
@@ -241,10 +244,10 @@ function LookSetting({theme, readOnly}: {theme: Settings['bookingTheme']; readOn
     <div className="form-stack">
       <ReadOnlyFields readOnly={readOnly || save.isPending}>
         <RadioCards
-          legend="Colours"
+          legend="Light or dark"
           name="booking-theme"
-          value={save.isPending ? save.variables : theme}
-          onChange={value => save.mutate(value)}
+          value={(save.isPending && save.variables.bookingTheme) || theme}
+          onChange={bookingTheme => save.mutate({bookingTheme})}
           columns={3}
           options={[
             {value: 'LIGHT', title: 'Light'},
@@ -252,6 +255,25 @@ function LookSetting({theme, readOnly}: {theme: Settings['bookingTheme']; readOn
             {value: 'AUTO', title: 'Automatic', description: 'As each visitor’s device is set.'},
           ]}
         />
+        <RadioCards
+          legend="Main colour"
+          name="booking-accent"
+          value={String((save.isPending && save.variables.bookingAccent !== undefined ? save.variables.bookingAccent : accent) ?? 0)}
+          onChange={value => save.mutate({bookingAccent: Number(value) || null})}
+          columns={3}
+          options={[
+            {value: '0', title: 'Your site’s own'},
+            ...TAGS.map(n => ({
+              value: String(n),
+              title: (
+                <span className={`swatch-option tag-${n}`}>
+                  <i className="type-dot" aria-hidden="true" /> {TAG_NAMES[n]}
+                </span>
+              ),
+            })),
+          ]}
+        />
+        <p className="muted">For buttons, links and chosen days. Text on each of these is easy to read, in light and in dark.</p>
       </ReadOnlyFields>
       {save.error && <ErrorNote error={save.error} title="Not saved" />}
     </div>

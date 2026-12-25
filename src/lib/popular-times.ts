@@ -1,7 +1,7 @@
 /** Analytics' "Popular times" (`GET /site-api/analytics/popular-times`): its shape and the words about it. Browser-safe and pure. */
 
 export interface PopularTime {
-  /** 0 = Sunday … 6 = Saturday, in `timezone`. */
+  /** 0 = Sunday … 6 = Saturday, by the service's own clock. */
   weekday: number;
   /** 0 to 23: a meeting counts in the hour it starts. */
   hour: number;
@@ -11,7 +11,8 @@ export interface PopularTime {
 export interface PopularTimes {
   from: string;
   to: string;
-  timezone: string;
+  /** The services' time zone; null = they are in different ones (each meeting counts in its own), or nothing was counted. */
+  timezone: string | null;
   /** Every meeting counted. */
   meetings: number;
   /** The hours with a meeting. */

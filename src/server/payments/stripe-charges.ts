@@ -14,6 +14,9 @@ export interface StripeChargeState {
   chargeId: string;
   /** All the money went back. A part of it is not a refund here: the rest is still paid. */
   refunded: boolean;
+  /** How much went back so far, in minor units. */
+  refundedMinor: number;
+  currency: string;
   /** The PaymentIntent it belongs to (`pi_…`): how the site finds its checkout. */
   paymentIntentId: string | null;
 }
@@ -40,5 +43,6 @@ export async function getStripeCharge(chargeId: string): Promise<ProviderResult<
   // Stripe sets `refunded` only once the whole charge went back.
   const refunded = d.refunded === true;
   const pi = typeof d.payment_intent === 'string' && /^pi_[A-Za-z0-9]{6,200}$/.test(d.payment_intent) ? d.payment_intent : null;
-  return {ok: true, data: {chargeId, refunded, paymentIntentId: pi}};
+  const refundedMinor = Number.isSafeInteger(d.amount_refunded) ? (d.amount_refunded as number) : 0;
+  return {ok: true, data: {chargeId, refunded, refundedMinor, currency: typeof d.currency === 'string' ? d.currency.toUpperCase() : '', paymentIntentId: pi}};
 }

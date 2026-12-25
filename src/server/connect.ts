@@ -1,8 +1,9 @@
 import {Prisma} from '../generated/prisma/client';
 import {CONNECT_LIMITS as L, type ConnectMine, type ConnectPage} from '../lib/instant';
 import type {PrismaClient} from '../platform/db';
+import {publish} from '../platform/realtime';
 import {joinPath, manageLinkToken} from './booking-notices';
-import {signedRef} from './signed-ref';
+import {refHolds, refId, signedRef} from './signed-ref';
 import {textsOf} from '../lib/own-texts';
 
 /**
@@ -12,6 +13,26 @@ import {textsOf} from '../lib/own-texts';
  * gets an ordinary booking that starts now, in the site's own room.
  */
 export const connectMessage = (id: number) => `connect:${id}`;
+
+/** The channels (docs/agent/realtime.md): one a host, one a request. An event only says "ask again". */
+export const hostChannel = (hostId: number) => `private-connect-host.${hostId}`;
+export const requestChannel = (id: number) => `private-connect-request.${id}`;
+export const CONNECT_EVENT = 'connect.changed';
+
+/** Tells these channels something changed; never fails the request (without a Realtime pack the pages ask by themselves). */
+export async function tellChannels(requestUrl: string, channels: string[]): Promise<void> {
+  if (!channels.length) return;
+  const sent = await publish(requestUrl, {channels, event: CONNECT_EVENT, data: {}}).catch(() => null);
+  if (sent && !sent.ok && sent.problem !== 'not_enabled') console.warn(`[connect] realtime: ${sent.problem}`);
+}
+
+/** Who is there for this service now. */
+export async function hostsThere(db: Pick<PrismaClient, '$queryRaw'>, appointmentId: number): Promise<number[]> {
+  const rows = await db.$queryRaw<{id: number}[]>`
+    SELECT p."host_id" AS id FROM "host_presence" p JOIN "appointments" a ON a."id" = ${appointmentId}
+    WHERE p."until" > now() AND ${ANSWERS(Prisma.sql`p."host_id"`)} ORDER BY p."host_id" LIMIT 50`;
+  return rows.map(r => r.id);
+}
 
 const GONE = Prisma.sql`now() - make_interval(secs => ${L.goneSec}::int)`;
 const HOST_GONE = Prisma.sql`now() - make_interval(secs => ${L.hostGoneSec}::int)`;
@@ -79,6 +100,12 @@ export async function askNow(db: PrismaClient, r: {appointmentId: number; name: 
       ON CONFLICT ("email") WHERE "status" = 'waiting' DO NOTHING RETURNING "id"`;
     return row?.id ?? null;
   });
+}
+
+/** The request a waiting page's link is for. */
+export async function requestIdOf(ref: string): Promise<number | null> {
+  const id = refId(ref);
+  return id && (await refHolds(ref, connectMessage(id))) ? id : null;
 }
 
 export async function connectPath(id: number): Promise<string | null> {

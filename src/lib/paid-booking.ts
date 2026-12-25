@@ -1,4 +1,5 @@
 import type {BookingLocation, BookingStatus} from './booking';
+import {CLOCK, clockTag} from './i18n/dates';
 import {type Say, SLOT} from './i18n/translate';
 import type {OwnTexts} from './own-texts';
 
@@ -56,13 +57,13 @@ export function paymentState(checkout: {status: string} | null, booking: Pick<Pa
   return 'booked';
 }
 
-/** `Thursday 24 December 2026`, `14:00 – 14:45`, `Europe/London`: in the booking's own time zone. */
+/** `Thursday 24 December 2026`, `2:00 PM – 2:45 PM`, `Europe/London`: in the booking's own time zone. */
 export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'>, t?: Say): {date: string; time: string; zone: string} {
   const start = new Date(b.startsAt);
   const timeZone = b.timezone;
   const date = new Intl.DateTimeFormat(t?.tag ?? 'en-GB', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone}).format(start);
   const day = t && t.lang !== 'en' ? date : date.replace(',', '');
-  const time = new Intl.DateTimeFormat(t?.tag ?? 'en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone});
+  const time = new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone});
   return {date: day, time: `${time.format(start)} – ${time.format(new Date(b.endsAt))}`, zone: timeZone.replaceAll('_', ' ')};
 }
 

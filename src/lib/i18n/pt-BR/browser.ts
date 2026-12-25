@@ -159,6 +159,7 @@ export const browser: Same<typeof source> = {
   'package.use': {one: 'Usar meu pacote “{name}” (resta {count})', many: 'Usar meu pacote “{name}” (restam {count})', other: 'Usar meu pacote “{name}” (restam {count})'},
   'package.pay': 'Pagar este atendimento',
   'package.paid': 'Pago com o seu pacote',
+  'coupon.on': 'O seu código vale. O preço é {price}.',
   'pay.choose': 'Escolha como você quer pagar.',
   'pay.chooseThen': 'Escolha como você quer pagar e continue.',
   'pay.atLocation': '{amount}, a pagar no local',
@@ -193,9 +194,7 @@ export const browser: Same<typeof source> = {
   'done.or': 'ou {when}',
   'done.with': 'Com {host}',
   'done.visit': '{title}: {when}',
-  'redirect.go': 'Ir agora',
   'redirect.continue': 'Continuar para {site}',
-  'redirect.soon': 'Voltando para {site} em {left} s',
 
   'connect.asking': 'Enviando o pedido…',
   'wait.first': 'Escolha o primeiro dia que serve para você.',

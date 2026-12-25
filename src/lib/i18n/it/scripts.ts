@@ -24,6 +24,7 @@ export const scripts: Same<typeof source> = {
   'waiting.left': 'Non è più in lista d’attesa',
   'waiting.leftText': 'Non le scriveremo più al riguardo.',
   'address.done': 'Questo indirizzo riceve le e-mail sulle prenotazioni',
+  'news.done': 'Da ora riceverà le nostre novità via e-mail',
 
   'start.tick': 'Selezioni questa casella per continuare.',
   'start.sending': 'Un momento…',

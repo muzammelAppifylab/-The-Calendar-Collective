@@ -59,7 +59,17 @@ export interface WebhookSubscription {
   /** The secret's last 4 characters: the secret itself is shown once, when it is made or rotated. */
   secretHint: string;
   notifyEmail: string | null;
+  /** Its messages hold the client's name, email and phone. */
+  includeClient: boolean;
   createdAt: string;
+}
+
+/** The notices in the owner's Slack. `link`: whether the site secret `secretName` is there, and is a Slack link. */
+export interface SlackNotices {
+  link: 'ready' | 'missing' | 'invalid';
+  secretName: string;
+  status: SubscriptionStatus;
+  failingSince: string | null;
 }
 
 /** `pending` (to send, or to try again at `nextAt`), `delivered`, `failed` (given up) or `cancelled` (its webhook was off). */
@@ -76,7 +86,7 @@ export interface WebhookDeliveryItem {
   attempts: number;
   /** The receiver's HTTP status on the last try. */
   responseCode: number | null;
-  /** Why the last try failed: `timeout`, `network`, `redirect`, `http`, `refused_url`. */
+  /** Why the last try failed: `timeout`, `network`, `redirect`, `http`, `refused_url`, `no_link` (Slack: the link is gone), `no_secret` (it can't be opened: a new one is needed). */
   error: string | null;
   createdAt: string;
   deliveredAt: string | null;

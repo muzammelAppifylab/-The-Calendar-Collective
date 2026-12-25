@@ -27,14 +27,22 @@ import {
 } from '../ui';
 
 /** The role form's rules: the SAME limits `src/platform/auth/admin.ts` enforces. */
+/** A role's id, made from its name: "Front desk" is `front-desk`; one that starts with no letter of ours gets `role-`. */
+export const roleId = (name: string, taken: readonly string[]): string => {
+  const plain = name
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  const base = (/^[a-z][a-z0-9-]/.test(plain) ? plain : `role-${plain}`).slice(0, 44).replace(/-+$/, '');
+  for (let n = 1; ; n++) {
+    const id = n === 1 ? base : `${base}-${n}`;
+    if (!taken.includes(id)) return id;
+  }
+};
+
 const ROLE_RULES = {
-  slug: [
-    rules.required('Enter a short id, like "editor".'),
-    rules.pattern(
-      /^[a-z][a-z0-9-]{1,47}$/,
-      'Use 2 to 48 lowercase letters, digits or dashes, starting with a letter.'
-    ),
-  ],
   name: [rules.required('Enter a name.'), rules.maxLength(80)],
   description: [rules.maxLength(255)],
 };
@@ -219,6 +227,7 @@ export function Roles() {
         <RoleForm
           key={editing === 'new' ? 'new' : editing.slug}
           role={editing === 'new' ? null : editing}
+          taken={(roles.data?.roles ?? []).map(r => r.slug)}
           catalogue={catalogue.data?.permissions ?? []}
           catalogueError={catalogue.error}
           catalogueLoading={catalogue.isPending}
@@ -239,6 +248,7 @@ export function Roles() {
 
 function RoleForm({
   role,
+  taken,
   catalogue,
   catalogueError,
   catalogueLoading,
@@ -246,6 +256,8 @@ function RoleForm({
   onSaved,
 }: {
   role: RoleRow | null;
+  /** The ids there are: a new role gets another. */
+  taken: string[];
   catalogue: PermissionRow[];
   catalogueError: Error | null;
   catalogueLoading: boolean;
@@ -259,7 +271,7 @@ function RoleForm({
       name: role?.name ?? '',
       description: role?.description ?? '',
     },
-    role ? {name: ROLE_RULES.name, description: ROLE_RULES.description} : ROLE_RULES
+    ROLE_RULES
   );
   const [picked, setPicked] = useState<string[]>(role?.permissions ?? []);
   const save = useMutation({
@@ -275,7 +287,7 @@ function RoleForm({
               },
             })
           )
-        : read(api.admin.roles.$post({json: {...values, permissions: picked}})),
+        : read(api.admin.roles.$post({json: {...values, slug: roleId(values.name, taken), permissions: picked}})),
     onSuccess: async (_data, values) => {
       await queryClient.invalidateQueries({queryKey: ['roles']});
       onSaved(values.name.trim());
@@ -305,16 +317,7 @@ function RoleForm({
         </>
       }>
       <div className="form-stack">
-        {!role && (
-          <Field
-            id="f-slug"
-            label="Id"
-            hint="Lowercase, used in code, like “editor”. It cannot change later."
-            error={form.error('slug')}>
-            <input {...form.field('slug')} autoComplete="off" maxLength={48} />
-          </Field>
-        )}
-        <Field id="f-name" label="Name" error={form.error('name')}>
+        <Field id="f-name" label="Name" error={form.error('name') ?? form.error('slug')}>
           <input {...form.field('name')} autoComplete="off" maxLength={80} />
         </Field>
         <Field

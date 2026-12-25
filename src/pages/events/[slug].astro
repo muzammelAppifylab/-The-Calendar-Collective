@@ -58,7 +58,7 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
       bare={!language.plain}
       privacyUrl={own?.privacyUrl}
       image={event.banner}
-      theme={themeAttr(own?.bookingTheme)}
+      theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent}
       language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">

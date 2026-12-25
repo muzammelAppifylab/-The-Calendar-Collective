@@ -7,7 +7,7 @@ import {cleanLine, CONTACT_LIMITS as L, type ContactFieldDef, type ContactSetup,
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {isUniqueViolation, lockSetup} from '../contact-store';
+import {contactScope, isUniqueViolation, lockSetup, seenSql} from '../contact-store';
 import {PERMISSIONS} from '../permissions';
 
 /**
@@ -53,11 +53,20 @@ export const loadFields = async (db: Pick<PrismaClient, 'contactField'>): Promis
 export const dealsOn = async (db: Pick<PrismaClient, 'platformSetting'>): Promise<boolean> =>
   Boolean((await db.platformSetting.findUnique({where: {id: 1}, select: {dealsEnabled: true}}))?.dealsEnabled);
 
-export async function loadSetup(db: PrismaClient): Promise<ContactSetup> {
+export async function loadSetup(c: Context, db: PrismaClient): Promise<ContactSetup> {
   const named = {select: {id: true, name: true}, orderBy: [{position: 'asc' as const}, {id: 'asc' as const}], take: 50};
-  const [fields, lists, stages, on] = await Promise.all([loadFields(db), db.contactList.findMany(named), db.dealStage.findMany(named), dealsOn(db)]);
+  const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
+  const [fields, lists, stages, on, [has]] = await Promise.all([
+    loadFields(db),
+    db.contactList.findMany(named),
+    db.dealStage.findMany(named),
+    dealsOn(db),
+    db.$queryRaw<ContactSetup['has'][]>`
+      SELECT EXISTS (SELECT 1 FROM "contacts" ct WHERE ct."company" IS NOT NULL AND ${seenSql(reach)}) AS companies,
+        EXISTS (SELECT 1 FROM "contact_reminders" r WHERE r."user_id" = ${reach.me}) AS reminders`,
+  ]);
   // While deals are off nothing of them shows; the setup screen says "off" and turns them on.
-  return {fields, lists, deals: {on, stages: on ? stages : []}};
+  return {fields, lists, deals: {on, stages: on ? stages : []}, has: has!};
 }
 
 /** `{name?, kind?, options?}`, each checked when given. */
@@ -104,7 +113,7 @@ const tooLong = (c: Context, max: number) => c.json(invalid({name: `Use at most 
 
 export const contactSetupRoutes = new Hono()
   .get('/setup', ...read, async c => {
-    const setup = await loadSetup(c.var.db);
+    const setup = await loadSetup(c, c.var.db);
     c.header('Cache-Control', 'private, no-store');
     return c.json(setup);
   })
@@ -125,7 +134,7 @@ export const contactSetupRoutes = new Hono()
         : []),
     ]);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'contact_setup_changed', meta: {part: 'deals', on}});
-    return c.json(await loadSetup(db));
+    return c.json(await loadSetup(c, db));
   })
 
   .post('/setup/:part/order', orderBody, ...write, async c => {

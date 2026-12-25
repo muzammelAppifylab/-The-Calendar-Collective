@@ -9,6 +9,7 @@ import {calendarStep} from './calendar-sync';
 import {isPlatformMeeting} from './locations';
 import {tellVoters} from './polls';
 import {waitlistStep} from './waitlist';
+import {drainTexts, TEXT_BUDGET_MS, TEXT_TIMEOUT_MS, type TextDrainResult} from './texts';
 import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
 
 /**
@@ -46,7 +47,7 @@ import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainR
  *   - emails (`booking-notices.ts`): what the booking is owed, each once.
  *   - Google Calendar (`calendar-sync.ts`): its event in the calendar of each host who connected one. Last: Google
  *     being slow holds no email up.
- * After the outbox, the same run sends the automation emails that are due (`drainNotices`), then posts
+ * After the outbox, the same run sends the automation emails that are due (`drainNotices`) and the texts that go with them (`drainTexts`), then posts
  * the webhook deliveries that are due (`drainWebhooks`), each stage within what is left of the run.
  * A row queued for an older version than the booking's is worked at the booking's version: never lost.
  */
@@ -144,12 +145,13 @@ async function chainEffects(url: string | URL): Promise<void> {
 
 /* -------------------------------- wake -------------------------------- */
 
-/** When the next outbox row, automation email or webhook delivery is due (null: nothing waits). Three index reads. */
+/** When the next outbox row, automation email, text or webhook delivery is due (null: nothing waits). Four index reads. */
 export async function nextDueAt(db: Pick<PrismaClient, '$queryRaw'>): Promise<Date | null> {
   const [row] = await db.$queryRaw<{at: Date | null}[]>`
     SELECT LEAST(
       (SELECT min("next_at") FROM "booking_fx_queue"),
       (SELECT min("due_at") FROM "booking_notices" WHERE "status" = 'pending'),
+      (SELECT min("next_at") FROM "booking_texts" WHERE "status" = 'pending'),
       (SELECT min("next_at") FROM "webhook_deliveries" WHERE "status" = 'pending')
     ) AS "at"`;
   return row?.at ?? null;
@@ -369,6 +371,8 @@ export async function drainEffects(db: PrismaClient, requestUrl: string | URL, o
 export interface EffectsJobResult extends DrainResult {
   /** The automation emails this run sent (`drainNotices`). */
   notices: NoticeDrainResult;
+  /** The text reminders this run sent (`drainTexts`). */
+  texts: TextDrainResult;
   /** The webhook deliveries this run posted (`drainWebhooks`). */
   webhooks: WebhookDrainResult;
 }
@@ -378,7 +382,7 @@ export const stageBudget = (deadline: number, now: number, own: number, tailMs: 
 
 /**
  * The `booking-effects` job (the schedule, a kick or a continuation): drain the outbox, then send the
- * automation emails that are due, then post the webhook deliveries that are due (each even when an earlier
+ * automation emails that are due and their texts, then post the webhook deliveries that are due (each even when an earlier
  * part failed, each within what is left of the run), then, while rows of any are still due, one keyed
  * continuation (`k` + 1 ≤ FX_MAX_CONTINUATIONS a minute).
  */
@@ -397,11 +401,15 @@ export async function runEffectsJob(db: PrismaClient, data: unknown, opts: {now?
     failed ??= error;
     return {sent: 0, settled: 0, retrying: 0, more: true} satisfies NoticeDrainResult;
   });
+  const texts = await drainTexts(db, {now, budgetMs: stageBudget(deadline, now(), TEXT_BUDGET_MS, TEXT_TIMEOUT_MS)}).catch((error: unknown) => {
+    failed ??= error;
+    return {sent: 0, settled: 0, retrying: 0, more: true} satisfies TextDrainResult;
+  });
   const webhooks = await drainWebhooks(db, {now, budgetMs: stageBudget(deadline, now(), WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS)}).catch((error: unknown) => {
     failed ??= error;
     return {delivered: 0, settled: 0, retrying: 0, disabled: 0, more: true} satisfies WebhookDrainResult;
   });
-  const result: EffectsJobResult = {...effects, more: effects.more || notices.more || webhooks.more, notices, webhooks};
+  const result: EffectsJobResult = {...effects, more: effects.more || notices.more || texts.more || webhooks.more, notices, texts, webhooks};
   let continued = false;
   if (!failed && result.more && k < FX_MAX_CONTINUATIONS && !kickDeps.local()) {
     const next = k + 1;
@@ -525,7 +533,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   const create = (externalRef: string, sized = true) =>
     meetingCall(() =>
       createMeeting(url, {
-        title: group ? a.title.slice(0, 120) : `${a.title}${b.firstName ? ` · ${b.firstName}` : ''}`.slice(0, 120),
+        // Never the client's name: a meeting's title can't be changed on the platform when they ask to be forgotten.
+        title: a.title.slice(0, 120),
         kind: 'meeting',
         startsAt: b.startsAt.toISOString(),
         // The booking's own length (the duration it chose).

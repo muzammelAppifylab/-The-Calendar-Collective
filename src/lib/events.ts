@@ -194,6 +194,10 @@ export interface EventInput {
   opensAt: string | null;
   closesAt: string | null;
   seats: number | null;
+  /** Whose time it takes; null = nobody's. Left out = as it is (a new one: whoever makes it). */
+  hostId?: number | null;
+  /** One reminder a day before. Left out = as it is (a new one: yes). */
+  remind?: boolean;
   live: boolean;
   agenda: AgendaInput[];
   kinds: KindInput[];
@@ -216,9 +220,9 @@ export interface EventRow {
   refunds: number;
 }
 
-/** The email to everybody with a ticket: it moved, or it is off. */
+/** The email to everybody with a ticket: it moved, it is off, or it is tomorrow. */
 export interface EventNotice {
-  kind: 'moved' | 'cancelled';
+  kind: 'moved' | 'cancelled' | 'reminder';
   status: 'sending' | 'sent' | 'stopped';
   problem: string | null;
   total: number;
@@ -241,6 +245,8 @@ export interface EventDetail extends EventRow {
   /** People whose ticket is theirs. */
   people: number;
   notice: EventNotice | null;
+  /** Bookings its host has at that time. */
+  hostBookings: number;
   /** The site's room can be opened now. */
   roomOpen: boolean;
   canEdit: boolean;

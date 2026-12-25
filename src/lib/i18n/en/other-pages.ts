@@ -172,6 +172,12 @@ export const otherPages = {
   'address.text': 'This site would like to email you about its bookings. Nothing is sent until you agree.',
   'address.yes': 'Yes, send them here',
 
+  // Saying yes to news from your own mailbox (news/[ref].astro).
+  'news.label': 'News by email',
+  'news.ask': 'Get our news by email?',
+  'news.yes': 'Yes, send me news',
+  'news.stop': 'Every news email has a link to stop them.',
+
   // A form that sends people to the right place, and an address without a page.
   'start.go': 'Continue',
   'start.noscript': 'Turn on JavaScript to send this form.',

@@ -1,6 +1,7 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import {CONNECT_LIMITS} from '../lib/instant';
+import {connectRealtime} from '../platform/realtime-client';
 import type {ActivityKind, ActivityPeriod} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
 import type {ContactFilter} from '../lib/contacts';
@@ -8,7 +9,7 @@ import type {ExportKind} from '../lib/exports';
 import type {Lang} from '../lib/i18n/languages';
 import {STATS_TIMEZONE} from '../lib/analytics';
 import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
-import {refreshSession} from '../platform/browser';
+import {refreshSession, siteFetch} from '../platform/browser';
 import {api, read} from './api';
 import {type AnalyticsFilter, type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
 import type {Me} from './shared';
@@ -122,7 +123,6 @@ export const appointmentsQuery = (filter: AppointmentFilter) =>
   });
 
 export const NO_APPOINTMENT_FILTER: AppointmentFilter = {status: '', type: '', search: ''};
-export const MAGIC_SLOT_FILTER: AppointmentFilter = {status: '', type: 'MAGIC_SLOT', search: ''};
 
 /** One appointment with everything the edit drawer needs. */
 export const appointmentQuery = (id: number) =>
@@ -153,7 +153,7 @@ export const bookingsQuery = (filter: BookingFilter) =>
   });
 
 /** The bookings calendar: one visible range (a month grid, a week or a day), in the admin's zone. */
-export const bookingCalendarQuery = (range: {from: string; to: string; tz: string; type: BookingFilter['type']}) =>
+export const bookingCalendarQuery = (range: {from: string; to: string; tz: string}) =>
   queryOptions({
     queryKey: ['bookings', 'calendar', range],
     queryFn: () => bookingApi.calendar(range),
@@ -172,7 +172,6 @@ export const defaultBookingFilter = (): BookingFilter => ({
   from: '',
   to: '',
   search: '',
-  type: '',
   status: '',
   tz: browserTimeZone(),
   hostId: '',
@@ -180,7 +179,7 @@ export const defaultBookingFilter = (): BookingFilter => ({
 });
 
 /**
- * The Bookings screen's view: a status tab, a date window, search and type. It maps onto the
+ * The Bookings screen's view: a status tab, a date window and search. It maps onto the
  * API's filter (`when`, `status`, …) in ONE place, so the route's loader warms the same key.
  * "Any time" means the tab's own window: upcoming for Upcoming and Pending payment, before now
  * for Past, everything for Cancelled.
@@ -193,7 +192,6 @@ export interface BookingView {
   from: string;
   to: string;
   search: string;
-  type: BookingFilter['type'];
   /** One host's bookings only (their id), '' = everyone's. */
   hostId: string;
   /** Only what waits for staff: the tab doesn't apply then. */
@@ -211,7 +209,7 @@ const TAB_FILTER: Record<BookingTab, {when: BookingFilter['when']; status: Booki
   past: {when: 'past', status: ''},
   cancelled: {when: 'all', status: 'CANCELLED'},
 };
-export const defaultBookingView = (tab: BookingTab = 'upcoming', needs: BookingView['needs'] = ''): BookingView => ({tab, date: 'any', from: '', to: '', search: '', type: '', hostId: '', needs});
+export const defaultBookingView = (tab: BookingTab = 'upcoming', needs: BookingView['needs'] = ''): BookingView => ({tab, date: 'any', from: '', to: '', search: '', hostId: '', needs});
 export const bookingFilterOf = (view: BookingView): BookingFilter => {
   // A refund may be owed on a booking long past; a missing host only matters for one still to come.
   const base = view.needs ? ({when: 'all', status: ''} as const) : TAB_FILTER[view.tab];
@@ -222,7 +220,6 @@ export const bookingFilterOf = (view: BookingView): BookingFilter => {
     from: view.date === 'range' ? view.from : '',
     to: view.date === 'range' ? view.to : '',
     search: view.search,
-    type: view.type,
     hostId: view.hostId,
     needs: view.needs,
   };
@@ -295,6 +292,9 @@ export const bookingSettingsQuery = queryOptions({
   queryFn: () => bookingApi.settings(),
 });
 
+/** The owner's own texts nobody wrote in this language yet. */
+export const textsToWriteQuery = (language: Lang) => queryOptions({queryKey: ['own-texts', language], queryFn: () => bookingApi.textsToWrite(language), staleTime: 0});
+
 /** What "Correct a text" looks through: read when somebody looks for one. */
 export const translationsQuery = (language: Lang) =>
   queryOptions({
@@ -303,6 +303,9 @@ export const translationsQuery = (language: Lang) =>
   });
 
 /** Where the site owner's own booking emails go: only for who may change the settings. */
+/** The bigger tools that are on (Booking settings › More tools). */
+export const extrasQuery = queryOptions({queryKey: ['booking-settings', 'extras'], queryFn: () => bookingApi.extras(), staleTime: 60_000});
+
 export const ownerSettingsQuery = queryOptions({
   queryKey: ['booking-settings', 'owner'],
   queryFn: () => bookingApi.ownerSettings(),
@@ -366,10 +369,10 @@ export const hostProfileQuery = (hostId: number | null) =>
     queryFn: () => bookingApi.hostProfile(hostId ?? undefined),
   });
 
-/** Active users, for the host picker (first page: the site's staff are few). */
+/** Who hosts here or could, for the host pickers: all of them, and no clients. */
 export const hostsQuery = queryOptions({
   queryKey: ['users', 'hosts'],
-  queryFn: () => read<UsersPage>(api.admin.users.$get({query: {before: '', email: '', status: 'active'}})),
+  queryFn: async () => ({users: (await bookingApi.hostPeople()).items}),
   staleTime: 60_000,
 });
 
@@ -400,6 +403,9 @@ export const automationsQuery = (appointmentId: number | null) =>
     queryFn: () => bookingApi.automations(appointmentId),
   });
 
+/** For how many services the built-in emails with a switch are on. */
+export const builtInEmailsQuery = queryOptions({queryKey: ['automations', 'built-in'], queryFn: () => bookingApi.builtInEmails()});
+
 /** An appointment's active single-use links (bounded by the cap: one page). Never cached past the drawer. */
 export const oneOffLinksQuery = (appointmentId: number) =>
   queryOptions({
@@ -421,12 +427,21 @@ export const pollFreeQuery = (days: {from: string; to: string; tz: string}, dura
 /** The rooms I have open now, without a booking. */
 export const roomsQuery = queryOptions({queryKey: ['rooms'], queryFn: () => bookingApi.rooms(), staleTime: 0});
 
+/** Whether this site has live updates (the owner's Realtime pack). Asked once, before connecting: without it nothing would answer. */
+export const liveUpdatesQuery = queryOptions({
+  queryKey: ['live-updates'],
+  queryFn: () => siteFetch('/site-api/realtime/token', {method: 'POST'}).then(res => res.ok, () => false),
+  staleTime: Infinity,
+  retry: false,
+});
+
 /** Whether this person is available now, and who asks. Asked again and again only while they are (it also says they are there). */
 export const connectQuery = queryOptions({
   queryKey: ['connect'],
   queryFn: () => bookingApi.connect(),
   staleTime: 60_000,
-  refetchInterval: q => (q.state.data?.until ? CONNECT_LIMITS.askSec * 1000 : false),
+  // The slow question also says they are still there; an event (connect-now.tsx) brings the news at once.
+  refetchInterval: q => (q.state.data?.until ? (connectRealtime().status() === 'open' ? CONNECT_LIMITS.liveSec : CONNECT_LIMITS.askSec) * 1000 : false),
   refetchIntervalInBackground: true,
 });
 export const waitingQuery = (appointmentId: number) => queryOptions({queryKey: ['waiting', appointmentId], queryFn: () => bookingApi.waiting(appointmentId), staleTime: 0});
@@ -472,6 +487,13 @@ export const popularTimesQuery = (f: AnalyticsFilter) =>
     queryFn: () => bookingApi.popularTimes(f).then(r => r.popular),
   });
 
+/** Bookings by the campaign tags of the link they came through, for the same range and filters. */
+export const campaignsQuery = (f: AnalyticsFilter) =>
+  queryOptions({
+    queryKey: ['analytics', 'campaigns', f.from, f.to, f.appointmentId ?? 0, f.hostId ?? 0],
+    queryFn: () => bookingApi.campaigns(f).then(r => r.campaigns),
+  });
+
 /** What clients gave the visits of the same range and filters. */
 export const ratingsQuery = (f: AnalyticsFilter) =>
   queryOptions({
@@ -515,6 +537,10 @@ export const payLinksQuery = (show: string) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
+/** The switch of the text reminders, its keys and its last problem (the card under the booking emails). */
+export const textRemindersQuery = queryOptions({queryKey: ['text-reminders'], queryFn: () => bookingApi.textReminders()});
+/** Coupons that weren't stopped, and the services one can be for (the Payments screen). */
+export const couponsQuery = queryOptions({queryKey: ['coupons'], queryFn: () => bookingApi.coupons()});
 /** Packages of prepaid visits (the Payments screen), what one can cover, who bought it, and one that was bought. */
 export const packagesQuery = queryOptions({queryKey: ['packages', 'list'], queryFn: () => bookingApi.packages()});
 export const packageServicesQuery = queryOptions({queryKey: ['packages', 'services'], queryFn: () => bookingApi.packageServices()});

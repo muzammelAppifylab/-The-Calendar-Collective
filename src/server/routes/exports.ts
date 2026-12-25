@@ -2,7 +2,7 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {EXPORT_KINDS, type ExportKind, type ExportStatus} from '../../lib/exports';
+import {type DirectExport, EXPORT_KINDS, type ExportKind, type ExportStatus} from '../../lib/exports';
 import {audit} from '../../platform/auth';
 import {sendJob} from '../../platform/background';
 import type {PrismaClient} from '../../platform/db';
@@ -15,6 +15,7 @@ import {
   type ExportRow,
   EXPORTS_LIST,
   exportFileName,
+  exportNow,
   hostedAppointments,
   loadExport,
   newestExport,
@@ -22,6 +23,7 @@ import {
 } from '../exports';
 import {PERMISSIONS} from '../permissions';
 import {groupReach, reachKey} from '../reach';
+import {overLimit, tooMany} from './bookings';
 import {parseAdminFilter} from '../booking-queries';
 import {parseContactFilter} from '../contact-queries';
 
@@ -29,6 +31,7 @@ import {parseContactFilter} from '../contact-queries';
  * CSV exports of the Bookings and Contacts lists, and of who comes to an event (docs/CALENDLY-PARITY-DESIGN.md step 2.9; docs/API.md; the job:
  * src/server/exports.ts).
  *
+ *   POST /site-api/exports/now            {kind, filter}  → {file | null}: a small list at once, nothing stored; null = use the job
  *   POST /site-api/exports                {kind, filter}  → 202 {export}: the file is made by a job
  *   GET  /site-api/exports/latest?kind=    {export | null}: the requester's newest one of that kind
  *   GET  /site-api/exports/:id             {export}
@@ -85,7 +88,6 @@ const startBody = validator('json', (value, c) => {
   const filter: Record<string, string> = {when: parsed.when, tz: parsed.tz};
   if (parsed.when === 'range') Object.assign(filter, {from: parsed.from, to: parsed.to});
   if (parsed.status) filter.status = parsed.status;
-  if (parsed.type) filter.type = parsed.type;
   if (parsed.appointmentId) filter.appointmentId = String(parsed.appointmentId);
   if (parsed.hostId) filter.hostId = String(parsed.hostId);
   if (parsed.needs) filter.needs = parsed.needs;
@@ -118,16 +120,35 @@ export const exportJobDeps = {send: sendJob};
 
 const guards = [withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_EXPORT, {orOwn: true}), withDb] as const;
 
+/** What the viewer may export of this list now, or the answer that refuses it. */
+async function mayExport(c: Context, db: PrismaClient, me: number, kind: ExportKind, filter: Record<string, string>) {
+  const [scope, full] = await Promise.all([exportScope(c), can(c, PERMISSIONS.BOOKING_EMAILS)]);
+  if (scope === 'none') return c.json(problem('forbidden', 'You do not have access to this.'), 403);
+  const event = kind === 'event' ? await db.event.findFirst({where: {id: Number(filter.eventId), ...(scope === 'all' ? {} : {createdById: me})}, select: {slug: true}}) : null;
+  if (kind === 'event' && !event) return c.json(problem('not_found', 'No such event.'), 404);
+  return {scope, full, fileName: exportFileName(kind, new Date(), event?.slug)};
+}
+
 export const exportRoutes = new Hono()
+  .post('/now', ...guards, startBody, async c => {
+    const {kind, filter} = c.req.valid('json');
+    const me = c.var.viewer.id!;
+    const may = await mayExport(c, c.var.db, me, kind, filter);
+    if (may instanceof Response) return may;
+    if (await overLimit(c, c.var.db, {kind: 'export', account: me})) return tooMany(c);
+    const file = await exportNow(c.var.db, {userId: me, kind, filter, scope: may.scope, fullEmails: may.full, fileName: may.fileName});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({file} satisfies DirectExport);
+  })
+
   // The guards first: a signed-out caller gets 401 and someone without the permission 403, whatever the body.
   .post('/', ...guards, startBody, async c => {
     const {kind, filter} = c.req.valid('json');
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const [scope, full] = await Promise.all([exportScope(c), can(c, PERMISSIONS.BOOKING_EMAILS)]);
-    if (scope === 'none') return c.json(problem('forbidden', 'You do not have access to this.'), 403);
-    const event = kind === 'event' ? await db.event.findFirst({where: {id: Number(filter.eventId), ...(scope === 'all' ? {} : {createdById: me})}, select: {slug: true}}) : null;
-    if (kind === 'event' && !event) return c.json(problem('not_found', 'No such event.'), 404);
+    const may = await mayExport(c, db, me, kind, filter);
+    if (may instanceof Response) return may;
+    const {scope, full} = may;
     // ONE statement: a running export past its time is marked failed, then the new one is saved unless one is
     // still running (the partial unique index decides, even for two requests in the same instant) or ten were
     // made in the last hour.
@@ -138,7 +159,7 @@ export const exportRoutes = new Hono()
         RETURNING "id"
       )
       INSERT INTO "booking_exports" ("user_id", "kind", "filter", "scope", "full_emails", "file_name")
-      SELECT ${me}, ${kind}, ${JSON.stringify(filter)}::jsonb, ${scope}, ${full}, ${exportFileName(kind, new Date(), event?.slug)}
+      SELECT ${me}, ${kind}, ${JSON.stringify(filter)}::jsonb, ${scope}, ${full}, ${may.fileName}
       WHERE (SELECT count(*) FROM stale) >= 0
         AND (SELECT count(*) FROM "booking_exports" e WHERE e."user_id" = ${me} AND e."created_at" > now() - interval '1 hour') < ${PER_HOUR}
       ON CONFLICT ("user_id") WHERE "status" = 'running' DO NOTHING

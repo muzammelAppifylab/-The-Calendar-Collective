@@ -54,20 +54,30 @@ export const TRIGGER_LABELS: Record<Trigger, string> = {
 
 /** What the offset means for each trigger (`at_start` has none). */
 export const OFFSET_LABELS: Record<Trigger, string | null> = {
-  booked: 'Minutes after the booking',
-  before_start: 'Minutes before the start',
+  booked: 'How long after the booking',
+  before_start: 'How long before the start',
   at_start: null,
-  rescheduled: 'Minutes after the change',
-  ended: 'Minutes after the end',
-  cancelled: 'Minutes after the cancellation',
-  no_show: 'Minutes after it is marked',
-  requested: 'Minutes after the request',
-  approved: 'Minutes after the approval',
-  declined: 'Minutes after the answer',
-  paid: 'Minutes after the payment',
-  refund_owed: 'Minutes after the cancellation',
-  guests_changed: 'Minutes after the change',
+  rescheduled: 'How long after the change',
+  ended: 'How long after the end',
+  cancelled: 'How long after the cancellation',
+  no_show: 'How long after it is marked',
+  requested: 'How long after the request',
+  approved: 'How long after the approval',
+  declined: 'How long after the answer',
+  paid: 'How long after the payment',
+  refund_owed: 'How long after the cancellation',
+  guests_changed: 'How long after the change',
 };
+
+/** The offset is typed in one of these, and stored in minutes. */
+export const OFFSET_UNITS = [
+  {label: 'minutes', minutes: 1},
+  {label: 'hours', minutes: 60},
+  {label: 'days', minutes: 1440},
+] as const;
+
+/** The biggest unit that says these minutes in a whole number: 120 is 2 hours. */
+export const offsetUnit = (minutes: number): number => (minutes > 0 ? ([1440, 60].find(u => minutes % u === 0) ?? 1) : 1);
 
 /** Limits, the same in the validator, the CHECK constraints and the form. */
 export const AUTOMATION_LIMITS = {
@@ -91,16 +101,16 @@ export const AUTOMATION_LIMITS = {
   addressLabel: 60,
 } as const;
 
-/** The `{{tags}}` a subject or body may hold, with what each becomes (the dashboard's help list). */
+/** The `{{tags}}` a subject or body may hold: what each is called in the editor's “Insert” list, and what it becomes. */
 export const VARIABLES = [
-  {name: 'invitee_name', help: 'The guest’s full name', sample: 'Maria Lopez'},
-  {name: 'invitee_first_name', help: 'The guest’s first name', sample: 'Maria'},
-  {name: 'event', help: 'The appointment’s title', sample: 'Intro call'},
-  {name: 'when', help: 'Date and time, in the reader’s time zone', sample: 'Monday, November 2, 2026 at 9:30 AM (Europe/London)'},
-  {name: 'duration', help: 'How long it is', sample: '30 minutes'},
-  {name: 'location', help: 'Where, or how to join', sample: 'Join: use the Join link in your confirmation email.'},
-  {name: 'host_name', help: 'Who it is with (every host of a group meeting)', sample: 'Sam Rivera'},
-  {name: 'booking_url', help: 'The appointment’s booking page (to book again)', sample: 'https://example.com/book/intro-call/'},
+  {name: 'invitee_name', label: 'Client’s full name', sample: 'Maria Lopez'},
+  {name: 'invitee_first_name', label: 'Client’s first name', sample: 'Maria'},
+  {name: 'event', label: 'Service', sample: 'Intro call'},
+  {name: 'when', label: 'Date and time', sample: 'Monday, November 2, 2026 at 9:30 AM (Europe/London)'},
+  {name: 'duration', label: 'Length', sample: '30 minutes'},
+  {name: 'location', label: 'Place, or how to join', sample: 'Join: use the Join link in your confirmation email.'},
+  {name: 'host_name', label: 'Host', sample: 'Sam Rivera'},
+  {name: 'booking_url', label: 'Link to book again', sample: 'https://example.com/book/intro-call/'},
 ] as const;
 export type VariableName = (typeof VARIABLES)[number]['name'];
 const VARIABLE_NAMES: ReadonlySet<string> = new Set(VARIABLES.map(v => v.name));
@@ -148,6 +158,9 @@ export type Condition =
   | {kind: 'not_rebooked'};
 export type ConditionKind = Condition['kind'];
 
+/** An email that brings a client back is marketing: it goes only to who said yes to news, with a way to stop it (docs/agent/email.md). */
+export const bringsBack = (rule: {recipient: string; conditions: readonly {kind: string}[]}): boolean => rule.recipient === 'guest' && rule.conditions.some(c => c.kind === 'not_rebooked');
+
 export const CONDITION_LABELS: Record<ConditionKind, string> = {
   service: 'It is one of these services',
   host: 'It is with one of these hosts',
@@ -179,7 +192,7 @@ export function parseConditions(raw: unknown, one: boolean): {conditions: Condit
     switch (v.kind) {
       case 'service': {
         const list = ids(v.ids);
-        if (one) return {error: 'This automation is for one service already.'};
+        if (one) return {error: 'This email is for one service already.'};
         if (!list) return {error: 'Choose at least one service.'};
         made = {kind: 'service', ids: list};
         break;
@@ -214,7 +227,7 @@ export function parseConditions(raw: unknown, one: boolean): {conditions: Condit
       case 'answer': {
         const id = ids([v.questionId]);
         const value = typeof v.value === 'string' ? v.value.trim() : '';
-        if (!one) return {error: 'Answers can be checked in an automation of one service only.'};
+        if (!one) return {error: 'Answers can be checked in an email of one service only.'};
         if (!id) return {error: 'Choose a question.'};
         if (!value || value.length > L.conditionText) return {error: `Write the answer to look for, at most ${L.conditionText} characters.`};
         made = {kind: 'answer', questionId: id[0]!, is: v.is !== false, value};
@@ -335,6 +348,52 @@ export const DEFAULT_TEXTS: Record<'guest' | 'host', {subject: string; body: str
     body: '{{event}} with {{invitee_name}}\nWhen: {{when}}\n{{location}}',
   },
 };
+
+const facts = 'When: {{when}}\n{{location}}';
+const toGuest = (subject: string, ...lines: string[]) => ({subject, body: `Hi {{invitee_name}},\n\n${lines.join('\n')}`});
+const again = 'You can book another time any day.\n{{booking_url}}';
+const toHost = (what: string) => ({subject: `${what}: {{event}} with {{invitee_name}}`, body: DEFAULT_TEXTS.host.body});
+
+/**
+ * What a new automation starts with, by who gets it and when (a fixed address reads what a host does). While nobody rewrote
+ * a client's, each reads it in their own language: `ruleText` (src/server/automations.ts) says the same in all of them.
+ */
+export const READY_TEXTS: Record<'guest' | 'host', Record<Trigger, {subject: string; body: string}>> = {
+  guest: {
+    booked: toGuest('Your booking: {{event}}', 'Thank you for booking {{event}}.', facts),
+    before_start: DEFAULT_TEXTS.guest,
+    at_start: toGuest('Starting now: {{event}}', 'Your booking starts now: {{event}}.', '{{location}}'),
+    ended: toGuest('Thank you: {{event}}', 'Thank you for coming to {{event}}.'),
+    rescheduled: toGuest('Rescheduled: {{event}}', 'Your booking for {{event}} is now on {{when}}.', '{{location}}'),
+    cancelled: toGuest('Cancelled: {{event}}', 'Your booking for {{event}} on {{when}} is cancelled.', again),
+    no_show: toGuest('We missed you: {{event}}', 'You were marked as not attending {{event}} on {{when}}.', again),
+    requested: toGuest('Request sent: {{event}}', 'Your request is with the host. It is not booked yet: you get an email as soon as they answer.'),
+    approved: toGuest('Confirmed: {{event}}', 'Your booking is confirmed.', facts),
+    declined: toGuest('Not booked: {{event}}', 'The host can’t take your request for {{event}} on {{when}}.', again),
+    paid: toGuest('Payment received: {{event}}', 'We have received your payment for {{event}}. Thank you!', facts),
+    refund_owed: toGuest('Cancelled: {{event}}', 'Your booking for {{event}} on {{when}} is cancelled.', 'Your payment will be refunded.'),
+    guests_changed: toGuest('Your booking: {{event}}', 'The guest list of your booking has changed: {{event}}.', facts),
+  },
+  host: {
+    booked: toHost('New booking'),
+    before_start: DEFAULT_TEXTS.host,
+    at_start: toHost('Starting now'),
+    ended: toHost('Finished'),
+    rescheduled: toHost('Rescheduled'),
+    cancelled: toHost('Cancelled'),
+    no_show: toHost('No-show'),
+    requested: toHost('New request'),
+    approved: toHost('Approved'),
+    declined: toHost('Declined'),
+    paid: toHost('Paid'),
+    refund_owed: toHost('Refund owed'),
+    guests_changed: toHost('Guest list changed'),
+  },
+};
+/** One of our own texts for clients, untouched: every language has it already. */
+export const isReadyText = (field: 'subject' | 'body', text: string) => TRIGGERS.some(trigger => READY_TEXTS.guest[trigger][field] === text);
+
+export const readyText = (trigger: Trigger, recipient: Recipient) => READY_TEXTS[recipient === 'guest' ? 'guest' : 'host'][trigger];
 
 /** One rule, as the Site API answers it. */
 export interface AutomationRule {

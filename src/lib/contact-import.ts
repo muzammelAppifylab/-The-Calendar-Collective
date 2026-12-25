@@ -10,7 +10,8 @@ export const IMPORT_LIMITS = {
   /** The file. */
   bytes: 2 * 1024 * 1024,
   rows: 5000,
-  columns: 40,
+  /** Calendly's list of meetings has over 50: ten questions with their answers alone are 20. */
+  columns: 80,
   /** One part: rows, and characters of its JSON in UTF-8 bytes. */
   partRows: 200,
   partBytes: 48 * 1024,
@@ -36,7 +37,8 @@ export interface ImportResult {
   unused: string[];
 }
 
-export type CsvFile = {header: string[]; rows: {line: number; cells: string[]}[]; skipped: {line: number; reason: string}[]} | {error: string};
+/** `columns`: the file is fine, but which column holds the email address has to be told (`readImportFile`'s `names`). */
+export type CsvFile = {header: string[]; rows: {line: number; cells: string[]}[]; skipped: {line: number; reason: string}[]} | {error: string; columns?: string[]};
 
 /** The records of a CSV text (RFC 4180: quotes, line breaks in them), with the line each starts on. `,`, `;` or tab. */
 export function parseCsv(text: string): {line: number; cells: string[]}[] | null {
@@ -91,12 +93,17 @@ export const importCell = (value: unknown): string => cleanLine(cleanLine(value)
 
 export type ImportColumn = 'name' | 'firstName' | 'lastName' | 'email' | 'phone' | 'company';
 
+/**
+ * "Invitee …" and "Text Reminder Number" are Calendly's names in its file of meetings
+ * (calendly.com/help/how-to-import-missing-data-from-calendly-into-salesforce); "Invitee Phone…" is a guess. Its "User Name"
+ * and "User Email" are the host's: never a contact.
+ */
 const NAMES: Record<ImportColumn, string[]> = {
-  name: ['name', 'full name', 'contact name'],
-  firstName: ['first name', 'firstname', 'given name'],
-  lastName: ['last name', 'lastname', 'surname', 'family name'],
-  email: ['email', 'e-mail', 'email address', 'e-mail address', 'mail'],
-  phone: ['phone', 'phone number', 'mobile', 'mobile phone', 'telephone', 'tel'],
+  name: ['name', 'full name', 'contact name', 'invitee name', 'invitee full name'],
+  firstName: ['first name', 'firstname', 'given name', 'invitee first name'],
+  lastName: ['last name', 'lastname', 'surname', 'family name', 'invitee last name'],
+  email: ['email', 'e-mail', 'email address', 'e-mail address', 'mail', 'invitee email', 'invitee email address'],
+  phone: ['phone', 'phone number', 'mobile', 'mobile phone', 'telephone', 'tel', 'text reminder number', 'invitee phone', 'invitee phone number'],
   company: ['company', 'company name', 'organisation', 'organization', 'business'],
 };
 
@@ -117,18 +124,44 @@ export function mapColumns<F extends {id: number; name: string}>(header: string[
   return {columns, own, unused};
 }
 
+/** The names a column can be given on the screen, for a file that calls them something else. */
+export const COLUMN_NAMES = ['Email', 'Name', 'First name', 'Last name', 'Phone', 'Company'] as const;
+
+/** What each column is taken for, as a name of ours or of an own field; '' = not used. */
+export function columnNames(header: string[], fields: {id: number; name: string}[]): string[] {
+  const {columns, own} = mapColumns(header, fields);
+  const ours: Record<ImportColumn, string> = {email: 'Email', name: 'Name', firstName: 'First name', lastName: 'Last name', phone: 'Phone', company: 'Company'};
+  return header.map((_, at) => {
+    const known = (Object.keys(columns) as ImportColumn[]).find(key => columns[key] === at);
+    return known ? ours[known] : (own.find(o => o.at === at)?.field.name ?? '');
+  });
+}
+
+/** A file to start from: the columns, the owner's fields too, and one person. */
+export function sampleFile(fields: {name: string}[]): string {
+  const cell = (value: string) => (/[",\n;\t]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+  const row = (cells: string[]) => cells.map(cell).join(',');
+  const none = fields.map(() => '');
+  // The mark in front makes Excel read it as UTF-8.
+  return `\uFEFF${row(['Name', 'Email', 'Phone', 'Company', ...fields.map(f => f.name)])}\r\n${row(['Maria Lopez', 'maria@example.com', '+44 20 7946 0000', 'Acme Ltd', ...none])}\r\n`;
+}
+
 const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-/** The file as rows to send, or why it can't be used. An address that comes twice counts once: the first row. */
-export function readImportFile(text: string): CsvFile {
+/**
+ * The file as rows to send, or why it can't be used. An address that comes twice counts once: the first row.
+ * `names`: what somebody said each column is, instead of the names in the file ('' = leave it out).
+ */
+export function readImportFile(text: string, names?: string[]): CsvFile {
   const records = parseCsv(text);
   if (!records) return {error: 'This file has a quote that is never closed. Save it again as CSV and retry.'};
   if (!records.length) return {error: 'This file is empty.'};
   const [first, ...rest] = records;
-  const header = first!.cells.map(cell => importCell(cell).slice(0, L.fieldValue));
+  const called = first!.cells.map(cell => importCell(cell).slice(0, L.fieldValue));
+  const header = names ? called.map((_, at) => names[at] ?? '') : called;
   if (header.length > IMPORT_LIMITS.columns) return {error: `This file has more than ${IMPORT_LIMITS.columns} columns. Remove the ones you don’t need.`};
   const emailAt = mapColumns(header, []).columns.email;
-  if (emailAt === undefined) return {error: 'This file has no “Email” column. The first row must name the columns: Name, Email, Phone, Company.'};
+  if (emailAt === undefined) return {error: 'This file has no “Email” column. Say which column holds the email addresses.', columns: called};
   if (!rest.length) return {error: 'This file has column names but no people.'};
   if (rest.length > IMPORT_LIMITS.rows) return {error: `This file has ${rest.length.toLocaleString('en')} people. Import at most ${IMPORT_LIMITS.rows.toLocaleString('en')} at a time.`};
   const seen = new Map<string, number>();

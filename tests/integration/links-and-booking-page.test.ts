@@ -138,6 +138,11 @@ describe.skipIf(!DATABASE_URL)('links and booking page (integration, real Postgr
     expect((await put(owner, {bookingTheme: 'DARK', wordHost: ' Coach ', wordEvent: 'Session'})).status).toBe(200);
     expect((await visitor().get('/site-api/booking-settings')).json.settings).toMatchObject({bookingTheme: 'DARK', wordHost: 'Coach', wordGuest: null, wordEvent: 'Session'});
     expect((await put(owner, {wordHost: ''})).json.settings).toMatchObject({wordHost: null, wordEvent: 'Session'});
+    // One of the six ready colours, or the site's own.
+    for (const wrong of [0, 7, 1.5, 'red']) expect((await put(owner, {bookingAccent: wrong})).json.fields, String(wrong)).toHaveProperty('bookingAccent');
+    expect((await put(owner, {bookingAccent: 3})).json.settings).toMatchObject({bookingAccent: 3, bookingTheme: 'DARK'});
+    expect((await visitor().get('/site-api/booking-settings')).json.settings).toMatchObject({bookingAccent: 3});
+    expect((await put(owner, {bookingAccent: null})).json.settings).toMatchObject({bookingAccent: null});
   });
 
   describe('banner', () => {

@@ -1,14 +1,14 @@
 ---
 /**
- * `/embed/<slug>/`: the Magic Slot shown inside OTHER websites (docs/design/DESIGN-SYSTEM.md › 6.11,
- * docs/API.md "Magic Slot embed"). A bare page (no site header or footer): the appointment's
+ * `/embed/<slug>/`: a service shown inside OTHER websites (docs/design/DESIGN-SYSTEM.md › 6.11,
+ * docs/API.md "Embed"). A bare page (no site header or footer): the appointment's
  * head, the month calendar and the day's times, and "Booked with <the site's name>".
  *
  * Query (all optional, anything else ignored):
  * - `mode=inline|pill`: inline (default) shows the calendar; pill shows a "Book a time" button
  *   that opens the calendar in a dialog (the dashboard preview uses it; host sites use
  *   `/embed.js`, which draws the pill on their own page and opens this page inline).
- * - `accent=1…6` (or `tag-1…6`): one of the six accent presets, never a free colour.
+ * - `accent=1…6` (or `tag-1…6`): one of the six accent presets, never a free colour; without it the owner's main colour.
  * - `theme=light|dark` forces a theme; anything else follows the visitor.
  * - `utm_…`, `name=`, `email=`, `a1=` …: fill the form in, here or on the booking page (src/lib/booking-page.ts `linkValues`).
  * - `text=`: the pill's words (trimmed, at most 40 characters; default "Book a time").
@@ -33,7 +33,7 @@ import LanguageSelect from '../../components/booking/LanguageSelect.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
 import {SITE} from '../../content/site';
 import {type BookingSettings, durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
-import {bookingData} from '../../lib/booking-page';
+import {accentClass, bookingData} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {absoluteUrl} from '../../lib/seo';
@@ -70,13 +70,14 @@ if (!appointment) Astro.response.status = missing ? 404 : 503;
 // its link only: no shared cache may keep or replay it.
 const unlisted = appointment?.visibility === 'UNLISTED';
 Astro.response.headers.set('Cache-Control', appointment && !unlisted && !personal ? 'public, max-age=60' : unlisted || personal ? 'private, no-store' : 'no-store');
-// Any website may show this page in a frame (see FRAMING above). This path only.
-Astro.response.headers.set('Content-Security-Policy', 'frame-ancestors *');
+// Any website may show this page in a frame (see FRAMING above). This path only. Added to Astro's own policy
+// (`security.csp`): a `Content-Security-Policy` header set here is replaced by it.
+Astro.csp?.insertDirective('frame-ancestors *');
 
 const params = Astro.url.searchParams;
 const theme = ['light', 'dark'].includes(params.get('theme') ?? '') ? params.get('theme')! : undefined;
 const accentN = /^(?:tag-)?([1-6])$/.exec(params.get('accent') ?? '')?.[1];
-const accent = accentN ? `ms-accent-tag-${accentN}` : '';
+const accent = accentClass(accentN ? Number(accentN) : own?.bookingAccent);
 const pill = params.get('mode') === 'pill';
 const text =
   (params.get('text') ?? '')

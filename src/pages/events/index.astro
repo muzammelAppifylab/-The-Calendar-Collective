@@ -39,7 +39,7 @@ if (!events.length) {
 
 {
   events.length > 0 ? (
-    <Base site={site} viewer={viewer} title={t('event.title')} description={t('event.description')} bare={!language.plain} privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
+    <Base site={site} viewer={viewer} title={t('event.title')} description={t('event.description')} bare={!language.plain} privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">

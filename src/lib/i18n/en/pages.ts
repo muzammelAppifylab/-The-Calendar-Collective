@@ -16,7 +16,6 @@ export const pages = {
   'word.when': 'When',
   'word.where': 'Where',
   'word.with': 'With',
-  'kind.magic': 'Magic Slot',
   'kind.group': 'Group session',
   'kind.one': 'One-to-one',
 
@@ -56,6 +55,9 @@ export const pages = {
   'form.nameLabel': 'Your name',
   'form.yourEmail': 'Your email',
   'unfinished.offer': 'Email me once if I don’t finish booking.',
+  'text.me': 'Text me a reminder',
+  'text.number': 'Mobile number',
+  'text.hint': 'With your country code, like +44. Answer STOP to a text to stop them. Your phone company may charge for texts.',
   'news.default': 'Email me news and offers. I can stop them at any time.',
 
   'package.title': 'You have prepaid visits',
@@ -74,6 +76,9 @@ export const pages = {
   'pay.later': 'Nothing to pay now: you pay at the location.',
   'pay.how': 'How would you like to pay?',
   'pay.toPay': 'To pay at the location: {amount}',
+  'coupon.have': 'I have a code',
+  'coupon.label': 'Code',
+  'coupon.use': 'Use code',
 
   'guests.add': 'Add guests',
   'guests.emails': 'Guest emails',

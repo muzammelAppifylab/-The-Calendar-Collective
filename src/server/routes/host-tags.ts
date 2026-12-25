@@ -5,11 +5,14 @@ import {validator} from 'hono/validator';
 
 import type {Prisma} from '../../generated/prisma/client';
 import {type HostTag, type MatchDetail, type MatchSettings, NOBODY, type Nobody, sameTag, TAG_LIMITS as L, type TagInput} from '../../lib/host-tags';
+import {BOOKING_LIMITS as B} from '../../lib/booking';
+import {lockedKeys} from '../../lib/managed';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {refuseDemo} from '../demo-guard';
 import {hostPeople} from '../host-people';
+import {copyOf, managedSelect} from '../managed';
 import {canMatch, matchSelect} from '../match';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, readReachOf, servicesOfWho} from '../reach';
@@ -25,6 +28,7 @@ import {clearAddresses, questionOf, questionSelect} from './appointments';
  *   PUT    /site-api/host-tags/:id         the same, whole
  *   DELETE /site-api/host-tags/:id         refused while a routing form asks for it
  *   GET    /site-api/host-tags/match/:id   how service :id matches, and what it could match by
+ *   POST   /site-api/host-tags/match/:id/ask {kind}: makes the question from the list ("Which language…?"), and matches by it
  *   PUT    /site-api/host-tags/match/:id   {match: {questionId, kind, nobody, text} | null}
  *
  * The list is for whoever manages every host's page; a service's matching for whoever manages the service.
@@ -87,6 +91,15 @@ const matchBody = validator('json', (value, c) => {
   const {match, fields} = parseMatch(value);
   return Object.keys(fields).length ? c.json(invalid(fields), 422) : {match};
 });
+
+const askBody = validator('json', (value, c) => {
+  const raw = objectOf(value).kind;
+  const kind = typeof raw === 'string' ? raw.trim() : '';
+  return kind && kind.length <= L.kind ? {kind} : c.json(invalid({kind: 'Choose what to ask.'}), 422);
+});
+/** For whoever has no wish: no tag has this name, so anybody fits. */
+const NO_WISH = 'No preference';
+const questionFor = (kind: string) => (sameTag(kind, 'language') ? 'Which language would you like?' : `Which ${kind.toLowerCase()} do you need?`);
 
 const size = bodyLimit({maxSize: 32 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)});
 const read = [withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.HOST_PROFILE_MANAGE), withDb] as const;
@@ -183,6 +196,43 @@ export const hostTagRoutes = new Hono()
       clearAddresses([done]),
       audit(db, {actorUserId: c.var.viewer.id, action: 'appointment_match_changed', target: ['appointment', id], meta: match ? {on: true, kind: match.kind, nobody: match.nobody} : {on: false}}),
     ]);
+    const detail = await matchDetail(db, where);
+    return detail ? c.json(detail) : noService(c);
+  })
+
+  // The question made from the list, so nobody types a name twice. One that offers exactly these already is used.
+  .post('/match/:id/ask', size, askBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const {kind: asked} = c.req.valid('json');
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    if (!id) return noService(c);
+    const where = {id, assignment: {in: ['ROUND_ROBIN', 'FIXED_ROTATING']}, ...servicesOfWho(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE))};
+    const done = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "appointments" WHERE "id" = ${id} FOR NO KEY UPDATE`;
+      const row = await tx.appointment.findFirst({where, select: {...serviceSelect, ...managedSelect, questions: {select: {...questionSelect, position: true}, orderBy: {position: 'asc'}, take: 50}}});
+      if (!row) return 'gone' as const;
+      const tags = await tx.hostTag.findMany({where: {kind: await kindOf(tx, asked)}, select: {kind: true, name: true}, orderBy: {name: 'asc'}, take: L.tags});
+      if (!tags.length) return {kind: 'Nothing on your list is of that kind.'} as Fields;
+      const {kind} = tags[0]!;
+      const names = tags.map(t => t.name);
+      let question = row.questions.map(questionOf).find(q => canMatch(q) && names.every(name => q.options.some(option => sameTag(option, name))))?.id;
+      if (!question) {
+        if (lockedKeys(copyOf(row)?.locks ?? []).has('questions')) return {kind: 'The questions of this service come from its template. Add the question there.'} as Fields;
+        if (names.length + 1 > B.questionOptions) return {kind: `A question offers at most ${B.questionOptions} choices, and ${names.length} are on your list. Add the question to the service yourself.`} as Fields;
+        if (row.questions.length >= B.questions) return {kind: `This service has ${B.questions} questions already, the most it can have.`} as Fields;
+        const made = await tx.inviteeQuestion.create({
+          data: {appointmentId: id, label: questionFor(kind), kind: 'select', required: true, choices: [...names, NO_WISH], position: (row.questions.at(-1)?.position ?? -1) + 1},
+          select: {id: true},
+        });
+        question = made.id;
+      }
+      await tx.appointment.update({where: {id}, data: {matchQuestionId: question, matchKind: kind, matchNobody: 'ANYONE', matchText: ''}, select: {id: true}});
+      return {slug: row.slug, kind};
+    });
+    if (done === 'gone') return noService(c);
+    if (!('slug' in done)) return c.json(invalid(done as Fields), 422);
+    const {slug, kind} = done as {slug: string; kind: string};
+    await Promise.all([clearAddresses([slug]), audit(db, {actorUserId: c.var.viewer.id, action: 'appointment_match_changed', target: ['appointment', id], meta: {on: true, kind, nobody: 'ANYONE'}})]);
     const detail = await matchDetail(db, where);
     return detail ? c.json(detail) : noService(c);
   })

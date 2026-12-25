@@ -21,6 +21,8 @@ export const CONTACT_LIMITS = {
   hostNote: 2000,
   name: 60,
   company: 120,
+  /** People put on a list in one go. */
+  tick: 50,
   /** Companies per page. */
   companiesPage: 50,
   /** The owner's own fields, the choices of one, and one answer. */
@@ -127,6 +129,8 @@ export interface ContactSetup {
   fields: ContactFieldDef[];
   lists: NamedItem[];
   deals: {on: boolean; stages: NamedItem[]};
+  /** Is there anything to show: a company among the people the viewer may see, a reminder of their own? */
+  has: {companies: boolean; reminders: boolean};
 }
 
 export interface ContactNote {

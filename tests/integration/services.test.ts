@@ -48,13 +48,12 @@ describe.skipIf(!DATABASE_URL)('the services list (integration, real Postgres)',
     await db.user.update({where: {id: sam}, data: {name: 'Sam Rivera'}});
   });
 
-  it('lists only live, public, standard services, with what a client needs and nothing private', async () => {
+  it('lists only live, public services, with what a client needs and nothing private', async () => {
     const paid = await make('consultation', {position: 2, locationKind: 'ONLINE', meetingUrl: 'https://meet.example.test/secret'});
     await db.appointmentPrice.create({data: {appointmentId: paid.id, priceKey: 'consult-50'}});
     await make('coaching', {position: 1, tag: 3, description: 'x'.repeat(400), locationKind: 'IN_PERSON', locationText: '1 High Street'});
     await make('draft', {status: 'DRAFT'});
     await make('secret', {visibility: 'UNLISTED'});
-    await make('embed', {type: 'MAGIC_SLOT'});
     await make('nobody', {position: 3, hostId: null});
 
     const services = await list();

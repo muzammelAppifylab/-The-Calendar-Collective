@@ -42,7 +42,7 @@ const tag = language.lang === 'en' ? undefined : t.tag;
 const signInHref = viewer.state === 'user' ? undefined : `/account/login/?next=${encodeURIComponent(Astro.url.pathname + Astro.url.search)}`;
 ---
 
-<Base site={site} viewer={viewer} title={t(state === 'booked' ? 'outcome.booked' : 'word.payment')} noindex theme={themeAttr(settings?.settings.bookingTheme)} bare={!language.plain} language={language}>
+<Base site={site} viewer={viewer} title={t(state === 'booked' ? 'outcome.booked' : 'word.payment')} noindex theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} bare={!language.plain} language={language}>
   <PaymentOutcome
     checkout={checkout}
     booking={booking}

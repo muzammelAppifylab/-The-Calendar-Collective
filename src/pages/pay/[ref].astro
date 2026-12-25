@@ -62,7 +62,7 @@ const lede = !page
 const until = page?.validUntil && open ? new Intl.DateTimeFormat(dateTag(t), {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(page.validUntil)) : null;
 ---
 
-<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} language={language}>
+<Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">{t('word.payment')}</p>

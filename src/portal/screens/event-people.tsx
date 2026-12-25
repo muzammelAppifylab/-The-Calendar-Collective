@@ -2,6 +2,7 @@ import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-que
 import {type FormEvent, useEffect, useState} from 'react';
 
 import {codeText, type EventDetail, type EventPerson, type LostReason, type PeopleFilter, readCode, ticketsText} from '../../lib/events';
+import {REFUND_HOW} from '../../lib/sales';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatTime} from '../booking-shared';
@@ -141,7 +142,7 @@ export function EventPeople({event}: {event: EventDetail}) {
               onSelect: () =>
                 void confirm({
                   title: `Cancel the ticket of ${p.name}?`,
-                  body: `They are told by email, and ${p.quantity === 1 ? 'the seat is' : 'the seats are'} free again.${p.paid ? ` They paid ${moneyText(p.paid)}: send it back in your payment provider, then mark it here.` : ''}`,
+                  body: `They are told by email, and ${p.quantity === 1 ? 'the seat is' : 'the seats are'} free again.${p.paid ? ` They paid ${moneyText(p.paid)}. ${REFUND_HOW} Then mark it here.` : ''}`,
                   confirmLabel: 'Cancel ticket',
                   cancelLabel: 'Keep it',
                   pendingLabel: 'Cancelling…',
@@ -214,7 +215,7 @@ export function EventPeople({event}: {event: EventDetail}) {
                       onClick={() =>
                         void confirm({
                           title: 'Mark this payment as refunded?',
-                          body: 'This only writes it down. Send the money back in your payment provider first.',
+                          body: `This only writes it down. ${REFUND_HOW}`,
                           confirmLabel: 'Mark refunded',
                           pendingLabel: 'Saving…',
                           tone: 'primary',

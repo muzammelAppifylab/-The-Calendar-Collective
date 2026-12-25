@@ -3,8 +3,8 @@ import {useEffect, useRef, useState} from 'react';
 
 import type {CalendarBooking} from '../../lib/booking';
 import {BOOKING_STATUS, formatTime, formatTimeRange, localDateKey, tagClass} from '../booking-shared';
-import {CALENDAR_MODES, type CalendarMode, calendarTitle, stepAnchor, visibleDays, visibleRange} from '../calendar-dates';
-import {bookingCalendarQuery, bookingSettingsQuery, type BookingView} from '../queries';
+import {CALENDAR_MODES, type CalendarMode, calendarTitle, firstMode, stepAnchor, visibleDays, visibleRange} from '../calendar-dates';
+import {bookingCalendarQuery, bookingSettingsQuery} from '../queries';
 import {Button, ErrorNote, IconButton, LoadingBlock, Notice, SegmentedControl} from '../ui';
 import {useBookingDrag} from './calendar-drag';
 
@@ -22,6 +22,8 @@ const STEP_LABELS: Record<CalendarMode, string> = {
 const MONTH_CHIPS = 3;
 /** Shorter than this: a one-line chip in the time grid. */
 const COMPACT_MIN = 45;
+/** The least a booking takes in the time grid, so its one line can be read; what starts within it goes beside it. */
+const SHOWN_MIN = 25;
 
 const weekdayShort = new Intl.DateTimeFormat(undefined, {weekday: 'short'});
 const dayLong = new Intl.DateTimeFormat(undefined, {
@@ -56,15 +58,15 @@ function useNow() {
  * list (`onOpen`). One request per visible range, at most 42 days and 500 bookings. In Week and Day a
  * booking can be dragged to another time (calendar-drag.tsx).
  */
-export function BookingCalendar({type, tz, onOpen}: {type: BookingView['type']; tz: string; onOpen: (id: number) => void}) {
-  const [mode, setMode] = useState<CalendarMode>('month');
+export function BookingCalendar({tz, onOpen}: {tz: string; onOpen: (id: number) => void}) {
+  const [mode, setMode] = useState<CalendarMode>(firstMode);
   const [anchor, setAnchor] = useState(() => new Date());
   const now = useNow();
   const settings = useQuery(bookingSettingsQuery);
   const weekStartsOn = settings.data?.settings.weekStartsOn ?? 1;
   const range = visibleRange(mode, anchor, weekStartsOn);
   const query = useQuery({
-    ...bookingCalendarQuery({...range, tz, type}),
+    ...bookingCalendarQuery({...range, tz}),
     // The first day of the week decides which days to ask for.
     enabled: !settings.isPending,
     placeholderData: keepPreviousData,
@@ -249,7 +251,7 @@ function layDay(list: CalendarBooking[], day: Date, startHour: number, endHour: 
     .map(b => {
       const s = Math.max(min, minuteOf(new Date(b.startsAt), min));
       const e = Math.min(max, minuteOf(new Date(b.endsAt), max));
-      return {b, s, e: Math.max(e, s + 15)};
+      return {b, s, e: Math.max(e, s + SHOWN_MIN)};
     })
     .sort((x, y) => x.s - y.s || y.e - x.e);
   const out: Laid[] = [];
@@ -397,7 +399,7 @@ function TimeGrid({
                 <div
                   className={`cal-drop ${tagClass(dragged.booking.appointment)}`}
                   data-state={dragged.at.state}
-                  ref={place({top: dragged.at.minute / 60 - startHour, len: Math.min(endHour - dragged.at.minute / 60, Math.max(0.25, (Date.parse(dragged.booking.endsAt) - Date.parse(dragged.booking.startsAt)) / 3_600_000))})}>
+                  ref={place({top: dragged.at.minute / 60 - startHour, len: Math.min(endHour - dragged.at.minute / 60, Math.max(SHOWN_MIN / 60, (Date.parse(dragged.booking.endsAt) - Date.parse(dragged.booking.startsAt)) / 3_600_000))})}>
                   <strong className="num">{formatTime(dragged.at.start)}</strong>
                   <span>{dragged.at.state === 'taken' ? 'Not free' : dragged.booking.invitee.name}</span>
                 </div>

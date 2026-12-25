@@ -50,13 +50,11 @@ export function managedProblems(row: ManagedRow, input: Input, now: {hostId: num
     if (sent('hostId')) fields.hostId = 'A template has no host. Choose who gets a copy in Templates.';
     if (sent('groupId') && input.groupId !== now.groupId) fields.groupId = 'Choose the team in Templates.';
     if (input.scheduleId) fields.scheduleId = 'A template has its own hours. A host’s copy uses the host’s.';
-    if (input.type === 'MAGIC_SLOT') fields.type = 'A template can’t be a Magic Slot.';
     if (Array.isArray(input.combos) && input.combos.length) fields.combos = 'Each host chooses this on their own copy.';
     if (input.bannerFileId) fields.bannerFileId = 'A template has no picture. Each host adds their own.';
   } else if (row.templateId) {
     if (sent('hostId') && input.hostId !== now.hostId) fields.hostId = 'This is a host’s copy of a template. Choose who has one in Templates.';
     if (sent('groupId') && input.groupId !== now.groupId) fields.groupId = 'It belongs to the template’s team.';
-    if (input.type === 'MAGIC_SLOT') fields.type = 'A copy of a template can’t be a Magic Slot.';
     const locked = lockedKeys(copyOf(row)?.locks ?? []);
     for (const key of Object.keys(input)) if (sent(key) && locked.has(key)) fields[key] = SET_BY_ADMIN;
     // What a locked field says in other languages is locked with it.
@@ -151,7 +149,7 @@ async function addressesFor(tx: Tx, title: string, hosts: readonly {id: number; 
 }
 
 /** The columns a copy starts with: every part's, and what its kind of service is. */
-const COPIED = [...new Set([...PART_IDS.flatMap(p => COLUMNS[p]), 'type', 'position', 'group_id'])];
+const COPIED = [...new Set([...PART_IDS.flatMap(p => COLUMNS[p]), 'position', 'group_id'])];
 
 /** A copy each for `hosts`, from the template as it is now: its automations too, which are the host's from then on. */
 async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], live: boolean, by: number, locks: readonly ManagedPart[]): Promise<void> {

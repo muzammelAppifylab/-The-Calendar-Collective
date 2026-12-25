@@ -1,4 +1,5 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
@@ -9,6 +10,7 @@ import {bookingApi} from '../booking-api';
 import {copyText, formatMoney} from '../booking-shared';
 import {paymentsQuery, pricesQuery} from '../queries';
 import {when} from '../shared';
+import {CouponsCard} from './coupons';
 import {PackagesPanel} from './packages';
 import {PayLinksPanel} from './pay-links';
 import {
@@ -39,7 +41,15 @@ import {
  * Key VALUES never reach this screen: only which names are set.
  */
 
-const PLATFORM = {title: 'Platform payments', description: 'The checkout that comes with the site. Nothing to set up.'};
+const PLATFORM = 'Platform payments';
+
+/** The site's own checkout, in the words of what it can do now (undefined: not known yet). */
+function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined): string {
+  const what = 'The checkout that comes with the site.';
+  if (!catalogue) return what;
+  if (!catalogue.ready) return `${what} It can’t take a payment yet: connect a payment company in EzyStudio, under Payments.`;
+  return catalogue.mode === 'live' ? `${what} Ready (live mode).` : `${what} Test cards work now. For real money, connect a payment company in EzyStudio, under Payments.`;
+}
 
 function statusLine(p: ProviderStatus): string {
   if (p.liveInPreview) return 'Live keys: the Preview only takes test payments. Use the sandbox keys under Staging.';
@@ -71,6 +81,7 @@ function ProviderSetup({provider}: {provider: ProviderStatus}) {
       <Button size="sm" variant="secondary" icon="copy" onClick={() => void copy()}>
         Copy address
       </Button>
+      {provider.provider === 'ezypay' && <p className="muted">After you give money back in Ezypay, press “Mark as refunded” here too: Ezypay doesn’t say if it was a part or all of it.</p>}
     </Card>
   );
 }
@@ -190,7 +201,7 @@ function PlatformPrices() {
           </EmptyState>
         )}
       </Card>
-      <Notice title="To add a price">Open this site in the EzyStudio editor and ask for it, for example: “Add a one-time price of 50 USD called Consultation”. It shows here and on every service.</Notice>
+      <Notice title="To add a price">In EzyStudio, open Payments, then Products, then Add product. Choose One-time. It shows here and on every service in about a minute.</Notice>
     </>
   );
 }
@@ -200,9 +211,12 @@ export function Payments() {
   const toast = useToast();
   const confirm = useConfirm();
   const {data, error, isLoading} = useQuery(paymentsQuery);
+  const prices = useQuery({...pricesQuery, enabled: data?.provider === 'platform'});
   const [choice, setChoice] = useState<PaymentChoice | null>(null);
   const [drawer, setDrawer] = useState(false);
-  const [tab, setTab] = useState<'setup' | 'links' | 'packages'>('setup');
+  const navigate = useNavigate();
+  const tab = useSearch({from: '/payments'}).tab ?? 'setup';
+  const setTab = (next: 'setup' | 'links' | 'packages' | 'coupons') => void navigate({to: '/payments', search: next === 'setup' ? {} : {tab: next}, replace: true});
 
   useEffect(() => {
     if (data) setChoice(data.provider);
@@ -232,7 +246,7 @@ export function Payments() {
   const picked = data.providers.find(p => p.provider === data.provider) ?? null;
   const selected = data.providers.find(p => p.provider === choice) ?? null;
   const options = [
-    {value: 'platform' as PaymentChoice, title: PLATFORM.title, description: PLATFORM.description, disabled: !canManage},
+    {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined), disabled: !canManage},
     ...data.providers.map(p => ({
       value: p.provider as PaymentChoice,
       title: p.name,
@@ -325,7 +339,7 @@ export function Payments() {
 
   return (
     <div className="app-page">
-      <PageHeader title="Payments" description="How you are paid, payment links and packages." />
+      <PageHeader title="Payments" description="How you are paid, payment links, packages and coupons." />
       {!canManage && <Notice tone="info">You can look at this page but not change it.</Notice>}
 
       <Tabs
@@ -336,8 +350,9 @@ export function Payments() {
           {value: 'setup', label: 'Set up'},
           {value: 'links', label: 'Payment links'},
           {value: 'packages', label: 'Packages'},
+          {value: 'coupons', label: 'Coupons'},
         ]}>
-        {tab === 'links' ? <PayLinksPanel canManage={canManage} /> : tab === 'packages' ? <PackagesPanel canManage={canManage} /> : setup}
+        {tab === 'links' ? <PayLinksPanel canManage={canManage} /> : tab === 'packages' ? <PackagesPanel canManage={canManage} /> : tab === 'coupons' ? <CouponsCard canManage={canManage} /> : setup}
       </Tabs>
 
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}

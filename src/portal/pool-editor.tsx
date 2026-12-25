@@ -84,7 +84,7 @@ const PRIORITY_OPTIONS = Array.from({length: L.priority.max - L.priority.min + 1
 });
 
 const MODES: {value: RrMode; title: string; description: string}[] = [
-  {value: 'AVAILABILITY', title: 'Most availability', description: 'Any free host, by priority, then whoever waited longest.'},
+  {value: 'AVAILABILITY', title: 'Most availability', description: 'Any free host: whoever waited longest.'},
   {value: 'EQUAL', title: 'Equal distribution', description: 'A host 3 meetings ahead waits until the others catch up.'},
   {value: 'SHARE', title: 'By share', description: 'You say how much of the meetings each host gets.'},
 ];
@@ -120,6 +120,9 @@ export function PoolEditor({
   const active = pool.filter(h => h.active).length;
   const upTo = (n: number, saved: string) => Array.from({length: Math.max(n, Number(saved) || 0)}, (_, i) => ({value: String(i + 1), label: String(i + 1)}));
   const rotating = isRotating(assignment);
+  /** Most teams never need it: shown once somebody has one, or it is asked for. */
+  const [asked, setAsked] = useState(false);
+  const priorities = asked || pool.some(h => h.priority !== L.priority.default);
   const beside = assignment === 'FIXED_ROTATING';
   /** They take turns: they have a priority or a share, and maybe their own place. */
   const turns = (h: PoolRow) => rotating && !(beside && h.fixed);
@@ -133,10 +136,10 @@ export function PoolEditor({
   const ownKinds = rotating ? OWN_PLACE_KINDS.filter(k => places.includes(k)) : [];
   const taken = new Set(pool.map(h => h.userId));
   const total = pool.reduce((sum, h) => sum + (h.active && turns(h) && shareOk(h) ? shareOf(h) : 0), 0);
-  let words: ReactNode = 'Guests see a time only when every host is free; all of them join the meeting.';
+  let words: ReactNode = 'Clients see a time only when every host is free; all of them join the meeting.';
   if (assignment === 'COLLECTIVE' && choose.min) words = 'Clients see a time when everyone they chose is free; those hosts join the meeting.';
-  if (beside) words = 'Guests see a time when everyone who is always there is free, and one of the others; the meeting goes to them together. Changing who is in the pool starts the counts over.';
-  else if (rotating) words = 'Guests see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.';
+  if (beside) words = 'Clients see a time when everyone who is always there is free, and one of the others; the meeting goes to them together. Changing who is in the pool starts the counts over.';
+  else if (rotating) words = 'Clients see a time when any host is free; the meeting goes to one of them. Changing who is in the pool starts the counts over.';
 
   return (
     <>
@@ -154,7 +157,7 @@ export function PoolEditor({
             </Button>
             <div className="pool-controls">
               {beside && <Checkbox label="Always there" checked={h.fixed} onChange={on => setRow(h.userId, {fixed: on})} />}
-              {turns(h) && !byShare && (
+              {turns(h) && !byShare && priorities && (
                 <Select aria-label={`Priority of ${h.name}`} value={String(h.priority)} onChange={event => setRow(h.userId, {priority: Number(event.target.value)})} options={PRIORITY_OPTIONS} />
               )}
               {turns(h) && byShare && (
@@ -175,6 +178,13 @@ export function PoolEditor({
             <OwnPlaces host={h} kinds={turns(h) ? ownKinds : []} onChange={place => setRow(h.userId, {place})} />
           </div>
         ))}
+        {rotating && !byShare && !priorities && pool.filter(turns).length > 1 && (
+          <div>
+            <Button type="button" variant="link" size="sm" onClick={() => setAsked(true)}>
+              Set priorities: who gets a meeting first
+            </Button>
+          </div>
+        )}
         <div className="pool-add">
           <Select
             aria-label="Add a host"

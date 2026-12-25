@@ -7,16 +7,16 @@ import {POLL_LIMITS as P, POLL_PLACES, POLL_WORDS, type PollDetail, type PollSta
 import {rules} from '../../lib/rules';
 import {ApiError} from '../api';
 import {bookingApi, type PollPayload} from '../booking-api';
-import {copyText, formatDay, formatTime, formatWhen, localDateKey, LOCATION_LABELS} from '../booking-shared';
+import {copyText, formatDay, formatTime, formatWhen, localDateKey, LOCATION_LABELS, PLACE_CHOICES} from '../booking-shared';
 import {addDays} from '../calendar-dates';
 import {browserTimeZone, pollFreeQuery, pollQuery, pollsQuery} from '../queries';
 import {useMe} from '../shared';
 import {useHostChoices} from '../team-api';
-import {Badge, Button, Card, Checkbox, Drawer, EmptyState, ErrorNote, Field, FormGroup, IconButton, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, Drawer, EmptyState, ErrorNote, Field, FormGroup, IconButton, LoadingBlock, LoadMore, Notice, Select, useConfirm, useForm, useToast} from '../ui';
 import {today} from './time-picker';
 
 /**
- * Meeting polls (`/site-api/polls`), from the Appointments screen's ⋯ menu: one drawer with the list, a new poll, and one
+ * Meeting polls (`/site-api/polls`), from the button on the Appointments screen: one drawer with the list, a new poll, and one
  * poll with who can come when. Choosing a time books it and tells everybody who answered.
  */
 const DURATIONS = [15, 20, 30, 45, 60, 90, 120];
@@ -185,7 +185,7 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
               form.set('place', event.target.value);
               form.set('value', '');
             }}
-            options={POLL_PLACES.map(kind => ({value: kind, label: LOCATION_LABELS[kind]}))}
+            options={POLL_PLACES.map(kind => ({value: kind, label: PLACE_CHOICES[kind]}))}
           />
         </Field>
         {VALUE[place] && (
@@ -317,7 +317,14 @@ function OnePoll({open, id, readOnly, onClose, onBack}: {open: boolean; id: numb
       return saved(answer);
     },
   });
-  const close = useMutation({mutationFn: (closed: boolean) => bookingApi.closePoll(id, closed), onSuccess: saved});
+  const [taken, setTaken] = useState<string[]>([]);
+  const close = useMutation({
+    mutationFn: (closed: boolean) => bookingApi.closePoll(id, closed),
+    onSuccess: answer => {
+      setTaken(answer.taken ?? []);
+      return saved(answer);
+    },
+  });
   const drop = useMutation({mutationFn: (voteId: number) => bookingApi.removePollAnswer(id, voteId), onSuccess: saved});
   const remove = useMutation({
     mutationFn: () => bookingApi.deletePoll(id),
@@ -393,6 +400,11 @@ function OnePoll({open, id, readOnly, onClose, onBack}: {open: boolean; id: numb
               </div>
             )}
           </Card>
+          {taken.length > 0 && (
+            <Notice tone="warning" title={taken.length === 1 ? 'One time was booked while the poll was closed' : `${taken.length} times were booked while the poll was closed`}>
+              {taken.map(formatWhen).join(', ')}. People can still tick {taken.length === 1 ? 'it' : 'them'}, but you can’t choose {taken.length === 1 ? 'it' : 'them'} unless that booking goes.
+            </Notice>
+          )}
           <Card title="Times" description={live && canBook ? 'Choose the one to book.' : undefined}>
             <ul className="poll-grid" aria-label="Times and who can come">
               {poll.timeList.map(t => {

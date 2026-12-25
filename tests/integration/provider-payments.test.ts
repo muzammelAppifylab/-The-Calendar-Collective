@@ -104,7 +104,7 @@ function fakeStripe(method: string, path: string, body: string): Response {
   const charge = /^\/charges\/(ch_[A-Za-z0-9]+)$/.exec(path);
   if (method === 'GET' && charge) {
     const c = fake.stripeCharges.get(charge[1]!);
-    return c ? json(200, {id: charge[1], object: 'charge', livemode: false, refunded: c.refunded, amount_refunded: c.refunded ? 5000 : c.part ? 2000 : 0, payment_intent: c.pi}) : json(404, {error: {code: 'resource_missing'}});
+    return c ? json(200, {id: charge[1], object: 'charge', livemode: false, refunded: c.refunded, amount_refunded: c.refunded ? 5000 : c.part ? 2000 : 0, currency: 'usd', payment_intent: c.pi}) : json(404, {error: {code: 'resource_missing'}});
   }
   return json(404, {error: {code: 'not_faked'}});
 }
@@ -182,6 +182,9 @@ function fakePaypal(method: string, path: string, headers: Headers, body: string
     const o = [...fake.ppOrders.values()].find(x => x.captureId === cap[1]);
     return o ? json(200, {id: o.captureId, status: o.captureStatus, supplementary_data: {related_ids: {order_id: o.id}}}) : json(404, {name: 'RESOURCE_NOT_FOUND'});
   }
+  // A refund of a part, as PayPal answers it: `total_refunded_amount` is all that went back so far.
+  const back = /^\/v2\/payments\/refunds\/([A-Z0-9]+)$/.exec(path);
+  if (method === 'GET' && back) return json(200, {id: back[1], status: 'COMPLETED', amount: {currency_code: 'USD', value: '2.50'}, seller_payable_breakdown: {total_refunded_amount: {currency_code: 'USD', value: '12.50'}}});
   return json(404, {name: 'NOT_FAKED'});
 }
 
@@ -597,7 +600,7 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     const part = await stripeEvent('charge.refunded', {id: 'ch_fake0000001', refunded: false});
     expect((await postWebhook('stripe', part.raw, part.headers)).status).toBe(200);
     expect(await db.providerCheckout.findUniqueOrThrow({where: {id: checkout.id}, select: {status: true}})).toEqual({status: 'paid'});
-    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true}})).refundedAt).toBeNull();
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true, partRefundMinor: true, partRefundCurrency: true}})).toEqual({refundedAt: null, partRefundMinor: 2000, partRefundCurrency: 'USD'});
 
     // A refund made in Stripe's dashboard: the charge is re-read, the checkout says refunded.
     fake.stripeCharges.set('ch_fake0000001', {refunded: true, pi: s.pi});
@@ -803,7 +806,7 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     const part = paypalEvent('PAYMENT.CAPTURE.REFUNDED', {id: 'REFUND000000', links: [{rel: 'up', href: `${PAYPAL}/v2/payments/captures/${order.captureId}`}]});
     expect((await postWebhook('paypal', part.raw, part.headers)).status).toBe(200);
     expect((await db.providerCheckout.findUniqueOrThrow({where: {id: checkout.id}, select: {status: true}})).status).toBe('paid');
-    expect((await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true}})).refundedAt).toBeNull();
+    expect(await db.booking.findUniqueOrThrow({where: {id}, select: {refundedAt: true, partRefundMinor: true, partRefundCurrency: true}})).toEqual({refundedAt: null, partRefundMinor: 1250, partRefundCurrency: 'USD'});
     order.captureStatus = 'REFUNDED';
     const refund = paypalEvent('PAYMENT.CAPTURE.REFUNDED', {id: 'REFUND000001', links: [{rel: 'up', href: `${PAYPAL}/v2/payments/captures/${order.captureId}`}]});
     expect((await postWebhook('paypal', refund.raw, refund.headers)).status).toBe(200);

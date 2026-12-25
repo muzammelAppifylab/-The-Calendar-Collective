@@ -1,9 +1,10 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
 
-import {EXPORT_LIMITS, type ExportKind, type ExportStatus} from '../../lib/exports';
+import type {ExportKind, ExportStatus} from '../../lib/exports';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
+import {saveBlob} from '../booking-shared';
 import {latestExportQuery} from '../queries';
 import {useMe} from '../shared';
 import {Button, useToast} from '../ui';
@@ -21,8 +22,8 @@ function exportNote(e: ExportStatus): string {
 }
 
 /**
- * "Export CSV" for a list (docs/CALENDLY-PARITY-DESIGN.md step 2.9): starts a background export of what the list
- * shows (its filter, scope and masking), follows it every 2 s while it runs, then offers the file. Shown only to
+ * "Export CSV" for a list (docs/CALENDLY-PARITY-DESIGN.md step 2.9): what the list shows (its filter, scope and masking).
+ * A small list downloads at once. A long one is made in the background: followed every 2 s while it runs, then offered. Shown only to
  * people with `site:booking:export` or `_own`. The download asks for a fresh 5-minute link and opens it.
  */
 export function ExportCsv({kind, filter, fileStart = ''}: {kind: ExportKind; filter: Record<string, string>; /** Only a file named like this is this list's (one event's among all). */ fileStart?: string}) {
@@ -35,12 +36,16 @@ export function ExportCsv({kind, filter, fileStart = ''}: {kind: ExportKind; fil
   const [opening, setOpening] = useState(false);
 
   const start = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const clean: Record<string, string> = {};
       for (const [k, v] of Object.entries(filter)) if (v) clean[k] = v;
-      return bookingApi.startExport(kind, clean);
+      const {file} = await bookingApi.exportNow(kind, clean);
+      if (!file) return bookingApi.startExport(kind, clean);
+      saveBlob(new Blob([file.csv], {type: 'text/csv;charset=utf-8'}), file.fileName);
+      return null;
     },
     onSuccess: res => {
+      if (!res) return void toast.success('Your CSV file is downloaded.');
       queryClient.setQueryData(latestExportQuery(kind).queryKey, res.export);
       if (res.export.status === 'failed') toast.danger(res.export.error ?? 'The export failed.');
     },
@@ -84,7 +89,6 @@ export function ExportCsv({kind, filter, fileStart = ''}: {kind: ExportKind; fil
           {note}
         </p>
       )}
-      {!current && <p className="export-csv-note muted">At most {EXPORT_LIMITS.maxRows.toLocaleString()} rows; the file is kept a day.</p>}
     </div>
   );
 }

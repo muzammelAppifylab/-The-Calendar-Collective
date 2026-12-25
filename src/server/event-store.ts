@@ -29,6 +29,7 @@ import {cache} from '../platform/cache';
 import type {PrismaClient} from '../platform/db';
 import {siteLink} from './booking-notices';
 import {maskEmail} from './booking-queries';
+import {bookingsMeanwhile} from './event-hosts';
 import {BINDS, takenSeats} from './events';
 import {sellingCatalogue} from './payments/settings';
 import {maxPerSale} from './sale-checkout';
@@ -186,13 +187,14 @@ const local = (at: Date, zone: string) => `${dateIn(at, zone)}T${timeIn(at, zone
 export async function eventDetail(db: PrismaClient, where: Prisma.EventWhereInput, {canManage, seeLink}: {canManage: boolean; seeLink: boolean}): Promise<EventDetail | null> {
   const e = await db.event.findFirst({where, include: {kinds: {orderBy: {position: 'asc'}}, agenda: {orderBy: {position: 'asc'}}}});
   if (!e) return null;
-  const [counts, perKind, notice] = await Promise.all([
+  const [counts, perKind, notice, hostBookings] = await Promise.all([
     countsOf(db, [e.id]),
     db.$queryRaw<{kind_id: number; confirmed: number; held: number; binding: number}[]>`
       SELECT "kind_id", COALESCE(sum("quantity") FILTER (WHERE "status" = 'CONFIRMED'), 0)::int AS confirmed,
         COALESCE(sum("quantity") FILTER (WHERE "status" = 'HELD' AND "hold_expires_at" > now()), 0)::int AS held, (count(*) FILTER (WHERE ${BINDS}))::int AS binding
       FROM "event_signups" WHERE "event_id" = ${e.id} GROUP BY "kind_id"`,
     noticeOf(db, e.id),
+    e.status === 'CANCELLED' ? 0 : bookingsMeanwhile(db, e),
   ]);
   const own = counts.get(e.id) ?? NONE;
   const now = Date.now();
@@ -216,6 +218,8 @@ export async function eventDetail(db: PrismaClient, where: Prisma.EventWhereInpu
       opensAt: e.opensAt && local(e.opensAt, e.timezone),
       closesAt: e.closesAt && local(e.closesAt, e.timezone),
       seats: e.seats,
+      hostId: e.hostId,
+      remind: e.remind,
       live: e.status === 'LIVE',
       agenda: e.agenda.map(a => ({at: local(a.startsAt, e.timezone), title: a.title, speaker: a.speaker})),
       kinds: kinds.map(({id, name, priceKey, seats, perPerson}) => ({id, name, priceKey, seats, perPerson})),
@@ -225,6 +229,7 @@ export async function eventDetail(db: PrismaClient, where: Prisma.EventWhereInpu
     seen: e.updatedAt.toISOString(),
     people: own.people,
     notice,
+    hostBookings,
     roomOpen: running && e.placeKind === 'ROOM' && roomOpensAt(e) <= now,
     canEdit: canManage && e.status !== 'CANCELLED' && e.endsAt.getTime() > now,
   };
@@ -379,7 +384,9 @@ export function parseEvent(value: unknown, now = Date.now()): {event: ParsedEven
     else if (!perPerson) fields[`kinds.${i}`] = `One person can have 1 to ${L.perPerson}.`;
     return row;
   });
+  const hostId = v.hostId === undefined ? undefined : v.hostId === null ? null : typeof v.hostId === 'number' && Number.isSafeInteger(v.hostId) && v.hostId > 0 && v.hostId <= 2_147_483_647 ? v.hostId : undefined;
+  if (v.hostId !== undefined && hostId === undefined) fields.hostId = 'Choose who hosts it.';
   const bannerFileId = v.bannerFileId === undefined ? undefined : typeof v.bannerFileId === 'string' ? v.bannerFileId.slice(0, 64) : null;
-  return {event: {title, description, ...(bannerFileId === undefined ? {} : {bannerFileId}), startsAt, endsAt, timezone: zone ?? 'UTC', place: {kind: kind ?? 'ADDRESS', value: text}, opensAt, closesAt, seats: seats ?? null, live, agenda, kinds}, fields};
+  return {event: {title, description, ...(bannerFileId === undefined ? {} : {bannerFileId}), startsAt, endsAt, timezone: zone ?? 'UTC', place: {kind: kind ?? 'ADDRESS', value: text}, opensAt, closesAt, seats: seats ?? null, ...(hostId === undefined ? {} : {hostId}), ...(typeof v.remind === 'boolean' ? {remind: v.remind} : {}), live, agenda, kinds}, fields};
 }
 

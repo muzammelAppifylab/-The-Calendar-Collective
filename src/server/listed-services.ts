@@ -16,7 +16,7 @@ type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds
 };
 
 /** SQL: the service `a` is on public pages: live, public, standard, and somebody who is still here takes its bookings. */
-export const LISTED = Prisma.sql`a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD' AND (
+export const LISTED = Prisma.sql`a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND (
   CASE WHEN a."assignment" = 'SINGLE'
     THEN a."host_id" IS NULL OR EXISTS (SELECT 1 FROM "users" lu WHERE lu."id" = a."host_id" AND lu."status" = 'active')
     ELSE EXISTS (SELECT 1 FROM "appointment_hosts" lh JOIN "users" lu ON lu."id" = lh."user_id" AND lu."status" = 'active' WHERE lh."appointment_id" = a."id" AND lh."active")

@@ -11,7 +11,7 @@ import {
   startEzypayCheckout,
   type StoredPrice,
 } from '../../platform/payment-providers';
-import {failPaidHold, markBookingRefunded, settleBookingPayment} from '../payments-hooks';
+import {failPaidHold, markBookingRefunded, recordPartRefund, settleBookingPayment} from '../payments-hooks';
 import {failSale, refundSale, settleSale} from '../sales';
 import {capturePaypalOrder, createPaypalOrder, getPaypalOrder} from './paypal-orders';
 
@@ -231,6 +231,11 @@ export async function failProviderCheckout(db: PrismaClient, id: number): Promis
   await db.providerCheckout.updateMany({where: {id, status: 'open'}, data: {status: 'failed'}});
   await failPaidHold(db, bookingCheckoutId(id));
   await failSale(db, bookingCheckoutId(id));
+}
+
+/** A part of the money went back at the provider (re-read first): the checkout stays paid, staff see how much. */
+export async function recordProviderPartRefund(db: PrismaClient, id: number, minor: number, currency: string): Promise<void> {
+  await recordPartRefund(db, bookingCheckoutId(id), minor, currency);
 }
 
 /**

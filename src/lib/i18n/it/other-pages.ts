@@ -163,6 +163,11 @@ export const otherPages: Same<typeof source> = {
   'address.text': 'Questo sito vorrebbe scrivere a questo indirizzo quando ci sono novità sulle prenotazioni. Senza il suo consenso non viene inviato nulla.',
   'address.yes': 'Sì, inviatele qui',
 
+  'news.label': 'Novità via e-mail',
+  'news.ask': 'Vuole ricevere le nostre novità via e-mail?',
+  'news.yes': 'Sì, desidero riceverle',
+  'news.stop': 'Ogni e-mail di novità contiene un link per non riceverle più.',
+
   'start.go': 'Continua',
   'start.noscript': 'Attivi JavaScript per inviare questo modulo.',
   'start.again': 'Modifica le mie risposte',

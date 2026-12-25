@@ -12,7 +12,7 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import {can} from '../can';
 import {readCard, readNotes, readTodo, timeCursor} from '../contact-cards';
 import {contactSearchOf, handleOf} from '../contact-queries';
-import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, isContactGone, lockContacts, type PersonRef, seenSql} from '../contact-store';
+import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, type Handle, isContactGone, lockContacts, type PersonRef, seenSql} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {loadFields} from './contact-setup';
@@ -97,6 +97,13 @@ const reminderBody = validator('json', (value, c) => {
   else if (dueAt.getTime() > Date.now() + 5 * YEAR) fields.dueAt = 'Choose a day within five years.';
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   return {body, dueAt, byEmail: v.byEmail === true};
+});
+
+const peopleBody = validator('json', (value, c) => {
+  const ids = objectOf(value).ids;
+  const handles = Array.isArray(ids) && ids.length <= L.tick ? [...new Set(ids)].map(id => (typeof id === 'string' ? handleOf(id) : null)) : [];
+  if (!handles.length || handles.some(h => !h)) return c.json(invalid({ids: `Choose 1 to ${L.tick} people.`}), 422);
+  return {handles: handles as Handle[]};
 });
 
 const flagBody = (key: 'on' | 'done') =>
@@ -276,6 +283,32 @@ export const contactPeopleRoutes = new Hono()
       : (await db.contactListMember.deleteMany({where: {contactId: id, listId: list}})).count;
     if (changed) await audit(db, {actorUserId: c.var.viewer.id, action: 'contact_listed', target: ['contact', id], meta: {list, on: flag}});
     return c.json({ok: true});
+  })
+
+  // Several people onto one list (ticked on the screen). Somebody the viewer may not change is left out.
+  .post('/lists/:list', peopleBody, ...write, async c => {
+    const db = c.var.db;
+    const me = c.var.viewer.id!;
+    const {handles} = c.req.valid('json');
+    const list = idOf(c.req.param('list'));
+    const [reach, known] = await Promise.all([contactScope(c, PERMISSIONS.BOOKING_MANAGE), db.contactList.findUnique({where: {id: list}, select: {id: true}})]);
+    if (!known) return c.json(problem('not_found', 'That list is gone. Reload the page.'), 404);
+    const ids: number[] = [];
+    // A few at a time: each may need a row of their own first.
+    for (let at = 0; at < handles.length; at += 5) {
+      const found = await Promise.all(
+        handles.slice(at, at + 5).map(async handle => {
+          const person = await findPerson(db, handle, reach);
+          return person && ensureContact(db, person, me);
+        })
+      );
+      ids.push(...found.filter(id => id !== null));
+    }
+    const added = await db.$executeRaw`
+      INSERT INTO "contact_list_members" ("contact_id", "list_id") SELECT ct."id", l."id" FROM "contacts" ct, "contact_lists" l WHERE ct."id" = ANY(${ids}::int[]) AND l."id" = ${list}
+      ON CONFLICT ("contact_id", "list_id") DO NOTHING`;
+    if (added) await audit(db, {actorUserId: me, action: 'contact_listed', target: ['contact_list', list], meta: {list, on: true, people: added}});
+    return c.json({added});
   })
 
   .get('/:id/notes', ...read, async c => {

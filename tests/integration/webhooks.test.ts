@@ -7,8 +7,13 @@ import {createDb} from '../../src/platform/db';
 import {app} from '../../src/server/app';
 import {runBookingCleanup} from '../../src/server/booking-notices';
 import {runEffectsJob} from '../../src/server/effects';
+import {eraseClient} from '../../src/server/erase';
 import {addDays} from '../../src/server/slots';
-import {drainWebhooks, webhookDeps} from '../../src/server/webhooks/deliver';
+import {loadForEmail} from '../../src/server/booking-notices';
+import {drainWebhooks, webhookDeps, webhookStep} from '../../src/server/webhooks/deliver';
+import {unlockSecret} from '../../src/server/webhooks/seal';
+import {SLACK_SECRET} from '../../src/server/webhooks/slack';
+import {env} from './support/cloudflare-workers';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /**
@@ -69,6 +74,7 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
   afterAll(() => db.$disconnect());
   afterEach(() => {
     webhookDeps.fetch = realFetch;
+    delete env[SLACK_SECRET];
   });
   beforeEach(async () => {
     await resetDatabase();
@@ -159,7 +165,12 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     const rotated = await owner.post(`/site-api/webhooks/${id}/rotate`);
     expect(rotated.status).toBe(200);
     expect(rotated.json.secret).not.toBe(secret);
-    expect((await db.webhookSubscription.findUniqueOrThrow({where: {id}, select: {secret: true}})).secret).toBe(rotated.json.secret);
+    const kept = await db.webhookSubscription.findUniqueOrThrow({where: {id}, select: {secret: true, secretHint: true}});
+    // Locked in the database, and only this site opens it.
+    expect(kept.secret).toMatch(/^v1\./);
+    expect(kept.secretHint).toBe((rotated.json.subscription as {secretHint: string}).secretHint);
+    expect(await unlockSecret(kept.secret)).toBe(rotated.json.secret);
+    expect(await unlockSecret(`${kept.secret.slice(0, -3)}AAA`)).toBeNull();
 
     // The cap.
     for (let i = 1; i < 20; i++) await subscribe(owner, {url: `https://hooks.example.com/${i}`});
@@ -241,6 +252,97 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     expect(JSON.stringify(log.json)).not.toContain('"body"');
   });
 
+  it('who booked, only where it is ticked: name, email and phone; gone with the client; nobody without the right turns it on or sends it elsewhere', async () => {
+    await giveRole('member@example.test', 'integrator', ['site:webhook:manage']);
+    expect((await member.post('/site-api/webhooks', {url: RECEIVER, events: ['booking.created'], includeClient: true})).status).toBe(403);
+    const plain = await subscribe(member, {url: 'https://plain.example.com/x'});
+    expect((await member.request('PATCH', `/site-api/webhooks/${plain.id}`, {includeClient: true})).status).toBe(403);
+    const {id} = await subscribe(owner, {includeClient: true});
+    // Theirs to edit, but not to send who booked to a place of their own.
+    expect((await member.request('PATCH', `/site-api/webhooks/${id}`, {url: 'https://mine.example.com/x'})).status).toBe(403);
+    expect((await member.request('PATCH', `/site-api/webhooks/${id}`, {url: 'https://mine.example.com/x', includeClient: true})).status).toBe(403);
+    expect((await member.request('PATCH', `/site-api/webhooks/${id}`, {url: RECEIVER, includeClient: true, events: ['booking.created', 'booking.cancelled']})).status).toBe(200);
+    expect((await member.request('PATCH', `/site-api/webhooks/${plain.id}`, {url: 'https://plain.example.com/y'})).status).toBe(200);
+    expect((await member.request('PATCH', '/site-api/webhooks/999', {url: RECEIVER})).status).toBe(404);
+
+    const booking = await book();
+    const to = (url: string) => posts.find(p => p.url === url)!;
+    expect(payload(to(RECEIVER)).data.booking).toMatchObject({id: booking.id, client: {name: 'Maria Lopez', email: 'maria@example.test', phone: '+442079460000'}});
+    expect(payload(to('https://plain.example.com/y')).data.booking).not.toHaveProperty('client');
+
+    // Erased: the kept messages go. A run that had already read the booking puts nothing back.
+    await db.$executeRaw`UPDATE "bookings" SET "starts_at" = "starts_at" - interval '9 days', "ends_at" = "ends_at" - interval '9 days' WHERE "id" = ${booking.id}`;
+    const loaded = (await loadForEmail(db, booking.id))!;
+    expect(await eraseClient(db, {kind: 'g', id: booking.id})).toEqual({done: 1});
+    expect(await db.webhookDelivery.count()).toBe(0);
+    await db.$executeRaw`DELETE FROM "booking_syncs" WHERE "booking_id" = ${booking.id}`;
+    expect(await webhookStep(db, loaded)).toBe(0);
+    expect(await db.webhookDelivery.count()).toBe(0);
+    // Off again by anybody who manages webhooks.
+    expect((await member.request('PATCH', `/site-api/webhooks/${id}`, {url: 'https://mine.example.com/x', includeClient: false})).status).toBe(200);
+  });
+
+  it('Slack: off until its link is on the Secrets page; one line for booked, moved and cancelled, never who the client is; the same retries', async () => {
+    const LINK = 'https://hooks.slack.com/services/T000/B000/s3cr3t';
+    const slack = async () => (await owner.get('/site-api/webhooks')).json.slack;
+    expect(await slack()).toMatchObject({link: 'missing', secretName: 'SLACK_WEBHOOK_URL', status: 'off'});
+    expect((await owner.request('PUT', '/site-api/webhooks/slack', {on: true})).status).toBe(409);
+    env[SLACK_SECRET] = 'https://hooks.slack.com.evil.example/services/T000/B000/s3cr3t';
+    expect(await slack()).toMatchObject({link: 'invalid'});
+    expect((await owner.request('PUT', '/site-api/webhooks/slack', {on: true})).status).toBe(409);
+    env[SLACK_SECRET] = LINK;
+    expect((await host.request('PUT', '/site-api/webhooks/slack', {on: true})).status).toBe(403);
+    // Booked before it was on: not news.
+    const old = await book('old@example.test', 18);
+    await Promise.all([1, 2].map(() => owner.request('PUT', '/site-api/webhooks/slack', {on: true})));
+    expect(await db.webhookSubscription.findMany({select: {kind: true, url: true, secret: true, status: true}})).toEqual([{kind: 'slack', url: '', secret: '', status: 'active'}]);
+    await db.$executeRaw`INSERT INTO "booking_fx_queue" ("booking_id", "version") VALUES (${old.id}, 1)`;
+    await runEffectsJob(db, {});
+    expect(posts).toHaveLength(0);
+
+    await db.appointment.updateMany({data: {title: 'Cut & <!channel>'}});
+    const day = (at: string) => new Intl.DateTimeFormat('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'}).format(new Date(at)).replace(',', '');
+    const name = (await db.user.findUniqueOrThrow({where: {email: 'host@example.test'}, select: {name: true}})).name;
+    const what = 'Cut &amp; &lt;!channel&gt;';
+    answer = () => new Response('busy', {status: 503});
+    await book();
+    answer = () => new Response('ok');
+    await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second'`;
+    await drainWebhooks(db);
+    const token = confirmationToken('maria@example.test');
+    const visitor = new Browser(app, '198.51.100.8');
+    await visitor.post(`/site-api/bookings/by-token/${token}/reschedule`, {start: slot(14)});
+    await visitor.post(`/site-api/bookings/by-token/${token}/cancel`, {reason: 'Something came up'});
+    expect(posts.every(p => p.url === LINK && !('webhook-signature' in p.headers))).toBe(true);
+    const booked = {text: `New booking: ${what}, ${day(slot())} 10:00, with ${name}`};
+    expect(posts.map(p => JSON.parse(p.body))).toEqual([
+      booked,
+      booked,
+      {text: `Moved: ${what}, from ${day(slot())} 10:00 to ${day(slot())} 14:00, with ${name}`},
+      {text: `Cancelled: ${what}, ${day(slot())} 14:00, with ${name}`},
+    ]);
+
+    // It isn't one of the webhooks: no list, edit or delete reaches it.
+    const {id} = await db.webhookSubscription.findFirstOrThrow({select: {id: true}});
+    expect((await owner.get('/site-api/webhooks')).json.items).toEqual([]);
+    for (const res of [await owner.request('PATCH', `/site-api/webhooks/${id}`, {url: RECEIVER}), await owner.delete(`/site-api/webhooks/${id}`), await owner.post(`/site-api/webhooks/${id}/test`), await owner.post(`/site-api/webhooks/${id}/rotate`)]) expect(res.status).toBe(404);
+
+    expect((await owner.post('/site-api/webhooks/slack/test')).json).toMatchObject({ok: true, status: 200});
+    expect(JSON.parse(posts.at(-1)!.body).text).toContain('A test');
+    expect((await owner.post('/site-api/webhooks/slack/test')).status).toBe(429);
+    expect((await member.post('/site-api/webhooks/slack/test')).status).toBe(403);
+
+    // The link was removed in Slack: off, and the owner told without it.
+    await db.platformSetting.upsert({where: {id: 1}, create: {id: 1, ownerEmail: 'boss@example.test'}, update: {ownerEmail: 'boss@example.test'}});
+    answer = () => new Response('gone', {status: 410});
+    await book('second@example.test', 16);
+    expect(await slack()).toMatchObject({status: 'gone'});
+    const told = emails.filter(e => e.subject === 'Your Slack notices were turned off');
+    expect(told.map(e => e.to)).toEqual(['boss@example.test']);
+    expect(told[0]!.text).not.toContain('s3cr3t');
+    expect((await owner.post('/site-api/webhooks/slack/test')).status).toBe(409);
+  });
+
   it('only the events a subscription asked for; an off one gets nothing; a no-show is announced', async () => {
     await subscribe(owner, {events: ['booking.no_show']});
     const off = await subscribe(owner, {url: 'https://off.example.com/x'});
@@ -313,6 +415,31 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     await drainWebhooks(db);
     expect(posts).toHaveLength(before);
     expect((await deliveries()).every(d => d.status === 'failed')).toBe(true);
+  });
+
+  it('a secret from before they were locked still signs, and is locked then; a given-up message is sent again by hand, once', async () => {
+    const {id, secret} = await subscribe(owner);
+    await db.webhookSubscription.update({where: {id}, data: {secret, secretHint: null}});
+    answer = () => new Response('no', {status: 500});
+    await book();
+    expect(verify(secret, posts[0]!)).toBe(true);
+    const kept = await db.webhookSubscription.findUniqueOrThrow({where: {id}, select: {secret: true, secretHint: true}});
+    expect(kept).toEqual({secret: expect.stringMatching(/^v1\./), secretHint: secret.slice(-5, -1)});
+
+    const row = await db.webhookDelivery.findFirstOrThrow({select: {id: true, eventId: true, body: true}});
+    const again = (by = owner, delivery: unknown = row.id) => by.post(`/site-api/webhooks/${id}/deliveries/${delivery}/again`);
+    // It is still being tried.
+    expect((await again()).status).toBe(409);
+    await db.webhookDelivery.updateMany({data: {status: 'failed', claimedAt: null}});
+    expect((await again(host)).status).toBe(403);
+    expect((await again(owner, 999999)).status).toBe(409);
+    answer = () => new Response('ok');
+    const both = await Promise.all([again(), again()]);
+    expect(both.map(r => r.status).sort()).toEqual([200, 409]);
+    expect(posts).toHaveLength(2);
+    expect(posts[1]).toMatchObject({body: row.body, headers: {'webhook-id': row.eventId}});
+    expect(verify(secret, posts[1]!)).toBe(true);
+    expect(await db.webhookDelivery.findFirstOrThrow({select: {status: true, attempts: true}})).toEqual({status: 'delivered', attempts: 2});
   });
 
   it('410 turns the subscription off at once and tells its maker; nothing more is queued for it', async () => {

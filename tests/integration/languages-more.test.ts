@@ -1,6 +1,7 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
+import {readyText} from '../../src/lib/automations';
 import {app} from '../../src/server/app';
 import {wakeCampaigns} from '../../src/server/campaigns';
 import {pageLanguage} from '../../src/server/client-language';
@@ -8,7 +9,7 @@ import {runEffectsJob} from '../../src/server/effects';
 import {loadBookingSettings} from '../../src/server/routes/booking-settings';
 import {addDays} from '../../src/server/slots';
 import {sendUnfinished} from '../../src/server/unfinished';
-import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase} from './support/harness';
+import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 import {payPlatform, resetMoney} from './support/money';
 
 /**
@@ -37,6 +38,35 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
     const saved = await owner.request('PUT', '/site-api/booking-settings', {guestBookingEnabled: true, guestPayEnabled: true, unfinishedEnabled: true, unfinishedHours: 3, clientLanguage: 'en', clientLanguages: ['es', 'ar']});
     expect(saved.status, JSON.stringify(saved.json)).toBe(200);
     emails.length = 0;
+  });
+
+  it('the texts nobody wrote in a language yet: listed, saved one by one, and gone from the list', async () => {
+    const made = await owner.post('/site-api/appointments/manage', {title: 'Yoga', description: 'Bring a mat', durationMin: 60, timezone: 'UTC', status: 'LIVE', weeklyHours: [{weekday: 1, start: '10:00', end: '12:00'}], questions: [{label: 'Level', kind: 'select', required: true, options: ['New', 'Old hand']}], texts: {title: {es: 'Yoga suave'}}, reminderMin: null});
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const id = (made.json.appointment as Json).id as number;
+    const list = async (lang = 'es') => (await owner.get(`/site-api/own-texts/${lang}`)).json.items as Json[];
+    const labels = (items: Json[]) => items.map(i => [i.kind, i.field]);
+    expect(labels(await list())).toEqual([['service', 'description'], ['question', 'label'], ['question', '=New'], ['question', '=Old hand']]);
+    expect(labels(await list('ar'))[0]).toEqual(['service', 'title']);
+    // An email in our own words is in every language already; one in the owner's is on the list.
+    const mail = async (trigger: 'ended' | 'booked', over = {}) => expect((await owner.post('/site-api/automations', {appointmentId: id, trigger, offsetMin: 0, recipient: 'guest', ...readyText(trigger, 'guest'), ...over})).status).toBe(201);
+    await mail('ended');
+    await mail('booked', {subject: 'Bring your mat'});
+    expect((await list()).filter(i => i.kind === 'email').map(i => [i.field, i.text])).toEqual([['subject', 'Bring your mat']]);
+    await db.notificationRule.deleteMany();
+    const question = (await list()).find(i => i.kind === 'question')!;
+    expect((await owner.request('PUT', `/site-api/own-texts/questions/${question.id}`, {texts: {label: {es: 'Nivel'}, '=New': {es: 'Nuevo'}}})).status).toBe(200);
+    expect((await owner.request('PATCH', `/site-api/appointments/manage/${id}`, {texts: {description: {es: 'Trae una esterilla'}}})).status).toBe(200);
+    expect(labels(await list())).toEqual([['question', '=Old hand']]);
+    const page = (await guest().get('/site-api/appointments/yoga')).json.appointment as Json;
+    expect(page.questions[0].texts).toMatchObject({label: {es: 'Nivel'}, '=New': {es: 'Nuevo'}});
+    expect(page.texts.title).toEqual({es: 'Yoga suave'});
+    // The main language and one not offered have no list; a text too long is refused; a visitor sees and changes nothing.
+    expect((await owner.get('/site-api/own-texts/en')).status).toBe(404);
+    expect((await owner.get('/site-api/own-texts/de')).status).toBe(404);
+    expect((await owner.request('PUT', `/site-api/own-texts/questions/${question.id}`, {texts: {label: {es: 'x'.repeat(201)}}})).status).toBe(422);
+    expect((await guest().get('/site-api/own-texts/es')).status).toBe(401);
+    expect((await guest().request('PUT', `/site-api/own-texts/questions/${question.id}`, {texts: {label: {es: 'x'}}})).status).toBe(401);
   });
 
   const service = async (over: Json = {}) => {
@@ -183,7 +213,8 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
   it('a booking not finished: its one email is in the language of the page', async () => {
     await service();
     await book(10, 'Maria');
-    const noted = await guest().request('POST', '/site-api/unfinished-bookings', {appointment: 'yoga', on: true, email: 'maria@example.test', firstName: 'Maria', lastName: 'Lopez'}, said('es'));
+    const maria = await signedIn(app, 'maria@example.test', undefined, '203.0.113.9');
+    const noted = await maria.request('POST', '/site-api/unfinished-bookings', {appointment: 'yoga', on: true, firstName: 'Maria', lastName: 'Lopez'}, said('es'));
     expect(noted.status).toBe(202);
     expect(await db.unfinishedBooking.findMany({select: {locale: true}})).toEqual([{locale: 'es'}]);
     await db.$executeRaw`UPDATE "unfinished_bookings" SET "due_at" = now() - interval '1 minute'`;

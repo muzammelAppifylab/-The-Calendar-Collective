@@ -93,6 +93,10 @@ export const errors: Same<typeof source> = {
   'err.pkgEarly': 'Tu bono «{name}» vale hasta el {date}. Elige una hora anterior o reserva sin él.',
   'err.pkgEmpty': 'A tu bono «{name}» no le quedan visitas. Reserva sin él.',
 
+  'err.coupon.none': 'Este código no sirve para esta reserva. Revisa cómo está escrito.',
+  'err.coupon.ended': 'Este código ha caducado.',
+  'err.coupon.used': 'Este código ya se ha usado todas las veces posibles.',
+
   'err.linkNotFound': 'Este enlace de un solo uso no funciona. Pide otro a tu {@host}.',
   'err.linkUsed': 'Este enlace de un solo uso ya se ha usado. Pide otro a tu {@host}.',
   'err.linkExpired': 'Este enlace de un solo uso ha caducado. Pide otro a tu {@host}.',

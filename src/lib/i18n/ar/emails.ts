@@ -208,4 +208,17 @@ export const emails: Same<typeof source> = {
 
   'mail.reminder.subject': 'تذكير: {title}',
   'mail.reminder': 'نذكّرك بحجزك: {title}.',
+
+  'mail.ready.booked': 'شكرًا لحجزك: {title}.',
+  'mail.ready.start.subject': 'يبدأ الآن: {title}',
+  'mail.ready.start': 'يبدأ موعد حجزك الآن: {title}.',
+  'mail.ready.thanks.subject': 'شكرًا لك: {title}',
+  'mail.ready.thanks': 'شكرًا لحضورك {title}.',
+  'mail.ready.paid.subject': 'تم استلام الدفعة: {title}',
+  'mail.ready.paid': 'استلمنا دفعتك مقابل {title}. شكرًا لك!',
+  'mail.ready.guests': 'تغيّرت قائمة {@guests} في حجزك: {title}.',
+
+  'mail.news.yes': 'نعم، أرسلوا إليّ الأخبار عبر البريد الإلكتروني',
+
+  'sms.reminder': '{site}: تذكير بحجزك {title}، {when}. ردّ بكلمة STOP لإيقاف هذه الرسائل.',
 };

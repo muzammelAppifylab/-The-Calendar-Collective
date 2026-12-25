@@ -2,11 +2,12 @@ import type {Context} from 'hono';
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import type {Prisma} from '../../generated/prisma/client';
+import {Prisma} from '../../generated/prisma/client';
 import {
   eventMask,
   eventsOfMask,
   isWebhookEvent,
+  type SlackNotices,
   type SubscriptionStatus,
   WEBHOOK_EVENTS,
   WEBHOOK_LIMITS as L,
@@ -15,11 +16,15 @@ import {
   type WebhookSubscription,
 } from '../../lib/webhooks';
 import {audit} from '../../platform/auth';
+import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {can} from '../can';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
-import {sendTestWebhook} from '../webhooks/deliver';
+import {sendAgain, sendTestWebhook} from '../webhooks/deliver';
+import {hintOf, lockSecret} from '../webhooks/seal';
 import {newWebhookSecret} from '../webhooks/sign';
+import {SLACK_EVENTS, SLACK_SECRET, slackLink} from '../webhooks/slack';
 import {webhookUrlProblem} from '../webhooks/url';
 
 /**
@@ -28,13 +33,18 @@ import {webhookUrlProblem} from '../webhooks/url';
  * owner always (`*`). The two GETs also let in `site:webhook:read` (read-only; the secret never, as for everyone).
  * Anything missing is a 404. As Event's `admin-webhooks.ts`:
  *
- *   GET    /site-api/webhooks                     every subscription (at most 20; the secret never, only its last 4)
- *   POST   /site-api/webhooks                     {url, events, notifyEmail?} -> 201 {subscription, secret}: the secret ONCE
- *   PATCH  /site-api/webhooks/:id                 any of {url, events, enabled, notifyEmail}
+ *   GET    /site-api/webhooks                     every subscription (at most 20; the secret never, only its last 4), and the Slack notices
+ *   POST   /site-api/webhooks                     {url, events, notifyEmail?, includeClient?} -> 201 {subscription, secret}: the secret ONCE
+ *   PATCH  /site-api/webhooks/:id                 any of {url, events, enabled, notifyEmail, includeClient}
  *   POST   /site-api/webhooks/:id/rotate          a new secret -> {subscription, secret}: ONCE; the old one stops at once
  *   DELETE /site-api/webhooks/:id                 with its deliveries
  *   POST   /site-api/webhooks/:id/test            one signed `webhook.test` now (no retry) -> {ok, status, error}
  *   GET    /site-api/webhooks/:id/deliveries      its recent deliveries, newest first (?before=<id>: the next page)
+ *   POST   /site-api/webhooks/:id/deliveries/:delivery/again   a failed one once more, now -> {ok, status, error}
+ *   PUT    /site-api/webhooks/slack               {on}: the Slack notices (webhooks/slack.ts) -> {slack}
+ *   POST   /site-api/webhooks/slack/test          one message to Slack now -> {ok, status, error}
+ * `includeClient` puts who booked in every message (name, email, phone): only somebody who may see full addresses
+ * (`site:booking:emails`) turns it on, or sends such a webhook somewhere else.
  * The deliveries themselves are queued and posted by the booking outbox (`src/server/webhooks/deliver.ts`).
  */
 
@@ -58,6 +68,7 @@ interface Input {
   events?: WebhookEvent[];
   enabled?: boolean;
   notifyEmail?: string | null;
+  includeClient?: boolean;
 }
 
 /** Checks a create (`partial = false`: url and events required) or an edit, field by field. Pure. */
@@ -86,6 +97,10 @@ export function parseWebhook(raw: unknown, partial: boolean): {input: Input; fie
     if (email === null || email.length > L.email || (email && !EMAIL.test(email))) fields.notifyEmail = 'Enter an email address, or leave it empty.';
     else input.notifyEmail = email || null;
   }
+  if (v.includeClient !== undefined) {
+    if (typeof v.includeClient !== 'boolean') fields.includeClient = 'Choose on or off.';
+    else input.includeClient = v.includeClient;
+  }
   return {input, fields};
 }
 
@@ -104,13 +119,12 @@ const select = {
   status: true,
   failingSince: true,
   secret: true,
+  secretHint: true,
   notifyEmail: true,
+  includeClient: true,
   createdAt: true,
 } satisfies Prisma.WebhookSubscriptionSelect;
 type Row = Prisma.WebhookSubscriptionGetPayload<{select: typeof select}>;
-
-/** Never the secret: its last 4 characters (before the base64 padding), so the owner can tell which it is. */
-const secretHint = (secret: string) => secret.replace(/=+$/, '').slice(-4);
 
 const toSubscription = (r: Row): WebhookSubscription => ({
   id: r.id,
@@ -118,10 +132,33 @@ const toSubscription = (r: Row): WebhookSubscription => ({
   events: eventsOfMask(r.events),
   status: r.status as SubscriptionStatus,
   failingSince: r.failingSince?.toISOString() ?? null,
-  secretHint: secretHint(r.secret),
+  // Never the secret: its last 4 characters, so the owner can tell which it is.
+  secretHint: r.secretHint ?? hintOf(r.secret),
   notifyEmail: r.notifyEmail,
+  includeClient: r.includeClient,
   createdAt: r.createdAt.toISOString(),
 });
+
+/** The one row of the Slack notices as the screen reads it; no row yet: off. */
+async function slackOf(db: PrismaClient): Promise<SlackNotices> {
+  const row = await db.webhookSubscription.findFirst({where: {kind: 'slack'}, select: {status: true, failingSince: true}});
+  return {link: slackLink().state, secretName: SLACK_SECRET, status: (row?.status ?? 'off') as SubscriptionStatus, failingSince: row?.failingSince?.toISOString() ?? null};
+}
+
+const slackBody = validator('json', (value, c) => {
+  const on = (value as {on?: unknown} | null)?.on;
+  return typeof on === 'boolean' ? {on} : c.json(invalid({on: 'Choose on or off.'}), 422);
+});
+
+const clientRefused = (c: Context) =>
+  c.json(problem('forbidden', 'Only somebody who may see clients’ full email addresses can send them to another service.'), 403);
+
+/** Its last test, among its newest 20 deliveries (index (subscription_id, id)). */
+const lastTest = Prisma.sql`(SELECT max(t."created_at") FROM (
+  SELECT d."created_at", d."event" FROM "webhook_deliveries" d WHERE d."subscription_id" = s."id" ORDER BY d."id" DESC LIMIT 20
+) t WHERE t."event" = 'webhook.test')`;
+const tooSoon = (at: Date | null) => at !== null && Date.now() - new Date(at).getTime() < TEST_EVERY_MS;
+const tooMany = (c: Context) => c.json(problem('too_many_tests', 'A test was just sent. Wait a few seconds and try again.'), 429);
 
 interface DeliveryRow {
   id: bigint;
@@ -160,24 +197,54 @@ const pageQuery = validator('query', (value, c) => {
 export const webhookRoutes = new Hono()
   .get('/', withViewer, requireAuth, requireReadOr(PERMISSIONS.WEBHOOK_READ, PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     // Bounded by the cap; index (status, id) isn't needed for 20 rows.
-    const rows = await c.var.db.webhookSubscription.findMany({select, orderBy: {id: 'asc'}, take: L.subscriptions});
+    const [rows, slack] = await Promise.all([c.var.db.webhookSubscription.findMany({where: {kind: 'webhook'}, select, orderBy: {id: 'asc'}, take: L.subscriptions}), slackOf(c.var.db)]);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({items: rows.map(toSubscription), events: WEBHOOK_EVENTS, max: L.subscriptions});
+    return c.json({items: rows.map(toSubscription), events: WEBHOOK_EVENTS, max: L.subscriptions, slack});
+  })
+
+  // Before `/:id`: "slack" is not a webhook's id.
+  .put('/slack', slackBody, withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
+    const {on} = c.req.valid('json');
+    const db = c.var.db;
+    if (on && slackLink().state !== 'ready') return c.json(problem('slack_link_missing', `Add your Slack link on the Secrets page as ${SLACK_SECRET} first.`), 409);
+    // One row (the partial unique index): two people at once turn on the same one. On again: its failing clock starts over.
+    if (on) {
+      await db.$executeRaw`
+        INSERT INTO "webhook_subscriptions" ("kind", "url", "secret", "events", "status", "created_by", "updated_at")
+        VALUES ('slack', '', '', ${SLACK_EVENTS}::int, 'active', ${c.var.viewer.id!}::int, now())
+        ON CONFLICT ("kind") WHERE "kind" = 'slack' DO UPDATE SET "status" = 'active', "failing_since" = NULL, "created_by" = EXCLUDED."created_by", "updated_at" = now()`;
+    } else await db.webhookSubscription.updateMany({where: {kind: 'slack'}, data: {status: 'off'}});
+    await audit(db, {actorUserId: c.var.viewer.id, action: on ? 'slack_on' : 'slack_off'});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({slack: await slackOf(db)});
+  })
+
+  .post('/slack/test', withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
+    const db = c.var.db;
+    const [sub] = await db.$queryRaw<{id: number; last_test: Date | null}[]>`
+      SELECT s."id", ${lastTest} AS "last_test" FROM "webhook_subscriptions" s WHERE s."kind" = 'slack' AND s."status" = 'active'`;
+    if (!sub) return c.json(problem('slack_off', 'Turn Slack on first.'), 409);
+    if (tooSoon(sub.last_test)) return tooMany(c);
+    const r = await sendTestWebhook(db, {id: sub.id, kind: 'slack', url: '', secret: ''});
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'slack_tested', meta: {ok: r.ok}});
+    return c.json({ok: r.ok, status: r.status, error: r.error});
   })
 
   .post('/', webhookBody(false), withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     const input = c.req.valid('json');
+    if (input.includeClient && !(await can(c, PERMISSIONS.BOOKING_EMAILS))) return clientRefused(c);
     const db = c.var.db;
     const secret = newWebhookSecret();
+    const locked = await lockSecret(secret);
     // One transaction: the cap's lock (two creates can't both pass it), then ONE statement that counts and inserts.
     const [, rows] = await db.$transaction([
       db.$executeRaw`SELECT pg_advisory_xact_lock(${WEBHOOK_LOCK}::int, 0)`,
       db.$queryRaw<Array<{id: number | null}>>`
-        WITH n AS (SELECT count(*)::int AS "n" FROM "webhook_subscriptions"),
+        WITH n AS (SELECT count(*)::int AS "n" FROM "webhook_subscriptions" WHERE "kind" = 'webhook'),
         ins AS (
-          INSERT INTO "webhook_subscriptions" ("url", "events", "status", "secret", "notify_email", "created_by", "updated_at")
-          SELECT ${input.url!}, ${eventMask(input.events!)}::int, ${input.enabled === false ? 'off' : 'active'}, ${secret}, ${input.notifyEmail ?? null},
-            ${c.var.viewer.id!}::int, now()
+          INSERT INTO "webhook_subscriptions" ("url", "events", "status", "secret", "secret_hint", "notify_email", "include_client", "created_by", "updated_at")
+          SELECT ${input.url!}, ${eventMask(input.events!)}::int, ${input.enabled === false ? 'off' : 'active'}, ${locked}, ${hintOf(secret)}, ${input.notifyEmail ?? null},
+            ${input.includeClient ?? false}, ${c.var.viewer.id!}::int, now()
           FROM n WHERE n."n" < ${L.subscriptions}
           RETURNING "id"
         )
@@ -186,7 +253,7 @@ export const webhookRoutes = new Hono()
     const id = rows[0]?.id;
     if (!id) return c.json(problem('too_many_webhooks', `You can have at most ${L.subscriptions} webhooks. Delete one first.`), 409);
     const row = await db.webhookSubscription.findUniqueOrThrow({where: {id}, select});
-    await audit(db, {actorUserId: c.var.viewer.id, action: 'webhook_created', target: ['webhook', id], meta: {events: input.events!}});
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'webhook_created', target: ['webhook', id], meta: {events: input.events!, client: input.includeClient ?? false}});
     c.header('Cache-Control', 'private, no-store');
     // The secret leaves the server here (and on a rotate) only: the dashboard shows it once.
     return c.json({subscription: toSubscription(row), secret}, 201);
@@ -204,8 +271,15 @@ export const webhookRoutes = new Hono()
     // Turned on: its failing clock starts over. Off: its pending deliveries are cancelled when the drain reaches them.
     if (input.enabled === true) Object.assign(data, {status: 'active', failingSince: null});
     if (input.enabled === false) data.status = 'off';
-    const {count} = await db.webhookSubscription.updateMany({where: {id}, data});
-    if (!count) return notFound(c);
+    if (input.includeClient !== undefined) data.includeClient = input.includeClient;
+    // Who booked, to a place chosen by somebody who may not see it: one that sends them stays as it is, whoever ticked it.
+    const full = await can(c, PERMISSIONS.BOOKING_EMAILS);
+    const guard: Prisma.WebhookSubscriptionWhereInput =
+      full || input.includeClient === false || (input.url === undefined && input.includeClient === undefined)
+        ? {}
+        : {OR: [...(input.includeClient ? [] : [{includeClient: false}]), {includeClient: true, ...(input.url === undefined ? {} : {url: input.url})}]};
+    const {count} = await db.webhookSubscription.updateMany({where: {id, kind: 'webhook', ...guard}, data});
+    if (!count) return (await db.webhookSubscription.count({where: {id, kind: 'webhook'}})) ? clientRefused(c) : notFound(c);
     const row = await db.webhookSubscription.findUniqueOrThrow({where: {id}, select});
     await audit(db, {
       actorUserId: c.var.viewer.id,
@@ -221,7 +295,7 @@ export const webhookRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return notFound(c);
     const secret = newWebhookSecret();
-    const {count} = await c.var.db.webhookSubscription.updateMany({where: {id}, data: {secret}});
+    const {count} = await c.var.db.webhookSubscription.updateMany({where: {id, kind: 'webhook'}, data: {secret: await lockSecret(secret), secretHint: hintOf(secret)}});
     if (!count) return notFound(c);
     const row = await c.var.db.webhookSubscription.findUniqueOrThrow({where: {id}, select});
     await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'webhook_secret_rotated', target: ['webhook', id]});
@@ -232,7 +306,7 @@ export const webhookRoutes = new Hono()
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     const id = idOf(c.req.param('id'));
     // Its deliveries go with it (cascade): nothing more is sent to it.
-    const {count} = id ? await c.var.db.webhookSubscription.deleteMany({where: {id}}) : {count: 0};
+    const {count} = id ? await c.var.db.webhookSubscription.deleteMany({where: {id, kind: 'webhook'}}) : {count: 0};
     if (!count) return notFound(c);
     await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'webhook_deleted', target: ['webhook', id!]});
     return c.json({ok: true});
@@ -242,20 +316,24 @@ export const webhookRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return notFound(c);
     const db = c.var.db;
-    // ONE read: the subscription and when it was last tested (among its newest 20 deliveries; index (subscription_id, id)).
-    const [sub] = await db.$queryRaw<{id: number; url: string; secret: string; last_test: Date | null}[]>`
-      SELECT s."id", s."url", s."secret",
-        (SELECT max(t."created_at") FROM (
-          SELECT d."created_at", d."event" FROM "webhook_deliveries" d WHERE d."subscription_id" = s."id" ORDER BY d."id" DESC LIMIT 20
-        ) t WHERE t."event" = 'webhook.test') AS "last_test"
-      FROM "webhook_subscriptions" s WHERE s."id" = ${id}`;
+    // ONE read: the subscription and when it was last tested.
+    const [sub] = await db.$queryRaw<{id: number; url: string; secret: string; kind: string; last_test: Date | null}[]>`
+      SELECT s."id", s."url", s."secret", s."kind", ${lastTest} AS "last_test"
+      FROM "webhook_subscriptions" s WHERE s."id" = ${id} AND s."kind" = 'webhook'`;
     if (!sub) return notFound(c);
-    if (sub.last_test && Date.now() - new Date(sub.last_test).getTime() < TEST_EVERY_MS) {
-      return c.json(problem('too_many_tests', 'A test was just sent. Wait a few seconds and try again.'), 429);
-    }
+    if (tooSoon(sub.last_test)) return tooMany(c);
     const r = await sendTestWebhook(db, sub);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'webhook_tested', target: ['webhook', id], meta: {ok: r.ok}});
     return c.json({ok: r.ok, status: r.status, error: r.error, eventId: r.eventId});
+  })
+
+  .post('/:id/deliveries/:delivery{[0-9]{1,18}}/again', withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return notFound(c);
+    const r = await sendAgain(c.var.db, id, BigInt(c.req.param('delivery')));
+    if (!r) return c.json(problem('not_failed', 'There is nothing to send again here. Refresh the list.'), 409);
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'webhook_sent_again', target: ['webhook', id], meta: {ok: r.ok}});
+    return c.json({ok: r.ok, status: r.status, error: r.error});
   })
 
   .get('/:id/deliveries', pageQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.WEBHOOK_READ, PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
@@ -272,7 +350,7 @@ export const webhookRoutes = new Hono()
         WHERE d."subscription_id" = s."id" AND (${before}::bigint IS NULL OR d."id" < ${before}::bigint)
         ORDER BY d."id" DESC LIMIT ${L.deliveriesPage + 1}
       ) d ON true
-      WHERE s."id" = ${id}`;
+      WHERE s."id" = ${id} AND s."kind" = 'webhook'`;
     if (!rows.length) return notFound(c);
     const items = rows.filter((r): r is DeliveryRow => r.id !== null).map(toDelivery);
     const more = items.length > L.deliveriesPage;

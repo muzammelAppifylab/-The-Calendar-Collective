@@ -1,6 +1,6 @@
 # Feature list: Calendly + Cal.com, and what EzyStudio supports
 
-**Since then:** 85 of the 86 features in Part 2 are built and merged. In short: [WHAT-IS-NEW.md](WHAT-IS-NEW.md).
+**Since then:** 85 of the 86 features in Part 2 are built and merged. On 25 December five more were built (C34, C40, C65, C69, K68) and many screens were made simpler; that work is not merged yet. In short: [WHAT-IS-NEW.md](WHAT-IS-NEW.md).
 
 This is the one list we follow. Checked on 23 December 2026 by reading code and official pages. **Nothing was run live.**
 
@@ -211,12 +211,12 @@ EzyStudio lets a site call other companies, with the owner's key on the Secrets 
 
 | Done | ID | Feature | Owner needs | Size | Did we check the company's page? |
 |---|---|---|---|---|---|
-| [ ] | C34 | SMS | A Twilio (or similar) account | M | Checked |
+| [ ] | C34 | SMS | A Twilio (or similar) account | M | Checked. Built with Twilio: a text beside each reminder email, for clients who ask for it. Not tried with a real account |
 | [ ] | K11 | Book with a phone number, no email | Same as SMS | M | Checked |
 | [ ] | C27 | Zoom links | A Zoom account. Works for one Zoom account per site | M | Partly: sign-in checked, the "make a meeting" call not |
-| [ ] | C69 | Notices in Slack or Teams chat | A Slack webhook link | S | Slack checked, Teams chat not |
+| [ ] | C69 | Notices in Slack or Teams chat | A Slack webhook link | S | Slack checked, Teams chat not. Built for Slack (not Teams chat). Not tried with a real Slack |
 | [ ] | K41 | WhatsApp reminders | WhatsApp Business. Reminders need approved templates | M | Checked |
-| [ ] | C65 | Zapier | A Zapier account. Our webhooks can feed other tools | M | Not checked |
+| [ ] | C65 | Zapier | A Zapier account. Our webhooks can feed other tools | M | Not checked. Built: a webhook can hold who booked, so Zapier can use it. No app of our own in Zapier. Not tried there |
 | [ ] | C66 | HubSpot and Mailchimp | An account there | L | HubSpot: the old way closed on 26 Oct 2026. Mailchimp not checked |
 | [ ] | C67 | Salesforce, Marketo, Pardot | An account there | L | Not checked |
 | [ ] | C68 | Microsoft Dynamics, Power Automate | An account there | L | Not checked |
@@ -226,7 +226,7 @@ EzyStudio lets a site call other companies, with the owner's key on the Secrets 
 | [ ] | K54 | AI summary of a contact | An AI company's key | M | Studio allows the call. Not designed |
 | [ ] | K42 | AI phone agent | A phone AI company | L | Not checked |
 | [ ] | K28 | Connect the whole team's calendars at once | The company's Google or Microsoft admin | M | Google and Microsoft both offer it |
-| [ ] | K68 | Import from Calendly | The owner's Calendly account | M | Not checked |
+| [ ] | K68 | Import from Calendly | The owner's Calendly account | M | Not checked. Built as a file: export the contacts in Calendly, import them here. Services and bookings are not brought over |
 
 For Zoom, Meet, Teams, Webex and GoTo links, `docs/agent/meetings.md` says to build them only when the owner asks in clear words.
 
@@ -261,7 +261,7 @@ Let a site charge a changed amount, refund, save a card and make an invoice.
 
 | Done in Studio | Done in template | ID | Feature | What is possible today without it |
 |---|---|---|---|---|
-| [ ] | [ ] | C40 | Coupons | Not built. We can build it for owners with their own Stripe, Ezypay or PayPal account |
+| [ ] | [ ] | C40 | Coupons | Built another way: a code opens a cheaper ready price. A free amount or a percentage still needs Studio |
 | [ ] | [ ] | K50 | Paid extras on the booking form | Not built. Same as coupons |
 | [ ] | [ ] | K48 | Refund by rule | Not built. We can build it for the owner's own Stripe or PayPal |
 | [ ] | [ ] | K47 | No-show fee on a saved card | Not built. We can build it for the owner's own Stripe |

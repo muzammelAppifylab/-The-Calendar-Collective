@@ -132,7 +132,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
 {
   appointment ? (
-    <Base site={site} viewer={viewer} title={t('page.book', {title: appointment.title})} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
+    <Base site={site} viewer={viewer} title={t('page.book', {title: appointment.title})} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
         {paid && <TestModeBadge t={t} />}
@@ -186,7 +186,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       </main>
     </Base>
   ) : missing && Astro.url.searchParams.has('link') ? (
-    <Base site={site} viewer={viewer} title={t('gate.title')} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
+    <Base site={site} viewer={viewer} title={t('gate.title')} noindex secretInUrl bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap narrow section center" data-link-gate data-slug={slug} data-had-link={linkCookie ? '1' : '0'}>
           <p class="t-label">{t('word.booking')}</p>

@@ -93,6 +93,10 @@ export const errors: Same<typeof source> = {
   'err.pkgEarly': 'Votre forfait « {name} » est valable jusqu’au {date}. Choisissez un créneau avant cette date ou réservez sans lui.',
   'err.pkgEmpty': 'Votre forfait « {name} » n’a plus de séances. Réservez sans lui.',
 
+  'err.coupon.none': 'Ce code ne fonctionne pas pour cette réservation. Vérifiez son orthographe.',
+  'err.coupon.ended': 'Ce code n’est plus valable.',
+  'err.coupon.used': 'Ce code a déjà été utilisé autant de fois que possible.',
+
   'err.linkNotFound': 'Ce lien à usage unique ne fonctionne pas. Demandez-en un nouveau à votre {@host}.',
   'err.linkUsed': 'Ce lien à usage unique a déjà été utilisé. Demandez-en un nouveau à votre {@host}.',
   'err.linkExpired': 'Ce lien à usage unique a expiré. Demandez-en un nouveau à votre {@host}.',

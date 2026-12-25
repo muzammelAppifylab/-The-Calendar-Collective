@@ -96,7 +96,7 @@ export const noticeAddressRoutes = new Hono()
     if (!count) {
       const used = await db.notificationRule.count({where: {addressId: id}});
       return used
-        ? c.json(problem('in_use', `${used === 1 ? 'An automation sends' : `${used} automations send`} to this address. Change or delete ${used === 1 ? 'it' : 'them'} first.`), 409)
+        ? c.json(problem('in_use', `${used === 1 ? 'A booking email goes' : `${used} booking emails go`} to this address. Change or delete ${used === 1 ? 'it' : 'them'} first.`), 409)
         : c.json(gone, 404);
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'notice_address_removed', target: ['notice_address', id]});

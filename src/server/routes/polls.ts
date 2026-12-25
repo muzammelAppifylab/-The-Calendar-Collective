@@ -358,12 +358,25 @@ export const pollRoutes = new Hono()
     const {closed} = c.req.valid('json');
     const row = id ? await findPoll(db, await manageable(c, id)) : null;
     if (!row) return c.json(problem('not_found', NO_POLL), 404);
-    const done = await db.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {closedAt: closed ? new Date() : null}});
+    const again = !closed && row.keepFree && !row.bookingId ? await hostHours(db, row.appointment.hostId!, row.durationMin, row.appointment.timezone) : null;
+    const taken: string[] = [];
+    const done = await db.$transaction(async tx => {
+      const changed = await tx.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {closedAt: closed ? new Date() : null}});
+      if (!changed.count) return changed;
+      if (closed) await letGo(tx, row.appointmentId);
+      // Closing let its times go: they are kept again, except what was booked meanwhile. Staff are told which.
+      for (const {startsAt} of again ? row.times : []) {
+        if (startsAt.getTime() <= Date.now()) continue;
+        const end = new Date(startsAt.getTime() + row.durationMin * 60_000);
+        const kept = await holdSeat(tx, {...again!, id: row.appointmentId}, [row.appointment.hostId!], {start: startsAt, end, hash: await sha256Hex(holdName(row.id, startsAt)), until: startsAt});
+        if (!kept) taken.push(startsAt.toISOString());
+      }
+      return changed;
+    });
     if (done.count) {
-      if (closed) await letGo(db, row.appointmentId);
       await audit(db, {actorUserId: c.var.viewer.id, action: closed ? 'poll_closed' : 'poll_opened', target: ['meeting_poll', row.id]});
     }
-    return c.json((await answerOf(c, db, row.id))!);
+    return c.json({...(await answerOf(c, db, row.id))!, ...(taken.length ? {taken} : {})});
   })
 
   .delete('/:id/votes/:voteId', withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {

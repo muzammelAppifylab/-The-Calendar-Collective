@@ -11,6 +11,8 @@ export const tagApi = {
   /** `id` null: a new one. */
   save: (id: number | null, body: TagInput) => read<{tag: HostTag}>(siteFetch(`${BASE}/host-tags${id ? `/${id}` : ''}`, json(id ? 'PUT' : 'POST', body))),
   remove: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/host-tags/${id}`, json('DELETE'))),
+  /** Makes the question from the list, and matches by it. */
+  askMatch: (serviceId: number, kind: string) => read<MatchDetail>(siteFetch(`${BASE}/host-tags/match/${serviceId}/ask`, json('POST', {kind}))),
   saveMatch: (serviceId: number, match: MatchSettings | null) => read<MatchDetail>(siteFetch(`${BASE}/host-tags/match/${serviceId}`, json('PUT', {match}))),
 };
 

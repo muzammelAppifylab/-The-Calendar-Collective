@@ -2713,3 +2713,15 @@ hr {
     transition: none !important;
   }
 }
+
+/* The main colour of the booking pages (Booking settings, on <body>) and of an embed
+   (?accent=tag-3): ONLY these presets, never a free hex.
+   --tag-N-fill is the theme-correct solid (tag ink in light, tag in dark), so
+   --accent-ink text on it is >= 7:1 in both themes. The focus ring is
+   re-declared in booking.css on .ms-embed / .ms-pill so it follows the preset. */
+.ms-accent-tag-1 { --accent: var(--tag-1-fill); --accent-soft: var(--tag-1-soft); --accent-text: var(--tag-1-ink); --accent-hover: color-mix(in srgb, var(--tag-1-fill) 85%, var(--ink)); }
+.ms-accent-tag-2 { --accent: var(--tag-2-fill); --accent-soft: var(--tag-2-soft); --accent-text: var(--tag-2-ink); --accent-hover: color-mix(in srgb, var(--tag-2-fill) 85%, var(--ink)); }
+.ms-accent-tag-3 { --accent: var(--tag-3-fill); --accent-soft: var(--tag-3-soft); --accent-text: var(--tag-3-ink); --accent-hover: color-mix(in srgb, var(--tag-3-fill) 85%, var(--ink)); }
+.ms-accent-tag-4 { --accent: var(--tag-4-fill); --accent-soft: var(--tag-4-soft); --accent-text: var(--tag-4-ink); --accent-hover: color-mix(in srgb, var(--tag-4-fill) 85%, var(--ink)); }
+.ms-accent-tag-5 { --accent: var(--tag-5-fill); --accent-soft: var(--tag-5-soft); --accent-text: var(--tag-5-ink); --accent-hover: color-mix(in srgb, var(--tag-5-fill) 85%, var(--ink)); }
+.ms-accent-tag-6 { --accent: var(--tag-6-fill); --accent-soft: var(--tag-6-soft); --accent-text: var(--tag-6-ink); --accent-hover: color-mix(in srgb, var(--tag-6-fill) 85%, var(--ink)); }

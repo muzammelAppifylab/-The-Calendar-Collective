@@ -32,6 +32,7 @@ import BrandMark from '../components/BrandMark.astro';
 import MeadowRiseFooter from '../components/ui/meadow-rise-footer';
 import {FOOTER, NAV, SITE, withName} from '../content/site';
 import type {Site, Viewer} from '../lib/types';
+import {accentClass} from '../lib/booking-page';
 import {initials} from '../lib/format';
 import {absoluteUrl, type JsonLd, jsonLdText, siteJsonLd} from '../lib/seo';
 import {backendOnly} from '../platform/backend-only';
@@ -77,6 +78,8 @@ interface Props {
   privacyUrl?: string | null;
   /** `light` (default), `dark`, or null: as the visitor's own device is set. The booking pages' (Booking settings). */
   theme?: 'light' | 'dark' | null;
+  /** The owner's main colour on the booking pages (`bookingAccent`); none = the site's own. */
+  accent?: number | null;
   /** The language of a client page (`pageLanguage`); none = the site's own. Its texts for the scripts come with it. */
   language?: PageLanguage;
   /** Where the choice of another language is saved too: a booking's own address. */
@@ -101,6 +104,7 @@ const {
   bare = false,
   privacyUrl = null,
   theme = 'light',
+  accent,
   language,
   languageSave,
 } = Astro.props;
@@ -167,7 +171,7 @@ const structured = indexable
         portal has no router, so a link to it is a normal page load. Page scripts run on `astro:page-load`. */}
     <ClientRouter />
   </head>
-  <body class="is-site" data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
+  <body class:list={['is-site', accentClass(accent)]} data-viewer={viewer.state} data-static={hydrate ? '1' : undefined} data-bare={bare ? '' : undefined}>
     <a class="skip-link" href="#main">{language ? language.t('page.skip') : 'Skip to content'}</a>
     {language && <ClientTexts language={language} />}
     {!bare && (

@@ -12,10 +12,11 @@ import {
   RESERVED_HOST_SLUGS,
   SLUG_RE,
 } from '../../lib/booking';
-import {audit} from '../../platform/auth';
+import {audit, CORE} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import type {Viewer} from '../../platform/types';
+import {hostPeople} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {isTimeZone} from '../slots';
@@ -35,6 +36,7 @@ import {listTexts} from '../../lib/own-texts';
  * Holders of `site:host_profile:manage` (every host's) or `site:host_profile:manage_own` (their own):
  *   GET  /site-api/hosts/manage?hostId=   a host's profile (default: mine)
  *   PUT  /site-api/hosts/manage           {hostId?, slug, bio, timezone}; an address already taken: 409
+ *   GET  /site-api/hosts/manage/people    who hosts or could, for the host pickers (`site:user:read`)
  * The GET also lets in `site:setup:read` (every host's, read-only); the PUT never does.
  * Another host's profile (without `manage`) is a 404, never a 403: no oracle.
  */
@@ -154,6 +156,13 @@ export const hostRoutes = new Hono()
     return c.json({profile: profileOf(host, row)});
   })
 
+  // Two parts, so it is never somebody's address (`/:slug`).
+  .get('/manage/people', withViewer, requireAuth, requirePermission(CORE.USER_READ), withDb, async c => {
+    const items = await hostPeople(c.var.db);
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items});
+  })
+
   .put('/manage', profileBody, withViewer, requireAuth, requirePermission(PERMISSIONS.HOST_PROFILE_MANAGE, {orOwn: true}), withDb, async c => {
     const {hostId: asked, ...data} = c.req.valid('json');
     const db = c.var.db;
@@ -202,7 +211,7 @@ export const hostRoutes = new Hono()
                 UNION
                 SELECT ah."appointment_id" FROM "appointment_hosts" ah WHERE ah."user_id" = hp."user_id" AND ah."active"
               )
-              AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."type" = 'STANDARD'
+              AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
             ORDER BY a."position", a."id"
             LIMIT ${L.hostPageAppointments}
           ) x

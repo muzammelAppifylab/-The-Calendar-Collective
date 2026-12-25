@@ -22,6 +22,8 @@ let visitors = 0;
 const visitor = () => new Browser(app, `198.51.100.${(visitors++ % 250) + 1}`);
 const mails = (subject: string, to?: string) => emails.filter(e => e.subject === subject && (!to || e.to === to));
 
+const streamOf = (m: {sent?: object}) => (m.sent as {stream?: string} | undefined)?.stream;
+
 describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
   let owner: Browser;
   let admin: Browser;
@@ -120,17 +122,20 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
       expect(['Welcome', 'Back again', 'Short'].map(s => mails(s).length)).toEqual([1, 1, 1]);
     });
 
-    it('a second reminder only to who has not said they are coming; a follow-up only to who has not booked again', async () => {
+    it('a second reminder only to who has not said they are coming; a follow-up only to who has not booked again and said yes to news', async () => {
       await make(host);
       await add(admin, {trigger: 'before_start', offsetMin: 60, subject: 'Still coming?', conditions: [{kind: 'not_coming'}]});
       await add(admin, {trigger: 'ended', offsetMin: 14 * 1440, subject: 'Come back', conditions: [{kind: 'not_rebooked'}]});
       const yes = await book();
       await book({email: 'ben@example.test', start: slot(12)});
       await db.booking.update({where: {id: yes.id}, data: {attendingAt: new Date()}});
+      // It brings somebody back, so it is marketing: Maria said yes to news, Ben never did.
+      await db.emailConsent.create({data: {email: 'maria@example.test', kind: 'news', wording: 'News?', source: 'booking'}});
       await makeDue();
       await runEffectsJob(db, {});
       expect(mails('Still coming?').map(m => m.to)).toEqual(['ben@example.test']);
-      expect(mails('Come back').map(m => m.to).sort()).toEqual(['ben@example.test', 'maria@example.test']);
+      expect(mails('Come back').map(m => [m.to, streamOf(m)])).toEqual([['maria@example.test', 'marketing']]);
+      expect(streamOf(mails('Still coming?')[0]!)).not.toBe('marketing');
     });
 
     it('refuses what makes no sense: more than 3, one twice, an answer for every service, a service that is gone', async () => {
@@ -162,6 +167,13 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
     expect(mail.sent!.subject).toBe(text.subject);
     await book({email: 'ben@example.test', start: slot(12), answers: {[topic!.id]: 'Law'}});
     expect(emails.some(e => e.subject === 'About Law')).toBe(false);
+  });
+
+  it('a question left empty, and no words for it: the message still goes out', async () => {
+    const a = await make(host, {questions: [{label: 'Allergies', kind: 'text', required: false}]});
+    await add(host, {subject: 'See you soon', body: 'Allergies: {{answer_' + a.questions[0].id + '}}', appointmentId: a.id});
+    await book();
+    expect(mails('See you soon')).toHaveLength(1);
   });
 
   describe('a fixed address', () => {
@@ -234,7 +246,9 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
   it('each host picks which emails they get; a refund that is owed comes anyway', async () => {
     await make(host);
     await add(admin, {trigger: 'before_start', offsetMin: 60, recipient: 'host', subject: 'Soon'});
-    expect((await host.get('/site-api/notice-choices')).json.choices).toEqual({booked: true, moved: true, cancelled: true, request: true, reminder: true, monthly: false});
+    // The owner's own emails to the host about the same things follow the same choices.
+    for (const [trigger, subject] of [['booked', 'Own booked'], ['rescheduled', 'Own moved'], ['cancelled', 'Own cancelled']]) await add(admin, {trigger, recipient: 'host', subject});
+    expect((await host.get('/site-api/notice-choices')).json.choices).toEqual({booked: true, moved: true, cancelled: true, request: true, reminder: true, lowRating: true, monthly: false});
     expect((await host.request('PUT', '/site-api/notice-choices', {booked: false, moved: false, cancelled: false, reminder: false})).status).toBe(200);
     expect((await host.request('PUT', '/site-api/notice-choices', {booked: 'no'})).status).toBe(422);
     expect((await visitor().get('/site-api/notice-choices')).status).toBe(401);
@@ -249,6 +263,14 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
     expect(emails.filter(e => e.to === 'maria@example.test')).toHaveLength(3);
     await db.booking.update({where: {id: paid.id}, data: {priceKey: 'p', needsRefund: true}});
     expect((await host.post(`/site-api/bookings/admin/${paid.id}/cancel`, {})).status).toBe(200);
-    expect(emails.filter(e => e.to === 'host@example.test').map(e => e.subject)).toEqual(['Cancelled: Intro call']);
+    await makeDue();
+    await runEffectsJob(db, {});
+    expect(emails.filter(e => e.to === 'host@example.test').map(e => e.subject).sort()).toEqual(['Cancelled: Intro call', 'Own cancelled']);
+    // Wanted again: all of them.
+    expect((await host.request('PUT', '/site-api/notice-choices', {booked: true})).status).toBe(200);
+    await book({email: 'cleo@example.test', start: slot(13)});
+    await makeDue();
+    await runEffectsJob(db, {});
+    expect(emails.filter(e => e.to === 'host@example.test').map(e => e.subject)).toEqual(expect.arrayContaining(['Own booked', 'New booking: Intro call']));
   });
 });

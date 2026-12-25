@@ -40,7 +40,7 @@ const {t} = language;
 
 {
   form ? (
-    <Base site={site} viewer={viewer} title={form.title} noindex bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} language={language}>
+    <Base site={site} viewer={viewer} title={form.title} noindex bare privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
           <div class="book-panel start-panel">

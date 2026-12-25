@@ -1,5 +1,6 @@
 import type {ApiKeyItem, ApiReach} from '../lib/api-keys';
 import type {ComboChoice} from '../lib/combos';
+import type {GroupPerson} from '../lib/groups';
 import type {StaffVisits} from '../lib/series';
 import type {
   AppointmentAdmin,
@@ -49,13 +50,17 @@ import type {
   WeeklyHoursInput,
 } from '../lib/booking';
 import type {AnalyticsReport} from '../lib/analytics';
+import type {CampaignReport} from '../lib/campaign-report';
 import type {PopularTimes} from '../lib/popular-times';
+import type {TextsToWrite} from '../lib/untranslated';
 import type {RatingReport} from '../lib/ratings';
 import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
-import type {BookingsExportFilter, ContactsExportFilter, ExportKind, ExportStatus} from '../lib/exports';
+import type {Extra} from '../lib/extras';
+import type {BookingsExportFilter, ContactsExportFilter, DirectExport, ExportKind, ExportStatus} from '../lib/exports';
 import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
+import type {BuiltInSwitch, BuiltInSwitches} from '../lib/built-in-emails';
 import type {Translations} from '../lib/i18n/corrections';
 import type {Lang} from '../lib/i18n/languages';
 import type {Entry} from '../lib/i18n/translate';
@@ -65,8 +70,10 @@ import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
 import type {ConnectMine, WaitingRow} from '../lib/instant';
 import type {QuickRoom} from '../lib/rooms';
 import type {PollDetail, PollSummary} from '../lib/polls';
+import type {TextReminders} from '../lib/text-reminders';
+import type {CouponInput, CouponItem, CouponService} from '../lib/coupons';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
-import type {WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
+import type {SlackNotices, WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
 import type {UploadGrant} from '../platform/files-browser';
@@ -121,7 +128,6 @@ export interface AutomationPayload {
 
 /** What the dashboard sends to create or edit an appointment (`parseAppointment` on the server). */
 export interface AppointmentPayload extends LimitFields {
-  type: 'STANDARD' | 'MAGIC_SLOT';
   status: 'DRAFT' | 'LIVE';
   /** PUBLIC: on the host page and in search. UNLISTED: only people with the link. */
   visibility: 'PUBLIC' | 'UNLISTED';
@@ -302,7 +308,7 @@ type SlotDays = {from: string; to: string; tz: string};
 
 export interface AppointmentFilter {
   status: '' | 'DRAFT' | 'LIVE';
-  type: '' | 'STANDARD' | 'MAGIC_SLOT' | 'ONE_OFF';
+  type: '' | 'ONE_OFF';
   search: string;
 }
 
@@ -312,7 +318,6 @@ export interface BookingFilter {
   from: string;
   to: string;
   search: string;
-  type: '' | 'STANDARD' | 'MAGIC_SLOT';
   status: '' | BookingStatus;
   /** The admin's browser zone: Today / This week / This month are theirs (docs/PLAN.md). */
   tz: string;
@@ -381,7 +386,10 @@ export const bookingApi = {
     return read<{poll: PollDetail}>(siteFetch(`${BASE}/polls`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
   choosePollTime: (id: number, timeId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/choose`, json('POST', {timeId}))),
-  closePoll: (id: number, closed: boolean) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed}))),
+  /** `taken`: opened again, these times can't be kept free any more. */
+  /** Each guest's own links, as after a change of the list. */
+  guestLinks: (id: number) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/admin/${id}/guests/links`)),
+  closePoll: (id: number, closed: boolean) => read<{poll: PollDetail; taken?: string[]}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed}))),
   removePollAnswer: (id: number, voteId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/votes/${voteId}`, json('DELETE'))),
   deletePoll: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/polls/${id}`, json('DELETE'))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
@@ -405,7 +413,6 @@ export const bookingApi = {
           from: filter.when === 'range' ? filter.from : undefined,
           to: filter.when === 'range' ? filter.to : undefined,
           search: filter.search,
-          type: filter.type,
           status: filter.status,
           hostId: filter.hostId,
           needs: filter.needs,
@@ -414,7 +421,7 @@ export const bookingApi = {
       )
     ),
   /** The calendar: active bookings from `from` to `to` (YYYY-MM-DD, at most 42 days) in the zone `tz`. */
-  calendar: (range: {from: string; to: string; tz: string; type: BookingFilter['type']}) =>
+  calendar: (range: {from: string; to: string; tz: string}) =>
     read<CalendarBookings>(siteFetch(`${BASE}/bookings/admin/calendar${qs(range)}`)),
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number, reason = '') => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', reason ? {reason} : {}))),
@@ -486,6 +493,8 @@ export const bookingApi = {
   // ---- CSV exports (site:booking:export | export_own) ----
   startExport: (kind: ExportKind, filter: BookingsExportFilter | ContactsExportFilter) =>
     read<{export: ExportStatus}>(siteFetch(`${BASE}/exports`, json('POST', {kind, filter}))),
+  /** A small list at once; `file: null` = too long, start the job. */
+  exportNow: (kind: ExportKind, filter: BookingsExportFilter | ContactsExportFilter) => read<DirectExport>(siteFetch(`${BASE}/exports/now`, json('POST', {kind, filter}))),
   latestExport: (kind: ExportKind) => read<{export: ExportStatus | null}>(siteFetch(`${BASE}/exports/latest${qs({kind})}`)),
   exportLink: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/exports/${id}/download`)),
 
@@ -499,6 +508,8 @@ export const bookingApi = {
     read<{profile: HostProfileAdmin}>(siteFetch(`${BASE}/hosts/manage${qs({hostId: hostId ? String(hostId) : undefined})}`)),
   saveHostProfile: (body: {hostId?: number; slug: string; bio: string; timezone: string}) =>
     read<{profile: HostProfileAdmin}>(siteFetch(`${BASE}/hosts/manage`, json('PUT', body))),
+  /** Everybody who hosts here or has a role that can; never the clients. */
+  hostPeople: () => read<{items: GroupPerson[]}>(siteFetch(`${BASE}/hosts/manage/people`)),
 
   // ---- availability schedules and time off (site:schedule:manage for anyone's | manage_own for their own) ----
   combos: (hostId?: number) => read<{services: ComboChoice[]}>(siteFetch(`${BASE}/combos${qs({hostId: hostId ? String(hostId) : undefined})}`)),
@@ -537,12 +548,12 @@ export const bookingApi = {
   removeNoticeAddress: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/notice-addresses/${id}`, json('DELETE'))),
   automations: (appointmentId: number | null) =>
     read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations${qs({appointmentId: appointmentId ? String(appointmentId) : undefined})}`)),
+  builtInEmails: () => read<BuiltInSwitches>(siteFetch(`${BASE}/automations/built-in`)),
+  turnBuiltInEmails: (body: Partial<Record<BuiltInSwitch, boolean>>) => read<BuiltInSwitches>(siteFetch(`${BASE}/automations/built-in`, json('PUT', body))),
   createAutomation: (body: AutomationPayload & {appointmentId: number | null; trigger: Trigger}) =>
     read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations`, json('POST', body))),
   updateAutomation: (id: number, body: Partial<AutomationPayload>) => read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations/${id}`, json('PATCH', body))),
   deleteAutomation: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/automations/${id}`, json('DELETE'))),
-  orderAutomations: (appointmentId: number | null, ids: number[]) =>
-    read<{items: AutomationRule[]}>(siteFetch(`${BASE}/automations/order`, json('PUT', {appointmentId, ids}))),
   previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient' | 'answerFallback'>) =>
     read<{preview: {subject: string; text: string | null}}>(siteFetch(`${BASE}/automations/preview`, json('POST', body))),
 
@@ -564,6 +575,10 @@ export const bookingApi = {
     read<{ratings: RatingReport}>(
       siteFetch(`${BASE}/analytics/ratings${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
     ),
+  campaigns: (f: AnalyticsFilter) =>
+    read<{campaigns: CampaignReport}>(
+      siteFetch(`${BASE}/analytics/campaigns${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
+    ),
   popularTimes: (f: AnalyticsFilter) =>
     read<{popular: PopularTimes}>(
       siteFetch(`${BASE}/analytics/popular-times${qs({from: f.from, to: f.to, appointmentId: f.appointmentId ? String(f.appointmentId) : undefined, hostId: f.hostId ? String(f.hostId) : undefined})}`)
@@ -576,16 +591,19 @@ export const bookingApi = {
   deleteApiKey: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/api-keys/${id}`, json('DELETE'))),
 
   // ---- outgoing webhooks (site:webhook:manage) ----
-  webhooks: () => read<{items: WebhookSubscription[]; max: number}>(siteFetch(`${BASE}/webhooks`)),
+  webhooks: () => read<{items: WebhookSubscription[]; max: number; slack: SlackNotices}>(siteFetch(`${BASE}/webhooks`)),
   /** `secret` is shown once, never again. */
-  createWebhook: (body: {url: string; events: WebhookEvent[]; notifyEmail: string | null}) =>
+  createWebhook: (body: {url: string; events: WebhookEvent[]; notifyEmail: string | null; includeClient?: boolean}) =>
     read<{subscription: WebhookSubscription; secret: string}>(siteFetch(`${BASE}/webhooks`, json('POST', body))),
-  updateWebhook: (id: number, body: Partial<{url: string; events: WebhookEvent[]; enabled: boolean; notifyEmail: string | null}>) =>
+  updateWebhook: (id: number, body: Partial<{url: string; events: WebhookEvent[]; enabled: boolean; notifyEmail: string | null; includeClient: boolean}>) =>
     read<{subscription: WebhookSubscription}>(siteFetch(`${BASE}/webhooks/${id}`, json('PATCH', body))),
   /** The new secret is shown once; the old one stops working at once. */
   rotateWebhookSecret: (id: number) => read<{subscription: WebhookSubscription; secret: string}>(siteFetch(`${BASE}/webhooks/${id}/rotate`, json('POST'))),
   deleteWebhook: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/webhooks/${id}`, json('DELETE'))),
   testWebhook: (id: number) => read<{ok: boolean; status: number | null; error: string | null}>(siteFetch(`${BASE}/webhooks/${id}/test`, json('POST'))),
+  slackOn: (on: boolean) => read<{slack: SlackNotices}>(siteFetch(`${BASE}/webhooks/slack`, json('PUT', {on}))),
+  testSlack: () => read<{ok: boolean; status: number | null; error: string | null}>(siteFetch(`${BASE}/webhooks/slack/test`, json('POST'))),
+  sendWebhookAgain: (id: number, delivery: string) => read<{ok: boolean; status: number | null; error: string | null}>(siteFetch(`${BASE}/webhooks/${id}/deliveries/${delivery}/again`, json('POST'))),
   webhookDeliveries: (id: number, before?: string) =>
     read<{items: WebhookDeliveryItem[]; next: string | null}>(siteFetch(`${BASE}/webhooks/${id}/deliveries${qs({before})}`)),
 
@@ -593,16 +611,22 @@ export const bookingApi = {
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
   emailProblem: () => read<{problem: {code: string; message: string; since: string | null} | null}>(siteFetch(`${BASE}/booking-settings/email`)),
   meetingsReady: () => read<{available: boolean | null}>(siteFetch(`${BASE}/booking-settings/meetings`)),
+  extras: () => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`)),
+  setExtra: (name: Extra, on: boolean) => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`, json('PUT', {name, on}))),
   ownerSettings: () => read<OwnerSettings>(siteFetch(`${BASE}/booking-settings/owner`)),
   saveSettings: (settings: Partial<BookingSettings & OwnerSettings>) =>
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),
+  textsToWrite: (language: Lang) => read<TextsToWrite>(siteFetch(`${BASE}/own-texts/${language}`)),
+  /** A question's, saved by itself; a service's own and an email's go with their `updateAppointment` and `updateAutomation`. */
+  saveQuestionTexts: (id: number, texts: OwnTexts) => read<{ok: true}>(siteFetch(`${BASE}/own-texts/questions/${id}`, json('PUT', {texts}))),
   /** Our texts in a language, with the owner's corrections. `text` null: ours again. */
   translations: (language: Lang) => read<Translations>(siteFetch(`${BASE}/booking-settings/translations/${language}`)),
   correctText: (body: {language: Lang; key: string; text: Entry | null}) => read<{ok: true}>(siteFetch(`${BASE}/booking-settings/translations`, json('PUT', body))),
 
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----
   // `GET /site-api/appointments/prices` → {prices, ready, mode} (staff only, one-time prices).
-  prices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/appointments/prices`)),
+  /** `ready`: these prices can be paid now. */
+  prices: () => read<{prices: PriceOption[]; ready: boolean; mode: 'test' | 'live' | null}>(siteFetch(`${BASE}/appointments/prices`)),
 
   // ---- how paid bookings are paid (site:payments:view to read, site:payments:manage to change) ----
   payments: () => read<PaymentsSettings>(siteFetch(`${BASE}/payments`)),
@@ -625,6 +649,11 @@ export const bookingApi = {
   packageBuyers: (id: number, before?: string) => read<{items: BoughtPackage[]; nextBefore: number | null}>(siteFetch(`${BASE}/packages/admin/${id}/bought${before ? `?before=${before}` : ''}`)),
   boughtPackage: (id: number) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}`)),
   correctPackage: (id: number, body: {visits: number; reason: string; expiresAt: string | null}) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}/correct`, json('POST', body))),
+  textReminders: () => read<TextReminders>(siteFetch(`${BASE}/text-reminders`)),
+  textRemindersOn: (on: boolean) => read<TextReminders>(siteFetch(`${BASE}/text-reminders`, json('PUT', {on}))),
+  coupons: () => read<{items: CouponItem[]; services: CouponService[]}>(siteFetch(`${BASE}/coupons`)),
+  createCoupon: (body: CouponInput) => read<{coupon: CouponItem}>(siteFetch(`${BASE}/coupons`, json('POST', body))),
+  stopCoupon: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/coupons/${id}`, json('DELETE'))),
   /** The viewer's own. */
   myPackages: () => read<{items: MyPackage[]}>(siteFetch(`${BASE}/packages/mine`)),
   archiveProviderPrice: (id: number) => read<{price: ProviderPriceItem}>(siteFetch(`${BASE}/payments/prices/${id}/archive`, json('POST'))),

@@ -1,11 +1,11 @@
-import {useMutation, useQueryClient} from '@tanstack/react-query';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {type FormEvent, useState} from 'react';
 
 import {ANSWER_EMAIL_RE, type BookingAdminDetail, BOOKING_LIMITS as L, type GuestLink, type MyBooking} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatWhen} from '../booking-shared';
-import {Badge, Button, Card, Drawer, ErrorNote, Field, useToast} from '../ui';
+import {Badge, Button, Card, Drawer, ErrorNote, Field, SegmentedControl, useToast} from '../ui';
 
 /** Each guest's own links, to forward: nobody here emails guests. */
 export function GuestLinks({links}: {links: GuestLink[]}) {
@@ -40,18 +40,20 @@ export function GuestLinks({links}: {links: GuestLink[]}) {
 const serverMessage = (error: unknown, keys: string[]) =>
   error instanceof ApiError ? Object.entries(error.fields).find(([key]) => keys.some(k => key === k || key.startsWith(`${k}.`)))?.[1] : undefined;
 
-/** In a booking's details: who the client brings; add, remove, and once it has started, who didn't come. */
+/** In a booking's details: who the client brings; add and remove. */
 export function BookingGuests({booking: b, canManage}: {booking: BookingAdminDetail; canManage: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [email, setEmail] = useState('');
   const [error, setError] = useState<string>();
-  const [links, setLinks] = useState<GuestLink[]>([]);
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
+  const upcoming = b.status === 'CONFIRMED' && Date.parse(b.endsAt) > Date.now();
+  const linksKey = ['bookings', 'guest-links', b.id];
+  const links = useQuery({queryKey: linksKey, queryFn: () => bookingApi.guestLinks(b.id), enabled: canManage && upcoming && b.guestList.length > 0, staleTime: 0, gcTime: 0});
   const edit = useMutation({
     mutationFn: (body: {add: string[]; remove: number[]}) => bookingApi.editGuests(b.id, body),
     onSuccess: (answer, body) => {
-      setLinks(answer.guests);
+      queryClient.setQueryData(linksKey, answer);
       setEmail('');
       toast.success(body.add.length ? 'Guest added.' : 'Guest removed.');
       return refresh();
@@ -61,8 +63,6 @@ export function BookingGuests({booking: b, canManage}: {booking: BookingAdminDet
       if (failure instanceof ApiError && failure.status === 409) void refresh();
     },
   });
-  const mark = useMutation({mutationFn: ({position, missed}: {position: number; missed: boolean}) => bookingApi.guestNoShow(b.id, position, missed), onSuccess: refresh});
-  const started = Date.parse(b.startsAt) <= Date.now() && (b.status === 'CONFIRMED' || b.status === 'NO_SHOW');
   const edits = canManage && b.canEditGuests;
   if (!b.guestList.length && !edits) return null;
   const add = (event: FormEvent) => {
@@ -79,12 +79,6 @@ export function BookingGuests({booking: b, canManage}: {booking: BookingAdminDet
             {b.guestList.map(g => (
               <li key={g.position}>
                 <span className="answer-text">{g.email}</span>
-                {g.noShow && <Badge tone="warning">Didn’t come</Badge>}
-                {canManage && started && (
-                  <Button variant="ghost" size="sm" disabled={mark.isPending} onClick={() => mark.mutate({position: g.position, missed: !g.noShow})} aria-label={g.noShow ? `${g.email} came after all` : `${g.email} didn’t come`}>
-                    {g.noShow ? 'Undo' : 'Didn’t come'}
-                  </Button>
-                )}
                 {edits && (
                   <Button variant="ghost" size="sm" icon="x" disabled={edit.isPending} onClick={() => edit.mutate({add: [], remove: [g.position]})} aria-label={`Remove ${g.email}`}>
                     Remove
@@ -117,30 +111,55 @@ export function BookingGuests({booking: b, canManage}: {booking: BookingAdminDet
             </Button>
           </form>
         )}
-        {((edit.error && !error) || mark.error) && <ErrorNote error={(edit.error ?? mark.error)!} />}
-        <GuestLinks links={links} />
+        {edit.error && !error && <ErrorNote error={edit.error} />}
+        {b.guestList.length > 0 && <GuestLinks links={links.data?.guests ?? []} />}
+        {links.error && <ErrorNote error={links.error} />}
       </div>
     </Card>
   );
 }
 
-/** The host didn't come: for staff who manage every booking, once it has started. */
-export function HostAbsence({booking: b}: {booking: BookingAdminDetail}) {
+const CAME = [
+  {value: 'yes' as const, label: 'Came'},
+  {value: 'no' as const, label: 'Didn’t come'},
+];
+
+/**
+ * Once it has started: who came, one line each for the client, their guests and the host. Everybody counts as having
+ * come until somebody says otherwise. The client's mark can email them, so the screen asks first (`onClient`).
+ */
+export function WhoCame({booking: b, canManage, onClient}: {booking: BookingAdminDetail; canManage: boolean; onClient: (came: boolean) => void}) {
   const queryClient = useQueryClient();
-  const mark = useMutation({mutationFn: (missed: boolean) => bookingApi.hostNoShow(b.id, missed), onSuccess: () => queryClient.invalidateQueries({queryKey: ['bookings']})});
-  const started = Date.parse(b.startsAt) <= Date.now() && (b.status === 'CONFIRMED' || b.status === 'NO_SHOW');
-  const missed = b.hostNoShowAt !== null;
-  if (!missed && !(b.canMarkHost && started)) return null;
+  const mark = useMutation({
+    mutationFn: ({guest, missed}: {guest: number | null; missed: boolean}) => (guest === null ? bookingApi.hostNoShow(b.id, missed) : bookingApi.guestNoShow(b.id, guest, missed)),
+    onSuccess: () => queryClient.invalidateQueries({queryKey: ['bookings']}),
+  });
+  if (Date.parse(b.startsAt) > Date.now() || (b.status !== 'CONFIRMED' && b.status !== 'NO_SHOW')) return null;
+  const lines = [
+    {key: 'client', name: b.invitee.name, who: 'Client', came: b.status !== 'NO_SHOW', may: canManage, set: onClient},
+    ...b.guestList.map(g => ({key: `g${g.position}`, name: g.email, who: 'Guest', came: !g.noShow, may: canManage, set: (came: boolean) => mark.mutate({guest: g.position, missed: !came})})),
+    {key: 'host', name: b.hosts.map(h => h.name).join(', ') || 'The host', who: b.hosts.length > 1 ? 'Hosts' : 'Host', came: b.hostNoShowAt === null, may: b.canMarkHost, set: (came: boolean) => mark.mutate({guest: null, missed: !came})},
+  ];
   return (
-    <div className="host-absence">
-      {missed && <Badge tone="warning">The host didn’t come</Badge>}
-      {b.canMarkHost && (
-        <Button variant="ghost" size="sm" pending={mark.isPending} pendingLabel="Saving…" onClick={() => mark.mutate(!missed)}>
-          {missed ? 'Undo' : 'The host didn’t come'}
-        </Button>
-      )}
-      {mark.error && <ErrorNote error={mark.error} />}
-    </div>
+    <Card title="Who came?" description={lines.some(l => l.may) ? 'Everybody counts as there until you say they didn’t come.' : undefined}>
+      <div className="form-stack">
+        <ul className="booking-guests">
+          {lines.map(l => (
+            <li key={l.key}>
+              <span>
+                <span className="answer-text">{l.name}</span> <span className="muted">{l.who}</span>
+              </span>
+              {l.may ? (
+                <SegmentedControl label={`Did ${l.name} come?`} options={CAME} value={l.came ? 'yes' : 'no'} onChange={next => (next === 'yes') !== l.came && !mark.isPending && l.set(next === 'yes')} />
+              ) : (
+                <Badge tone={l.came ? 'neutral' : 'warning'}>{l.came ? 'Came' : 'Didn’t come'}</Badge>
+              )}
+            </li>
+          ))}
+        </ul>
+        {mark.error && <ErrorNote error={mark.error} />}
+      </div>
+    </Card>
   );
 }
 
