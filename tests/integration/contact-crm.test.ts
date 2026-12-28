@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
-import type {CompaniesPage, ContactCard, ContactDetail, ContactsPage, ContactSetup, DealBoard, TodoPage} from '../../src/lib/contacts';
+import type {ContactCard, ContactDetail, ContactsPage, ContactSetup} from '../../src/lib/contacts';
 import type {ImportResult} from '../../src/lib/contact-import';
 import {app} from '../../src/server/app';
 import {purgeContactLeftovers, sendContactReminders} from '../../src/server/contact-reminders';
@@ -10,7 +10,7 @@ import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDat
 
 /**
  * What staff keep about their contacts, against a real Postgres: adding and importing people without ever making
- * one twice, own fields, notes, lists, reminders, favourites, companies, deals, booking from a contact, erasing,
+ * one twice, own fields, notes, lists, favourites, booking from a contact, erasing (also what older tools kept),
  * and who may see and change each of them.
  */
 
@@ -155,10 +155,9 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     expect((await list(owner, '?search=z39%40')).map(c => c.name)).toEqual(['Zed39']);
     // A masked address isn't spelled out by searching.
     expect(await list(admin, '?search=z39%40')).toEqual([]);
-    const companies = async (who: Browser) => ((await who.get('/site-api/contacts/companies')).json as unknown as CompaniesPage).items;
-    expect((await companies(admin)).map(c => [c.name.toLowerCase(), c.people])).toEqual([['acme', 21]]);
-    expect((await companies(host)).map(c => c.people)).toEqual([1]);
-    expect(await companies(other)).toEqual([]);
+    // Each sees the people of a company that they may see.
+    expect(await list(host, '?company=acme')).toHaveLength(1);
+    expect(await list(other, '?company=acme')).toEqual([]);
     expect((await owner.get('/site-api/contacts?list=x')).status).toBe(422);
   });
 
@@ -273,25 +272,17 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     expect((await owner.request('DELETE', `/site-api/contacts/setup/lists/${vip}`)).status).toBe(200);
   });
 
-  it('reminders: one’s own, soonest first, done or deleted; emailed once to their own address, only when asked', async () => {
-    const g = `g${await booking({appointmentId: mine, email: 'maria@example.test', firstName: 'Maria'})}`;
-    const remind = (who: Browser, body: object) => who.post(`/site-api/contacts/${g}/reminders`, body);
-    expect((await setup(host)).has).toEqual({companies: false, reminders: false});
-    expect((await remind(host, {body: 'Call back', dueAt: inDays(3)})).status).toBe(201);
-    expect((await setup(host)).has.reminders).toBe(true);
-    expect((await setup(admin)).has.reminders).toBe(false);
-    const soon = await remind(host, {body: 'Send the <b>offer</b>', dueAt: inDays(1), byEmail: true});
-    expect(soon.status).toBe(201);
-    expect((await remind(admin, {body: 'Mine', dueAt: inDays(2)})).status).toBe(201);
-    expect((await remind(host, {body: '', dueAt: inDays(-1)})).json.fields).toEqual({body: expect.any(String), dueAt: expect.any(String)});
-    expect((await remind(other, {body: 'x', dueAt: inDays(1)})).status).toBe(404);
-    const todo = async (who: Browser) => (await who.get('/site-api/contacts/reminders')).json as unknown as TodoPage;
-    expect((await todo(host)).items.map(r => [r.body, r.contact?.name])).toEqual([['Send the <b>offer</b>', 'Maria Lee'], ['Call back', 'Maria Lee']]);
-    expect((await todo(admin)).items).toHaveLength(1);
-    expect((await card(host, g)).reminders).toHaveLength(2);
-    expect((await admin.request('PATCH', `/site-api/contacts/reminders/${soon.json.id}`, {done: true})).status).toBe(404);
-    expect((await admin.request('DELETE', `/site-api/contacts/reminders/${soon.json.id}`)).status).toBe(404);
-
+  it('reminders set before the tool went: still emailed once, to their own address, only when asked; gone with their account', async () => {
+    const contact = await db.contact.create({data: {email: 'maria@example.test', firstName: 'Maria', source: 'manual'}, select: {id: true}});
+    const adminId = await userId('admin@example.test');
+    const later = new Date(Date.now() + 24 * HOUR);
+    await db.contactReminder.createMany({
+      data: [
+        {contactId: contact.id, userId: hostId, body: 'Send the <b>offer</b>', dueAt: later, byEmail: true},
+        {contactId: contact.id, userId: hostId, body: 'Call back', dueAt: later, byEmail: false},
+        {contactId: contact.id, userId: adminId, body: 'Mine', dueAt: later, byEmail: false},
+      ],
+    });
     // Not due yet; due; and a second run (or two at once) sends nothing more.
     expect(await sendContactReminders(db)).toBe(0);
     await db.contactReminder.updateMany({data: {dueAt: new Date(Date.now() - HOUR)}});
@@ -301,17 +292,18 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     const sent = emails.filter(e => JSON.stringify(e).includes('offer'));
     expect(new Set(sent.map(e => e.to))).toEqual(new Set(['host@example.test']));
     expect(new Set(sent.map(e => (e as {key?: string}).key)).size).toBe(1);
-    expect(JSON.stringify(sent)).not.toMatch(/maria@|Maria/);
-
-    expect((await host.request('PATCH', `/site-api/contacts/reminders/${soon.json.id}`, {done: true})).status).toBe(200);
-    expect((await todo(host)).items.map(r => r.body)).toEqual(['Call back']);
-    // A person they can no longer see: the reminder stays theirs, the name goes.
-    await db.appointment.update({where: {id: mine}, data: {hostId: otherId}});
-    expect((await todo(host)).items).toEqual([expect.objectContaining({body: 'Call back', contact: null})]);
+    expect(JSON.stringify(sent)).not.toMatch(/maria@|Maria|To do/);
     // An account that is gone takes its own with it.
     await db.$executeRaw`UPDATE "contact_reminders" SET "user_id" = 999999 WHERE "user_id" = ${hostId}`;
     await purgeContactLeftovers(db);
     expect(await db.contactReminder.count()).toBe(1);
+  });
+
+  it('the deals, to-dos, companies and rooms tools are gone: no route answers', async () => {
+    const g = `g${await booking({appointmentId: mine, email: 'maria@example.test'})}`;
+    for (const path of ['/contacts/deals', '/contacts/deals/choices', '/contacts/reminders', '/contacts/companies', '/rooms']) expect((await owner.get(`/site-api${path}`)).status, path).toBe(404);
+    for (const path of [`/contacts/${g}/deals`, `/contacts/${g}/reminders`, '/contacts/setup/stages', '/rooms']) expect((await owner.post(`/site-api${path}`, {title: 'x', name: 'x', body: 'x', dueAt: inDays(1)})).status, path).toBe(404);
+    expect(Object.keys(await setup()).sort()).toEqual(['fields', 'lists']);
   });
 
   const HEADER = ['Name', 'Email', 'Phone', 'Company', 'Seats', 'Shoe size'];
@@ -382,74 +374,6 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     expect(await db.contact.count({where: {userId: {not: null}, email: {not: null}}})).toBe(0);
   });
 
-  it('deals: nothing of them until the owner turns them on; seen and changed as the contact is; two people at once', async () => {
-    const g = `g${await booking({appointmentId: mine, email: 'maria@example.test', firstName: 'Maria'})}`;
-    expect((await setup()).deals).toEqual({on: false, stages: []});
-    for (const res of [await owner.get('/site-api/contacts/deals'), await owner.get('/site-api/contacts/deals/choices'), await owner.post(`/site-api/contacts/${g}/deals`, {title: 'x'})]) expect(res.status).toBe(404);
-    expect((await host.request('PUT', '/site-api/contacts/setup/deals', {on: true})).status).toBe(403);
-    const [one] = await Promise.all([owner.request('PUT', '/site-api/contacts/setup/deals', {on: true}), owner.request('PUT', '/site-api/contacts/setup/deals', {on: true})]);
-    expect(one!.status).toBe(200);
-    const stages = (await setup(host)).deals.stages;
-    expect(stages.map(s => s.name)).toEqual(['New', 'Talking', 'Offer sent', 'Won', 'Lost']);
-    expect(JSON.stringify((await new Browser(app, '198.51.100.1').get('/site-api/booking-settings')).json)).not.toMatch(/deal/i);
-
-    const add = (who: Browser, body: object) => who.post(`/site-api/contacts/${g}/deals`, body);
-    const made = await add(host, {title: 'Website', amountMinor: 140050, currency: 'usd', expectedOn: '2027-01-31', ownerId: hostId});
-    expect(made.status, JSON.stringify(made.json)).toBe(201);
-    const id = made.json.id as number;
-    expect((await add(host, {title: 'Second', stageId: stages[1]!.id})).status).toBe(201);
-    expect((await add(host, {title: '', amountMinor: -1, currency: 'dollars', expectedOn: '2027-02-31'})).json.fields).toEqual({title: expect.any(String), amount: expect.any(String), currency: expect.any(String), expectedOn: expect.any(String)});
-    expect((await add(host, {title: 'x', ownerId: await userId('member@example.test')})).json.fields).toHaveProperty('ownerId');
-    expect((await add(host, {title: 'x', stageId: 9999})).json.fields).toHaveProperty('stageId');
-    expect((await add(other, {title: 'x'})).status).toBe(404);
-    expect((await add(reader, {title: 'x'})).status).toBe(403);
-
-    const board = async (who: Browser, q = '') => ((await who.get(`/site-api/contacts/deals${q}`)).json as unknown as DealBoard).stages;
-    expect((await board(host)).map(s => [s.count, s.items.map(d => d.title), s.totals])).toEqual([[1, ['Website'], [{currency: 'USD', amountMinor: 140050}]], [1, ['Second'], []], [0, [], []], [0, [], []], [0, [], []]]);
-    expect((await board(host))[0]!.items[0]).toMatchObject({expectedOn: '2027-01-31', owner: {id: hostId}, version: 1, contact: {name: 'Maria Lee'}});
-    expect((await board(other)).every(s => s.count === 0 && !s.items.length)).toBe(true);
-    expect((await board(host, '?mine=1')).map(s => s.count)).toEqual([1, 0, 0, 0, 0]);
-    expect((await card(host, g)).deals.map(d => d.title)).toEqual(['Second', 'Website']);
-
-    const patch = (who: Browser, body: object) => who.request('PATCH', `/site-api/contacts/deals/${id}`, body);
-    const moves = await Promise.all([patch(host, {version: 1, stageId: stages[2]!.id}), patch(admin, {version: 1, stageId: stages[3]!.id})]);
-    expect(moves.map(r => r.status).sort()).toEqual([200, 409]);
-    expect((await patch(other, {version: 2, title: 'x'})).status).toBe(404);
-    expect((await other.request('DELETE', `/site-api/contacts/deals/${id}`)).status).toBe(404);
-    expect((await patch(host, {version: 2, amountMinor: null, expectedOn: null, ownerId: null, title: 'Site'})).status).toBe(200);
-    expect(await db.deal.findUniqueOrThrow({where: {id}})).toMatchObject({title: 'Site', amountMinor: null, currency: null, expectedOn: null, ownerId: null, version: 3});
-
-    // A stage with deals needs a new place for them; the last one stays.
-    const at = (await db.deal.findUniqueOrThrow({where: {id}, select: {stageId: true}})).stageId;
-    const remove = (stage: number, q = '') => owner.request('DELETE', `/site-api/contacts/setup/stages/${stage}${q}`);
-    expect(code(await remove(at))).toEqual([409, 'stage_has_deals']);
-    expect((await remove(at, `?moveTo=${at}`)).status).toBe(422);
-    // Meanwhile somebody puts a deal in it: moved along, or told the stage is gone; never lost.
-    const [gone, late] = await Promise.all([remove(at, `?moveTo=${stages[0]!.id}`), add(host, {title: 'Late', stageId: at})]);
-    expect(gone.status).toBe(200);
-    expect([201, 422]).toContain(late.status);
-    expect(await db.deal.count()).toBe(late.status === 201 ? 3 : 2);
-    expect(await db.deal.count({where: {stageId: at}})).toBe(0);
-    for (const s of (await setup()).deals.stages.slice(1)) expect((await remove(s.id, `?moveTo=${stages[0]!.id}`)).status).toBe(200);
-    expect(code(await remove(stages[0]!.id))).toEqual([409, 'last_stage']);
-
-    // Many in one stage: a page, then more.
-    await db.deal.createMany({data: Array.from({length: 45}, (_, i) => ({contactId: 1, stageId: stages[0]!.id, title: `D${i}`, createdById: hostId}))});
-    const [first] = await board(host);
-    expect(first!.items).toHaveLength(20);
-    const more = (await host.get(`/site-api/contacts/deals?stage=${stages[0]!.id}&cursor=${first!.nextCursor}`)).json as {items: {id: number}[]; nextCursor: string};
-    expect(more.items).toHaveLength(20);
-    expect(more.items[0]!.id).toBeLessThan(first!.items.at(-1)!.id);
-    expect(code(await add(host, {title: 'One too many', stageId: 9999}))[0]).toBe(422);
-
-    expect((await host.request('DELETE', `/site-api/contacts/deals/${id}`)).status).toBe(200);
-    // Off again: hidden, kept.
-    expect((await owner.request('PUT', '/site-api/contacts/setup/deals', {on: false})).status).toBe(200);
-    expect((await card(host, g)).deals).toEqual([]);
-    expect((await host.get('/site-api/contacts/deals')).status).toBe(404);
-    expect(await db.deal.count()).toBeGreaterThan(40);
-  });
-
   it('booking from a contact: the address and number come from it without being shown, only for people one may book for', async () => {
     const PHONE = '+442079460000';
     const allWeek = Array.from({length: 7}, (_, weekday) => ({weekday, start: '00:00', end: '24:00'}));
@@ -475,7 +399,8 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
   });
 
   it('erasing a client takes everything staff kept about them, booked or not, and nobody else’s', async () => {
-    await owner.request('PUT', '/site-api/contacts/setup/deals', {on: true});
+    // Deals and reminders can't be made any more; what a site has of them still goes.
+    const stage = await db.dealStage.create({data: {name: 'New', position: 1}, select: {id: true}});
     const field = await make('fields', {name: 'Seats', kind: 'number'});
     const vip = await make('lists', {name: 'VIP'});
     const fill = async (id: string) => {
@@ -484,10 +409,11 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
         await owner.post(`/site-api/contacts/${id}/notes`, {body: 'Note'}),
         await owner.request('PUT', `/site-api/contacts/${id}/lists/${vip}`, {on: true}),
         await owner.request('PUT', `/site-api/contacts/${id}/favourite`, {on: true}),
-        await owner.post(`/site-api/contacts/${id}/reminders`, {body: 'Call', dueAt: inDays(1)}),
-        await owner.post(`/site-api/contacts/${id}/deals`, {title: 'Deal'}),
       ];
-      expect(done.map(r => r.status)).toEqual([200, 201, 200, 200, 201, 201]);
+      expect(done.map(r => r.status)).toEqual([200, 201, 200, 200]);
+      const {contactId} = await db.contactNote.findFirstOrThrow({orderBy: {id: 'desc'}, select: {contactId: true}});
+      await db.contactReminder.create({data: {contactId, userId: hostId, body: 'Call', dueAt: new Date(inDays(1))}});
+      await db.deal.create({data: {contactId, stageId: stage.id, title: 'Deal', createdById: hostId}});
     };
     const left = async () => [await db.contact.count(), await db.contactValue.count(), await db.contactNote.count(), await db.contactListMember.count(), await db.contactFavourite.count(), await db.contactReminder.count(), await db.deal.count()];
     const g = `g${await booking({appointmentId: mine, email: 'maria@example.test'})}`;

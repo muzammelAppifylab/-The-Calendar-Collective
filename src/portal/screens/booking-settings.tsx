@@ -12,7 +12,6 @@ import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
 import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
-import {MoreTools} from './more-tools';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
@@ -50,7 +49,7 @@ export function BookingSettings() {
       </Card>
 
       {me.data?.abilities.manageBookingSettings && (
-        <Card title="The site owner’s own bookings" description="The owner signs in through EzyStudio, so their account has no email here. When they host, their booking emails go to this address.">
+        <Card title="The site owner’s own bookings" description="The owner signs in from the dashboard where you manage this site, so their account has no email here. When they host, their booking emails go to this address.">
           {owner.data ? (
             <OneSetting
               name="ownerEmail"
@@ -119,8 +118,6 @@ export function BookingSettings() {
       )}
 
       <RatingSettings settings={settings.data?.settings} loading={settings.isPending} readOnly={readOnly} />
-
-      <MoreTools readOnly={readOnly} />
 
       {me.data?.abilities.manageBookings && <BlockedPeople />}
 

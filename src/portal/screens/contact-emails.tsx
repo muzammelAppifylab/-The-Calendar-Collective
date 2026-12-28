@@ -70,7 +70,7 @@ function PickPeople({picked, onChange}: {picked: Picked[]; onChange: (picked: Pi
     <div className="form-stack">
       <div className="news-search">
         <SearchInput
-          label="Search contacts by the start of a name, company or email"
+          label="Search clients by the start of a name, company or email"
           placeholder="Name, company or email"
           value={typed}
           autoComplete="off"
@@ -268,8 +268,8 @@ function MessageDrawer({message, canSetUp, onClose}: {message: AutoMessage | nul
               <Select {...form.field('fieldId')} options={[{value: '', label: 'Choose…'}, ...dates.map(f => ({value: String(f.id), label: f.name}))]} />
             </Field>
           ) : (
-            <Notice tone="info" title="You keep no dates about contacts yet">
-              {canSetUp ? 'Add a Birthday field, then write each client’s birthday in their contact.' : 'Ask somebody who may change booking settings to add a Birthday field.'}
+            <Notice tone="info" title="You keep no dates about clients yet">
+              {canSetUp ? 'Add a Birthday field, then write each client’s birthday on their card.' : 'Ask somebody who may change booking settings to add a Birthday field.'}
               {canSetUp && (
                 <div>
                   <Button variant="secondary" size="sm" icon="plus" pending={addBirthday.isPending} pendingLabel="Adding…" onClick={() => addBirthday.mutate()}>

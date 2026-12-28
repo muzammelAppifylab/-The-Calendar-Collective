@@ -31,8 +31,6 @@ export const otherErrors: Same<typeof source> = {
 
   'err.talk.gone': 'Questa pagina non funziona più. Invii una nuova richiesta dalla pagina di prenotazione.',
   'err.wait.gone': 'Non è più in questa lista d’attesa.',
-  'err.room.gone': 'Questa riunione non esiste. Si faccia inviare di nuovo il link.',
-  'err.room.down': 'Il servizio di riunioni online non risponde. Riprovi tra un minuto.',
 
   'err.start.gone': 'Modulo non trovato.',
 

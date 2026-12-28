@@ -219,6 +219,35 @@ describe('checkout session', () => {
     expect(opened).toHaveLength(2);
   });
 
+  it('a window the browser calls closed while they still pay in it: the page goes on once it is paid', async () => {
+    vi.useFakeTimers();
+    const p = platform([{slug: 'paypal', name: 'PayPal'}], 'window');
+    const session = new CheckoutSession(p.transport, init);
+    await session.load();
+    await session.continue();
+    opened[0]!.closed = true;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(session.getState()).toMatchObject({status: 'ready', closed: 'closed'});
+    p.pay();
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(assigned).toEqual(['https://shop.example/thanks/?checkout=pcs_1']);
+  });
+
+  it('opened again: only the new window is watched, and cancelling stops watching', async () => {
+    vi.useFakeTimers();
+    const p = platform([{slug: 'paypal', name: 'PayPal'}], 'window');
+    const session = new CheckoutSession(p.transport, init);
+    await session.load();
+    await session.continue();
+    opened[0]!.closed = true;
+    await vi.advanceTimersByTimeAsync(2000);
+    await session.continue();
+    session.cancel();
+    p.pay();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(assigned).toHaveLength(0);
+  });
+
   it('a blocked payment window goes to the provider page in this tab', async () => {
     openBlocked = true;
     const p = platform([{slug: 'xendit', name: 'Xendit'}], 'window');

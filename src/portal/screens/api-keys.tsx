@@ -18,7 +18,7 @@ import {Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Fie
 const REACH: Record<ApiReach, {title: string; description: string}> = {
   read: {title: 'Read', description: 'See services, free times and bookings, with clients’ names and email addresses as you see them.'},
   book: {title: 'Read and book', description: 'Also book, move and cancel for clients, and mark no-shows.'},
-  all: {title: 'Everything', description: 'Also see contacts and erase a client’s details for good.'},
+  all: {title: 'Everything', description: 'Also see clients and erase a client’s details for good.'},
 };
 
 const LASTS = [{value: '', label: 'Until I remove it'}, ...L.days.map(days => ({value: String(days), label: days === 365 ? '1 year' : `${days} days`}))];
@@ -156,7 +156,7 @@ function Connect() {
           <p className="muted">ChatGPT can’t connect: it only takes servers with their own sign-in page, not a key.</p>
           <p className="muted">An assistant first says what it is about to book, move or cancel, and does it once you agree.</p>
         </FormGroup>
-        <FormGroup title="Your own code or an automation tool" summary="The API: services, free times, bookings and contacts">
+        <FormGroup title="Your own code or an automation tool" summary="The API: services, free times, bookings and clients">
           <CopyField id="f-api" label="Address" value={`${origin}${API_PATH}`} />
           <CopyField id="f-openapi" label="Description for tools (OpenAPI)" value={`${origin}${API_PATH}/openapi.json`} />
           <p>

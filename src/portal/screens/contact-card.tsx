@@ -1,14 +1,14 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useState} from 'react';
 
-import {CONTACT_LIMITS as L, type ContactCard, type ContactReminder, type TodoItem} from '../../lib/contacts';
+import {CONTACT_LIMITS as L, type ContactCard} from '../../lib/contacts';
 import {ApiError} from '../api';
-import {formatWhen, localDateKey} from '../booking-shared';
-import {contactApi, contactSetupQuery, todoQuery} from '../contact-api';
+import {formatWhen} from '../booking-shared';
+import {contactApi, contactSetupQuery} from '../contact-api';
 import {ItemForm} from './contact-setup';
-import {Badge, Button, Card, Checkbox, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, ErrorNote, Field, IconButton, LoadMore, useConfirm, useForm, useToast} from '../ui';
 
-/** The parts of a contact staff write themselves (the drawer of contacts.tsx), and "To do". */
+/** The parts of a contact staff write themselves (the drawer of contacts.tsx). */
 
 const useSaved = () => {
   const queryClient = useQueryClient();
@@ -126,150 +126,5 @@ export function NotesCard({id, card}: {id: string; card: ContactCard}) {
         <LoadMore query={more} />
       </div>
     </Card>
-  );
-}
-
-const tomorrow = () => {
-  const day = new Date();
-  day.setDate(day.getDate() + 1);
-  return localDateKey(day);
-};
-
-/** One reminder: tick it when it is done (or undo it from the message). */
-function ReminderRow({reminder: r, onOpen, contact}: {reminder: ContactReminder; contact?: TodoItem['contact']; onOpen?: (id: string) => void}) {
-  const saved = useSaved();
-  const toast = useToast();
-  const confirm = useConfirm();
-  const done = useMutation({
-    mutationFn: () => contactApi.reminderDone(r.id, true),
-    onSuccess: () => {
-      toast.success('Done.');
-      return saved();
-    },
-    onError: error => toast.danger(error.message),
-  });
-  const late = new Date(r.dueAt).getTime() < Date.now();
-  return (
-    <li className="list-row contact-reminder">
-      <span className="list-row-text">
-        <span className="list-row-title contact-reminder-text">{r.body}</span>
-        <span className="list-row-sub num">
-          {contact && onOpen ? (
-            <button type="button" className="link-button" onClick={() => onOpen(contact.id)}>
-              {contact.name}
-            </button>
-          ) : contact === null ? (
-            'Somebody you can no longer see'
-          ) : null}
-          {contact !== undefined && ' · '}
-          {formatWhen(r.dueAt)}
-          {r.byEmail && ' · by email too'}
-        </span>
-      </span>
-      {late && <Badge tone="warning">Due</Badge>}
-      <Button variant="secondary" size="sm" icon="check" pending={done.isPending} pendingLabel="Saving…" onClick={() => done.mutate()}>
-        Done
-      </Button>
-      <IconButton
-        icon="trash"
-        size="sm"
-        label={`Delete “${r.body}”`}
-        disabled={done.isPending}
-        onClick={() => void confirm({title: 'Delete this reminder?', body: r.body, confirmLabel: 'Delete reminder', pendingLabel: 'Deleting…', action: () => contactApi.deleteReminder(r.id).then(saved)})}
-      />
-    </li>
-  );
-}
-
-/** The viewer's own reminders about this person. */
-export function RemindersCard({id, card, readOnly}: {id: string; card: ContactCard; readOnly: boolean}) {
-  const saved = useSaved();
-  const [open, setOpen] = useState(false);
-  const form = useForm({body: '', day: tomorrow(), time: '09:00', byEmail: false as boolean}, {body: [v => (v.trim() ? null : 'Write what to remember.')], day: [v => (v ? null : 'Choose a day.')], time: [v => (v ? null : 'Choose a time.')]});
-  const add = useMutation({
-    // The day and time as this person reads them, in their own time zone.
-    mutationFn: (v: {body: string; day: string; time: string; byEmail: boolean}) => contactApi.remind(id, {body: v.body, dueAt: new Date(`${v.day}T${v.time}`).toISOString(), byEmail: v.byEmail}),
-    onSuccess: () => {
-      form.reset({body: '', day: tomorrow(), time: '09:00', byEmail: false});
-      setOpen(false);
-      return saved();
-    },
-    onError: error => error instanceof ApiError && form.setServerErrors({body: error.fields.body, day: error.fields.dueAt}),
-  });
-  if (readOnly) return null;
-  return (
-    <Card
-      title="Your reminders"
-      description="Only you see them. They are also under To do."
-      actions={
-        !open && (
-          <Button variant="secondary" size="sm" icon="plus" onClick={() => setOpen(true)}>
-            Remind me
-          </Button>
-        )
-      }
-      flush>
-      {open && (
-        <form className="contact-remind" noValidate onSubmit={form.submit(v => add.mutate(v))}>
-          <Field id="f-body" label="What to remember" error={form.error('body')}>
-            <input {...form.field('body')} type="text" autoComplete="off" maxLength={L.reminder} placeholder="Call back about the offer" />
-          </Field>
-          <div className="contact-when">
-            <Field id="f-day" label="Day" error={form.error('day')}>
-              <input {...form.field('day')} type="date" min={localDateKey(new Date())} />
-            </Field>
-            <Field id="f-time" label="Time" error={form.error('time')}>
-              <input {...form.field('time')} type="time" />
-            </Field>
-          </div>
-          <Checkbox label="Email me too" description="To the address of your own account." checked={form.values.byEmail} onChange={on => form.set('byEmail', on)} />
-          <div className="form-actions">
-            <Button type="submit" size="sm" pending={add.isPending} pendingLabel="Saving…">
-              Save reminder
-            </Button>
-            <Button variant="ghost" size="sm" disabled={add.isPending} onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-          </div>
-          {add.error && !(add.error instanceof ApiError && Object.keys(add.error.fields).length) && <ErrorNote error={add.error} />}
-        </form>
-      )}
-      {card.reminders.length ? (
-        <ul className="list" aria-label="Your reminders">
-          {card.reminders.map(r => (
-            <ReminderRow key={r.id} reminder={r} />
-          ))}
-        </ul>
-      ) : (
-        !open && <p className="list-row muted">Nothing to remember.</p>
-      )}
-    </Card>
-  );
-}
-
-/** "To do": the viewer's own reminders about everybody, the soonest first. */
-export function Todo({onOpen}: {onOpen: (id: string) => void}) {
-  const query = useInfiniteQuery(todoQuery);
-  const items = query.data?.pages.flatMap(p => p.items);
-  if (query.error && !items) return <ErrorNote error={query.error} />;
-  if (!items) return <LoadingBlock rows={3} />;
-  return (
-    <>
-      <Card flush>
-        {items.length ? (
-          <ul className="list" aria-label="To do">
-            {items.map(r => (
-              <ReminderRow key={r.id} reminder={r} contact={r.contact} onOpen={onOpen} />
-            ))}
-          </ul>
-        ) : (
-          <EmptyState icon="check-circle" title="Nothing to do">
-            Open a person and choose “Remind me”, for example to call them back on Tuesday.
-          </EmptyState>
-        )}
-      </Card>
-      {query.error && <ErrorNote error={query.error} />}
-      <LoadMore query={query} />
-    </>
   );
 }

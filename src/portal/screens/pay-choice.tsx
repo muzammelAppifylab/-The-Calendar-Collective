@@ -1,5 +1,5 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate, useSearch} from '@tanstack/react-router';
+import {useLocation} from '@tanstack/react-router';
 import {useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
@@ -7,56 +7,34 @@ import {type PaymentChoice, type ProviderPriceItem, type ProviderStatus, WEBHOOK
 import {parseAmount, toDecimal} from '../../platform/payment-providers/money';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {copyText, formatMoney} from '../booking-shared';
+import {copyText} from '../booking-shared';
 import {paymentsQuery, pricesQuery} from '../queries';
 import {when} from '../shared';
-import {CouponsCard} from './coupons';
-import {PackagesPanel} from './packages';
-import {PayLinksPanel} from './pay-links';
-import {
-  Badge,
-  Button,
-  Card,
-  type Column,
-  DataTable,
-  Drawer,
-  EmptyState,
-  ErrorNote,
-  Field,
-  LoadingBlock,
-  Notice,
-  PageHeader,
-  RadioCards,
-  Tabs,
-  useConfirm,
-  useForm,
-  useToast,
-} from '../ui';
+import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, RadioCards, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * `/dashboard/payments` (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo
- * admin): how paid bookings are paid (`/site-api/payments`, docs/API.md). The platform's payments (the
- * default), or the owner's own Ezypay, Stripe or PayPal: only a provider whose keys are all on the Secrets
- * page can be picked. Then the picked provider's one-time prices, which appointments charge by their key.
- * Key VALUES never reach this screen: only which names are set.
+ * Settings › How you get paid (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo
+ * admin): one closed line. The built-in payments are the default and are managed where the site is managed, so there
+ * is nothing about them here. An app that sells must also let the owner pick their own Ezypay, Stripe or PayPal in
+ * its admin (STORE-LISTING.md "Payments: the owner picks the provider"): only then the keys to add, the webhook
+ * address and that provider's prices show. Key VALUES never reach this screen: only which names are set.
  */
 
-const PLATFORM = 'Platform payments';
+const PLATFORM = 'Built-in payments';
 
-/** The site's own checkout, in the words of what it can do now (undefined: not known yet). */
+/** Everything about them is where the site is managed: this only says so, and whether they can take a payment yet. */
 function platformLine(catalogue: {ready: boolean; mode: 'test' | 'live' | null} | undefined): string {
-  const what = 'The checkout that comes with the site.';
+  const what = 'Nothing to set up here. Prices, payments and refunds are in the dashboard where you manage this site, under Payments.';
   if (!catalogue) return what;
-  if (!catalogue.ready) return `${what} It can’t take a payment yet: connect a payment company in EzyStudio, under Payments.`;
-  return catalogue.mode === 'live' ? `${what} Ready (live mode).` : `${what} Test cards work now. For real money, connect a payment company in EzyStudio, under Payments.`;
+  if (!catalogue.ready) return `${what} Connect a payment company there first.`;
+  return catalogue.mode === 'live' ? `${what} Ready.` : `${what} Test cards work now.`;
 }
 
 function statusLine(p: ProviderStatus): string {
   if (p.liveInPreview) return 'Live keys: the Preview only takes test payments. Use the sandbox keys under Staging.';
   if (p.keyLooksWrong) return 'The secret key is not a secret key. Check what was pasted on the Secrets page.';
   if (p.modesDiffer) return 'The publishable key is of the other mode than the secret key.';
-  const missing = p.secrets.filter(s => !s.set).map(s => s.name);
-  if (missing.length) return `Add on the Secrets page: ${missing.join(', ')}.`;
+  if (p.secrets.some(s => !s.set)) return 'Your own account. Not set up yet.';
   return p.ready ? `Ready (${p.mode === 'live' ? 'live' : 'test'} mode).` : 'Not ready yet.';
 }
 
@@ -175,52 +153,17 @@ function PriceDrawer({open, providerName, onClose}: {open: boolean; providerName
   );
 }
 
-/** The built-in checkout's prices live in the site's own catalogue: listed here, added in the editor. */
-function PlatformPrices() {
-  const prices = useQuery(pricesQuery);
-  return (
-    <>
-      <Card title="Prices" description="One-time prices a service can charge. Tick one under Payment when you edit the service." flush={Boolean(prices.data?.prices.length)}>
-        {prices.error ? (
-          <ErrorNote error={prices.error} />
-        ) : !prices.data ? (
-          <LoadingBlock rows={2} />
-        ) : prices.data.prices.length ? (
-          <DataTable
-            caption="Prices"
-            columns={[
-              {key: 'name', header: 'Name', cell: p => p.name},
-              {key: 'amount', header: 'Amount', width: 'shrink', cell: p => formatMoney(p.amountCents, p.currency)},
-            ]}
-            rows={prices.data.prices}
-            rowKey={p => p.key}
-          />
-        ) : (
-          <EmptyState icon="credit-card" title="No prices yet">
-            Every service is free until you add one.
-          </EmptyState>
-        )}
-      </Card>
-      <Notice title="To add a price">In EzyStudio, open Payments, then Products, then Add product. Choose One-time. It shows here and on every service in about a minute.</Notice>
-    </>
-  );
-}
-
-export function Payments() {
+export function PayChoice() {
   const queryClient = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const {data, error, isLoading} = useQuery(paymentsQuery);
+  const {data, error} = useQuery(paymentsQuery);
   const prices = useQuery({...pricesQuery, enabled: data?.provider === 'platform'});
-  const [choice, setChoice] = useState<PaymentChoice | null>(null);
+  // Not saved yet; null: what is saved.
+  const [picking, setPicking] = useState<PaymentChoice | null>(null);
   const [drawer, setDrawer] = useState(false);
-  const navigate = useNavigate();
-  const tab = useSearch({from: '/payments'}).tab ?? 'setup';
-  const setTab = (next: 'setup' | 'links' | 'packages' | 'coupons') => void navigate({to: '/payments', search: next === 'setup' ? {} : {tab: next}, replace: true});
-
-  useEffect(() => {
-    if (data) setChoice(data.provider);
-  }, [data]);
+  // "Add a price" and the setup steps link here, also from this very screen (hence the `key` below).
+  const linked = useLocation({select: location => location.hash === 'get-paid'});
 
   const save = useMutation({
     mutationFn: (provider: PaymentChoice) => bookingApi.pickProvider(provider),
@@ -239,22 +182,10 @@ export function Payments() {
     },
   });
 
-  if (error && !data) return <ErrorNote error={error} />;
-  if (isLoading || !data || !choice) return <PageHeader title="Payments" description="Loading…" />;
-
-  const canManage = data.canManage;
-  const picked = data.providers.find(p => p.provider === data.provider) ?? null;
-  const selected = data.providers.find(p => p.provider === choice) ?? null;
-  const options = [
-    {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined), disabled: !canManage},
-    ...data.providers.map(p => ({
-      value: p.provider as PaymentChoice,
-      title: p.name,
-      description: statusLine(p),
-      // Only a provider whose keys are all set can take payments.
-      disabled: !canManage || !p.ready,
-    })),
-  ];
+  const canManage = Boolean(data?.canManage);
+  const choice = picking ?? data?.provider ?? 'platform';
+  const picked = data?.providers.find(p => p.provider === data.provider) ?? null;
+  const selected = data?.providers.find(p => p.provider === choice) ?? null;
 
   const columns: Column<ProviderPriceItem>[] = [
     {key: 'name', header: 'Name', cell: p => p.name},
@@ -286,75 +217,70 @@ export function Payments() {
     },
   ];
 
-  const setup = (
-    <div className="tab-stack">
-      <Card
-        title="Payment provider"
-        description="New paid bookings use the provider picked here. Bookings already paid stay with the provider they were paid with."
-        footer={
-          canManage ? (
-            <Button pending={save.isPending} pendingLabel="Saving…" disabled={choice === data.provider || (choice !== 'platform' && !selected?.ready)} onClick={() => save.mutate(choice)}>
-              Save
-            </Button>
-          ) : undefined
-        }>
-        <RadioCards legend="Paid bookings are paid with" name="payment-provider" value={choice} onChange={setChoice} options={options} columns={2} />
-        {save.error && <ErrorNote error={save.error} />}
-      </Card>
-
-      {data.providers.filter(p => !p.ready || p.provider === data.provider).map(p => (
-        <ProviderSetup key={p.provider} provider={p} />
-      ))}
-
-      {picked && (
-        <Card
-          title={`${picked.name} prices`}
-          description="One-time prices appointments can charge (Appointments, Payment plans). The amount comes from here, never from the buyer’s browser."
-          actions={
-            canManage ? (
-              <Button size="sm" icon="plus" onClick={() => setDrawer(true)} disabled={!picked.ready}>
-                New price
-              </Button>
-            ) : undefined
-          }
-          flush>
-          <DataTable
-            caption={`${picked.name} prices`}
-            columns={columns}
-            rows={data.prices}
-            rowKey={p => p.id}
-            busyKey={archive.isPending ? (archive.variables ?? null) : null}
-            empty={
-              <EmptyState icon="credit-card" title="No prices yet">
-                {canManage ? 'Add a price, then pick it on a paid appointment.' : 'The owner adds prices here.'}
-              </EmptyState>
-            }
-          />
-        </Card>
-      )}
-
-      {data.provider === 'platform' && <PlatformPrices />}
-    </div>
-  );
-
   return (
-    <div className="app-page">
-      <PageHeader title="Payments" description="How you are paid, payment links, packages and coupons." />
-      {!canManage && <Notice tone="info">You can look at this page but not change it.</Notice>}
+    <div id="get-paid">
+      <FormGroup key={String(linked)} title="How you get paid" summary={!data ? 'Built-in payments, or your own account.' : picked ? `With your own ${picked.name} account.` : 'Built-in payments. You manage them in the dashboard where you manage this site.'} startOpen={linked}>
+        {!data ? (
+          error ? (
+            <ErrorNote error={error} />
+          ) : (
+            <LoadingBlock rows={2} />
+          )
+        ) : (
+          <div className="form-stack">
+            <RadioCards
+              legend="Clients pay with"
+              name="payment-provider"
+              value={choice}
+              onChange={setPicking}
+              columns={2}
+              options={[
+                {value: 'platform' as PaymentChoice, title: PLATFORM, description: platformLine(data.provider === 'platform' ? prices.data : undefined), disabled: !canManage},
+                // Any can be looked at; Save waits until its keys are all set.
+                ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: statusLine(p), disabled: !canManage})),
+              ]}
+            />
+            {save.error && <ErrorNote error={save.error} />}
+            {selected && !selected.ready && choice !== data.provider && <p className="muted">Set up {selected.name} below first. Then you can save.</p>}
+            {canManage && choice !== data.provider && (
+              <div>
+                <Button pending={save.isPending} pendingLabel="Saving…" disabled={choice !== 'platform' && !selected?.ready} onClick={() => save.mutate(choice)}>
+                  Save
+                </Button>
+              </div>
+            )}
 
-      <Tabs
-        label="Payments"
-        value={tab}
-        onChange={setTab}
-        items={[
-          {value: 'setup', label: 'Set up'},
-          {value: 'links', label: 'Payment links'},
-          {value: 'packages', label: 'Packages'},
-          {value: 'coupons', label: 'Coupons'},
-        ]}>
-        {tab === 'links' ? <PayLinksPanel canManage={canManage} /> : tab === 'packages' ? <PackagesPanel canManage={canManage} /> : tab === 'coupons' ? <CouponsCard canManage={canManage} /> : setup}
-      </Tabs>
+            {selected && <ProviderSetup provider={selected} />}
 
+            {picked && choice === picked.provider && (
+              <Card
+                title={`${picked.name} prices`}
+                description="One-time prices a service can charge. Tick them on the service, under Payment."
+                actions={
+                  canManage ? (
+                    <Button size="sm" icon="plus" onClick={() => setDrawer(true)} disabled={!picked.ready}>
+                      New price
+                    </Button>
+                  ) : undefined
+                }
+                flush>
+                <DataTable
+                  caption={`${picked.name} prices`}
+                  columns={columns}
+                  rows={data.prices}
+                  rowKey={p => p.id}
+                  busyKey={archive.isPending ? (archive.variables ?? null) : null}
+                  empty={
+                    <EmptyState icon="credit-card" title="No prices yet">
+                      {canManage ? 'Add a price, then tick it on a service.' : 'The owner adds prices here.'}
+                    </EmptyState>
+                  }
+                />
+              </Card>
+            )}
+          </div>
+        )}
+      </FormGroup>
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}
     </div>
   );

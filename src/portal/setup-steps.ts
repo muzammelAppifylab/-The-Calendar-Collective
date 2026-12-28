@@ -13,6 +13,7 @@ export interface SetupStep {
   /** Still being read. `done` undefined without it: it could not be read, and nothing waits for it. */
   waiting?: boolean;
   to?: string;
+  hash?: string;
   icon: IconName;
 }
 
@@ -96,12 +97,20 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
     const {provider, providers} = payments.data;
     const own = provider !== 'platform';
     const ready = own ? Boolean(providers.find(p => p.provider === provider)?.ready) : prices.data?.ready;
-    steps.push({label: 'Set up payments', detail: 'You have a paid service: connect where the money goes.', done: ready, waiting: !own && prices.isPending, to: '/payments', icon: 'credit-card'});
+    steps.push({
+      label: 'Set up payments',
+      detail: own ? 'You have a paid service: finish connecting your own account.' : 'You have a paid service: connect a payment company in the dashboard where you manage this site, under Payments.',
+      done: ready,
+      waiting: !own && prices.isPending,
+      // The built-in payments are not set up here.
+      ...(own ? {to: '/settings', hash: 'get-paid'} : {}),
+      icon: 'credit-card',
+    });
   }
   if (meetings.data) {
     steps.push({
       label: 'Turn on online meetings',
-      detail: 'A live service meets online here: add a meeting package in your EzyStudio dashboard, under Plugins.',
+      detail: 'A live service meets online here: add a meeting package in the dashboard where you manage this site, under Plugins.',
       done: meetings.data.available ?? undefined,
       icon: 'video',
     });

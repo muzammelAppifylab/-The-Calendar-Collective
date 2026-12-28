@@ -169,7 +169,7 @@ export const browser = {
   'pay.chooseThen': 'Choose how you would like to pay, then continue.',
   'pay.atLocation': '{amount}, to pay at the location',
   'pay.failed': 'The payment did not go through, so the time was released. Choose a time and try again.',
-  'pay.closed': 'The payment window was closed before paying. Press the button to open it again.',
+  'pay.closed': 'Not paid yet. Press the button to open the payment window again. Still paying there? This page goes on by itself.',
   'pay.notOpened': 'The payment window could not be opened. Try again.',
   'pay.notHere': 'This way to pay can’t open on this page. Choose another way to pay, or try again later.',
   'pay.finish': 'Finish paying in the payment window.',

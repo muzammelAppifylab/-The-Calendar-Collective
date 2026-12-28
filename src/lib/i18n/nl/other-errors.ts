@@ -31,8 +31,6 @@ export const otherErrors: Same<typeof source> = {
 
   'err.talk.gone': 'Deze pagina werkt niet meer. Vraag het gesprek opnieuw aan op de boekingspagina.',
   'err.wait.gone': 'U staat niet meer op deze wachtlijst.',
-  'err.room.gone': 'Deze ruimte bestaat niet. Vraag opnieuw om de link.',
-  'err.room.down': 'Online afspraken reageren niet. Probeer het over een minuut opnieuw.',
 
   'err.start.gone': 'Dit formulier bestaat niet.',
 

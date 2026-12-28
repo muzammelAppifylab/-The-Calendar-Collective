@@ -282,7 +282,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
             <input {...form.field('lastName')} type="text" autoComplete="off" maxLength={L.lastName} />
           </Field>
           {person?.hidden && person.email && (
-            <Checkbox label={`Email the confirmation to ${person.email}`} description="The address in their contact. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
+            <Checkbox label={`Email the confirmation to ${person.email}`} description="The address on their client card. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
           )}
           {!onFile.email && (
             <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself.">
@@ -290,7 +290,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
             </Field>
           )}
           {person?.hidden && person.phone && (
-            <Checkbox label={`Use their number, ${person.phone}`} description="The number in their contact. Turn it off to type another one." checked={onFile.phone} onChange={phone => setOnFile(now => ({...now, phone}))} />
+            <Checkbox label={`Use their number, ${person.phone}`} description="The number on their client card. Turn it off to type another one." checked={onFile.phone} onChange={phone => setOnFile(now => ({...now, phone}))} />
           )}
           {!onFile.phone && (
             <Field id="f-phone" label="Client’s phone" optional={!callsClient} error={form.error('phone')} hint={callsClient ? 'With its country code: you call them on it.' : 'With its country code, like +44 20 7946 0000.'}>

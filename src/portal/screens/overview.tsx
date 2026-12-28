@@ -18,6 +18,7 @@ import {
   siteQuery,
   twoFactorQuery,
 } from '../queries';
+import {OverviewTabs} from '../overview-tabs';
 import {type SetupStep, useBookingSetup} from '../setup-steps';
 import {ago, pageCount, useMe, when} from '../shared';
 import {buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
@@ -211,7 +212,7 @@ export function Overview() {
           return (
             <li key={step.label} className="list-row checklist-row" data-done={step.done ? '' : undefined}>
               {step.to && !step.done ? (
-                <Link className="checklist-link" to={step.to}>
+                <Link className="checklist-link" to={step.to} hash={step.hash}>
                   {body}
                 </Link>
               ) : (
@@ -247,178 +248,182 @@ export function Overview() {
         }
       />
 
-      {me.error && <ErrorNote error={me.error} />}
-      {emailProblem.data?.problem && (
-        <Notice tone="warning" title="Booking emails can't be sent">
-          {emailProblem.data.problem.message}
-        </Notice>
-      )}
-      {requests > 0 && (
-        <Notice
-          tone="info"
-          title={requests >= 100 ? '100 or more requests wait for your answer' : requests === 1 ? '1 request waits for your answer' : `${requests} requests wait for your answer`}
-          action={
-            <Link className={buttonClass({size: 'sm'})} to="/bookings" search={{needs: 'answer'}}>
-              Answer {requests === 1 ? 'it' : 'them'}
-            </Link>
-          }>
-          They aren’t booked until you approve them.
-        </Notice>
-      )}
-      {hostless > 0 && (
-        <Notice
-          tone="warning"
-          title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
-          action={
-            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
-              See them
-            </Link>
-          }>
-          Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
-        </Notice>
-      )}
-      {refunds > 0 && (
-        <Notice
-          tone="warning"
-          title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
-          action={
-            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
-              See {refunds === 1 ? 'it' : 'them'}
-            </Link>
-          }>
-          A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
-        </Notice>
-      )}
-      {health.data && !health.data.siteKey && (
-        <Notice tone="info" title="Emails are not sent here">
-          This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
-        </Notice>
-      )}
-
-      <ConnectCard />
-
-      {firstThings && checklist}
-
-      {me.data && known && !firstThings && (
-        <section className="overview-section" aria-labelledby="overview-quick-title">
-          <h3 id="overview-quick-title" className="overview-section-title">
-            Start here
-          </h3>
-          <ul className="quick-grid">
-            {quick.map(item => (
-              <li key={item.to}>
-                <Link className="quick-card" to={item.to}>
-                  <span className="quick-card-icon" aria-hidden="true">
-                    <Icon name={item.icon} size={18} />
-                  </span>
-                  <span className="quick-card-text">
-                    <span className="quick-card-title">{item.label}</span>
-                    <span className="quick-card-sub">{item.detail}</span>
-                  </span>
-                  <Icon name="arrow-right" size={16} className="quick-card-go" />
+      <OverviewTabs value="today">
+        <div className="overview-panel">
+          {me.error && <ErrorNote error={me.error} />}
+          {emailProblem.data?.problem && (
+            <Notice tone="warning" title="Booking emails can't be sent">
+              {emailProblem.data.problem.message}
+            </Notice>
+          )}
+          {requests > 0 && (
+            <Notice
+              tone="info"
+              title={requests >= 100 ? '100 or more requests wait for your answer' : requests === 1 ? '1 request waits for your answer' : `${requests} requests wait for your answer`}
+              action={
+                <Link className={buttonClass({size: 'sm'})} to="/bookings" search={{needs: 'answer'}}>
+                  Answer {requests === 1 ? 'it' : 'them'}
                 </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+              }>
+              They aren’t booked until you approve them.
+            </Notice>
+          )}
+          {hostless > 0 && (
+            <Notice
+              tone="warning"
+              title={`${hostless >= 100 ? '100 or more upcoming bookings have' : hostless === 1 ? '1 upcoming booking has' : `${hostless} upcoming bookings have`} no host`}
+              action={
+                <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'host'}}>
+                  See them
+                </Link>
+              }>
+              Their host’s account is suspended or gone. Hand each one to somebody else, or cancel it.
+            </Notice>
+          )}
+          {refunds > 0 && (
+            <Notice
+              tone="warning"
+              title={`${refunds >= 100 ? '100 or more refunds are' : refunds === 1 ? '1 refund is' : `${refunds} refunds are`} owed`}
+              action={
+                <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{needs: 'refund'}}>
+                  See {refunds === 1 ? 'it' : 'them'}
+                </Link>
+              }>
+              A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
+            </Notice>
+          )}
+          {health.data && !health.data.siteKey && (
+            <Notice tone="info" title="Emails are not sent here">
+              This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
+            </Notice>
+          )}
 
-      <div className="stat-grid">
-        {seesBookings && (
-          <>
-            <Stat
-              label="Today's bookings"
-              icon="calendar-check"
-              value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
-              hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
-              to="/bookings"
-            />
-            <Stat
-              label="Upcoming"
-              icon="calendar"
-              value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
-              hint={upcoming.error ? 'Could not load' : 'From now on'}
-              to="/bookings"
-            />
-          </>
-        )}
-        {abilities?.manageUsers && (
-          <Stat
-            label="Users"
-            icon="users"
-            value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
-            hint="Accounts on this site"
-            to="/users"
-          />
-        )}
-      </div>
+          <ConnectCard />
 
-      <div className="grid-main-side overview-main">
-        {seesBookings ? (
-          <Card
-            title="Upcoming"
-            description="The next bookings, soonest first."
-            flush
-            className="upcoming-card"
-            actions={
-              <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/bookings">
-                View all
-                <Icon name="arrow-right" size={16} />
-              </Link>
-            }>
-            {upcoming.error ? (
-              <div className="card-body">
-                <ErrorNote error={upcoming.error} />
-              </div>
-            ) : upcoming.isPending ? (
-              <div className="card-body">
-                <LoadingBlock rows={3} />
-              </div>
-            ) : next.length ? (
-              <ul className="list">
-                {next.map(b => {
-                  const start = new Date(b.startsAt);
-                  return (
-                    <li key={b.id} className="list-row">
-                      <span className="date-ticket" aria-hidden="true">
-                        <span className="date-ticket-wd">{start.toLocaleDateString(undefined, {weekday: 'short'})}</span>
-                        <span className="date-ticket-day">{start.getDate()}</span>
+          {firstThings && checklist}
+
+          {me.data && known && !firstThings && (
+            <section className="overview-section" aria-labelledby="overview-quick-title">
+              <h3 id="overview-quick-title" className="overview-section-title">
+                Start here
+              </h3>
+              <ul className="quick-grid">
+                {quick.map(item => (
+                  <li key={item.to}>
+                    <Link className="quick-card" to={item.to}>
+                      <span className="quick-card-icon" aria-hidden="true">
+                        <Icon name={item.icon} size={18} />
                       </span>
-                      <div className="list-row-text">
-                        <p className="list-row-title">
-                          <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
-                            <i className="type-dot" aria-hidden="true" />
-                            {b.appointment.title}
-                          </span>
-                        </p>
-                        <p className="list-row-sub">
-                          <time className="num" dateTime={b.startsAt}>
-                            {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
-                          </time>{' '}
-                          · {b.invitee.name}
-                        </p>
-                      </div>
-                      <span className="list-row-end">
-                        <BookingStatusBadge status={b.status} />
+                      <span className="quick-card-text">
+                        <span className="quick-card-title">{item.label}</span>
+                        <span className="quick-card-sub">{item.detail}</span>
                       </span>
-                    </li>
-                  );
-                })}
+                      <Icon name="arrow-right" size={16} className="quick-card-go" />
+                    </Link>
+                  </li>
+                ))}
               </ul>
-            ) : (
-              <EmptyState icon="calendar-check" title="Nothing booked yet">
-                New bookings show here, soonest first.
-              </EmptyState>
+            </section>
+          )}
+
+          <div className="stat-grid">
+            {seesBookings && (
+              <>
+                <Stat
+                  label="Today's bookings"
+                  icon="calendar-check"
+                  value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
+                  hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
+                  to="/bookings"
+                />
+                <Stat
+                  label="Upcoming"
+                  icon="calendar"
+                  value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
+                  hint={upcoming.error ? 'Could not load' : 'From now on'}
+                  to="/bookings"
+                />
+              </>
             )}
-          </Card>
-        ) : (
-          activityCard
-        )}
+            {abilities?.manageUsers && (
+              <Stat
+                label="Users"
+                icon="users"
+                value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
+                hint="Accounts on this site"
+                to="/users"
+              />
+            )}
+          </div>
 
-        {setupLeft && !firstThings ? checklist : seesBookings && activityCard}
-      </div>
+          <div className="grid-main-side overview-main">
+            {seesBookings ? (
+              <Card
+                title="Upcoming"
+                description="The next bookings, soonest first."
+                flush
+                className="upcoming-card"
+                actions={
+                  <Link className={buttonClass({variant: 'ghost', size: 'sm'})} to="/bookings">
+                    View all
+                    <Icon name="arrow-right" size={16} />
+                  </Link>
+                }>
+                {upcoming.error ? (
+                  <div className="card-body">
+                    <ErrorNote error={upcoming.error} />
+                  </div>
+                ) : upcoming.isPending ? (
+                  <div className="card-body">
+                    <LoadingBlock rows={3} />
+                  </div>
+                ) : next.length ? (
+                  <ul className="list">
+                    {next.map(b => {
+                      const start = new Date(b.startsAt);
+                      return (
+                        <li key={b.id} className="list-row">
+                          <span className="date-ticket" aria-hidden="true">
+                            <span className="date-ticket-wd">{start.toLocaleDateString(undefined, {weekday: 'short'})}</span>
+                            <span className="date-ticket-day">{start.getDate()}</span>
+                          </span>
+                          <div className="list-row-text">
+                            <p className="list-row-title">
+                              <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
+                                <i className="type-dot" aria-hidden="true" />
+                                {b.appointment.title}
+                              </span>
+                            </p>
+                            <p className="list-row-sub">
+                              <time className="num" dateTime={b.startsAt}>
+                                {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
+                              </time>{' '}
+                              · {b.invitee.name}
+                            </p>
+                          </div>
+                          <span className="list-row-end">
+                            <BookingStatusBadge status={b.status} />
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <EmptyState icon="calendar-check" title="Nothing booked yet">
+                    New bookings show here, soonest first.
+                  </EmptyState>
+                )}
+              </Card>
+            ) : (
+              activityCard
+            )}
 
-      {seesBookings && setupLeft && !firstThings && activityCard}
+            {setupLeft && !firstThings ? checklist : seesBookings && activityCard}
+          </div>
+
+          {seesBookings && setupLeft && !firstThings && activityCard}
+        </div>
+      </OverviewTabs>
     </div>
   );
 }

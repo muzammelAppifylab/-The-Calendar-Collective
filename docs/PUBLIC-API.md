@@ -1,7 +1,7 @@
 # The public API and AI assistants
 
 Other tools can read and make bookings with a **key**, and AI assistants can do the same through MCP. Nothing is open
-until somebody makes a key: Dashboard → Webhooks and API → API keys.
+until somebody makes a key: Dashboard → Settings → More tools → API keys, then Settings → Webhooks and API.
 
 Code: `src/server/public-api/` (`keys.ts` the key check, `operations.ts` what a key can do, `endpoints.ts` the addresses,
 `v1.ts` the API, `mcp.ts` the assistants), `src/server/routes/api-keys.ts` the dashboard's list.

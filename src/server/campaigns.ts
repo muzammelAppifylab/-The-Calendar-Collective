@@ -229,16 +229,15 @@ function momentSql(m: {moment: string; days: number; fieldId: number | null}, to
   }
   const from = Prisma.sql`((${today}::date - ${m.days}::int)::timestamp AT TIME ZONE ${STATS_TIMEZONE})`;
   const to = Prisma.sql`((${today}::date - ${m.days}::int + 1)::timestamp AT TIME ZONE ${STATS_TIMEZONE})`;
-  const came = (x: string) => Prisma.sql`${Prisma.raw(x)}."status" = 'CONFIRMED' AND ${Prisma.raw(x)}."no_show_at" IS NULL`;
   // Not the last one while there is another after it (also one still to come); not the first while there is one before.
   const other =
     m.moment === 'after_last'
       ? Prisma.sql`x."starts_at" > b."starts_at" AND x."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL') AND x."no_show_at" IS NULL`
-      : Prisma.sql`x."starts_at" < b."starts_at" AND ${came('x')}`;
+      : Prisma.sql`x."starts_at" < b."starts_at" AND x."status" = 'CONFIRMED' AND x."no_show_at" IS NULL`;
   // The same person as a guest and with an account.
   return Prisma.sql`SELECT p."email" FROM (
       SELECT b."starts_at", COALESCE(b."email", lower(u."email")) AS "email" FROM "bookings" b LEFT JOIN "users" u ON u."id" = b."user_id"
-      WHERE b."starts_at" >= ${from} AND b."starts_at" < ${to} AND ${came('b')}
+      WHERE b."starts_at" >= ${from} AND b."starts_at" < ${to} AND b."status" = 'CONFIRMED' AND b."no_show_at" IS NULL
     ) b CROSS JOIN LATERAL (SELECT b."email") p
     WHERE p."email" IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM "bookings" x WHERE x."user_id" IS NULL AND x."email" = p."email" AND ${other})

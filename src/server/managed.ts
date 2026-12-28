@@ -15,21 +15,20 @@ import type {PrismaClient} from '../platform/db';
 type Tx = Prisma.TransactionClient;
 type Input = {[key: string]: unknown};
 
-/** The columns of each part; the rest of a part (locations, prices, hours, questions) is `pushParts`'s. Names of ours. */
-const COLUMNS: Record<ManagedPart, readonly string[]> = {
-  title: ['title', 'tag'],
-  length: ['duration_min', 'duration_options', 'capacity'],
-  price: ['pay_where'],
-  questions: ['allow_guests'],
-  places: ['hide_address'],
-  hours: ['schedule_id', 'timezone'],
-  times: ['slot_step_min', 'buffer_before_min', 'buffer_after_min', 'booking_window_days', 'booking_from', 'booking_until', 'min_notice_min', 'start_times', 'lock_timezone'],
-  limits: ['max_per_day', 'max_per_week', 'max_per_month', 'max_per_year', 'max_minutes_per_day', 'max_minutes_per_week', 'max_minutes_per_month'],
-  rules: ['allow_repeat', 'max_upcoming', 'email_rule', 'email_domains', 'require_account', 'approval', 'approval_notice_min', 'offer_times', 'hold_min', 'wait_min', 'connect_now', 'series_max'],
-  changes: ['allow_cancel', 'allow_move', 'move_past_days', 'cancel_cutoff_min', 'policy_text'],
-  texts: ['description', 'calendar_title', 'calendar_text', 'confirmation_redirect_url', 'redirect_details', 'notify_cancelled', 'notify_no_show', 'booking_layout', 'visibility', 'reply_to'],
+/** Copies the columns of each part from the template (`t`); the rest of a part (locations, prices, hours, questions) is `pushParts`'s. */
+const SET_COLUMNS: Record<ManagedPart, Prisma.Sql> = {
+  title: Prisma.sql`"title" = t."title", "tag" = t."tag"`,
+  length: Prisma.sql`"duration_min" = t."duration_min", "duration_options" = t."duration_options", "capacity" = t."capacity"`,
+  price: Prisma.sql`"pay_where" = t."pay_where"`,
+  questions: Prisma.sql`"allow_guests" = t."allow_guests"`,
+  places: Prisma.sql`"hide_address" = t."hide_address"`,
+  hours: Prisma.sql`"schedule_id" = t."schedule_id", "timezone" = t."timezone"`,
+  times: Prisma.sql`"slot_step_min" = t."slot_step_min", "buffer_before_min" = t."buffer_before_min", "buffer_after_min" = t."buffer_after_min", "booking_window_days" = t."booking_window_days", "booking_from" = t."booking_from", "booking_until" = t."booking_until", "min_notice_min" = t."min_notice_min", "start_times" = t."start_times", "lock_timezone" = t."lock_timezone"`,
+  limits: Prisma.sql`"max_per_day" = t."max_per_day", "max_per_week" = t."max_per_week", "max_per_month" = t."max_per_month", "max_per_year" = t."max_per_year", "max_minutes_per_day" = t."max_minutes_per_day", "max_minutes_per_week" = t."max_minutes_per_week", "max_minutes_per_month" = t."max_minutes_per_month"`,
+  rules: Prisma.sql`"allow_repeat" = t."allow_repeat", "max_upcoming" = t."max_upcoming", "email_rule" = t."email_rule", "email_domains" = t."email_domains", "require_account" = t."require_account", "approval" = t."approval", "approval_notice_min" = t."approval_notice_min", "offer_times" = t."offer_times", "hold_min" = t."hold_min", "wait_min" = t."wait_min", "connect_now" = t."connect_now", "series_max" = t."series_max"`,
+  changes: Prisma.sql`"allow_cancel" = t."allow_cancel", "allow_move" = t."allow_move", "move_past_days" = t."move_past_days", "cancel_cutoff_min" = t."cancel_cutoff_min", "policy_text" = t."policy_text"`,
+  texts: Prisma.sql`"description" = t."description", "calendar_title" = t."calendar_title", "calendar_text" = t."calendar_text", "confirmation_redirect_url" = t."confirmation_redirect_url", "redirect_details" = t."redirect_details", "notify_cancelled" = t."notify_cancelled", "notify_no_show" = t."notify_no_show", "booking_layout" = t."booking_layout", "visibility" = t."visibility", "reply_to" = t."reply_to"`,
 };
-const list = (names: readonly string[], of: (name: string) => string) => Prisma.raw(names.map(of).join(', '));
 
 /** What the service in an edit is, as read with it. */
 export const managedSelect = {isTemplate: true, templateId: true, template: {select: {title: true, managed: {select: {locks: true}}}}} satisfies Prisma.AppointmentSelect;
@@ -82,41 +81,49 @@ export async function pushParts(tx: Tx, templateId: number, copies: readonly num
   if (!copies.length || !parts.length) return;
   const ids = Prisma.sql`${[...copies]}::int[]`;
   const has = (part: ManagedPart) => parts.includes(part);
-  const columns = parts.flatMap(p => COLUMNS[p]);
-  if (columns.length) {
-    // Their texts in other languages too: the template's for these fields, the copy's own for the rest.
-    const said = SERVICE_TEXTS.filter(field => parts.some(p => PART_KEYS[p].includes(field)));
-    const others = SERVICE_TEXTS.filter(field => !said.includes(field));
-    await tx.$executeRaw`
-      UPDATE "appointments" c SET ${list(columns, n => `"${n}" = t."${n}"`)}, "texts" = (c."texts" - ${[...said]}::text[]) || (t."texts" - ${[...others]}::text[]), "updated_at" = now()
-      FROM "appointments" t WHERE t."id" = ${templateId} AND c."id" = ANY(${ids}) AND c."template_id" = t."id"`;
-  }
-  const replace = async (table: string, names: readonly string[]) => {
-    await tx.$executeRaw`DELETE FROM ${Prisma.raw(`"${table}"`)} WHERE "appointment_id" = ANY(${ids})`;
-    await tx.$executeRaw`
-      INSERT INTO ${Prisma.raw(`"${table}"`)} ("appointment_id", ${list(names, n => `"${n}"`)})
-      SELECT c.id, ${list(names, n => `x."${n}"`)} FROM ${Prisma.raw(`"${table}"`)} x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
-  };
+  // Their texts in other languages too: the template's for these fields, the copy's own for the rest.
+  const said = SERVICE_TEXTS.filter(field => parts.some(p => PART_KEYS[p].includes(field)));
+  const others = SERVICE_TEXTS.filter(field => !said.includes(field));
+  await tx.$executeRaw`
+    UPDATE "appointments" c SET ${Prisma.join(parts.map(p => SET_COLUMNS[p]))}, "texts" = (c."texts" - ${[...said]}::text[]) || (t."texts" - ${[...others]}::text[]), "updated_at" = now()
+    FROM "appointments" t WHERE t."id" = ${templateId} AND c."id" = ANY(${ids}) AND c."template_id" = t."id"`;
+  // Every row of the copies' own goes, then the template's are written to each.
   if (has('price')) {
-    await replace('appointment_prices', ['price_key', 'position']);
-    await replace('appointment_length_prices', ['duration_min', 'price_key']);
+    await tx.$executeRaw`DELETE FROM "appointment_prices" WHERE "appointment_id" = ANY(${ids})`;
+    await tx.$executeRaw`
+      INSERT INTO "appointment_prices" ("appointment_id", "price_key", "position")
+      SELECT c.id, x."price_key", x."position" FROM "appointment_prices" x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
+    await tx.$executeRaw`DELETE FROM "appointment_length_prices" WHERE "appointment_id" = ANY(${ids})`;
+    await tx.$executeRaw`
+      INSERT INTO "appointment_length_prices" ("appointment_id", "duration_min", "price_key")
+      SELECT c.id, x."duration_min", x."price_key" FROM "appointment_length_prices" x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
   }
-  if (has('places')) await replace('appointment_locations', ['position', 'kind', 'value']);
+  if (has('places')) {
+    await tx.$executeRaw`DELETE FROM "appointment_locations" WHERE "appointment_id" = ANY(${ids})`;
+    await tx.$executeRaw`
+      INSERT INTO "appointment_locations" ("appointment_id", "position", "kind", "value")
+      SELECT c.id, x."position", x."kind", x."value" FROM "appointment_locations" x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
+  }
   if (has('hours')) {
-    await replace('weekly_hours', ['weekday', 'start_min', 'end_min', 'updated_at']);
-    await replace('date_overrides', ['date', 'start_min', 'end_min', 'updated_at']);
+    await tx.$executeRaw`DELETE FROM "weekly_hours" WHERE "appointment_id" = ANY(${ids})`;
+    await tx.$executeRaw`
+      INSERT INTO "weekly_hours" ("appointment_id", "weekday", "start_min", "end_min", "updated_at")
+      SELECT c.id, x."weekday", x."start_min", x."end_min", x."updated_at" FROM "weekly_hours" x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
+    await tx.$executeRaw`DELETE FROM "date_overrides" WHERE "appointment_id" = ANY(${ids})`;
+    await tx.$executeRaw`
+      INSERT INTO "date_overrides" ("appointment_id", "date", "start_min", "end_min", "updated_at")
+      SELECT c.id, x."date", x."start_min", x."end_min", x."updated_at" FROM "date_overrides" x CROSS JOIN unnest(${ids}) AS c(id) WHERE x."appointment_id" = ${templateId}`;
   }
   if (has('questions')) {
-    const fields = ['label', 'kind', 'required', 'choices', 'position', 'show_if_position', 'show_if_answer', 'texts'] as const;
     await tx.$executeRaw`
       DELETE FROM "invitee_questions" q WHERE q."appointment_id" = ANY(${ids})
         AND NOT EXISTS (SELECT 1 FROM "invitee_questions" t WHERE t."appointment_id" = ${templateId} AND t."id" = q."source_id")`;
     await tx.$executeRaw`
-      UPDATE "invitee_questions" q SET ${list(fields, n => `"${n}" = t."${n}"`)}, "updated_at" = now()
+      UPDATE "invitee_questions" q SET "label" = t."label", "kind" = t."kind", "required" = t."required", "choices" = t."choices", "position" = t."position", "show_if_position" = t."show_if_position", "show_if_answer" = t."show_if_answer", "texts" = t."texts", "updated_at" = now()
       FROM "invitee_questions" t WHERE t."appointment_id" = ${templateId} AND t."id" = q."source_id" AND q."appointment_id" = ANY(${ids})`;
     await tx.$executeRaw`
-      INSERT INTO "invitee_questions" ("appointment_id", ${list(fields, n => `"${n}"`)}, "source_id", "updated_at")
-      SELECT c.id, ${list(fields, n => `t."${n}"`)}, t."id", now() FROM "invitee_questions" t CROSS JOIN unnest(${ids}) AS c(id)
+      INSERT INTO "invitee_questions" ("appointment_id", "label", "kind", "required", "choices", "position", "show_if_position", "show_if_answer", "texts", "source_id", "updated_at")
+      SELECT c.id, t."label", t."kind", t."required", t."choices", t."position", t."show_if_position", t."show_if_answer", t."texts", t."id", now() FROM "invitee_questions" t CROSS JOIN unnest(${ids}) AS c(id)
       WHERE t."appointment_id" = ${templateId}
         AND NOT EXISTS (SELECT 1 FROM "invitee_questions" q WHERE q."appointment_id" = c.id AND q."source_id" = t."id")`;
   }
@@ -149,7 +156,8 @@ async function addressesFor(tx: Tx, title: string, hosts: readonly {id: number; 
 }
 
 /** The columns a copy starts with: every part's, and what its kind of service is. */
-const COPIED = [...new Set([...PART_IDS.flatMap(p => COLUMNS[p]), 'position', 'group_id'])];
+const COPIED = Prisma.sql`"title", "tag", "duration_min", "duration_options", "capacity", "pay_where", "allow_guests", "hide_address", "schedule_id", "timezone", "slot_step_min", "buffer_before_min", "buffer_after_min", "booking_window_days", "booking_from", "booking_until", "min_notice_min", "start_times", "lock_timezone", "max_per_day", "max_per_week", "max_per_month", "max_per_year", "max_minutes_per_day", "max_minutes_per_week", "max_minutes_per_month", "allow_repeat", "max_upcoming", "email_rule", "email_domains", "require_account", "approval", "approval_notice_min", "offer_times", "hold_min", "wait_min", "connect_now", "series_max", "allow_cancel", "allow_move", "move_past_days", "cancel_cutoff_min", "policy_text", "description", "calendar_title", "calendar_text", "confirmation_redirect_url", "redirect_details", "notify_cancelled", "notify_no_show", "booking_layout", "visibility", "reply_to", "position", "group_id"`;
+const COPIED_FROM_T = Prisma.sql`t."title", t."tag", t."duration_min", t."duration_options", t."capacity", t."pay_where", t."allow_guests", t."hide_address", t."schedule_id", t."timezone", t."slot_step_min", t."buffer_before_min", t."buffer_after_min", t."booking_window_days", t."booking_from", t."booking_until", t."min_notice_min", t."start_times", t."lock_timezone", t."max_per_day", t."max_per_week", t."max_per_month", t."max_per_year", t."max_minutes_per_day", t."max_minutes_per_week", t."max_minutes_per_month", t."allow_repeat", t."max_upcoming", t."email_rule", t."email_domains", t."require_account", t."approval", t."approval_notice_min", t."offer_times", t."hold_min", t."wait_min", t."connect_now", t."series_max", t."allow_cancel", t."allow_move", t."move_past_days", t."cancel_cutoff_min", t."policy_text", t."description", t."calendar_title", t."calendar_text", t."confirmation_redirect_url", t."redirect_details", t."notify_cancelled", t."notify_no_show", t."booking_layout", t."visibility", t."reply_to", t."position", t."group_id"`;
 
 /** A copy each for `hosts`, from the template as it is now: its automations too, which are the host's from then on. */
 async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], live: boolean, by: number, locks: readonly ManagedPart[]): Promise<void> {
@@ -161,8 +169,8 @@ async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], 
   if (!people.length) return;
   const slugs = await addressesFor(tx, template.title, people);
   const made = await tx.$queryRaw<{id: number}[]>`
-    INSERT INTO "appointments" ("host_id", "slug", "status", "template_id", "created_by", "updated_at", ${list(COPIED, n => `"${n}"`)})
-    SELECT h.id, h.slug, ${live ? 'LIVE' : 'DRAFT'}, t."id", ${by}, now(), ${list(COPIED, n => `t."${n}"`)}
+    INSERT INTO "appointments" ("host_id", "slug", "status", "template_id", "created_by", "updated_at", ${COPIED})
+    SELECT h.id, h.slug, ${live ? 'LIVE' : 'DRAFT'}, t."id", ${by}, now(), ${COPIED_FROM_T}
     FROM "appointments" t CROSS JOIN unnest(${people.map(p => p.id)}::int[], ${people.map(p => slugs.get(p.id)!)}::text[]) AS h(id, slug)
     WHERE t."id" = ${templateId} RETURNING "id"`;
   const ids = made.map(m => m.id);

@@ -22,7 +22,7 @@ import {PERMISSIONS} from '../permissions';
 import {isPaymentChoice, providerPriceOptions, readPick, webhookUrlOf} from '../payments/settings';
 
 /**
- * The Payments screen's API (docs/agent/payments-providers.md §1): how paid bookings are paid, and the picked
+ * The API of Settings › How you get paid (docs/agent/payments-providers.md §1): how paid bookings are paid, and the picked
  * provider's prices. Reading needs `site:payments:view` (or `:manage`); every change `site:payments:manage`
  * (the read-only demo admin has only `:view`, so every write refuses it).
  *

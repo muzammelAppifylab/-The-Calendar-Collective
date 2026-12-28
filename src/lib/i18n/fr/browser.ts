@@ -164,7 +164,7 @@ export const browser: Same<typeof source> = {
   'pay.chooseThen': 'Choisissez votre moyen de paiement, puis continuez.',
   'pay.atLocation': '{amount}, à régler sur place',
   'pay.failed': 'Le paiement n’a pas abouti et le créneau a été libéré. Choisissez un créneau et réessayez.',
-  'pay.closed': 'La fenêtre de paiement a été fermée avant le paiement. Cliquez sur le bouton pour la rouvrir.',
+  'pay.closed': 'Pas encore payé. Cliquez sur le bouton pour rouvrir la fenêtre de paiement. Vous êtes encore en train d’y payer ? Cette page continue toute seule.',
   'pay.notOpened': 'La fenêtre de paiement n’a pas pu s’ouvrir. Réessayez.',
   'pay.notHere': 'Ce moyen de paiement ne peut pas s’ouvrir sur cette page. Choisissez-en un autre ou réessayez plus tard.',
   'pay.finish': 'Terminez le paiement dans la fenêtre de paiement.',

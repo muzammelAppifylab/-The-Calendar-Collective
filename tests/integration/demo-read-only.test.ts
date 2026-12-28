@@ -238,8 +238,6 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       `/site-api/contacts/g${ids.booking}/card`,
       `/site-api/contacts/g${ids.booking}/notes`,
       '/site-api/contacts/setup',
-      '/site-api/contacts/companies',
-      '/site-api/contacts/reminders',
       '/site-api/analytics',
       // Booking settings
       '/site-api/booking-settings',
@@ -293,26 +291,18 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['DELETE', `/site-api/appointments/manage/${ids.unlisted}`],
       ['PUT', '/site-api/appointments/host-limits', {maxPerDay: 3, maxPerWeek: null, maxPerMonth: null}],
       ['PUT', '/site-api/appointments/host-limits', {hostId, maxPerDay: 3, maxPerWeek: null, maxPerMonth: null}],
-      // Contacts: the card, notes, reminders, favourites, lists, import, deals, the setup
+      // Contacts: the card, notes, favourites, lists, import, the setup
       ['POST', '/site-api/contacts', {firstName: 'Demo', email: 'new@example.test'}],
       ['PATCH', `/site-api/contacts/g${ids.booking}/card`, {company: 'Demo'}],
       ['POST', `/site-api/contacts/g${ids.booking}/notes`, {body: 'Demo'}],
       ['DELETE', `/site-api/contacts/g${ids.booking}/notes/1`],
       ['PUT', `/site-api/contacts/g${ids.booking}/favourite`, {on: true}],
       ['PUT', `/site-api/contacts/g${ids.booking}/lists/1`, {on: true}],
-      ['POST', `/site-api/contacts/g${ids.booking}/reminders`, {body: 'Demo', dueAt: slot(9, 8)}],
-      ['PATCH', '/site-api/contacts/reminders/1', {done: true}],
-      ['DELETE', '/site-api/contacts/reminders/1'],
       ['POST', '/site-api/contacts/import/check', {header: ['Email'], rows: [{line: 2, cells: ['new@example.test']}]}],
       ['POST', '/site-api/contacts/import', {header: ['Email'], rows: [{line: 2, cells: ['new@example.test']}]}],
-      ['POST', `/site-api/contacts/g${ids.booking}/deals`, {title: 'Demo'}],
-      ['PATCH', '/site-api/contacts/deals/1', {title: 'Demo'}],
-      ['DELETE', '/site-api/contacts/deals/1'],
-      ['PUT', '/site-api/contacts/setup/deals', {on: true}],
       ['POST', '/site-api/contacts/setup/fields', {name: 'Demo', kind: 'text'}],
       ['POST', '/site-api/contacts/setup/fields/order', {ids: []}],
       ['PATCH', '/site-api/contacts/setup/lists/1', {name: 'Demo'}],
-      ['DELETE', '/site-api/contacts/setup/stages/1'],
       // Single-use links
       ['POST', '/site-api/one-off-links', {appointmentId: ids.ownerAppointment}],
       ['DELETE', `/site-api/one-off-links/${ids.link}`],
@@ -362,6 +352,16 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['POST', `/site-api/bookings/admin/${ids.booking}/meeting/start`],
       ['PUT', `/site-api/bookings/admin/${ids.booking}/note`, {note: 'demo'}],
       ['POST', '/site-api/exports', {kind: 'contacts', filter: {}}],
+      ['PUT', '/site-api/booking-settings/extras', {name: 'events', on: true}],
+      // Its own account, which every visitor of the store shares
+      ['PATCH', '/site-api/auth/me', {name: 'Changed by the demo'}],
+      ['POST', '/site-api/auth/change-password', {currentPassword: DEMO_PASSWORD, newPassword: 'a new password, long enough'}],
+      ['POST', '/site-api/auth/email', {email: 'taken@example.test', password: DEMO_PASSWORD}],
+      ['POST', '/site-api/auth/email/cancel'],
+      ['POST', '/site-api/auth/two-factor/setup', {password: DEMO_PASSWORD}],
+      ['DELETE', '/site-api/auth/sessions/1'],
+      ['POST', '/site-api/auth/logout-all'],
+      ['POST', '/site-api/auth/delete-account', {password: DEMO_PASSWORD}],
       // Users and roles
       ['PUT', `/site-api/admin/users/${hostId}/roles`, {roles: ['member', 'admin']}],
       ['POST', '/site-api/admin/roles', {slug: 'demo-made', name: 'Demo made', permissions: []}],
@@ -375,6 +375,10 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
     }
     expect(wrong).toEqual([]);
     expect(await snapshot()).toEqual(before);
+    // It still signs out and in again; everybody else goes on changing their own account.
+    expect((await demo.post('/site-api/auth/logout')).status).toBe(200);
+    expect((await demo.post('/site-api/auth/login', {email: DEMO_EMAIL, password: DEMO_PASSWORD})).status).toBe(200);
+    expect((await host.request('PATCH', '/site-api/auth/me', {name: 'The Host'})).status).toBe(200);
     // The snapshot does see a change: the same PATCH by the owner goes through and shows.
     expect((await owner.request('PATCH', `/site-api/appointments/manage/${ids.ownerAppointment}`, {title: 'Changed by the owner'})).status).toBe(200);
     expect(await snapshot()).not.toEqual(before);

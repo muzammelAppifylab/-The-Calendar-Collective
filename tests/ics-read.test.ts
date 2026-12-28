@@ -171,7 +171,7 @@ describe('cleanLink', () => {
     'https://127.0.0.1/published/2/abc',
     'https://p42-caldav.icloud.com.evil.test/published/2/abc',
     'https://calendar.proton.me/api/calendar/v1/url/abc/calendar.ics',
-    'file:///etc/passwd',
+    'file:///calendars/work.ics',
     'calendar',
     '',
   ])('never reads %s', link => expect(cleanLink(link)).toBeNull());

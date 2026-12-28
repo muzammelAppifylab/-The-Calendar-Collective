@@ -1,15 +1,13 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useState} from 'react';
 
 import {splitName} from '../../lib/contact-import';
 import {type ContactFilter, CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
-import {companiesQuery, contactApi, contactCardQuery, contactSetupQuery} from '../contact-api';
-import {contactQuery, contactsQuery} from '../queries';
+import {contactApi, contactCardQuery, contactSetupQuery} from '../contact-api';
+import {contactQuery, contactsQuery, extrasQuery} from '../queries';
 import {useMe} from '../shared';
-import {ListsCard, NotesCard, RemindersCard, Todo} from './contact-card';
-import {DealsBoard, DealsCard} from './contact-deals';
+import {ListsCard, NotesCard} from './contact-card';
 import {NewsYes} from './contact-emails';
 import {AddContact, EditContact} from './contact-form';
 import {ImportContacts} from './contact-import';
@@ -19,7 +17,6 @@ import {ExportCsv} from './export-csv';
 import {NewPayLink, PayLinkDrawer} from './pay-links';
 import {type BookFor, NewBooking} from './staff-booking';
 import {
-  Badge,
   Button,
   Card,
   type Column,
@@ -37,7 +34,6 @@ import {
   Person,
   SearchInput,
   Select,
-  Tabs,
   useToast,
 } from '../ui';
 
@@ -54,7 +50,7 @@ interface Rights {
   /** Whole addresses and numbers. */
   emails: boolean;
   setup: boolean;
-  /** The store preview's demo account: it changes nothing, its own reminders included. */
+  /** The store preview's demo account: it changes nothing. */
   demo: boolean;
 }
 
@@ -90,6 +86,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
   const [paying, setPaying] = useState(false);
   const [payLink, setPayLink] = useState<number | null>(null);
   const abilities = useMe().data?.abilities;
+  const payLinksOn = Boolean(useQuery(extrasQuery).data?.on.includes('paylinks'));
   const contact = detail.data?.pages[0]?.contact;
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
   const card = saved.data;
@@ -100,7 +97,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
     <Drawer
       open
       onClose={onClose}
-      title={contact?.name ?? 'Contact'}
+      title={contact?.name ?? 'Client'}
       description={contact ? (contact.kind === 'saved' ? 'Hasn’t booked yet' : `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see`) : undefined}
       footer={
         <>
@@ -130,7 +127,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
             actions={
               <>
                 {!rights.demo && <Favourite contact={contact} size="sm" />}
-                {abilities?.managePayments && contact.email && (
+                {payLinksOn && abilities?.managePayments && contact.email && (
                   <Button variant="secondary" size="sm" icon="credit-card" onClick={() => setPaying(true)}>
                     Payment link
                   </Button>
@@ -188,9 +185,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
           ) : (
             <>
               <NotesCard id={id} card={card} />
-              <RemindersCard id={id} card={card} readOnly={rights.demo} />
               <ListsCard id={id} card={card} canSetUp={rights.setup} />
-              <DealsCard id={id} card={card} />
             </>
           )}
           <NewPayLink
@@ -207,38 +202,6 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
         </div>
       )}
     </Drawer>
-  );
-}
-
-/** Everybody's companies; one opens its people. */
-function Companies({onPick}: {onPick: (company: string) => void}) {
-  const query = useInfiniteQuery(companiesQuery);
-  const rows = query.data?.pages.flatMap(p => p.items);
-  if (query.error && !rows) return <ErrorNote error={query.error} />;
-  if (!rows) return <LoadingBlock rows={3} />;
-  return (
-    <>
-      <Card flush>
-        {rows.length ? (
-          <ul className="list" aria-label="Companies">
-            {rows.map(c => (
-              <li key={c.name.toLowerCase()} className="list-row">
-                <button type="button" className="link-button list-row-text" onClick={() => onPick(c.name)}>
-                  <span className="list-row-title">{c.name}</span>
-                </button>
-                <span className="muted num">{c.people === 1 ? '1 person' : `${c.people.toLocaleString()} people`}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <EmptyState icon="briefcase" title="No companies yet">
-            Write a company in a person’s details, and everybody from it shows together here.
-          </EmptyState>
-        )}
-      </Card>
-      {query.error && <ErrorNote error={query.error} />}
-      <LoadMore query={query} />
-    </>
   );
 }
 
@@ -292,7 +255,7 @@ function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown:
 }
 
 /** Everybody the viewer may see, with a search and the filters there is something to filter by. */
-function People({rights, company, onCompany, onOpen}: {rights: Rights; company: string; onCompany: (company: string) => void; onOpen: (id: string) => void}) {
+function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}) {
   const {emails} = rights;
   const setup = useQuery(contactSetupQuery);
   const [typed, setTyped] = useState('');
@@ -306,16 +269,15 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const filter: ContactFilter = {...(search ? {search} : {}), ...(company ? {company} : {}), ...(show === 'favourites' ? {favourites: '1'} : show ? {list: show} : {})};
+  const filter: ContactFilter = {...(search ? {search} : {}), ...(show === 'favourites' ? {favourites: '1'} : show ? {list: show} : {})};
   const list = useInfiniteQuery(contactsQuery(filter));
   const rows = list.data?.pages.flatMap(page => page.items);
   const lists = setup.data?.lists ?? [];
-  const narrowed = Boolean(search || show || company);
+  const narrowed = Boolean(search || show);
   const everyone = () => {
     setTyped('');
     setSearch('');
     setShow('');
-    onCompany('');
   };
 
   const onSearch = (event: FormEvent) => {
@@ -373,7 +335,7 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       <div className="toolbar">
         <form className="contacts-search" role="search" onSubmit={onSearch} noValidate>
           <SearchInput
-            label={emails ? 'Search contacts by the start of a name, company or email' : 'Search contacts by the start of a name or company'}
+            label={emails ? 'Search clients by the start of a name, company or email' : 'Search clients by the start of a name or company'}
             placeholder={emails ? 'Name, company or email' : 'Name or company'}
             value={typed}
             maxLength={L.search}
@@ -389,14 +351,6 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
           </Button>
         </form>
         <div className="toolbar-group">
-          {company && (
-            <Badge tone="brand" icon="briefcase">
-              {company}
-              <button type="button" className="contact-chip-x" aria-label={`Show every company, not only ${company}`} onClick={() => onCompany('')}>
-                <Icon name="x" size={14} />
-              </button>
-            </Badge>
-          )}
           <Select
             aria-label="Show"
             value={show}
@@ -414,7 +368,7 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       {ticked && <TickBar ids={[...ticked]} shown={(rows ?? []).slice(0, L.tick).map(c => c.id)} canSetUp={rights.setup} onTick={ids => setTicked(new Set(ids))} onClose={() => setTicked(null)} />}
       <Card flush>
         <DataTable
-          caption="Contacts"
+          caption="Clients"
           columns={columns}
           rows={rows}
           rowKey={c => c.id}
@@ -433,7 +387,7 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
                 {search ? (emails ? 'Search by the start of a first name, last name, company or email.' : 'Search by the start of a first name, last name or company.') : 'Open a person to add them here.'}
               </EmptyState>
             ) : (
-              <EmptyState icon="users" title="No contacts yet">
+              <EmptyState icon="users" title="No clients yet">
                 People show here once they book one of your appointments{rights.manageAll ? ', or when you add them' : ''}.
               </EmptyState>
             )
@@ -446,12 +400,9 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
   );
 }
 
-type Tab = 'people' | 'companies' | 'todo' | 'deals';
-
 /**
  * `/dashboard/contacts`: everyone who booked (an account, or a guest's address), and for staff who see every booking
- * the people they added or imported. Tabs: the people, their companies, the viewer's own reminders, and deals once
- * the owner turned them on. A row opens the person: their details, notes, reminders, lists, deals and bookings.
+ * the people they added or imported. A row opens the person: their details, bookings, notes and lists.
  */
 export function Contacts() {
   const me = useMe();
@@ -463,61 +414,33 @@ export function Contacts() {
     setup: Boolean(abilities?.manageBookingSettings),
     demo: Boolean(me.data?.roles.includes('demo-read-only')),
   };
-  const navigate = useNavigate();
-  const search = useSearch({from: '/contacts'});
-  const setup = useQuery(contactSetupQuery);
-  const dealsOn = Boolean(setup.data?.deals.on);
-  const tab: Tab = (search.tab === 'deals' && !dealsOn) || search.tab === 'emails' ? 'people' : (search.tab ?? 'people');
-  const pick = (next: Tab) => void navigate({to: '/contacts', search: next === 'people' ? {} : {tab: next}, replace: true});
-  const [company, setCompany] = useState('');
   const [viewing, setViewing] = useState<string | null>(null);
   const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(null);
   const [booking, setBooking] = useState<BookFor | null>(null);
   const more = [
     ...(rights.manageAll ? [{label: 'Import from a file', icon: 'file' as const, onSelect: () => setOpen('import')}] : []),
-    ...(rights.setup || abilities?.seeSetup ? [{label: 'Set up fields, lists and deals', icon: 'settings' as const, onSelect: () => setOpen('setup')}] : []),
+    ...(rights.setup || abilities?.seeSetup ? [{label: 'Set up fields and lists', icon: 'settings' as const, onSelect: () => setOpen('setup')}] : []),
   ];
 
   return (
     <div className="app-page screen-contacts">
       <PageHeader
-        title="Contacts"
+        title="Clients"
         description={`Everyone who booked${rights.manageAll ? ' or was added' : ''}, with their bookings.${rights.emails ? '' : ' Email addresses and phone numbers are partly hidden for your role.'}`}
         actions={
           <>
-            {more.length > 0 && <Menu label="More for contacts" items={more} />}
+            {more.length > 0 && <Menu label="More for clients" items={more} />}
             {rights.manageAll && (
               <Button icon="user-plus" onClick={() => setOpen('add')}>
-                Add contact
+                Add client
               </Button>
             )}
           </>
         }
       />
-      <Tabs
-        label="Contacts"
-        value={tab}
-        onChange={pick}
-        items={[
-          {value: 'people', label: 'People'},
-          ...(setup.data?.has.companies || tab === 'companies' ? [{value: 'companies' as const, label: 'Companies'}] : []),
-          ...(setup.data?.has.reminders || tab === 'todo' ? [{value: 'todo' as const, label: 'To do'}] : []),
-          ...(dealsOn ? [{value: 'deals' as const, label: 'Deals'}] : []),
-        ]}>
-        <div className="contacts-tab">
-          {tab === 'people' && <People rights={rights} company={company} onCompany={setCompany} onOpen={setViewing} />}
-          {tab === 'companies' && (
-            <Companies
-              onPick={name => {
-                setCompany(name);
-                pick('people');
-              }}
-            />
-          )}
-          {tab === 'todo' && <Todo onOpen={setViewing} />}
-          {tab === 'deals' && <DealsBoard onOpen={setViewing} />}
-        </div>
-      </Tabs>
+      <div className="contacts-tab">
+        <People rights={rights} onOpen={setViewing} />
+      </div>
       {viewing && (
         <ContactDrawer
           key={viewing}

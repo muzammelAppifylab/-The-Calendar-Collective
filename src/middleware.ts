@@ -6,6 +6,7 @@ import {config} from './platform/config';
 import {forwardPlatformFiles, PLATFORM_FILES_PREFIX} from './platform/files';
 import {applySecurityHeaders} from './platform/headers';
 import {inRequestScope} from './platform/request-scope';
+import {openerPolicy} from './server/opener-policy';
 
 /**
  * Runs before every on-demand page and every `/site-api` call:
@@ -20,7 +21,8 @@ import {inRequestScope} from './platform/request-scope';
  * 3. In the editor Preview and on your own machine, hands file uploads and public file links
  *    (`/__platform/files/*`) to the platform, which answers them itself when deployed
  *    (`src/platform/files.ts`).
- * 4. Adds the security headers (`src/platform/headers.ts`).
+ * 4. Adds the security headers (`src/platform/headers.ts`), with our own opener policy, so a payment window works
+ *    (`src/server/opener-policy.ts`).
  * 5. In backend-only mode (`site-mode.json`, `src/platform/backend-only.ts`), answers every public
  *    path with a plain 404: only the API, the platform's paths and the admin are served.
  */
@@ -39,6 +41,13 @@ export const onRequest = defineMiddleware((context, next) =>
     ) {
       return forwardPlatformFiles(context.request, context.url);
     }
-    return applySecurityHeaders(await next(), context.url);
+    const response = await next();
+    try {
+      // Set first: the security headers keep one that is already there.
+      response.headers.set('Cross-Origin-Opener-Policy', openerPolicy(context.url));
+    } catch {
+      // An immutable response (a pass-through asset): leave it as it is.
+    }
+    return applySecurityHeaders(response, context.url);
   })
 );

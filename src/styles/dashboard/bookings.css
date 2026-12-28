@@ -422,37 +422,37 @@
   padding: var(--space-5);
 }
 
-.screen-booking-settings .bs-rows {
+:is(.screen-booking-settings, .screen-settings) .bs-rows {
   display: grid;
   gap: var(--space-3);
 }
 
-.screen-booking-settings .bs-row + .bs-row {
+:is(.screen-booking-settings, .screen-settings) .bs-row + .bs-row {
   padding-top: var(--space-4);
   border-top: 1px solid var(--line);
 }
 
-.screen-booking-settings .bs-row .switch-row {
+:is(.screen-booking-settings, .screen-settings) .bs-row .switch-row {
   align-items: flex-start;
   gap: var(--space-5);
 }
 
-.screen-booking-settings .bs-row .switch-text {
+:is(.screen-booking-settings, .screen-settings) .bs-row .switch-text {
   gap: var(--space-1);
   max-width: 56ch;
 }
 
-.screen-booking-settings .bs-row .switch-label {
+:is(.screen-booking-settings, .screen-settings) .bs-row .switch-label {
   font-size: 0.9375rem;
   font-weight: 600;
 }
 
-.screen-booking-settings .bs-row .switch-description {
+:is(.screen-booking-settings, .screen-settings) .bs-row .switch-description {
   font-size: 0.875rem;
   line-height: 1.5;
 }
 
-.screen-booking-settings .bs-row .switch {
+:is(.screen-booking-settings, .screen-settings) .bs-row .switch {
   margin-block-start: 2px;
 }
 

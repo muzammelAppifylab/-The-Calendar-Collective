@@ -1,18 +1,18 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {Link} from '@tanstack/react-router';
 import {type ComponentProps, useEffect, useState} from 'react';
 
 import {rules} from '../../lib/rules';
 import {type Money, PAY_LINK_FILTERS, PAY_LINK_WORDS, type PayLinkFilter, type PayLinkRow, REFUND_HOW, SALE_LIMITS as L, type SaleItem} from '../../lib/sales';
+import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatMoney, formatWhen, localDateKey} from '../booking-shared';
 import {payLinkQuery, payLinksQuery, salePricesQuery} from '../queries';
 import {when} from '../shared';
-import {Badge, Button, buttonClass, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
 
 /**
- * Payment links (the "Payment links" tab of Payments, `/site-api/pay-links`): a page a client pays on for something that
+ * Payment links (the "Payment links" tool, `/site-api/pay-links`): a page a client pays on for something that
  * isn't a booking. `NewPayLink` is also opened from a contact.
  */
 
@@ -153,10 +153,8 @@ export function NewPayLink({open, person, onClose, onMade}: {open: boolean; pers
         <Field id="f-priceKey" label="Price" hint="You choose one of your prices. Another amount needs its own price first." error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
-        <p>
-          <Link className={buttonClass({variant: 'link', size: 'sm'})} to="/payments" search={{}} onClick={onClose}>
-            Add a price
-          </Link>
+        <p className="field-hint">
+          <AddPrice onLeave={onClose} />
         </p>
         {!person && (
           <Field id="f-email" label="Client’s email" optional hint="So you can send them the link from here. Nothing is sent until you press Send." error={form.error('email')}>

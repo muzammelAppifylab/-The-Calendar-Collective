@@ -1,3 +1,4 @@
+import {toBase64Url, utf8} from '../platform/auth/encoding';
 import {config} from '../platform/config';
 import {addDays, isCalendarDate, isTimeZone, zonedToUtc} from './slots';
 
@@ -52,7 +53,7 @@ export function parseKey(raw: string): Key | null {
     const email = v?.client_email;
     const pem = v?.private_key;
     if (typeof email !== 'string' || email.length > 254 || !/^[^\s@]+@[^\s@]+\.gserviceaccount\.com$/.test(email)) return null;
-    if (typeof pem !== 'string' || !/-----BEGIN PRIVATE KEY-----[\s\S]+-----END PRIVATE KEY-----/.test(pem)) return null;
+    if (typeof pem !== 'string' || !/-{5}BEGIN PRIVATE KEY-{5}[\s\S]+-{5}END PRIVATE KEY-{5}/.test(pem)) return null;
     return {email, pem};
   } catch {
     return null;
@@ -72,8 +73,7 @@ export function calendarKey(): {state: 'ready'; shareWith: string} | {state: 'mi
 
 /* -------------------------------- the token -------------------------------- */
 
-const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
-const textOf = (value: unknown) => base64url(new TextEncoder().encode(JSON.stringify(value)));
+const textOf = (value: unknown) => toBase64Url(utf8(JSON.stringify(value)));
 
 /** The signed request Google trades for an access token (RS256, one hour). */
 async function assertion(key: Key, nowSec: number): Promise<string> {
@@ -81,7 +81,7 @@ async function assertion(key: Key, nowSec: number): Promise<string> {
   const signer = await crypto.subtle.importKey('pkcs8', der, {name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256'}, false, ['sign']);
   const body = `${textOf({alg: 'RS256', typ: 'JWT'})}.${textOf({iss: key.email, scope: SCOPE, aud: TOKEN_URL, iat: nowSec, exp: nowSec + 3600})}`;
   const signature = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signer, new TextEncoder().encode(body));
-  return `${body}.${base64url(new Uint8Array(signature))}`;
+  return `${body}.${toBase64Url(new Uint8Array(signature))}`;
 }
 
 /** The site's token in this isolate's memory only, until a minute before it runs out. Never cached, stored or logged. */

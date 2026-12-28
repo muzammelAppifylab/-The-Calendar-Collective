@@ -12,6 +12,17 @@
   margin-bottom: 0;
 }
 
+/* The part under the Today and Analytics tabs. */
+.overview-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+}
+
+.screen-analytics .overview-panel {
+  gap: var(--space-5);
+}
+
 /* ---- Sections: a bold title above, like Zapier's "Start from scratch". ---- */
 .screen-overview .overview-section {
   display: grid;

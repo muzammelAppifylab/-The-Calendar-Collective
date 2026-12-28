@@ -33,7 +33,7 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
       open
       onClose={onClose}
       dismissible={!add.isPending}
-      title="Add contact"
+      title="Add client"
       description="Somebody who hasn’t booked yet. When they do, their bookings show here too."
       onSubmit={form.submit(values => add.mutate(values))}
       footer={
@@ -42,7 +42,7 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
             Cancel
           </Button>
           <Button type="submit" pending={add.isPending} pendingLabel="Adding…">
-            Add contact
+            Add client
           </Button>
         </>
       }>

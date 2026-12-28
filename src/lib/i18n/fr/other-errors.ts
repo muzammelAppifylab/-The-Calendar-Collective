@@ -31,8 +31,6 @@ export const otherErrors: Same<typeof source> = {
 
   'err.talk.gone': 'Cette page ne fonctionne plus. Refaites une demande depuis la page de réservation.',
   'err.wait.gone': 'Vous n’êtes plus sur cette liste d’attente.',
-  'err.room.gone': 'Cette salle n’existe pas. Demandez à recevoir à nouveau le lien.',
-  'err.room.down': 'Le service de réunion ne répond pas. Réessayez dans une minute.',
 
   'err.start.gone': 'Ce formulaire est introuvable.',
 

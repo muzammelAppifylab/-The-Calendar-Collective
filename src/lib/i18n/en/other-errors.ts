@@ -37,8 +37,6 @@ export const otherErrors = {
   // Talk now, the waiting list, a room.
   'err.talk.gone': 'This page does not work any more. Ask again from the booking page.',
   'err.wait.gone': 'You are not on this waiting list any more.',
-  'err.room.gone': 'This room does not exist. Ask for the link again.',
-  'err.room.down': 'Meetings aren’t answering. Try again in a minute.',
 
   // A form that sends people to the right place.
   'err.start.gone': 'No such form.',

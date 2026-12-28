@@ -31,8 +31,6 @@ export const otherErrors: Same<typeof source> = {
 
   'err.talk.gone': 'Diese Seite funktioniert nicht mehr. Bitte fragen Sie auf der Buchungsseite erneut an.',
   'err.wait.gone': 'Sie stehen nicht mehr auf dieser Warteliste.',
-  'err.room.gone': 'Diesen Raum gibt es nicht. Bitten Sie noch einmal um den Link.',
-  'err.room.down': 'Online-Meetings sind gerade nicht erreichbar. Bitte versuchen Sie es in einer Minute erneut.',
 
   'err.start.gone': 'Dieses Formular gibt es nicht.',
 

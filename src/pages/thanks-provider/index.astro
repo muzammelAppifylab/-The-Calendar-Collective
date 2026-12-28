@@ -1,7 +1,7 @@
 ---
 /**
  * `/thanks-provider/?ref=<id>`: where the buyer lands after paying for a booking at the owner's OWN provider
- * (Ezypay, Stripe or PayPal, picked on the Payments screen). It CONFIRMS with the provider
+ * (Ezypay, Stripe or PayPal, picked on Settings). It CONFIRMS with the provider
  * (`GET /site-api/provider-checkout/:id`: re-reads the payment, PayPal captures an approved order) and the
  * booking is settled like the built-in checkout, so it works in the Preview, where no webhooks arrive. Never
  * the URL alone: only `status: 'paid'` says thank you. The buyer's own checkout only (signed in). Rendered on

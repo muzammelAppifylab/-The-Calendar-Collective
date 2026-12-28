@@ -220,7 +220,7 @@ export const CATALOGUE = definePermissions({
 
   // ---- Payments (docs/agent/payments-providers.md) ----
   /**
-   * The Payments screen (`/dashboard/payments`): how paid bookings are paid (the built-in payments, or the
+   * Settings › How you get paid, and packages, coupons and payment links: how paid bookings are paid (the built-in payments, or the
    * owner's own Ezypay, Stripe or PayPal) and the provider's prices. Changes where the money goes.
    */
   PAYMENTS_MANAGE: {
@@ -231,7 +231,7 @@ export const CATALOGUE = definePermissions({
     ability: 'managePayments',
     roles: ['admin'],
   },
-  /** Open the Payments screen without changing it (the store preview's read-only demo admin has it). */
+  /** Look at it without changing it (the store preview's read-only demo admin has it). */
   PAYMENTS_VIEW: {
     codename: 'site:payments:view',
     title: 'See payment settings',

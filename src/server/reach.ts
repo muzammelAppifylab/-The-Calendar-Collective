@@ -116,13 +116,20 @@ export function servicesOfWho(who: Who): Prisma.AppointmentWhereInput {
   return {OR: [{hostId: r.me}, {groupId: {in: [...r.groups]}}, {groupId: null, hostId: {in: [...r.hosts]}}]};
 }
 
+/** The two columns a service's reach is read from, under each alias the queries use. */
+const SERVICE_COLUMNS = {
+  a: {host: Prisma.sql`a."host_id"`, group: Prisma.sql`a."group_id"`},
+  s: {host: Prisma.sql`s."host_id"`, group: Prisma.sql`s."group_id"`},
+  x: {host: Prisma.sql`x."host_id"`, group: Prisma.sql`x."group_id"`},
+};
+
 /** The same in SQL, on the service aliased `alias` (a fixed name of ours). */
-export function serviceSql(who: Who, alias: 'a' | 's' | 'x' = 'a'): Prisma.Sql {
+export function serviceSql(who: Who, alias: keyof typeof SERVICE_COLUMNS = 'a'): Prisma.Sql {
   const r = asReach(who);
   if (r.all) return Prisma.sql`true`;
-  const col = (name: string) => Prisma.raw(`${alias}."${name}"`);
-  if (!r.groups.length) return Prisma.sql`${col('host_id')} = ${r.me}`;
-  return Prisma.sql`(${col('host_id')} = ${r.me} OR ${col('group_id')} = ANY(${[...r.groups]}::int[]) OR (${col('group_id')} IS NULL AND ${col('host_id')} = ANY(${[...r.hosts]}::int[])))`;
+  const {host, group} = SERVICE_COLUMNS[alias];
+  if (!r.groups.length) return Prisma.sql`${host} = ${r.me}`;
+  return Prisma.sql`(${host} = ${r.me} OR ${group} = ANY(${[...r.groups]}::int[]) OR (${group} IS NULL AND ${host} = ANY(${[...r.hosts]}::int[])))`;
 }
 
 /**

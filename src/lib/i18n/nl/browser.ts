@@ -156,7 +156,7 @@ export const browser: Same<typeof source> = {
   'pay.chooseThen': 'Kies hoe u wilt betalen en ga dan verder.',
   'pay.atLocation': '{amount}, te betalen op locatie',
   'pay.failed': 'De betaling is niet gelukt en de tijd is weer vrijgegeven. Kies een tijd en probeer het opnieuw.',
-  'pay.closed': 'Het betaalvenster werd gesloten voordat er was betaald. Klik op de knop om het opnieuw te openen.',
+  'pay.closed': 'Nog niet betaald. Klik op de knop om het betaalvenster opnieuw te openen. Bent u daar nog aan het betalen? Deze pagina gaat vanzelf verder.',
   'pay.notOpened': 'Het betaalvenster kon niet worden geopend. Probeer het opnieuw.',
   'pay.notHere': 'Deze betaalmethode kan niet op deze pagina worden geopend. Kies een andere, of probeer het later opnieuw.',
   'pay.finish': 'Rond de betaling af in het betaalvenster.',

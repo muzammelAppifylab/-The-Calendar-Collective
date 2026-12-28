@@ -68,7 +68,6 @@ import {LINK_HEADER} from '../lib/one-off-link';
 import type {OwnTexts} from '../lib/own-texts';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
 import type {ConnectMine, WaitingRow} from '../lib/instant';
-import type {QuickRoom} from '../lib/rooms';
 import type {PollDetail, PollSummary} from '../lib/polls';
 import type {TextReminders} from '../lib/text-reminders';
 import type {CouponInput, CouponItem, CouponService} from '../lib/coupons';
@@ -362,14 +361,6 @@ export const bookingApi = {
     const init = json('POST', body);
     return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
-  // ---- rooms without a booking ----
-  rooms: () => read<{rooms: QuickRoom[]}>(siteFetch(`${BASE}/rooms`)),
-  startRoom: (body: {title: string; durationMin: number}, key: string) => {
-    const init = json('POST', body);
-    return read<{room: QuickRoom}>(siteFetch(`${BASE}/rooms`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
-  },
-  openRoom: (id: number) => read<{url: string}>(siteFetch(`${BASE}/rooms/${id}/open`, json('POST', {}))),
-  endRoom: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/rooms/${id}/end`, json('POST', {}))),
   // ---- "I'm available now" ----
   connect: () => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`)),
   setConnect: (on: boolean) => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`, json('POST', {on}))),

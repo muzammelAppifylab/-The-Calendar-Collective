@@ -14,14 +14,14 @@ export function useEraseClient() {
     void confirm({
       title: `Erase ${name}'s details?`,
       body: saved ? (
-        'For a person who asks to be forgotten. Their details, notes, reminders, lists and deals go, for every staff member. This can’t be undone.'
+        'For a person who asks to be forgotten. Their details, notes and lists go, for every staff member. This can’t be undone.'
       ) : ticket ? (
         'For a person who asks to be forgotten. Their name and email leave this ticket and every other ticket, booking and payment of theirs, and what staff saved about them goes. Seats and amounts stay. This can’t be undone.'
       ) : (
         <>
           For a client who asks to be forgotten. Their name, email, phone, answers, notes and guests leave {only ? 'this booking' : 'every booking, for every host'}.{' '}
-          {only ? 'The booking stays' : 'What staff saved about them (notes, reminders, lists, deals) goes too. The bookings stay'}, without a name. This can’t be undone.
-          {' What stays: emails already sent are in the email list in EzyStudio, and an address you blocked stays blocked.'}
+          {only ? 'The booking stays' : 'What staff saved about them (notes, lists) goes too. The bookings stay'}, without a name. This can’t be undone.
+          {' What stays: emails already sent are in the email list of the dashboard where you manage this site, and an address you blocked stays blocked.'}
           {' A calendar a host has since disconnected keeps their first name until the host deletes it there.'}
           {!account && !only && ' If they also have an account here, the bookings made with it are cleared too.'}
           {account && ' Their account here stays: they can delete it themselves on their account page.'}

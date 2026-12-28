@@ -111,7 +111,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   let holdTimer = 0;
   let holding: Promise<void> = Promise.resolve();
   let gatewaysShown = false;
-  // A booking paid at the owner's own provider (Payments screen): its started checkout, kept so pressing
+  // A booking paid at the owner's own provider (picked on Settings): its started checkout, kept so pressing
   // the button again re-opens the SAME checkout (the time is held for it) instead of booking again.
   let providerCheckout: {start: string; code: string; ref: string; thanks: string; result: CheckoutResult} | null = null;
 
@@ -890,6 +890,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     return {ref, thanks: `/thanks-provider/?ref=${ref}`, result};
   }
 
+  /** Stops watching the payment window opened before. */
+  let stopWaiting: (() => void) | null = null;
+
   /** Open the provider's payment (a payment window, or its popup); paid → the confirm page. */
   async function payAtProvider(c: {ref: string; thanks: string; result: CheckoutResult}): Promise<SubmitResult> {
     const status = form.querySelector<HTMLElement>('[data-form-status]');
@@ -901,8 +904,11 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       status.setAttribute('role', 'alert');
     };
     let outcome;
+    stopWaiting?.();
+    stopWaiting = null;
     try {
       outcome = await openCheckout(c.result, {
+        onWindow: (_win, stop) => (stopWaiting = stop),
         getStatus: async () => {
           const res = await siteFetch(`/site-api/provider-checkout/${c.ref}/status`, {headers: {accept: 'application/json'}});
           if (!res.ok) return null;

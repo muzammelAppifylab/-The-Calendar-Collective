@@ -12,7 +12,7 @@ import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, D
 import {moneyText, PriceSelect, SalePayments} from './pay-links';
 
 /**
- * Packages (the "Packages" tab of Payments, `/site-api/packages/admin`): visits clients pay for in advance, who bought them,
+ * Packages (the "Packages" tool, `/site-api/packages/admin`): visits clients pay for in advance, who bought them,
  * and each one's lines, which staff can correct with a reason.
  */
 const TONES: Record<PackageState, 'success' | 'neutral' | 'warning'> = {open: 'success', used: 'neutral', expired: 'warning', refunded: 'neutral'};
