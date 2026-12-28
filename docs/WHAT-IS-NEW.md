@@ -45,7 +45,7 @@ They are in the template's main version now. They are not on a live site yet: th
 - Several calendars per host. Drag a booking to move it.
 
 **Know and keep clients**
-- Contacts with notes, own fields, reminders, companies and deals. Import from a file.
+- Clients with notes, lists and own fields. Import from a file.
 - News emails to people who said yes, and automatic messages with conditions.
 - Ratings after a visit, and reports on the busiest times.
 
@@ -58,7 +58,7 @@ Almost all new options are off until the owner turns them on, so a simple busine
 
 **Simpler**
 - One screen, **Emails**, for everything the site sends: booking emails, news, and what the team gets. "Automations" is gone.
-- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Booking settings › More tools. A site that uses one already keeps it on.
+- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Settings › More tools. A site that uses one already keeps it on.
 - A new form starts with one question and a service for each answer. A new host sees one line of hours, not a table.
 - The type "Magic Slot" is gone: every live service has an embed code.
 - One main colour for all booking pages and embeds, out of six that are easy to read.
@@ -73,6 +73,14 @@ Almost all new options are off until the owner turns them on, so a simple busine
 - Text reminders through the owner's Twilio account (C34).
 - Notices in Slack (C69), and webhooks that can say who booked, for Zapier (C65).
 - Import contacts from a Calendly export (K68).
+
+## 28 December: a smaller dashboard (not merged yet)
+
+- The menu went from 14 items to 6: Overview, Appointments, Availability, Bookings, Clients and Settings. Old addresses still work.
+- Packages, coupons, payment links, news, webhooks and API keys are off until the owner turns them on, like events and polls. A site that uses one already keeps it on.
+- Gone: starting a room without a booking, deals, to-dos and the companies tab. What a site saved in them stays in its database, and erasing a client still erases it. Reminders already set to be emailed still go out.
+- The Payments screen is gone. Prices, payments and refunds are in the dashboard where the site is managed. Settings keeps one closed line, "How you get paid", for an owner who wants their own Ezypay, Stripe or PayPal account.
+- The shared demo account can't change its own name, password or sign-in.
 
 ## What is left before owners get it
 

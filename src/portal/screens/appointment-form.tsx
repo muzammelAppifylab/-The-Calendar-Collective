@@ -27,6 +27,7 @@ import {answersOf, CALENDAR_TAGS, calendarWords, isAskable, parseDomains} from '
 import {isPriced, keepOffered, type LengthPrice, type PayWhere} from '../../lib/prices';
 import {ApiError} from '../api';
 import {BannerPicker} from '../banner-picker';
+import {AddPrice} from '../add-price';
 import {type AppointmentPayload, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, formatMoney, LOCATION_ICONS, PLACE_CHOICES, TAG_NAMES, type TagN, tagOf, TAGS} from '../booking-shared';
 import {
@@ -1156,7 +1157,7 @@ export function AppointmentDrawer({
               </p>
               {p.kind === 'PLATFORM_MEETING' && noRooms && (
                 <Notice tone="warning" title="Online meetings can’t start yet">
-                  They need a meetings package: the site owner adds it in EzyStudio, under Plugins, Meetings. Until then, choose another place.
+                  They need a meetings package: the site owner adds it in the dashboard where they manage this site, under Plugins, Meetings. Until then, choose another place.
                 </Notice>
               )}
             </li>
@@ -1673,14 +1674,7 @@ export function AppointmentDrawer({
           </Notice>
         ) : oneTimePrices.length === 0 ? (
           <p className="field-hint">
-            Free. To charge for it, add a one-time price first
-            {abilities?.managePayments ? (
-              <>
-                : see <Link to="/payments">Payments</Link>.
-              </>
-            ) : (
-              '. The site owner does that.'
-            )}
+            Free. {abilities?.managePayments ? <AddPrice /> : 'To charge for it, the site owner adds a one-time price first.'}
           </p>
         ) : (
           <div className="form-stack">

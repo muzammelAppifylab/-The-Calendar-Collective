@@ -24,6 +24,8 @@ async function open(path: string, abilities: Partial<Abilities>, more: [readonly
     [['contacts', 'news', 'sent'], {pages: [{items: [], nextCursor: null}], pageParams: [undefined]}],
     [['notice-addresses'], {items: [{id: 1, label: 'Front desk', email: 'd***@example.com', confirmed: true}], max: 10}],
     [['notice-choices'], {choices: ALL_NOTICES, ratings: true, news: null}],
+    // The owner turned news on (Settings › More tools), unless a test says otherwise.
+    [['booking-settings', 'extras'], {on: ['news']}],
     ...more,
   ];
   for (const [key, data] of seeded) queryClient.setQueryData(key, data);
@@ -54,6 +56,18 @@ describe('the Emails screen', () => {
   it('one list of what a booking sends, and a warning about a second email', async () => {
     const {html} = await open('/emails', ADMIN);
     for (const text of ['Booking emails', 'News', 'Team', 'Before and after', 'Changes', 'Requests', 'Payments', 'Always on', 'On for 2 of 3', 'When they don’t finish booking', RULE.subject, 'Second email']) expect(html, text).toContain(text);
+  });
+
+  const NO_TOOLS: [readonly unknown[], unknown][] = [[['booking-settings', 'extras'], {on: []}]];
+
+  it('news isn’t offered until the owner turns the tool on', async () => {
+    const {html} = await open('/emails', ADMIN, NO_TOOLS);
+    expect(html).toContain('Team');
+    expect(html).not.toContain('News');
+  });
+
+  it('a saved link to news opens it while the tool is off', async () => {
+    expect((await open('/emails?tab=news', ADMIN, NO_TOOLS)).html).toContain('Ask on the booking form');
   });
 
   it('news that is off is one switch', async () => {

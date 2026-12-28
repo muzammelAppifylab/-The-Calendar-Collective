@@ -4,15 +4,15 @@ import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
 import {normalizePhone} from '../../lib/booking';
-import {type CompaniesPage, cleanFieldValue, cleanHostNote, cleanLine, CONTACT_LIMITS as L} from '../../lib/contacts';
+import {cleanFieldValue, cleanHostNote, cleanLine, CONTACT_LIMITS as L} from '../../lib/contacts';
 import {audit} from '../../platform/auth';
 import {normalizeEmail} from '../../platform/auth/input';
 import type {PrismaClient} from '../../platform/db';
 import {permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
-import {readCard, readNotes, readTodo, timeCursor} from '../contact-cards';
-import {contactSearchOf, handleOf} from '../contact-queries';
-import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, type Handle, isContactGone, lockContacts, type PersonRef, seenSql} from '../contact-store';
+import {readCard, readNotes} from '../contact-cards';
+import {handleOf} from '../contact-queries';
+import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, type Handle, isContactGone, lockContacts, type PersonRef} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {loadFields} from './contact-setup';
@@ -21,16 +21,12 @@ import {loadFields} from './contact-setup';
  * What staff keep about a person (docs/API.md; who may see and change it: src/server/contact-store.ts).
  *
  *   POST   /site-api/contacts                    `site:booking:manage`: add somebody who hasn't booked
- *   GET    /site-api/contacts/companies?cursor=  the companies of the people you may see, with how many
- *   GET    /site-api/contacts/reminders?cursor=  your own reminders still to do
- *   PATCH  /site-api/contacts/reminders/:rid     {done} ; DELETE removes it: your own only
  *   GET    /site-api/contacts/:id/card           everything saved about them
  *   PATCH  /site-api/contacts/:id/card           only what is sent changes: {firstName, lastName, phone, company, values}
  *   PUT    /site-api/contacts/:id/favourite      {on}: your own
  *   PUT    /site-api/contacts/:id/lists/:list    {on}
  *   GET    /site-api/contacts/:id/notes?cursor=  older notes; POST {body}; DELETE /:id/notes/:note: yours, or any with
  *                                                `site:booking:manage`
- *   POST   /site-api/contacts/:id/reminders      {body, dueAt, byEmail}: your own
  *
  * Reads: `site:booking:read` / `_own`. Changes: `site:booking:manage` / `_own`, for people the permission reaches
  * (anybody else: 404). A favourite and a reminder are personal, so reading is enough. Nothing here stores that a
@@ -84,21 +80,6 @@ const noteBody = validator('json', (value, c) => {
   return {body};
 });
 
-const YEAR = 366 * 86_400_000;
-const reminderBody = validator('json', (value, c) => {
-  const v = objectOf(value);
-  const fields: Fields = {};
-  const body = cleanLine(v.body);
-  if (!body) fields.body = 'Write what to remember.';
-  else if (body.length > L.reminder) fields.body = `Keep it to ${L.reminder} characters.`;
-  const dueAt = typeof v.dueAt === 'string' && v.dueAt.length <= 40 ? new Date(v.dueAt) : new Date(NaN);
-  if (Number.isNaN(dueAt.getTime())) fields.dueAt = 'Choose a day and a time.';
-  else if (dueAt.getTime() < Date.now() - 60_000) fields.dueAt = 'Choose a time still to come.';
-  else if (dueAt.getTime() > Date.now() + 5 * YEAR) fields.dueAt = 'Choose a day within five years.';
-  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {body, dueAt, byEmail: v.byEmail === true};
-});
-
 const peopleBody = validator('json', (value, c) => {
   const ids = objectOf(value).ids;
   const handles = Array.isArray(ids) && ids.length <= L.tick ? [...new Set(ids)].map(id => (typeof id === 'string' ? handleOf(id) : null)) : [];
@@ -106,11 +87,10 @@ const peopleBody = validator('json', (value, c) => {
   return {handles: handles as Handle[]};
 });
 
-const flagBody = (key: 'on' | 'done') =>
-  validator('json', (value, c) => {
-    const flag = objectOf(value)[key];
-    return typeof flag === 'boolean' ? {flag} : c.json(invalid({[key]: 'Say yes or no.'}), 422);
-  });
+const flagBody = validator('json', (value, c) => {
+  const flag = objectOf(value).on;
+  return typeof flag === 'boolean' ? {flag} : c.json(invalid({on: 'Say yes or no.'}), 422);
+});
 
 const read = [withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb] as const;
 /** The viewer's own things: seeing the person is enough, but the demo account changes nothing. */
@@ -164,44 +144,11 @@ export const contactPeopleRoutes = new Hono()
       // Added by somebody else a moment ago, imported, or they booked: open that one.
       const id = row.old !== null ? `c${row.old}` : row.account !== null ? `u${row.account}` : row.guest !== null ? `g${row.guest}` : null;
       return id
-        ? c.json({...problem('contact_exists', 'This person is already in your contacts.'), fields: {email: 'This person is already in your contacts. Search for them by name.'}, id}, 409)
+        ? c.json({...problem('contact_exists', 'This person is already in your clients.'), fields: {email: 'This person is already in your clients. Search for them by name.'}, id}, 409)
         : c.json(problem('too_many', `You can keep at most ${L.saved.toLocaleString('en')} people.`), 409);
     }
     await audit(db, {actorUserId: me, action: 'contact_added', target: ['contact', row.made]});
     return c.json({id: `c${row.made}`}, 201);
-  })
-
-  .get('/companies', ...read, async c => {
-    const after = contactSearchOf(c.req.query('cursor')).slice(0, L.company);
-    const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
-    // Grouped whatever the capitals; on the index of `lower(company)`.
-    const rows = await c.var.db.$queryRaw<{key: string; name: string; people: number}[]>`
-      SELECT lower(ct."company") AS key, min(ct."company") AS name, count(*)::int AS people
-      FROM "contacts" ct WHERE ct."company" IS NOT NULL AND lower(ct."company") > lower(${after}::text) AND ${seenSql(reach)}
-      GROUP BY 1 ORDER BY 1 LIMIT ${L.companiesPage + 1}`;
-    const items = rows.slice(0, L.companiesPage);
-    c.header('Cache-Control', 'private, no-store');
-    return c.json({items: items.map(({name, people}) => ({name, people})), nextCursor: rows.length > L.companiesPage ? items.at(-1)!.key : null} satisfies CompaniesPage);
-  })
-
-  .get('/reminders', ...read, async c => {
-    const cursor = timeCursor(c.req.query('cursor'));
-    if (cursor === undefined) return c.json(invalid({cursor: 'Start from the first page again.'}), 422);
-    const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
-    const page = await readTodo(c.var.db, reach, cursor);
-    c.header('Cache-Control', 'private, no-store');
-    return c.json(page);
-  })
-
-  // Theirs alone: somebody else's reminder is a 404, the owner's viewer included.
-  .patch('/reminders/:rid', flagBody('done'), ...personal, async c => {
-    const {flag} = c.req.valid('json');
-    const {count} = await c.var.db.contactReminder.updateMany({where: {id: idOf(c.req.param('rid')), userId: c.var.viewer.id!}, data: {doneAt: flag ? new Date() : null}});
-    return count ? c.json({ok: true}) : c.json(problem('not_found', 'No such reminder.'), 404);
-  })
-  .delete('/reminders/:rid', ...personal, async c => {
-    const {count} = await c.var.db.contactReminder.deleteMany({where: {id: idOf(c.req.param('rid')), userId: c.var.viewer.id!}});
-    return count ? c.json({ok: true}) : c.json(problem('not_found', 'No such reminder.'), 404);
   })
 
   .get('/:id/card', ...read, async c => {
@@ -252,7 +199,7 @@ export const contactPeopleRoutes = new Hono()
     return c.json({ok: true});
   })
 
-  .put('/:id/favourite', flagBody('on'), ...personal, async c => {
+  .put('/:id/favourite', flagBody, ...personal, async c => {
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const found = await personOf(c, db, PERMISSIONS.BOOKING_READ);
@@ -266,7 +213,7 @@ export const contactPeopleRoutes = new Hono()
     return count ? c.json({ok: true}) : noContact(c);
   })
 
-  .put('/:id/lists/:list', flagBody('on'), ...write, async c => {
+  .put('/:id/lists/:list', flagBody, ...write, async c => {
     const db = c.var.db;
     const list = idOf(c.req.param('list'));
     const {flag} = c.req.valid('json');
@@ -354,24 +301,4 @@ export const contactPeopleRoutes = new Hono()
     if (!count) return c.json(problem('not_found', 'No such note.'), 404);
     await audit(db, {actorUserId: me, action: 'contact_note_deleted', target: ['contact', found.person.contactId]});
     return c.json({ok: true});
-  })
-
-  .post('/:id/reminders', reminderBody, ...personal, async c => {
-    const db = c.var.db;
-    const me = c.var.viewer.id!;
-    const {body, dueAt, byEmail} = c.req.valid('json');
-    const found = await personOf(c, db, PERMISSIONS.BOOKING_READ);
-    const id = found && (await ensureContact(db, found.person, me));
-    if (!id) return noContact(c);
-    const [row] = await db.$queryRaw<{id: number | null; there: boolean}[]>`
-      WITH made AS (
-        INSERT INTO "contact_reminders" ("contact_id", "user_id", "body", "due_at", "by_email")
-        SELECT ct."id", ${me}::int, ${body}, ${dueAt}, ${byEmail} FROM "contacts" ct
-        WHERE ct."id" = ${id} AND (SELECT count(*) FROM "contact_reminders" r WHERE r."user_id" = ${me} AND r."done_at" IS NULL) < ${L.reminders}
-        RETURNING "id"
-      )
-      SELECT (SELECT "id" FROM made) AS id, EXISTS (SELECT 1 FROM "contacts" WHERE "id" = ${id}) AS there`;
-    if (!row?.there) return noContact(c);
-    if (!row.id) return c.json(problem('too_many', `You have ${L.reminders} reminders still to do. Finish some first.`), 409);
-    return c.json({id: row.id}, 201);
   });

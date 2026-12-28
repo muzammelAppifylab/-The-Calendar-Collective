@@ -447,7 +447,7 @@ export function Appointments() {
                   ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
                   {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
                   ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
-                    ? ['separator', {label: 'More tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/booking-settings', hash: 'more-tools'})}] as MenuItem[]
+                    ? ['separator', {label: 'More tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/settings', hash: 'more-tools'})}] as MenuItem[]
                     : []),
                 ]}
               />

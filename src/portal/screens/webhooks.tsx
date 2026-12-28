@@ -17,7 +17,7 @@ import {
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
-import {webhookDeliveriesQuery, webhooksQuery} from '../queries';
+import {extrasQuery, webhookDeliveriesQuery, webhooksQuery} from '../queries';
 import {useMe, when} from '../shared';
 import {ApiKeys} from './api-keys';
 import {
@@ -296,7 +296,7 @@ function SlackCard({slack, readOnly}: {slack: SlackNotices; readOnly: boolean}) 
       <div className="form-stack">
         {slack.link !== 'ready' && (
           <Notice tone={slack.link === 'invalid' || on ? 'warning' : 'info'} title={slack.link === 'invalid' ? 'This is not a Slack link' : 'Add your Slack link first'}>
-            In Slack, add the app “Incoming Webhooks” and copy its link. It starts with https://hooks.slack.com/. Then open this app’s Secrets page in your EzyStudio dashboard and save the link as <code>{slack.secretName}</code>. Anybody with the link can write in your channel, so never paste it anywhere else.
+            In Slack, add the app “Incoming Webhooks” and copy its link. It starts with https://hooks.slack.com/. Then open this app’s Secrets page in the dashboard where you manage this site and save the link as <code>{slack.secretName}</code>. Anybody with the link can write in your channel, so never paste it anywhere else.
           </Notice>
         )}
         {(slack.status === 'failing' || slack.status === 'gone') && (
@@ -404,17 +404,23 @@ const TABS = [
   {value: 'keys', label: 'API keys'},
 ] as const;
 
-/** Both ways booking data leaves the site. Tabs only for whoever may see both; else the one they may. */
+/**
+ * Both ways booking data leaves the site. Tabs only for whoever may see both and has both turned on (Settings › More tools);
+ * else the one there is. With neither on (a link from an email), what they may see shows as before.
+ */
 export function Webhooks() {
   const me = useMe();
   const search = useSearch({from: '/webhooks'});
   const navigate = useNavigate();
+  const on = useQuery(extrasQuery).data?.on ?? [];
   const abilities = me.data?.abilities;
   if (!abilities) return <div className="app-page">{me.error ? <ErrorNote error={me.error} /> : <LoadingBlock />}</div>;
-  const hooks = abilities.manageWebhooks || abilities.seeWebhooks;
-  const tab = abilities.manageApiKeys && (search.tab === 'keys' || !hooks) ? 'keys' : 'webhooks';
+  const neither = !on.includes('webhooks') && !on.includes('api');
+  const hooks = (abilities.manageWebhooks || abilities.seeWebhooks) && (neither || on.includes('webhooks'));
+  const keys = abilities.manageApiKeys && (neither || on.includes('api') || search.tab === 'keys');
+  const tab = keys && (search.tab === 'keys' || !hooks) ? 'keys' : 'webhooks';
   const frame = (children: ReactNode) =>
-    hooks && abilities.manageApiKeys ? (
+    hooks && keys ? (
       <Tabs label="Webhooks and API" items={[...TABS]} value={tab} onChange={next => void navigate({to: '/webhooks', search: next === 'keys' ? {tab: next} : {}, replace: true})}>
         {children}
       </Tabs>

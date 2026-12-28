@@ -102,7 +102,7 @@ export const ACTIVITY_KIND_OPTIONS: {value: '' | ActivityKind; label: string}[] 
   {value: 'bookings', label: 'Bookings'},
   {value: 'events', label: 'Events'},
   {value: 'payments', label: 'Payments'},
-  {value: 'contacts', label: 'Contacts'},
+  {value: 'contacts', label: 'Clients'},
   {value: 'webhooks', label: 'Webhooks and API keys'},
   {value: 'downloads', label: 'Downloads of client data'},
 ];

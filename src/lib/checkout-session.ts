@@ -233,14 +233,22 @@ export async function openCheckout(result: CheckoutResult, options: OpenCheckout
 
 /**
  * Wait for the payment window: its status every 2.5 s (at most 30 minutes) and right away when
- * the return page inside it reports back. Paid → closes it, `onPaid`. Failed / expired, or closed
- * without paying (one last look first) → `onClosed`. Returns a stop function.
+ * the return page inside it reports back. Paid → closes it, `onPaid`. Failed / expired → `onClosed('failed')`.
+ * Closed (one last look first) → `onClosed('closed')`, once, and it KEEPS looking: a provider's own page can cut the
+ * window off (its `Cross-Origin-Opener-Policy`), and the browser then calls it closed while the buyer is still paying in
+ * it. Paid after all → `onPaid`. Returns a stop function: call it before another window opens.
  */
 export function watchPaymentWindow(
   win: Window,
   {status, onPaid, onClosed}: {status: () => Promise<string | null>; onPaid: () => void; onClosed: (reason: 'closed' | 'failed') => void}
 ): () => void {
   let done = false;
+  let told = false;
+  const tellClosed = () => {
+    if (told) return;
+    told = true;
+    onClosed('closed');
+  };
   const started = Date.now();
   const timers: ReturnType<typeof setInterval>[] = [];
   const finish = () => {
@@ -263,10 +271,7 @@ export function watchPaymentWindow(
     } else if (now === 'failed' || now === 'expired') {
       finish();
       onClosed('failed');
-    } else if (final) {
-      finish();
-      onClosed('closed');
-    }
+    } else if (final) tellClosed();
   };
   const onMessage = (event: MessageEvent) => {
     if (event.origin !== window.location.origin) return;
@@ -287,7 +292,7 @@ export function watchPaymentWindow(
     setInterval(() => {
       if (Date.now() - started > 30 * 60_000) {
         finish();
-        onClosed('closed');
+        tellClosed();
         return;
       }
       void check(false);
@@ -480,7 +485,8 @@ export class CheckoutSession {
         onPaid: () => (this.init.onPaid ? this.init.onPaid(result) : window.location.assign(step.returnUrl)),
         onDismiss: reason => {
           this.win = null;
-          this.stopWatch = null;
+          // Closed: still watched (they may be paying in it all the same), until it is opened again or cancelled.
+          if (reason === 'failed') this.stopWatch = null;
           this.patch({status: 'ready', checkoutUrl: null, closed: reason});
         },
         onWindow: (win, stop) => {

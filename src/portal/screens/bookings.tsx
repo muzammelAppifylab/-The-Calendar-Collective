@@ -46,7 +46,6 @@ import {BookingVisits} from './booking-visits';
 import {BulkBar, BulkLeft, useBulk, useBulkAction} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
-import {RoomsDrawer} from './rooms';
 import {MoveBooking, NewBooking} from './staff-booking';
 import {
   Badge,
@@ -311,7 +310,6 @@ export function Bookings() {
   const details = useQuery({...bookingQuery(viewing ?? 0), enabled: viewing !== null});
 
   const [creating, setCreating] = useState(false);
-  const [roomOpen, setRoomOpen] = useState(false);
   const [movingId, setMovingId] = useState<number | null>(null);
   const [correcting, setCorrecting] = useState<Row | null>(null);
   const [messaging, setMessaging] = useState<Row | null>(null);
@@ -732,11 +730,6 @@ export function Bookings() {
         actions={<>
           {!calendar && <ExportCsv kind="bookings" filter={{when: filter.when, tz: filter.tz, from: filter.from, to: filter.to, status: filter.status, hostId: filter.hostId, needs: filter.needs, search: filter.search}} />}
           {canManage && (
-            <Button variant="secondary" icon="video" onClick={() => setRoomOpen(true)}>
-              Start a room
-            </Button>
-          )}
-          {canManage && (
             <Button icon="plus" onClick={() => setCreating(true)}>
               New booking
             </Button>
@@ -944,7 +937,6 @@ export function Bookings() {
       {canManage && (
         <>
           <NewBooking open={creating} onClose={() => setCreating(false)} />
-          <RoomsDrawer open={roomOpen} onClose={() => setRoomOpen(false)} />
           <MoveBooking id={movingId} onClose={() => setMovingId(null)} />
           {correcting && <CorrectEmail booking={correcting} onClose={() => setCorrecting(null)} />}
           {messaging && <MessageClient booking={messaging} onClose={() => setMessaging(null)} />}

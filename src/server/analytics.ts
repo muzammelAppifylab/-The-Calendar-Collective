@@ -224,8 +224,12 @@ type ReadRow = {
 
 const countsOf = (r: Counts): StatCounts => ({created: r.created, cancelled: r.cancelled, rescheduled: r.rescheduled, noShow: r.no_show});
 const sumsSql = Prisma.sql`sum(r."created")::int AS "created", sum(r."cancelled")::int AS "cancelled", sum(r."rescheduled")::int AS "rescheduled", sum(r."no_show")::int AS "no_show"`;
-const countsJson = (x: string) =>
-  Prisma.sql`'created', ${Prisma.raw(x)}."created", 'cancelled', ${Prisma.raw(x)}."cancelled", 'rescheduled', ${Prisma.raw(x)}."rescheduled", 'no_show', ${Prisma.raw(x)}."no_show"`;
+/** The four counts as JSON pairs, one fixed text per table of the report (`days d`, `appts a`, `hosts h`). */
+const COUNTS_JSON = {
+  d: Prisma.sql`'created', d."created", 'cancelled', d."cancelled", 'rescheduled', d."rescheduled", 'no_show', d."no_show"`,
+  a: Prisma.sql`'created', a."created", 'cancelled', a."cancelled", 'rescheduled', a."rescheduled", 'no_show', a."no_show"`,
+  h: Prisma.sql`'created', h."created", 'cancelled', h."cancelled", 'rescheduled', h."rescheduled", 'no_show', h."no_show"`,
+};
 
 /**
  * The report for `[from, to]` in ONE statement: the rollup's rows for the days through `stats_through`,
@@ -305,10 +309,10 @@ export async function readAnalytics(db: Pick<PrismaClient, '$queryRaw'>, q: Anal
       to_char((SELECT through FROM w), 'YYYY-MM-DD') AS through,
       to_char((SELECT since FROM w), 'YYYY-MM-DD') AS since,
       to_char((SELECT live_from FROM w), 'YYYY-MM-DD') AS live_from,
-      (SELECT json_agg(json_build_object('day', to_char(d."day", 'YYYY-MM-DD'), ${countsJson('d')}) ORDER BY d."day") FROM days d) AS series,
-      (SELECT json_agg(json_build_object('id', a.id, 'title', ap."title", 'tag', ap."tag", ${countsJson('a')}) ORDER BY a."created" DESC, a.id)
+      (SELECT json_agg(json_build_object('day', to_char(d."day", 'YYYY-MM-DD'), ${COUNTS_JSON.d}) ORDER BY d."day") FROM days d) AS series,
+      (SELECT json_agg(json_build_object('id', a.id, 'title', ap."title", 'tag', ap."tag", ${COUNTS_JSON.a}) ORDER BY a."created" DESC, a.id)
         FROM appts a LEFT JOIN "appointments" ap ON ap."id" = a.id) AS appointments,
-      (SELECT json_agg(json_build_object('id', h.id, 'name', u."name", ${countsJson('h')}) ORDER BY h."created" DESC, h.id)
+      (SELECT json_agg(json_build_object('id', h.id, 'name', u."name", ${COUNTS_JSON.h}) ORDER BY h."created" DESC, h.id)
         FROM hosts h LEFT JOIN "users" u ON u."id" = h.id) AS hosts`;
 
   const byDay = new Map((row?.series ?? []).map(d => [d.day, countsOf(d)]));

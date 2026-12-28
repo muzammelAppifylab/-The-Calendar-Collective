@@ -164,7 +164,7 @@ export const browser: Same<typeof source> = {
   'pay.chooseThen': 'Elige cómo quieres pagar y continúa.',
   'pay.atLocation': '{amount}, a pagar en el lugar',
   'pay.failed': 'El pago no se completó y el horario quedó libre. Elige un horario y vuelve a intentarlo.',
-  'pay.closed': 'La ventana de pago se cerró antes de pagar. Pulsa el botón para abrirla de nuevo.',
+  'pay.closed': 'Aún no está pagado. Pulsa el botón para abrir de nuevo la ventana de pago. ¿Sigues pagando allí? Esta página continúa sola.',
   'pay.notOpened': 'No se pudo abrir la ventana de pago. Vuelve a intentarlo.',
   'pay.notHere': 'Esta forma de pago no puede abrirse en esta página. Elige otra o vuelve a intentarlo más tarde.',
   'pay.finish': 'Termina de pagar en la ventana de pago.',

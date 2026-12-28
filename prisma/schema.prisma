@@ -1366,7 +1366,7 @@ model PlatformSetting {
   /// Why booking emails can't go out (an `email.md` problem the owner must fix), and since when; null once one goes.
   emailProblem        String?   @map("email_problem") @db.VarChar(32)
   emailProblemAt      DateTime? @map("email_problem_at") @db.Timestamptz(3)
-  /// The Contacts screen's Deals tab. Staff only: never in the public settings answer.
+  /// Not used any more, like `deals`, `deal_stages` and `quick_rooms`: kept so a site that used them loses nothing.
   dealsEnabled        Boolean   @default(false) @map("deals_enabled")
   /// A tick box on the booking form: "yes, email me news". Its words are the owner's; empty = ours.
   newsEnabled         Boolean   @default(false) @map("news_enabled")

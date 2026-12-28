@@ -303,7 +303,7 @@ export const translationsQuery = (language: Lang) =>
   });
 
 /** Where the site owner's own booking emails go: only for who may change the settings. */
-/** The bigger tools that are on (Booking settings › More tools). */
+/** The bigger tools that are on (Settings › More tools). */
 export const extrasQuery = queryOptions({queryKey: ['booking-settings', 'extras'], queryFn: () => bookingApi.extras(), staleTime: 60_000});
 
 export const ownerSettingsQuery = queryOptions({
@@ -347,11 +347,11 @@ export const emailProblemQuery = queryOptions({
   staleTime: 60_000,
 });
 
-/** One-time prices an appointment can charge. Changes rarely. */
+/** One-time prices an appointment can charge. They are made on another page, so it is read again whenever somebody comes back to this one. */
 export const pricesQuery = queryOptions({
   queryKey: ['prices'],
   queryFn: () => bookingApi.prices(),
-  staleTime: 5 * 60_000,
+  staleTime: 0,
   retry: false,
 });
 
@@ -423,9 +423,6 @@ export const pollsQuery = infiniteQueryOptions({
 export const pollQuery = (id: number) => queryOptions({queryKey: ['polls', 'one', id], queryFn: () => bookingApi.poll(id)});
 export const pollFreeQuery = (days: {from: string; to: string; tz: string}, durationMin: number, hostId: number | null) =>
   queryOptions({queryKey: ['polls', 'free', days, durationMin, hostId], queryFn: () => bookingApi.pollFree(days, durationMin, hostId), staleTime: 0});
-
-/** The rooms I have open now, without a booking. */
-export const roomsQuery = queryOptions({queryKey: ['rooms'], queryFn: () => bookingApi.rooms(), staleTime: 0});
 
 /** Whether this site has live updates (the owner's Realtime pack). Asked once, before connecting: without it nothing would answer. */
 export const liveUpdatesQuery = queryOptions({
@@ -528,7 +525,7 @@ export const latestExportQuery = (kind: ExportKind) =>
   });
 
 /** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
-/** Payment links, newest first (the Payments screen). */
+/** Payment links, newest first (a tool under Settings). */
 export const payLinksQuery = (show: string) =>
   infiniteQueryOptions({
     queryKey: ['pay-links', 'list', show],
@@ -536,12 +533,12 @@ export const payLinksQuery = (show: string) =>
     queryFn: ({pageParam}) => bookingApi.payLinks(show, pageParam),
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
-export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
+export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 0, retry: false});
 /** The switch of the text reminders, its keys and its last problem (the card under the booking emails). */
 export const textRemindersQuery = queryOptions({queryKey: ['text-reminders'], queryFn: () => bookingApi.textReminders()});
-/** Coupons that weren't stopped, and the services one can be for (the Payments screen). */
+/** Coupons that weren't stopped, and the services one can be for (a tool under Settings). */
 export const couponsQuery = queryOptions({queryKey: ['coupons'], queryFn: () => bookingApi.coupons()});
-/** Packages of prepaid visits (the Payments screen), what one can cover, who bought it, and one that was bought. */
+/** Packages of prepaid visits (a tool under Settings), what one can cover, who bought it, and one that was bought. */
 export const packagesQuery = queryOptions({queryKey: ['packages', 'list'], queryFn: () => bookingApi.packages()});
 export const packageServicesQuery = queryOptions({queryKey: ['packages', 'services'], queryFn: () => bookingApi.packageServices()});
 export const packageBuyersQuery = (id: number) =>

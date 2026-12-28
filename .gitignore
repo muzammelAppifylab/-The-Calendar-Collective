@@ -14,3 +14,6 @@ src/generated
 
 # Local Claude Code settings (hidden dirs are refused in a submission).
 .claude/
+
+# A local design tool (hidden folders are refused in a submission).
+.impeccable/

@@ -6,7 +6,7 @@ import {bookingApi} from '../booking-api';
 import {extrasQuery} from '../queries';
 import {Card, ErrorNote, LoadingBlock, Switch, useToast} from '../ui';
 
-/** Booking settings › More tools: the bigger ones, off until the owner wants them. Off hides the screens and deletes nothing. */
+/** Settings › More tools: the bigger ones, off until the owner wants them. Off hides the screens and deletes nothing. */
 export function MoreTools({readOnly}: {readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();

@@ -4,9 +4,9 @@ import {useState} from 'react';
 import {CONTACT_LIMITS as L, type FieldKind, type NamedItem} from '../../lib/contacts';
 import {ApiError} from '../api';
 import {contactApi, contactSetupQuery, type SetupPart} from '../contact-api';
-import {Button, Card, Drawer, ErrorNote, Field, LoadingBlock, Menu, Modal, Select, Switch, useConfirm, useForm, useToast} from '../ui';
+import {Button, Card, Drawer, ErrorNote, Field, LoadingBlock, Menu, Modal, Select, useConfirm, useForm, useToast} from '../ui';
 
-/** "Set up": the owner's own fields, the lists, and deals, all in one drawer. Everything applies at once. */
+/** "Set up": the owner's own fields, and the lists, in one drawer. Everything applies at once. */
 
 const KINDS: {value: FieldKind; label: string}[] = [
   {value: 'text', label: 'Text'},
@@ -18,8 +18,7 @@ const kindLabel = (kind: FieldKind) => KINDS.find(k => k.value === kind)!.label;
 
 const WORDS: Record<SetupPart, {one: string; add: string; max: number; long: number; remove: string}> = {
   fields: {one: 'field', add: 'Add field', max: L.fields, long: L.label, remove: 'What is filled in there is deleted for everybody.'},
-  lists: {one: 'list', add: 'Add list', max: L.lists, long: L.label, remove: 'The people on it stay in your contacts.'},
-  stages: {one: 'stage', add: 'Add stage', max: L.stages, long: L.stage, remove: 'Its deals move to the stage you choose.'},
+  lists: {one: 'list', add: 'Add list', max: L.lists, long: L.label, remove: 'The people on it stay in your clients.'},
 };
 
 type Item = NamedItem & {kind?: FieldKind; options?: string[]};
@@ -84,50 +83,13 @@ export function ItemForm({part, item, onAdded, onClose}: {part: SetupPart; item:
   );
 }
 
-/** Removing a stage: where its deals go. */
-function RemoveStage({stage, others, onClose}: {stage: NamedItem; others: NamedItem[]; onClose: () => void}) {
-  const queryClient = useQueryClient();
-  const [to, setTo] = useState(String(others[0]!.id));
-  const remove = useMutation({
-    mutationFn: () => contactApi.removeItem('stages', stage.id, Number(to)),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({queryKey: ['contacts']});
-      onClose();
-    },
-  });
-  return (
-    <Modal
-      open
-      onClose={onClose}
-      dismissible={!remove.isPending}
-      size="sm"
-      title={`Remove ${stage.name}?`}
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={remove.isPending}>
-            Cancel
-          </Button>
-          <Button variant="danger" pending={remove.isPending} pendingLabel="Removing…" onClick={() => remove.mutate()}>
-            Remove stage
-          </Button>
-        </>
-      }>
-      <Field id="stage-to" label="Move its deals to" hint="Deals are never deleted with their stage.">
-        <Select id="stage-to" aria-describedby="stage-to-hint" value={to} onChange={event => setTo(event.target.value)} options={others.map(s => ({value: String(s.id), label: s.name}))} />
-      </Field>
-      {remove.error && <ErrorNote error={remove.error} />}
-    </Modal>
-  );
-}
-
-/** One of the three: its items in order, each with a menu, and "Add". */
+/** One of the two: its items in order, each with a menu, and "Add". */
 function Items({part, items, readOnly}: {part: SetupPart; items: Item[]; readOnly: boolean}) {
   const words = WORDS[part];
   const queryClient = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const [editing, setEditing] = useState<Item | 'new' | null>(null);
-  const [removing, setRemoving] = useState<NamedItem | null>(null);
   const saved = () => queryClient.invalidateQueries({queryKey: ['contacts']});
   const order = useMutation({
     mutationFn: (ids: number[]) => contactApi.orderItems(part, ids),
@@ -162,11 +124,8 @@ function Items({part, items, readOnly}: {part: SetupPart; items: Item[]; readOnl
                       label: 'Remove',
                       icon: 'trash',
                       danger: true,
-                      disabled: part === 'stages' && items.length < 2,
                       onSelect: () =>
-                        part === 'stages'
-                          ? setRemoving(item)
-                          : void confirm({title: `Remove ${item.name}?`, body: words.remove, confirmLabel: `Remove ${words.one}`, pendingLabel: 'Removing…', action: () => contactApi.removeItem(part, item.id).then(saved)}),
+                        void confirm({title: `Remove ${item.name}?`, body: words.remove, confirmLabel: `Remove ${words.one}`, pendingLabel: 'Removing…', action: () => contactApi.removeItem(part, item.id).then(saved)}),
                     },
                   ]}
                 />
@@ -186,29 +145,18 @@ function Items({part, items, readOnly}: {part: SetupPart; items: Item[]; readOnl
         </div>
       )}
       {editing && <ItemForm part={part} item={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
-      {removing && <RemoveStage stage={removing} others={items.filter(i => i.id !== removing.id)} onClose={() => setRemoving(null)} />}
     </>
   );
 }
 
 export function ContactSetupDrawer({readOnly, onClose}: {readOnly: boolean; onClose: () => void}) {
-  const queryClient = useQueryClient();
-  const toast = useToast();
   const setup = useQuery(contactSetupQuery);
-  const deals = useMutation({
-    mutationFn: contactApi.switchDeals,
-    onSuccess: next => {
-      queryClient.setQueryData(contactSetupQuery.queryKey, next);
-      void queryClient.invalidateQueries({queryKey: ['contacts']});
-    },
-    onError: error => toast.danger(error.message),
-  });
   const s = setup.data;
   return (
     <Drawer
       open
       onClose={onClose}
-      title="Set up contacts"
+      title="Set up clients"
       description="What your team keeps about people. Clients never see any of it."
       footer={
         <Button variant="secondary" onClick={onClose}>
@@ -226,19 +174,6 @@ export function ContactSetupDrawer({readOnly, onClose}: {readOnly: boolean; onCl
           </Card>
           <Card title="Lists" description="Put people together, then filter by list." flush>
             <Items part="lists" items={s.lists} readOnly={readOnly} />
-          </Card>
-          <Card title="Deals" flush>
-            <div className="contact-setup-switch">
-              <Switch
-                label="Keep track of deals"
-                description="A Deals tab for your team: what may be sold to whom, stage by stage. Turning it off hides them and keeps them."
-                checked={s.deals.on}
-                pending={deals.isPending}
-                disabled={readOnly}
-                onChange={on => deals.mutate(on)}
-              />
-            </div>
-            {s.deals.on && <Items part="stages" items={s.deals.stages} readOnly={readOnly} />}
           </Card>
         </>
       )}

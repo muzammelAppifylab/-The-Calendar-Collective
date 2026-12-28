@@ -31,8 +31,6 @@ export const otherErrors: Same<typeof source> = {
 
   'err.talk.gone': 'Esta página não funciona mais. Peça de novo na página de agendamento.',
   'err.wait.gone': 'Você não está mais nesta lista de espera.',
-  'err.room.gone': 'Esta sala não existe. Peça o link de novo.',
-  'err.room.down': 'As reuniões não estão respondendo. Tente de novo em um minuto.',
 
   'err.start.gone': 'Formulário não encontrado.',
 

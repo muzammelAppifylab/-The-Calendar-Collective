@@ -30,6 +30,8 @@ function bindPayForm(form: HTMLFormElement): void {
   const box = form.querySelector<HTMLElement>('[data-gateways]')!;
   const label = button.textContent;
   let open: CheckoutResult | null = null;
+  /** Stops watching the payment window opened before. */
+  let stopWaiting: (() => void) | null = null;
   const say = (text: string, error = true) => {
     note.textContent = text;
     note.hidden = !text;
@@ -44,8 +46,11 @@ function bindPayForm(form: HTMLFormElement): void {
   const back = (id: string) => `${form.dataset.back}?checkout=${encodeURIComponent(id)}`;
 
   const pay = async (checkout: CheckoutResult) => {
+    stopWaiting?.();
+    stopWaiting = null;
     try {
       const outcome = await openCheckout(checkout, {
+        onWindow: (_win, stop) => (stopWaiting = stop),
         getStatus: async () => {
           const res = await siteFetch(`${form.dataset.status}?checkout=${encodeURIComponent(checkout.id)}`, {headers: {accept: 'application/json'}});
           const body = res.ok ? ((await res.json().catch(() => null)) as {status?: unknown} | null) : null;

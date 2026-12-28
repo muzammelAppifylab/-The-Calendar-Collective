@@ -60,7 +60,7 @@ in `src/server/automations.ts`.
 | `site:webhook:read` | `seeWebhooks` | nobody (owners hold `*`) | SEE the webhooks and their deliveries, never change, test or rotate them, never a secret (only `secretHint`) |
 | `site:api_key:manage` | `manageApiKeys` | nobody (owners hold `*`) | make keys for the public API and AI assistants that act as them; see and remove every key (`docs/PUBLIC-API.md`) |
 | `site:payments:manage` | `managePayments` | admin | pick how paid bookings are paid (the platform, or the owner's own Ezypay, Stripe or PayPal) and manage that provider's prices |
-| `site:payments:view` | `seePayments` | admin (and the read-only demo role) | open the Payments screen without changing anything |
+| `site:payments:view` | `seePayments` | admin (and the read-only demo role) | see how the site is paid (Settings › How you get paid), and packages, coupons and payment links, without changing anything |
 
 **Host** is a ready-made role: the five `_own` permissions above, for a staff member who runs their own services
 (`20261222090000_everyday_booking_cases`). Admins hold the same five, so that they can give the role to somebody
@@ -511,7 +511,7 @@ location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`
 | `GET /site-api/own-texts/:language` | `site:appointment:manage` or **read** `site:setup:read` | — | `{language, items, more}`: what the owner wrote for clients (live services, their questions and choices, emails) and nobody wrote in this language yet, at most 100 at once. Our own ready texts are never in it. 404 for English and languages not offered |
 | `PUT /site-api/own-texts/questions/:id` | `site:appointment:manage` | `{texts}`: a question's, each field in every language | `{ok: true}`; 404; 422. A service's and an email's texts are saved where they always were |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
-| `GET /site-api/booking-settings/extras` | signed in | — | `{on: ["events" \| "polls" \| "templates" \| "teams" \| "routing"]}`: the bigger tools the dashboard shows (`src/lib/extras.ts`), none to begin with. Only screens: a public page of one keeps working while it is off |
+| `GET /site-api/booking-settings/extras` | signed in | — | `{on: ["events" \| "polls" \| "templates" \| "teams" \| "routing" \| "packages" \| "coupons" \| "paylinks" \| "news" \| "webhooks" \| "api"]}`: the bigger tools the dashboard shows (`src/lib/extras.ts`), none to begin with. Only screens: a public page, webhook, key or automatic email of one keeps working while it is off |
 | `PUT /site-api/booking-settings/extras` | `site:booking:settings` | `{name, on: boolean}` | `{on}` after it; 422; audited |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
@@ -1093,8 +1093,7 @@ reaches a person only through bookings of appointments they host or were booked 
 What staff save about a person is one row in `contacts`, found by account id or by address (each unique, made under
 one lock: two staff at once, or an import while they book, end with one row). Somebody added or imported who books
 later with that address is the same contact. **Until then only `site:booking:read` sees them: `_own` gets a 404.**
-Notes, lists, own fields and deals are shared by everybody who may see the person; reminders and favourites are each
-staff member's own. Seeing a person is all it takes: a `_own` host who books somebody's address on their own service sees that
+Notes, lists and own fields are shared by everybody who may see the person; favourites are each staff member's own. Seeing a person is all it takes: a `_own` host who books somebody's address on their own service sees that
 person from then on, with what colleagues saved about them (their email stays masked). Owners who don't want that keep
 private things out of the notes. A name, phone or company staff wrote wins over the booking's.
 
@@ -1129,7 +1128,7 @@ scope). TWO statements, side by side.
 `site:booking:manage`. For a client who asks to be forgotten → `{ok: true, bookings: n}`. Their name, address, phone, answers,
 notes, reasons and guests leave every booking they made, with every host, and their address the bookings they were a
 guest of and these bookings' orders. What they paid for links, packages and tickets keeps its amount without them, their tickets of events stay counted without a name or address, and what they wrote about a visit is cleared. Everything saved about them goes too: their contact row with its fields, lists,
-notes, deals, and every staff member's reminders and favourites (`c…`: that is all there is). An account (`u…`): also the bookings staff or they made with its address without
+notes, every staff member's favourites, and what older versions kept (deals, reminders) (`c…`: that is all there is). An account (`u…`): also the bookings staff or they made with its address without
 signing in. A guest (`g…`): every guest booking with that address, and those of the account that has it; a client staff booked without one isn't in Contacts, and is
 erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
 too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. `t<id>`: whoever has that
@@ -1139,31 +1138,24 @@ sent, CSV files made before (kept 24 hours) and what a webhook already delivered
 
 ### What staff keep about a person
 Reads need `site:booking:read` / `_own`, changes `site:booking:manage` / `_own`, both only for people in that scope
-(else 404). A favourite and a reminder need only the read; the demo account can't make them. Changes are audited with
+(else 404). A favourite needs only the read; the demo account can't make one. Changes are audited with
 ids and field names, never words.
 
 | Route | Answer |
 | --- | --- |
 | `POST /site-api/contacts` | `site:booking:manage`. `{firstName, lastName?, email, phone?, company?}` → 201 `{id}`; 409 `contact_exists` `{id, fields}` (they booked or were added before); 409 `too_many` over 100,000 |
-| `GET /site-api/contacts/:id/card` | `ContactCard`: names, company, own fields' answers, lists, newest 20 notes, my reminders, deals, `canEdit` |
+| `GET /site-api/contacts/:id/card` | `ContactCard`: names, company, own fields' answers, lists, newest 20 notes, `canEdit` |
 | `PATCH /site-api/contacts/:id/card` | `{firstName?, lastName?, phone?, company?, values?: {[fieldId]: text}}`: only what is sent changes, `null` or empty clears; 422 `fields` |
 | `PUT /site-api/contacts/:id/lists/:list` · `/favourite` | `{on}` |
 | `GET` · `POST /site-api/contacts/:id/notes` · `DELETE …/notes/:note` | older notes (`cursor`, 20 a page); `{body}` ≤ 2,000, at most 1,000 on one person; I delete my own, `site:booking:manage` any |
-| `POST /site-api/contacts/:id/reminders` | `{body, dueAt, byEmail}`: mine; at most 300 to do, up to 5 years ahead |
-| `GET /site-api/contacts/reminders` · `PATCH` · `DELETE …/reminders/:rid` | my reminders to do, soonest first; `{done}`; another's: 404 |
-| `GET /site-api/contacts/companies?cursor=` | `{items: [{name, people}], nextCursor}` of the people I may see, by name, 50 a page |
 
-A reminder with `byEmail` is emailed to the staff member's own account address (the owner's: the one in Booking
-settings) by `booking-cleanup`, so up to 15 minutes late: what they typed and a link, never the client's name or
-address added by us. It isn't tried after 20 hours.
+Reminders can no longer be made (tables `contact_reminders`, `deals` and `deal_stages` are kept, with what is in them). One set earlier with
+`byEmail` is still emailed to that staff member's own account address by `booking-cleanup`, and isn't tried after 20 hours.
 
-### Fields, lists and stages: `/site-api/contacts/setup`
-`GET` (whoever sees contacts): `{fields, lists, deals: {on, stages}, has: {companies, reminders}}` (`has`: whether there is anything to show
-under those two tabs). The rest needs `site:booking:settings`, with
-`:part` one of `fields` (12), `lists` (50), `stages` (12): `POST /:part` `{name, kind?, options?}` (kind: text, number,
-date, choice; it can't change later), `PATCH /:part/:id`, `POST /:part/order` `{ids}` (every id; 409 `changed`),
-`DELETE /:part/:id` (a field takes its answers; a stage with deals needs `?moveTo=`, 409 `stage_has_deals`; the last one
-stays, 409 `last_stage`), `PUT /deals` `{on}`.
+### Fields and lists: `/site-api/contacts/setup`
+`GET` (whoever sees contacts): `{fields, lists}`. The rest needs `site:booking:settings`, with `:part` one of `fields` (12),
+`lists` (50): `POST /:part` `{name, kind?, options?}` (kind: text, number, date, choice; it can't change later),
+`PATCH /:part/:id`, `POST /:part/order` `{ids}` (every id; 409 `changed`), `DELETE /:part/:id` (a field takes its answers).
 
 `POST /site-api/contacts/lists/:list` `{ids}` (`site:booking:manage`): puts up to 50 people on a list at once → `{added}`.
 
@@ -1173,13 +1165,6 @@ saves nothing. The browser reads the file (2 MB, 5,000 lines, 80 columns) and se
 request is 64 KB; the server checks every line again. Columns: name (or first and last), email, phone, company and the
 own fields by name; Calendly's names too (`Invitee Name`, `Invitee Email`, `Text Reminder Number`…). An empty cell never clears what is saved; repeating a file changes nothing. **An import is no
 agreement to marketing email: none is stored.**
-
-### Deals: `/site-api/contacts/deals`
-404 for everybody until the owner turns deals on (`platform_settings.deals_enabled`; turned off, they are kept). The
-first time it makes the stages New, Talking, Offer sent, Won, Lost. `GET ?mine=1`: every stage with its count, totals
-per currency and newest 20; `GET ?stage=&cursor=`: more of one; `GET /choices`: who can look after one. `POST
-/site-api/contacts/:id/deals` `{title, stageId?, amountMinor, currency, expectedOn, ownerId}` (at most 50 on one
-person); `PATCH /deals/:deal` `{version, …}` (409 `changed`: somebody was first); `DELETE`. Scope: the person's.
 
 ## Staff: CSV exports (`site:booking:export` / `_own`, and the matching read)
 
@@ -1393,11 +1378,6 @@ choose who joins, or where their answer picks the host: nor is "talk now".
 | `DELETE /site-api/waiting-list/:id` | staff who manage it; the person isn't told; audited `waiting_removed` |
 
 `offer.path` opens the booking page at the kept time; its token is after `#` and goes out only as `hold` in the booking's body.
-
-### Rooms without a booking (`site:booking:manage` or `_own`, each their own)
-`POST /site-api/rooms` starts an online meeting now and answers with a link to share, `/room-invite/<id>.<token>/`. Whoever opens it gives a
-name and gets a joining link of their own, while the room is open (`src/server/routes/rooms.ts`). At most 3 open per person; the
-minutes are the owner's meetings package's.
 
 ## Events: a sign-up page, a programme and tickets
 

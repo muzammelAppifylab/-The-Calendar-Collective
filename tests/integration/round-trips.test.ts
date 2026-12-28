@@ -346,7 +346,7 @@ describe.skipIf(!DATABASE_URL)('round trips per request (integration, real Postg
     expect([first.value.status, second.value.status, card.value.status, run.value.json.added]).toEqual([201, 201, 200, 200]);
     for (const [name, t] of Object.entries({'first note': first, 'next note': second, card, 'import of 200 lines': run})) report(`contact ${name}: ${t.trips} trips (${t.trips - me.trips} beyond); rows: ${t.rows || 'none'}`);
     expect(second.trips - me.trips).toBeLessThanOrEqual(3);
-    // Who it is, then the row, the notes and the deals side by side.
+    // Who it is, then the row and the notes side by side.
     expect(card.trips - me.trips).toBeLessThanOrEqual(4);
     expect(run.trips - me.trips).toBeLessThanOrEqual(8);
   }, 90_000);

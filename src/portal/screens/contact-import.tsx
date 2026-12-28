@@ -151,7 +151,7 @@ export function ImportContacts({onClose}: {onClose: () => void}) {
       open
       onClose={onClose}
       dismissible={!busy}
-      title="Import contacts"
+      title="Import clients"
       description="From a spreadsheet saved as CSV. You see what will happen before anything is saved."
       footer={
         done ? (

@@ -13,7 +13,7 @@ import {can} from '../can';
 import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {packagesFor} from '../packages';
-import {sellingCatalogue} from '../payments/settings';
+import {type PriceRead, sellingCatalogue} from '../payments/settings';
 import {PERMISSIONS} from '../permissions';
 import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
 import {clearAppointmentCaches} from './appointments';
@@ -41,8 +41,8 @@ import {textsOf} from '../../lib/own-texts';
  */
 const PAGE = 20;
 
-async function pricesNow(c: Context, db: PrismaClient): Promise<Map<string, Money>> {
-  const catalogue = await sellingCatalogue(db, c.req.url);
+async function pricesNow(c: Context, db: PrismaClient, wanted: PriceRead = {now: true}): Promise<Map<string, Money>> {
+  const catalogue = await sellingCatalogue(db, c.req.url, wanted);
   return new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
 }
 
@@ -150,18 +150,16 @@ async function boughtOf(c: Context, db: PrismaClient, rows: BoughtRow[]): Promis
 export const packageRoutes = new Hono()
   .get('/', withDb, async c => {
     const db = c.var.db;
-    const [rows, prices] = await Promise.all([
-      db.package.findMany({
-        where: {onSale: true, services: {some: {appointment: {status: 'LIVE'}}}},
-        orderBy: {id: 'asc'},
-        take: L.packages,
-        select: {
-          id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
-          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
-        },
-      }),
-      pricesNow(c, db),
-    ]);
+    const rows = await db.package.findMany({
+      where: {onSale: true, services: {some: {appointment: {status: 'LIVE'}}}},
+      orderBy: {id: 'asc'},
+      take: L.packages,
+      select: {
+        id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
+        services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+      },
+    });
+    const prices = await pricesNow(c, db, {need: rows.map(p => p.priceKey)});
     const items = rows.flatMap(({priceKey, services, ...p}): PackageOffer[] => {
       const price = prices.get(priceKey);
       return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];

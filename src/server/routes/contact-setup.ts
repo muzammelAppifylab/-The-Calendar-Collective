@@ -7,20 +7,17 @@ import {cleanLine, CONTACT_LIMITS as L, type ContactFieldDef, type ContactSetup,
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {contactScope, isUniqueViolation, lockSetup, seenSql} from '../contact-store';
+import {isUniqueViolation, lockSetup} from '../contact-store';
 import {PERMISSIONS} from '../permissions';
 
 /**
- * How the business sets up its Contacts (docs/API.md): the owner's own fields, the lists people are put in, and
- * whether deals are used, with their stages.
+ * How the business sets up its Contacts (docs/API.md): the owner's own fields, and the lists people are put in.
  *
  *   GET    /site-api/contacts/setup                    whoever sees contacts: what the screen needs
- *   PUT    /site-api/contacts/setup/deals              {on}: the Deals tab for everyone (off until then; the deals are kept)
- *   POST   /site-api/contacts/setup/:part              {name, kind?, options?}; part: fields, lists or stages
+ *   POST   /site-api/contacts/setup/:part              {name, kind?, options?}; part: fields or lists
  *   PATCH  /site-api/contacts/setup/:part/:id          {name?, options?}
  *   POST   /site-api/contacts/setup/:part/order        {ids}: every id, in the new order
- *   DELETE /site-api/contacts/setup/:part/:id?moveTo=  a field takes its answers with it, a list lets its people go; a
- *                                                      stage with deals needs `moveTo`, the stage they go to
+ *   DELETE /site-api/contacts/setup/:part/:id          a field takes its answers with it, a list lets its people go
  *
  * Writes: `site:booking:settings`. The limits hold with two people adding at once (one lock).
  */
@@ -29,19 +26,15 @@ type Fields = Record<string, string>;
 const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the fields.'), fields});
 const idOf = (value: unknown): number => (typeof value === 'string' && /^[1-9]\d{0,8}$/.test(value) ? Number(value) : 0);
 
-type Part = 'fields' | 'lists' | 'stages';
+type Part = 'fields' | 'lists';
 const PARTS = {
   fields: {table: Prisma.sql`"contact_fields"`, max: L.fields, name: L.label, one: 'field', target: 'contact_field'},
   lists: {table: Prisma.sql`"contact_lists"`, max: L.lists, name: L.label, one: 'list', target: 'contact_list'},
-  stages: {table: Prisma.sql`"deal_stages"`, max: L.stages, name: L.stage, one: 'stage', target: 'deal_stage'},
 } as const;
 const partOf = (c: Context): Part | null => {
   const part = c.req.param('part');
-  return part === 'fields' || part === 'lists' || part === 'stages' ? part : null;
+  return part === 'fields' || part === 'lists' ? part : null;
 };
-
-/** What a new pipeline starts with; the owner renames, reorders and removes them. */
-export const FIRST_STAGES = ['New', 'Talking', 'Offer sent', 'Won', 'Lost'];
 
 const optionsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((x): x is string => typeof x === 'string') : []);
 
@@ -50,23 +43,12 @@ export const toField = (f: {id: number; name: string; kind: string; options: unk
 export const loadFields = async (db: Pick<PrismaClient, 'contactField'>): Promise<ContactFieldDef[]> =>
   (await db.contactField.findMany({select: {id: true, name: true, kind: true, options: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50})).map(toField);
 
-export const dealsOn = async (db: Pick<PrismaClient, 'platformSetting'>): Promise<boolean> =>
-  Boolean((await db.platformSetting.findUnique({where: {id: 1}, select: {dealsEnabled: true}}))?.dealsEnabled);
-
-export async function loadSetup(c: Context, db: PrismaClient): Promise<ContactSetup> {
-  const named = {select: {id: true, name: true}, orderBy: [{position: 'asc' as const}, {id: 'asc' as const}], take: 50};
-  const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
-  const [fields, lists, stages, on, [has]] = await Promise.all([
+export async function loadSetup(db: PrismaClient): Promise<ContactSetup> {
+  const [fields, lists] = await Promise.all([
     loadFields(db),
-    db.contactList.findMany(named),
-    db.dealStage.findMany(named),
-    dealsOn(db),
-    db.$queryRaw<ContactSetup['has'][]>`
-      SELECT EXISTS (SELECT 1 FROM "contacts" ct WHERE ct."company" IS NOT NULL AND ${seenSql(reach)}) AS companies,
-        EXISTS (SELECT 1 FROM "contact_reminders" r WHERE r."user_id" = ${reach.me}) AS reminders`,
+    db.contactList.findMany({select: {id: true, name: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}),
   ]);
-  // While deals are off nothing of them shows; the setup screen says "off" and turns them on.
-  return {fields, lists, deals: {on, stages: on ? stages : []}, has: has!};
+  return {fields, lists};
 }
 
 /** `{name?, kind?, options?}`, each checked when given. */
@@ -99,11 +81,6 @@ const orderBody = validator('json', (value, c) => {
   return {ids: ids as number[]};
 });
 
-const switchBody = validator('json', (value, c) => {
-  const on = (value as {on?: unknown} | null)?.on;
-  return typeof on === 'boolean' ? {on} : c.json(invalid({on: 'Say whether deals are on.'}), 422);
-});
-
 const read = [withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb] as const;
 const write = [withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb] as const;
 
@@ -113,28 +90,9 @@ const tooLong = (c: Context, max: number) => c.json(invalid({name: `Use at most 
 
 export const contactSetupRoutes = new Hono()
   .get('/setup', ...read, async c => {
-    const setup = await loadSetup(c, c.var.db);
+    const setup = await loadSetup(c.var.db);
     c.header('Cache-Control', 'private, no-store');
     return c.json(setup);
-  })
-
-  .put('/setup/deals', switchBody, ...write, async c => {
-    const {on} = c.req.valid('json');
-    const db = c.var.db;
-    // The first stages come with the first switch-on; one statement, and only when there are none.
-    await db.$transaction([
-      lockSetup(db),
-      db.platformSetting.upsert({where: {id: 1}, create: {id: 1, dealsEnabled: on}, update: {dealsEnabled: on}, select: {id: true}}),
-      ...(on
-        ? [
-            db.$executeRaw`
-              INSERT INTO "deal_stages" ("name", "position") SELECT s."name", s."n" FROM unnest(${FIRST_STAGES}::text[]) WITH ORDINALITY AS s("name", "n")
-              WHERE NOT EXISTS (SELECT 1 FROM "deal_stages")`,
-          ]
-        : []),
-    ]);
-    await audit(db, {actorUserId: c.var.viewer.id, action: 'contact_setup_changed', meta: {part: 'deals', on}});
-    return c.json(await loadSetup(c, db));
   })
 
   .post('/setup/:part/order', orderBody, ...write, async c => {
@@ -222,28 +180,8 @@ export const contactSetupRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!part || !id) return noPart(c);
     const db = c.var.db;
-    if (part === 'stages') {
-      const moveTo = idOf(c.req.query('moveTo'));
-      const outcome = await db.$transaction(async tx => {
-        await lockSetup(tx);
-        const stages = await tx.dealStage.findMany({select: {id: true}, take: 100});
-        if (!stages.some(s => s.id === id)) return 'not_found' as const;
-        if (stages.length < 2) return 'last' as const;
-        if (moveTo && (moveTo === id || !stages.some(s => s.id === moveTo))) return 'bad_target' as const;
-        // Locked: a deal put in it from here on waits, then finds the stage gone (its foreign key).
-        await tx.$executeRaw`SELECT 1 FROM "deal_stages" WHERE "id" = ${id} FOR UPDATE`;
-        if (moveTo) await tx.$executeRaw`UPDATE "deals" SET "stage_id" = ${moveTo}, "version" = "version" + 1, "updated_at" = now() WHERE "stage_id" = ${id}`;
-        const count = await tx.$executeRaw`DELETE FROM "deal_stages" s WHERE s."id" = ${id} AND NOT EXISTS (SELECT 1 FROM "deals" d WHERE d."stage_id" = s."id")`;
-        return count ? ('done' as const) : ('has_deals' as const);
-      });
-      if (outcome === 'not_found') return noPart(c);
-      if (outcome === 'last') return c.json(problem('last_stage', 'Keep at least one stage.'), 409);
-      if (outcome === 'bad_target') return c.json(invalid({moveTo: 'Choose another stage for its deals.'}), 422);
-      if (outcome === 'has_deals') return c.json(problem('stage_has_deals', 'This stage has deals. Choose the stage they go to.'), 409);
-    } else {
-      const {count} = part === 'fields' ? await db.contactField.deleteMany({where: {id}}) : await db.contactList.deleteMany({where: {id}});
-      if (!count) return noPart(c);
-    }
+    const {count} = part === 'fields' ? await db.contactField.deleteMany({where: {id}}) : await db.contactList.deleteMany({where: {id}});
+    if (!count) return noPart(c);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'contact_setup_changed', target: [PARTS[part].target, id], meta: {part, change: 'removed'}});
     return c.json({ok: true});
   });

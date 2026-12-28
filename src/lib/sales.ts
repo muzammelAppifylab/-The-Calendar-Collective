@@ -49,7 +49,7 @@ export interface PayPage {
   payment: {status: SaleStatus; amount: Money} | null;
 }
 
-/** A row of the Payments screen's links (`GET /site-api/pay-links`). */
+/** A row of the payment links (`GET /site-api/pay-links`). */
 export interface PayLinkRow {
   id: number;
   title: string;
@@ -84,7 +84,7 @@ export interface SaleItem {
 }
 
 /** Where staff send money back: nothing is refunded from this dashboard. */
-export const REFUND_HOW = 'Send the money back first. Paid with EzyStudio payments: in EzyStudio, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
+export const REFUND_HOW = 'Send the money back first. Paid with the built-in payments: in the dashboard where you manage this site, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
 
 export const PAY_LINK_FILTERS = ['open', 'paid', 'refund'] as const;
 export type PayLinkFilter = (typeof PAY_LINK_FILTERS)[number];

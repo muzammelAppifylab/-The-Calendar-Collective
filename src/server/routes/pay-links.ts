@@ -17,7 +17,7 @@ import {handleOf} from '../contact-queries';
 import {answerIn, bookingLanguage, english} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {payLinkOf, payPath} from '../pay-links';
-import {sellingCatalogue} from '../payments/settings';
+import {type PriceRead, sellingCatalogue} from '../payments/settings';
 import {PERMISSIONS} from '../permissions';
 import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
 import {refundSale} from '../sales';
@@ -47,8 +47,8 @@ const CLOSED = {paid: 'err.sale.paid', refunded: 'err.sale.refunded', stopped: '
 type Row = NonNullable<Awaited<ReturnType<typeof payLinkOf>>>;
 
 /** What the picked catalogue asks for each key now. */
-async function pricesNow(c: Context, db: PrismaClient) {
-  const catalogue = await sellingCatalogue(db, c.req.url);
+async function pricesNow(c: Context, db: PrismaClient, wanted: PriceRead = {now: true}) {
+  const catalogue = await sellingCatalogue(db, c.req.url, wanted);
   return new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
 }
 
@@ -74,7 +74,7 @@ export const payRoutes = new Hono()
     if (!first) return c.json(problem('not_found', answerIn(c)('err.sale.link')), 404);
     const payment = await paymentOf(c, db, first.id, checkoutParam(c.req.query('checkout')), true);
     // Read again after a payment was recorded just now.
-    const [link, prices] = await Promise.all([payment?.status === 'paid' ? payLinkOf(db, c.req.param('ref')) : first, pricesNow(c, db)]);
+    const [link, prices] = await Promise.all([payment?.status === 'paid' ? payLinkOf(db, c.req.param('ref')) : first, pricesNow(c, db, {need: [first.priceKey]})]);
     const l: Row = link ?? first;
     const page: PayPage = {title: l.title, state: payLinkState(l), reusable: l.reusable, price: prices.get(l.priceKey) ?? null, validUntil: l.validUntil?.toISOString() ?? null, payment};
     return c.json(page);
@@ -218,7 +218,7 @@ const SHOW: Record<PayLinkFilter, Prisma.Sql> = {
 export const payLinkRoutes = new Hono()
   /** What a link or a package can cost: the picked catalogue's one-time prices. */
   .get('/prices', withViewer, requireAuth, canSee, withDb, async c => {
-    const catalogue = await sellingCatalogue(c.var.db, c.req.url);
+    const catalogue = await sellingCatalogue(c.var.db, c.req.url, {now: true});
     c.header('Cache-Control', 'private, no-store');
     return catalogue.ok ? c.json({prices: catalogue.prices}) : c.json(problem('payments_unavailable', catalogue.message), 503);
   })

@@ -67,8 +67,8 @@ function UnfinishedDrawer({hours, onClose}: {hours: number; onClose: () => void}
   );
 }
 
-/** `emailing`: they see the emails that need a yes (Emails › News). `onComeBack`: a new "come back" email there. */
-export function BookingEmails({appointment, onAppointment, emailing, onComeBack}: {appointment: number | undefined; onAppointment: (id: number | undefined) => void; emailing: boolean; onComeBack: () => void}) {
+/** `emailing`: they see the emails that need a yes (Emails › News). `onComeBack`: a new "come back" email there, once news is on. */
+export function BookingEmails({appointment, onAppointment, emailing, onComeBack}: {appointment: number | undefined; onAppointment: (id: number | undefined) => void; emailing: boolean; onComeBack?: () => void}) {
   const me = useMe();
   const abilities = me.data?.abilities;
   // Who manages no appointments sees only the one email of the site's own settings here.
@@ -158,7 +158,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
     const actions: MenuItem[] = [
       {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(rule)},
       ...(followUp(rule) && !(full && rule.appointmentId === scope) ? [{label: 'Add a second reminder', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
-      ...(rule.trigger === 'ended' && emailing ? [{label: 'Add a “come back” email', icon: 'plus' as const, onSelect: onComeBack}] : []),
+      ...(rule.trigger === 'ended' && emailing && onComeBack ? [{label: 'Add a “come back” email', icon: 'plus' as const, onSelect: onComeBack}] : []),
       {label: rule.active ? 'Turn off' : 'Turn on', icon: rule.active ? 'ban' : 'check', onSelect: () => toggle.mutate(rule)},
       'separator',
       {

@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {columnNames, IMPORT_LIMITS, importCell, importParts, mapColumns, parseCsv, readImportFile, sampleFile, splitName, sumResults} from '../src/lib/contact-import';
-import {cleanFieldValue, CONTACT_ID_RE, dealMoney, isDay, parseDealAmount} from '../src/lib/contacts';
+import {cleanFieldValue, CONTACT_ID_RE, isDay} from '../src/lib/contacts';
 import {csvRow} from '../src/server/csv';
 import {planRows, readRows} from '../src/server/contact-import';
 
@@ -141,26 +141,9 @@ describe('own fields, days and amounts', () => {
     expect(isDay('2026-13-01')).toBe(false);
   });
 
-  it('amounts in the currency’s own units', () => {
-    expect(parseDealAmount('1,400.5', 'USD')).toEqual({minor: 140050});
-    expect(parseDealAmount('1400', 'JPY')).toEqual({minor: 1400});
-    expect(parseDealAmount('1400.5', 'JPY')).toHaveProperty('error');
-    expect(parseDealAmount('-1', 'USD')).toHaveProperty('error');
-    expect(parseDealAmount('99999999', 'USD')).toHaveProperty('error');
-    expect(dealMoney(140050, 'USD', 'en-US')).toBe('$1,400.50');
-    expect(dealMoney(1400, 'JPY', 'en-US')).toBe('¥1,400');
-  });
-
   it('handles', () => {
     for (const ok of ['u1', 'g12', 'c999999999']) expect(CONTACT_ID_RE.test(ok)).toBe(true);
     for (const bad of ['x1', 'c0', 'c9999999999', 'c', '1']) expect(CONTACT_ID_RE.test(bad)).toBe(false);
-  });
-
-  it('an amount with a decimal comma is refused, never read as a hundred times more', () => {
-    expect(parseDealAmount('1,400', 'EUR')).toEqual({minor: 140_000});
-    expect(parseDealAmount('1,234,567.50', 'EUR')).toEqual({minor: 123_456_750});
-    expect(parseDealAmount('1400,50', 'EUR')).toHaveProperty('error');
-    expect(parseDealAmount('14,00', 'EUR')).toHaveProperty('error');
   });
 
   it('our own export read again: a name in one column isn’t split another way, "Unknown" is no name', () => {

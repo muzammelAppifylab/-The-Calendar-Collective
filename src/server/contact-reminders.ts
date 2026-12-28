@@ -9,13 +9,15 @@ const AT_ONCE = 5;
 const PER_RUN = 50;
 
 /**
+ * Reminders can't be made any more; the ones staff set before that are still emailed, as they were promised.
+ *
  * Staff's reminders that are due and asked for an email ("call back on Tuesday"), from `booking-cleanup` every 15
  * minutes. Each goes to the staff member's OWN account address (the site owner's: the one they gave in Booking
  * settings; none yet: not sent) and holds what they typed and a link, never the client's name or address.
  *
  * Sent once: the email's key is the reminder's id, and the platform answers "already sent" for a key it has had in
- * the last 24 hours, so two runs at once or a lost write can't send it twice; after 20 hours it is no longer tried
- * (it is still under "To do"). Somebody whose account is off gets none.
+ * the last 24 hours, so two runs at once or a lost write can't send it twice; after 20 hours it is no longer tried.
+ * Somebody whose account is off gets none.
  */
 export async function sendContactReminders(db: PrismaClient): Promise<number> {
   const due = await db.$queryRaw<{id: number; body: string; email: string}[]>`
@@ -33,8 +35,8 @@ export async function sendContactReminders(db: PrismaClient): Promise<number> {
             to: r.email,
             key: `contact-reminder-${r.id}`,
             subject: 'Your reminder',
-            text: 'You asked to be reminded:\n\n{{reminder}}\n\nIt is under “To do” in your contacts.',
-            path: '/dashboard/contacts?tab=todo',
+            text: 'You asked to be reminded:\n\n{{reminder}}',
+            path: '/dashboard/contacts',
             template: {ref: 'contact-reminder', variables: {reminder: r.body}},
           });
           return r.id;

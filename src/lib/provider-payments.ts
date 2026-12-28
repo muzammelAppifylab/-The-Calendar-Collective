@@ -1,5 +1,5 @@
 /**
- * The Payments screen's shapes (`GET /site-api/payments`, src/server/routes/provider-admin.ts). Browser-safe.
+ * The shapes of Settings › How you get paid (`GET /site-api/payments`, src/server/routes/provider-admin.ts). Browser-safe.
  * Keys are never here: only which secret NAMES are set (docs/agent/payments-providers.md).
  */
 

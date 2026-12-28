@@ -4,6 +4,7 @@ import {useEffect, useState} from 'react';
 import {durationText} from '../../lib/booking';
 import {COUPON_LIMITS as L, COUPON_RE, couponCode, type CouponInput, type CouponItem, type CouponService, couponState} from '../../lib/coupons';
 import {rules} from '../../lib/rules';
+import {AddPrice} from '../add-price';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatMoney, localDateKey} from '../booking-shared';
@@ -12,7 +13,7 @@ import {when} from '../shared';
 import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, Select, useConfirm, useForm, useToast} from '../ui';
 import {PriceSelect} from './pay-links';
 
-/** Coupons (the Payments screen's Coupons tab, `/site-api/coupons`): a code opens a cheaper price of one service. */
+/** Coupons (the "Coupons" tool, `/site-api/coupons`): a code opens a cheaper price of one service. */
 const EMPTY = {code: '', service: '', minutes: '', priceKey: '', until: '', times: ''};
 
 function CouponDrawer({open, services, onClose}: {open: boolean; services: CouponService[]; onClose: () => void}) {
@@ -84,7 +85,7 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
             <Select {...form.field('minutes')} value={String(minutes)} options={lengths.map(n => ({value: String(n), label: durationText(n)}))} />
           </Field>
         )}
-        <Field id="f-priceKey" label="Price with the code" hint="Lower than the service’s own price. Make it first, on this page, if it isn’t here." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price with the code" hint={<>Lower than the service’s own price. <AddPrice onLeave={onClose} /></>} error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <Field id="f-until" label="Last day" optional error={form.error('until')}>

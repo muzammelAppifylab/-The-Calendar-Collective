@@ -149,10 +149,10 @@ FROM "appointments" a
 WHERE a."slug" = 'sample-strategy-session'
 ON CONFLICT ("token_hash") DO NOTHING;
 
--- The bigger tools, each with something in it, so none of them opens empty. Switched on (Booking settings › More tools)
+-- Every one of the bigger tools, so a preview shows them all; the biggest have something in them. Switched on (Settings › More tools)
 -- together with ratings, unless somebody chose already.
 INSERT INTO "platform_settings" ("id", "updated_at") VALUES (1, now()) ON CONFLICT DO NOTHING;
-UPDATE "platform_settings" SET "extras" = ARRAY['events', 'polls', 'templates', 'teams', 'routing'], "ratings_enabled" = true, "ratings_public" = true
+UPDATE "platform_settings" SET "extras" = ARRAY['events', 'polls', 'templates', 'teams', 'routing', 'packages', 'coupons', 'paylinks', 'news', 'webhooks', 'api'], "ratings_enabled" = true, "ratings_public" = true
 WHERE "id" = 1 AND "extras" = '{}';
 
 -- Five visits that are over, each with a rating (a page shows its average from five different clients on).

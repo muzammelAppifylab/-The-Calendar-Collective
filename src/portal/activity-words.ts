@@ -271,20 +271,20 @@ export function describe(event: AuditRow): Line {
     case 'contact_erased':
       return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
     case 'contact_added':
-      return {who, what: `added contact #${id}`, icon: 'user-plus'};
+      return {who, what: `added client #${id}`, icon: 'user-plus'};
     case 'contact_edited':
-      return {who, what: `edited contact #${id}`, icon: 'pencil'};
+      return {who, what: `edited client #${id}`, icon: 'pencil'};
     case 'contact_listed':
-      if (typeof meta.people === 'number') return {who, what: `put ${meta.people === 1 ? '1 contact' : `${meta.people} contacts`} on a list`, icon: 'list'};
-      return {who, what: `${meta.on ? 'put' : 'took'} contact #${id} ${meta.on ? 'on' : 'off'} a list`, icon: 'list'};
+      if (typeof meta.people === 'number') return {who, what: `put ${meta.people === 1 ? '1 client' : `${meta.people} clients`} on a list`, icon: 'list'};
+      return {who, what: `${meta.on ? 'put' : 'took'} client #${id} ${meta.on ? 'on' : 'off'} a list`, icon: 'list'};
     case 'contact_note_added':
-      return {who, what: `wrote a note about contact #${id}`, icon: 'pencil'};
+      return {who, what: `wrote a note about client #${id}`, icon: 'pencil'};
     case 'contact_note_deleted':
-      return {who, what: `deleted a note about contact #${id}`, icon: 'trash'};
+      return {who, what: `deleted a note about client #${id}`, icon: 'trash'};
     case 'contacts_imported':
-      return {who, what: 'imported contacts', icon: 'download', detail: `${Number(meta.added ?? 0)} new, ${Number(meta.updated ?? 0)} updated`};
+      return {who, what: 'imported clients', icon: 'download', detail: `${Number(meta.added ?? 0)} new, ${Number(meta.updated ?? 0)} updated`};
     case 'contact_setup_changed':
-      return {who, what: meta.part === 'deals' ? `turned deals ${meta.on ? 'on' : 'off'}` : `changed the contact ${meta.part === 'fields' ? 'fields' : meta.part === 'lists' ? 'lists' : 'deal stages'}`, icon: 'settings'};
+      return {who, what: meta.part === 'deals' ? `turned deals ${meta.on ? 'on' : 'off'}` : `changed the client ${meta.part === 'fields' ? 'fields' : meta.part === 'lists' ? 'lists' : 'deal stages'}`, icon: 'settings'};
     case 'deal_added':
       return {who, what: `added deal #${id}`, icon: 'briefcase'};
     case 'deal_edited':
@@ -292,13 +292,13 @@ export function describe(event: AuditRow): Line {
     case 'deal_moved':
       return {who, what: `moved deal #${id} to another stage`, icon: 'briefcase'};
     case 'contacts_emailed':
-      return {who, what: `emailed ${meta.people === 1 ? '1 contact' : `${Number(meta.people ?? 0).toLocaleString()} contacts`}`, icon: 'mail', tone: 'brand'};
+      return {who, what: `emailed ${meta.people === 1 ? '1 client' : `${Number(meta.people ?? 0).toLocaleString()} clients`}`, icon: 'mail', tone: 'brand'};
     case 'contact_message_saved':
-      return {who, what: `saved automatic email #${id} to contacts`, icon: 'mail'};
+      return {who, what: `saved automatic email #${id} to clients`, icon: 'mail'};
     case 'contact_message_deleted':
-      return {who, what: `deleted automatic email #${id} to contacts`, icon: 'trash'};
+      return {who, what: `deleted automatic email #${id} to clients`, icon: 'trash'};
     case 'contact_news_stopped':
-      return {who, what: 'stopped news emails to a contact who asked for it', icon: 'mail'};
+      return {who, what: 'stopped news emails to a client who asked for it', icon: 'mail'};
     case 'deal_deleted':
       return {who, what: `deleted deal #${id}`, icon: 'trash'};
     case 'signed_in_with_password':

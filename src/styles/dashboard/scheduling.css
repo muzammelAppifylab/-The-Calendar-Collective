@@ -885,7 +885,7 @@
   padding: 0;
 }
 
-/* Payments (/dashboard/payments): each provider key's NAME and whether it is set (never a value). */
+/* Settings › How you get paid: each provider key's NAME and whether it is set (never a value). */
 .payments-secrets {
   display: grid;
   gap: var(--space-2);

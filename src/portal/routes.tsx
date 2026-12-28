@@ -19,7 +19,7 @@ import {useEffect, useRef, useState} from 'react';
 import {SITE} from '../content/site';
 import {ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod, isActivityKind, isActivityPeriod} from '../lib/activity';
 import {readCode} from '../lib/events';
-import type {Abilities} from '../lib/types';
+import {EXTRAS} from '../lib/extras';
 import {backendOnly} from '../platform/backend-only';
 import {logout} from '../platform/browser';
 import {
@@ -50,7 +50,6 @@ import {
   hostCalendarsQuery,
   hostProfileQuery,
   meQuery,
-  paymentsQuery,
   permissionsQuery,
   rolesQuery,
   schedulesQuery,
@@ -64,6 +63,7 @@ import {
 import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
 import {firstMode, visibleRange} from './calendar-dates';
+import {allowed, type Gate, SELLING_TABS, SETTINGS_ITEMS, settingsFor} from './settings-nav';
 import {useMe, useSite} from './shared';
 import {
   Avatar,
@@ -99,7 +99,7 @@ const newSearch = (search: Record<string, unknown>): {new?: 1} =>
  *      LAZY (`lazyRouteComponent(() => import('./screens/<name>'), 'Name')`)
  *      so its code loads on first use (or on hover), never in the first bundle;
  *   4. its route in `routeTree`;
- *   5. one item in `NAV_ITEMS` if it belongs in the sidebar.
+ *   5. one item in `SETTINGS_GROUPS` (`settings-nav.ts`), or in `NAV_ITEMS` if people need it every day.
  * Never a plain `<a href>` to a portal path: it reloads the whole app.
  */
 
@@ -147,36 +147,26 @@ export function RouteError({error}: ErrorComponentProps) {
   );
 }
 
-/** `ability`: shown when the visitor has it (a list: ANY of them), or every one of `together`. */
-type NavItem = {to: string; label: string; icon: IconName; exact?: boolean; ability?: keyof Abilities | (keyof Abilities)[]; together?: (keyof Abilities)[]};
+/** `under`: the item stays lit on these addresses too. */
+type NavItem = Gate & {to: string; label: string; icon: IconName; exact?: boolean; under?: string[]};
 
 /** Backend only (`site-mode.json`): no website, so no link back to it. */
 const hasWebsite = !backendOnly;
 
-const allowed = (item: NavItem, abilities: Abilities | undefined) =>
-  !item.ability || (Array.isArray(item.ability) ? item.ability : [item.ability]).some(ability => abilities?.[ability]) || Boolean(item.together?.every(ability => abilities?.[ability]));
-
 /**
  * The sidebar: one flat list, no group headings. `ability` hides an item the
  * visitor may not use; that only HIDES it, the route's guard is the enforcement.
+ * Six at most: a screen somebody opens once goes under Settings (`settings-nav.ts`).
  */
 const NAV_ITEMS: NavItem[] = [
-  {to: '/', label: 'Overview', icon: 'dashboard', exact: true},
+  {to: '/', label: 'Overview', icon: 'dashboard', exact: true, under: ['/analytics']},
   // Who only has bookings finds the events there: the list of people and the door.
   {to: '/appointments', label: 'Appointments', icon: 'calendar', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup', 'seeBookings', 'seeOwnBookings']},
   {to: '/availability', label: 'Availability', icon: 'clock', ability: ['manageSchedules', 'manageOwnSchedules', 'seeSetup']},
-  // Its News part is for who manages every booking and sees the addresses.
-  {to: '/emails', label: 'Emails', icon: 'mail', ability: ['manageAppointments', 'manageOwnAppointments', 'seeSetup'], together: ['manageBookings', 'seeBookingEmails']},
-  {to: '/profile', label: 'Your page', icon: 'globe', ability: ['manageHostProfiles', 'manageOwnHostProfile', 'seeSetup']},
   {to: '/bookings', label: 'Bookings', icon: 'calendar-check', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/contacts', label: 'Contacts', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/analytics', label: 'Analytics', icon: 'trending-up', ability: ['seeBookings', 'seeOwnBookings']},
-  {to: '/booking-settings', label: 'Booking settings', icon: 'settings', ability: ['manageBookingSettings', 'seeSetup']},
-  {to: '/webhooks', label: 'Webhooks and API', icon: 'code', ability: ['manageWebhooks', 'seeWebhooks', 'manageApiKeys']},
-  {to: '/payments', label: 'Payments', icon: 'credit-card', ability: ['managePayments', 'seePayments']},
-  {to: '/users', label: 'Users', icon: 'users', ability: 'manageUsers'},
-  {to: '/roles', label: 'Roles', icon: 'shield', ability: 'manageRoles'},
-  {to: '/activity', label: 'Activity', icon: 'activity', ability: 'readAudit'},
+  {to: '/contacts', label: 'Clients', icon: 'contact', ability: ['seeBookings', 'seeOwnBookings']},
+  // What is set once: every screen under it is in `settings-nav.ts`. Left out for who has none of them.
+  {to: '/settings', label: 'Settings', icon: 'settings', under: SETTINGS_ITEMS.map(item => item.to)},
 ];
 
 /** Pinned to the bottom of the sidebar: the visitor's own things. (The way back to the website: the logo and the user menu.) */
@@ -284,6 +274,9 @@ function Shell() {
   const title = useScreenTitle();
   const siteName = site.data?.site?.name;
   const {heading, resolved} = useNavigationFocus(title, siteName);
+  // The address inside the portal, without its `/dashboard`.
+  const at = useRouterState({select: s => s.matches.at(-1)?.fullPath.replace(/\/+$/, '') || '/'});
+  const inSettings = SETTINGS_ITEMS.some(item => item.to === at);
   const [open, setOpen] = useState(false);
   const [theme, setTheme] = useTheme();
   // `logout()` reloads the page when it is done, so pending never needs resetting.
@@ -412,8 +405,8 @@ function Shell() {
           </div>
         )}
         <nav className="app-nav" aria-label="Dashboard">
-          {NAV_ITEMS.filter(item => allowed(item, abilities)).map(item => (
-            <Link key={item.to} to={item.to} className="app-nav-link" activeOptions={{exact: item.exact ?? false}}>
+          {NAV_ITEMS.filter(item => allowed(item, abilities) && (item.to !== '/settings' || settingsFor(abilities, EXTRAS).length > 0)).map(item => (
+            <Link key={item.to} to={item.to} className={`app-nav-link${item.under?.includes(at) ? ' active' : ''}`} activeOptions={{exact: item.exact ?? false}}>
               <Icon name={item.icon} size={18} />
               {item.label}
             </Link>
@@ -435,6 +428,12 @@ function Shell() {
       <div className="app-main">
         <main className="app-content" id="main">
           <ConnectBar />
+          {inSettings && (
+            <Link className="app-back" to="/settings">
+              <Icon name="arrow-left" size={16} />
+              Settings
+            </Link>
+          )}
           <Outlet />
         </main>
       </div>
@@ -544,7 +543,7 @@ const emailsRoute = createRoute({
     const id = Number(search.appointment);
     return Number.isSafeInteger(id) && id > 0 ? {appointment: id} : {};
   },
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery)),
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery)),
   component: lazyRouteComponent(() => import('./screens/emails'), 'Emails'),
 });
 /** Its address before it was "Emails": saved links go on working. */
@@ -565,17 +564,23 @@ const webhooksRoute = createRoute({
   staticData: {title: 'Webhooks and API'},
   // `?tab=keys`: the API keys.
   validateSearch: (search: Record<string, unknown>): {tab?: 'keys'} => (search.tab === 'keys' ? {tab: 'keys'} : {}),
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(webhooksQuery)),
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(webhooksQuery)),
   component: lazyRouteComponent(() => import('./screens/webhooks'), 'Webhooks'),
 });
 const paymentsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/payments',
-  staticData: {title: 'Payments'},
-  // `?tab=`: links from other screens (a price to add) open the right one.
+  staticData: {title: 'Packages, coupons and links'},
   validateSearch: (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
-  component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
+  // Without a tab: the first of these tools that is on. None: what was once the Payments screen is one line on Settings.
+  beforeLoad: async ({search, context: {queryClient}}) => {
+    if (search.tab) return;
+    const tools = await queryClient.ensureQueryData(extrasQuery).catch(() => null);
+    const tab = SELLING_TABS.find(item => tools?.on.includes(item.extra))?.value;
+    throw tab ? redirect({to: '/payments', search: {tab}, replace: true}) : redirect({to: '/settings', hash: 'get-paid', replace: true});
+  },
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
+  component: lazyRouteComponent(() => import('./screens/selling'), 'Selling'),
 });
 const profileRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -612,11 +617,8 @@ const bookingsRoute = createRoute({
 const contactsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/contacts',
-  staticData: {title: 'Contacts'},
-  validateSearch: (search: Record<string, unknown>): {tab?: 'companies' | 'todo' | 'deals' | 'emails'} => {
-    const tab = (['companies', 'todo', 'deals', 'emails'] as const).find(item => item === search.tab);
-    return tab ? {tab} : {};
-  },
+  staticData: {title: 'Clients'},
+  validateSearch: (search: Record<string, unknown>): {tab?: 'emails'} => (search.tab === 'emails' ? {tab: 'emails'} : {}),
   // Where news emails were before.
   beforeLoad: ({search}) => {
     if (search.tab === 'emails') throw redirect({to: '/emails', search: {tab: 'news'}, replace: true});
@@ -663,6 +665,13 @@ const bookingSettingsRoute = createRoute({
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(bookingSettingsQuery)),
   component: lazyRouteComponent(() => import('./screens/booking-settings'), 'BookingSettings'),
 });
+const settingsRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/settings',
+  staticData: {title: 'Settings'},
+  loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(meQuery), queryClient.ensureQueryData(extrasQuery)),
+  component: lazyRouteComponent(() => import('./screens/settings'), 'Settings'),
+});
 const activityRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/activity',
@@ -696,6 +705,7 @@ export const routeTree = rootRoute.addChildren([
   contactsRoute,
   analyticsRoute,
   embedsRoute,
+  settingsRoute,
   bookingSettingsRoute,
   usersRoute,
   rolesRoute,

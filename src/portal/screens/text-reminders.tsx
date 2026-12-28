@@ -40,7 +40,7 @@ export function TextRemindersCard() {
         <div className="form-stack">
           {wrong.length > 0 && (
             <Notice tone={data.on || wrong.some(k => k.state === 'invalid') ? 'warning' : 'info'} title="Add your Twilio keys first">
-              Texts go through your own Twilio account, and Twilio charges you for each one. Open this app’s Secrets page in your EzyStudio dashboard and save:{' '}
+              Texts go through your own Twilio account, and Twilio charges you for each one. Open this app’s Secrets page in the dashboard where you manage this site and save:{' '}
               {wrong.map((k, i) => (
                 <span key={k.name}>
                   {i > 0 && '; '}

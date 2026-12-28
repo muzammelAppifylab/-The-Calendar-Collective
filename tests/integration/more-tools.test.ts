@@ -1,5 +1,8 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
+import {readFileSync} from 'node:fs';
+
+import {EXTRAS} from '../../src/lib/extras';
 import {app} from '../../src/server/app';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn} from './support/harness';
 
@@ -28,6 +31,22 @@ describe.skipIf(!DATABASE_URL)('more tools (integration, real Postgres)', () => 
     expect((await member.get(PATH)).json).toEqual({on: ['events']});
     // Never in the answer every visitor reads.
     expect(JSON.stringify((await new Browser(app).get('/site-api/booking-settings')).json)).not.toContain('events');
+  });
+
+  it('every tool there is can be turned on (the database’s own check knows them all)', async () => {
+    for (const name of EXTRAS) expect((await set(owner, {name, on: true})).status, name).toBe(200);
+    expect((await owner.get(PATH)).json).toEqual({on: [...EXTRAS]});
+  });
+
+  it('the update turns on what a site already uses, and nothing else', async () => {
+    const update = /UPDATE "platform_settings" SET "extras" = "extras"[\s\S]+?;/.exec(readFileSync(new URL('../../prisma/migrations/20261228100000_more_extras/migration.sql', import.meta.url), 'utf8'))![0];
+    await set(owner, {name: 'events', on: true});
+    await db.$executeRawUnsafe(update);
+    expect((await owner.get(PATH)).json).toEqual({on: ['events']});
+    await db.package.create({data: {name: 'Five visits', visits: 5, priceKey: 'five', validFor: 6, validUnit: 'MONTHS', createdById: 1}});
+    await db.platformSetting.update({where: {id: 1}, data: {newsEnabled: true}});
+    await db.$executeRawUnsafe(update);
+    expect((await owner.get(PATH)).json).toEqual({on: ['events', 'packages', 'news']});
   });
 
   it('only who may change the settings, and only the tools there are', async () => {
