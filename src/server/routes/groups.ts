@@ -162,7 +162,7 @@ export const groupRoutes = new Hono()
     const [members, appointments] = await Promise.all([
       db.$queryRaw<PublicTeam['members']>`
         SELECT u."name", hp."slug" FROM "host_group_members" m JOIN "users" u ON u."id" = m."user_id" AND u."status" = 'active'
-        LEFT JOIN "host_profiles" hp ON hp."user_id" = u."id"
+        LEFT JOIN "host_profiles" hp ON hp."user_id" = u."id" AND hp."page_on"
         WHERE m."group_id" = ${group.id} ORDER BY m."position", m."user_id" LIMIT ${L.members}`,
       listedServices(db, Prisma.sql`a."group_id" = ${group.id}`, L.pageServices),
     ]);

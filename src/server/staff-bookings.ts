@@ -19,7 +19,7 @@ export const STAFF_SERVICES_MAX = 100;
 export const HOST_CHOICES_MAX = 100;
 
 /** The appointment by staff's rules: bookable from now, as far ahead as any appointment may allow. Pure. */
-export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max, bookingFrom: null, bookingUntil: null});
+export const forStaff = (a: LiveAppointment): LiveAppointment => ({...a, minNoticeMin: 0, bookingWindowDays: L.bookingWindowDays.max, windowWeekdays: false, bookingFrom: null, bookingUntil: null});
 
 /**
  * `a` with this one time added to its hours, for staff who book outside them. Everything else about it stays: other

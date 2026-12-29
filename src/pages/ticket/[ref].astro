@@ -10,6 +10,7 @@ import '../../styles/event-page.css';
 
 import ContactLine from '../../components/booking/ContactLine.astro';
 import TicketQr from '../../components/events/TicketQr.astro';
+import Icon from '../../components/home/Icon.astro';
 import PayForm from '../../components/payments/PayForm.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
@@ -128,9 +129,12 @@ const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
             {ticket.quantity > 1 && (
               <div class="field">
                 <label for="ev-seat">{t('ticket.who')}</label>
-                <select id="ev-seat" data-seat>
-                  {Array.from({length: ticket.quantity}, (_, i) => <option value={i + 1}>{i === 0 ? ticket.name : t('ticket.person', {n: i + 1})}</option>)}
-                </select>
+                <span class="ev-select">
+                  <select id="ev-seat" data-seat>
+                    {Array.from({length: ticket.quantity}, (_, i) => <option value={i + 1}>{i === 0 ? ticket.name : t('ticket.person', {n: i + 1})}</option>)}
+                  </select>
+                  <Icon name="chevrons-up-down" />
+                </span>
               </div>
             )}
             <button class="button button-lg" type="button" data-join>{t('where.join')}</button>

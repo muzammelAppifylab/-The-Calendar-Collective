@@ -9,6 +9,7 @@ export const scripts = {
   'poll.canCome': {one: '{count} can come', other: '{count} can come'},
   'poll.save': 'Save my answer',
   'poll.tick': 'Tick the times you can come, or “None of these suit me”.',
+  'poll.pick': 'Choose a time, or “None of these suit me”.',
   'poll.saved': 'Thank you, your answer is saved. We email you when a time is chosen. You can change it here until then.',
 
   // How was your visit (rate/[ref].astro).

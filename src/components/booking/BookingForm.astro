@@ -10,6 +10,7 @@ import {choiceText} from '../../lib/own-texts';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
 import {EVERY, SERIES_LIMITS} from '../../lib/series';
 import Icon from '../home/Icon.astro';
+import PlaceMap from './PlaceMap.astro';
 
 interface Props {
   appointment: PublicAppointment;
@@ -122,6 +123,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
               </span>
             </label>
           ))}
+          {places.map(place => place.kind === 'IN_PERSON' && place.value && <PlaceMap place={place} at={place.position} t={t} />)}
         </fieldset>
       )
     }
@@ -215,7 +217,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     {
       paid && loginHref && (
         <fieldset class="bk-choices" data-packages hidden>
-          <legend>{t('package.title')}</legend>
+          <legend data-package-title>{t('package.title')}</legend>
           <div class="bk-choices" data-package-list></div>
         </fieldset>
       )
@@ -338,6 +340,11 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </div>
       )
     }
+    {appointment.recorded && (
+      <div class="bk-policy" data-recorded>
+        <p>{t('record.before')}</p>
+      </div>
+    )}
     {appointment.policyText && (
       <div class="bk-policy">
         <h3 class="bk-policy-title">{t('word.policy')}</h3>
@@ -354,7 +361,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </div>
       )
     }
-    <p class="notice" data-request-note hidden>{say(t('request.note'))}</p>
+    <p class="notice" data-request-note data-covered={say(t('request.note'))} data-pays={say(t('request.notePay'))} hidden={!paid || appointment.approval === 'OFF'}>{say(t(paid && appointment.approval !== 'OFF' ? 'request.notePay' : 'request.note'))}</p>
     {
       (changes || privacyUrl) && (
         <p class="guest-form-policy">
@@ -364,7 +371,7 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       )
     }
     <p class="notice" data-form-status hidden></p>
-    <button class="button button-lg" type="submit">{payLabel(first, appointment.payWhere === 'LOCATION', t)}</button>
+    <button class="button button-lg" type="submit">{paid && appointment.approval !== 'OFF' ? t('book.request') : payLabel(first, appointment.payWhere === 'LOCATION', t)}</button>
   </form>
 
   {

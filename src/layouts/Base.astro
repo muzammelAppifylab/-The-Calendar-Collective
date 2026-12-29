@@ -271,6 +271,7 @@ const structured = indexable
       import {hydrateStaticPage} from '../platform/static-page';
       import {notifyPaymentOpener} from '../lib/checkout-session';
       import {installPageProgress} from '../lib/page-progress';
+      import {loadMapPagesInFull} from '../lib/map-policy';
 
       installPageProgress();
 
@@ -375,6 +376,8 @@ const structured = indexable
         };
         document.addEventListener('pointerdown', onOutside);
       }
+
+      loadMapPagesInFull();
 
       // Each page, the first load and every client navigation (ClientRouter): the body is new.
       document.addEventListener('astro:page-load', () => {

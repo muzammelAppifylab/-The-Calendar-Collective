@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Só é possível agendar com um e-mail de {names}.',
   'err.blocked': 'Você não pode agendar isto online. Fale conosco.',
 
+  'err.paused': 'Não estamos aceitando agendamentos no momento.',
   'err.noService': 'Não estamos aceitando agendamentos aqui.',
   'err.noSuch': 'Página de agendamento não encontrada.',
   'err.notBookable': 'Não estamos aceitando agendamentos aqui no momento. Fale conosco.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Entre ou crie uma conta para fazer um agendamento pago.',
   'err.signInBook': 'Entre ou crie uma conta para agendar.',
   'err.signInPackage': 'Entre na sua conta para usar o seu pacote.',
+  'err.member.signIn': 'Isto é para assinantes. Entre com a conta que tem a sua assinatura.',
+  'err.member.use': 'Entre na sua conta para usar a sua assinatura.',
+  'err.member.only': 'Isto é só para assinantes, e a sua conta não tem uma assinatura ativa para isso.',
+  'err.member.none': 'A sua conta não tem uma assinatura ativa para isto. Agende pelo preço normal.',
+  'err.member.notIncluded': 'A sua assinatura não inclui isto. Agende pelo preço normal.',
+  'err.member.used': 'Você já usou todos os atendimentos que a sua assinatura inclui até a renovação. Agende pelo preço normal.',
   'err.signInList': 'Entre ou crie uma conta para participar da lista de espera.',
 
   'err.notAvailable': 'Esse horário não está disponível. Escolha outro.',
@@ -84,6 +91,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'No momento não é possível pagar este atendimento. Tente de novo mais tarde ou fale conosco.',
   'err.choosePay': 'Escolha como pagar.',
   'err.notPending': 'Este agendamento não está mais aguardando pagamento.',
+  'err.paySignIn': 'Entre com a conta que você usou para agendar e depois pague.',
   'err.checkout': 'Não foi possível iniciar o pagamento. Tente de novo em um minuto.',
   'err.package': 'Não foi possível usar o seu pacote. Tente de novo.',
   'err.pkgMissing': 'Não encontramos esse pacote. Recarregue a página.',

@@ -109,12 +109,13 @@ function ConditionValue({id, value: c, choices, onChange}: {id: string; value: C
   }
 }
 
-export function OnlyIf({value, onChange, choices, error}: {value: Condition[]; onChange: (value: Condition[]) => void; choices: Choices; error?: string}) {
+/** `acts`: for a rule that changes the contact, which sends nothing. */
+export function OnlyIf({value, onChange, choices, error, acts = false}: {value: Condition[]; onChange: (value: Condition[]) => void; choices: Choices; error?: string; acts?: boolean}) {
   const kinds = (Object.keys(CONDITION_LABELS) as ConditionKind[]).filter(k => (k === 'service' ? !choices.one : k === 'answer' ? choices.one && choices.questions.length > 0 : true));
   const left = kinds.filter(k => k === 'answer' || !value.some(c => c.kind === k));
   const put = (at: number, c: Condition) => onChange(value.map((old, i) => (i === at ? c : old)));
   return (
-    <FormGroup title="Only if…" summary={value.length ? describeConditions(value, namesFrom(choices)) : 'Sent for every booking'} invalid={Boolean(error)}>
+    <FormGroup title="Only if…" summary={value.length ? describeConditions(value, namesFrom(choices)) : acts ? 'For every booking' : 'Sent for every booking'} invalid={Boolean(error)}>
       <div className="form-stack">
         {value.map((c, i) => (
           <div key={`${i}-${c.kind}`} className="automation-condition">
@@ -142,7 +143,7 @@ export function OnlyIf({value, onChange, choices, error}: {value: Condition[]; o
             </Button>
           </div>
         )}
-        <p className="field-hint">{value.length > 1 ? 'All of them must be true when it is sent.' : 'Checked at the moment it is sent.'}</p>
+        <p className="field-hint">{value.length > 1 ? `All of them must be true when it ${acts ? 'runs' : 'is sent'}.` : `Checked at the moment it ${acts ? 'runs' : 'is sent'}.`}</p>
       </div>
     </FormGroup>
   );

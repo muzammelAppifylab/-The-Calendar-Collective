@@ -8,6 +8,7 @@ import type {PrismaClient} from '../platform/db';
 import {formatWhen, sendNotice, signedToken, whenTag} from './booking-notices';
 import {maskEmail} from './booking-queries';
 import {bookingLanguage} from './client-language';
+import {notMembers} from './member-booking';
 import {loadBookableAppointment, loadIntervals, type LiveAppointment, slotsOf, waitOf} from './routes/appointments';
 import {loadBookingSettings} from './routes/booking-settings';
 import {keepSeat} from './routes/bookings';
@@ -84,10 +85,28 @@ export async function leaveList(db: PrismaClient, where: Prisma.WaitlistEntryWhe
   return [...new Set(rows.map(r => r.appointmentId))];
 }
 
+/** Who staff give a time to: somebody on a list `where` reaches. Null: nobody like that, or no longer. */
+export const waitingPerson = (db: PrismaClient, where: Prisma.WaitlistEntryWhereInput) =>
+  db.waitlistEntry.findFirst({where, select: {id: true, name: true, email: true, timezone: true, locale: true}});
+
+/**
+ * Off the list with the booking staff make for them, in its transaction: `book` runs only for whoever takes the entry, and
+ * when it is refused they keep their place and their kept time. Null: they are no longer on the list.
+ */
+export async function bookOffList<T>(tx: Prisma.TransactionClient, id: number, book: () => Promise<T>): Promise<T | null> {
+  const [taken] = await tx.$queryRaw<{offers: number}[]>`DELETE FROM "waitlist_entries" WHERE "id" = ${id} RETURNING "offers"`;
+  if (!taken) return null;
+  const made = await book();
+  // After the booking took the hosts' locks: the same order as every other statement on kept times.
+  if (taken.offers) await tx.slotHold.deleteMany({where: {tokenHash: (await heldToken(id, taken.offers)).hash}});
+  return made;
+}
+
 export async function waitingPage(db: PrismaClient, id: number): Promise<WaitingPage | null> {
-  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, texts: true, slug: true, durationMin: true}}}});
+  const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, texts: true, slug: true, durationMin: true, paused: true}}}});
   if (!e) return null;
-  const open = e.offerStart && e.offerUntil && e.offerUntil > new Date();
+  // Paused since: the time kept can't be booked.
+  const open = !e.appointment.paused && e.offerStart && e.offerUntil && e.offerUntil > new Date();
   return {
     title: e.appointment.title,
     ...textsOf(e.appointment.texts, ['title']),
@@ -125,16 +144,20 @@ const PER_RUN = 10;
  * is then kept by its own statement, which decides. Safe to run twice at once: an entry is claimed by its own update.
  */
 export async function offerTimes(db: PrismaClient, appointmentId: number): Promise<number> {
-  const service = await db.appointment.findFirst({where: {id: appointmentId, status: 'LIVE', waitMin: {gt: 0}, waitlist: {some: {}}}, select: {slug: true}});
+  const service = await db.appointment.findFirst({where: {id: appointmentId, status: 'LIVE', paused: false, waitMin: {gt: 0}, waitlist: {some: {}}}, select: {slug: true}});
   const a = service && (await loadBookableAppointment(db, service.slug));
   if (!a || !waitOf(a)) return 0;
   const now = new Date();
   const today = dateIn(now, a.timezone);
-  const waiting = await db.waitlistEntry.findMany({
+  // A service for members: more are read, as whoever is no member any more is left out (their time would only be refused).
+  const only = Boolean(a.members?.only);
+  const entries = await db.waitlistEntry.findMany({
     where: {appointmentId, offers: {lt: L.offers}, untilDate: {gte: new Date(`${today}T00:00:00Z`)}, OR: [{offerUntil: null}, {offerUntil: {lte: now}}]},
     orderBy: [{offers: 'asc'}, {id: 'asc'}],
-    take: PER_RUN,
+    take: only ? PER_RUN * 5 : PER_RUN,
   });
+  const out = only && entries.length ? await notMembers(db, appointmentId, entries.map(e => e.email)) : new Set<string>();
+  const waiting = entries.filter(e => !out.has(e.email)).slice(0, PER_RUN);
   if (!waiting.length) return 0;
   const from = waiting.map(e => dayText(e.fromDate)).sort()[0]!;
   const until = waiting.map(e => dayText(e.untilDate)).sort().at(-1)!;
@@ -165,7 +188,7 @@ export async function offerTimes(db: PrismaClient, appointmentId: number): Promi
 /** The email about a time kept for somebody, claimed before it is sent. */
 async function tellOffers(db: PrismaClient, appointmentId?: number): Promise<void> {
   const rows = await db.waitlistEntry.findMany({
-    where: {told: false, offerUntil: {gt: new Date()}, ...(appointmentId ? {appointmentId} : {})},
+    where: {told: false, offerUntil: {gt: new Date()}, appointment: {paused: false}, ...(appointmentId ? {appointmentId} : {})},
     include: {appointment: {select: {title: true, texts: true, replyTo: true}}},
     orderBy: {id: 'asc'},
     take: 50,
@@ -212,7 +235,7 @@ export async function waitlistCleanup(db: PrismaClient): Promise<void> {
   await tellOffers(db);
   const services = await db.$queryRaw<{id: number}[]>`
     SELECT w."appointment_id" AS id FROM "waitlist_entries" w JOIN "appointments" a ON a."id" = w."appointment_id"
-    WHERE a."wait_min" > 0 AND a."status" = 'LIVE' AND (w."offer_until" IS NULL OR w."offer_until" <= now())
+    WHERE a."wait_min" > 0 AND a."status" = 'LIVE' AND NOT a."paused" AND (w."offer_until" IS NULL OR w."offer_until" <= now())
     GROUP BY 1 ORDER BY random() LIMIT 50`;
   for (const {id} of services) await offerTimes(db, id).catch((error: Error) => console.warn(`[waiting list] service ${id}: ${error.message}`));
 }

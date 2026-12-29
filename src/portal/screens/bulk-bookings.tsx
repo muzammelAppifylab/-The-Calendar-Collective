@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {formatWhen} from '../booking-shared';
 import {Button, Notice, useConfirm, useToast} from '../ui';
 import {refundNote} from './booking-pay';
+import {CancelEmail} from './cancel-email';
 
 const many = (n: number) => `${n} ${n === 1 ? 'booking' : 'bookings'}`;
 const DONE: Record<BulkAction, string> = {cancel: 'Cancelled', no_show: 'Marked', approve: 'Approved', decline: 'Declined'};
@@ -15,7 +16,7 @@ const DONE: Record<BulkAction, string> = {cancel: 'Cancelled', no_show: 'Marked'
  * Many bookings at once. `picked`: what is ticked, null while selecting is off. The bar offers only what fits every one of
  * them; the server checks each again and says which it left alone.
  */
-export function useBulk(rows: BookingAdminRow[] | undefined) {
+export function useBulk<T extends {id: number} = BookingAdminRow>(rows: T[] | undefined) {
   const shown = (rows ?? []).slice(0, L.bulk);
   const [on, setOn] = useState(false);
   const [ids, setIds] = useState<ReadonlySet<number>>(new Set());
@@ -42,7 +43,7 @@ export function useBulk(rows: BookingAdminRow[] | undefined) {
       }),
   };
 }
-export type Bulk = ReturnType<typeof useBulk>;
+export type Bulk<T extends {id: number} = BookingAdminRow> = ReturnType<typeof useBulk<T>>;
 
 type Left = {names: Map<number, string>; skipped: BulkAnswer['skipped']} | null;
 
@@ -53,19 +54,21 @@ export function useBulkAction() {
   const toast = useToast();
   const [left, setLeft] = useState<Left>(null);
   const run = useMutation({
-    mutationFn: (body: {ids: number[]; action: BulkAction; reason: string}) => bookingApi.bulkBookings(body),
+    mutationFn: (body: {ids: number[]; action: BulkAction; reason: string; emailClient?: boolean}) => bookingApi.bulkBookings(body),
     onSettled: () => queryClient.invalidateQueries({queryKey: ['bookings']}),
   });
   const ask = (rows: BookingAdminRow[], action: BulkAction, onDone?: () => void) => {
     const reachable = rows.filter(b => b.invitee.email).length;
     const told = `${reachable === 0 ? 'Nobody has an email address, so nobody is told' : `${reachable} ${reachable === 1 ? 'person' : 'people'} can be told by email`}`;
     let reason = '';
+    // Ticked: each service's own setting. Unticked: nobody is told.
+    let quiet = false;
     let answer: BulkAnswer | null = null;
     const paid = action === 'cancel' && rows.some(b => refundNote(b));
     const text: Record<BulkAction, {title: string; body: string; label: string}> = {
-      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${told}, if their service sends cancellation emails.${paid ? ' Whoever has paid is owed a refund: send it back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
+      cancel: {title: `Cancel ${many(rows.length)}?`, body: `${reachable ? 'Their times open up for others.' : `${told}.`}${paid ? ' Whoever has paid is owed a refund: send it back the way they paid.' : ''}`, label: `Cancel ${many(rows.length)}`},
       no_show: {title: `Mark ${many(rows.length)} as “didn’t come”?`, body: `${told}, if their service sends no-show emails.`, label: 'Mark them'},
-      approve: {title: `Approve ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `They are booked. ${told}.`, label: 'Approve'},
+      approve: {title: `Approve ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `They are booked, or, where the client pays after your yes, once they have paid. ${told}.`, label: 'Approve'},
       decline: {title: `Decline ${rows.length === 1 ? '1 request' : `${rows.length} requests`}?`, body: `Their times are free again. ${told}.`, label: 'Decline'},
     };
     void confirm({
@@ -79,13 +82,16 @@ export function useBulkAction() {
               <textarea id="bulk-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
             </span>
           )}
+          {action === 'cancel' && reachable > 0 && (
+            <CancelEmail many start hint={`${told}, if their service sends cancellation emails.`} owed={paid ? 'Whoever has paid is owed a refund, and won’t be told. Let them know yourself.' : null} onChange={on => (quiet = !on)} />
+          )}
         </>
       ),
       confirmLabel: text[action].label,
       pendingLabel: 'Working…',
       tone: action === 'approve' ? 'primary' : undefined,
       action: async () => {
-        answer = await run.mutateAsync({ids: rows.map(b => b.id), action, reason: reason.trim()});
+        answer = await run.mutateAsync({ids: rows.map(b => b.id), action, reason: reason.trim(), ...(quiet ? {emailClient: false} : {})});
       },
     }).then(ok => {
       if (!ok || !answer) return;

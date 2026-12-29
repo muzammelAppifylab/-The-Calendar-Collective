@@ -49,7 +49,7 @@ export async function noteUnfinished(db: PrismaClient, input: UnfinishedInput): 
     INSERT INTO "unfinished_bookings" AS u ("appointment_id", "email", "first_name", "last_name", "due_at", "locale")
     SELECT a."id", ${email}, ${input.firstName}, ${input.lastName}, now() + make_interval(hours => p."unfinished_hours"::int), ${input.locale ?? null}
     FROM "appointments" a JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
-    WHERE a."slug" = ${input.slug} AND a."status" = 'LIVE' AND NOT a."one_off"
+    WHERE a."slug" = ${input.slug} AND a."status" = 'LIVE' AND NOT a."paused" AND NOT a."one_off"
     ON CONFLICT ("appointment_id", "email") DO UPDATE SET "first_name" = excluded."first_name", "last_name" = excluded."last_name", "due_at" = excluded."due_at", "locale" = excluded."locale"
     WHERE u."sent_at" IS NULL
     RETURNING u."id"`;
@@ -66,10 +66,10 @@ export async function sendUnfinished(db: PrismaClient): Promise<number> {
       OR (u."sent_at" IS NULL AND (
         EXISTS (SELECT 1 FROM "bookings" b WHERE b."user_id" IS NULL AND b."email" = u."email" AND b."appointment_id" = u."appointment_id" AND b."created_at" >= u."created_at")
         OR EXISTS (SELECT 1 FROM "users" x JOIN "bookings" b ON b."user_id" = x."id" WHERE x."email" = u."email" AND b."appointment_id" = u."appointment_id" AND b."created_at" >= u."created_at")))`;
-  // Off again, or the service is closed: nothing is sent. The email's key is the row's, so a second run sends nothing new.
+  // Off again, or the service is closed or paused: nothing is sent. The email's key is the row's, so a second run sends nothing new.
   const due = await db.$queryRaw<Due[]>`
     SELECT u."id", u."email", u."first_name", u."locale", a."slug", a."title", a."texts" FROM "unfinished_bookings" u
-    JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE'
+    JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE' AND NOT a."paused"
     JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
     WHERE u."sent_at" IS NULL AND u."due_at" <= now() AND u."due_at" > now() - interval '20 hours'
       AND EXISTS (SELECT 1 FROM "email_consents" y WHERE y."email" = u."email" AND y."kind" = 'unfinished' AND y."stopped_at" IS NULL)

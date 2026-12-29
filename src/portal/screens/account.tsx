@@ -182,7 +182,8 @@ function EmailSection({viewer}: {viewer: Viewer}) {
   const needsPassword = usePasswordNeeded();
   const form = useForm(
     {email: '', password: ''},
-    {email: AUTH_RULES.email, password: needsPassword ? [rules.required('Enter your current password.')] : []}
+    {email: AUTH_RULES.email, password: needsPassword ? [rules.required('Enter your current password.')] : []},
+    {email: 'f-newEmail', password: 'f-emailPassword'}
   );
   const [sent, setSent] = useState<string | null>(null);
   const change = useMutation({
@@ -314,8 +315,8 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
   const status = useQuery(twoFactorQuery);
   const needsPassword = status.data?.hasPassword ?? true;
   const [setup, setSetup] = useState<{secret: string; uri: string; qr: string} | null>(null);
-  const passwordForm = useForm({password: ''}, {password: needsPassword ? [rules.required('Enter your current password.')] : []});
-  const codeForm = useForm({code: ''}, {code: [rules.required('Enter the 6-digit code from your app.')]});
+  const passwordForm = useForm({password: ''}, {password: needsPassword ? [rules.required('Enter your current password.')] : []}, {password: 'f-2faPassword'});
+  const codeForm = useForm({code: ''}, {code: [rules.required('Enter the 6-digit code from your app.')]}, {code: 'f-2faCode'});
   const refresh = () => queryClient.invalidateQueries({queryKey: ['account', 'two-factor']});
 
   const start = useMutation({
@@ -603,7 +604,8 @@ function DeleteSection() {
     {
       password: needsPassword ? [rules.required('Enter your current password.')] : [],
       confirm: [rules.required('Type DELETE to confirm.')],
-    }
+    },
+    {password: 'f-deletePassword', confirm: 'f-deleteConfirm'}
   );
   const remove = useMutation({
     mutationFn: (values: {password: string; confirm: string}) => read(api.auth['delete-account'].$post({json: values})),

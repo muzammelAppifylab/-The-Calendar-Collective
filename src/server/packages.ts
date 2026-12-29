@@ -3,6 +3,7 @@ import {formatDate} from '../lib/format';
 import type {Say} from '../lib/i18n/translate';
 import type {PrismaClient} from '../platform/db';
 import {english} from './client-language';
+import {memberVisitsBack} from './member-booking';
 
 /**
  * Prepaid visits (docs/API.md "Packages"). `client_packages.visits_left` is only ever changed in the statement that writes its
@@ -34,7 +35,8 @@ export const takeVisit = (id: number, userId: number, appointmentId: number, sta
 
 /**
  * CTEs `pkb` and `pku` for a statement that cancels the bookings in `source` (a CTE or subquery with "id"): each visit taken
- * from a package goes back to it, once. Not for a no-show, and not into a package whose payment went back.
+ * from a package goes back to it, once. Not for a no-show, and not into a package whose payment went back. `mub`: the same for
+ * a visit a membership included.
  */
 export const visitsBack = (source: Prisma.Sql): Prisma.Sql => Prisma.sql`
     pkb AS (
@@ -49,7 +51,7 @@ export const visitsBack = (source: Prisma.Sql): Prisma.Sql => Prisma.sql`
       FROM (SELECT "client_package_id" AS "id", count(*)::int AS "n" FROM pkb GROUP BY 1) g
       WHERE p."id" = g."id"
       RETURNING p."id"
-    )`;
+    ),${memberVisitsBack(source)}`;
 
 export interface MyVisits {
   id: number;

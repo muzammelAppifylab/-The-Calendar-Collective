@@ -34,11 +34,12 @@ import {
 } from '../queries';
 import {useMe, when} from '../shared';
 import {useHostChoices} from '../team-api';
-import {AnswerRequest} from './answer-request';
+import {AnswerRequest, WaitingToPay} from './answer-request';
 import {AskMove} from './ask-move';
 import {BookingCalendar} from './booking-calendar';
 import {ChangePlace, MessageClient, PLACE_WORDS} from './booking-client';
 import {CorrectEmail} from './booking-email';
+import {CancelEmail} from './cancel-email';
 import {PayAtLocation, paymentText, refundNote} from './booking-pay';
 import {BookingGuests, WhoCame} from './booking-guests';
 import {BookingRatingCard} from './ratings';
@@ -46,6 +47,7 @@ import {BookingVisits} from './booking-visits';
 import {BulkBar, BulkLeft, useBulk, useBulkAction} from './bulk-bookings';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
+import {BookingRecording} from './booking-recording';
 import {RoomsDrawer} from './rooms';
 import {MoveBooking, NewBooking} from './staff-booking';
 import {
@@ -102,7 +104,7 @@ const CANCEL_REASONS: Record<string, string> = {
   host: 'Cancelled by the host',
   payment_failed: 'The payment failed',
   payment_timeout: 'The payment was not finished in time',
-  paid_slot_taken: 'Paid after the hold ran out, and the time was taken',
+  paid_slot_taken: 'Paid too late: the hold had run out, and the time was taken or had begun',
   declined: 'The host declined the request',
   withdrawn: 'The client took the request back',
   not_answered: 'Nobody answered the request in time',
@@ -335,8 +337,8 @@ export function Bookings() {
     }).then(ok => ok && toast.success(`${b.invitee.name} can no longer book online.`));
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['bookings']});
-  const cancel = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelBooking(id, reason), onSuccess: refresh});
-  const cancelSession = useMutation({mutationFn: ({id, reason}: {id: number; reason: string}) => bookingApi.cancelSession(id, reason), onSuccess: refresh});
+  const cancel = useMutation({mutationFn: ({id, reason, emailClient}: {id: number; reason: string; emailClient?: boolean}) => bookingApi.cancelBooking(id, reason, emailClient), onSuccess: refresh});
+  const cancelSession = useMutation({mutationFn: ({id, reason, emailClient}: {id: number; reason: string; emailClient?: boolean}) => bookingApi.cancelSession(id, reason, emailClient), onSuccess: refresh});
   const attended = useMutation({mutationFn: (b: Row) => bookingApi.undoNoShow(b.id), onSuccess: (_answer, b) => {
     toast.success(`${b.invitee.name} is no longer marked as a no-show.`);
     return refresh();
@@ -354,43 +356,50 @@ export function Bookings() {
   const askCancel = (b: Row) => {
     // The optional reason (step 2.5): kept on the booking and sent to the client in their cancelled email.
     let reason = '';
+    // Left alone: as the service says.
+    let emailClient: boolean | undefined;
     void confirm({
       title: `Cancel ${b.invitee.name}'s booking?`,
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others, and the client is told if cancellation emails are on.`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. The time opens up for others.${b.invitee.email ? '' : ' The client has no email address, so tell them yourself.'}`}
           {refundNote(b) && ` ${refundNote(b)}`}
           <span className="field">
             <label htmlFor="staff-cancel-reason">Reason (optional, the client sees it)</label>
             <textarea id="staff-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
           </span>
+          {b.invitee.email && (
+            <CancelEmail start={b.appointment.notifyCancelled} owed={refundNote(b) && 'You will owe them a refund, and they won’t be told. Let them know yourself.'} onChange={on => (emailClient = on)} />
+          )}
         </>
       ),
       confirmLabel: 'Cancel booking',
       pendingLabel: 'Cancelling…',
-      action: () => cancel.mutateAsync({id: b.id, reason: reason.trim()}),
+      action: () => cancel.mutateAsync({id: b.id, reason: reason.trim(), emailClient}),
     }).then(ok => ok && toast.success(`Cancelled ${b.invitee.name}'s booking.`));
   };
 
   const askCancelSession = (b: Row) => {
     let reason = '';
+    let emailClient: boolean | undefined;
     let cancelled = 0;
     void confirm({
       title: 'Cancel the whole session?',
       body: (
         <>
-          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled, and told if cancellation emails are on. The time can then be booked again: add time off if nobody is there.`}
+          {`${b.appointment.title}, ${formatWhen(b.startsAt)}. Everyone booked on it is cancelled. The time can then be booked again: add time off if nobody is there.`}
           {b.priceKey && ' Whoever has paid is owed a refund: send it back the way they paid.'}
           <span className="field">
             <label htmlFor="session-cancel-reason">Reason (optional, everyone sees it)</label>
             <textarea id="session-cancel-reason" rows={2} maxLength={L.cancelNote} onChange={e => (reason = e.target.value)} />
           </span>
+          <CancelEmail many start={b.appointment.notifyCancelled} owed={b.priceKey || b.due ? 'Whoever has paid is owed a refund, and won’t be told. Let them know yourself.' : null} onChange={on => (emailClient = on)} />
         </>
       ),
       confirmLabel: 'Cancel the session',
       pendingLabel: 'Cancelling…',
       action: async () => {
-        ({cancelled} = await cancelSession.mutateAsync({id: b.id, reason: reason.trim()}));
+        ({cancelled} = await cancelSession.mutateAsync({id: b.id, reason: reason.trim(), emailClient}));
       },
     }).then(ok => ok && toast.success(`Cancelled ${cancelled} ${cancelled === 1 ? 'booking' : 'bookings'}.`));
   };
@@ -890,6 +899,7 @@ export function Bookings() {
         ) : (
           <div className="form-stack">
             {canManage && d.status === 'PENDING_APPROVAL' && <AnswerRequest key={`answer-${d.id}`} booking={d} onDone={() => setViewing(null)} />}
+            {canManage && d.payUntil && <WaitingToPay key={`unpaid-${d.id}`} booking={d} onDone={() => setViewing(null)} />}
             <DefinitionList
               items={[
                 {label: 'Client', value: d.invitee.name},
@@ -926,6 +936,7 @@ export function Bookings() {
             />
             <PayAtLocation key={`pay-${d.id}`} booking={d} canManage={canManage} />
             <BookingRatingCard booking={d} />
+            {d.recordingFor && <BookingRecording key={`recording-${d.id}`} booking={d} canSave={canManage} />}
             <WhoCame booking={d} canManage={canManage} onClient={came => (came ? attended.mutate(d) : askNoShow(d))} />
             {d.set && <BookingVisits key={`visits-${d.id}`} booking={d} canManage={canManage} />}
             <BookingGuests key={`guests-${d.id}`} booking={d} canManage={canManage} />

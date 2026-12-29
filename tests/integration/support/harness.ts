@@ -85,7 +85,11 @@ export interface FakeMeeting {
   status: 'scheduled' | 'live' | 'ended' | 'cancelled';
   startsAt: string | null;
   durationMinutes: number;
+  recording?: boolean;
 }
+/** What `GET /meetings/:id/recording` answers, by meeting (none: not recorded), and every playback asked of the platform's video. */
+export const meetingRecordings = new Map<number, {status: string; videoId?: string | null; deletesAfter?: string | null}>();
+export const playbacks: {videoId: string; viewer: Record<string, unknown>}[] = [];
 /** Every meetings call: method, path after `/meetings`, body. */
 export const meetingCalls: {method: string; path: string; body: Record<string, unknown> | null}[] = [];
 export const meetings = new Map<number, FakeMeeting>();
@@ -102,7 +106,7 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
   // As the platform answers: `available` stays true without a package, `blocked` says why nothing can start.
   if (method === 'GET' && path === '/usage' && meetingMode.current === 'needs_package') return json(200, {data: {available: true, blocked: 'needs_package', package: null, maxPeople: 1, maxMinutes: 300}});
   if (meetingMode.current === 'needs_package') return error(402, 'E_MEETING_NEEDS_PACKAGE');
-  const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: false, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
+  const full = (m: FakeMeeting) => ({...m, kind: 'meeting', maxParticipants: 4, recording: m.recording === true, heldMinutes: 0, usedMinutes: 0, liveAt: null, endedAt: null});
   if (method === 'POST' && path === '') {
     if (meetingCap.current !== null && Number(body?.maxParticipants ?? meetingCap.current) > meetingCap.current) return error(422, 'E_MEETING_TOO_MANY_PEOPLE');
     // A retried create with the same externalRef answers the same meeting.
@@ -116,12 +120,13 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
       status: 'scheduled',
       startsAt: typeof body?.startsAt === 'string' ? body.startsAt : null,
       durationMinutes: Number(body?.durationMinutes ?? 0),
+      recording: body?.recording === true,
     };
     meetings.set(meeting.id, meeting);
     return json(201, {data: {meeting: full(meeting)}});
   }
   if (method === 'GET' && path === '/usage') return json(200, {data: {available: true, blocked: null, package: null, maxPeople: meetingCap.current ?? 300, maxMinutes: 300}});
-  const match = /^\/(\d+)(\/[a-z]+)?$/.exec(path);
+  const match = /^\/(\d+)(\/[a-z/]+)?$/.exec(path);
   const meeting = match ? meetings.get(Number(match[1])) : undefined;
   if (!meeting) return error(404, 'E_MEETING_NOT_FOUND');
   const action = match![2] ?? '';
@@ -147,6 +152,14 @@ function fakeMeetings(method: string, path: string, body: Record<string, unknown
     if (meeting.status !== 'live') return error(409, meeting.status === 'scheduled' ? 'E_MEETING_NOT_LIVE' : 'E_MEETING_OVER');
     meeting.status = 'ended';
     return json(200, {data: {meeting: full(meeting), usedMinutes: 1}});
+  }
+  if (action === '/recording' || action === '/recording/save') {
+    const kept = meetingRecordings.get(meeting.id) ?? {status: 'none'};
+    if (method === 'POST') {
+      if (kept.status !== 'ready' && kept.status !== 'failed') return error(409, 'E_MEETING_RECORDING_NOT_READY');
+      Object.assign(kept, {status: 'saving', videoId: 'vid_abcdefgh'});
+    }
+    return json(200, {data: {recording: {durationMinutes: 30, deletesAfter: null, videoId: null, error: null, ...kept}}});
   }
   if (method === 'GET' && action === '') return json(200, {data: {meeting: full(meeting)}});
   return error(404, 'E_NOT_FOUND');
@@ -301,6 +314,12 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (meetingMode.current === 'down') throw new TypeError('fetch failed');
     return fakeMeetings(method, path, body);
   }
+  // The platform's video (`src/platform/video.ts`): playback links only.
+  const play = url.startsWith(`${PLATFORM}/api/site/v1/videos/`) && /\/videos\/(\w+)\/playback$/.exec(url);
+  if (play) {
+    playbacks.push({videoId: play[1]!, viewer: (JSON.parse(String(init?.body ?? '{}')) as {viewer: Record<string, unknown>}).viewer});
+    return new Response(JSON.stringify({data: {url: `https://video.example.test/${play[1]}/${playbacks.length}.m3u8`, expiresAt: new Date(Date.now() + 1800_000).toISOString(), kind: 'hls'}}), {status: 200});
+  }
   // File storage (`src/platform/files.ts`): uploads, the storage's own PUT, complete, links, delete.
   if (url.startsWith(`${PLATFORM}/api/site/v1/files`)) {
     const auth = new Headers(init?.headers).get('authorization');
@@ -416,6 +435,8 @@ export async function resetDatabase() {
   appEmailKeys.clear();
   meetingCalls.length = 0;
   meetings.clear();
+  meetingRecordings.clear();
+  playbacks.length = 0;
   meetingMode.current = 'ok';
   meetingCap.current = null;
   appEmailMode.current = 'ok';

@@ -8,6 +8,8 @@ import {
   APPOINTMENT_STATUSES,
   APPOINTMENT_VISIBILITIES,
   BOOKING_LAYOUTS,
+  RECORDING_FOR,
+  type RecordingFor,
   type BookingLayout,
   type AppointmentVisibility,
   type AppointmentAdmin,
@@ -56,10 +58,13 @@ import {APPROVAL_RULES, type ApprovalRule} from '../../lib/approval';
 import {TAG_LIMITS} from '../../lib/host-tags';
 import {DEFAULT_TEXTS} from '../../lib/automations';
 import {DEFAULT_LOCKS, MANAGED_LIMITS} from '../../lib/managed';
+import {parsePin, type Pin, PIN_PROBLEMS, pinText} from '../../lib/map-pin';
 import {bytesOf, choiceKey, type FieldRule, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, sameTexts, SERVICE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
+import {isLengthFilter, isPlaceFilter} from '../../lib/service-filters';
 import {slugify} from '../../lib/slug';
 import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
+import {type MemberRules, memberRulesOf, type MemberRulesInput, plansOf} from '../../lib/members';
 import {isPriced, keepOffered, type LengthPrice, PAY_WHERE, type PayWhere} from '../../lib/prices';
 import {START_HEADER} from '../../lib/routing';
 import {Prisma} from '../../generated/prisma/client';
@@ -69,6 +74,7 @@ import {cache} from '../../platform/cache';
 import type {PrismaClient} from '../../platform/db';
 import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
+import {memberColumns, memberSelect, parseMembers} from '../member-booking';
 import {sellingCatalogue} from '../payments/settings';
 import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
@@ -76,6 +82,7 @@ import {copyOf, managedNow, managedProblems, managedSelect, pushTemplate} from '
 import {type LiveMatch, matchOf, matchOption, matchSelect, narrow} from '../match';
 import {startedBy} from '../started';
 import {type Reach, readReachOf, reachesHost, reachOf, servicesOfWho} from '../reach';
+import {ofHost, ofLength, ofPlace} from '../service-filters';
 import {requireReadOr} from '../read-access';
 import {
   addDays,
@@ -106,7 +113,7 @@ import {
 import {awayNotice} from '../colleagues';
 import {BANNER_GONE, bannerFor, dropBanners} from './banners';
 import {loadBookingSettings} from './booking-settings';
-import {legacyLocation, legacySelect, locationsOf, locationsSelect, type StoredLocation} from '../locations';
+import {legacyLocation, legacySelect, locationsOf, locationsSelect, pinOf, type StoredLocation, withPin} from '../locations';
 import {type HostPlaces, hostPlaceSelect, ownKindsOf, parseHostPlaces} from '../pool-places';
 import {enqueueFrom, kickEffects} from '../effects';
 import {lockCalendars} from '../host-locks';
@@ -159,20 +166,29 @@ const RESERVED_SLUGS = new Set(['manage', 'coming', 'prices', 'sitemap', 'by-tok
 
 /** What a service says about its booking page, its links and its calendar entries: the same columns wherever it is read whole. */
 const pageSelect = {
+  windowWeekdays: true,
   bookingFrom: true,
   bookingUntil: true,
   lockTimezone: true,
   policyText: true,
+  paused: true,
+  pausedText: true,
   emailRule: true,
   emailDomains: true,
   hideAddress: true,
+  recordMeeting: true,
+  recordingFor: true,
+  roomPeople: true,
   calendarTitle: true,
   calendarText: true,
   replyTo: true,
   redirectDetails: true,
   requireAccount: true,
+  ...memberSelect,
   approval: true,
   approvalNoticeMin: true,
+  approveThenPay: true,
+  payWithinHours: true,
   offerTimes: true,
   holdMin: true,
   connectNow: true,
@@ -200,20 +216,29 @@ export const tripSelect = {fromDate: true, untilDate: true, timezone: true} as c
 export const tripOf = (t: {fromDate: Date; untilDate: Date; timezone: string}): Trip => ({from: dayOf(t.fromDate)!, until: dayOf(t.untilDate)!, timezone: t.timezone});
 
 const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) => ({
+  windowWeekdays: row.windowWeekdays,
   bookingFrom: dayOf(row.bookingFrom),
   bookingUntil: dayOf(row.bookingUntil),
   lockTimezone: row.lockTimezone,
   policyText: row.policyText,
+  paused: row.paused,
+  pausedText: row.pausedText,
   emailRule: row.emailRule as EmailRule,
   emailDomains: choicesOf(row.emailDomains),
   hideAddress: row.hideAddress,
+  recordMeeting: row.recordMeeting,
+  recordingFor: row.recordingFor as RecordingFor,
+  roomPeople: row.roomPeople,
   calendarTitle: row.calendarTitle,
   calendarText: row.calendarText,
   replyTo: row.replyTo,
   redirectDetails: row.redirectDetails,
   requireAccount: row.requireAccount,
+  members: memberRulesOf(row),
   approval: row.approval as ApprovalRule,
   approvalNoticeMin: row.approvalNoticeMin,
+  approveThenPay: row.approveThenPay,
+  payWithinHours: row.payWithinHours,
   offerTimes: row.offerTimes,
   holdMin: row.holdMin,
   connectNow: row.connectNow,
@@ -279,6 +304,8 @@ export interface LiveAppointment {
   /** The zone its hours are in: its schedule's when it links one, else its own. */
   timezone: string;
   bookingWindowDays: number;
+  /** `bookingWindowDays` counts Mondays to Fridays, in `timezone`. */
+  windowWeekdays: boolean;
   minNoticeMin: number;
   capacity: number;
   confirmationRedirectUrl: string | null;
@@ -291,17 +318,28 @@ export interface LiveAppointment {
   bookingUntil: string | null;
   lockTimezone: boolean;
   policyText: string;
+  /** Clients can't book it for now (its page says so). An entry cached before there was such a thing has none. */
+  paused: boolean;
+  pausedText: string;
   emailRule: EmailRule;
   emailDomains: string[];
   hideAddress: boolean;
+  recordMeeting: boolean;
+  recordingFor: RecordingFor;
+  roomPeople: number | null;
   calendarTitle: string;
   calendarText: string;
   /** Where a client’s reply to its emails goes; never public. Null: the site’s contact address. */
   replyTo: string | null;
   redirectDetails: boolean;
   requireAccount: boolean;
+  /** Whose memberships may book it, or include it (member-booking.ts); null = nothing about members. */
+  members: MemberRules | null;
   approval: ApprovalRule;
   approvalNoticeMin: number;
+  /** Read with `approvesThenPays`: it means nothing without a price paid online. */
+  approveThenPay: boolean;
+  payWithinHours: number;
   offerTimes: number;
   holdMin: number;
   /** Clients may ask to talk to whoever is free now (connect.ts). */
@@ -378,8 +416,8 @@ export interface LivePoolHost {
   key?: string;
 }
 
-/** `v37`: entries from before a service had texts in other languages are never read again (they expire in a day). */
-const cacheKey = (slug: string) => `appointment:slug:v37:${slug}`;
+/** `v38`: entries from before a service had rules for members are never read again (they expire in a day). */
+const cacheKey = (slug: string) => `appointment:slug:v38:${slug}`;
 
 /**
  * Clears the cached public view of every appointment `where` matches (the availability schedule they
@@ -554,7 +592,7 @@ export async function groupsOf(db: PrismaClient, appointmentId: number, hostIds:
 
 /**
  * `loadLiveAppointment` for a booking or a move (docs/agent/cache.md: a wrong price at checkout, or a removed thing
- * still taking bookings, is not "harmless while old"): the cached rules, with LIVE and the price keys read fresh from
+ * still taking bookings, is not "harmless while old"): the cached rules, with LIVE, paused and the price keys read fresh from
  * the row beside them (one small query, in parallel). A clear that missed (a failed `del`) can't take a booking
  * on an unpublished appointment, or book a now-paid one free; the stale entry is cleared on the way.
  * Null too when its host has left (`hostGone`). `forStaff`: moving a booking it already has, so neither a host who left nor
@@ -566,7 +604,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     loadLiveAppointment(db, slug),
     db.appointment.findFirst({
       where: {slug, status: 'LIVE'},
-      select: {id: true, payWhere: true, ...priceSelect},
+      select: {id: true, payWhere: true, paused: true, ...memberSelect, ...priceSelect},
     }),
   ]);
   if (!cached || !fresh || fresh.id !== cached.id) {
@@ -574,7 +612,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     return !fresh && o.forStaff ? readAppointment(db, slug, ['DRAFT']) : null;
   }
   if (cached.hostGone && !o.forStaff) return null;
-  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh), payWhere: fresh.payWhere as PayWhere};
+  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh), payWhere: fresh.payWhere as PayWhere, paused: fresh.paused, members: memberRulesOf(fresh)};
 }
 
 /** A row's limits (a service's, or a host's) as the slot rules take them. */
@@ -608,6 +646,7 @@ export const slotRulesOf = (a: LiveAppointment, durationMin = a.durationMin): Sl
   capacity: a.capacity,
   minNoticeMin: a.minNoticeMin,
   bookingWindowDays: a.bookingWindowDays,
+  windowWeekdays: a.windowWeekdays,
   bookingFrom: a.bookingFrom,
   bookingUntil: a.bookingUntil,
   timezone: a.timezone,
@@ -830,16 +869,18 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     tag: a.tag ?? null,
     title: a.title,
     description: a.description,
-    ...textsOf(a.texts, ['title', 'description', 'policyText']),
+    ...textsOf(a.texts, ['title', 'description', 'policyText', ...(a.paused ? ['pausedText'] : [])]),
     durationMin: a.durationMin,
     durationOptions: a.durationOptions,
     // Only an address, unless it is kept for people who booked: never the host's link or number.
     locations: a.locations.map((l, position) =>
-      l.kind === 'IN_PERSON' && (a.hideAddress || hasOwnPlace(a, l.kind)) ? {position, kind: l.kind, value: null, later: true} : {position, kind: l.kind, value: l.kind === 'IN_PERSON' ? l.value : null}
+      l.kind === 'IN_PERSON' && (a.hideAddress || hasOwnPlace(a, l.kind)) ? {position, kind: l.kind, value: null, later: true} : {position, kind: l.kind, value: l.kind === 'IN_PERSON' ? l.value : null, ...(l.kind === 'IN_PERSON' && l.value && l.pin ? {pin: l.pin} : {})}
     ),
     timezone: a.timezone,
     capacity: a.capacity,
     bookingWindowDays: a.bookingWindowDays,
+    // An entry cached before this existed has none.
+    windowWeekdays: a.windowWeekdays ?? false,
     minNoticeMin: a.minNoticeMin,
     host: hostOnPage(a),
     assignment: a.assignment ?? 'SINGLE',
@@ -858,6 +899,8 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     // Said by the page's own read, which asks whether a reminder goes to its clients.
     textReminder: false,
     guestBookingAllowed: guestMayBook(a, settings),
+    // Their names only. What a membership includes means nothing on a service nobody pays for.
+    members: a.members && (a.members.only || isPriced(a)) ? {...a.members, free: a.members.free && isPriced(a), plans: a.members.plans.map(p => p.name)} : null,
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
     allowCancel: a.allowCancel,
@@ -865,9 +908,12 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     bookingFrom: a.bookingFrom,
     bookingUntil: a.bookingUntil,
     lockTimezone: a.lockTimezone,
+    recorded: Boolean(a.recordMeeting) && a.locations.some(l => l.kind === 'PLATFORM_MEETING'),
     policyText: a.policyText,
+    paused: a.paused === true,
+    pausedText: a.paused ? a.pausedText : '',
     bannerUrl: a.bannerUrl,
-    approval: isPriced(a) ? 'OFF' : a.approval,
+    approval: approvesThenPays(a) ? 'ALWAYS' : isPriced(a) ? 'OFF' : a.approval,
     approvalNoticeMin: a.approvalNoticeMin,
     offerTimes: offersAllowed(a),
     holdMin: a.holdMin,
@@ -878,19 +924,22 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
   };
 }
 
+/** Paid online, and only after its host said yes (approve-pay.ts). */
+export const approvesThenPays = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'approveThenPay'>) => a.approveThenPay && a.payWhere === 'ONLINE' && isPriced(a);
+
 /** Somebody without an account may book it: the site and the service allow it, and, when it is paid online, paying as a guest too. */
-export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'requireAccount'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
-  s.guestBookingEnabled && !a.requireAccount && (!isPriced(a) || a.payWhere === 'LOCATION' || s.guestPayEnabled);
+export const guestMayBook = (a: Pick<LiveAppointment, 'priceKeys' | 'lengthPrices' | 'payWhere' | 'requireAccount' | 'members'>, s: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>) =>
+  s.guestBookingEnabled && !a.requireAccount && !a.members?.only && (!isPriced(a) || a.payWhere === 'LOCATION' || s.guestPayEnabled);
 
 /**
  * "Connect now" is offered: one host talks to one client, free of charge, in the site's own room, without signing in first.
  * Whether anybody is there is asked each time (connect.ts).
  */
 export const connectAllowed = (a: LiveAppointment, s: Pick<BookingSettings, 'guestBookingEnabled'>) =>
-  a.connectNow && !a.oneOff && !a.match && s.guestBookingEnabled && !a.requireAccount && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.assignment !== 'FIXED_ROTATING' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
+  a.connectNow && !a.paused && !a.oneOff && !a.match && s.guestBookingEnabled && !a.requireAccount && !a.members?.only && !isPriced(a) && a.capacity === 1 && a.assignment !== 'COLLECTIVE' && a.assignment !== 'FIXED_ROTATING' && a.locations.some(l => l.kind === 'PLATFORM_MEETING');
 
 /** Minutes a time is kept for the first who waits; 0 = no waiting list. None where clients choose who joins, or their answer picks the host: nobody knows yet whose time to keep. */
-export const waitOf = (a: LiveAppointment): number => (a.oneOff || a.match || chooseOf(a) ? 0 : a.waitMin);
+export const waitOf = (a: LiveAppointment): number => (a.paused || a.oneOff || a.match || chooseOf(a) ? 0 : a.waitMin);
 
 /** How many times a client may offer at once (0 = one time only): never on a paid service or a group session. */
 export const offersAllowed = (a: Pick<LiveAppointment, 'offerTimes' | 'priceKeys' | 'lengthPrices' | 'capacity'>) => (isPriced(a) || a.capacity > 1 ? 0 : a.offerTimes);
@@ -942,6 +991,7 @@ export interface AppointmentInput {
   bufferAfterMin?: number;
   timezone?: string;
   bookingWindowDays?: number;
+  windowWeekdays?: boolean;
   minNoticeMin?: number;
   capacity?: number;
   confirmationRedirectUrl?: string | null;
@@ -962,16 +1012,24 @@ export interface AppointmentInput {
   bookingDates?: {from: string; until: string} | null;
   lockTimezone?: boolean;
   policyText?: string;
+  paused?: boolean;
+  pausedText?: string;
   emailRule?: EmailRule;
   emailDomains?: string[];
   hideAddress?: boolean;
+  recordMeeting?: boolean;
+  recordingFor?: RecordingFor;
+  roomPeople?: number | null;
   calendarTitle?: string;
   calendarText?: string;
   replyTo?: string | null;
   redirectDetails?: boolean;
   requireAccount?: boolean;
+  members?: MemberRulesInput | null;
   approval?: ApprovalRule;
   approvalNoticeMin?: number;
+  approveThenPay?: boolean;
+  payWithinHours?: number;
   offerTimes?: number;
   holdMin?: number;
   connectNow?: boolean;
@@ -1014,7 +1072,7 @@ export interface AppointmentInput {
 /**
  * Locations as sent (`[{kind, value}]`, 1 to `locations`), checked: an address (1 to 300 characters), the
  * host's number (E.164, stored as `+442079460000`), the host's https link; the invitee's number and a
- * platform meeting take no value. Each once; at most one platform meeting and one "invitee's number". Pure.
+ * platform meeting take no value. An address may have a `pin`: {lat, lng}, or text `parsePin` reads. Each once; at most one platform meeting and one "invitee's number". Pure.
  */
 export function parseLocations(raw: unknown, fields: Fields): StoredLocation[] | undefined {
   if (!Array.isArray(raw) || raw.length < 1 || raw.length > L.locations) {
@@ -1030,12 +1088,23 @@ export function parseLocations(raw: unknown, fields: Fields): StoredLocation[] |
     }
     const given = typeof item?.value === 'string' ? item.value.trim() : '';
     let value: string | null = null;
+    let pin: Pin | undefined;
     if (kind === 'IN_PERSON') {
       if (!given || given.length > L.locationText) {
         fields.locations = `Add the address for an in-person location (at most ${L.locationText} characters).`;
         return undefined;
       }
       value = given;
+      const sent = item?.pin as {lat?: unknown; lng?: unknown} | string | null | undefined;
+      if (sent !== undefined && sent !== null && sent !== '') {
+        const at = typeof sent === 'object' ? (typeof sent.lat === 'number' && typeof sent.lng === 'number' ? pinText({lat: sent.lat, lng: sent.lng}) : '') : String(sent);
+        const read = parsePin(at);
+        if ('problem' in read) {
+          fields.locations = `Map pin: ${PIN_PROBLEMS[read.problem]}`;
+          return undefined;
+        }
+        pin = read.pin;
+      }
     } else if (kind === 'PHONE_HOST') {
       value = normalizePhone(given);
       if (!value) {
@@ -1049,7 +1118,7 @@ export function parseLocations(raw: unknown, fields: Fields): StoredLocation[] |
         return undefined;
       }
     }
-    out.push({kind, value});
+    out.push({kind, value, ...(pin ? {pin} : {})});
   }
   if (new Set(out.map(l => `${l.kind}|${l.value ?? ''}`)).size !== out.length) {
     fields.locations = 'Add each location once.';
@@ -1233,6 +1302,14 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
  * The pool rules that span fields, on what the appointment WILL be (stored values merged with the
  * edit): a pooled appointment is one-to-one and needs an active host; a one-host one has no pool.
  */
+/** A room with a limit of its own still takes everybody booked at one time and their hosts. Pure. */
+export const roomProblem = (roomPeople: number | null | undefined, capacity: number, hosts: number): Fields | null =>
+  roomPeople && roomPeople < capacity + hosts ? {roomPeople: `Allow at least ${capacity + hosts} people: ${capacity === 1 ? 'the client' : `${capacity} seats`} and ${hosts === 1 ? 'the host' : `${hosts} hosts`}.`} : null;
+
+/** How many hosts are in the room at once. */
+export const roomHosts = (assignment: Assignment, hosts: readonly {fixed?: boolean}[]): number =>
+  assignment === 'COLLECTIVE' ? Math.max(1, hosts.length) : assignment === 'FIXED_ROTATING' ? hosts.filter(h => h.fixed).length + 1 : 1;
+
 export function poolProblems(assignment: Assignment, capacity: number, hosts: readonly {active: boolean; fixed?: boolean}[], hostsSent: boolean): Fields {
   const fields: Fields = {};
   if (assignment === 'SINGLE') {
@@ -1253,6 +1330,7 @@ export const SERVICE_TEXT_RULES = {
   title: {max: L.title},
   description: {max: L.description, long: true},
   policyText: {max: L.policyText, long: true},
+  pausedText: {max: L.pausedText, long: true},
   calendarTitle: {max: L.calendarTitle},
   calendarText: {max: L.calendarText, long: true},
   matchText: {max: TAG_LIMITS.nobodyText, long: true},
@@ -1385,6 +1463,9 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     const w = L.bookingWindowDays;
     input.bookingWindowDays = int('bookingWindowDays', w.min, w.max, `People can book ${w.min} to ${w.max} days ahead.`, w.default);
   }
+  if (need('windowWeekdays')) input.windowWeekdays = bool('windowWeekdays', false);
+  // One of the two alone is checked against the other as stored, in the edit itself.
+  if (tooManyWeekdays(input)) fields.bookingWindowDays = TOO_MANY_WEEKDAYS;
   if (need('minNoticeMin')) {
     const n = L.minNoticeMin;
     input.minNoticeMin = int('minNoticeMin', n.min, n.max, `Minimum notice is 0 to ${n.max} minutes.`, n.default);
@@ -1439,7 +1520,21 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     else if (daysBetween(from, until) >= L.bookingRangeDays) fields.bookingUntil = 'Choose dates at most a year apart.';
     else input.bookingDates = {from, until};
   }
-  for (const key of ['lockTimezone', 'hideAddress', 'redirectDetails', 'requireAccount'] as const) if (has(key)) input[key] = bool(key, false);
+  for (const key of ['lockTimezone', 'paused', 'hideAddress', 'redirectDetails', 'requireAccount'] as const) if (has(key)) input[key] = bool(key, false);
+  if (has('members')) {
+    const members = parseMembers(v.members);
+    if (members && 'error' in members) fields.members = members.error;
+    else input.members = members;
+  }
+  if (has('recordMeeting')) input.recordMeeting = bool('recordMeeting', false);
+  if (has('recordingFor')) {
+    if ((RECORDING_FOR as readonly unknown[]).includes(v.recordingFor)) input.recordingFor = v.recordingFor as RecordingFor;
+    else fields.recordingFor = 'Choose who can watch the recording.';
+  }
+  if (has('roomPeople')) {
+    const n = L.roomPeople;
+    input.roomPeople = optionalInt('roomPeople', n.min, n.max, `A room takes ${n.min} to ${n.max} people, or leave it empty.`);
+  }
   if (has('approval')) {
     if ((APPROVAL_RULES as readonly unknown[]).includes(v.approval)) input.approval = v.approval as ApprovalRule;
     else fields.approval = 'Choose when you approve bookings.';
@@ -1447,6 +1542,11 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   if (has('approvalNoticeMin')) {
     const n = L.approvalNoticeMin;
     input.approvalNoticeMin = int('approvalNoticeMin', n.min, n.max, 'Choose between 1 hour and 30 days.', n.default);
+  }
+  if (has('approveThenPay')) input.approveThenPay = bool('approveThenPay', false);
+  if (has('payWithinHours')) {
+    if ((L.payWithinHours as readonly unknown[]).includes(v.payWithinHours)) input.payWithinHours = v.payWithinHours as number;
+    else fields.payWithinHours = 'Choose how long clients have to pay.';
   }
   if (has('offerTimes')) {
     const n = L.offerTimes;
@@ -1466,7 +1566,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     if ((PAY_WHERE as readonly unknown[]).includes(v.payWhere)) input.payWhere = v.payWhere as PayWhere;
     else fields.payWhere = 'Choose where clients pay.';
   }
-  for (const [key, what] of [['policyText', 'A policy'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
+  for (const [key, what] of [['policyText', 'A policy'], ['pausedText', 'This text'], ['calendarTitle', 'A calendar title'], ['calendarText', 'A calendar text']] as const) {
     if (has(key)) input[key] = v[key] === null ? '' : text(key, L[key], 0, `${what} needs at most ${L[key]} characters.`);
   }
   if (has('replyTo')) {
@@ -1665,6 +1765,9 @@ const listQuery = validator('query', value => ({
   before: typeof value.before === 'string' ? value.before : '',
   status: typeof value.status === 'string' && (APPOINTMENT_STATUSES as readonly string[]).includes(value.status) ? value.status : '',
   type: typeof value.type === 'string' && value.type === ONE_OFF ? ONE_OFF : '',
+  hostId: typeof value.hostId === 'string' ? value.hostId : '',
+  length: isLengthFilter(value.length) ? value.length : null,
+  place: isPlaceFilter(value.place) ? value.place : null,
   search: typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '',
 }));
 
@@ -1747,6 +1850,7 @@ const summarySelect = {
   assignment: true,
   updatedAt: true,
   oneOff: true,
+  paused: true,
   waitMin: true,
   // The payment plans, in the same query (a join).
   ...priceSelect,
@@ -1771,6 +1875,7 @@ type SummaryRow = {
   assignment: string;
   updatedAt: Date;
   oneOff: boolean;
+  paused: boolean;
   waitMin: number;
   prices: {priceKey: string}[];
   lengthPrices: {durationMin: number; priceKey: string}[];
@@ -1792,6 +1897,7 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   assignment: row.assignment as Assignment,
   updatedAt: row.updatedAt.toISOString(),
   oneOff: row.oneOff,
+  paused: row.paused,
   waitMin: row.waitMin,
   priceKeys: row.prices.map(p => p.priceKey),
   lengthPrices: lengthPricesOf(row),
@@ -1998,6 +2104,7 @@ export function scalarData(input: AppointmentInput) {
     questions: _q,
     priceKeys: _p,
     lengthPrices: _lp,
+    members: _m,
     hosts: _h,
     combos: _c,
     reminderMin: _r,
@@ -2016,7 +2123,7 @@ export function scalarData(input: AppointmentInput) {
 }
 
 /** Locations as stored (`position` = their order). */
-const locationRows = (list: readonly StoredLocation[]) => list.map((l, position) => ({position, kind: l.kind, value: LOCATION_HAS_VALUE.has(l.kind) ? l.value : null}));
+const locationRows = (list: readonly StoredLocation[]) => list.map((l, position) => ({position, kind: l.kind, value: LOCATION_HAS_VALUE.has(l.kind) ? l.value : null, pinLat: l.pin?.lat ?? null, pinLng: l.pin?.lng ?? null}));
 
 /**
  * Another appointment has this address: a duplicate on `appointments_slug_key` itself, told apart by the
@@ -2082,6 +2189,7 @@ const editSelect = {
   slug: true,
   hostId: true,
   assignment: true,
+  paused: true,
   rrMode: true,
   pool: {select: {userId: true, priority: true, share: true, fixed: true, ...hostPlaceSelect, active: true}, take: L.poolHosts},
   weeklyHours: adminSelect.weeklyHours,
@@ -2098,6 +2206,8 @@ const editSelect = {
   locations: locationsSelect,
   bannerFileId: true,
   groupId: true,
+  bookingWindowDays: true,
+  windowWeekdays: true,
   texts: true,
 } satisfies Prisma.AppointmentSelect;
 
@@ -2111,9 +2221,13 @@ function poolPlan(input: AppointmentInput, stored: {assignment: string; rrMode: 
   return {assignment, rrMode: input.rrMode ?? (stored.rrMode as RrMode), pool: assignment === 'SINGLE' ? [] : (input.hosts ?? stored.pool).map(h => ({...h, fixed: assignment === 'FIXED_ROTATING' && h.fixed}))};
 }
 
+/** Weekdays reach further than calendar days: fewer of them fit in the year anything is bookable. */
+const tooManyWeekdays = (a: {windowWeekdays?: boolean; bookingWindowDays?: number}) => Boolean(a.windowWeekdays) && (a.bookingWindowDays ?? 0) > L.windowWeekdays;
+const TOO_MANY_WEEKDAYS = `People can book 1 to ${L.windowWeekdays} weekdays ahead.`;
+
 /** Why an edit's transaction was given up (rolled back): the appointment is gone, or the new host is busy. */
 class EditRefused extends Error {
-  constructor(readonly reason: 'gone' | 'host_busy' | 'managed' | 'texts') {
+  constructor(readonly reason: 'gone' | 'host_busy' | 'managed' | 'texts' | 'weekdays') {
     super(reason);
   }
 }
@@ -2245,6 +2359,15 @@ export async function limitsHost(c: Context, db: PrismaClient, asked: number | u
 
 const hostLimitsOf = (hostId: number, row: LimitFields | null): HostLimits => ({hostId, ...limitFieldsOf(row)});
 
+/** Why a service can't be deleted, one at a time or many at once (`bulk-services.ts`): what it is, or its bookings (their history stays). */
+export const HAS_BOOKINGS = problem('has_bookings', 'This appointment has bookings, so it cannot be deleted. Set it to Draft to hide it.');
+export const undeletable = (row: {isTemplate: boolean; templateId: number | null}) =>
+  row.isTemplate
+    ? problem('template', 'Delete a template in Templates: its copies are looked after there.')
+    : row.templateId
+      ? problem('managed', 'Your admin gave this service to its host. Set it to Draft to hide it, or take the host off the template.')
+      : null;
+
 export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
   .get('/prices', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -2284,13 +2407,17 @@ export const appointmentRoutes = new Hono()
   })
 
   .get('/manage', listQuery, withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
-    const {before, status, type, search} = c.req.valid('query');
+    const {before, status, type, hostId, length, place, search} = c.req.valid('query');
     const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const host = idOf(hostId);
+    // Somebody they don't look after is a 404, as for a host's limits (no oracle).
+    if (hostId && (!host || !reachesHost(reach, host))) return c.json(problem('not_found', 'No such host.'), 404);
     const cursor = idOf(before);
     const rows = await c.var.db.appointment.findMany({
       select: summarySelect,
       where: {
-        ...servicesOfWho(reach),
+        // Each may be an OR of its own: all of them must hold.
+        AND: [servicesOfWho(reach), ...(host ? [ofHost(host)] : []), ...(length ? [ofLength(length)] : []), ...(place ? [ofPlace(place)] : [])],
         // Templates have their own list (`routes/managed.ts`).
         isTemplate: false,
         ...(cursor ? {id: {lt: cursor}} : {}),
@@ -2341,13 +2468,15 @@ export const appointmentRoutes = new Hono()
     if (hostId !== null && !reachesHost(reach, hostId)) return forbidden(c);
     const pooling = poolProblems(input.assignment!, input.capacity!, input.hosts ?? [], input.hosts !== undefined);
     if (Object.keys(pooling).length) return c.json(invalid(pooling), 422);
+    const small = roomProblem(input.roomPeople, input.capacity!, roomHosts(input.assignment!, input.hosts ?? []));
+    if (small) return c.json(invalid(small), 422);
     const durations = durationPlan(input, {durationMin: input.durationMin!, options: []}, input.capacity!);
     if ('fields' in durations) return c.json(invalid(durations.fields), 422);
     const wrongLengths = lengthPriceProblem(input.lengthPrices, durationsOf(durations));
     if (wrongLengths) return c.json(invalid(wrongLengths), 422);
     const wordy = tooManyTexts(input.texts, input.questions ?? []);
     if (wordy) return c.json(invalid(wordy), 422);
-    const [combos, host, prices, scheduleOk, people, banner, group] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner, group, members] = await Promise.all([
       comboProblem(db, input.combos, hostId, 0),
       hostId === null || hostId === me ? Promise.resolve({id: me}) : db.user.findFirst({where: {id: hostId, status: 'active'}, select: {id: true}}),
       checkPrices(db, c.req.url, input),
@@ -2355,6 +2484,7 @@ export const appointmentRoutes = new Hono()
       input.assignment !== 'SINGLE' ? poolPeople(db, input.hosts ?? [], reach) : null,
       bannerFor(db, input.bannerFileId, me, null),
       groupChange(db, reach, null, input.groupId),
+      memberColumns(db, c.req.url, input.members, []),
     ]);
     if (group === 'forbidden') return forbidden(c);
     if (group) return c.json(invalid({groupId: group}), 422);
@@ -2366,12 +2496,15 @@ export const appointmentRoutes = new Hono()
     if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
+    if ('unavailable' in members) return c.json(invalid({members: members.unavailable}), 422);
+    if ('field' in members) return c.json(invalid({members: members.field}), 422);
 
     const base = input.slug ?? slugify(input.title!);
     const startSlug = RESERVED_SLUGS.has(base) ? `${base}-1` : base;
     const reminders = startingReminders(input);
     const data = {
       ...scalarData(input),
+      ...members.data,
       ...banner,
       title: input.title!,
       ...(input.texts ? {texts: mergeTexts({}, input.texts)} : {}),
@@ -2421,10 +2554,12 @@ export const appointmentRoutes = new Hono()
             assignment: true,
             rrMode: true,
             capacity: true,
+            roomPeople: true,
             pool: editSelect.pool,
             prices: adminSelect.prices,
             lengthPrices: adminSelect.lengthPrices,
             bannerFileId: true,
+            memberPlans: true,
             oneOff: true,
             ...managedSelect,
           },
@@ -2445,7 +2580,7 @@ export const appointmentRoutes = new Hono()
       const text = l.locationText !== undefined ? l.locationText : current.kind === 'IN_PERSON' ? current.value : null;
       const link = l.meetingUrl !== undefined ? l.meetingUrl : current.kind === 'LINK' ? current.value : null;
       if (kind === 'IN_PERSON' && !text) return c.json(invalid({locationText: 'Add the address for an in-person appointment.'}), 422);
-      locations = [legacyLocation({locationKind: kind, locationText: text, meetingUrl: link})];
+      locations = [withPin(legacyLocation({locationKind: kind, locationText: text, meetingUrl: link}), locationsOf(found))];
     }
     const storedOptions = Array.isArray(found.durationOptions) && found.durationOptions.length ? durationsOf(found) : [];
     const durations = durationPlan(input, {durationMin: found.durationMin, options: storedOptions}, input.capacity ?? found.capacity);
@@ -2457,13 +2592,15 @@ export const appointmentRoutes = new Hono()
     const planned = poolPlan(input, found);
     const pooling = poolProblems(planned.assignment, input.capacity ?? found.capacity, planned.pool, input.hosts !== undefined);
     if (Object.keys(pooling).length) return c.json(invalid(pooling), 422);
+    const small = roomProblem(input.roomPeople === undefined ? found.roomPeople : input.roomPeople, input.capacity ?? found.capacity, roomHosts(planned.assignment, planned.pool));
+    if (small) return c.json(invalid(small), 422);
 
     // A linked schedule must be the (new) host's: checked when either changes.
     const hostChanged = input.hostId !== undefined && input.hostId !== found.hostId;
     const scheduleId = input.scheduleId !== undefined ? input.scheduleId : found.scheduleId;
     const checkSchedule = hostChanged || (input.scheduleId !== undefined && input.scheduleId !== found.scheduleId);
     const newPrices = input.priceKeys !== undefined && !sameRows(found.prices.map(p => p.priceKey), input.priceKeys, k => [k], true);
-    const [combos, host, prices, scheduleOk, people, banner, group] = await Promise.all([
+    const [combos, host, prices, scheduleOk, people, banner, group, members] = await Promise.all([
       comboProblem(db, input.combos, input.hostId ?? found.hostId, found.id),
       input.hostId === undefined || input.hostId === found.hostId || input.hostId === me
         ? Promise.resolve({id: 0})
@@ -2477,6 +2614,7 @@ export const appointmentRoutes = new Hono()
       input.hosts && planned.assignment !== 'SINGLE' ? poolPeople(db, input.hosts, reach, found.pool) : null,
       bannerFor(db, input.bannerFileId, me, found.bannerFileId),
       groupChange(db, reach, found.groupId, input.groupId),
+      memberColumns(db, c.req.url, input.members, plansOf(found.memberPlans)),
     ]);
     if (group === 'forbidden') return forbidden(c);
     if (group) return c.json(invalid({groupId: group}), 422);
@@ -2488,6 +2626,8 @@ export const appointmentRoutes = new Hono()
     if (!scheduleOk) return c.json(invalid({scheduleId: NOT_HOSTS_SCHEDULE}), 422);
     if (prices?.unavailable) return c.json(problem('payments_unavailable', prices.unavailable), 503);
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
+    if ('unavailable' in members) return c.json(invalid({members: members.unavailable}), 422);
+    if ('field' in members) return c.json(invalid({members: members.field}), 422);
 
     let saved;
     try {
@@ -2501,6 +2641,7 @@ export const appointmentRoutes = new Hono()
         // A part locked, or a copy let go, while this was being saved.
         const link = found.isTemplate || found.templateId ? await managedNow(tx, fresh.id) : null;
         if (link && Object.keys(managedProblems(link, {...input}, fresh)).length) throw new EditRefused('managed');
+        if (tooManyWeekdays({windowWeekdays: input.windowWeekdays ?? fresh.windowWeekdays, bookingWindowDays: input.bookingWindowDays ?? fresh.bookingWindowDays})) throw new EditRefused('weekdays');
         const {assignment, rrMode, pool} = poolPlan(input, fresh);
         // Round robin's counts start over when the pool's people (or who is on) change, or the mode or the
         // assignment does (`poolChanged`); a new priority alone keeps them.
@@ -2553,7 +2694,7 @@ export const appointmentRoutes = new Hono()
           ...(!sameRows(lengthPricesOf(fresh), keepOffered(input.lengthPrices ?? lengthPricesOf(fresh), lengths), p => [p.minutes, p.priceKey])
             ? {lengthPrices: {deleteMany: {}, create: lengthPriceRows(keepOffered(input.lengthPrices ?? lengthPricesOf(fresh), lengths))}}
             : {}),
-          ...(locations !== undefined && !sameRows(fresh.locations, locationRows(locations), l => [l.kind, l.value ?? null], true)
+          ...(locations !== undefined && !sameRows(fresh.locations, locationRows(locations), l => [l.kind, l.value ?? null, pinOf(l)], true)
             ? {locations: {deleteMany: {}, create: locationRows(locations)}}
             : {}),
           ...(input.combos !== undefined && !sameRows(fresh.combos.map(x => x.otherId), input.combos, id => [id], true)
@@ -2567,6 +2708,7 @@ export const appointmentRoutes = new Hono()
           where: {id: fresh.id},
           data: {
             ...scalarData(input),
+            ...members.data,
             ...(texts ? {texts} : {}),
             ...banner,
             durationMin: durations.durationMin,
@@ -2583,6 +2725,7 @@ export const appointmentRoutes = new Hono()
       });
     } catch (error) {
       if (error instanceof EditRefused && error.reason === 'managed') return c.json(problem('changed', 'Your admin just changed what is the same for everybody. Reload the page and try again.'), 409);
+      if (error instanceof EditRefused && error.reason === 'weekdays') return c.json(invalid({bookingWindowDays: TOO_MANY_WEEKDAYS}), 422);
       if (error instanceof EditRefused && error.reason === 'texts') return c.json(invalid({texts: TOO_MUCH}), 422);
       if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
       if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
@@ -2604,6 +2747,7 @@ export const appointmentRoutes = new Hono()
       ...saved.copies.map(slug => cache.del(cacheKey(slug))),
       found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
+      row.paused !== before.paused ? audit(db, {actorUserId: me, action: row.paused ? 'appointment_paused' : 'appointment_resumed', target: ['appointment', row.id]}) : null,
       input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
         ? audit(db, {
             actorUserId: me,
@@ -2681,15 +2825,15 @@ export const appointmentRoutes = new Hono()
     const where = {id: id ?? 0, ...servicesOfWho(reach)};
     const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
-    if (found.isTemplate) return c.json(problem('template', 'Delete a template in Templates: its copies are looked after there.'), 409);
-    if (found.templateId) return c.json(problem('managed', 'Your admin gave this service to its host. Set it to Draft to hide it, or take the host off the template.'), 409);
+    const kept = undeletable(found);
+    if (kept) return c.json(kept, 409);
     try {
       const {count} = await db.appointment.deleteMany({where});
       if (!count) return c.json(problem('not_found', 'No such appointment.'), 404);
     } catch (error) {
       // P2003: bookings point at it (Restrict). Their history stays; the appointment can go to Draft.
       if ((error as {code?: unknown} | null)?.code === 'P2003') {
-        return c.json(problem('has_bookings', 'This appointment has bookings, so it cannot be deleted. Set it to Draft to hide it.'), 409);
+        return c.json(HAS_BOOKINGS, 409);
       }
       throw error;
     }
@@ -2720,7 +2864,7 @@ export const appointmentRoutes = new Hono()
           JOIN "appointments" a ON a."status" = 'LIVE' AND a."visibility" = 'PUBLIC'
             AND (a."host_id" = hp."user_id" OR EXISTS (
               SELECT 1 FROM "appointment_hosts" ah WHERE ah."appointment_id" = a."id" AND ah."user_id" = hp."user_id" AND ah."active"))
-          WHERE hp."slug" IS NOT NULL
+          WHERE hp."slug" IS NOT NULL AND hp."page_on" AND hp."in_search" AND NOT hp."hidden_services" @> to_jsonb(a."id")
           GROUP BY hp."user_id"
           ORDER BY hp."user_id"
           LIMIT ${SITEMAP_LIMIT}`,
@@ -2761,6 +2905,10 @@ export const appointmentRoutes = new Hono()
     const t = answerIn(c);
     const live = await loadLiveAppointment(c.var.db, c.req.param('slug'));
     if (!live || live.hostGone || !(await mayOpen(c, c.var.db, live))) return c.json(problem('not_found', t('err.noSuch')), 404);
+    if (live.paused) {
+      c.header('Cache-Control', 'no-store');
+      return c.json({tag: live.tag ?? null, timezone: tz, from, to, days: [], paused: true} satisfies SlotsAnswer);
+    }
     const chosen = withChosen(live, hosts, t);
     if ('error' in chosen) return c.json(invalid({hosts: chosen.error}), 422);
     const durationMin = duration ?? chosen.durationMin;

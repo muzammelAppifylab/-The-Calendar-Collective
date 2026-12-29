@@ -49,7 +49,7 @@ const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
 
 <Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
-    <div class="wrap narrow section poll" data-poll={poll ? ref : undefined} data-state={poll?.state}>
+    <div class="wrap narrow section poll" data-poll={poll ? ref : undefined} data-state={poll?.state} data-one={poll?.oneEach ? '' : undefined}>
       <p class="t-label">{open ? t('poll.label') : t('poll.meeting')}</p>
       <h1 class="t-display-m">{title}</h1>
       {poll ? <p class="lede">{facts}</p> : <p class="lede">{missing ? t('poll.missing') : t('page.ourSide')}</p>}
@@ -72,9 +72,11 @@ const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
         open && (
           <>
             <p class="notice" role="status" data-poll-saved tabindex="-1" hidden />
-            <form class="form poll-form" data-poll-form novalidate>
+            {/* Whoever answered already can still change it: their link brings the form back (poll-form.ts). */}
+            {poll.full && <p class="notice" role="status" data-poll-full>{t('poll.full')}</p>}
+            <form class="form poll-form" data-poll-form novalidate hidden={poll.full}>
               <fieldset class="field" data-group id="timeIds">
-                <legend>{t('poll.every')}</legend>
+                <legend>{t(poll.oneEach ? 'poll.one' : 'poll.every')}</legend>
                 <p class="field-hint">
                   {beforeZone}<span data-poll-zone dir={language.dir === 'rtl' ? 'ltr' : undefined}>{poll.timezone}</span>{afterZone}
                 </p>
@@ -85,7 +87,7 @@ const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
                       <div class="bk-choices">
                         {day.times.map(time => (
                           <label class="bk-choice poll-time">
-                            <input type="checkbox" name="timeIds" value={time.id} disabled={Date.parse(time.startsAt) <= Date.now()} />
+                            <input type={poll.oneEach ? 'radio' : 'checkbox'} name="timeIds" value={time.id} disabled={Date.parse(time.startsAt) <= Date.now()} />
                             <span class="num">{time.label}</span>
                             <span class="muted poll-count">{time.count}</span>
                           </label>
@@ -95,7 +97,7 @@ const [beforeUntil, afterUntil] = cut(t('poll.until', {time: SLOT}));
                   ))}
                 </div>
                 <label class="bk-choice poll-none">
-                  <input type="checkbox" name="none" value="1" />
+                  <input type={poll.oneEach ? 'radio' : 'checkbox'} name="none" value="1" />
                   <span>{t('poll.none')}</span>
                 </label>
               </fieldset>

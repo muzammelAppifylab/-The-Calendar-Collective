@@ -13,10 +13,10 @@ export function notTogether(v: {paid: boolean; group: boolean; approval: boolean
 }
 
 /** "Clients may repeat it": how many visits at once ('' = one at a time). */
-export function RepeatField({value, onChange, why, windowDays, maxUpcoming, error}: {value: string; onChange: (value: string) => void; why: string | null; windowDays: number | null; maxUpcoming: number | null; error?: string}) {
+export function RepeatField({value, onChange, why, windowDays, weekdays, maxUpcoming, error}: {value: string; onChange: (value: string) => void; why: string | null; windowDays: number | null; weekdays?: boolean; maxUpcoming: number | null; error?: string}) {
   const max = Number(value);
   /** Dates past the booking window can't be booked: say so before a client finds out. */
-  const weeks = windowDays === null ? null : Math.floor(windowDays / 7) + 1;
+  const weeks = windowDays === null ? null : Math.floor(windowDays / (weekdays ? 5 : 7)) + 1;
   const hint = !value
     ? 'For lessons or treatments people come back for.'
     : why
@@ -24,7 +24,7 @@ export function RepeatField({value, onChange, why, windowDays, maxUpcoming, erro
       : [
           'Every week, every 2 weeks or every month, on dates they see before booking. They get one confirmation with all of them.',
           maxUpcoming && maxUpcoming < max ? `“Upcoming bookings per client” stops them at ${maxUpcoming}.` : '',
-          weeks !== null && weeks < max ? `People can book ${windowDays} days ahead, so at most ${weeks} weekly visits fit. Raise that under “Time rules” for more.` : '',
+          weeks !== null && weeks < max ? `People can book ${windowDays} ${weekdays ? 'weekdays' : 'days'} ahead, so at most ${weeks} weekly visits fit. Raise that under “Time rules” for more.` : '',
         ]
           .filter(Boolean)
           .join(' ');

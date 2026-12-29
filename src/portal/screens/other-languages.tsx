@@ -4,7 +4,7 @@ import {useEffect, useState} from 'react';
 import {type Lang, languageOf} from '../../lib/i18n/languages';
 import {englishName, otherLanguages, type OwnTexts, ownText} from '../../lib/own-texts';
 import {bookingSettingsQuery} from '../queries';
-import {Field, FormGroup, ReadOnlyFields, Select} from '../ui';
+import {Field, FormattedTextarea, FormGroup, ReadOnlyFields, Select} from '../ui';
 
 /** One text of a form that clients read. */
 export interface OwnField {
@@ -15,6 +15,8 @@ export interface OwnField {
   typed: string;
   max: number;
   long?: boolean;
+  /** With bold, lists and links, as a service's description. */
+  formatted?: boolean;
   /** Set by an admin's template. */
   locked?: boolean;
   /** Shown while nothing is typed: what clients read then. Without it an empty text isn't there to be written. */
@@ -89,7 +91,7 @@ export function OtherLanguages({parts, errors, readOnly = false, alone = false}:
               };
               return (
                 <Field key={`${id}-${lang}`} id={id} label={field.label} error={error} hint={field.locked ? 'Set by your admin.' : field.hint}>
-                  {field.long ? <textarea {...control} rows={4} /> : <input {...control} autoComplete="off" />}
+                  {field.formatted ? <FormattedTextarea {...control} rows={4} /> : field.long ? <textarea {...control} rows={4} /> : <input {...control} autoComplete="off" />}
                 </Field>
               );
             })}

@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'otra persona',
   'mail.paid': 'Pagado: {amount}',
   'mail.paidPackage': 'Pagada con una visita de un bono.',
+  'mail.membership': 'Incluida en tu membresía.',
 
   'mail.where': 'Dónde: {place}',
   'mail.whereAsk': 'Dónde: en persona (tu {@host} te dirá el lugar).',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Teléfono: tu {@host} te llama.',
   'mail.join': 'Unirse: {link}',
   'mail.joinEmail': 'Unirse: usa el enlace para unirte de tu correo de confirmación.',
+  'mail.recorded': 'Esta reunión se graba.',
   'mail.joinLater': 'Unirse: en línea. Tu {@host} te enviará el enlace antes del comienzo.',
 
   'mail.confirmed.subject': 'Confirmada: {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Motivo: {reason}',
   'mail.notBooked': 'No está reservada.',
   'mail.notBookedAgain': 'No está reservada. Si quieres, puedes elegir otra hora.',
+  'mail.toPay.subject': 'Aprobada: paga para confirmar {title}',
+  'mail.toPay': 'Buenas noticias: tu {@host} ha aceptado tu solicitud. La reserva queda hecha cuando pagues. Paga con el enlace de este correo.',
+  'mail.payBy': 'Paga antes de esta hora: {when}. Después, el horario vuelve a quedar libre para otras personas.',
+  'mail.notPaid': 'Tu {@host} aceptó tu solicitud de {title} ({when}), pero no se pagó a tiempo.',
 
   'mail.cancelled.subject': 'Cancelada: {title}',
   'mail.cancelled': 'Tu reserva de {title} ({when}) está cancelada.',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} te pide que elijas otra hora para {title} ({when}).',
   'mail.askMoveNote': 'Tu reserva sigue igual hasta que elijas. Usa el enlace de este correo para elegir una hora.',
   'mail.paidLate': 'Tu pago de {title} ({when}) llegó cuando ya no te guardábamos esa hora, y otra persona la había reservado.',
+  'mail.paidBegun': 'Tu pago de {title} ({when}) llegó después de la hora de inicio.',
   'mail.paidLateNote': 'Por eso no está reservada, y te devolveremos el dinero.',
 
   'mail.again.subject': 'Tu reserva: {title}',

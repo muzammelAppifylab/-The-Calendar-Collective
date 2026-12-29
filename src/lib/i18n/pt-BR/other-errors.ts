@@ -10,6 +10,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.changed': 'Os horários mudaram. Recarregue a página e escolha de novo.',
   'err.poll.other': 'Alguém já respondeu com este e-mail. Para mudar essa resposta, use o navegador em que ela foi enviada.',
   'err.poll.full': 'Esta enquete já tem {max} respostas, o máximo que ela aceita.',
+  'err.poll.one': 'Escolha apenas um horário.',
   'err.poll.again': 'Recarregue a página e responda de novo.',
 
   'err.rate.none': 'Este atendimento não pode ser avaliado.',

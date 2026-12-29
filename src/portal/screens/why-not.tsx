@@ -63,6 +63,10 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
       text = 'This service is a draft, so nobody can book it.';
       fix = toService('Open the service');
       break;
+    case 'paused':
+      text = 'Bookings of this service are paused, so clients can’t book it. You still can.';
+      fix = toService('Open the service');
+      break;
     case 'host_gone':
       text = 'Its host’s account is no longer active.';
       fix = toService('Choose another host');

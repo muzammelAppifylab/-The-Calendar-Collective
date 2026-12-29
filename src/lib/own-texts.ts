@@ -1,4 +1,5 @@
 import {isLang, type Lang, LANGS, type LanguageSettings, offered} from './i18n/languages';
+import {plainText} from './rich-text';
 
 /**
  * What the owner wrote for clients in the other languages they offer (docs/LANGUAGES.md): it sits beside what they typed, in
@@ -53,11 +54,11 @@ export function textsOf(texts: unknown, fields?: readonly string[]): {texts?: Ow
   return kept.length ? {texts: Object.fromEntries(kept)} : {};
 }
 
-/** What a list of services tells of one, as much of its description as the list shows. */
+/** What a list of services tells of one, as much of its description as the list shows, as plain words. */
 export function listTexts(texts: unknown, length = 200): {texts?: OwnTexts} {
   const kept = textsOf(texts, ['title', 'description']).texts;
   if (!kept) return {};
-  return {texts: {...kept, ...(kept.description ? {description: Object.fromEntries(Object.entries(kept.description).map(([lang, text]) => [lang, text.slice(0, length)]))} : {})}};
+  return {texts: {...kept, ...(kept.description ? {description: Object.fromEntries(Object.entries(kept.description).map(([lang, text]) => [lang, plainText(text, length)]))} : {})}};
 }
 
 /** "Spanish", "Brazilian Portuguese": for the dashboard. */
@@ -89,7 +90,7 @@ export function keepChoices(texts: OwnTexts | undefined, before: readonly string
 }
 
 /** What of a service can be written in other languages. Locked in a host's copy with the field itself (src/lib/managed.ts). */
-export const SERVICE_TEXTS = ['title', 'description', 'policyText', 'calendarTitle', 'calendarText', 'matchText'] as const;
+export const SERVICE_TEXTS = ['title', 'description', 'policyText', 'pausedText', 'calendarTitle', 'calendarText', 'matchText'] as const;
 /** What of an automation. */
 export const RULE_TEXTS = ['subject', 'body', 'answerFallback'] as const;
 

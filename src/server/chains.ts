@@ -1,6 +1,7 @@
 import {emailRefusal} from '../lib/booking-page';
 import {COMBOS_MAX, type ComboService} from '../lib/combos';
 import type {Say} from '../lib/i18n/translate';
+import {sameMembers} from '../lib/members';
 import {textsOf} from '../lib/own-texts';
 import type {PrismaClient} from '../platform/db';
 import {type BookingSet, isPlain, type SetVisit} from './booking-sets';
@@ -25,7 +26,7 @@ export async function extrasOf(db: PrismaClient, a: LiveAppointment, fresh = fal
   if (!ids.length || !combinable(a)) return [];
   const rows = await db.appointment.findMany({where: {id: {in: ids}, status: 'LIVE'}, select: {slug: true}, take: COMBOS_MAX});
   const found = await Promise.all(rows.map(r => (fresh ? loadBookableAppointment(db, r.slug) : loadLiveAppointment(db, r.slug))));
-  return ids.flatMap(id => found.filter((x): x is LiveAppointment => x?.id === id && combinable(x) && hostKeyOf(x) === hostKeyOf(a) && x.requireAccount === a.requireAccount));
+  return ids.flatMap(id => found.filter((x): x is LiveAppointment => x?.id === id && !x.paused && combinable(x) && hostKeyOf(x) === hostKeyOf(a) && x.requireAccount === a.requireAccount && sameMembers(x.members, a.members)));
 }
 
 export const comboViews = (extras: readonly LiveAppointment[]): ComboService[] => extras.map(x => ({slug: x.slug, title: x.title, durationMin: x.durationMin, ...textsOf(x.texts, ['title'])}));

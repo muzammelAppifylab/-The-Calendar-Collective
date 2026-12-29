@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Si può prenotare solo con un indirizzo e-mail di {names}.',
   'err.blocked': 'Non è possibile per lei prenotare online. Ci contatti.',
 
+  'err.paused': 'Al momento non si accettano prenotazioni.',
   'err.noService': 'Qui non si accettano prenotazioni.',
   'err.noSuch': 'Pagina di prenotazione non trovata.',
   'err.notBookable': 'Al momento qui non si accettano prenotazioni. Ci contatti.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Acceda o crei un account per fare una prenotazione a pagamento.',
   'err.signInBook': 'Acceda o crei un account per prenotare.',
   'err.signInPackage': 'Acceda per usare il suo pacchetto.',
+  'err.member.signIn': 'Questo è per gli abbonati. Acceda con l’account che ha il suo abbonamento.',
+  'err.member.use': 'Acceda per usare il suo abbonamento.',
+  'err.member.only': 'Questo è solo per gli abbonati e il suo account non ha un abbonamento attivo.',
+  'err.member.none': 'Il suo account non ha un abbonamento attivo per questo. Prenoti al prezzo normale.',
+  'err.member.notIncluded': 'Il suo abbonamento non comprende questo. Prenoti al prezzo normale.',
+  'err.member.used': 'Ha usato tutti gli appuntamenti compresi nel suo abbonamento fino al rinnovo. Prenoti al prezzo normale.',
   'err.signInList': 'Acceda o crei un account per entrare in lista d’attesa.',
 
   'err.notAvailable': 'Questo orario non è disponibile. Ne scelga un altro.',
@@ -88,6 +95,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'Al momento non è possibile pagare questo appuntamento. Riprovi più tardi o ci contatti.',
   'err.choosePay': 'Scelga come pagare.',
   'err.notPending': 'Questa prenotazione non è più in attesa di pagamento.',
+  'err.paySignIn': 'Acceda con l’account usato per prenotare, poi paghi.',
   'err.checkout': 'Non è stato possibile avviare il pagamento. Riprovi tra un minuto.',
   'err.package': 'Non è stato possibile usare il suo pacchetto. Riprovi.',
   'err.pkgMissing': 'Non troviamo quel pacchetto. Ricarichi la pagina.',

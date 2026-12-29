@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Solo se puede reservar con un correo de {names}.',
   'err.blocked': 'No puedes reservar esto en línea. Contacta con nosotros.',
 
+  'err.paused': 'No se aceptan reservas en este momento.',
   'err.noService': 'Aquí no se aceptan reservas.',
   'err.noSuch': 'No hemos encontrado esta página de reservas.',
   'err.notBookable': 'Ahora mismo no se aceptan reservas aquí. Contacta con tu {@host}.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Inicia sesión o crea una cuenta para hacer una reserva de pago.',
   'err.signInBook': 'Inicia sesión o crea una cuenta para reservar.',
   'err.signInPackage': 'Inicia sesión para usar tu bono.',
+  'err.member.signIn': 'Esto es para miembros. Inicia sesión con la cuenta que tiene tu membresía.',
+  'err.member.use': 'Inicia sesión para usar tu membresía.',
+  'err.member.only': 'Esto es solo para miembros y tu cuenta no tiene una membresía activa para ello.',
+  'err.member.none': 'Tu cuenta no tiene una membresía activa para esto. Reserva al precio normal.',
+  'err.member.notIncluded': 'Tu membresía no incluye esto. Reserva al precio normal.',
+  'err.member.used': 'Ya has usado todas las visitas que incluye tu membresía hasta que se renueve. Reserva al precio normal.',
   'err.signInList': 'Inicia sesión o crea una cuenta para unirte a la lista de espera.',
 
   'err.notAvailable': 'Esa hora no está disponible. Elige otra.',
@@ -84,6 +91,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'Ahora mismo no se puede pagar esta reserva. Inténtalo más tarde o contacta con tu {@host}.',
   'err.choosePay': 'Elige cómo pagar.',
   'err.notPending': 'Esta reserva ya no está pendiente de pago.',
+  'err.paySignIn': 'Inicia sesión con la cuenta con la que reservaste y después paga.',
   'err.checkout': 'No hemos podido iniciar el pago. Vuelve a intentarlo en un minuto.',
   'err.package': 'No hemos podido usar tu bono. Vuelve a intentarlo.',
   'err.pkgMissing': 'No encontramos ese bono. Recarga la página.',

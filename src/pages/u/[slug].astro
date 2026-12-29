@@ -1,7 +1,7 @@
 ---
 /**
  * `/u/<slug>/`: a host's public page (Event's `/host/` page, one per host): their name, bio and every
- * appointment they list, in their order, each linking to its booking page. Rendered on request (SSR)
+ * appointment they list, in their order and in the look they chose (`HostPageLook`), each linking to its booking page. Rendered on request (SSR)
  * from `GET /site-api/hosts/:slug` (ONE query). Only LIVE, PUBLIC standard appointments are listed:
  * an UNLISTED one is reached by its own link only, a draft never. An unknown address answers a real
  * 404, a database outage a 503 (never a 404 search engines would drop).
@@ -16,6 +16,7 @@ import NotFound from '../../components/NotFound.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings, PublicHost} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
+import {websiteName} from '../../lib/booking';
 import {initials} from '../../lib/format';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
@@ -48,20 +49,25 @@ const bio = host?.bio
 const language = pageLanguage(Astro.request, contact?.settings, null, []);
 const {t} = language;
 const description = host
-  ? host.bio.trim().slice(0, 155) || t('host.ways', {name: host.name, count: host.appointments.length})
+  ? (host.bio.trim() || host.headline).slice(0, 155) || t('host.ways', {name: host.name, count: host.appointments.length})
   : '';
 ---
 
 {
   host ? (
-    <Base site={site} viewer={viewer} title={t('host.title', {name: host.name})} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)} accent={contact?.settings.bookingAccent} language={language}>
+    <Base site={site} viewer={viewer} title={t('host.title', {name: host.name})} description={description} bare privacyUrl={contact?.settings.privacyUrl} theme={themeAttr(contact?.settings.bookingTheme)} accent={host.accent ?? contact?.settings.bookingAccent} noindex={!host.inSearch} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
-          <div class="book-panel host-panel">
+          <div class="book-panel host-panel" data-layout={host.layout} data-border={host.border} data-corners={host.corners}>
             <header class="host-head">
-              <span class="bk-avatar" aria-hidden="true">{initials(host.name || 'Host')}</span>
+              {host.photoUrl ? (
+                <img class="host-photo" src={host.photoUrl} alt="" width="72" height="72" />
+              ) : (
+                <span class="bk-avatar" aria-hidden="true">{initials(host.name || 'Host')}</span>
+              )}
               <div>
                 <h1 class="host-name">{host.name}</h1>
+                {host.headline && <p class="host-headline">{host.headline}</p>}
                 <p class="host-zone">
                   <Icon name="globe" size={14} /> {t('host.zone')}
                 </p>
@@ -73,7 +79,13 @@ const description = host
               </div>
             )}
 
-            <ServiceList title={language.own('host.list')} items={host.appointments} t={t} />
+            {host.website && (
+              <p class="host-site">
+                <Icon name="globe" size={14} /> <a href={host.website} target="_blank" rel="noopener noreferrer nofollow">{websiteName(host.website)}</a>
+              </p>
+            )}
+
+            <ServiceList title={language.own('host.list')} items={host.appointments} t={t} price={host.showPrice} />
           </div>
         </div>
       </main>

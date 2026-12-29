@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Seules les adresses e-mail {names} permettent de réserver ici.',
   'err.blocked': 'Vous ne pouvez pas réserver ceci en ligne. Contactez-nous.',
 
+  'err.paused': 'Les réservations sont suspendues pour le moment.',
   'err.noService': 'Les réservations ne sont pas ouvertes ici.',
   'err.noSuch': 'Cette page de réservation est introuvable.',
   'err.notBookable': 'Les réservations ne sont pas ouvertes ici pour le moment. Contactez votre {@host}.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Connectez-vous ou créez un compte pour faire une réservation payante.',
   'err.signInBook': 'Connectez-vous ou créez un compte pour réserver.',
   'err.signInPackage': 'Connectez-vous pour utiliser votre forfait.',
+  'err.member.signIn': 'Ceci est réservé aux membres. Connectez-vous avec le compte qui a votre abonnement.',
+  'err.member.use': 'Connectez-vous pour utiliser votre abonnement.',
+  'err.member.only': 'Ceci est réservé aux membres et votre compte n’a pas d’abonnement actif pour y accéder.',
+  'err.member.none': 'Votre compte n’a pas d’abonnement actif pour ceci. Réservez au prix normal.',
+  'err.member.notIncluded': 'Votre abonnement ne comprend pas ceci. Réservez au prix normal.',
+  'err.member.used': 'Vous avez utilisé toutes les séances comprises dans votre abonnement jusqu’à son renouvellement. Réservez au prix normal.',
   'err.signInList': 'Connectez-vous ou créez un compte pour rejoindre la liste d’attente.',
 
   'err.notAvailable': 'Ce créneau n’est pas disponible. Choisissez-en un autre.',
@@ -84,6 +91,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'Le paiement est impossible pour le moment. Réessayez plus tard ou contactez votre {@host}.',
   'err.choosePay': 'Choisissez un moyen de paiement.',
   'err.notPending': 'Cette réservation n’attend plus de paiement.',
+  'err.paySignIn': 'Connectez-vous avec le compte utilisé pour réserver, puis payez.',
   'err.checkout': 'Le paiement n’a pas pu démarrer. Réessayez dans une minute.',
   'err.package': 'Votre forfait n’a pas pu être utilisé. Réessayez.',
   'err.pkgMissing': 'Ce forfait est introuvable. Rechargez la page.',

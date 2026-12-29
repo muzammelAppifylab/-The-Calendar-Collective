@@ -10,6 +10,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.changed': 'Les créneaux ont changé. Rechargez la page et choisissez à nouveau.',
   'err.poll.other': 'Une réponse a déjà été donnée avec cette adresse. Pour la modifier, utilisez le navigateur dans lequel elle a été envoyée.',
   'err.poll.full': 'Ce sondage a déjà {max} réponses, le maximum possible.',
+  'err.poll.one': 'Choisissez un seul créneau.',
   'err.poll.again': 'Rechargez la page et répondez à nouveau.',
 
   'err.rate.none': 'Il n’est pas possible de noter ce rendez-vous.',

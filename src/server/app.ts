@@ -18,6 +18,7 @@ import {checkoutRoutes, membershipRoutes} from './routes/checkout';
 import {abilitiesFor, CATALOGUE} from './permissions';
 import {activityRoutes} from './routes/activity';
 import {ownTextRoutes} from './routes/own-texts';
+import {memberBookingRoutes} from './routes/member-booking';
 import {packageRoutes} from './routes/packages';
 import {couponRoutes} from './routes/coupons';
 import {payLinkRoutes, payRoutes} from './routes/pay-links';
@@ -30,7 +31,9 @@ import {providerAdminRoutes} from './routes/provider-admin';
 import {providerCheckoutRoutes} from './routes/provider-checkout';
 import {providerWebhooks} from './routes/provider-webhooks';
 import {analyticsRoutes} from './routes/analytics';
+import {bulkServiceRoutes} from './routes/bulk-services';
 import {appointmentRoutes, clearHostCaches} from './routes/appointments';
+import {duplicateRoutes} from './routes/duplicate';
 import {automationRoutes} from './routes/automations';
 import {blockedClientRoutes} from './routes/blocked-clients';
 import {bannerRoutes} from './routes/banners';
@@ -67,6 +70,7 @@ import {startRoutes} from './routes/start';
 import {timeOffRoutes} from './routes/time-off';
 import {comboRoutes} from './routes/combos';
 import {repeatRoutes} from './routes/repeat';
+import {recordingRoutes} from './routes/recordings';
 import {visitRoutes} from './routes/visits';
 import {whyNotRoutes} from './routes/why-not';
 import {webhookRoutes} from './routes/webhooks';
@@ -97,6 +101,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /schedules/holidays, /schedules/:id/holidays  public holidays as days off  routes/schedule-holidays.ts
  *   GET  /why-not       why a time can't be booked               routes/why-not.ts
  *   GET  /repeat/:slug  the dates of a booking that repeats      routes/repeat.ts
+ *   *    /recordings    a booking's recorded meeting           routes/recordings.ts
  *   *    /visits        bookings made in one go, together        routes/visits.ts
  *   *    /limit-groups/... one limit over several services       routes/limit-groups.ts
  *   *    /time-off/...  hosts' time off                          routes/time-off.ts
@@ -219,10 +224,13 @@ export const app = new Hono()
   .route('/provider-checkout', providerCheckoutRoutes)
   .route('/pay', payRoutes)
   .route('/pay-links', payLinkRoutes)
+  .route('/member-booking', memberBookingRoutes)
   .route('/packages', packageRoutes)
   .route('/coupons', couponRoutes)
   .route('/ratings', ratingRoutes)
+  .route('/appointments/manage/bulk', bulkServiceRoutes)
   .route('/appointments', appointmentRoutes)
+  .route('/appointments', duplicateRoutes)
   .route('/bookings', bookingRoutes)
   .route('/bookings', bookingToolRoutes)
   .route('/bookings', bookingMoneyRoutes)
@@ -237,6 +245,7 @@ export const app = new Hono()
   .route('/why-not', whyNotRoutes)
   .route('/repeat', repeatRoutes)
   .route('/combos', comboRoutes)
+  .route('/recordings', recordingRoutes)
   .route('/visits', visitRoutes)
   .route('/time-off', timeOffRoutes)
   .route('/calendars', calendarRoutes)

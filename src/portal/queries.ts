@@ -113,7 +113,7 @@ export const sessionsQuery = queryOptions({
 // ---- The booking platform (src/portal/booking-api.ts) ----
 // Keys: ['appointments', …], ['bookings', …], ['booking-settings'], ['prices'].
 
-/** `/dashboard/appointments`: newest first, filtered by status, type and title. */
+/** `/dashboard/appointments`: newest first, filtered by status, type, host, length, place and title. */
 export const appointmentsQuery = (filter: AppointmentFilter) =>
   infiniteQueryOptions({
     queryKey: ['appointments', 'list', filter],
@@ -122,7 +122,7 @@ export const appointmentsQuery = (filter: AppointmentFilter) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 
-export const NO_APPOINTMENT_FILTER: AppointmentFilter = {status: '', type: '', search: ''};
+export const NO_APPOINTMENT_FILTER: AppointmentFilter = {status: '', type: '', hostId: '', length: '', place: '', search: ''};
 
 /** One appointment with everything the edit drawer needs. */
 export const appointmentQuery = (id: number) =>
@@ -138,6 +138,13 @@ export const myBookingsQuery = (when: 'upcoming' | 'past') =>
     initialPageParam: undefined as string | undefined,
     queryFn: ({pageParam}) => bookingApi.myBookings(when, pageParam),
     getNextPageParam: last => last.nextCursor ?? undefined,
+  });
+
+/** The same screen's calendar: my own bookings on the days it shows. */
+export const myCalendarQuery = (range: {from: string; to: string; tz: string}) =>
+  queryOptions({
+    queryKey: ['my-bookings', 'calendar', range],
+    queryFn: () => bookingApi.myCalendar(range),
   });
 
 /** The bookings made in one go with this one. Under `bookings`: a change to any booking reads it again. */
@@ -249,6 +256,8 @@ export const staffServicesQuery = queryOptions({
   queryKey: ['bookings', 'services'],
   queryFn: () => bookingApi.staffServices(),
 });
+/** One of them (they may have more than the form lists). */
+export const staffServiceQuery = (id: number) => queryOptions({queryKey: ['bookings', 'services', id], queryFn: () => bookingApi.staffServices(id)});
 
 /** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones my own booking can move to. Always read again: others book meanwhile. */
 export const staffSlotsQuery = (
@@ -352,6 +361,14 @@ export const pricesQuery = queryOptions({
   queryKey: ['prices'],
   queryFn: () => bookingApi.prices(),
   staleTime: 5 * 60_000,
+  retry: false,
+});
+
+/** The memberships a service can be for (`members-field.tsx`). */
+export const memberPlansQuery = queryOptions({
+  queryKey: ['member-plans'],
+  queryFn: () => bookingApi.memberPlans(),
+  staleTime: 60_000,
   retry: false,
 });
 

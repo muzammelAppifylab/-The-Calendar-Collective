@@ -24,6 +24,6 @@ const NOBODY: Viewer = {state: 'guest', id: null, name: null, email: null, email
 export const embedBookingRoutes = new Hono()
   .use(bodyLimit({maxSize: 64 * 1024, onError: c => c.json(problem('too_large', 'That request is too large.'), 413)}))
   .post('/', bookBody, withDb, async c => book(c, c.var.db, c.req.valid('json'), NOBODY, true))
-  .post('/hold', holdBody, withDb, async c => keepTime(c, c.var.db, c.req.valid('json')))
+  .post('/hold', holdBody, withDb, async c => keepTime(c, c.var.db, c.req.valid('json'), NOBODY))
   .post('/start', startBody, withDb, async c => start(c, c.var.db, c.req.valid('json')))
   .post('/carry', carryBody, withDb, async c => carry(c, c.var.db, c.req.valid('json')));

@@ -121,10 +121,10 @@ body[data-bare] .book-page {
 }
 
 /* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
-:is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+:is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   unicode-bidi: plaintext;
 }
-[dir='rtl'] :is(.summary-title, .book-description p, .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+[dir='rtl'] :is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   text-align: right;
 }
 
@@ -684,6 +684,27 @@ body:has(.book-page) {
 .notice.bk-move-asked {
   margin: var(--space-3) 0 var(--space-4);
   background: var(--accent-soft);
+}
+
+/* The host approved it: pay to confirm, first on the page. */
+.bk-pay-box {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+}
+
+.bk-pay-box p {
+  margin: 0;
+}
+
+.bk-pay-box form {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
 }
 
 /* Who they bring, changed after booking. */
@@ -1276,6 +1297,27 @@ body:has(.book-page) {
 
 .book-pane .bk-pick-note {
   margin: var(--space-4) var(--space-5) 0;
+}
+
+/* Bookings are paused: in place of the calendar. */
+.bk-paused {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-5);
+}
+
+.bk-paused h2,
+.bk-paused p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.bk-paused h2 {
+  font-size: 1.25rem;
+}
+
+.bk-paused-own {
+  white-space: pre-line;
 }
 
 /* A request's other times, under the first. */

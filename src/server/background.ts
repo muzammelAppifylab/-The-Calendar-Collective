@@ -11,6 +11,7 @@ import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 import {sendMonthly} from './monthly';
+import {bookEndedPolls, runPollBooking} from './poll-booking';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
@@ -47,6 +48,8 @@ import {purgeRoutingEntries} from './started';
  *                      of 1,000 and stores the file; sent by POST /site-api/exports, keyed `export-<id>`
  *   contact-emails     {id}: one email to many contacts who said yes, a part of 1,000 at a time (src/server/campaigns.ts);
  *                      asked for by "Send" and, when it waits, by booking-cleanup; also the email to everybody with a ticket
+ *   poll-booking       {id}: books the best time of a meeting poll just after its last day to answer, where staff asked for it
+ *                      (src/server/poll-booking.ts); lost ones go with booking-cleanup
  *   event-emails       {id}: the email one person's ticket is owed (src/server/event-notices.ts); lost ones go with booking-cleanup
  */
 
@@ -74,7 +77,7 @@ export const background = defineBackground({
     await sendContactReminders(db);
     await purgeContactLeftovers(db);
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
+    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, bookEndedPolls, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
   },
@@ -89,6 +92,9 @@ export const background = defineBackground({
   },
   'contact-emails': async data => {
     await runCampaign(database(), data);
+  },
+  'poll-booking': async data => {
+    await runPollBooking(database(), data);
   },
   'event-emails': async data => {
     await runTicketEmails(database(), data);

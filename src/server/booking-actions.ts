@@ -3,6 +3,7 @@ import type {PrismaClient} from '../platform/db';
 import {enqueueFrom} from './effects';
 import {linkUsesBack} from './link-uses';
 import {visitsBack} from './packages';
+import {TO_BE_PAID} from './to-be-paid';
 import {refundOwed} from './booking-money';
 import {releaseHosts} from './pool';
 
@@ -28,19 +29,23 @@ const answer = (ids: readonly number[], done: Prisma.Sql, scope: Prisma.Sql) => 
   FROM "bookings" b WHERE b."id" = ANY(${[...ids]}::int[]) AND ${scope}`;
 
 /**
- * At any time (staff have no cutoff). Only a confirmed booking: an unpaid one may have an open checkout, and cancelling it
+ * At any time (staff have no cutoff). Only a confirmed booking, or one approved and not paid yet (the request is declined
+ * after all; money that still arrives is owed back): another unpaid one may have an open checkout, and cancelling it
  * here could leave a later payment taking money for a cancelled booking. Its hold ends by itself and frees the seat.
+ * `emailClient`: what staff chose, kept with the booking; null = the service's own setting.
  */
-export const cancelBookings = (db: PrismaClient, ids: readonly number[], reason: string | null, scope: Prisma.Sql): Promise<ActionRow[]> =>
+export const cancelBookings = (db: PrismaClient, ids: readonly number[], reason: string | null, scope: Prisma.Sql, emailClient: boolean | null = null): Promise<ActionRow[]> =>
   db.$queryRaw<ActionRow[]>`
-    WITH ${targets(ids, Prisma.sql`b."status" = 'CONFIRMED'`, scope)},
+    WITH ${targets(ids, Prisma.sql`(b."status" = 'CONFIRMED' OR ${TO_BE_PAID})`, scope)},
     c AS (
-      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'host', "cancel_note" = ${reason}, "cancelled_at" = now(), "hold_expires_at" = NULL,
-        "move_asked_at" = NULL, "needs_refund" = b."needs_refund" OR ${refundOwed}, "version" = b."version" + 1, "updated_at" = now()
-      FROM t WHERE b."id" = t."id" AND b."status" = 'CONFIRMED'
-      RETURNING b."id", b."version"
+      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = CASE WHEN b."status" = 'CONFIRMED' THEN 'host' ELSE 'declined' END, "cancel_note" = ${reason}, "cancel_tell_client" = ${emailClient}::boolean, "cancelled_at" = now(), "hold_expires_at" = NULL,
+        "move_asked_at" = NULL, "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND ${refundOwed}), "version" = b."version" + 1, "updated_at" = now()
+      FROM t WHERE b."id" = t."id" AND (b."status" = 'CONFIRMED' OR ${TO_BE_PAID})
+      RETURNING b."id", b."version", b."cancel_reason"
     ),
     ${releaseHosts(Prisma.sql`c`)},
+    -- Nothing was booked yet: a single-use link and a coupon get their use back.
+    ${linkUsesBack(Prisma.sql`(SELECT "id" FROM c WHERE "cancel_reason" = 'declined')`)},
     ${visitsBack(Prisma.sql`c`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     ${answer(ids, Prisma.sql`c`, scope)}`;
@@ -65,6 +70,7 @@ export const declineBookings = (db: PrismaClient, ids: readonly number[], reason
     ),
     ${releaseHosts(Prisma.sql`c`)},
     ${linkUsesBack(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     ${answer(ids, Prisma.sql`c`, scope)}`;
 

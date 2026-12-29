@@ -21,11 +21,11 @@ const COLUMNS: Record<ManagedPart, readonly string[]> = {
   length: ['duration_min', 'duration_options', 'capacity'],
   price: ['pay_where'],
   questions: ['allow_guests'],
-  places: ['hide_address'],
+  places: ['hide_address', 'record_meeting', 'recording_for', 'room_people'],
   hours: ['schedule_id', 'timezone'],
-  times: ['slot_step_min', 'buffer_before_min', 'buffer_after_min', 'booking_window_days', 'booking_from', 'booking_until', 'min_notice_min', 'start_times', 'lock_timezone'],
+  times: ['slot_step_min', 'buffer_before_min', 'buffer_after_min', 'booking_window_days', 'window_weekdays', 'booking_from', 'booking_until', 'min_notice_min', 'start_times', 'lock_timezone'],
   limits: ['max_per_day', 'max_per_week', 'max_per_month', 'max_per_year', 'max_minutes_per_day', 'max_minutes_per_week', 'max_minutes_per_month'],
-  rules: ['allow_repeat', 'max_upcoming', 'email_rule', 'email_domains', 'require_account', 'approval', 'approval_notice_min', 'offer_times', 'hold_min', 'wait_min', 'connect_now', 'series_max'],
+  rules: ['allow_repeat', 'max_upcoming', 'email_rule', 'email_domains', 'require_account', 'member_plans', 'members_only', 'member_free', 'member_visits', 'approval', 'approval_notice_min', 'approve_then_pay', 'pay_within_hours', 'offer_times', 'hold_min', 'wait_min', 'connect_now', 'series_max'],
   changes: ['allow_cancel', 'allow_move', 'move_past_days', 'cancel_cutoff_min', 'policy_text'],
   texts: ['description', 'calendar_title', 'calendar_text', 'confirmation_redirect_url', 'redirect_details', 'notify_cancelled', 'notify_no_show', 'booking_layout', 'visibility', 'reply_to'],
 };
@@ -47,6 +47,7 @@ export function managedProblems(row: ManagedRow, input: Input, now: {hostId: num
   const sent = (key: string) => input[key] !== undefined;
   if (row.isTemplate) {
     if (input.status === 'LIVE') fields.status = 'A template takes no bookings. The hosts’ own copies do.';
+    if (input.paused === true) fields.paused = 'A template takes no bookings. Pause a host’s copy instead.';
     if (sent('hostId')) fields.hostId = 'A template has no host. Choose who gets a copy in Templates.';
     if (sent('groupId') && input.groupId !== now.groupId) fields.groupId = 'Choose the team in Templates.';
     if (input.scheduleId) fields.scheduleId = 'A template has its own hours. A host’s copy uses the host’s.';
@@ -101,7 +102,7 @@ export async function pushParts(tx: Tx, templateId: number, copies: readonly num
     await replace('appointment_prices', ['price_key', 'position']);
     await replace('appointment_length_prices', ['duration_min', 'price_key']);
   }
-  if (has('places')) await replace('appointment_locations', ['position', 'kind', 'value']);
+  if (has('places')) await replace('appointment_locations', ['position', 'kind', 'value', 'pin_lat', 'pin_lng']);
   if (has('hours')) {
     await replace('weekly_hours', ['weekday', 'start_min', 'end_min', 'updated_at']);
     await replace('date_overrides', ['date', 'start_min', 'end_min', 'updated_at']);
@@ -167,10 +168,13 @@ async function makeCopies(tx: Tx, templateId: number, hosts: readonly number[], 
     WHERE t."id" = ${templateId} RETURNING "id"`;
   const ids = made.map(m => m.id);
   await pushParts(tx, templateId, ids, PART_IDS);
+  // One that changes contacts keeps its "only if", or it would change people it isn't about; about an answer, it stays behind
+  // (a copy's questions are its own).
   await tx.$executeRaw`
-    INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "texts", "active", "ask_attending", "position", "updated_at")
-    SELECT c.id, r."trigger", r."offset_min", r."recipient", r."subject", r."body", r."texts", r."active", r."ask_attending", r."position", now()
-    FROM "notification_rules" r CROSS JOIN unnest(${ids}::int[]) AS c(id) WHERE r."appointment_id" = ${templateId}`;
+    INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "texts", "action", "conditions", "active", "ask_attending", "position", "updated_at")
+    SELECT c.id, r."trigger", r."offset_min", r."recipient", r."subject", r."body", r."texts", r."action", CASE WHEN r."action" IS NULL THEN '[]'::jsonb ELSE r."conditions" END, r."active", r."ask_attending", r."position", now()
+    FROM "notification_rules" r CROSS JOIN unnest(${ids}::int[]) AS c(id) WHERE r."appointment_id" = ${templateId}
+      AND (r."action" IS NULL OR NOT r."conditions" @> '[{"kind": "answer"}]'::jsonb)`;
   // Hours that aren't locked are the host's own, when they have some: their default schedule.
   if (!locks.includes('hours')) {
     await tx.$executeRaw`

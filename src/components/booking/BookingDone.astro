@@ -6,6 +6,7 @@
 import {changeKind, durationText, locationIcon, type PublicAppointment} from '../../lib/booking';
 import type {Say} from '../../lib/i18n/translate';
 import Icon from '../home/Icon.astro';
+import PlaceMap from './PlaceMap.astro';
 
 interface Props {
   appointment: PublicAppointment;
@@ -83,6 +84,7 @@ const initials = (name: string) =>
         <div>
           <p class="bk-pass-strong" data-confirm-host hidden={!appointment.host}><span class="visually-hidden">{t('word.with')} </span><span data-confirm-host-name>{appointment.host?.name}</span></p>
           <p class="bk-pass-hint" data-confirm-where>{whereHint(places[0] ?? {})}</p>
+          {places.some(p => p.kind === 'IN_PERSON') && <PlaceMap t={t} />}
         </div>
       </div>
     </div>

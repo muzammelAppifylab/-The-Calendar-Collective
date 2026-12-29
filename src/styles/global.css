@@ -2048,6 +2048,27 @@ hr {
   grid-column: 1 / -1;
 }
 
+/* A text with bold, italic, lists and links (src/lib/rich-text.ts): the booking page and its preview in the dashboard. */
+.rich-text :is(ul, ol) {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+}
+
+.rich-text ul {
+  list-style: disc;
+}
+
+.rich-text ol {
+  list-style: decimal;
+}
+
+.rich-text a {
+  text-decoration: underline;
+  overflow-wrap: anywhere;
+}
+
 .field {
   display: grid;
   gap: 0.35rem;

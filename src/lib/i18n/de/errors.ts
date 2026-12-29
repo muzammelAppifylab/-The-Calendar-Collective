@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Hier kann nur mit einer E-Mail-Adresse von {names} gebucht werden.',
   'err.blocked': 'Sie können das nicht online buchen. Bitte melden Sie sich bei uns.',
 
+  'err.paused': 'Zurzeit sind keine Buchungen möglich.',
   'err.noService': 'Hier sind keine Buchungen möglich.',
   'err.noSuch': 'Diese Buchungsseite gibt es nicht.',
   'err.notBookable': 'Hier sind zurzeit keine Buchungen möglich. Bitte melden Sie sich bei uns.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Melden Sie sich an oder erstellen Sie ein Konto, um einen kostenpflichtigen Termin zu buchen.',
   'err.signInBook': 'Melden Sie sich an oder erstellen Sie ein Konto, um zu buchen.',
   'err.signInPackage': 'Melden Sie sich an, um Ihr Paket zu nutzen.',
+  'err.member.signIn': 'Das ist für Mitglieder. Melden Sie sich mit dem Konto an, das Ihre Mitgliedschaft hat.',
+  'err.member.use': 'Melden Sie sich an, um Ihre Mitgliedschaft zu nutzen.',
+  'err.member.only': 'Das ist nur für Mitglieder, und Ihr Konto hat dafür keine aktive Mitgliedschaft.',
+  'err.member.none': 'Ihr Konto hat dafür keine aktive Mitgliedschaft. Buchen Sie zum normalen Preis.',
+  'err.member.notIncluded': 'Ihre Mitgliedschaft enthält das nicht. Buchen Sie zum normalen Preis.',
+  'err.member.used': 'Sie haben alle Termine genutzt, die Ihre Mitgliedschaft bis zur Verlängerung enthält. Buchen Sie zum normalen Preis.',
   'err.signInList': 'Melden Sie sich an oder erstellen Sie ein Konto, um sich auf die Warteliste zu setzen.',
 
   'err.notAvailable': 'Diese Zeit ist nicht verfügbar. Bitte wählen Sie eine andere.',
@@ -83,6 +90,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'Dieser Termin kann zurzeit nicht bezahlt werden. Versuchen Sie es später erneut oder melden Sie sich bei uns.',
   'err.choosePay': 'Bitte wählen Sie eine Zahlungsart.',
   'err.notPending': 'Für diese Buchung steht keine Zahlung mehr aus.',
+  'err.paySignIn': 'Melden Sie sich mit dem Konto an, mit dem Sie gebucht haben, und bezahlen Sie dann.',
   'err.checkout': 'Die Zahlung konnte nicht gestartet werden. Bitte versuchen Sie es in einer Minute erneut.',
   'err.package': 'Ihr Paket konnte nicht verwendet werden. Bitte versuchen Sie es erneut.',
   'err.pkgMissing': 'Dieses Paket wurde nicht gefunden. Bitte laden Sie die Seite neu.',

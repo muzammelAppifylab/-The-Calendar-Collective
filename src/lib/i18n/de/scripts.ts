@@ -5,6 +5,7 @@ export const scripts: Same<typeof source> = {
   'poll.canCome': {one: '{count} Person kann', other: '{count} Personen können'},
   'poll.save': 'Antwort speichern',
   'poll.tick': 'Wählen Sie die Zeiten aus, zu denen Sie können, oder „Keine dieser Zeiten passt mir“.',
+  'poll.pick': 'Wählen Sie eine Zeit aus oder „Keine dieser Zeiten passt mir“.',
   'poll.saved': 'Vielen Dank, Ihre Antwort ist gespeichert. Wir schreiben Ihnen, sobald eine Zeit gewählt wurde. Bis dahin können Sie Ihre Antwort hier ändern.',
 
   'rate.choose': 'Bitte wählen Sie, wie es war.',

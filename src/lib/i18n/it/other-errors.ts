@@ -10,6 +10,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.changed': 'Gli orari sono cambiati. Ricarichi la pagina e scelga di nuovo.',
   'err.poll.other': 'Con questo indirizzo è già stata inviata una risposta. Per modificarla, usi il browser da cui è stata inviata.',
   'err.poll.full': 'Questo sondaggio ha già {max} risposte, il massimo consentito.',
+  'err.poll.one': 'Scelga un solo orario.',
   'err.poll.again': 'Ricarichi la pagina e risponda di nuovo.',
 
   'err.rate.none': 'Non è possibile valutare questo appuntamento.',

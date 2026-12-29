@@ -1,0 +1,5 @@
+/* The managed player, in the page's own colour. */
+.recording-player {
+  --player-accent: var(--accent);
+  width: 100%;
+}

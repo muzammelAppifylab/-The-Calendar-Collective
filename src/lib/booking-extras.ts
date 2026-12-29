@@ -1,5 +1,7 @@
 import {siteFetch} from '../platform/browser';
 import {me} from './booking-flow';
+import {todayIn} from './booking-picker';
+import {weekdaySpan} from './booking-window';
 import {bindForm, postJson} from './form';
 import {t} from './i18n/page';
 import {WAIT_LIMITS} from './instant';
@@ -66,7 +68,8 @@ export function startExtras(root: HTMLElement): void {
       if (!mayAsk) window.location.assign(`/account/login/?next=${encodeURIComponent(window.location.pathname)}`);
       return mayAsk;
     });
-    const last = day(Number(root.dataset.window) || 60);
+    const {window: ahead, weekdays} = root.dataset;
+    const last = day(weekdays ? weekdaySpan(todayIn(weekdays), Number(ahead)) : Number(ahead) || 60);
     for (const [name, start] of [['from', day(0)], ['until', day(13) < last ? day(13) : last]] as const) Object.assign(value(form, name), {min: day(0), max: last, value: start});
     bindForm(form, {
       rules: {

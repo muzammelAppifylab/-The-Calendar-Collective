@@ -124,6 +124,7 @@ export const adminSelect = {
   duePaidAt: true,
   duePaidHow: true,
   clientPackageId: true,
+  membershipUseId: true,
   cancelReason: true,
   cancelNote: true,
   needsRefund: true,
@@ -140,8 +141,8 @@ export const adminSelect = {
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, capacity: true, ...appointmentLocationSelect}},
-  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true}, take: 1},
+  appointment: {select: {id: true, slug: true, title: true, capacity: true, notifyCancelled: true, ...appointmentLocationSelect}},
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
   createdById: true,

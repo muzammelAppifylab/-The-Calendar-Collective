@@ -100,7 +100,8 @@ export const PAID_SLOT_TAKEN = 'paid_slot_taken';
  * When that write was lost after the checkout started, the booking our route named in the checkout's
  * metadata (the platform signs the event, and only our server writes the metadata), if it has no checkout
  * yet, is for this price and was made by this buyer (a guest's: by nobody signed in, as the checkout was). Another
- * checkout never takes over a booking's.
+ * checkout never takes over a booking's: one approved first may have had several, and `settleBookingPayment` owes the
+ * money of any but its own back.
  */
 async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, checkout: Checkout) {
   const byCheckout = await db.booking.findUnique({where: {checkoutId: checkout.id}, select: {id: true, priceKey: true}});
@@ -109,7 +110,7 @@ async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, che
   const buyer = userIdOf(checkout.customerRef);
   if (!id || (!buyer && checkout.customerRef)) return null;
   const named = await db.booking.findFirst({
-    where: {id, checkoutId: null, priceKey: checkout.price, userId: buyer},
+    where: {id, OR: [{checkoutId: null}, {payAskedAt: {not: null}}], priceKey: checkout.price, userId: buyer},
     select: {id: true},
   });
   return named?.id ?? null;
@@ -159,6 +160,11 @@ export async function settleBookingPayment(db: NonNullable<ReturnType<typeof get
       UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkoutId}), "updated_at" = now()
       WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND "refunded_at" IS NULL AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})`;
     if (flagged) console.warn(`[bookings] paid booking ${id} was already cancelled; refund owed`);
+    // One approved first, paid through a checkout it had given up for another: never a second yes, the money is owed back.
+    const twice = await db.$executeRaw`
+      UPDATE "bookings" SET "needs_refund" = true, "updated_at" = now()
+      WHERE "id" = ${id} AND "pay_asked_at" IS NOT NULL AND "checkout_id" <> ${checkoutId} AND NOT "needs_refund" AND "refunded_at" IS NULL`;
+    if (twice) console.warn(`[bookings] booking ${id} was paid through another checkout (${checkoutId}); refund owed`);
     return false;
   }
   if (outcome === 'taken') console.warn(`[bookings] paid booking ${id}: its time was taken while the payment was open; refund owed`);
@@ -170,14 +176,14 @@ export async function settleBookingPayment(db: NonNullable<ReturnType<typeof get
  * A payment that failed (the built-in checkout's `checkout.failed`, or the owner's provider saying so): its
  * unpaid hold is cancelled (`payment_failed`), its time freed, and a single-use link it was booked through
  * gets its use back (nothing was booked). ONE statement; a booking already confirmed or cancelled is left
- * alone. Returns how many holds it cancelled.
+ * alone, and so is one its host approved first: it may be paid another way until its time runs out (approve-pay.ts). Returns how many holds it cancelled.
  */
 export async function failPaidHold(db: NonNullable<ReturnType<typeof getDb>>, checkoutId: string): Promise<number> {
   const [row] = await db.$queryRaw<{n: bigint}[]>`
     WITH c AS (
       UPDATE "bookings" SET "status" = 'CANCELLED', "cancel_reason" = 'payment_failed', "cancelled_at" = now(),
         "hold_expires_at" = NULL, "version" = "version" + 1, "updated_at" = now()
-      WHERE "checkout_id" = ${checkoutId} AND "status" = 'PENDING_PAYMENT'
+      WHERE "checkout_id" = ${checkoutId} AND "status" = 'PENDING_PAYMENT' AND "pay_asked_at" IS NULL
       RETURNING "id"
     ),
     ${releaseHosts(Prisma.sql`c`)},
@@ -269,15 +275,17 @@ async function settlePaid(
               AND x."id" <> me."id" AND x."appointment_id" = me."appointment_id" AND x."status" = 'PENDING_PAYMENT'
               AND (x."user_id" = me."user_id" OR (me."user_id" IS NULL AND x."user_id" IS NULL AND x."email" = me."email"))
               AND (NOT ap."allow_repeat" OR x."starts_at" = me."starts_at")
-            RETURNING x."id"
+            RETURNING x."id", x."version", x."pay_asked_at"
           ),
           ${releaseHosts(Prisma.sql`mine`)},
-          ${linkUsesBack(Prisma.sql`mine`)}
+          ${linkUsesBack(Prisma.sql`mine`)},
+          -- One its host had approved: its client and hosts are told.
+          fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM mine WHERE "pay_asked_at" IS NOT NULL)`)})
           SELECT count(*)::int AS n FROM mine`;
     const live = Prisma.sql`h."active" AND (h."hold_until" IS NULL OR h."hold_until" > now()) AND h."booking_id" <> ${id}`;
     const [row] = await tx.$queryRaw<{id: number | null; taken: boolean | null}[]>`
       WITH me AS (
-        SELECT "id", "appointment_id", "email", "user_id", "status", "one_off_link_id", "coupon_id" FROM "bookings"
+        SELECT "id", "appointment_id", "email", "user_id", "status", "one_off_link_id", "coupon_id", "starts_at", "ends_at" FROM "bookings"
         WHERE "id" = ${id} AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})
           AND ("status" = 'PENDING_PAYMENT' OR ("status" = 'CANCELLED' AND "cancel_reason" = 'payment_timeout'))
         FOR UPDATE
@@ -285,6 +293,8 @@ async function settlePaid(
       mine AS (SELECT "host_id", "blocked_from", "blocked_to", "seat_key" FROM "booking_hosts" WHERE "booking_id" = ${id}),
       g AS (
         SELECT ${forceTaken}
+          -- It is over, or it was let go and has started since: nothing left to confirm.
+          OR EXISTS (SELECT 1 FROM me WHERE me."ends_at" <= now() OR (me."status" = 'CANCELLED' AND me."starts_at" <= now()))
           -- Another meeting overlaps it on one of its hosts (what the exclusion constraint would refuse).
           OR EXISTS (
             SELECT 1 FROM mine m JOIN "booking_hosts" h ON h."host_id" = m."host_id"
@@ -330,8 +340,11 @@ async function settlePaid(
           "cancel_reason" = CASE WHEN g.taken THEN ${PAID_SLOT_TAKEN} END,
           "needs_refund" = bk."needs_refund" OR g.taken,
           "released_at" = CASE WHEN (SELECT "allow_repeat" FROM "appointments" WHERE "id" = bk."appointment_id") THEN COALESCE(bk."released_at", now()) ELSE bk."released_at" END,
-          -- A refund owed is a change the outbox must act on (its notices); a confirm keeps the hold's version.
-          "version" = bk."version" + CASE WHEN g.taken THEN 1 ELSE 0 END,
+          -- Approved first and paid now: it counts as booked from here.
+          "approved_at" = CASE WHEN NOT g.taken AND bk."pay_asked_at" IS NOT NULL THEN now() ELSE bk."approved_at" END,
+          -- A refund owed is a change the outbox must act on (its notices); a confirm keeps the hold's version, unless
+          -- the client was already written to about it.
+          "version" = bk."version" + CASE WHEN g.taken OR bk."pay_asked_at" IS NOT NULL THEN 1 ELSE 0 END,
           "updated_at" = now()
         FROM me, g WHERE bk."id" = me."id"
         RETURNING bk."id", bk."version"

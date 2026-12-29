@@ -7,7 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {hostsOfBookings} from './booking-hosts';
 import {bookingLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
-import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee} from './locations';
+import {bookingLocationOf, calendarLocation, clientLocationSelect, forInvitee, locationsOf, withPin} from './locations';
 
 /**
  * The booking a payment was for, for the thanks pages. The buyer is part of the WHERE: a payment's address
@@ -48,7 +48,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
           calendarText: true,
           confirmationRedirectUrl: true,
           redirectDetails: true,
-          ...appointmentLocationSelect,
+          ...clientLocationSelect,
         },
       },
     },
@@ -70,7 +70,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     endsAt: row.endsAt.toISOString(),
     timezone: row.timezone,
     appointment: {title: row.appointment.title, ...textsOf(a.texts, ['title']), slug: row.appointment.slug, tag: row.appointment.tag, bookAgain: !a.oneOff, changes: changesAllowed(a) !== null},
-    location: forInvitee(location, confirmed, a.hideAddress),
+    location: forInvitee(withPin(location, locationsOf(a)), confirmed, a.hideAddress),
     host: host || null,
     heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,
     googleUrl: confirmed

@@ -434,6 +434,103 @@ span.cal-col-head {
   }
 }
 
+/* ---- Your bookings, as a month (src/portal/screens/my-bookings-calendar.tsx): the chosen day's bookings are under it ---- */
+.my-bookings-layout {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--space-3);
+}
+
+.my-bookings-layout .segment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.cal-mine .cal-daynum[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* Today is filled already: its ring goes inside. */
+.cal-mine .cal-cell[data-today] .cal-daynum[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px var(--accent), inset 0 0 0 4px var(--accent-ink);
+}
+
+.cal-mine .cal-cell .cal-daynum[aria-pressed]:focus-visible {
+  box-shadow: var(--focus-ring);
+}
+
+.cal-mine .cal-chip[data-status='cancelled'] {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.cal-mine .cal-chip[data-status='cancelled'] .cal-chip-text {
+  text-decoration: line-through;
+}
+
+.cal-mine [data-status='cancelled'] > .cal-dot,
+.cal-mine .cal-dot[data-status='cancelled'] {
+  background: var(--subtle);
+}
+
+.cal-marks {
+  display: none;
+}
+
+.cal-day-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.my-booking-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* On a phone the whole cell is the day's button, with a dot for each booking. */
+@media (max-width: 640px) {
+  .cal-mine .cal-cell {
+    height: 3.25rem;
+    padding: 0;
+  }
+
+  .cal-mine .cal-chips,
+  .cal-mine .cal-more {
+    display: none;
+  }
+
+  .cal-mine .cal-daynum {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    width: 100%;
+    height: 3.25rem;
+    margin: 0;
+    border-radius: var(--radius-xs);
+  }
+
+  .cal-marks {
+    display: flex;
+    gap: 3px;
+    height: 6px;
+  }
+
+  .cal-mine .cal-marks .cal-dot {
+    width: 6px;
+    height: 6px;
+  }
+
+  .cal-mine .cal-cell[data-today] .cal-dot {
+    background: currentColor;
+  }
+}
+
 /* ---- Dragging a booking (Week / Day): the booking stays, faded; a dashed copy shows where it would land ---- */
 .cal-event[data-movable] {
   cursor: grab;

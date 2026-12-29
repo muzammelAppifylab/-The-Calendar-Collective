@@ -4,6 +4,7 @@ import type {PrismaClient} from '../platform/db';
 import {legacyLocation} from './locations';
 import {durationsOf} from './routes/appointments';
 import {listTexts} from '../lib/own-texts';
+import {plainText} from '../lib/rich-text';
 
 type Row = Omit<HostPageAppointment, 'free' | 'durationOptions' | 'locationKinds' | 'texts'> & {
   paid: boolean;
@@ -22,10 +23,18 @@ export const LISTED = Prisma.sql`a."status" = 'LIVE' AND a."visibility" = 'PUBLI
     ELSE EXISTS (SELECT 1 FROM "appointment_hosts" lh JOIN "users" lu ON lu."id" = lh."user_id" AND lu."status" = 'active' WHERE lh."appointment_id" = a."id" AND lh."active")
   END)`;
 
+/** What a list shows of a description, in characters. */
+export const ABOUT_LENGTH = 200;
+/**
+ * SQL: what a list needs of the description of `a`, for `plainText(…, ABOUT_LENGTH)`. One that may be formatted (rich-text.ts) comes
+ * whole (at most 5000 characters): cut in the database, a link would lose its end.
+ */
+export const ABOUT = Prisma.sql`CASE WHEN a."description" ~ '[*[]|(^|\\n) *(-|1[.])[ \\t]' THEN a."description" ELSE left(a."description", ${ABOUT_LENGTH}::int) END`;
+
 /** The listed services `which` says (SQL on `a`), as a host page shows them, in the owner's order. ONE query. */
 export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit: number): Promise<HostPageAppointment[]> {
   const rows = await db.$queryRaw<Row[]>`
-    SELECT a."slug", a."title", a."texts", a."tag", left(a."description", 200) AS "description", a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions",
+    SELECT a."slug", a."title", a."texts", a."tag", ${ABOUT} AS "description", a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions",
       a."capacity",
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
@@ -36,7 +45,7 @@ export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit:
     title: a.title,
     ...listTexts(a.texts),
     tag: a.tag ?? null,
-    description: a.description,
+    description: plainText(a.description, ABOUT_LENGTH),
     durationMin: a.durationMin,
     durationOptions: durationsOf(a),
     locationKinds: a.locationKinds?.length ? a.locationKinds.filter(isLocationKind) : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],

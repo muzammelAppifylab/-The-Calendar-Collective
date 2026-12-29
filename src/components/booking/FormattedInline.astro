@@ -1,0 +1,10 @@
+---
+/** Bold, italic and links of a formatted text (FormattedText.astro), as elements. On one line: a space here would show. */
+import {type Inline, LINK_ATTRS} from '../../lib/rich-text';
+
+interface Props {
+  nodes: Inline[];
+}
+const {nodes} = Astro.props;
+---
+{nodes.map(n => (typeof n === 'string' ? n : n.type === 'link' ? <a href={n.href} {...LINK_ATTRS}><Astro.self nodes={n.children} /></a> : n.type === 'bold' ? <strong><Astro.self nodes={n.children} /></strong> : <em><Astro.self nodes={n.children} /></em>))}

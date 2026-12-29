@@ -25,6 +25,8 @@ export interface ConnectPage {
   state: 'waiting' | 'taken' | 'nobody';
   /** `taken`: the way into the meeting. */
   joinPath: string | null;
+  /** The meeting is recorded. */
+  recorded?: boolean;
   /** When it stops waiting. */
   until: string;
   /** What they asked in; missing = the site's default. */

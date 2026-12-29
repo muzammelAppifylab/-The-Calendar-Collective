@@ -39,7 +39,7 @@ export async function colleaguesOf(db: PrismaClient, hostId: number): Promise<Co
   const names = services.map(sameName);
   const rows = await db.$queryRaw<{id: number; name: string; page: boolean; titles: string[]}[]>`
     SELECT u."id", u."name",
-      EXISTS (SELECT 1 FROM "host_profiles" p WHERE p."user_id" = u."id" AND p."slug" IS NOT NULL) AS "page",
+      EXISTS (SELECT 1 FROM "host_profiles" p WHERE p."user_id" = u."id" AND p."slug" IS NOT NULL AND p."page_on") AS "page",
       ARRAY(
         SELECT DISTINCT lower(btrim(a."title")) FROM "appointments" a
         WHERE a."host_id" = u."id" AND a."status" = 'LIVE' AND a."visibility" = 'PUBLIC' AND a."assignment" = 'SINGLE'
@@ -67,12 +67,12 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
   const [user, services, profile] = await Promise.all([
     db.user.findFirst({where: {id: block.by, status: 'active'}, select: {name: true}}),
     db.appointment.findMany({
-      where: {hostId: block.by, status: 'LIVE', visibility: 'PUBLIC', assignment: 'SINGLE'},
-      select: {slug: true, title: true},
+      where: {hostId: block.by, status: 'LIVE', paused: false, visibility: 'PUBLIC', assignment: 'SINGLE'},
+      select: {id: true, slug: true, title: true},
       orderBy: [{position: 'asc'}, {id: 'asc'}],
       take: L.hostPageAppointments,
     }),
-    db.hostProfile.findUnique({where: {userId: block.by}, select: {slug: true}}),
+    db.hostProfile.findFirst({where: {userId: block.by, pageOn: true}, select: {slug: true, hiddenServices: true}}),
   ]);
   const colleague = hostNameFor(user?.name);
   if (!colleague) return null;
@@ -92,6 +92,8 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
   };
   if (same && (await free(same.slug))) return {...notice, service: same.slug, page: null};
   if (!profile?.slug) return null;
-  for (const s of services.filter(x => x !== same).slice(0, SERVICES_LOOKED_AT)) if (await free(s.slug)) return {...notice, service: null, page: profile.slug};
+  // Only what their page lists.
+  const hidden = new Set(Array.isArray(profile.hiddenServices) ? profile.hiddenServices : []);
+  for (const s of services.filter(x => x !== same && !hidden.has(x.id)).slice(0, SERVICES_LOOKED_AT)) if (await free(s.slug)) return {...notice, service: null, page: profile.slug};
   return null;
 }

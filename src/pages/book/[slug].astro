@@ -46,7 +46,9 @@ import BookingForm from '../../components/booking/BookingForm.astro';
 import BookingSummary from '../../components/booking/BookingSummary.astro';
 import ConnectNow from '../../components/booking/ConnectNow.astro';
 import ContactLine from '../../components/booking/ContactLine.astro';
+import MemberNote from '../../components/booking/MemberNote.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
+import PausedNote from '../../components/booking/PausedNote.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import WaitingList from '../../components/booking/WaitingList.astro';
@@ -54,6 +56,7 @@ import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {bookingData, themeAttr} from '../../lib/booking-page';
 import {cut, SLOT} from '../../lib/i18n/translate';
+import {allowMap} from '../../lib/map-pin';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
 import {ownText, serviceIn} from '../../lib/own-texts';
 import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
@@ -81,6 +84,8 @@ const language = pageLanguage(Astro.request, own);
 const {t, say} = language;
 const appointment = found ? serviceIn(found.appointment, language.lang) : null;
 const missing = !appointment && answer?.status === 404;
+// Whether or not there is a pin: a hidden address says nothing here either.
+allowMap(Astro.csp, appointment?.locations ?? []);
 if (!appointment) {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');
@@ -139,7 +144,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         {appointment.bannerUrl && <img class="bk-banner" src={appointment.bannerUrl} alt="" width="1600" height="400" decoding="async" fetchpriority="high" data-banner />}
         <div
           class:list={['booking-shell', 'book-panel', tag]}
-          data-booking
+          data-booking={appointment.paused ? undefined : ''}
           data-signed-in={signedIn ? '1' : '0'}
           data-link={viaLink ? '1' : '0'}
           {...bookingData(appointment, own)}>
@@ -147,16 +152,18 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
           <div class="book-pane">
             {
-              viaLink && (
+              viaLink && !appointment.paused && (
                 <p class="notice bk-link-note" data-link-note role="status" tabindex="-1">
                   {t('link.using')}
                 </p>
               )
             }
-            <!-- Step 1: a day and a time (and, when there is a choice, how long) -->
+            <!-- Step 1: a day and a time (and, when there is a choice, how long). Paused: a line that says so, and no steps. -->
+            {appointment.paused ? <PausedNote text={appointment.pausedText} t={t} /> : (
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">{t('pick.title')}</h2>
-              {appointment.connectNow && !viaLink && <ConnectNow t={t} />}
+              {appointment.connectNow && !viaLink && <ConnectNow t={t} recorded={appointment.recorded} />}
+              {appointment.members && <MemberNote slug={slug} members={appointment.members} viewer={viewer} loginHref={loginHref} t={t} />}
               <PickNotes appointment={appointment} costs={costs} t={t} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
@@ -168,14 +175,15 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
               </div>
               {appointment.waitMin > 0 && !viaLink && <WaitingList t={t} />}
             </section>
+            )}
 
             <!-- Step 2: your details (or sign in) -->
-            <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />
+            {!appointment.paused && <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />}
           </div>
         </div>
 
         <!-- Step 3: done: a ticket (check + title, the booking, a barcode, add to calendar) -->
-        <BookingDone appointment={appointment} priceText={priceText} say={say} t={t} />
+        {!appointment.paused && <BookingDone appointment={appointment} priceText={priceText} say={say} t={t} />}
         </div>
         <div class="bk-help">
           <p>

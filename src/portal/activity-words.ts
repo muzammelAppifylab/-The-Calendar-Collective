@@ -26,6 +26,7 @@ export function describe(event: AuditRow): Line {
   const meta = event.meta ?? {};
   const many = `${typeof meta.bookings === 'number' ? meta.bookings : 'several'} booking${meta.bookings === 1 ? '' : 's'}`;
 
+  const services = `${typeof meta.services === 'number' ? meta.services : 'several'} appointment${meta.services === 1 ? '' : 's'}`;
   const named = typeof meta.name === 'string' ? `, “${meta.name}”` : '';
   const files = meta.kind === 'contacts' ? 'contacts' : meta.kind === 'tickets' ? 'tickets' : 'bookings';
   const rowsText = typeof meta.rows === 'number' ? `${meta.rows.toLocaleString()} ${meta.rows === 1 ? 'line' : 'lines'}` : undefined;
@@ -125,6 +126,20 @@ export function describe(event: AuditRow): Line {
       return {who, what: `changed the type of appointment #${id}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
     case 'appointment_deleted':
       return {who, what: `deleted appointment #${id}`, icon: 'trash', tone: 'danger'};
+    case 'appointment_paused':
+      return {who, what: `paused bookings of appointment #${id}`, icon: 'calendar'};
+    case 'appointment_resumed':
+      return {who, what: `opened bookings of appointment #${id} again`, icon: 'calendar'};
+    case 'appointments_publish':
+      return {who, what: `published ${services} at once`, icon: 'calendar'};
+    case 'appointments_draft':
+      return {who, what: `moved ${services} to drafts at once`, icon: 'calendar'};
+    case 'appointments_pause':
+      return {who, what: `paused bookings of ${services} at once`, icon: 'calendar'};
+    case 'appointments_resume':
+      return {who, what: `opened bookings of ${services} again at once`, icon: 'calendar'};
+    case 'appointments_delete':
+      return {who, what: `deleted ${services} at once`, icon: 'trash', tone: 'danger'};
     case 'automation_created':
       return {who, what: `added booking email #${id}`, icon: 'mail', tone: 'brand'};
     case 'automation_on':
@@ -262,6 +277,8 @@ export function describe(event: AuditRow): Line {
       return {who, what: `changed where booking #${id} meets`, icon: 'pencil'};
     case 'booking_places_changed':
       return {who, what: `moved the bookings of service #${id} to its new address, number or link`, icon: 'pencil'};
+    case 'booking_recording_saved':
+      return {who, what: `saved the recording of booking #${id}`, icon: 'video'};
     case 'booking_session_cancelled':
       return {who, what: `cancelled the whole group session of booking #${id}`, icon: 'x', tone: 'warning'};
     case 'booking_set_cancelled':
@@ -360,7 +377,7 @@ export function describe(event: AuditRow): Line {
     case 'poll_opened':
       return {who, what: `opened poll #${id} again`, icon: 'calendar'};
     case 'poll_chosen':
-      return {who, what: `chose the time of poll #${id}`, icon: 'calendar-check'};
+      return meta.auto === true ? {who: null, what: `The best time of poll #${id} was booked by itself`, icon: 'calendar-check'} : {who, what: `chose the time of poll #${id}`, icon: 'calendar-check'};
     case 'poll_answer_removed':
       return {who, what: `removed an answer from poll #${id}`, icon: 'x'};
     case 'poll_deleted':

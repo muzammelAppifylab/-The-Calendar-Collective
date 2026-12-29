@@ -112,7 +112,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
         "first_name" = 'Erased', "last_name" = 'client', "email" = NULL, "user_id" = NULL, "answers" = '[]'::jsonb,
         "utm" = NULL, "news_wording" = NULL, "locale" = NULL, "cancel_note" = NULL, "host_note" = NULL, "manage_token_hash" = NULL,
         "location_value" = CASE WHEN "location_kind" = 'PHONE_INVITEE' THEN '' ELSE "location_value" END,
-        "attending_at" = NULL, "text_phone" = NULL, "text_yes_at" = NULL, "erased_at" = now(), "updated_at" = now()
+        "attending_at" = NULL, "membership_use_id" = NULL, "text_phone" = NULL, "text_yes_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "id" = ANY(${ids}::int[])`;
     return {done: ids.length};
   });

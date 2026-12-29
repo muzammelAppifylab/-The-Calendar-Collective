@@ -1,6 +1,7 @@
 import {Prisma} from '../generated/prisma/client';
 import {answersIn, answerTag, bringsBack, type Condition, conditionsMet, READY_TEXTS, type Recipient, type Trigger, TRIGGERS, VARIABLES, type VariableName} from '../lib/automations';
 import type {BookingSettings} from '../lib/booking';
+import type {ContactAction} from '../lib/contact-actions';
 import {englishOnly, type Lang, offered, SOURCE} from '../lib/i18n/languages';
 import type {Say} from '../lib/i18n/translate';
 import {RULE_TOPICS} from '../lib/notice-choices';
@@ -11,9 +12,11 @@ import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
 import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
+import {cancelledQuietly} from './cancel-quietly';
 import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {saidYes, stopYes} from './consents';
+import {runContactAction} from './contact-actions';
 import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
 import {comingPath} from './attending';
 import {ASK, ratePath} from './ratings';
@@ -60,6 +63,8 @@ import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
  * "Only if" (`conditions`) is checked when the email is sent, not when it is armed: a reminder that goes only to who
  * hasn't said they are coming, a follow-up only to who hasn't booked again. A fixed address (`address`) gets it only once
  * it confirmed (notice-addresses.ts), and answers that are an address or a number only when the rule's author may see them.
+ *
+ * A rule with an `action` sends nothing: it changes the client's contact (contact-actions.ts), once per booking.
  */
 
 /** Claimed per statement. */
@@ -251,7 +256,7 @@ const noticeSelect = {
   armedFor: true,
   rule: {
     select: {
-      id: true, trigger: true, recipient: true, subject: true, body: true, texts: true, active: true, askAttending: true, askRating: true, conditions: true, answerFallback: true, showsContact: true,
+      id: true, trigger: true, recipient: true, subject: true, body: true, texts: true, active: true, askAttending: true, askRating: true, conditions: true, answerFallback: true, showsContact: true, action: true,
       address: {select: {email: true, confirmedAt: true}},
     },
   },
@@ -259,6 +264,7 @@ const noticeSelect = {
     select: {
       id: true,
       status: true,
+      cancelTellClient: true,
       startsAt: true,
       endsAt: true,
       attendingAt: true,
@@ -276,6 +282,7 @@ const noticeSelect = {
       answers: true,
       priceKey: true,
       clientPackageId: true,
+      membershipUseId: true,
       createdById: true,
       needsRefund: true,
       appointment: {
@@ -357,7 +364,7 @@ function holds(n: LoadedNotice, visits: Visits): boolean {
     hostIds: hostIdsOf(b),
     minutes: minutesOf(b),
     place: bookingLocationOf(b, b.appointment).kind,
-    paid: Boolean(b.priceKey || b.clientPackageId),
+    paid: Boolean(b.priceKey || b.clientPackageId || b.membershipUseId),
     byStaff: b.createdById !== null,
     coming: b.attendingAt !== null,
     came: seen?.came ?? false,
@@ -623,6 +630,21 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
   throw new DontRetry(`An automation email was not sent (${sent.problem}).`);
 }
 
+/** A rule that changes the contact: what it settles as (`sent`: done), or null to try again. */
+async function changeContact(db: PrismaClient, n: LoadedNotice, attempts: number): Promise<Settle | null> {
+  const b = n.booking;
+  try {
+    const run = {noticeId: n.id, bookingId: b.id, hostId: hostIdsOf(b)[0] ?? null, service: b.appointment.title};
+    return (await runContactAction(db, n.rule.action as unknown as ContactAction, run)) === 'done' ? 'sent' : 'skipped';
+  } catch (error) {
+    // The kind of error only: the database's own words can hold what was saved.
+    const kind = (error as {code?: string} | null)?.code ?? (error as Error | null)?.name ?? 'error';
+    const last = attempts >= NOTICE_MAX_ATTEMPTS;
+    console.warn(`[automations] contact change ${n.id} for booking ${b.id} ${last ? 'failed' : `tried again later (try ${attempts})`}: ${kind}`.slice(0, 300));
+    return last ? 'failed' : null;
+  }
+}
+
 /** One notice: what it settles as, or null when it is left for a later try (or re-arm). */
 async function workNotice(db: PrismaClient, n: LoadedNotice, batch: Batch, attempts: number, now: number): Promise<Settle | null> {
   const {people, replyTo, settings} = batch;
@@ -630,9 +652,12 @@ async function workNotice(db: PrismaClient, n: LoadedNotice, batch: Batch, attem
   // Moved and not re-armed yet: left for the drain to re-arm, but never held forever.
   if (verdict === 'wait') return attempts >= NOTICE_MAX_ATTEMPTS ? 'cancelled' : null;
   if (verdict) return verdict;
+  // Staff cancelled it without telling the client: hosts and fixed addresses hear of it all the same.
+  if (n.rule.recipient === 'guest' && cancelledQuietly(n.booking)) return 'skipped';
   // Its page answers nobody while ratings are off.
   if (n.rule.askRating && !batch.ratings) return 'cancelled';
   if (!holds(n, batch.visits) || batch.asked.has(n.id)) return 'skipped';
+  if (n.rule.action) return changeContact(db, n, attempts);
   const forHost = n.rule.recipient === 'host';
   const b = n.booking;
   // As the built-in email about the same thing: a cancelled booking with a refund owed always reaches them.

@@ -9,6 +9,7 @@ import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {type ActionRow, cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
+import {EMAIL_CLIENT_WRONG, emailClientOf} from '../cancel-quietly';
 import {guestLinks, guestPlaces, saveGuests} from '../booking-guests';
 import {sendMoveAsk} from '../booking-notices';
 import {maskEmail, staffScopeSql} from '../booking-queries';
@@ -51,7 +52,7 @@ import {
  *   POST /admin/:id/guests                           {add, remove} staff change the guests (by their place)
  *   POST /admin/:id/guests/:position/no-show         {missed}
  *   POST /admin/:id/host-no-show                     {missed} staff who manage every booking
- *   POST /admin/bulk                                 {ids, action, reason?} one action on many bookings
+ *   POST /admin/bulk                                 {ids, action, reason?, emailClient?} one action on many bookings
  */
 
 const NO_BOOKING = 'No such booking.';
@@ -95,7 +96,9 @@ const bulkBody = validator('json', (value, c) => {
   }
   if (!BULK_ACTIONS.some(a => a === v.action)) return c.json(invalid({action: 'Choose what to do.'}), 422);
   if (reason.length > L.cancelNote) return c.json(invalid({reason: `Use at most ${L.cancelNote} characters.`}), 422);
-  return {ids: ids.sort((a, b) => a - b), action: v.action as BulkAction, reason: reason || null};
+  const emailClient = emailClientOf(v);
+  if (emailClient === 'wrong') return c.json(invalid({emailClient: EMAIL_CLIENT_WRONG}), 422);
+  return {ids: ids.sort((a, b) => a - b), action: v.action as BulkAction, reason: reason || null, emailClient};
 });
 
 /** The free times this client's own booking may move to: its own time isn't in its way (nor offered: it has it), and it needs no public page. */
@@ -158,9 +161,9 @@ async function wordsOf(res: Response): Promise<string> {
   return typeof said?.message === 'string' ? said.message : 'That did not work.';
 }
 
-const BULK_SQL: Record<Exclude<BulkAction, 'approve'>, {run: (db: PrismaClient, ids: number[], reason: string | null, scope: Prisma.Sql) => Promise<ActionRow[]>; why: (row: ActionRow) => string}> = {
+const BULK_SQL: Record<Exclude<BulkAction, 'approve'>, {run: (db: PrismaClient, ids: number[], reason: string | null, scope: Prisma.Sql, emailClient: boolean | null) => Promise<ActionRow[]>; why: (row: ActionRow) => string}> = {
   cancel: {run: cancelBookings, why: row => (row.status === 'CANCELLED' ? 'It is cancelled already.' : cancelRefusal(row.status))},
-  decline: {run: declineBookings, why: () => declineRefusal},
+  decline: {run: (db, ids, reason, scope) => declineBookings(db, ids, reason, scope), why: () => declineRefusal},
   no_show: {run: (db, ids, _reason, scope) => markNoShow(db, ids, scope), why: row => (row.status === 'NO_SHOW' ? 'It is marked already.' : noShowRefusal)},
 };
 
@@ -313,7 +316,7 @@ export const bookingToolRoutes = new Hono()
   // Each booking obeys the rule of its single action (`booking-actions.ts`); the ones that can't are named with the reason.
   .post('/admin/bulk', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), bulkBody, withDb, async c => {
     const db = c.var.db;
-    const {ids, action, reason} = c.req.valid('json');
+    const {ids, action, reason, emailClient} = c.req.valid('json');
     const done: number[] = [];
     const skipped: BulkAnswer['skipped'] = [];
     if (action === 'approve') {
@@ -324,13 +327,13 @@ export const bookingToolRoutes = new Hono()
           const said = answer.refused.status === 422 ? 'The client offered several times. Open the request to choose one.' : await wordsOf(answer.refused);
           skipped.push({id, reason: said});
         } else if (answer.changed) done.push(id);
-        else skipped.push({id, reason: 'It is confirmed already.'});
+        else skipped.push({id, reason: answer.payUntil ? 'You approved it already. The client was asked to pay.' : 'It is confirmed already.'});
       }
       // A busy moment for one of them isn't this answer's.
       c.header('Retry-After', undefined);
     } else {
       const {run, why} = BULK_SQL[action];
-      const rows = new Map((await run(db, ids, reason, await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE))).map(r => [Number(r.id), r]));
+      const rows = new Map((await run(db, ids, reason, await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE), emailClient)).map(r => [Number(r.id), r]));
       for (const id of ids) {
         const row = rows.get(id);
         if (row?.changed) done.push(id);
@@ -338,7 +341,7 @@ export const bookingToolRoutes = new Hono()
       }
     }
     if (done.length) {
-      await audit(db, {actorUserId: c.var.viewer.id, action: `bookings_${action}`, target: ['booking', done[0]!], meta: {bookings: done.length, ids: done.map(String)}});
+      await audit(db, {actorUserId: c.var.viewer.id, action: `bookings_${action}`, target: ['booking', done[0]!], meta: {bookings: done.length, ids: done.map(String), ...(action === 'cancel' && emailClient !== null ? {emailClient} : {})}});
       background(c, kickEffects(c.req.url));
     }
     return c.json({done: done.length, skipped} satisfies BulkAnswer);

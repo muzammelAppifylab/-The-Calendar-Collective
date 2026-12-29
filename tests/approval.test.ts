@@ -22,6 +22,10 @@ describe('when a booking waits for its host', () => {
   it('never when it is paid', () => {
     expect([ask('ALWAYS', {paid: true}), ask('OFF', {paid: true, offers: 3})]).toEqual([false, false]);
   });
+  it('always when it is approved first and paid then, whatever `approval` says', () => {
+    const s = {approval: 'OFF', approvalNoticeMin: 1440, paid: true} as const;
+    expect([needsApproval({...s, approveThenPay: true}, {start: at(48), now, email: null, offers: 1}), needsApproval({...s, approveThenPay: false}, {start: at(48), now, email: null, offers: 1})]).toEqual([true, false]);
+  });
   it('free mail companies, their country versions, and nobody else', () => {
     expect(['a@Gmail.com', 'a@yahoo.co.uk', 'a@hotmail.fr', 'a@outlook.com.br'].map(isFreeMail)).toEqual([true, true, true, true]);
     expect(['a@acme.test', 'a@gmail.com.evil.test', 'a@notgmail.com', '', null].map(isFreeMail)).toEqual([false, false, false, false, false]);

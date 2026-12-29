@@ -5,8 +5,10 @@ import {CONNECT_LIMITS as L} from '../../lib/instant';
 
 interface Props {
   t: Say;
+  /** Its meetings are recorded. */
+  recorded?: boolean;
 }
-const {t} = Astro.props;
+const {t, recorded} = Astro.props;
 ---
 
 <div class="bk-extra" data-connect-box hidden>
@@ -23,6 +25,7 @@ const {t} = Astro.props;
       <label for="connect-email">{t('form.yourEmail')}</label>
       <input id="connect-email" name="email" type="email" autocomplete="email" maxlength="254" required />
     </div>
+    {recorded && <p class="field-hint">{t('record.before')}</p>}
     <p class="notice notice-error" data-form-status role="alert" hidden></p>
     <div><button class="button" type="submit">{t('connect.ask')}</button></div>
   </form>

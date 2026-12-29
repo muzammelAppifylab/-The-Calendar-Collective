@@ -4,7 +4,6 @@ import {validator} from 'hono/validator';
 
 import {
   answersIn,
-  answerTag,
   AUTOMATION_LIMITS as L,
   type AutomationRule,
   type Condition,
@@ -14,9 +13,9 @@ import {
   templateProblem,
   TRIGGERS,
   type Trigger,
-  VARIABLES,
 } from '../../lib/automations';
 import type {BuiltInSwitches} from '../../lib/built-in-emails';
+import {type ContactAction, parseContactAction} from '../../lib/contact-actions';
 import type {Prisma} from '../../generated/prisma/client';
 import type {Lang} from '../../lib/i18n/languages';
 import {bytesOf, englishName, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, RULE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
@@ -24,12 +23,16 @@ import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {previewEmail} from '../../platform/email';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {noticeHtml, siteLink} from '../booking-notices';
 import {can} from '../can';
+import {refuseDemo} from '../demo-guard';
+import {myAddress} from '../owner-address';
+import {actionProblem, mayChangeContacts} from '../contact-actions';
 import {PERMISSIONS} from '../permissions';
 import {type Reach, reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
+import {sampleEmail, sendTestEmail} from '../test-email';
 import {loadBookingSettings} from './booking-settings';
+import {overLimit, tooMany} from './bookings';
 
 /**
  * Automations: a booking's emails by rule (docs/CALENDLY-PARITY-DESIGN.md step 2.2; docs/API.md has every
@@ -46,10 +49,14 @@ import {loadBookingSettings} from './booking-settings';
  *   DELETE /site-api/automations/:id
  *   PUT    /site-api/automations/order             {appointmentId, ids}: the scope's rules in their new order
  *   POST   /site-api/automations/preview           {subject, body, recipient}: as a reader gets it, sample values
+ *   POST   /site-api/automations/test              the same body: that email to my own address, marked [Test]
  *   GET    /site-api/automations/built-in          for how many services the two built-in emails with a switch are on
  *   PUT    /site-api/automations/built-in          {cancelled?, noShow?}: on or off for every service (`manage` only)
  * Every one also takes `addressId` (recipient `address`: a confirmed fixed address; holders of `manage` only), `conditions`
  * ("only if", at most 3) and `answerFallback` (written where a question of the service has no answer).
+ * `action` instead of a recipient and a text: the rule changes the client's contact and sends nothing
+ * (src/lib/contact-actions.ts). Making, changing or deleting one also needs the right to change those contacts
+ * (`site:booking:manage`, or `_own` for a service they host): 403 without it.
  * A rule's trigger and appointment are fixed once made (make another instead): its pending notices are
  * timed from them. A new offset moves its pending notices; switching it off cancels them.
  */
@@ -76,8 +83,15 @@ interface RuleInput {
   body?: string;
   /** The three texts in other languages: each one sent replaces it in all of them. */
   texts?: OwnTexts;
+  /** Changes the contact instead of sending. */
+  action?: ContactAction;
   active?: boolean;
 }
+
+/** What only a message has. */
+const MESSAGE_KEYS = ['recipient', 'addressId', 'subject', 'body', 'texts', 'answerFallback', 'askAttending'] as const;
+const NO_MESSAGE = 'This automation changes the contact. It sends nothing.';
+const FIXED = 'A message and a change to the contact can’t become each other. Make a new one instead.';
 
 const textField = (at: {field: string; lang: Lang | null}) => (at.lang ? `texts.${at.field}.${at.lang}` : 'texts');
 
@@ -87,7 +101,15 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
   const input: RuleInput = {};
   const fields: Fields = {};
   const has = (key: string) => v[key] !== undefined;
-  const need = (key: string) => has(key) || !partial;
+  // `null`, as a message has it, is the same as leaving it out.
+  const acts = v.action !== undefined && v.action !== null;
+  const need = (key: string) => has(key) || (!partial && !(acts && (MESSAGE_KEYS as readonly string[]).includes(key)));
+  if (acts) {
+    const parsed = parseContactAction(v.action);
+    if ('fields' in parsed) Object.assign(fields, parsed.fields);
+    else input.action = parsed.action;
+    if (MESSAGE_KEYS.some(has)) fields.action = NO_MESSAGE;
+  }
 
   if (partial) {
     if (has('trigger')) fields.trigger = 'The trigger can’t change. Make a new email instead.';
@@ -229,6 +251,7 @@ const ruleSelect = {
   conditions: true,
   answerFallback: true,
   texts: true,
+  action: true,
   position: true,
   updatedAt: true,
 } satisfies Prisma.NotificationRuleSelect;
@@ -250,6 +273,7 @@ const toRule = (row: RuleRow): AutomationRule => ({
   conditions: row.conditions as unknown as Condition[],
   answerFallback: row.answerFallback,
   ...textsOf(row.texts),
+  ...(row.action ? {action: row.action as unknown as ContactAction} : {}),
   position: row.position,
   updatedAt: row.updatedAt.toISOString(),
 });
@@ -273,6 +297,7 @@ async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scop
 
 const capOf = (appointmentId: number | null) => (appointmentId === null ? L.globalRules : L.perAppointment);
 const notFound = (c: Context) => c.json(problem('not_found', 'No such email.'), 404);
+const noContacts = (c: Context) => c.json(problem('forbidden', 'You can’t change these contacts, so not the automations that do.'), 403);
 
 const scopeQuery = validator('query', (value, c) => {
   const raw = value.appointmentId;
@@ -354,23 +379,25 @@ export const automationRoutes = new Hono()
   })
 
   .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
-    const {subject, body, recipient, answerFallback} = c.req.valid('json');
-    const link = recipient === 'host' ? siteLink('/dashboard/bookings') : null;
-    const answers = answersIn(`${subject}\n${body}`).map(answerTag);
-    const sample = Object.fromEntries([...VARIABLES.map(v => [v.name, v.sample]), ...answers.map(name => [name, answerFallback || '(their answer)'])]);
-    const answer = await previewEmail(c.req.url, {
-      subject,
-      text: link ? `${body}\n\n${link}` : body,
-      html: noticeHtml(body, [], link),
-      template: {ref: 'automation-preview', variables: [...VARIABLES.map(v => v.name), ...answers].map(name => ({name}))},
-      variables: sample,
-    });
+    const answer = await previewEmail(c.req.url, sampleEmail(c.req.valid('json'), 'automation-preview'));
     if (!answer.ok) {
       // The platform's own words never reach the screen; the field rules above caught what we can.
       const busy = answer.problem === 'try_later';
       return c.json(problem(busy ? 'try_later' : 'preview_failed', busy ? 'The preview is busy. Try again in a minute.' : 'This email can’t be previewed. Check its variables.'), busy ? 503 : 422);
     }
     return c.json({preview: {subject: answer.preview.subject, text: answer.preview.text}});
+  })
+
+  // The same email, sent: only ever to the address of whoever asks.
+  .post('/test', previewBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const me = c.var.viewer.id!;
+    const to = await myAddress(c.var.db, c.var.viewer);
+    if (!to) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
+    // A key of its own: tests never use up what this account may write to clients.
+    if (await overLimit(c, c.var.db, {kind: 'message', key: `test:${me}`})) return tooMany(c);
+    const sent = await sendTestEmail(me, to, c.req.valid('json'));
+    c.header('Cache-Control', 'private, no-store');
+    return sent.ok ? c.json({to, test: sent.test}) : c.json(problem('not_sent', sent.message), sent.status);
   })
 
   .post('/', ruleBody(false), withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -388,7 +415,11 @@ export const automationRoutes = new Hono()
       db.notificationRule.findMany({where: {appointmentId}, select: {position: true}, orderBy: {position: 'desc'}, take: capOf(appointmentId)}),
     ]);
     if (!allowed) return c.json(problem('not_found', 'No such appointment.'), 404);
-    const wrong = await contentProblem(c, db, appointmentId, scope, {subject: input.subject!, body: input.body!, texts: input.texts, recipient: input.recipient!, addressId: input.addressId, conditions: parsed.conditions});
+    const {action} = input;
+    if (action && !(await mayChangeContacts(c, db, appointmentId))) return noContacts(c);
+    // One that changes the contact has no words and nobody to send to.
+    const {subject, body, recipient} = action ? {subject: '', body: '', recipient: 'host' as const} : {subject: input.subject!, body: input.body!, recipient: input.recipient!};
+    const wrong = (action && (await actionProblem(db, action))) || (await contentProblem(c, db, appointmentId, scope, {subject, body, texts: input.texts, recipient, addressId: input.addressId, conditions: parsed.conditions}));
     if (wrong) return c.json(invalid(wrong), 422);
     if (existing.length >= capOf(appointmentId)) {
       const where = appointmentId === null ? 'for every appointment' : 'per appointment';
@@ -399,9 +430,10 @@ export const automationRoutes = new Hono()
         appointmentId,
         trigger: input.trigger!,
         offsetMin: input.offsetMin!,
-        recipient: input.recipient!,
-        subject: input.subject!,
-        body: input.body!,
+        recipient,
+        subject,
+        body,
+        ...(action ? {action: action as unknown as Prisma.InputJsonValue} : {}),
         active: input.active ?? true,
         askAttending: input.askAttending ?? false,
         addressId: input.addressId ?? null,
@@ -413,7 +445,7 @@ export const automationRoutes = new Hono()
       },
       select: ruleSelect,
     });
-    await audit(db, {actorUserId: scope.me, action: 'automation_created', target: ['automation', row.id], meta: {appointmentId, trigger: row.trigger}});
+    await audit(db, {actorUserId: scope.me, action: 'automation_created', target: ['automation', row.id], meta: {appointmentId, trigger: row.trigger, ...(action ? {action: action.kind} : {})}});
     return c.json({rule: toRule(row)}, 201);
   })
 
@@ -441,8 +473,15 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, appointmentId: true, trigger: true, offsetMin: true, active: true, recipient: true, addressId: true, subject: true, body: true, texts: true, conditions: true, askRating: true}}) : null;
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {id: true, appointmentId: true, trigger: true, offsetMin: true, active: true, recipient: true, addressId: true, subject: true, body: true, texts: true, conditions: true, askRating: true, action: true}}) : null;
     if (!found) return notFound(c);
+    if (input.action && !found.action) return c.json(invalid({action: FIXED}), 422);
+    if (found.action) {
+      if (!(await mayChangeContacts(c, db, found.appointmentId))) return noContacts(c);
+      if (MESSAGE_KEYS.some(key => input[key] !== undefined)) return c.json(invalid({action: NO_MESSAGE}), 422);
+      const wrong = input.action && (await actionProblem(db, input.action));
+      if (wrong) return c.json(invalid(wrong), 422);
+    }
     // The rating email: its words and its moment are staff's, who gets it and whether it runs at all are not.
     if (found.askRating && input.recipient !== undefined && input.recipient !== 'guest') return c.json(invalid({recipient: 'This email asks the client how it was: it goes to the client.'}), 422);
     if (found.askRating && input.active && !(await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_off', 'Turn on ratings in Booking settings first.'), 409);
@@ -483,6 +522,7 @@ export const automationRoutes = new Hono()
         ...(input.subject ? {subject: input.subject} : {}),
         ...(input.body ? {body: input.body} : {}),
         ...(texts ? {texts} : {}),
+        ...(input.action ? {action: input.action as unknown as Prisma.InputJsonValue} : {}),
         ...(input.active !== undefined ? {active: input.active} : {}),
         ...(input.askAttending !== undefined ? {askAttending: input.askAttending} : {}),
       },
@@ -508,8 +548,9 @@ export const automationRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     const scope = await scopeOf(c);
-    const asks = id && (await db.notificationRule.findFirst({where: {AND: [ruleWhere(id, scope), {askRating: true}]}, select: {id: true}}));
-    if (asks && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Booking settings instead.'), 409);
+    const found = id ? await db.notificationRule.findFirst({where: ruleWhere(id, scope), select: {appointmentId: true, askRating: true, action: true}}) : null;
+    if (found?.action && !(await mayChangeContacts(c, db, found.appointmentId))) return noContacts(c);
+    if (found?.askRating && (await loadBookingSettings(db)).ratingsEnabled) return c.json(problem('ratings_on', 'This email asks clients to rate their visit. Turn off ratings in Booking settings instead.'), 409);
     // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
     const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
     if (!count) return notFound(c);

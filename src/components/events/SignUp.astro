@@ -3,6 +3,7 @@
  * Getting a ticket on `/events/<slug>/`: which one, how many, name and email. Free: the ticket is theirs at once. Paid: the
  * seats are kept and the ticket's own page opens the payment. Sent by `src/lib/event-form.ts`; the server decides everything.
  */
+import Icon from '../home/Icon.astro';
 import {EVENT_LIMITS, eventDay, eventHour, type EventPage, zoneText} from '../../lib/events';
 import {formatMoney} from '../../lib/format';
 import {dateTag} from '../../lib/i18n/dates';
@@ -60,11 +61,14 @@ const account = cut(t('event.account', {signIn: SLOT, create: SLOT}));
           <>
             <div class="field ev-count" data-count hidden={first.max < 2}>
               <label for="ev-quantity">{t('event.many')}</label>
-              <select id="ev-quantity" name="quantity">
-                {Array.from({length: most}, (_, i) => (
-                  <option value={i + 1} hidden={i >= first.max} disabled={i >= first.max}>{i + 1}</option>
-                ))}
-              </select>
+              <span class="ev-select">
+                <select id="ev-quantity" name="quantity">
+                  {Array.from({length: most}, (_, i) => (
+                    <option value={i + 1} hidden={i >= first.max} disabled={i >= first.max}>{i + 1}</option>
+                  ))}
+                </select>
+                <Icon name="chevrons-up-down" />
+              </span>
             </div>
             {!signedIn && (
               <>

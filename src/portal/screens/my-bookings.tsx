@@ -1,13 +1,16 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useNavigate, useSearch} from '@tanstack/react-router';
 import {useState} from 'react';
 
 import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/booking';
+import WatchRecording from '../../components/booking/WatchRecording';
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {myBookingsQuery, myPackagesQuery} from '../queries';
-import {Badge, Button, buttonClass, Card, EmptyState, ErrorNote, LoadingBlock, LoadMore, Notice, PageHeader, Tabs, useConfirm, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, Drawer, EmptyState, ErrorNote, Icon, LoadingBlock, LoadMore, Notice, PageHeader, SegmentedControl, Tabs, useConfirm, useToast} from '../ui';
 import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
+import {MyBookingsCalendar} from './my-bookings-calendar';
 
 /** Where, in the booker's words (the dashboard's LOCATION_LABELS are the host's: "you call the guest"). */
 const WHERE: Record<LocationKind, string> = {
@@ -56,10 +59,13 @@ function MyPackages() {
 /**
  * `/dashboard/my-bookings`: the signed-in person's own bookings (`GET /site-api/bookings/mine`), the next one first (or
  * the past ones), a page at a time, each with where it is, Join, and Move and Cancel until the service's cutoff.
+ * `?view=calendar`: all of them on a month instead.
  */
 export function MyBookings() {
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
-  const list = useInfiniteQuery(myBookingsQuery(tab));
+  const calendar = useSearch({from: '/my-bookings'}).view === 'calendar';
+  const navigate = useNavigate();
+  const list = useInfiniteQuery({...myBookingsQuery(tab), enabled: !calendar});
   const rows = list.data?.pages.flatMap(page => page.items);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -74,10 +80,11 @@ export function MyBookings() {
 
   const [moving, setMoving] = useState<MyBooking | null>(null);
   const [guestsOf, setGuestsOf] = useState<MyBooking | null>(null);
+  const [watching, setWatching] = useState<MyBooking | null>(null);
 
   const askCancel = (b: MyBooking) => {
     // Not paid yet: the host never heard of it.
-    if (b.status === 'PENDING_PAYMENT') {
+    if (b.status === 'PENDING_PAYMENT' && !b.payUntil) {
       void confirm({
         title: `Let go of ${b.appointment.title}?`,
         body: `${formatWhen(b.startsAt)}. It isn’t paid for yet. The time opens up for others.`,
@@ -87,10 +94,10 @@ export function MyBookings() {
       }).then(ok => ok && toast.success(`${b.appointment.title} is let go.`));
       return;
     }
-    if (b.status === 'PENDING_APPROVAL') {
+    if (b.status === 'PENDING_APPROVAL' || b.payUntil) {
       void confirm({
         title: `Take back your request for ${b.appointment.title}?`,
-        body: `${formatWhen(b.startsAt)}. The host is told, and doesn’t have to answer any more.`,
+        body: `${formatWhen(b.startsAt)}. ${b.payUntil ? 'The host is told, and the time opens up for others.' : 'The host is told, and doesn’t have to answer any more.'}`,
         confirmLabel: 'Take it back',
         pendingLabel: 'Taking it back…',
         action: () => cancel.mutateAsync({id: b.id, reason: ''}),
@@ -115,10 +122,78 @@ export function MyBookings() {
     }).then(ok => ok && toast.success(`Cancelled ${b.appointment.title}.`));
   };
 
+  /** What they can do with one, the same in the list and in the calendar. */
+  const actions = (b: MyBooking) => (
+    <>
+      {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
+      {joinable(b) && (
+        <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>
+          Join
+        </Button>
+      )}
+      {joinable(b) && b.recorded && <span className="muted">This meeting is recorded</span>}
+      {b.canWatch && (
+        <Button variant="secondary" size="sm" onClick={() => setWatching(b)} aria-label={`Watch the recording of ${b.appointment.title}`}>
+          Watch the recording
+        </Button>
+      )}
+      {b.payUntil && new Date(b.payUntil).getTime() > Date.now() && (
+        <>
+          <span className="muted">{`Approved. Pay by ${formatWhen(b.payUntil)}`}</span>
+          {b.payPath && (
+            <a className={buttonClass({size: 'sm'})} href={b.payPath} aria-label={`Pay for ${b.appointment.title}`}>
+              Pay
+            </a>
+          )}
+        </>
+      )}
+      {b.moveAsked && <Badge tone="warning">The host asks for a new time</Badge>}
+      {b.canEditGuests && (
+        <Button variant="secondary" size="sm" onClick={() => setGuestsOf(b)} aria-label={`Guests of ${b.appointment.title}`}>
+          Guests
+        </Button>
+      )}
+      {b.canMove && (
+        <Button variant={b.moveAsked ? 'primary' : 'secondary'} size="sm" onClick={() => setMoving(b)} aria-label={`Move ${b.appointment.title}`}>
+          {b.moveAsked ? 'Choose a new time' : 'Move'}
+        </Button>
+      )}
+      {cancellable(b) && (
+        <Button variant="secondary" size="sm" onClick={() => askCancel(b)} disabled={cancel.isPending && cancel.variables?.id === b.id}>
+          {b.status === 'PENDING_APPROVAL' || b.payUntil ? 'Take back' : 'Cancel'}
+        </Button>
+      )}
+    </>
+  );
+  const row = (b: MyBooking) => (
+    <li key={b.id} className="list-row my-booking">
+      <span className="list-row-text">
+        <span className="list-row-title">{b.appointment.title}</span>
+        <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
+      </span>
+      <BookingStatusBadge status={b.status} />
+      {actions(b)}
+    </li>
+  );
+
   return (
     <>
       <PageHeader title="Your bookings" description="The times you booked while signed in." />
       <MyPackages />
+      <div className="my-bookings-layout">
+        <SegmentedControl
+          label="Show your bookings as"
+          value={calendar ? 'calendar' : 'list'}
+          onChange={layout => void navigate({to: '/my-bookings', search: layout === 'calendar' ? {view: 'calendar'} : {}, replace: true})}
+          options={[
+            {value: 'list', label: <><Icon name="list" size={16} /> List</>},
+            {value: 'calendar', label: <><Icon name="calendar" size={16} /> Calendar</>},
+          ]}
+        />
+      </div>
+      {calendar ? (
+        <MyBookingsCalendar row={row} actions={actions} whereOf={whereOf} joinError={join.error} />
+      ) : (
       <Tabs
         label="Your bookings"
         items={[
@@ -148,44 +223,18 @@ export function MyBookings() {
       ) : (
         <Card flush>
           <ul className="list" aria-label="Your bookings">
-            {rows.map(b => (
-              <li key={b.id} className="list-row my-booking">
-                <span className="list-row-text">
-                  <span className="list-row-title">{b.appointment.title}</span>
-                  <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}${b.host ? ` · With ${b.host}` : ''} · ${whereOf(b)}`}</span>
-                </span>
-                <BookingStatusBadge status={b.status} />
-                {closed(b) && <span className="muted">{b.canChange || !(b.allowCancel || b.allowMove) ? 'Contact the host to change it' : 'Too late to change online'}</span>}
-                {joinable(b) && (
-                  <Button size="sm" icon="video" onClick={() => join.mutate(b.id)} pending={join.isPending && join.variables === b.id} pendingLabel="Opening…" aria-label={`Join ${b.appointment.title}`}>
-                    Join
-                  </Button>
-                )}
-                {b.moveAsked && <Badge tone="warning">The host asks for a new time</Badge>}
-                {b.canEditGuests && (
-                  <Button variant="secondary" size="sm" onClick={() => setGuestsOf(b)} aria-label={`Guests of ${b.appointment.title}`}>
-                    Guests
-                  </Button>
-                )}
-                {b.canMove && (
-                  <Button variant={b.moveAsked ? 'primary' : 'secondary'} size="sm" onClick={() => setMoving(b)} aria-label={`Move ${b.appointment.title}`}>
-                    {b.moveAsked ? 'Choose a new time' : 'Move'}
-                  </Button>
-                )}
-                {cancellable(b) && (
-                  <Button variant="secondary" size="sm" onClick={() => askCancel(b)} disabled={cancel.isPending && cancel.variables?.id === b.id}>
-                    {b.status === 'PENDING_APPROVAL' ? 'Take back' : 'Cancel'}
-                  </Button>
-                )}
-              </li>
-            ))}
+            {rows.map(row)}
           </ul>
         </Card>
       )}
       {list.error && rows && <ErrorNote error={list.error} />}
       <LoadMore query={list} />
       </Tabs>
+      )}
       {moving && <MoveMyBooking key={moving.id} booking={moving} onClose={() => setMoving(null)} />}
+      <Drawer open={watching !== null} onClose={() => setWatching(null)} title="Recording" description={watching ? `${watching.appointment.title} · ${formatWhen(watching.startsAt)}` : undefined}>
+        {watching && <WatchRecording key={watching.id} path={`/site-api/recordings/mine/${watching.id}`} />}
+      </Drawer>
       {guestsOf && <MyGuests key={`guests-${guestsOf.id}`} booking={guestsOf} onClose={() => setGuestsOf(null)} />}
     </>
   );

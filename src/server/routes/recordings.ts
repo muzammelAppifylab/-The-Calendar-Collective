@@ -1,0 +1,145 @@
+import {type Context, Hono} from 'hono';
+
+import type {Prisma} from '../../generated/prisma/client';
+import type {RecordingAnswer, RecordingState} from '../../lib/recordings';
+import {audit} from '../../platform/auth';
+import {sha256Hex} from '../../platform/auth/encoding';
+import {type MeetingRecording, meetingRecording, type MeetingResult, saveMeetingRecording} from '../../platform/meetings';
+import {isVideoId, playback, viewerIp} from '../../platform/video';
+import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {PLATFORM_MEETING} from '../booking-notices';
+import {answerIn} from '../client-language';
+import {refuseDemo} from '../demo-guard';
+import {PERMISSIONS} from '../permissions';
+import {idOf, overLimit, staffWhere, tokenParam, tooMany} from './bookings';
+
+/**
+ * A booking's recorded meeting, asked for when somebody presses "Watch":
+ *   POST /site-api/recordings/by-token/:token   its client, by their own link (never a guest's)
+ *   POST /site-api/recordings/mine/:id          its client, signed in
+ *   POST /site-api/recordings/admin/:id         staff who may read the booking
+ *   POST /site-api/recordings/admin/:id/save    staff who may manage it: keep it as a video (the owner's hours)
+ * Who may watch is in the query, before anything is asked of the platform. The platform keeps the recording 30 days and
+ * says where it stands each time; nothing about it is stored or cached here, and a playback link is made per press.
+ */
+
+const ROOM = {target: PLATFORM_MEETING, status: 'active', externalId: {not: null}} as const;
+const roomSelect = (recordingFor: Prisma.BookingSyncWhereInput['recordingFor']) => ({id: true, syncs: {where: {...ROOM, recordingFor}, select: {externalId: true}, take: 1}}) satisfies Prisma.BookingSelect;
+
+/** A client's booking whose recording is theirs to watch: confirmed, over, and its room was made for them to watch. */
+const forClient = () => ({status: 'CONFIRMED', endsAt: {lte: new Date()}, erasedAt: null, syncs: {some: {...ROOM, recordingFor: 'CLIENT'}}}) satisfies Prisma.BookingWhereInput;
+
+const STATES: Record<MeetingRecording['status'], RecordingState> = {
+  none: 'none',
+  processing: 'not_ready',
+  ready: 'ready',
+  saving: 'saving',
+  saved: 'play',
+  deleted: 'gone',
+  failed: 'failed',
+  expired: 'gone',
+};
+/** A refusal that says where the recording stands; any other means nobody can tell now. */
+const REFUSED: Record<string, RecordingState> = {
+  E_MEETING_NO_RECORDING: 'none',
+  E_MEETING_NOT_FOUND: 'none',
+  E_MEETING_RECORDING_NOT_READY: 'not_ready',
+  E_MEETING_RECORDING_EXPIRED: 'gone',
+  E_VIDEO_PROCESSING: 'not_ready',
+  E_VIDEO_NOT_READY: 'not_ready',
+  E_VIDEO_NOT_FOUND: 'gone',
+};
+
+type Viewer = {viewerId: string; guest?: boolean};
+
+/** Null: the platform doesn't answer, or can't play it now. */
+async function standing(c: Context, asked: Promise<MeetingResult<{recording: MeetingRecording}>>, viewer: Viewer): Promise<RecordingAnswer | null> {
+  try {
+    const r = await asked;
+    if (!r.ok) return REFUSED[r.code] ? {state: REFUSED[r.code]!} : null;
+    const {status, videoId, deletesAfter} = r.data.recording;
+    const state = STATES[status];
+    if (!state) return null;
+    if (state !== 'play') return {state, ...(state === 'ready' || state === 'failed' ? {deletesAfter} : {})};
+    if (!isVideoId(videoId)) return null;
+    const link = await playback(c.req.url, videoId, {...viewer, ip: viewerIp(c.req.raw)});
+    if (link.ok) return {state, link: link.data};
+    return REFUSED[link.code] ? {state: REFUSED[link.code]!} : null;
+  } catch {
+    // No Site Key on this machine.
+    return null;
+  }
+}
+
+const unavailable = (c: Context) => c.json(problem('recording_unavailable', 'The recording can’t open right now. Try again in a minute.'), 503);
+const noStore = (c: Context) => c.header('Cache-Control', 'private, no-store');
+
+/** What a client is told: whether staff still have to save it is not their business. */
+async function clientAnswer(c: Context, meeting: string, viewer: Viewer) {
+  const answer = await standing(c, meetingRecording(c.req.url, meeting), viewer);
+  if (!answer) return unavailable(c);
+  const waits = answer.state === 'ready' || answer.state === 'saving' || answer.state === 'failed';
+  return c.json(waits ? ({state: 'not_ready'} satisfies RecordingAnswer) : answer);
+}
+
+export const recordingRoutes = new Hono()
+  .post('/by-token/:token', tokenParam, withDb, async c => {
+    const db = c.var.db;
+    noStore(c);
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
+    // The client's own token only: a guest's link joins, it never opens the recording.
+    const row = await db.booking.findFirst({where: {manageTokenHash: await sha256Hex(c.req.valid('param').token), ...forClient()}, select: roomSelect('CLIENT')});
+    const meeting = row?.syncs[0]?.externalId;
+    if (!row || !meeting) return c.json(problem('not_found', answerIn(c)('err.linkDead')), 404);
+    return clientAnswer(c, meeting, {viewerId: `booking:${row.id}`, guest: true});
+  })
+
+  .post('/mine/:id', withViewer, requireAuth, withDb, async c => {
+    const db = c.var.db;
+    noStore(c);
+    const me = c.var.viewer.id!;
+    if (await overLimit(c, db, {kind: 'manage', account: me})) return tooMany(c);
+    const id = idOf(c.req.param('id'));
+    const row = id ? await db.booking.findFirst({where: {id, userId: me, ...forClient()}, select: roomSelect('CLIENT')}) : null;
+    const meeting = row?.syncs[0]?.externalId;
+    if (!meeting) return c.json(problem('not_found', 'No such recording.'), 404);
+    return clientAnswer(c, meeting, {viewerId: `user:${me}`});
+  })
+
+  .post('/admin/:id', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
+    noStore(c);
+    const id = idOf(c.req.param('id'));
+    const row = id ? await c.var.db.booking.findFirst({where: {AND: [await staffWhere(c, PERMISSIONS.BOOKING_READ, id), {erasedAt: null}]}, select: roomSelect({not: null})}) : null;
+    const meeting = row?.syncs[0]?.externalId;
+    if (!meeting) return c.json(problem('not_found', 'No such recording.'), 404);
+    const answer = await standing(c, meetingRecording(c.req.url, meeting), {viewerId: `user:${c.var.viewer.id}`});
+    return answer ? c.json(answer) : unavailable(c);
+  })
+
+  // Pressed twice is the same save: the platform answers the one it has.
+  .post('/admin/:id/save', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
+    noStore(c);
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const row = id
+      ? await db.booking.findFirst({where: {AND: [await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id), {erasedAt: null}]}, select: {...roomSelect({not: null}), startsAt: true, appointment: {select: {title: true}}}})
+      : null;
+    const meeting = row?.syncs[0]?.externalId;
+    if (!row || !meeting) return c.json(problem('not_found', 'No such recording.'), 404);
+    // Never the client's name: the owner sees the title among their videos.
+    const title = `${row.appointment.title.slice(0, 100)}, ${row.startsAt.toISOString().slice(0, 10)}`;
+    const saved = await saveMeetingRecording(c.req.url, meeting, {title}).catch(() => null);
+    if (!saved) return unavailable(c);
+    if (saved.ok) {
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_recording_saved', target: ['booking', row.id]});
+    } else {
+      if (saved.code === 'E_VIDEO_NEEDS_PLAN' || saved.code === 'E_VIDEO_KEPT_LIMIT' || saved.code === 'E_VIDEO_TRIAL' || saved.code === 'E_VIDEO_NOT_INCLUDED') {
+        return c.json(problem('video_plan', 'There is no room for this video. The site owner adds video or hours on the dashboard’s Storage page.'), 409);
+      }
+      if (saved.code === 'E_VIDEO_TOO_MANY_UPLOADS') return c.json(problem('busy', 'Other videos are being saved. Try again in a few minutes.'), 409);
+      if (REFUSED[saved.code] === 'gone') return c.json(problem('gone', 'This recording was deleted 30 days after the meeting.'), 410);
+      if (REFUSED[saved.code]) return c.json(problem('not_ready', 'There is no recording to save yet.'), 409);
+    }
+    const answer = await standing(c, Promise.resolve(saved), {viewerId: `user:${c.var.viewer.id}`});
+    return answer ? c.json(answer) : unavailable(c);
+  });

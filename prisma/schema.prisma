@@ -476,6 +476,8 @@ model Appointment {
   /// IANA zone the weekly hours and overrides are written in.
   timezone                String    @default("UTC") @db.VarChar(64)
   bookingWindowDays       Int       @default(60) @map("booking_window_days")
+  /// `bookingWindowDays` counts weekdays (Monday to Friday, in the zone its hours are in), at most 260 (CHECK).
+  windowWeekdays          Boolean   @default(false) @map("window_weekdays")
   minNoticeMin            Int       @default(240) @map("min_notice_min")
   /// People per slot (group slots); 1 = one-to-one.
   capacity                Int       @default(1)
@@ -528,6 +530,11 @@ model Appointment {
   emailDomains            Json      @default("[]") @map("email_domains")
   /// An in-person address is shown only once the booking is confirmed.
   hideAddress             Boolean   @default(false) @map("hide_address")
+  /// Its rooms on this site are recorded, and who may watch that: `STAFF` or `CLIENT` (the client too). CHECK in the migration.
+  recordMeeting           Boolean   @default(false) @map("record_meeting")
+  recordingFor            String    @default("STAFF") @map("recording_for") @db.VarChar(6)
+  /// People in its room at once (2–300); null = worked out from the booking. All three apply to rooms made afterwards.
+  roomPeople              Int?      @map("room_people") @db.SmallInt
   /// Its calendar entries' title and text, with `{service}`, `{client}`, `{host}` filled in; '' = the usual ones.
   calendarTitle           String    @default("") @map("calendar_title") @db.VarChar(120)
   calendarText            String    @default("") @map("calendar_text") @db.VarChar(1000)
@@ -537,10 +544,20 @@ model Appointment {
   redirectDetails         Boolean   @default(false) @map("redirect_details")
   /// Clients sign in to book it (the platform's own code checked their address).
   requireAccount          Boolean   @default(false) @map("require_account")
+  /// The memberships (`{key, name}`, at most 10) that may book it (`membersOnly`) or include it (`memberFree`: every time, or
+  /// `memberVisits` times a billing period, 1–99; src/server/member-booking.ts). CHECK in the migration.
+  memberPlans             Json      @default("[]") @map("member_plans") @db.JsonB
+  membersOnly             Boolean   @default(false) @map("members_only")
+  memberFree              Boolean   @default(false) @map("member_free")
+  memberVisits            Int?      @map("member_visits") @db.SmallInt
   /// A booking waits for its host's yes: `OFF`, `ALWAYS`, `SHORT_NOTICE` (it starts in less than `approvalNoticeMin`)
   /// or `FREE_EMAIL`. Never a paid one (src/lib/approval.ts).
   approval                String    @default("OFF") @db.VarChar(12)
   approvalNoticeMin       Int       @default(1440) @map("approval_notice_min")
+  /// Paid online: the host approves first, then the client pays (src/server/approve-pay.ts); `approval` is only for free ones.
+  approveThenPay          Boolean   @default(false) @map("approve_then_pay")
+  /// Hours an approved client has to pay (never past the start): 2, 12, 24, 48 or 72. CHECK in the migration.
+  payWithinHours          Int       @default(24) @map("pay_within_hours") @db.SmallInt
   /// Times a client may offer for the host to pick from: 0 (off) or 2 to 10.
   offerTimes              Int       @default(0) @map("offer_times") @db.SmallInt
   /// Minutes a time is kept for somebody filling in the form (`slot_holds`); 0 = off.
@@ -558,6 +575,9 @@ model Appointment {
   bannerUrl               String?   @map("banner_url") @db.VarChar(1000)
   /// `DRAFT` (hidden) or `LIVE` (bookable).
   status                  String    @default("DRAFT") @db.VarChar(8)
+  /// LIVE, but clients can't book it for now: its page stays up and says so, with `pausedText` ('' = only our words). Staff may book it.
+  paused                  Boolean   @default(false)
+  pausedText              String    @default("") @map("paused_text") @db.VarChar(300)
   /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
   /// with its link: never listed, `noindex`; the link still books). CHECK in the migration.
   visibility              String    @default("PUBLIC") @db.VarChar(8)
@@ -603,6 +623,7 @@ model Appointment {
   prices          AppointmentPrice[]
   lengthPrices    AppointmentLengthPrice[]
   packages        PackageService[]
+  membershipUses  MembershipUse[]
   bookings        Booking[]
   pool            AppointmentHost[]
   automations     NotificationRule[]
@@ -648,6 +669,7 @@ model BannerFile {
 
   appointment Appointment?
   event       Event?
+  hostProfile HostProfile?
 
   @@index([uploadedBy, createdAt])
   @@map("banner_files")
@@ -813,6 +835,9 @@ model AppointmentLocation {
   position      Int     @db.SmallInt
   kind          String  @db.VarChar(16)
   value         String? @db.VarChar(500)
+  /// `IN_PERSON` only: the pin on the map, both or neither (null = none).
+  pinLat        Decimal? @map("pin_lat") @db.Decimal(8, 6)
+  pinLng        Decimal? @map("pin_lng") @db.Decimal(9, 6)
 
   appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
@@ -920,6 +945,8 @@ model Booking {
   cancelReason       String?   @map("cancel_reason") @db.VarChar(20)
   /// The reason typed when cancelling (the invitee's or the host's), shown to hosts and staff.
   cancelNote         String?   @map("cancel_note") @db.VarChar(500)
+  /// Staff cancelled it and chose whether the client is emailed; null = as its appointment says (`notifyCancelled`).
+  cancelTellClient   Boolean?  @map("cancel_tell_client")
   /// The hosts' and staff's own note (step 2.8): never shown to the invitee, their guests, an email or a webhook.
   hostNote           String?   @map("host_note") @db.VarChar(2000)
   /// A paid booking was cancelled: the owner refunds it in the payment provider (shown in the admin).
@@ -938,6 +965,8 @@ model Booking {
   partRefundCurrency String?   @map("part_refund_currency") @db.Char(3)
   /// The prepaid package a visit was taken from (`client_packages.id`, no foreign key); null = not from one.
   clientPackageId    Int?      @map("client_package_id")
+  /// The line of a membership its visit was taken from (`membership_uses.id`, no foreign key): nothing is paid for it.
+  membershipUseId    Int?      @map("membership_use_id")
   /// The client's details were erased when they asked (src/server/erase.ts); the booking stays for the numbers.
   erasedAt           DateTime? @map("erased_at") @db.Timestamptz(3)
   /// The single-use link it was booked through (`one_off_links.id`, no foreign key); null = the appointment's own page.
@@ -957,6 +986,12 @@ model Booking {
   /// A request: when its host said yes. Analytics counts it as booked then (partial index, migration
   /// `20261223100002_bookings_approved_at_idx`).
   approvedAt         DateTime? @map("approved_at") @db.Timestamptz(3)
+  /// "Approve first, then pay": when its host said yes. With `PENDING_PAYMENT`, it waits for the client to pay until
+  /// `holdExpiresAt`; `approvedAt` is written once it is paid.
+  payAskedAt         DateTime? @map("pay_asked_at") @db.Timestamptz(3)
+  /// The way to pay its open checkout was made with, and how many checkouts ended unpaid (each has its own key).
+  payGateway         String?   @map("pay_gateway") @db.VarChar(40)
+  payTries           Int       @default(0) @map("pay_tries") @db.SmallInt
   /// When it was last moved (the reschedule statement sets it); null = never moved, or moved before step 2.7.
   /// Analytics counts moves by it (src/server/analytics.ts).
   rescheduledAt      DateTime? @map("rescheduled_at") @db.Timestamptz(3)
@@ -1102,6 +1137,8 @@ model BookingSync {
   extKey         String?  @map("ext_key") @db.Char(32)
   joinUrl        String?  @map("join_url") @db.VarChar(500)
   conferenceId   String?  @map("conference_id") @db.VarChar(128)
+  /// `platform_meeting`: its room is recorded, and who may watch it, as the service said when the room was made; null = not recorded.
+  recordingFor   String?  @map("recording_for") @db.VarChar(6)
   /// The booking version this write matches.
   appliedVersion Int      @map("applied_version")
   /// `active`, `cancelled`, `skipped` (not set up on the platform) or `failed` (tried again by the drain).
@@ -1126,10 +1163,24 @@ model HostProfile {
   /// The page's address (3–60 lower-case letters, digits and dashes; CHECK in the migration); null = no page yet.
   slug               String?  @unique @db.VarChar(60)
   bio                String   @default("") @db.VarChar(500)
-  /// A platform file id (docs/agent/files.md); null = initials.
-  avatarFileId       String?  @map("avatar_file_id") @db.VarChar(64)
+  /// Their photo, uploaded as a service's banner is; null = initials.
+  avatarFileId       String?  @unique @map("avatar_file_id") @db.VarChar(64)
   /// IANA zone the page shows times in.
   timezone           String   @default("UTC") @db.VarChar(64)
+  /// Off: the page answers 404 and nothing links to it; its address is kept.
+  pageOn             Boolean  @default(true) @map("page_on")
+  inSearch           Boolean  @default(true) @map("in_search")
+  headline           String   @default("") @db.VarChar(80)
+  website            String?  @db.VarChar(500)
+  /// 1 to 6 (the service colours); null = the booking pages' own. CHECKs in the migration, on the next three too.
+  accent             Int?     @db.SmallInt
+  layout             String   @default("LIST") @db.VarChar(4)
+  border             String   @default("EDGE") @db.VarChar(4)
+  corners            String   @default("SOFT") @db.VarChar(6)
+  showDetails        Boolean  @default(true) @map("show_details")
+  showPrice          Boolean  @default(true) @map("show_price")
+  /// `appointments.id`s left off the page; a new service is on it.
+  hiddenServices     Json     @default("[]") @map("hidden_services") @db.JsonB
   maxPerDay          Int?     @map("max_per_day") @db.SmallInt
   maxPerWeek         Int?     @map("max_per_week") @db.SmallInt
   maxPerMonth        Int?     @map("max_per_month") @db.SmallInt
@@ -1139,6 +1190,8 @@ model HostProfile {
   maxPerYear         Int?     @map("max_per_year")
   createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  photo BannerFile? @relation(fields: [avatarFileId], references: [fileId], onDelete: SetNull)
 
   @@map("host_profiles")
 }
@@ -1460,6 +1513,9 @@ model NotificationRule {
   showsContact   Boolean  @default(false) @map("shows_contact")
   /// Its subject and body in other languages, as a service's `texts`: for a client's email only.
   texts          Json     @default("{}") @db.JsonB
+  /// Changes the client's contact instead of sending (`ContactAction` in src/lib/contact-actions.ts); null: a message. With
+  /// one, `recipient` is `host` and `subject` and `body` are empty.
+  action         Json?    @db.JsonB
   /// Its place in the list, lowest first (0–9999).
   position       Int      @default(0) @db.SmallInt
   createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1620,6 +1676,8 @@ model BookingNotice {
   attempts  Int       @default(0) @db.SmallInt
   claimedAt DateTime? @map("claimed_at") @db.Timestamptz(3)
   sentAt    DateTime? @map("sent_at") @db.Timestamptz(3)
+  /// The rule's change to the contact was made: never twice for a booking, whatever is armed again.
+  actedAt   DateTime? @map("acted_at") @db.Timestamptz(3)
 
   booking Booking          @relation(fields: [bookingId], references: [id], onDelete: Cascade)
   rule    NotificationRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
@@ -2132,6 +2190,24 @@ model Package {
   @@map("packages")
 }
 
+/// How many visits to one service a membership (`memberships.id`, no foreign key) took in the billing period that ends on
+/// `periodEnd`. Changed only by the statement that books or cancels (src/server/member-booking.ts).
+model MembershipUse {
+  id            Int      @id @default(autoincrement())
+  membershipId  Int      @map("membership_id")
+  appointmentId Int      @map("appointment_id")
+  periodEnd     DateTime @map("period_end") @db.Date
+  used          Int
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  appointment Appointment @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
+
+  @@unique([membershipId, appointmentId, periodEnd])
+  @@index([appointmentId])
+  @@map("membership_uses")
+}
+
 model PackageService {
   packageId     Int @map("package_id")
   appointmentId Int @map("appointment_id")
@@ -2264,6 +2340,14 @@ model MeetingPoll {
   showNames     Boolean   @default(false) @map("show_names")
   /// The proposed times are kept (`slot_holds`) so nobody books them meanwhile.
   keepFree      Boolean   @default(false) @map("keep_free")
+  /// A person picks one time only.
+  oneEach       Boolean   @default(false) @map("one_each")
+  /// People who may answer; null = the most any poll takes.
+  maxAnswers    Int?      @map("max_answers") @db.SmallInt
+  /// The best time is booked by itself after `closes_at` (poll-booking.ts); a partial index finds the ones still to do.
+  autoBook      Boolean   @default(false) @map("auto_book")
+  /// It couldn't be: its maker was told, and decides.
+  autoToldAt    DateTime? @map("auto_told_at") @db.Timestamptz(3)
   /// Staff closed it without a meeting.
   closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
   /// The meeting it became (`bookings.id`, no foreign key).

@@ -7,6 +7,7 @@ import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatWhen} from '../booking-shared';
 import {bookingVisitsQuery} from '../queries';
 import {Button, Card, ErrorNote, Field, LoadingBlock, useToast} from '../ui';
+import {CancelEmail} from './cancel-email';
 
 /** In a booking's drawer: the others it was booked with in one go (a repeat, several services), and "Cancel the rest". */
 export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow; canManage: boolean}) {
@@ -15,11 +16,15 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
   const {data, error, isPending} = useQuery(bookingVisitsQuery(b.id));
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
+  // Left alone: as each service says.
+  const [emailClient, setEmailClient] = useState<boolean>();
+  const emails = emailClient ?? b.appointment.notifyCancelled;
+  const reachable = Boolean(b.invitee.email);
   const cancel = useMutation({
-    mutationFn: () => bookingApi.cancelVisits(b.id, reason.trim()),
+    mutationFn: () => bookingApi.cancelVisits(b.id, reason.trim(), reachable ? emailClient : undefined),
     onSuccess: ({cancelled}) => {
       setAsking(false);
-      toast.success(`Cancelled ${cancelled} booking${cancelled === 1 ? '' : 's'}. ${b.invitee.name} gets one email about it.`);
+      toast.success(`Cancelled ${cancelled} booking${cancelled === 1 ? '' : 's'}.${reachable && emails ? ` ${b.invitee.name} gets one email about it.` : ''}`);
       return queryClient.invalidateQueries({queryKey: ['bookings']});
     },
   });
@@ -50,9 +55,17 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
           )}
           {asking && (
             <div className="form-stack" role="group" aria-label="Cancel the rest">
-              <Field id="visits-reason" label="Reason" optional hint="The client reads it in their email.">
+              <Field id="visits-reason" label="Reason" optional hint={reachable && emails ? 'The client reads it in their email.' : 'Kept with the bookings.'}>
                 <textarea id="visits-reason" rows={2} maxLength={L.cancelNote} value={reason} onChange={event => setReason(event.target.value)} aria-describedby="visits-reason-hint" />
               </Field>
+              {reachable && (
+                <CancelEmail
+                  start={b.appointment.notifyCancelled}
+                  hint="One email about all of them."
+                  owed={chain || b.priceKey || b.due ? 'If they have paid, you will owe them a refund, and they won’t be told. Let them know yourself.' : null}
+                  onChange={setEmailClient}
+                />
+              )}
               {cancel.error && <ErrorNote error={cancel.error} />}
               <div className="form-actions">
                 <Button variant="secondary" size="sm" disabled={cancel.isPending} onClick={() => setAsking(false)}>

@@ -11,7 +11,10 @@ import {durationsText, locationIcon, locationsText, type PublicAppointment} from
 import {initials} from '../../lib/format';
 import {cut, type Say, SLOT} from '../../lib/i18n/translate';
 import {averageText} from '../../lib/ratings';
+import {parseRich, SHOWN_PARAGRAPHS} from '../../lib/rich-text';
 import Icon from '../home/Icon.astro';
+import FormattedText from './FormattedText.astro';
+import PlaceMap from './PlaceMap.astro';
 
 interface Props {
   appointment: PublicAppointment;
@@ -39,11 +42,7 @@ const places = a.locations ?? [];
 const only = places.length === 1 ? places[0]! : null;
 const placeIcon = only ? locationIcon(only.kind) : places.every(p => p.kind === places[0]?.kind) && places[0] ? locationIcon(places[0].kind) : 'map-pin';
 const tag = typeof a.tag === 'number' && a.tag >= 1 && a.tag <= 6 ? `tag-${a.tag}` : null;
-const paragraphs = a.description
-  .split(/\n\s*\n/)
-  .map(p => p.trim())
-  .filter(Boolean)
-  .slice(0, 6);
+const about = parseRich(a.description, SHOWN_PARAGRAPHS);
 ---
 
 <aside class:list={['booking-summary', tag, {'is-sticky': sticky}]} aria-label={say(t('summary.about'))}>
@@ -81,7 +80,10 @@ const paragraphs = a.description
                 {t('where.inPerson')}<span class="fact-hint">{t('where.addressLater')}</span>
               </>
             ) : (
-              <bdi>{only.value || t('where.inPerson')}</bdi>
+              <>
+                <bdi>{only.value || t('where.inPerson')}</bdi>
+                {only.value && <PlaceMap place={only} t={t} />}
+              </>
             )
           ) : only.kind === 'PHONE_INVITEE' ? (
             <>
@@ -142,11 +144,9 @@ const paragraphs = a.description
   </p>
 
   {
-    paragraphs.length > 0 && (
-      <div class="book-description">
-        {paragraphs.map(p => (
-          <p>{p}</p>
-        ))}
+    about.length > 0 && (
+      <div class="book-description rich-text">
+        <FormattedText blocks={about} />
       </div>
     )
   }

@@ -173,8 +173,9 @@ type Errors<V extends Values> = Partial<Record<keyof V, string>>;
  * - `submit(onValid)` validates everything, shows every error, focuses the
  *   first wrong field, and only then calls `onValid`.
  * - `setServerErrors` puts the server's answer on the fields it names.
+ * - `ids`: a field's own id where another form on the screen has a field of the same name. Give its `Field` the same one.
  */
-export function useForm<V extends Values>(initial: V, schema: Schema<V>) {
+export function useForm<V extends Values>(initial: V, schema: Schema<V>, ids: Partial<Record<keyof V, string>> = {}) {
   const [values, setValues] = useState<V>(initial);
   const [touched, setTouched] = useState<Partial<Record<keyof V, boolean>>>({});
   const [submitted, setSubmitted] = useState(false);
@@ -201,7 +202,7 @@ export function useForm<V extends Values>(initial: V, schema: Schema<V>) {
   /** Everything a text input, textarea or select needs. */
   const field = (name: keyof V & string) => {
     const error = errorOf(name);
-    const id = `f-${name}`;
+    const id = ids[name] ?? `f-${name}`;
     return {
       id,
       name,

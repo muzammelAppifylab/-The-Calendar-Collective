@@ -18,6 +18,7 @@ export const emails = {
   'mail.anotherHost': 'another host',
   'mail.paid': 'Paid: {amount}',
   'mail.paidPackage': 'Paid with a visit from a package.',
+  'mail.membership': 'Included in your membership.',
 
   'mail.where': 'Where: {place}',
   'mail.whereAsk': 'Where: in person (the host will tell you where).',
@@ -26,6 +27,7 @@ export const emails = {
   'mail.hostCalls': 'Phone: the host calls you.',
   'mail.join': 'Join: {link}',
   'mail.joinEmail': 'Join: use the Join link in your confirmation email.',
+  'mail.recorded': 'This meeting is recorded.',
   'mail.joinLater': 'Join: online. The host will send the joining link before the start.',
 
   'mail.confirmed.subject': 'Confirmed: {title}',
@@ -51,6 +53,10 @@ export const emails = {
   'mail.reason': 'Their reason: {reason}',
   'mail.notBooked': 'It is not booked.',
   'mail.notBookedAgain': 'It is not booked. You are welcome to choose another time.',
+  'mail.toPay.subject': 'Approved: pay to confirm {title}',
+  'mail.toPay': 'Good news: the host approved your request. It is booked once you have paid. Pay with the link in this email.',
+  'mail.payBy': 'Pay by {when}. After that, the time is free for others again.',
+  'mail.notPaid': 'The host approved your request for {title} on {when}, but it wasn’t paid in time.',
 
   'mail.cancelled.subject': 'Cancelled: {title}',
   'mail.cancelled': 'Your booking for {title} on {when} is cancelled.',
@@ -95,6 +101,7 @@ export const emails = {
   'mail.askMove': '{name} asks you to choose a new time for {title} on {when}.',
   'mail.askMoveNote': 'Your booking stays as it is until you choose. Use the link in this email to pick a time.',
   'mail.paidLate': 'Your payment for {title} on {when} arrived after your hold on that time ran out, and someone else had booked it by then.',
+  'mail.paidBegun': 'Your payment for {title} on {when} arrived after it was due to start.',
   'mail.paidLateNote': 'So it is not booked, and your payment will be refunded.',
 
   'mail.again.subject': 'Your booking: {title}',

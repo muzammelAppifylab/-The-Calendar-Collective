@@ -10,6 +10,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.changed': 'De tijden zijn gewijzigd. Laad de pagina opnieuw en kies nog eens.',
   'err.poll.other': 'Er is al geantwoord met dit e-mailadres. Gebruik de browser waarin dat is gedaan om dat antwoord te wijzigen.',
   'err.poll.full': 'Deze poll heeft al {max} antwoorden, en meer is niet mogelijk.',
+  'err.poll.one': 'Kies maar één tijd.',
   'err.poll.again': 'Laad de pagina opnieuw en antwoord nog eens.',
 
   'err.rate.none': 'Deze afspraak kan niet worden beoordeeld.',

@@ -30,12 +30,14 @@ import ClientTexts from '../../components/booking/ClientTexts.astro';
 import BookingDone from '../../components/booking/BookingDone.astro';
 import BookingForm from '../../components/booking/BookingForm.astro';
 import LanguageSelect from '../../components/booking/LanguageSelect.astro';
+import PausedNote from '../../components/booking/PausedNote.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
 import {SITE} from '../../content/site';
 import {type BookingSettings, durationsText, locationsText, type PublicAppointment} from '../../lib/booking';
 import {accentClass, bookingData} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {cut, SLOT} from '../../lib/i18n/translate';
+import {allowMap} from '../../lib/map-pin';
 import {absoluteUrl} from '../../lib/seo';
 import {ownText, serviceIn} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
@@ -63,7 +65,7 @@ const siteName = (siteAnswer?.ok ? (await read<{site: {name: string} | null}>(Pr
 const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.resolve(answer)) : null;
 const appointment = found ? serviceIn(found.appointment, language.lang) : null;
 /** Booked here from start to finish; else the calendar only, and the booking page in a new tab. */
-const here = Boolean(appointment?.free && appointment.guestBookingAllowed);
+const here = Boolean(appointment?.free && appointment.guestBookingAllowed && !appointment.paused);
 const missing = !appointment && answer?.status === 404;
 if (!appointment) Astro.response.status = missing ? 404 : 503;
 // The same for everyone (no visitor is read): a short cache keeps it cheap. An UNLISTED one is reached by
@@ -73,6 +75,7 @@ Astro.response.headers.set('Cache-Control', appointment && !unlisted && !persona
 // Any website may show this page in a frame (see FRAMING above). This path only. Added to Astro's own policy
 // (`security.csp`): a `Content-Security-Policy` header set here is replaced by it.
 Astro.csp?.insertDirective('frame-ancestors *');
+allowMap(Astro.csp, here ? (appointment?.locations ?? []) : []);
 
 const params = Astro.url.searchParams;
 const theme = ['light', 'dark'].includes(params.get('theme') ?? '') ? params.get('theme')! : undefined;
@@ -126,7 +129,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
               </button>
             )}
             <Wrap class={pill ? 'ms-dialog' : undefined} data-dialog={pill ? '' : undefined} aria-label={pill ? t('page.book', {title: appointment.title}) : undefined}>
-              <div class:list={['ms-embed', accent, tag]} data-embed data-here={here ? '1' : '0'} {...bookingData(appointment, own)}>
+              <div class:list={['ms-embed', accent, tag]} data-embed data-here={here ? '1' : '0'} data-paused={appointment.paused ? '' : undefined} {...bookingData(appointment, own)}>
                 <div class="ms-embed-head">
                   <span class="bk-avatar is-sm" aria-hidden="true">
                     {initials(appointment.host?.name ?? siteName)}
@@ -149,6 +152,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
                     </button>
                   )}
                 </div>
+                {appointment.paused ? <PausedNote text={appointment.pausedText} t={t} /> : (
                 <section class="booking-step" data-step="pick" aria-label={t('pick.title')}>
                   <PickNotes appointment={appointment} t={t} />
                   <div class="ms-embed-body">
@@ -166,6 +170,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
                     <div data-slots aria-live="polite" />
                   </div>
                 </section>
+                )}
                 {here && <BookingForm appointment={appointment} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} news={own?.newsEnabled ? ownText(own.texts, 'newsText', language.lang) || own.newsText || t('news.default') : null} />}
                 {here && <BookingDone appointment={appointment} priceText={t('price.free')} say={say} t={t} />}
                 <p class="ms-embed-foot">
@@ -214,7 +219,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
       let started = false;
 
       function start() {
-        if (!root || started) return;
+        if (!root || started || root.dataset.paused !== undefined) return;
         started = true;
         if (framed && root.dataset.here === '1') {
           startBooking(root, {framed});
@@ -235,6 +240,7 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
           layout: root.dataset.layout,
           weekStartsOn: Number(root.dataset.weekStart ?? 1),
           windowDays: Number(root.dataset.window) || 60,
+          weekdaysIn: root.dataset.weekdays,
           firstDay: root.dataset.from,
           lastDay: root.dataset.until,
           fixedZone: root.dataset.zone,

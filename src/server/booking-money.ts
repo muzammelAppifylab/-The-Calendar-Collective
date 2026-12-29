@@ -29,9 +29,10 @@ export const dueText = (row: DueRow, tag = 'en-GB'): string | null => (row.dueMi
  * checkout at the owner's own provider), never worked out again from today's prices. The same words on every retry of an
  * email: its key is fixed, so its text must be too. Null for a free booking. Read once, said in any language.
  */
-export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null} & DueRow): Promise<((t: Say) => string) | null> {
+export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null; membershipUseId: number | null} & DueRow): Promise<((t: Say) => string) | null> {
   if (dueText(booking)) return t => t('pay.toPay', {amount: dueText(booking, t.tag)!});
   if (booking.clientPackageId) return t => t('mail.paidPackage');
+  if (booking.membershipUseId) return t => t('mail.membership');
   if (!booking.checkoutId) return null;
   const own = /^ppc_(\d{1,9})$/.exec(booking.checkoutId);
   if (own) {

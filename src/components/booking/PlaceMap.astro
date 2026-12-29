@@ -1,0 +1,43 @@
+---
+/**
+ * Under an address: "Show map" (only with a pin; the map loads when pressed, never before) and "Open in maps". Give it only an
+ * address this reader may see. The page calls `allowMap(Astro.csp, …)`. `src/lib/place-map.ts` does the rest.
+ */
+import {type Pin, mapFrameUrl, mapsLink} from '../../lib/map-pin';
+import type {Say} from '../../lib/i18n/translate';
+
+interface Props {
+  /** None yet: hidden until `setPlaceMap` has one (the ticket). */
+  place?: {value: string | null; pin?: Pin} | null;
+  /** One of several to choose from: its position; shown while it is the one ticked. */
+  at?: number;
+  t: Say;
+}
+
+const {place = null, at, t} = Astro.props;
+const address = place?.value ?? null;
+const pin = address ? place?.pin : undefined;
+---
+
+<div class="place-map" data-place-map data-map-at={at} hidden={!address || at !== undefined}>
+  <button
+    class="button link small-button"
+    type="button"
+    aria-expanded="false"
+    hidden={!pin}
+    data-map-show
+    data-src={pin ? mapFrameUrl(pin) : ''}
+    data-show={t('map.show')}
+    data-hide={t('map.hide')}
+    data-title={t('map.title')}>{t('map.show')}</button>
+  <a class="button link small-button" href={mapsLink(address ?? '', pin)} target="_blank" rel="noopener noreferrer" data-map-link>{t('map.open')}</a>
+  <div class="place-map-box" data-map-box hidden>
+    <a class="place-map-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+  </div>
+</div>
+
+<script>
+  import {bindPlaceMaps} from '../../lib/place-map';
+
+  bindPlaceMaps();
+</script>

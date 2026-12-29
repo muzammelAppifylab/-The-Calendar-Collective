@@ -1,6 +1,7 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
-import {bestEffort, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, joinPath, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
+import {bestEffort, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, isRecorded, joinPath, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
+import {tellsOfCancel} from './cancel-quietly';
 import {type ClientLanguage, english} from './client-language';
 import {enqueueEffects} from './effects';
 import {newsLinks} from './news-link';
@@ -97,6 +98,7 @@ async function confirmed(db: PrismaClient, loaded: Loaded): Promise<boolean> {
           '',
           chain ? t('mail.set.confirmed', {count: rows.length}) : t('mail.set.confirmedOf', {count: rows.length, title: '{{event}}'}),
           ...text,
+          ...(isRecorded(loaded) ? [t('mail.recorded')] : []),
           '',
           ...withLine(loaded),
           ...(platform ? [] : [whereLine(locationOf(b), {platform}, false, undefined, own)]),
@@ -151,7 +153,7 @@ async function cancelled(db: PrismaClient, loaded: Loaded): Promise<boolean> {
   const hosting = lines(rows, a.timezone);
   const values = {invitee_name: inviteeName, ...(reason ? {reason} : {})};
   const notices = [
-    ...(inviteeEmail && a.notifyCancelled
+    ...(inviteeEmail && tellsOfCancel(b)
       ? [
           {
             to: inviteeEmail,
@@ -209,7 +211,7 @@ async function moved(db: PrismaClient, loaded: Loaded): Promise<boolean> {
             language,
             subject: t('mail.set.moved.subject', {count: rows.length}),
             key: `booking-${b.id}-set-rescheduled-v${b.version}-invitee`,
-            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, '', ...withLine(loaded), t('mail.set.fileMoved')].join('\n'),
+            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, ...(isRecorded(loaded) ? [t('mail.recorded')] : []), '', ...withLine(loaded), t('mail.set.fileMoved')].join('\n'),
             template: {ref: 'booking-set-rescheduled', variables: {invitee_name: inviteeName, event: loaded.title, ...client.tags}},
           },
         ]

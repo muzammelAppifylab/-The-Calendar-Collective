@@ -26,12 +26,13 @@ import {
 import {type BuiltInSwitch, secondEmail} from '../../lib/built-in-emails';
 import type {OwnTexts} from '../../lib/own-texts';
 import {ApiError} from '../api';
-import {type AutomationPayload, bookingApi} from '../booking-api';
+import {type AutomationPayload, bookingApi, type ContactAutomationPayload} from '../booking-api';
 import {type Choices, namesFrom, OnlyIf} from './automation-conditions';
+import {ContactActionFields, draftOf, readDraft} from './automation-contact';
 import {InsertTag, useInsertTag} from './insert-tag';
 import {AddressPicker} from './notice-addresses';
 import {OtherLanguages} from './other-languages';
-import {Button, Drawer, ErrorNote, Field, Notice, ReadOnlyBadge, ReadOnlyFields, rules, Select, Switch, useForm, useToast} from '../ui';
+import {Button, Drawer, ErrorNote, Field, Notice, RadioCards, ReadOnlyBadge, ReadOnlyFields, rules, Select, Switch, useForm, useToast} from '../ui';
 
 const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The client', host: 'The host (every host of a group meeting)', address: 'A fixed address (the front desk)'};
 
@@ -81,6 +82,7 @@ export function RuleDrawer({
   choices,
   switches,
   mayUseAddress,
+  mayChangeContacts,
   onClose,
   readOnly,
 }: {
@@ -93,6 +95,8 @@ export function RuleDrawer({
   switches: Record<BuiltInSwitch, boolean>;
   /** A fixed address: only somebody who manages every service. */
   mayUseAddress: boolean;
+  /** A change to the client's contact instead of an email: only somebody who manages those contacts. */
+  mayChangeContacts: boolean;
   onClose: () => void;
   /** Shown, never saved or previewed (`seeSetup` only). */
   readOnly: boolean;
@@ -107,6 +111,8 @@ export function RuleDrawer({
   const [tried, setTried] = useState(false);
   const [conditions, setConditions] = useState<Condition[]>([]);
   const [addressId, setAddressId] = useState<number | null>(null);
+  const [acts, setActs] = useState(false);
+  const [draft, setDraft] = useState(() => draftOf());
   const v = form.values;
   const trigger = v.trigger as Trigger;
 
@@ -115,7 +121,10 @@ export function RuleDrawer({
     setTried(false);
     save.reset();
     preview.reset();
+    test.reset();
     forget();
+    setActs(Boolean(editing?.action));
+    setDraft(draftOf(editing?.action));
     if (editing) {
       form.reset({trigger: editing.trigger, ...offsetOf(editing.offsetMin), recipient: editing.recipient, subject: editing.subject, body: editing.body, answerFallback: editing.answerFallback});
       setActive(editing.active);
@@ -138,6 +147,7 @@ export function RuleDrawer({
   const conditionError = form.error('conditions' as never) ?? (tried && 'error' in parsed ? parsed.error : undefined);
   const toAddress = v.recipient === 'address';
   const addressError = form.error('addressId' as never) ?? (tried && toAddress && addressId === null ? 'Choose an address.' : undefined);
+  const change = readDraft(draft);
   const asked = answersIn([v.subject, v.body, ...Object.values(texts ?? {}).flatMap(by => Object.values(by))].join('\n'));
   const {insert, used, forget} = useInsertTag(form);
   const recipient = v.recipient as Recipient;
@@ -163,17 +173,20 @@ export function RuleDrawer({
   const offsetMessage = form.error('offsetMin') ?? (tried ? offsetError(trigger, minutes) : undefined);
 
   const save = useMutation({
-    mutationFn: (body: AutomationPayload) =>
+    mutationFn: (body: AutomationPayload | ContactAutomationPayload) =>
       editing ? bookingApi.updateAutomation(editing.id, body) : bookingApi.createAutomation({...body, appointmentId, trigger}),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['automations']});
-      toast.success(editing ? 'Email saved.' : 'Email added. It applies to bookings made or changed from now on.');
+      toast.success(acts ? (editing ? 'Automation saved.' : 'Automation added. It applies to bookings made or changed from now on.') : editing ? 'Email saved.' : 'Email added. It applies to bookings made or changed from now on.');
       onClose();
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
-  const preview = useMutation({
-    mutationFn: () => bookingApi.previewAutomation({subject: v.subject.trim(), body: v.body.trim(), recipient, answerFallback: v.answerFallback.trim()}),
+  const typed = () => ({subject: v.subject.trim(), body: v.body.trim(), recipient, answerFallback: v.answerFallback.trim()});
+  const preview = useMutation({mutationFn: () => bookingApi.previewAutomation(typed())});
+  const test = useMutation({
+    mutationFn: () => bookingApi.testAutomation(typed()),
+    onSuccess: sent => toast.success(sent.test ? 'This copy of the site emails nobody. On the live site, the test goes to you.' : `Sent to ${sent.to}.`),
   });
 
   const submit = form.submit(values => {
@@ -193,6 +206,14 @@ export function RuleDrawer({
     });
   });
 
+  /** Nothing of the email is checked or sent. */
+  const submitChange = () => {
+    if (offsetError(trigger, minutes) || 'error' in parsed || 'fields' in change) return;
+    save.mutate({offsetMin: minutes, active, conditions: parsed.conditions, action: change.action});
+  };
+  const changeErrors = {...(save.error instanceof ApiError ? save.error.fields : {}), ...(tried && 'fields' in change ? change.fields : {})};
+  const one = acts ? 'automation' : 'email';
+
   const close = () => {
     if (!save.isPending) onClose();
   };
@@ -204,14 +225,20 @@ export function RuleDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={readOnly ? 'Booking email' : editing ? 'Edit email' : 'New email'}
+      title={readOnly ? (acts ? 'Automation' : 'Booking email') : editing ? `Edit ${one}` : `New ${one}`}
       description={
-        readOnly ? 'You can see this email but not change it.' : 'An email each booking sends at the moment you choose. Bookings made or changed from now on follow it.'
+        readOnly
+          ? `You can see this ${one} but not change it.`
+          : acts
+          ? 'A change each booking makes to its client in Contacts, at the moment you choose. Bookings made or changed from now on follow it.'
+          : 'An email each booking sends at the moment you choose. Bookings made or changed from now on follow it.'
       }
       onSubmit={event => {
         if (readOnly) return event.preventDefault();
         setTried(true);
-        submit(event);
+        if (!acts) return submit(event);
+        event.preventDefault();
+        submitChange();
       }}
       footer={
         readOnly ? (
@@ -227,14 +254,30 @@ export function RuleDrawer({
               Cancel
             </Button>
             <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-              {editing ? 'Save email' : 'Add email'}
+              {editing ? `Save ${one}` : `Add ${one}`}
             </Button>
           </>
         )
       }>
       <ReadOnlyFields readOnly={readOnly}>
         <div className="form-stack">
-          <Field id="f-trigger" label="When" hint={editing ? 'Fixed once made: add a new email for another moment.' : undefined}>
+          {!editing && !start && mayChangeContacts && (
+            <RadioCards
+              legend="What it does"
+              name="automation-does"
+              value={acts ? 'contact' : 'message'}
+              onChange={next => {
+                setActs(next === 'contact');
+                setTried(false);
+                save.reset();
+              }}
+              options={[
+                {value: 'message', title: 'Send a message', description: 'An email to the client or the host.'},
+                {value: 'contact', title: 'Change the contact', description: 'A list, a reminder for the host, or a deal.'},
+              ]}
+            />
+          )}
+          <Field id="f-trigger" label="When" hint={editing ? `Fixed once made: add a new ${one} for another moment.` : undefined}>
             <Select
               {...form.field('trigger')}
               onChange={event => pick({trigger: event.target.value as Trigger})}
@@ -250,6 +293,14 @@ export function RuleDrawer({
               </span>
             </Field>
           )}
+          {acts ? (
+            <>
+              <OnlyIf acts value={conditions} onChange={setConditions} choices={choices} error={conditionError} />
+              <ContactActionFields value={draft} onChange={setDraft} errors={changeErrors} />
+              <Switch label="On" description="Off: it changes nothing more, for bookings it was waiting for too." checked={active} onChange={setActive} />
+            </>
+          ) : (
+            <>
           <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Booking settings.' : undefined}>
             <Select
               {...form.field('recipient')}
@@ -314,17 +365,23 @@ export function RuleDrawer({
           )}
           <Switch label="On" description="Off: nothing more is sent for it, and emails it had planned are cancelled." checked={active} onChange={setActive} />
           {!readOnly && (
-            <div>
+            <div className="form-actions">
               <Button variant="secondary" icon="eye" pending={preview.isPending} pendingLabel="Previewing…" onClick={() => preview.mutate()}>
                 Preview with sample values
+              </Button>
+              <Button variant="secondary" icon="mail" pending={test.isPending} pendingLabel="Sending…" onClick={() => test.mutate()}>
+                Send me a test
               </Button>
             </div>
           )}
           {preview.error && <ErrorNote error={preview.error} title="No preview" />}
+          {test.error && <ErrorNote error={test.error} title="No test sent" />}
           {preview.data && (
             <Notice tone="info" title={preview.data.preview.subject}>
               <span className="automation-preview">{preview.data.preview.text}</span>
             </Notice>
+          )}
+            </>
           )}
           {otherError && <ErrorNote error={save.error!} title="Not saved" />}
         </div>

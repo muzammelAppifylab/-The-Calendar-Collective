@@ -27,6 +27,7 @@
   padding-inline-start: 1.1rem;
 }
 
+.screen-appointments .bk-pick,
 .screen-bookings .bk-pick {
   width: 20px;
   height: 20px;

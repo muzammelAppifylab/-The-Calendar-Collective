@@ -5,6 +5,7 @@ export const scripts: Same<typeof source> = {
   'poll.canCome': {one: '{count} persoon kan', other: '{count} personen kunnen'},
   'poll.save': 'Mijn antwoord opslaan',
   'poll.tick': 'Vink de tijden aan waarop u kunt, of ‘Ik kan op geen van deze tijden’.',
+  'poll.pick': 'Kies een tijd, of ‘Ik kan op geen van deze tijden’.',
   'poll.saved': 'Bedankt, uw antwoord is opgeslagen. We mailen u zodra er een tijd is gekozen. Tot dan kunt u uw antwoord hier wijzigen.',
 
   'rate.choose': 'Kies hoe het was.',

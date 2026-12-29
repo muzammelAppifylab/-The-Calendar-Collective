@@ -24,7 +24,7 @@ import {PERMISSIONS} from '../permissions';
 import {releaseHosts} from '../pool';
 import {reachOf} from '../reach';
 import {loadBookingSettings} from './booking-settings';
-import {cancelBody, changesOf, idOf, overLimit, tokenParam, tooMany} from './bookings';
+import {cancelBody, changesOf, idOf, overLimit, staffCancelBody, tokenParam, tooMany} from './bookings';
 
 /**
  * Bookings made in one go (`booking-sets.ts`), seen and cancelled together:
@@ -49,6 +49,7 @@ const visitSelect = {
   firstName: true,
   priceKey: true,
   clientPackageId: true,
+  membershipUseId: true,
   checkoutId: true,
   releasedAt: true,
   moveAskedAt: true,
@@ -58,7 +59,7 @@ const visitSelect = {
   locationKind: true,
   locationValue: true,
   appointment: {
-    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
+    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, membersOnly: true, paused: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
   },
   syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
 } as const;
@@ -101,10 +102,10 @@ export const visitRoutes = new Hono()
     } satisfies StaffVisits);
   })
 
-  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), cancelBody, withDb, async c => {
+  .post('/admin/:id/cancel', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), staffCancelBody, withDb, async c => {
     const id = idOf(c.req.param('id'));
     const db = c.var.db;
-    const {reason} = c.req.valid('json');
+    const {reason, emailClient} = c.req.valid('json');
     const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
     const left = id
       ? await db.$queryRaw<{id: number; series_id: number | null; open: boolean}[]>`
@@ -114,9 +115,9 @@ export const visitRoutes = new Hono()
     if (!left.length) return c.json(problem('not_found', 'No such booking.'), 404);
     const ids = left.filter(r => r.open).map(r => r.id);
     // One statement: one `cancelled_at`, so the client gets one email (`set-notices.ts`).
-    const done = ids.length ? (await cancelBookings(db, ids, reason, scope)).filter(r => r.changed) : [];
+    const done = ids.length ? (await cancelBookings(db, ids, reason, scope, emailClient)).filter(r => r.changed) : [];
     if (done.length) {
-      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_set_cancelled', target: ['booking', id!], meta: {count: done.length, series: left[0]!.series_id}});
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_set_cancelled', target: ['booking', id!], meta: {count: done.length, series: left[0]!.series_id, ...(emailClient === null ? {} : {emailClient})}});
       background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, cancelled: done.length});

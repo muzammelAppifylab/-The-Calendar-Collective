@@ -8,6 +8,7 @@
     "calendar-sync": {"retries": 0, "concurrency": 1},
     "booking-exports": {"retries": 2, "concurrency": 1},
     "contact-emails": {"retries": 1, "concurrency": 1},
+    "poll-booking": {"retries": 3, "concurrency": 1},
     "event-emails": {"retries": 1, "concurrency": 2}
   },
   "schedules": {

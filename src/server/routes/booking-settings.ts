@@ -127,7 +127,7 @@ export async function loadBookingSettings(db: PrismaClient): Promise<BookingSett
 export const clearBookingSettings = () => cache.del(SETTINGS_KEY);
 
 /** An https page, as it is stored; null when it isn't one. */
-function httpsUrl(value: unknown): string | null {
+export function httpsUrl(value: unknown): string | null {
   const text = typeof value === 'string' ? value.trim() : '';
   if (text.length > L.url) return null;
   try {

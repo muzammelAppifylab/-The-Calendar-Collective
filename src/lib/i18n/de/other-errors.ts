@@ -10,6 +10,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.changed': 'Die Zeiten haben sich geändert. Laden Sie die Seite neu und wählen Sie erneut.',
   'err.poll.other': 'Mit dieser Adresse wurde bereits geantwortet. Um die Antwort zu ändern, nutzen Sie den Browser, in dem sie abgegeben wurde.',
   'err.poll.full': 'Diese Umfrage hat bereits {max} Antworten, mehr sind nicht möglich.',
+  'err.poll.one': 'Bitte wählen Sie nur eine Zeit aus.',
   'err.poll.again': 'Laden Sie die Seite neu und antworten Sie erneut.',
 
   'err.rate.none': 'Dieser Termin kann nicht bewertet werden.',

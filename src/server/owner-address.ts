@@ -25,6 +25,9 @@ export async function ownerAddress(db: Pick<PrismaClient, 'platformSetting'>): P
   return row?.ownerEmail ?? row?.contactEmail ?? '';
 }
 
+/** The signed-in person's own address; the owner's account has none (`viewer.email` is empty), so theirs is the one above. */
+export const myAddress = async (db: Pick<PrismaClient, 'platformSetting'>, viewer: {email: string | null}): Promise<string> => viewer.email || (await ownerAddress(db));
+
 /**
  * These people, with the owner's placeholder address replaced by one that reaches them; `''` when there is none yet
  * (an email to nobody is skipped). One small read, and only when the owner is among them.

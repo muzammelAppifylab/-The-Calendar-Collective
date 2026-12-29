@@ -453,7 +453,7 @@ const wantsMeeting = (b: Loaded['booking']) => b.status === 'CONFIRMED' && isPla
 async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded): Promise<void> {
   const b = loaded.booking;
   const sync = b.syncs[0] ?? null;
-  const record = async (data: {status: string; appliedVersion: number; externalId?: string | null; lastError: string | null; failed?: boolean}) => {
+  const record = async (data: {status: string; appliedVersion: number; externalId?: string | null; recordingFor?: string | null; lastError: string | null; failed?: boolean}) => {
     const hostId = sync?.hostId ?? b.hostId ?? -b.appointmentId;
     const row = await db.bookingSync.upsert({
       where: {bookingId_hostId_target: {bookingId: b.id, hostId, target: PLATFORM_MEETING}},
@@ -462,6 +462,7 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
         hostId,
         target: PLATFORM_MEETING,
         externalId: data.externalId ?? null,
+        recordingFor: data.recordingFor ?? null,
         appliedVersion: data.appliedVersion,
         status: data.status,
         attempts: data.failed ? 1 : 0,
@@ -469,28 +470,30 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
       },
       update: {
         ...(data.externalId !== undefined ? {externalId: data.externalId} : {}),
+        ...(data.recordingFor !== undefined ? {recordingFor: data.recordingFor} : {}),
         appliedVersion: data.appliedVersion,
         status: data.status,
         attempts: data.failed ? {increment: 1} : 0,
         lastError: data.lastError,
       },
-      select: {id: true, hostId: true, externalId: true, appliedVersion: true, status: true, attempts: true},
+      select: {id: true, hostId: true, externalId: true, recordingFor: true, appliedVersion: true, status: true, attempts: true},
     });
     b.syncs = [row];
   };
 
   // A group appointment (capacity > 1): everyone booked at the same time meets in ONE room. ONE query:
-  // the capacity, and the room another confirmed booking of this time already has (when it is a group).
-  const [seat] = await db.$queryRaw<{capacity: number; shared: string | null}[]>`
-    SELECT a."capacity",
-      CASE WHEN a."capacity" > 1 THEN (
-        SELECT s."external_id" FROM "bookings" x JOIN "booking_syncs" s ON s."booking_id" = x."id"
-        WHERE x."appointment_id" = ${b.appointmentId} AND x."starts_at" = ${b.startsAt} AND x."ends_at" = ${b.endsAt}
+  // the capacity, what the service says about its rooms, and the room another confirmed booking of this time already has
+  // (when it is a group), with who may watch its recording.
+  const [seat] = await db.$queryRaw<{capacity: number; record: boolean; recording_for: string; people: number | null; shared: string | null; shared_for: string | null}[]>`
+    SELECT a."capacity", a."record_meeting" AS "record", a."recording_for", a."room_people"::int AS "people", r."external_id" AS "shared", r."recording_for" AS "shared_for"
+    FROM "appointments" a LEFT JOIN LATERAL (
+        SELECT s."external_id", s."recording_for" FROM "bookings" x JOIN "booking_syncs" s ON s."booking_id" = x."id"
+        WHERE a."capacity" > 1 AND x."appointment_id" = ${b.appointmentId} AND x."starts_at" = ${b.startsAt} AND x."ends_at" = ${b.endsAt}
           AND x."id" <> ${b.id} AND x."status" = 'CONFIRMED'
           AND s."target" = ${PLATFORM_MEETING} AND s."status" = 'active' AND s."external_id" IS NOT NULL
         ORDER BY s."id" LIMIT 1
-      ) END AS "shared"
-    FROM "appointments" a WHERE a."id" = ${b.appointmentId}`;
+      ) r ON true
+    WHERE a."id" = ${b.appointmentId}`;
   const group = (seat?.capacity ?? 1) > 1;
   /** Cancels this booking's room unless it is a group room someone else still uses. */
   const leave = async (externalId: string, what: string) => {
@@ -524,7 +527,7 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   if (sync?.status === 'active' && sync.externalId && sync.externalId !== seat?.shared) await leave(sync.externalId, 'old meeting');
   // A group time whose room is already made: this booking joins it, no new meeting.
   if (group && seat?.shared) {
-    await record({status: 'active', appliedVersion: b.version, externalId: seat.shared, lastError: null});
+    await record({status: 'active', appliedVersion: b.version, externalId: seat.shared, recordingFor: seat.shared_for, lastError: null});
     return;
   }
   const a = b.appointment;
@@ -541,7 +544,8 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
         durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
         // The hosts (every host of a collective booking), the invitee and their guests (step 2.5), with room
         // for a second device. A group room: every seat with a guest and a second device (the platform's 300 at most).
-        ...(sized ? {maxParticipants: group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25)} : {}),
+        ...(sized ? {maxParticipants: seat?.people ? seat.people : group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25)} : {}),
+        ...(seat?.record ? {recording: true} : {}),
         externalRef,
       })
     );
@@ -555,7 +559,9 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   if (!created.ok && created.code === 'E_MEETING_TOO_MANY_PEOPLE') created = await create(firstRef, (sized = false));
   if (group && created.ok && created.data.meeting.status === 'cancelled') created = await create(`seat-${b.appointmentId}-b${b.id}-v${b.version}`, sized);
   if (created.ok) {
-    await record({status: 'active', appliedVersion: b.version, externalId: String(created.data.meeting.id), lastError: null});
+    // As the platform says: a retried create may answer a room made before the setting changed.
+    const recordingFor = created.data.meeting.recording ? (seat?.recording_for ?? 'STAFF') : null;
+    await record({status: 'active', appliedVersion: b.version, externalId: String(created.data.meeting.id), recordingFor, lastError: null});
     return;
   }
   if (retryable(created)) {

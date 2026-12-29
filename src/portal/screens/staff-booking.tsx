@@ -10,7 +10,7 @@ import {ApiError} from '../api';
 import {bookingApi, type StaffBookingPayload} from '../booking-api';
 import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking-shared';
 import {timeZones} from '../hours-editor';
-import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServicesQuery} from '../queries';
+import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServiceQuery, staffServicesQuery} from '../queries';
 import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
 import {OutsideTime} from './outside-time';
 import {TimePicker, today} from './time-picker';
@@ -34,11 +34,24 @@ export interface BookFor {
   hidden: boolean;
 }
 
+/** Somebody on a service's waiting list who is given a time: booked with the name, address, zone and language they joined with. */
+export interface WaitingFor {
+  id: number;
+  name: string;
+  appointmentId: number;
+  /** The days that suit them, for the staff member to see. */
+  days: string;
+  /** The first of them, `YYYY-MM-DD`. */
+  from: string;
+}
+
 /** "New booking": staff book a client who phoned, wrote or walked in. Confirmed at once; no payment is taken. */
-export function NewBooking({open, onClose, person}: {open: boolean; onClose: () => void; person?: BookFor}) {
+export function NewBooking({open, onClose, person, waiting}: {open: boolean; onClose: () => void; person?: BookFor; waiting?: WaitingFor}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const services = useQuery({...staffServicesQuery, enabled: open});
+  const all = useQuery({...staffServicesQuery, enabled: open && !waiting});
+  const one = useQuery({...staffServiceQuery(waiting?.appointmentId ?? 0), enabled: open && Boolean(waiting)});
+  const services = waiting ? one : all;
   const [date, setDate] = useState(today);
   const [start, setStart] = useState('');
   const [timeError, setTimeError] = useState<string>();
@@ -84,15 +97,20 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
   useEffect(() => {
     if (!open) return;
     const shown = person && !person.hidden ? {email: person.email ?? '', phone: person.phone ?? ''} : {};
-    form.reset({...EMPTY, timezone: browserTimeZone(), ...(person ? {firstName: person.firstName, lastName: person.lastName, ...shown} : {})});
+    form.reset({...EMPTY, timezone: browserTimeZone(), ...(person ? {firstName: person.firstName, lastName: person.lastName, ...shown} : {}), ...(waiting ? {firstName: waiting.name} : {})});
     setOnFile({email: Boolean(person?.hidden && person.email), phone: Boolean(person?.hidden && person.phone)});
-    setDate(today());
+    setDate(waiting && waiting.from > today() ? waiting.from : today());
     setStart('');
     setTimeError(undefined);
     setOutside(false);
     book.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+  // From a waiting list the service is known: chosen once, when it is loaded.
+  useEffect(() => {
+    if (open && waiting && services.data && !form.values.service) pickService(String(waiting.appointmentId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, services.data]);
 
   const book = useMutation({
     mutationFn: (body: StaffBookingPayload) => bookingApi.bookForClient(body, attemptKey(['staff-booking', body])),
@@ -100,10 +118,12 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       forgetAttempt(['staff-booking', body]);
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
+      if (waiting) void queryClient.invalidateQueries({queryKey: ['waiting']});
       toast.success(`Booked ${body.firstName} for ${formatWhen(answer.startsAt)}.`);
       onClose();
     },
     onError: error => {
+      if (waiting) void queryClient.invalidateQueries({queryKey: ['waiting']});
       if (!(error instanceof ApiError)) return;
       const {appointmentId, hostId, priceKey, start: when, ...rest} = error.fields;
       form.setServerErrors({...rest, ...(appointmentId ? {service: appointmentId} : {}), ...(hostId ? {host: hostId} : {}), ...(priceKey ? {price: priceKey} : {})});
@@ -136,6 +156,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       priceKey: v.price || null,
       note: v.note.trim() || null,
       ...(outside ? {outside: true as const} : {}),
+      ...(waiting ? {waiting: waiting.id} : {}),
     });
   });
   /** A missing time shows together with the other errors, not after they are fixed. */
@@ -149,8 +170,8 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       open={open}
       onClose={onClose}
       dismissible={!book.isPending}
-      title="New booking"
-      description={person ? `For ${[person.firstName, person.lastName].filter(Boolean).join(' ')}. Change anything you need to.` : 'Book for a client who phoned, wrote or came in.'}
+      title={waiting ? `Give ${waiting.name} a time` : 'New booking'}
+      description={waiting ? `They asked for ${waiting.days}. Once booked they get the confirmation email and leave the waiting list.` : person ? `For ${[person.firstName, person.lastName].filter(Boolean).join(' ')}. Change anything you need to.` : 'Book for a client who phoned, wrote or came in.'}
       onSubmit={onSubmit}
       footer={
         <>
@@ -167,16 +188,16 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       ) : !services.data ? (
         <LoadingBlock rows={4} />
       ) : !services.data.items.length ? (
-        <Notice title="No services to book">Publish an appointment first: only live ones can be booked.</Notice>
+        <Notice title="No services to book">{waiting ? 'This service isn’t live, or you may not book it.' : 'Publish an appointment first: only live ones can be booked.'}</Notice>
       ) : (
         <div className="form-stack">
-          <Field id="f-service" label="Service" error={form.error('service')} hint={services.data.truncated ? 'The first 100 services, by name.' : undefined}>
+          {!waiting && <Field id="f-service" label="Service" error={form.error('service')} hint={services.data.truncated ? 'The first 100 services, by name.' : undefined}>
             <Select
               {...form.field('service')}
               onChange={event => pickService(event.target.value)}
               options={[{value: '', label: 'Choose a service…'}, ...services.data.items.map(s => ({value: String(s.id), label: s.title}))]}
             />
-          </Field>
+          </Field>}
           {chosen && (
             <>
               {chosen.durations.length > 1 && (
@@ -275,16 +296,16 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
               )}
             </>
           )}
-          <Field id="f-firstName" label="Client’s first name" error={form.error('firstName')}>
+          {!waiting && <Field id="f-firstName" label="Client’s first name" error={form.error('firstName')}>
             <input {...form.field('firstName')} type="text" autoComplete="off" maxLength={L.firstName} />
-          </Field>
-          <Field id="f-lastName" label="Client’s last name" optional error={form.error('lastName')}>
+          </Field>}
+          {!waiting && <Field id="f-lastName" label="Client’s last name" optional error={form.error('lastName')}>
             <input {...form.field('lastName')} type="text" autoComplete="off" maxLength={L.lastName} />
-          </Field>
+          </Field>}
           {person?.hidden && person.email && (
             <Checkbox label={`Email the confirmation to ${person.email}`} description="The address in their contact. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
           )}
-          {!onFile.email && (
+          {!waiting && !onFile.email && (
             <Field id="f-email" label="Client’s email" optional error={form.error('email')} hint="They get the confirmation and reminders here. Without one, tell them yourself.">
               <input {...form.field('email')} type="email" autoComplete="off" maxLength={L.email} />
             </Field>
@@ -297,13 +318,14 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
               <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
             </Field>
           )}
-          <Field id="f-timezone" label="Client’s time zone" error={form.error('timezone')} hint="Their emails show the time in this zone.">
+          {!waiting && <Field id="f-timezone" label="Client’s time zone" error={form.error('timezone')} hint="Their emails show the time in this zone.">
             <Select {...form.field('timezone')} options={(timeZones.includes(values.timezone) ? timeZones : [values.timezone, ...timeZones]).map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
-          </Field>
+          </Field>}
           <Field id="f-note" label="Note for the host" optional error={form.error('note')} hint="Only you and other staff see it.">
             <textarea {...form.field('note')} rows={3} maxLength={CONTACT_LIMITS.hostNote} />
           </Field>
           {book.error && !(book.error instanceof ApiError && Object.keys(book.error.fields).length) && <ErrorNote error={book.error} />}
+          {waiting && book.error instanceof ApiError && book.error.status === 409 && <p className="field-hint">{waiting.name} is still on the waiting list.</p>}
         </div>
       )}
     </Drawer>

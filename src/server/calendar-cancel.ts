@@ -1,6 +1,7 @@
 import {Prisma} from '../generated/prisma/client';
 import {audit} from '../platform/auth';
 import type {PrismaClient} from '../platform/db';
+import {TO_BE_PAID} from './to-be-paid';
 import {refundOwed} from './booking-money';
 import {enqueueFrom, scheduleNextRun} from './effects';
 import {eventGone, eventThere} from './google-calendar';
@@ -85,7 +86,7 @@ async function cancelOf(db: PrismaClient, cal: Ref, eventId: string, readAt: Dat
       FOR UPDATE OF b
     ),
     c AS (
-      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = CASE WHEN t."status" = 'PENDING_APPROVAL' THEN 'declined' ELSE 'host' END,
+      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = CASE WHEN t."status" = 'PENDING_APPROVAL' OR ${TO_BE_PAID} THEN 'declined' ELSE 'host' END,
         "cancelled_at" = now(), "hold_expires_at" = NULL,
         "needs_refund" = b."needs_refund" OR (t."status" = 'CONFIRMED' AND ${refundOwed}), "version" = b."version" + 1, "updated_at" = now()
       FROM t WHERE b."id" = t."id"

@@ -242,6 +242,7 @@ const BOOKING_HEADER = [
   'To pay at the location',
   'Paid at the location',
   'Paid with a package',
+  'Included in a membership',
   'Rating',
   'What the client said',
 ];
@@ -314,6 +315,7 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
         dueText(b) ?? '',
         b.duePaidHow ? PAID_HOW_LABELS[b.duePaidHow as PaidHow] : '',
         b.clientPackageId ? 'Yes' : '',
+        b.membershipUseId ? 'Yes' : '',
         b.rating?.stars ?? '',
         b.rating?.comment ?? '',
       ];

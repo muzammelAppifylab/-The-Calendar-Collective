@@ -10,12 +10,12 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {PERMISSIONS} from '../permissions';
 
 /**
- * The picture above a service's booking page, or an event's (docs/API.md has every request and answer): a PUBLIC file of the site's
+ * The picture above a service's booking page, or an event's, and a host's photo (docs/API.md has every request and answer): a PUBLIC file of the site's
  * storage (`docs/agent/files.md`). `site:appointment:manage`, or `manage_own`.
  *   POST /site-api/banners                    {name, contentType, size} → 201 {fileId, upload}: the browser PUTs the file
  *   POST /site-api/banners/:fileId/complete   the uploader's own → {banner: {fileId, url}}
  * The service takes it when its form is saved (`bannerFileId`, routes/appointments.ts): only a complete file, uploaded by
- * the person saving, that no other service has.
+ * the person saving, that nothing else has. A host's photo is taken the same way (routes/hosts.ts).
  *
  * No stray files: `banner_files` lists each upload before its bytes go. A banner that is replaced, removed or whose
  * service is deleted goes with it, and an upload never saved goes at the same person's next upload, a day later.
@@ -30,13 +30,16 @@ export const BANNER_GONE = 'That picture is no longer there. Upload it again.';
 const WAITING_MAX = 20;
 const DAY_MS = 86_400_000;
 
+/** On no service, event or host's page. */
+const UNUSED = {appointment: null, event: null, hostProfile: null} as const;
+
 type BannerWrite = {bannerFileId?: string | null; bannerUrl?: string | null};
 
 /** What a service's row gets for the banner sent; null = it may not have that one. `current`: the one it has. */
 export async function bannerFor(db: PrismaClient, fileId: string | null | undefined, me: number, current: string | null): Promise<BannerWrite | null> {
   if (fileId === undefined || fileId === current) return {};
   if (fileId === null) return {bannerFileId: null, bannerUrl: null};
-  const file = await db.bannerFile.findFirst({where: {fileId, uploadedBy: me, url: {not: null}, appointment: null, event: null}, select: {url: true}});
+  const file = await db.bannerFile.findFirst({where: {fileId, uploadedBy: me, url: {not: null}, ...UNUSED}, select: {url: true}});
   return file ? {bannerFileId: fileId, bannerUrl: file.url} : null;
 }
 
@@ -44,9 +47,9 @@ export async function bannerFor(db: PrismaClient, fileId: string | null | undefi
 export async function dropBanners(db: PrismaClient, requestUrl: string, fileIds: string[]): Promise<void> {
   for (const fileId of fileIds) {
     try {
-      if (await db.bannerFile.findFirst({where: {fileId, OR: [{appointment: {isNot: null}}, {event: {isNot: null}}]}, select: {fileId: true}})) continue;
+      if (await db.bannerFile.findFirst({where: {fileId, OR: [{appointment: {isNot: null}}, {event: {isNot: null}}, {hostProfile: {isNot: null}}]}, select: {fileId: true}})) continue;
       const gone = await bannerDeps.deleteFile(requestUrl, fileId);
-      if (gone.ok || gone.status === 404) await db.bannerFile.deleteMany({where: {fileId, appointment: null, event: null}});
+      if (gone.ok || gone.status === 404) await db.bannerFile.deleteMany({where: {fileId, ...UNUSED}});
     } catch (error) {
       console.error(`banner not deleted: ${error instanceof Error ? error.message : 'unknown'}`);
     }
@@ -71,7 +74,7 @@ export const bannerRoutes = new Hono()
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const waiting = await db.bannerFile.findMany({
-      where: {uploadedBy: me, appointment: null, event: null},
+      where: {uploadedBy: me, ...UNUSED},
       select: {fileId: true, createdAt: true},
       orderBy: {createdAt: 'asc'},
       take: WAITING_MAX,

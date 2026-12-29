@@ -7,8 +7,10 @@ import type {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
 import {legacyLocation} from '../locations';
 import {hostNameFor} from '../owner-address';
+import {ABOUT, ABOUT_LENGTH} from '../listed-services';
 import {durationsOf} from './appointments';
 import {listTexts} from '../../lib/own-texts';
+import {plainText} from '../../lib/rich-text';
 
 /**
  * What a client can book here, for the public `/services/` page (docs/API.md).
@@ -46,7 +48,7 @@ type ServiceRow = {
 
 export const serviceRoutes = new Hono().get('/', withDb, async c => {
   const rows = await c.var.db.$queryRaw<ServiceRow[]>`
-    SELECT a."slug", a."title", a."texts", a."tag", left(a."description", 200) AS "description",
+    SELECT a."slug", a."title", a."texts", a."tag", ${ABOUT} AS "description",
       a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity", a."assignment",
       CASE a."assignment"
         WHEN 'SINGLE' THEN CASE WHEN h."id" IS NOT NULL THEN ARRAY[h."name"::text] END
@@ -78,7 +80,7 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       title: a.title,
       ...listTexts(a.texts),
       tag: a.tag ?? null,
-      description: a.description,
+      description: plainText(a.description, ABOUT_LENGTH),
       durationOptions,
       locationKinds: a.locationKinds?.length
         ? a.locationKinds.filter(isLocationKind)

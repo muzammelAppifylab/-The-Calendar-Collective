@@ -9,6 +9,8 @@ export const POLL_LIMITS = {
   times: 40,
   /** People who can answer. */
   voters: 30,
+  /** The fewest people a poll can be limited to. */
+  fewest: 2,
   name: 80,
   page: 20,
   /** Days the answers are kept after the last time. */
@@ -28,6 +30,10 @@ export function pollState(p: {closesAt: Date | null; closedAt: Date | null; book
   if (p.closedAt) return 'closed';
   return (p.closesAt && p.closesAt <= now) || !p.lastStart || p.lastStart <= now ? 'over' : 'open';
 }
+
+/** The times that can still be booked, best first: the most people, then the earliest. Nobody can come: not one of them. Pure. */
+export const bestTimes = <T extends {startsAt: Date; count: number}>(times: readonly T[], now = new Date()): T[] =>
+  times.filter(t => t.count > 0 && t.startsAt > now).sort((a, b) => b.count - a.count || a.startsAt.getTime() - b.startsAt.getTime());
 
 export interface PollTimeView {
   id: number;
@@ -54,6 +60,10 @@ export interface PollPage {
   chosen: string | null;
   /** People who answer see who else can come. */
   showNames: boolean;
+  /** One time per person. */
+  oneEach: boolean;
+  /** As many people answered as staff wanted: only they can still change their answer. */
+  full: boolean;
   /** This person's own answer, for whoever has its link. */
   mine: PollMine | null;
 }
@@ -87,6 +97,12 @@ export interface PollDetail extends PollSummary {
   place: LocationKind;
   showNames: boolean;
   keepFree: boolean;
+  oneEach: boolean;
+  /** Null: no limit of its own. */
+  maxAnswers: number | null;
+  autoBook: boolean;
+  /** Voting ended and no time could be booked by itself: staff decide. */
+  autoFailed: boolean;
   timeList: PollTimeView[];
   votes: {id: number; name: string; email: string; timeIds: number[]}[];
 }

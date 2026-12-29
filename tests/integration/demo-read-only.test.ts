@@ -329,6 +329,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['POST', '/site-api/automations', rule({subject: 'Demo'})],
       ['POST', '/site-api/automations', rule({appointmentId: ids.ownerAppointment, subject: 'Demo'})],
       ['POST', '/site-api/automations/preview', {subject: 'Hi', body: 'Hello', recipient: 'guest'}],
+      ['POST', '/site-api/automations/test', {subject: 'Hi', body: 'Hello', recipient: 'guest'}],
       ['PUT', '/site-api/automations/order', {appointmentId: null, ids: [ids.globalRule]}],
       ['PATCH', `/site-api/automations/${ids.globalRule}`, {subject: 'Changed by the demo'}],
       ['DELETE', `/site-api/automations/${ids.appointmentRule}`],

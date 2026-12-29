@@ -150,6 +150,7 @@ export const whyNotRoutes = new Hono()
 
     const every: WhyReason[] = [];
     if (found.status !== 'LIVE') every.push({kind: 'draft'});
+    else if (a.paused) every.push({kind: 'paused'});
     if (a.hostGone) every.push({kind: 'host_gone'});
     if (pooled && !keys.length) every.push({kind: 'no_hosts'});
 
@@ -157,7 +158,7 @@ export const whyNotRoutes = new Hono()
     const general = (b: Blocker) => b.kind === 'too_soon' || b.kind === 'too_late' || b.kind === 'day_off' || b.kind === 'hours' || (b.kind === 'start_times' && !b.fit);
     const reasonOf = (b: Blocker): WhyReason => {
       if (b.kind === 'too_soon') return start.getTime() <= now.getTime() ? {kind: 'past'} : {kind: 'too_soon', opens: new Date(b.opens).toISOString()};
-      if (b.kind === 'too_late') return {kind: 'too_late', closes: new Date(b.closes).toISOString()};
+      if (b.kind === 'too_late') return {kind: 'too_late', closes: new Date(b.closes - 1).toISOString()};
       if (b.kind === 'clash') return {kind: 'clash', things: []};
       return b;
     };

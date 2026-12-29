@@ -81,6 +81,29 @@
   max-width: 8rem;
 }
 
+/* The dashboard's dropdown look (`.select` in app.css): its own arrow, not the browser's. */
+.ev-select {
+  position: relative;
+  display: block;
+}
+
+.field .ev-select select {
+  appearance: none;
+  padding-inline-end: 2.25rem;
+  cursor: pointer;
+}
+
+.ev-select svg {
+  position: absolute;
+  inset-inline-end: 0.7rem;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
+
 .ev-signin {
   display: flex;
   flex-wrap: wrap;

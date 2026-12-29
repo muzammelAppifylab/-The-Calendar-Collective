@@ -13,6 +13,7 @@ export const otherErrors = {
   'err.poll.changed': 'The times changed. Reload the page and choose again.',
   'err.poll.other': 'Somebody answered with this address already. To change that answer, use the browser it was given in.',
   'err.poll.full': 'This poll already has {max} answers, the most it can take.',
+  'err.poll.one': 'Choose one time only.',
   'err.poll.again': 'Reload the page and answer again.',
 
   // A rating.

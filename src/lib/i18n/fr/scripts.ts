@@ -5,6 +5,7 @@ export const scripts: Same<typeof source> = {
   'poll.canCome': {one: '{count} personne disponible', many: '{count} personnes disponibles', other: '{count} personnes disponibles'},
   'poll.save': 'Enregistrer ma réponse',
   'poll.tick': 'Cochez les créneaux qui vous conviennent, ou « Aucun ne me convient ».',
+  'poll.pick': 'Choisissez un créneau, ou « Aucun ne me convient ».',
   'poll.saved': 'Merci, votre réponse est enregistrée. Nous vous écrirons dès qu’un créneau sera choisi. D’ici là, vous pouvez la modifier ici.',
 
   'rate.choose': 'Choisissez une note.',

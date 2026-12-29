@@ -42,9 +42,9 @@ import {
   extrasQuery,
   firstAuditQuery,
   myBookingsQuery,
+  myCalendarQuery,
   firstTodayBookingsQuery,
   firstUpcomingBookingsQuery,
-  NO_APPOINTMENT_FILTER,
   firstUsersQuery,
   healthQuery,
   hostCalendarsQuery,
@@ -64,6 +64,7 @@ import {
 import {ConnectBar} from './connect-now';
 import {contactSetupQuery} from './contact-api';
 import {firstMode, visibleRange} from './calendar-dates';
+import {filterOfSearch, readServiceSearch, type ServiceSearch} from './service-list-filters';
 import {useMe, useSite} from './shared';
 import {
   Avatar,
@@ -481,7 +482,19 @@ const myBookingsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/my-bookings',
   staticData: {title: 'Your bookings'},
-  loader: ({context: {queryClient}}) => warm(queryClient.ensureInfiniteQueryData(myBookingsQuery('upcoming'))),
+  // `?view=calendar`: the month instead of the list.
+  validateSearch: (search: Record<string, unknown>): {view?: 'calendar'} => (search.view === 'calendar' ? {view: 'calendar'} : {}),
+  loaderDeps: ({search}) => ({calendar: search.view === 'calendar'}),
+  loader: ({context: {queryClient}, deps}) =>
+    warm(
+      deps.calendar
+        ? queryClient
+            .ensureQueryData(bookingSettingsQuery)
+            .then(s => s.settings.weekStartsOn)
+            .catch(() => 1)
+            .then(first => queryClient.ensureQueryData(myCalendarQuery({...visibleRange('month', new Date(), first), tz: browserTimeZone()})))
+        : queryClient.ensureInfiniteQueryData(myBookingsQuery('upcoming'))
+    ),
   component: lazyRouteComponent(() => import('./screens/my-bookings'), 'MyBookings'),
 });
 const usersRoute = createRoute({
@@ -511,7 +524,8 @@ const appointmentsRoute = createRoute({
   staticData: {title: 'Appointments'},
   // `?edit=12`: that service's form; `?limits=1`: the host's meeting limits (Availability links to both).
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} => {
+  // `?status=&type=&hostId=&length=&place=&search=`: the services list's filters, so a filtered list can be shared or reloaded.
+  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} & ServiceSearch => {
     const edit = Number(search.edit);
     if (search.tab === 'events') {
       const event = Number(search.event);
@@ -519,10 +533,11 @@ const appointmentsRoute = createRoute({
       return {tab: 'events' as const, ...(Number.isSafeInteger(event) && event > 0 ? {event, ...(code ? {code} : {})} : {})};
     }
     if (search.tab === 'templates' || search.tab === 'forms') return {tab: search.tab};
-    return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {})};
+    return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {}), ...readServiceSearch(search)};
   },
-  loader: ({context: {queryClient}}) =>
-    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(NO_APPOINTMENT_FILTER)), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
+  // The address is read here, not in `loaderDeps`: a changed filter then never holds the screen back.
+  loader: ({context: {queryClient}, location}) =>
+    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(filterOfSearch(readServiceSearch(location.search)))), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
 });
 const availabilityRoute = createRoute({

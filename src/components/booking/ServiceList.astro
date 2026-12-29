@@ -9,8 +9,10 @@ interface Props {
   title: string;
   items: HostPageAppointment[];
   t: Say;
+  /** "Free" or "Paid" on each. */
+  price?: boolean;
 }
-const {title, items, t} = Astro.props;
+const {title, items, t, price = true} = Astro.props;
 const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && tag <= 6 ? `tag-${tag}` : null);
 ---
 
@@ -31,7 +33,7 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
               <span class="host-item-facts">
                 <span><Icon name="clock" size={14} /> {durationsText(a.durationOptions, t)}</span>
                 <span><Icon name={a.locationKinds.length === 1 ? locationIcon(a.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(a.locationKinds, t)}</span>
-                <span>{t(a.free ? 'price.free' : 'price.paid')}</span>
+                {price && <span>{t(a.free ? 'price.free' : 'price.paid')}</span>}
               </span>
               {a.description && <span class="host-item-desc">{a.description}</span>}
             </a>

@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'une autre personne',
   'mail.paid': 'Payé : {amount}',
   'mail.paidPackage': 'Réglé avec une séance d’un forfait.',
+  'mail.membership': 'Comprise dans votre abonnement.',
 
   'mail.where': 'Où : {place}',
   'mail.whereAsk': 'Où : en personne (votre {@host} vous indiquera le lieu).',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Téléphone : votre {@host} vous appelle.',
   'mail.join': 'Rejoindre : {link}',
   'mail.joinEmail': 'Rejoindre : utilisez le lien « Rejoindre » de votre e-mail de confirmation.',
+  'mail.recorded': 'Cette réunion est enregistrée.',
   'mail.joinLater': 'Rejoindre : en ligne. Votre {@host} vous enverra le lien avant le début.',
 
   'mail.confirmed.subject': 'Confirmée : {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Motif : {reason}',
   'mail.notBooked': 'Rien n’est réservé.',
   'mail.notBookedAgain': 'Rien n’est réservé. N’hésitez pas à choisir un autre créneau.',
+  'mail.toPay.subject': 'Acceptée : payez pour confirmer {title}',
+  'mail.toPay': 'Bonne nouvelle : votre {@host} a accepté votre demande. La réservation sera faite dès votre paiement. Payez avec le lien de cet e-mail.',
+  'mail.payBy': 'Payez avant cette heure : {when}. Ensuite, le créneau sera de nouveau libre pour les autres.',
+  'mail.notPaid': 'Votre {@host} a accepté votre demande pour {title} le {when}, mais elle n’a pas été payée à temps.',
 
   'mail.cancelled.subject': 'Annulée : {title}',
   'mail.cancelled': 'Votre réservation pour {title} le {when} est annulée.',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} vous demande de choisir un nouvel horaire pour {title} le {when}.',
   'mail.askMoveNote': 'Votre réservation reste inchangée tant que vous n’avez pas choisi. Utilisez le lien de cet e-mail pour choisir un horaire.',
   'mail.paidLate': 'Votre paiement pour {title} le {when} est arrivé alors que ce créneau ne vous était plus réservé, et une autre personne l’avait pris entre-temps.',
+  'mail.paidBegun': 'Votre paiement pour {title} le {when} est arrivé après l’heure prévue du début.',
   'mail.paidLateNote': 'Rien n’est donc réservé, et votre paiement vous sera remboursé.',
 
   'mail.again.subject': 'Votre réservation : {title}',

@@ -11,7 +11,7 @@
  *      On a day of a trip (`trips`) the hours are read in the trip's zone. A team service's `extra` windows are added.
  *      `startTimes: 'FIT'`: on a day something is already in the way of, only the starts that touch it, or an edge of the
  *      hours, so no gap is left that nobody can book (`fitStarts`).
- *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays`, or only from `bookingFrom` to
+ *   2. Not before `now + minNoticeMin`; not after `now + bookingWindowDays` (`windowWeekdays`: that many weekdays), or only from `bookingFrom` to
  *      `bookingUntil` (whole days in `timezone`) when it has dates, at most a year from now.
  *   3. Inside the requested range [rangeStart, rangeEnd).
  *   4. Capacity: intervals with the SAME seat (this appointment, this start) take seats;
@@ -35,6 +35,8 @@
  * from overlapping unless they share a seat (`booking_hosts_no_overlap`), so merged blocks each
  * belong to one seat; busy time may overlap anything, and is never a seat.
  */
+
+import {weekdaySpan} from '../lib/booking-window';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -119,6 +121,8 @@ export interface SlotRules {
   capacity: number;
   minNoticeMin: number;
   bookingWindowDays: number;
+  /** `bookingWindowDays` counts Mondays to Fridays, in `timezone`. */
+  windowWeekdays?: boolean;
   /** The first and last day it can be booked, in `timezone`: both set, they replace `bookingWindowDays`. */
   bookingFrom?: string | null;
   bookingUntil?: string | null;
@@ -509,9 +513,16 @@ function candidatesOf(rules: SlotRules, earliest: number, latest: number, taken:
 }
 
 /** When bookings of `rules` may start, seen from `now` (epoch ms, `closes` itself excluded): the notice, then the days ahead or its own dates. */
-export function bookingSpan(rules: Pick<SlotRules, 'minNoticeMin' | 'bookingWindowDays' | 'bookingFrom' | 'bookingUntil' | 'timezone'>, now: Date): {opens: number; closes: number} {
+export function bookingSpan(rules: Pick<SlotRules, 'minNoticeMin' | 'bookingWindowDays' | 'windowWeekdays' | 'bookingFrom' | 'bookingUntil' | 'timezone'>, now: Date): {opens: number; closes: number} {
   const opens = now.getTime() + rules.minNoticeMin * MINUTE;
-  if (!rules.bookingFrom || !rules.bookingUntil) return {opens, closes: now.getTime() + rules.bookingWindowDays * DAY + 1};
+  if (!rules.bookingFrom || !rules.bookingUntil) {
+    // Weekdays: to the end of the last one. (By the hour, a time open on Friday would close again on Saturday.)
+    if (rules.windowWeekdays) {
+      const today = dateIn(now, rules.timezone);
+      return {opens, closes: zonedToUtc(addDays(today, weekdaySpan(today, rules.bookingWindowDays) + 1), 0, rules.timezone).getTime()};
+    }
+    return {opens, closes: now.getTime() + rules.bookingWindowDays * DAY + 1};
+  }
   return {
     opens: Math.max(opens, zonedToUtc(rules.bookingFrom, 0, rules.timezone).getTime()),
     closes: Math.min(zonedToUtc(addDays(rules.bookingUntil, 1), 0, rules.timezone).getTime(), now.getTime() + MAX_AHEAD_DAYS * DAY + 1),

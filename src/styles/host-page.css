@@ -31,6 +31,30 @@
   line-height: 1.2;
 }
 
+.host-photo {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
+.host-headline {
+  margin: var(--space-1) 0 0;
+}
+
+.host-site {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  color: var(--muted);
+}
+
+.host-site a {
+  overflow-wrap: anywhere;
+}
+
 .host-zone {
   display: inline-flex;
   align-items: center;
@@ -147,6 +171,53 @@ a.team-person:focus-visible {
   outline: none;
   border-radius: var(--radius-sm);
   box-shadow: var(--focus-ring);
+}
+
+/* The look a host chose (`HostPageLook`), on `.host-panel`. Border: EDGE is the default above. */
+.host-panel[data-border='THIN'] .host-link {
+  border-inline-start: 1px solid var(--line);
+}
+
+.host-panel[data-border='BOLD'],
+.host-panel[data-border='BOLD'] .host-link {
+  border: 2px solid var(--accent);
+}
+
+.host-panel[data-border='NONE'] {
+  border-color: transparent;
+}
+
+.host-panel[data-border='NONE'] .host-link {
+  border: 1px solid transparent;
+  background: var(--surface);
+}
+
+.host-panel[data-border='THIN'] .host-link:hover,
+.host-panel[data-border='NONE'] .host-link:hover {
+  border-color: var(--line-strong);
+}
+
+.host-panel[data-corners='SQUARE'],
+.host-panel[data-corners='SQUARE'] .host-link {
+  border-radius: 0;
+}
+
+.host-panel[data-corners='ROUND'] {
+  border-radius: 28px;
+}
+
+.host-panel[data-corners='ROUND'] .host-link {
+  border-radius: 20px;
+}
+
+.host-panel[data-layout='GRID'] .host-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+}
+
+/* Cards beside each other are as tall as each other, their text at the top. */
+.host-panel[data-layout='GRID'] .host-link {
+  height: 100%;
+  align-content: start;
 }
 
 @media (max-width: 640px) {

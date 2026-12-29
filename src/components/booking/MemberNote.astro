@@ -1,0 +1,32 @@
+---
+/**
+ * Above the calendar of a service for members, or one their membership includes: for whom it is, and what the visitor's own
+ * membership gives them (`GET /site-api/member-booking/mine`). Only says it: the server decides when they book.
+ */
+import type {PublicMemberRules, MyMembership} from '../../lib/members';
+import type {Say} from '../../lib/i18n/translate';
+import type {Viewer} from '../../lib/types';
+import {backend, read} from '../../server/backend';
+
+interface Props {
+  slug: string;
+  members: PublicMemberRules;
+  viewer: Viewer;
+  loginHref: string;
+  t: Say;
+}
+
+const {slug, members, viewer, loginHref, t} = Astro.props;
+const mine = viewer.state === 'user' ? await read<MyMembership>(backend(Astro.request)['member-booking'].mine.$get({query: {appointment: slug}})).catch(() => null) : null;
+const plans = members.plans.join(t('comma'));
+const guest = viewer.state === 'guest';
+const spent = mine?.included?.left === 0;
+// Known only for somebody signed in; one whose session is being refreshed is asked nothing.
+const more = guest ? t(members.only ? 'member.signIn' : 'member.freeSignIn') : members.only && mine?.member === false ? t('member.none') : spent ? t('member.used') : null;
+---
+
+<p class="notice bk-pick-note" data-members>
+  {t(members.only ? 'member.only' : 'member.free', {plans})}{' '}
+  {more && <span>{more}</span>}{' '}
+  {guest && <a href={loginHref}>{t('form.signIn')}</a>}
+</p>

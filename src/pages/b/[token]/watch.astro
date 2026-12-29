@@ -1,0 +1,69 @@
+---
+/**
+ * `/b/<token>/watch`: the client's recorded meeting, from "Watch the recording" on their booking's page. The page holds no
+ * link: its script asks `POST /site-api/recordings/by-token/:token`, which checks the token and that this booking's client may
+ * watch, then makes a short-lived one for them. Rendered on request, `noindex`, never cached, no Referer (`secretInUrl`).
+ */
+import '../../../styles/booking.css';
+import '../../../styles/book-page.css';
+
+import WatchRecording from '../../../components/booking/WatchRecording';
+import Base from '../../../layouts/Base.astro';
+import type {BookingSettings, BookingView} from '../../../lib/booking';
+import {themeAttr} from '../../../lib/booking-page';
+import {allowVideo} from '../../../platform/video';
+import {backend, read} from '../../../server/backend';
+import {pageLanguage} from '../../../server/client-language';
+import {pageContext} from '../../../server/page';
+
+export const prerender = false;
+
+const token = Astro.params.token ?? '';
+const valid = /^[A-Za-z0-9_-]{43}$/.test(token);
+Astro.response.headers.set('Cache-Control', 'private, no-store');
+const api = backend(Astro.request);
+const [{site, viewer}, settings, answer] = await Promise.all([
+  pageContext(Astro.request, Astro.response),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+  valid ? api.bookings['by-token'][':token'].$get({param: {token}}).catch(() => null) : Promise.resolve(null),
+]);
+const booking = answer?.ok ? (await read<{booking: BookingView}>(Promise.resolve(answer))).booking : null;
+const language = pageLanguage(Astro.request, settings?.settings, booking?.language, []);
+const {t} = language;
+const missing = !valid || answer?.status === 404 || Boolean(booking && !booking.canWatch);
+if (booking?.canWatch) await allowVideo(Astro.csp, Astro.url);
+else {
+  Astro.response.status = missing ? 404 : 503;
+  if (!missing) Astro.response.headers.set('Retry-After', '60');
+}
+const labels = {
+  title: t('record.title'),
+  opening: t('record.opening'),
+  notReady: t('record.notReady'),
+  gone: t('record.gone'),
+  none: t('record.none'),
+  down: t('record.down'),
+  again: t('tryAgain'),
+};
+---
+
+<Base site={site} viewer={viewer} title={t('record.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
+  <main id="main" tabindex="-1" class="book-page">
+    <div class="wrap narrow section center">
+      <p class="t-label">{booking?.canWatch ? t('record.title') : t('manage.title')}</p>
+      <h1 class="t-display-m">{booking?.canWatch ? booking.appointment.title : t(missing ? 'join.broken' : 'page.unavailable')}</h1>
+      {booking?.canWatch ? (
+        <WatchRecording client:only="react" path={`/site-api/recordings/by-token/${token}`} labels={labels} locale={language.lang}>
+          <p slot="fallback">{labels.opening}</p>
+        </WatchRecording>
+      ) : (
+        !missing && <p class="lede">{t('page.ourSide')}</p>
+      )}
+      {booking && (
+        <p>
+          <a class="button button-secondary" href={`/book/manage/${token}/`}>{t('manage.title')}</a>
+        </p>
+      )}
+    </div>
+  </main>
+</Base>

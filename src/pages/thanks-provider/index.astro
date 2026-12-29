@@ -12,6 +12,7 @@ import Base from '../../layouts/Base.astro';
 import {formatMoney} from '../../lib/format';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
+import {allowMap} from '../../lib/map-pin';
 import {type PaidBooking, paymentState} from '../../lib/paid-booking';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
@@ -34,6 +35,7 @@ const [{site, viewer}, found, settings] = await Promise.all([
 const checkout = found?.checkout ?? null;
 const booking = found?.booking ?? null;
 if (!checkout) Astro.response.status = 404;
+allowMap(Astro.csp, booking ? [booking.location] : []);
 const state = paymentState(checkout, booking);
 const language = pageLanguage(Astro.request, settings?.settings);
 const {t} = language;

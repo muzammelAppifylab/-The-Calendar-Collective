@@ -67,7 +67,7 @@ export function dailyCountsSql(lo: Prisma.Sql, hi: Prisma.Sql, appointmentId: nu
       FROM "bookings" b
       WHERE b."created_at" >= ${lo} AND b."created_at" < ${hi} ${only}
         -- A request is a booking from the day its host said yes (below), so a day already counted never changes.
-        AND b."status" <> 'PENDING_APPROVAL' AND b."approved_at" IS NULL
+        AND b."status" <> 'PENDING_APPROVAL' AND b."approved_at" IS NULL AND b."pay_asked_at" IS NULL
         -- An unpaid hold that ran out, or whose checkout failed, was never a booking; nor was a request nobody said yes to.
         AND NOT (b."status" = 'CANCELLED' AND COALESCE(b."cancel_reason", '') IN ('payment_failed', 'payment_timeout', 'paid_slot_taken', 'declined', 'withdrawn', 'not_answered'))
       UNION ALL

@@ -6,6 +6,7 @@ import {
   maskPhone,
 } from '../lib/booking';
 import type {Say} from '../lib/i18n/translate';
+import type {Pin} from '../lib/map-pin';
 
 /**
  * Where a booking meets (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.4). An appointment lists 1 to 5
@@ -27,13 +28,20 @@ import type {Say} from '../lib/i18n/translate';
 export type StoredLocation = AppointmentLocationInput;
 
 /** Prisma: an appointment's locations, in order (one join, no extra query). */
-export const locationsSelect = {select: {kind: true, value: true}, orderBy: {position: 'asc' as const}, take: L.locations};
+export const locationsSelect = {select: {kind: true, value: true, pinLat: true, pinLng: true}, orderBy: {position: 'asc' as const}, take: L.locations};
 /** Prisma: the old columns, read only when an appointment has no location rows. */
 export const legacySelect = {locationKind: true, locationText: true, meetingUrl: true} as const;
 /** Prisma: what a booking's location needs from its appointment (its first location, the old columns). */
 export const appointmentLocationSelect = {...legacySelect, hideAddress: true, locations: {...locationsSelect, take: 1}} as const;
+/** Prisma: the same for the client's own view: all of its locations, to find the pin of the booking's address (`withPin`). */
+export const clientLocationSelect = {...legacySelect, hideAddress: true, locations: locationsSelect} as const;
 
 type Legacy = {locationKind: string; locationText: string | null; meetingUrl: string | null};
+/** A location's row; `pinLat` and `pinLng` are Prisma decimals. */
+type LocationRow = {kind: string; value: string | null; pinLat?: unknown; pinLng?: unknown};
+
+/** A row's pin, as numbers. */
+export const pinOf = (row: {pinLat?: unknown; pinLng?: unknown}): Pin | null => (row.pinLat == null || row.pinLng == null ? null : {lat: Number(row.pinLat), lng: Number(row.pinLng)});
 
 /** An appointment's location from before step 2.4: in person at the address, the host's link, or the platform. */
 export function legacyLocation(a: Legacy): StoredLocation {
@@ -43,18 +51,27 @@ export function legacyLocation(a: Legacy): StoredLocation {
 }
 
 /** An appointment's locations: its rows, or (none) its old columns' one. Unknown kinds are dropped. */
-export function locationsOf(a: Legacy & {locations: Array<{kind: string; value: string | null}>}): StoredLocation[] {
-  const rows = a.locations.filter((l): l is StoredLocation => isLocationKind(l.kind));
+export function locationsOf(a: Legacy & {locations: LocationRow[]}): StoredLocation[] {
+  const rows = a.locations.flatMap((l): StoredLocation[] => {
+    const pin = pinOf(l);
+    return isLocationKind(l.kind) ? [{kind: l.kind, value: l.value, ...(pin ? {pin} : {})}] : [];
+  });
   return rows.length ? rows : [legacyLocation(a)];
 }
 
 /** The location a booking meets at: the one it chose, or (booked before step 2.4) its appointment's first. */
 export function bookingLocationOf(
   b: {locationKind: string | null; locationValue: string | null},
-  a: Legacy & {locations: Array<{kind: string; value: string | null}>}
+  a: Legacy & {locations: LocationRow[]}
 ): StoredLocation {
   if (b.locationKind && isLocationKind(b.locationKind)) return {kind: b.locationKind, value: b.locationValue};
   return locationsOf(a)[0]!;
+}
+
+/** With the pin its service has for this very address; an address changed since, or a host's own one, has none. */
+export function withPin(location: StoredLocation, of: readonly StoredLocation[]): StoredLocation {
+  const pin = location.kind === 'IN_PERSON' && location.value ? of.find(l => l.kind === 'IN_PERSON' && l.value === location.value)?.pin : undefined;
+  return {kind: location.kind, value: location.value, ...(pin ? {pin} : {})};
 }
 
 /** True when the booking meets in the platform's meeting room (the only kind that gets one). */
@@ -68,7 +85,7 @@ export const isPlatformMeeting = (location: StoredLocation) => location.kind ===
 export function forInvitee(location: StoredLocation, confirmed: boolean, hideAddress: boolean): BookingLocation {
   switch (location.kind) {
     case 'IN_PERSON':
-      return hideAddress && !confirmed ? {kind: 'IN_PERSON', value: null, later: true} : {kind: 'IN_PERSON', value: location.value};
+      return hideAddress && !confirmed ? {kind: 'IN_PERSON', value: null, later: true} : {kind: 'IN_PERSON', value: location.value, ...(location.value && location.pin ? {pin: location.pin} : {})};
     case 'LINK':
       return {kind: 'LINK', value: confirmed ? location.value : null};
     case 'PHONE_INVITEE':
@@ -86,7 +103,7 @@ export function forInvitee(location: StoredLocation, confirmed: boolean, hideAdd
  * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email; `t`: in the
  * client's language instead (with those words, `ClientLanguage.own`).
  */
-export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string}, forHost = false, say: (text: string) => string = text => text, t?: Say): string {
+export function whereLine(location: StoredLocation, meeting: {platform: boolean; join?: string; recorded?: boolean}, forHost = false, say: (text: string) => string = text => text, t?: Say): string {
   if (t && !forHost) return whereIn(location, meeting, t);
   switch (location.kind) {
     case 'IN_PERSON':
@@ -104,7 +121,7 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
   }
 }
 
-function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string}, t: Say): string {
+function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string; recorded?: boolean}, t: Say): string {
   switch (location.kind) {
     case 'IN_PERSON':
       return location.value ? t('mail.where', {place: location.value}) : t('mail.whereAsk');
@@ -115,7 +132,7 @@ function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: s
     case 'LINK':
       return t('mail.join', {link: location.value ?? ''});
     default:
-      if (meeting.platform) return meeting.join ? t('mail.join', {link: meeting.join}) : t('mail.joinEmail');
+      if (meeting.platform) return `${meeting.join ? t('mail.join', {link: meeting.join}) : t('mail.joinEmail')}${meeting.recorded ? `\n${t('mail.recorded')}` : ''}`;
       return t('mail.joinLater');
   }
 }

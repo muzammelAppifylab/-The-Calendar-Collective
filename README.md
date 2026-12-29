@@ -9,22 +9,24 @@ It is a template for EzyStudio, built to match Calendly and Cal.com.
 
 ## Where we are
 
-*24 December 2026*
+*29 December 2026*
 
-**108 of the 147 features we found in Calendly and Cal.com are built.** 23 were here before, and 85 are new.
+**111 of the 147 features we found in Calendly and Cal.com are built.** 23 were here before, and 88 are new.
+Two more work in part: Zapier and the Calendly import. On top of those come [17 more options](#new-17-more-options), added
+after comparing with EzyCourse.
 
 | | Features |
 | --- | --- |
-| 🟩 Built | **108** |
+| 🟩 Built | **111** |
 | 🟪 Phone app: a paid EzyStudio add-on, made separately | 1 |
-| 🟨 Needs the owner's account at another company (SMS, Zoom, WhatsApp and more) | 16 |
-| 🟥 Needs work in EzyStudio first (one-click Google and Outlook calendars, coupons and more) | 18 |
+| 🟨 Needs the owner's account at another company (Zoom, WhatsApp and more) | 14 |
+| 🟥 Needs work in EzyStudio first (one-click Google and Outlook calendars, refunds and more) | 17 |
 | ⬜ Left out: not a fit | 4 |
 
-All 1,540 automatic tests pass. **It has not run on a real site yet:** a real payment, email, online meeting and
+The automatic tests pass, except two that compare folder paths and fail on Windows only. **It has not run on a real site yet:** a real payment, email, online meeting and
 Google calendar still need a try.
 
-**Jump to:** [the big chart](#the-big-chart) · [all 147 features](#all-147-features)
+**Jump to:** [the big chart](#the-big-chart) · [17 more options](#new-17-more-options) · [all 147 features](#all-147-features)
 
 ## The big chart
 
@@ -39,35 +41,79 @@ One square is one feature.
 | [Changes, limits and no-shows](#changes-limits-and-no-shows) | 12 of 12 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 |
 | [Time and calendars](#time-and-calendars) | 17 of 22 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟥🟥🟥🟥 |
 | [Online meetings](#online-meetings) | 2 of 8 | 🟩🟩🟨🟨🟥🟥🟥🟥 |
-| [Emails and messages](#emails-and-messages) | 11 of 15 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟨🟨🟥 |
-| [Payments](#payments) | 5 of 10 | 🟩🟩🟩🟩🟩🟥🟥🟥🟥🟥 |
+| [Emails and messages](#emails-and-messages) | 13 of 15 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟥 |
+| [Payments](#payments) | 6 of 10 | 🟩🟩🟩🟩🟩🟩🟥🟥🟥🟥 |
 | [Teams and routing](#teams-and-routing) | 7 of 8 | 🟩🟩🟩🟩🟩🟩🟩🟨 |
 | [Contacts and reports](#contacts-and-reports) | 7 of 10 | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟥 |
 | [Connections and AI](#connections-and-ai) | 3 of 9 | 🟩🟩🟩🟨🟨🟨🟨🟨🟨 |
 | [Staff, sign-in and privacy](#staff-sign-in-and-privacy) | 6 of 10 | 🟩🟩🟩🟩🟩🟩🟥🟥🟥⬜ |
 | [Apps](#apps) | 0 of 4 | 🟪⬜⬜⬜ |
-| **All** | **108 of 147** | |
+| **All** | **111 of 147** | |
 
 ## What a business can do
 
 | | |
 | --- | --- |
 | **Take bookings** | One-to-one, group, team and repeating bookings, events with tickets, polls and waiting lists |
-| **Get paid** | Paid bookings, packages of visits, payment links, or pay at the location |
+| **Give each host a page** | One link with their photo, words and services, in their own colours and borders |
+| **Get paid** | Paid bookings, coupons, packages of visits, payment links, or pay at the location |
 | **Run a team** | Team pages, group admins, shared bookings, and forms that send each client to the right person |
 | **Control time** | Holidays, time off, travel, booking limits, and several calendars per host |
-| **Keep clients** | Contacts, companies, deals, reminders, automatic messages and ratings |
+| **Keep clients** | Contacts, companies, deals, reminders by email and text, automatic messages and ratings |
 | **Work worldwide** | Booking pages and client emails in nine languages, in each client's time zone |
-| **Connect tools** | A public API, webhooks, and booking by AI assistants |
+| **Connect tools** | A public API, webhooks, notices in Slack, and booking by AI assistants |
 
 ![Dashboard: contacts and their bookings](docs/images/dashboard-contacts.png)
 
 *The screenshots use made-up people and bookings.*
 
+## New: a page for each host
+
+Each host can have one public page, at `/u/<name>/`, with every service they offer. They set it up under **Your page**, and
+see a preview while they change it. A host can:
+
+- **Turn it on or off.** Off, the page can't be opened, and its settings are kept.
+- **Hide it from search engines.** Only people with the link find it.
+- **Say who they are:** photo, headline, bio and website.
+- **Choose which services it lists,** and hide descriptions or “Free” and “Paid”.
+- **Choose the look:** main colour, list or cards, border (coloured edge, thin, bold or none), and corners (square, soft or round).
+
+A photo needs the site's file storage turned on.
+
+## New: 17 more options
+
+Each one is off, or changes nothing, until somebody uses it.
+
+| # | Option | What it does |
+| --- | --- | --- |
+| 1 | Duplicate a service | Makes a draft copy with its hours, questions, prices and emails |
+| 2 | Pause bookings | Stops new bookings on a service for a while, with your own message. Bookings already made stay |
+| 3 | More bulk actions | Approve, decline or cancel many bookings at once |
+| 4 | Count weekdays only | "5 days ahead" can skip Saturday and Sunday |
+| 5 | More poll choices | One time each, a limit on answers, "None of these", and booking the best time when voting ends |
+| 6 | Give a time from the waiting list | Staff book a waiting client in one step |
+| 7 | Send a test email | An automation's email goes to you first |
+| 8 | Cancel without an email | Staff choose if the client is told |
+| 9 | Filters for services | Find services by host, status, length or place |
+| 10 | Bold, lists and links in descriptions | With a small toolbar |
+| 11 | Services for members only | Only people with a membership you choose can book |
+| 12 | Visits included in a membership | Every visit, or a number of visits each billing period |
+| 13 | Approve first, then pay | The client pays only after the host says yes |
+| 14 | Record online meetings | Staff save the recording, and the client can watch it if you allow that |
+| 15 | Map for an address | The map loads only when the client presses "Show map" |
+| 16 | Automations that change contacts | Add to a list, take off a list, move a deal, or set a reminder |
+| 17 | Calendar for clients | "Your bookings" as a month |
+
+Good to know:
+
+- A recording must be saved by staff within 30 days, and uses the EzyStudio plan's video hours.
+- Members-only services and included visits work with memberships sold through EzyStudio's own payments.
+- "Approve first, then pay" was tested with test payments only, not yet with PayPal or Ezypay.
+
 ## All 147 features
 
 **EzyStudio** says if the platform gives what the feature needs. **To do** is what must happen before we have it.
-Everything marked ✅ is built, and still needs a try on a real site.
+Everything marked ✅ is built, and still needs a try on a real site. 🟡 Partly means some of it works today.
 
 ### Ways to book
 
@@ -190,8 +236,8 @@ Everything marked ✅ is built, and still needs a try on a real site.
 | 90 | Reply address per service | ✅ Yes | ✅ Yes | – |
 | 91 | Each host picks which notices they get | ✅ Yes | ✅ Yes | – |
 | 92 | Monthly summary email | ✅ Yes | ✅ Yes | – |
-| 93 | SMS | ❌ No | 🔑 Allowed, with the owner's account | Connect Twilio or a similar SMS company |
-| 94 | Notices in Slack or Teams chat | ❌ No | 🔑 Allowed, with the owner's account | Connect Slack. Check the rules for Teams chat |
+| 93 | SMS reminders | ✅ Yes | 🔑 Allowed, with the owner's account | – (the owner adds their Twilio keys) |
+| 94 | Notices in Slack | ✅ Yes | 🔑 Allowed, with the owner's account | – (the owner adds their Slack link). Teams chat isn't built |
 | 95 | WhatsApp reminders | ❌ No | 🔑 Allowed, with the owner's account | Connect WhatsApp Business. Reminder texts need approval |
 | 96 | Send from the host's own Gmail or Outlook | ❌ No | ❌ No | EzyStudio: Google and Microsoft connections |
 
@@ -204,7 +250,7 @@ Everything marked ✅ is built, and still needs a try on a real site.
 | 99 | Packages of prepaid sessions | ✅ Yes | ✅ Yes | – |
 | 100 | A price for each length | ✅ Yes | ✅ Yes | – |
 | 101 | "Pay at the location" | ✅ Yes | ✅ Yes | – |
-| 102 | Coupons | ❌ No | 🟡 Some owners only: own Stripe, Ezypay or PayPal | EzyStudio: a changed amount at checkout |
+| 102 | Coupons | ✅ Yes | ✅ Yes | – (a code opens a lower price the owner set) |
 | 103 | Invoices | ❌ No | 🟡 Some owners only: own Stripe | EzyStudio: invoices for a site's customers |
 | 104 | No-show fee on a saved card | ❌ No | 🟡 Some owners only: own Stripe | EzyStudio: saved cards |
 | 105 | Refund by rule | ❌ No | 🟡 Some owners only: own Stripe or PayPal | EzyStudio: let a site refund |
@@ -235,7 +281,7 @@ Everything marked ✅ is built, and still needs a try on a real site.
 | 120 | Client rates the visit | ✅ Yes | ✅ Yes | – |
 | 121 | Import contacts, group them by company | ✅ Yes | ✅ Yes | – |
 | 122 | AI summary of a contact | ❌ No | 🔑 Allowed, with the owner's account | Design it, choose an AI company |
-| 123 | Import from Calendly | ❌ No | 🔑 Allowed, with the owner's account | Check Calendly's rules, then build |
+| 123 | Import from Calendly | 🟡 Partly: contacts, from a file | 🔑 Allowed, with the owner's account | Import services and bookings too |
 | 124 | Google Analytics and Meta Pixel | ❌ No | 🟡 Partial numbers only | EzyStudio: allow these scripts |
 
 ### Connections and AI
@@ -245,7 +291,7 @@ Everything marked ✅ is built, and still needs a try on a real site.
 | 125 | Webhooks | ✅ Yes | ✅ Yes | – |
 | 126 | Public API with keys | ✅ Yes | ✅ Yes | – |
 | 127 | AI assistants can book (MCP) | ✅ Yes | ✅ Yes | – |
-| 128 | Zapier | ❌ No | 🔑 Allowed, with the owner's account | Check Zapier's rules, then connect |
+| 128 | Zapier | 🟡 Partly: through webhooks | 🔑 Allowed, with the owner's account | A ready-made Zapier app |
 | 129 | HubSpot and Mailchimp | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
 | 130 | Salesforce, Marketo, Pardot | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
 | 131 | Microsoft Dynamics, Power Automate | ❌ No | 🔑 Allowed, with the owner's account | Check their rules, then connect |
@@ -281,8 +327,8 @@ Everything marked ✅ is built, and still needs a try on a real site.
 | Page | What it tells you |
 | --- | --- |
 | [What is new](docs/WHAT-IS-NEW.md) | What each new part does for a business, and the decisions we need |
-| [Status](docs/STATUS.md) | What is done, what is left, and what EzyStudio doesn't have yet |
-| [Feature list for the team](docs/FEATURE-LIST.md) | The same 147, with sizes, notes and sources |
+| [Status](docs/STATUS.md) | What is done, what is left, and what EzyStudio doesn't have yet (24 December) |
+| [Feature list for the team](docs/FEATURE-LIST.md) | The same 147, with sizes, notes and sources (24 December) |
 
 ---
 

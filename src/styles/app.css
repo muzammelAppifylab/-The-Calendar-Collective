@@ -591,6 +591,54 @@ main.app-gate {
   flex-wrap: wrap;
 }
 
+/* FormattedTextarea: its buttons, the address of a link, the box, and what clients see. */
+.rich-field {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.rich-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.rich-link {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.rich-link-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.rich-preview {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.75rem;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+
+.rich-preview p {
+  margin: 0;
+}
+
+.rich-preview .rich-text {
+  display: grid;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.rich-preview-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .grid-2,
 .grid-3 {
   display: grid;
@@ -1558,17 +1606,29 @@ legend > .field-label-row {
   width: auto;
 }
 
+/* 28px, and a larger area for a finger. The margin keeps the label's row as tall as before; the area grows
+   up and sideways, not down over the field under it. */
 .info-tip-button {
+  position: relative;
   display: inline-grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
+  margin-block: -3px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
   background: transparent;
   color: var(--subtle);
   cursor: help;
+}
+
+@media (pointer: coarse), (max-width: 639px) {
+  .info-tip-button::before {
+    content: '';
+    position: absolute;
+    inset: -12px -8px -4px;
+  }
 }
 
 .info-tip-button:hover,
@@ -1625,10 +1685,43 @@ legend > .field-label-row {
   display: block;
 }
 
+/* The look of every Select, wherever it sits (a card, a dialog). `:where`: a `.field`, a toolbar or a screen's own
+   filter still decides its own. */
+:where(.select select) {
+  width: 100%;
+  min-height: 40px;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.95rem;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+:where(.select select:hover:not(:disabled)) {
+  border-color: var(--muted);
+}
+
+:where(.select select:focus-visible) {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+:where(.select select:disabled) {
+  opacity: 0.6;
+}
+
 .select select {
   appearance: none;
   padding-inline-end: 2.25rem;
   cursor: pointer;
+}
+
+.select select:disabled {
+  cursor: not-allowed;
 }
 
 .select-chevron {
@@ -2096,6 +2189,23 @@ legend > .field-label-row {
   color: var(--muted);
 }
 
+.cancel-email {
+  display: block;
+  margin-top: var(--space-3);
+  color: var(--ink);
+}
+
+.cancel-email-owed {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--warning);
+  font-size: 0.85rem;
+}
+
+.cancel-email-owed:empty {
+  display: none;
+}
+
 .modal-foot,
 .drawer-foot {
   display: flex;
@@ -2393,6 +2503,16 @@ legend > .field-label-row {
   flex: none;
   color: var(--subtle);
   font-size: 0.8rem;
+}
+
+/* Two buttons at the end of a row: one under the other on a phone. */
+.list-row-buttons {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.25rem;
+  margin-inline-start: auto;
 }
 
 /* Setup checklist on the overview: a done step shows a tick in a filled circle. */
@@ -2741,6 +2861,34 @@ legend > .field-label-row {
 /* ---- Appointments list: one bordered list of rows (MOBBIN-REFERENCES §3) ---- */
 .screen-appointments .appt-search .search-input {
   min-width: min(20rem, 100%);
+}
+
+.screen-appointments .appt-filters .select select {
+  max-width: 14rem;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 720px) {
+  /* Two filters a row, the status above them and the search below. */
+  .screen-appointments .appt-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .screen-appointments .appt-filters .segmented {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  .screen-appointments .appt-filters .select select {
+    width: 100%;
+    max-width: none;
+  }
+
+  .screen-appointments .appt-search {
+    width: 100%;
+  }
 }
 
 .screen-appointments .appt-list {

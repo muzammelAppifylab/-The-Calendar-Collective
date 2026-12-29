@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'outra pessoa',
   'mail.paid': 'Pago: {amount}',
   'mail.paidPackage': 'Pago com um atendimento de um pacote.',
+  'mail.membership': 'Incluído na sua assinatura.',
 
   'mail.where': 'Onde: {place}',
   'mail.whereAsk': 'Onde: presencial (vamos informar o local).',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefone: ligamos para você.',
   'mail.join': 'Entrar: {link}',
   'mail.joinEmail': 'Entrar: use o link de acesso do seu e-mail de confirmação.',
+  'mail.recorded': 'Esta reunião é gravada.',
   'mail.joinLater': 'Entrar: online. Você receberá o link de acesso antes do início.',
 
   'mail.confirmed.subject': 'Confirmado: {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Motivo: {reason}',
   'mail.notBooked': 'Nada foi agendado.',
   'mail.notBookedAgain': 'Nada foi agendado. Se quiser, escolha outro horário.',
+  'mail.toPay.subject': 'Aprovado: pague para confirmar {title}',
+  'mail.toPay': 'Boa notícia: o seu pedido foi aceito. O agendamento fica feito assim que você pagar. Pague pelo link deste e-mail.',
+  'mail.payBy': 'Pague até {when}. Depois disso, o horário volta a ficar livre para outras pessoas.',
+  'mail.notPaid': 'O seu pedido de {title} para {when} foi aceito, mas não foi pago a tempo.',
 
   'mail.cancelled.subject': 'Cancelado: {title}',
   'mail.cancelled': 'Seu agendamento de {title} para {when} foi cancelado.',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} pede que você escolha um novo horário para {title}, {when}.',
   'mail.askMoveNote': 'Seu agendamento continua como está até você escolher. Use o link deste e-mail para escolher um horário.',
   'mail.paidLate': 'Seu pagamento de {title} para {when} chegou quando o horário já não estava mais guardado para você, e outra pessoa já o tinha agendado.',
+  'mail.paidBegun': 'Seu pagamento de {title} para {when} chegou depois do horário de início.',
   'mail.paidLateNote': 'Por isso nada foi agendado, e seu pagamento será reembolsado.',
 
   'mail.again.subject': 'Seu agendamento: {title}',

@@ -6,11 +6,13 @@
  *
  *   GET  /site-api/bookings/by-token/:token              the booking (BookingView)
  *   POST /site-api/bookings/by-token/:token/cancel       cancel {reason?} (until the appointment's cutoff: `changesCloseAt`)
+ *   POST /site-api/bookings/by-token/:token/pay          {gateway?} pay for one its host approved (`payUntil`)
  *   POST /site-api/bookings/by-token/:token/reschedule   {start, timezone} move to a free time
  *   GET  /site-api/bookings/by-token/:token/slots        the times it may move to
  *   PUT  /site-api/bookings/by-token/:token/guests       {guests} who they bring; answers each guest's own links
  *   GET  /site-api/bookings/by-token/:token/invite.ics   the calendar file (its newest version)
  *   /b/<token>/join                                       the platform meeting (a fresh link per click)
+ *   /b/<token>/watch                                      its recording, when the service lets clients watch it
  *
  * Reschedule reuses the booking page's calendar (`src/lib/booking-picker.ts`), for the booking's own
  * duration: a move keeps the length and the location chosen (step 2.4). When the host asked for a new time, the calendar is
@@ -20,14 +22,17 @@ import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
 import ContactLine from '../../../components/booking/ContactLine.astro';
+import PlaceMap from '../../../components/booking/PlaceMap.astro';
 import Visits from '../../../components/booking/Visits.astro';
 import Icon from '../../../components/home/Icon.astro';
+import PayForm from '../../../components/payments/PayForm.astro';
 import Base from '../../../layouts/Base.astro';
 import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
 import {CLOCK, clockTag} from '../../../lib/i18n/dates';
 import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {Visits as VisitsAnswer} from '../../../lib/series';
+import {allowMap} from '../../../lib/map-pin';
 import {bookingIn, serviceIn} from '../../../lib/own-texts';
 import {googleCalendarUrl} from '../../../domain/ics';
 import {backend, read} from '../../../server/backend';
@@ -81,11 +86,16 @@ const STATUS: Record<BookingStatus, {key: string; icon: 'check' | 'clock' | 'x' 
   NO_SHOW: {key: 'no-show', icon: 'user-x'},
 };
 const status = booking ? STATUS[booking.status] : null;
-const request = booking?.status === 'PENDING_APPROVAL';
+/** Its host approved it, and it is booked once it is paid: until then it is still a request they can take back. */
+const payUntil = booking?.payUntil ? new Date(booking.payUntil) : null;
+const payOpen = Boolean(payUntil && payUntil > new Date());
+const request = booking?.status === 'PENDING_APPROVAL' || payUntil !== null;
+const payBy = booking && payUntil ? new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(payUntil) : '';
 const canMove = Boolean(booking?.canMove);
 const canCancel = Boolean(booking?.canCancel);
 const passed = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) <= new Date());
 const place = booking?.location ?? null;
+allowMap(Astro.csp, place ? [place] : []);
 const meeting = booking?.platformMeeting
   ? `/b/${token}/join`
   : place?.kind === 'LINK' && place.value && /^https:\/\//.test(place.value)
@@ -154,6 +164,7 @@ const closes = (() => {
 /** The line under the buttons: what they may still do, and until when. */
 const foot = (() => {
   if (!booking || !closes) return null;
+  if (payUntil) return null;
   if (request) return say(t('manage.requestFoot'));
   if (booking.status !== 'CONFIRMED') return null;
   const ask = contact?.contactEmail || contact?.contactPhone ? t('contact.usIfChange') : say(t('contact.hostIfChange'));
@@ -181,6 +192,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
           data-layout={appointment?.bookingLayout}
           data-week-start={contact?.weekStartsOn ?? 1}
           data-window={appointment?.bookingWindowDays ?? 60}
+          data-weekdays={appointment?.windowWeekdays ? appointment.timezone : undefined}
           data-from={appointment?.bookingFrom ?? undefined}
           data-until={appointment?.bookingUntil ?? undefined}
           data-zone={appointment?.lockTimezone ? appointment.timezone : undefined}
@@ -204,6 +216,28 @@ const withHost = cut(t('done.with', {host: SLOT}));
               <p class="notice bk-move-asked" data-move-asked>
                 <strong>{say(t('manage.moveAsked'))}</strong> {t('manage.moveAskedNote')}
               </p>
+            )}
+
+            {payUntil && (
+              <div class="bk-pay-box" data-pay-box>
+                <p>
+                  {payOpen && <strong>{t('manage.toPay')}</strong>} {payOpen ? t('manage.payBy', {when: payBy}) : t('manage.payOver')}
+                </p>
+                {payOpen && (
+                  <PayForm
+                    action={`/site-api/bookings/by-token/${token}/pay`}
+                    status="/site-api/provider-checkout"
+                    back="/thanks-provider/"
+                    label={booking.payAmount ? t('sale.pay', {amount: booking.payAmount}) : t('manage.payNow')}
+                    t={t}
+                  />
+                )}
+                {payOpen && (
+                  <p data-pay-signin hidden>
+                    <a href="/account/login/?next=%2Fdashboard%2Fmy-bookings">{t('form.signIn')}</a>
+                  </p>
+                )}
+              </div>
             )}
 
             <div class="bk-details-card">
@@ -261,6 +295,13 @@ const withHost = cut(t('done.with', {host: SLOT}));
                       ) : (
                         <bdi>{placeText}</bdi>
                       )}
+                      {place?.kind === 'IN_PERSON' && place.value && <PlaceMap place={place} t={t} />}
+                      {booking.recorded && !passed && <span class="fact-hint" data-recorded>{t('record.join')}</span>}
+                      {booking.canWatch && (
+                        <span class="fact-more">
+                          <a href={`/b/${token}/watch`} data-watch data-astro-reload>{t('record.watch')}</a>
+                        </span>
+                      )}
                     </dd>
                   </div>
                   {booking.fromPackage && (
@@ -270,6 +311,15 @@ const withHost = cut(t('done.with', {host: SLOT}));
                         <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
                       <dd>{t(booking.canCancel ? 'package.paidBack' : 'package.paid')}</dd>
+                    </div>
+                  )}
+                  {booking.fromMembership && (
+                    <div class="fact" data-from-membership>
+                      <dt>
+                        <Icon name="card" size={16} />
+                        <span class="visually-hidden">{t('word.payment')}</span>
+                      </dt>
+                      <dd>{t(booking.canCancel ? 'member.back' : 'member.included')}</dd>
                     </div>
                   )}
                   {booking.toPay && (
@@ -462,6 +512,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
   import {ticketParts, whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
   import type {BookingView, GuestLink, Slot} from '../../../lib/booking';
+  import {bindManagePay} from '../../../lib/manage-pay';
   import {languageHeader, t} from '../../../lib/i18n/page';
   import {siteFetch} from '../../../platform/browser';
 
@@ -513,6 +564,9 @@ const withHost = cut(t('done.with', {host: SLOT}));
       box.hidden = false;
     };
 
+    const payForm = q<HTMLFormElement>('[data-pay-box] form');
+    if (payForm) bindManagePay(payForm, q<HTMLElement>('[data-pay-signin]'));
+
     /* ---- cancel ---- */
     const cancelBox = q<HTMLElement>('[data-cancel-box]');
     const cancelOpen = q<HTMLButtonElement>('[data-cancel-open]');
@@ -541,6 +595,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
       cancelBox!.hidden = true;
       actions?.remove();
       q('[data-to-pay]')?.remove();
+      q('[data-pay-box]')?.remove();
       q<HTMLElement>('[data-manage-policy]')?.remove();
       q<HTMLElement>('[data-reschedule]')?.remove();
       q<HTMLElement>('[data-move-asked]')?.remove();
@@ -579,6 +634,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
           layout: root.dataset.layout,
           weekStartsOn: Number(root.dataset.weekStart ?? 1),
           windowDays: Number(root.dataset.window) || 60,
+          weekdaysIn: root.dataset.weekdays,
           firstDay: root.dataset.from,
           lastDay: root.dataset.until,
           fixedZone: root.dataset.zone,

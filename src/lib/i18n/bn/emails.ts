@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'অন্য একজন',
   'mail.paid': 'পরিশোধ করা হয়েছে: {amount}',
   'mail.paidPackage': 'প্যাকেজের একটি অ্যাপয়েন্টমেন্ট দিয়ে পরিশোধ করা হয়েছে।',
+  'mail.membership': 'আপনার মেম্বারশিপে অন্তর্ভুক্ত।',
 
   'mail.where': 'কোথায়: {place}',
   'mail.whereAsk': 'কোথায়: সরাসরি (জায়গাটি আপনার {@host} জানাবেন)।',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'ফোন: আপনার {@host} আপনাকে কল করবেন।',
   'mail.join': 'যোগ দিন: {link}',
   'mail.joinEmail': 'যোগ দিন: নিশ্চিতকরণ ইমেইলের যোগ দেওয়ার লিংক ব্যবহার করুন।',
+  'mail.recorded': 'এই মিটিংটি রেকর্ড করা হয়।',
   'mail.joinLater': 'যোগ দিন: অনলাইনে। শুরুর আগে আপনার {@host} লিংক পাঠাবেন।',
 
   'mail.confirmed.subject': 'নিশ্চিত হয়েছে: {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'কারণ: {reason}',
   'mail.notBooked': 'বুকিং হয়নি।',
   'mail.notBookedAgain': 'বুকিং হয়নি। চাইলে অন্য একটি সময় বেছে নিতে পারেন।',
+  'mail.toPay.subject': 'অনুমোদিত: {title} নিশ্চিত করতে টাকা দিন',
+  'mail.toPay': 'সুখবর: আপনার {@host} অনুরোধটি মেনে নিয়েছেন। টাকা দিলেই বুকিং হয়ে যাবে। এই ইমেইলের লিংক দিয়ে টাকা দিন।',
+  'mail.payBy': 'এই সময়ের মধ্যে টাকা দিন: {when}। এরপর সময়টি আবার অন্যদের জন্য খোলা হবে।',
+  'mail.notPaid': 'আপনার {@host} অনুরোধটি মেনে নিয়েছিলেন, কিন্তু সময়মতো টাকা দেওয়া হয়নি: {title}, {when}।',
 
   'mail.cancelled.subject': 'বাতিল হয়েছে: {title}',
   'mail.cancelled': 'আপনার বুকিং বাতিল হয়েছে: {title}, {when}।',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} আপনাকে নতুন একটি সময় বেছে নিতে বলেছেন: {title}, {when}।',
   'mail.askMoveNote': 'বেছে না নেওয়া পর্যন্ত আপনার বুকিং আগের মতোই থাকবে। সময় বেছে নিতে এই ইমেইলের লিংক ব্যবহার করুন।',
   'mail.paidLate': 'এই বুকিংয়ের পেমেন্ট দেরিতে পৌঁছেছে: {title}, {when}। তখন সময়টি আর আপনার জন্য রাখা ছিল না, আর অন্য কেউ সেটি বুক করে ফেলেছিলেন।',
+  'mail.paidBegun': 'এই বুকিংয়ের পেমেন্ট শুরুর সময় পেরিয়ে যাওয়ার পর পৌঁছেছে: {title}, {when}।',
   'mail.paidLateNote': 'তাই বুকিং হয়নি, আপনার টাকা ফেরত দেওয়া হবে।',
 
   'mail.again.subject': 'আপনার বুকিং: {title}',

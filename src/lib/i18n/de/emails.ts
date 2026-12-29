@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'einer anderen Person',
   'mail.paid': 'Bezahlt: {amount}',
   'mail.paidPackage': 'Mit einem Termin aus einem Paket bezahlt.',
+  'mail.membership': 'In Ihrer Mitgliedschaft enthalten.',
 
   'mail.where': 'Wo: {place}',
   'mail.whereAsk': 'Wo: persönlich (den Ort erfahren Sie noch).',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefon: Sie werden angerufen.',
   'mail.join': 'Teilnehmen: {link}',
   'mail.joinEmail': 'Teilnehmen: Nutzen Sie den Teilnahmelink in Ihrer Bestätigungs-E-Mail.',
+  'mail.recorded': 'Dieses Meeting wird aufgezeichnet.',
   'mail.joinLater': 'Teilnehmen: online. Den Teilnahmelink erhalten Sie vor Beginn.',
 
   'mail.confirmed.subject': 'Bestätigt: {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Grund: {reason}',
   'mail.notBooked': 'Der Termin ist nicht gebucht.',
   'mail.notBookedAgain': 'Der Termin ist nicht gebucht. Sie können gern eine andere Zeit wählen.',
+  'mail.toPay.subject': 'Zugesagt: Bitte bezahlen Sie {title}',
+  'mail.toPay': 'Gute Nachricht: Ihre Anfrage wurde angenommen. Der Termin ist gebucht, sobald Sie bezahlt haben. Bezahlen Sie über den Link in dieser E-Mail.',
+  'mail.payBy': 'Bezahlen Sie bis {when}. Danach ist die Zeit wieder für andere frei.',
+  'mail.notPaid': 'Ihre Anfrage für {title} am {when} wurde angenommen, aber nicht rechtzeitig bezahlt.',
 
   'mail.cancelled.subject': 'Storniert: {title}',
   'mail.cancelled': 'Ihre Buchung für {title} am {when} ist storniert.',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} bittet Sie, für {title} am {when} eine neue Zeit zu wählen.',
   'mail.askMoveNote': 'Bis dahin bleibt Ihre Buchung, wie sie ist. Über den Link in dieser E-Mail können Sie eine Zeit wählen.',
   'mail.paidLate': 'Ihre Zahlung für {title} am {when} kam erst an, als wir diese Zeit nicht mehr für Sie freihielten. Jemand anderes hatte sie inzwischen gebucht.',
+  'mail.paidBegun': 'Ihre Zahlung für {title} am {when} kam erst an, als der Termin schon hätte beginnen sollen.',
   'mail.paidLateNote': 'Der Termin ist daher nicht gebucht, und Ihre Zahlung wird erstattet.',
 
   'mail.again.subject': 'Ihre Buchung: {title}',

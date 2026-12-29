@@ -18,13 +18,17 @@ async function upload(file: File): Promise<Banner> {
   return (await bookingApi.completeBanner(fileId)).banner;
 }
 
-/** The picture above a service's booking page: uploaded as soon as it is picked, put on the service when its form is saved. */
+const ABOVE = {label: 'Picture above the page', alt: 'The picture above the booking page', hint: 'Best at 1600 × 400; the middle shows on phones.'};
+const PHOTO = {label: 'Photo', alt: 'The photo on the page', hint: 'It shows as a circle, cut around the middle.'};
+
+/** The picture above a service's booking page, or a host's `photo`: uploaded as soon as it is picked, saved with the form. */
 export function BannerPicker({
   value,
   onChange,
   onBusy,
   error,
   readOnly,
+  photo = false,
 }: {
   value: Banner | null;
   onChange: (banner: Banner | null) => void;
@@ -32,7 +36,9 @@ export function BannerPicker({
   onBusy: (busy: boolean) => void;
   error?: string;
   readOnly?: boolean;
+  photo?: boolean;
 }) {
+  const words = photo ? PHOTO : ABOVE;
   const input = useRef<HTMLInputElement>(null);
   const send = useMutation({mutationFn: upload, onSuccess: onChange});
   const {isPending} = send;
@@ -44,9 +50,9 @@ export function BannerPicker({
   return (
     <div className="field" role="group" aria-labelledby="f-banner-label" data-invalid={error ? '' : undefined}>
       <span className="field-label" id="f-banner-label">
-        Picture above the page<span className="muted"> (optional)</span>
+        {words.label}<span className="muted"> (optional)</span>
       </span>
-      {value && <img className="banner-preview" src={value.url} alt="The picture above the booking page" />}
+      {value && <img className={photo ? 'photo-preview' : 'banner-preview'} src={value.url} alt={words.alt} />}
       <div className="banner-actions">
         <input
           ref={input}
@@ -64,7 +70,7 @@ export function BannerPicker({
           }}
         />
         <Button variant="secondary" size="sm" onClick={() => input.current?.click()} pending={isPending} pendingLabel="Uploading…" disabled={readOnly} aria-describedby="f-banner-hint">
-          {value ? 'Change picture' : 'Add a picture'}
+          {photo ? (value ? 'Change photo' : 'Add a photo') : value ? 'Change picture' : 'Add a picture'}
         </Button>
         {value && !isPending && (
           <Button
@@ -80,7 +86,7 @@ export function BannerPicker({
         )}
       </div>
       <p className="field-hint" id="f-banner-hint">
-        JPG, PNG or WebP, at most 5 MB. Best at 1600 × 400; the middle shows on phones.
+        JPG, PNG or WebP, at most 5 MB. {words.hint}
       </p>
       {send.error && <ErrorNote error={send.error} title="Not uploaded" />}
       {error && (

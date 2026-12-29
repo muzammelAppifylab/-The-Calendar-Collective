@@ -8,7 +8,7 @@ import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
-import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
+import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import type {Viewer} from '../../platform/types';
 import {isBlocked} from '../blocked';
@@ -17,15 +17,15 @@ import {answerIn, answerWith, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
-import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, pollSelect, stateOf, voteMessage} from '../polls';
+import {bookPoll, findPoll, NO_POLL, planPoll, Stop} from '../poll-booking';
+import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, stateOf, voteMessage} from '../polls';
 import {type Reach, reachesHost, reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
 import {refHolds, refId, signedRef} from '../signed-ref';
 import {addDays, daysBetween, isCalendarDate, isTimeZone} from '../slots';
-import {forStaff, outsideHours} from '../staff-bookings';
-import {childData, loadBookableAppointment, parseAppointment, scalarData, scheduleOf, slugify} from './appointments';
+import {childData, parseAppointment, scalarData, scheduleOf, slugify} from './appointments';
 import {loadBookingSettings} from './booking-settings';
-import {checkCalendars, holdSeat, idOf, insertIfFree, invalid, overLimit, Refused, staffSlots, tooMany} from './bookings';
+import {holdSeat, idOf, invalid, overLimit, Refused, staffSlots, tooMany} from './bookings';
 
 /**
  * Meeting polls (src/server/polls.ts, docs/API.md).
@@ -39,13 +39,12 @@ import {checkCalendars, holdSeat, idOf, insertIfFree, invalid, overLimit, Refuse
  *   GET    /site-api/polls?before=               newest first
  *   GET    /site-api/polls/free?from=&to=&tz=&durationMin=&hostId=   the host's free times, to offer
  *   GET    /site-api/polls/:id
- *   POST   /site-api/polls                       {title, durationMin, location, hostId?, timezone, times, closesOn?, showNames, keepFree} + Idempotency-Key
+ *   POST   /site-api/polls                       {title, durationMin, location, hostId?, timezone, times, closesOn?, showNames, keepFree, oneEach?, maxAnswers?, autoBook?} + Idempotency-Key
  *   POST   /site-api/polls/:id/choose            {timeId}: books it (`site:booking:manage`, or `_own`)
  *   POST   /site-api/polls/:id/close             {closed}
  *   DELETE /site-api/polls/:id                   while it isn't booked
  *   DELETE /site-api/polls/:id/votes/:voteId     one person's answer
  */
-const NO_POLL = 'No such poll.';
 const DAY = 86_400_000;
 
 type Body = Record<string, unknown>;
@@ -104,19 +103,12 @@ const viewerOf = (c: Context) => (c.var as {viewer: Viewer}).viewer;
 const pollsOfWho = (r: Reach): Prisma.MeetingPollWhereInput => (r.all ? {} : {OR: [{appointment: servicesOfWho(r)}, {createdById: r.me}]});
 const manageable = async (c: Context, id: number): Promise<Prisma.MeetingPollWhereInput> => ({AND: [{id}, pollsOfWho(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE))]});
 
-const findPoll = (db: Pick<PrismaClient, 'meetingPoll'>, where: Prisma.MeetingPollWhereInput) => db.meetingPoll.findFirst({where, select: pollSelect});
 /** The poll as it is now, for staff who changed it. */
 const answerOf = async (c: Context, db: PrismaClient, id: number) => {
   const [row, full] = await Promise.all([findPoll(db, {id}), can(c, PERMISSIONS.BOOKING_EMAILS)]);
   return row && {poll: await pollDetail(db, row, full)};
 };
 
-/** Thrown inside a transaction: it is rolled back, and this is the answer. */
-class Stop extends Error {
-  constructor(readonly code: string, message: string, readonly status: 409 | 410 | 422 = 409) {
-    super(message);
-  }
-}
 const stopped = (c: Context, error: Stop) => c.json(problem(error.code, error.message), error.status);
 
 export const pollRoutes = new Hono()
@@ -156,10 +148,12 @@ export const pollRoutes = new Hono()
         const state = stateOf(poll, await bookedOf(tx, [poll]));
         if (state !== 'open') throw new Stop('poll_closed', state === 'booked' ? t('err.poll.chosen') : t('err.poll.over'));
         if (!answer.timeIds.every(id => poll.times.some(x => x.id === id))) throw new Stop('invalid_input', t('err.poll.changed'), 422);
+        if (poll.oneEach && answer.timeIds.length > 1) throw new Stop('invalid_input', t('err.poll.one'), 422);
         const mine = own === null ? undefined : poll.votes.find(v => v.id === own);
         const same = poll.votes.find(v => v.email === answer.email);
         if (same && same.id !== mine?.id) throw new Stop('already_answered', t('err.poll.other'));
-        if (!mine && poll.votes.length >= P.voters) throw new Stop('poll_full', t('err.poll.full', {max: P.voters}));
+        const max = poll.maxAnswers ?? P.voters;
+        if (!mine && poll.votes.length >= max) throw new Stop('poll_full', t('err.poll.full', {max}));
         const data = {name: answer.name, email: answer.email, timezone: answer.timezone, locale};
         const times = {create: answer.timeIds.map(timeId => ({timeId}))};
         if (!mine) return tx.pollVote.create({data: {...data, pollId: id, times}, select: {id: true}});
@@ -222,22 +216,32 @@ export const pollRoutes = new Hono()
     // The end of that day where the person who chose it is: sent as an instant.
     const closesAt = closesOn === null ? null : new Date(typeof closesOn === 'string' && closesOn.length <= 40 ? closesOn : NaN);
     if (closesAt && !(closesAt.getTime() > now && closesAt.getTime() < now + L.bookingWindowDays.max * DAY)) fields.closesOn = 'Choose a day from today on.';
+    const showNames = v.showNames === true;
+    const keepFree = v.keepFree === true;
+    const oneEach = v.oneEach === true;
+    const autoBook = v.autoBook === true;
+    const maxAnswers = v.maxAnswers === undefined || v.maxAnswers === null ? null : v.maxAnswers;
+    if (maxAnswers !== null && !(typeof maxAnswers === 'number' && Number.isInteger(maxAnswers) && maxAnswers >= P.fewest && maxAnswers <= P.voters)) fields.maxAnswers = `Choose ${P.fewest} to ${P.voters} people.`;
+    if (autoBook && !fields.closesOn) {
+      if (!closesAt) fields.closesOn = 'Choose the last day to answer: the best time is booked after it.';
+      else if (!fields.times && closesAt.getTime() >= times.at(-1)!) fields.closesOn = 'Choose a last day before the last time you offer, or there is nothing left to book.';
+    }
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
 
     const hostId = input.hostId ?? me;
     if (!reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
+    // It books by itself later: only for who may book it by hand.
+    if (autoBook && ((await permissionScope(c, PERMISSIONS.BOOKING_MANAGE)) === 'none' || !reachesHost(await reachOf(c, PERMISSIONS.BOOKING_MANAGE), hostId))) return forbidden(c);
     const [hours, schedule] = await Promise.all([
       hostHours(db, hostId, input.durationMin!, input.timezone!),
       db.availabilitySchedule.findFirst({where: {ownerId: hostId, isDefault: true}, select: {id: true}}),
       scheduleOf(db, hostId, null),
     ]);
     if (!hours) return c.json(invalid({hostId: 'Choose an active user as the host.'}), 422);
-    const showNames = v.showNames === true;
-    const keepFree = v.keepFree === true;
     try {
       const {value, replayed} = await idempotent(
         db,
-        {scope: `poll:${me}`, key, request: {title: input.title, durationMin: input.durationMin, locations: input.locations, hostId, timezone: input.timezone, times, closesAt: closesAt?.toISOString() ?? null, showNames, keepFree}},
+        {scope: `poll:${me}`, key, request: {title: input.title, durationMin: input.durationMin, locations: input.locations, hostId, timezone: input.timezone, times, closesAt: closesAt?.toISOString() ?? null, showNames, keepFree, ...(oneEach && {oneEach}), ...(maxAnswers !== null && {maxAnswers: maxAnswers as number}), ...(autoBook && {autoBook})}},
         async tx => {
           const service = await tx.appointment.create({
             data: {
@@ -257,7 +261,7 @@ export const pollRoutes = new Hono()
             select: {id: true},
           });
           const poll = await tx.meetingPoll.create({
-            data: {appointmentId: service.id, durationMin: input.durationMin!, closesAt, showNames, keepFree, createdById: me, times: {create: times.map(t => ({startsAt: new Date(t)}))}},
+            data: {appointmentId: service.id, durationMin: input.durationMin!, closesAt, showNames, keepFree, oneEach, maxAnswers: maxAnswers as number | null, autoBook, createdById: me, times: {create: times.map(t => ({startsAt: new Date(t)}))}},
             select: {id: true},
           });
           if (keepFree) {
@@ -272,6 +276,7 @@ export const pollRoutes = new Hono()
         }
       );
       if (!replayed) await audit(db, {actorUserId: me, action: 'poll_created', target: ['meeting_poll', value.id], meta: {times: times.length, keepFree}});
+      if (!replayed && autoBook) background(c, planPoll(value.id, closesAt!));
       return c.json((await answerOf(c, db, value.id))!, 201);
     } catch (error) {
       if (error instanceof Refused) return c.json(problem('slot_unavailable', 'One of these times can’t be kept free: something else is booked then, or a meeting limit is reached. Load the times again.'), 409);
@@ -287,59 +292,10 @@ export const pollRoutes = new Hono()
     const {timeId} = c.req.valid('json');
     const found = id ? await findPoll(db, {id, appointment: servicesOfWho(await reachOf(c, PERMISSIONS.BOOKING_MANAGE))}) : null;
     if (!found) return c.json(problem('not_found', NO_POLL), 404);
-    const time = found.times.find(t => t.id === timeId);
-    if (!time) return c.json(invalid({timeId: 'Choose one of the times.'}), 422);
-    if (time.startsAt.getTime() <= Date.now()) return c.json(problem('slot_unavailable', 'That time has passed. Choose another.'), 409);
-    const live = await loadBookableAppointment(db, found.appointment.slug);
-    if (!live) return c.json(problem('not_bookable', 'The host of this poll can’t take bookings right now.'), 409);
-    const a = outsideHours(forStaff(live), time.startsAt);
-    const end = new Date(time.startsAt.getTime() + found.durationMin * 60_000);
-    await checkCalendars(db, a, time.startsAt, end);
+    if (!found.times.some(t => t.id === timeId)) return c.json(invalid({timeId: 'Choose one of the times.'}), 422);
     let made: {bookingId: number; again: boolean};
     try {
-      made = await db.$transaction(async tx => {
-        await tx.$queryRaw`SELECT "id" FROM "meeting_polls" WHERE "id" = ${found.id} FOR UPDATE`;
-        const poll = await findPoll(tx, {id: found.id});
-        if (!poll) throw new Stop('not_found', NO_POLL, 410);
-        const booked = await bookedOf(tx, [poll]);
-        const state = stateOf(poll, booked);
-        // Pressed twice, or by two people at once: one meeting.
-        if (state === 'booked') {
-          if (booked.get(poll.bookingId!)?.startsAt.getTime() === time.startsAt.getTime()) return {bookingId: poll.bookingId!, again: true};
-          throw new Stop('already_booked', 'A time was chosen already. Move that booking instead.');
-        }
-        const can = poll.votes.filter(v => v.times.some(t => t.timeId === timeId));
-        if (!can.length) throw new Stop('nobody', 'Nobody can come at that time. Choose another, or book it yourself in Bookings.', 422);
-        await letGo(tx, poll.appointmentId);
-        const [first, ...rest] = can as [(typeof can)[number], ...typeof can];
-        const [firstName, ...lastName] = first.name.split(' ');
-        const bookingId = await insertIfFree(tx, a, {
-          start: time.startsAt,
-          end,
-          userId: null,
-          // Several people: nobody is "the client", so nobody is emailed the others' addresses or can cancel for all.
-          email: rest.length ? null : first.email,
-          firstName: (rest.length ? first.name : firstName!).slice(0, L.firstName),
-          lastName: (rest.length ? `and ${rest.length} more` : lastName.join(' ')).slice(0, L.lastName),
-          status: 'CONFIRMED',
-          timezone: poll.appointment.timezone,
-          locale: rest.length ? null : first.locale,
-          answers: [],
-          priceKey: null,
-          holdExpiresAt: null,
-          linkHash: null,
-          location: live.locations[0]!,
-          guests: rest.length ? can.slice(0, L.guests).map(v => v.email) : [],
-          utm: null,
-          staff: {createdById: me, note: null},
-        });
-        await tx.meetingPoll.update({where: {id: poll.id}, data: {bookingId}, select: {id: true}});
-        // More people than a booking has places for: they are told too, without a link of their own.
-        const extra = rest.length ? can.slice(L.guests).map(v => v.id) : [];
-        await tx.pollVote.updateMany({where: {pollId: poll.id, extra: true, id: {notIn: extra}}, data: {extra: false}});
-        if (extra.length) await tx.pollVote.updateMany({where: {id: {in: extra}}, data: {extra: true}});
-        return {bookingId, again: false};
-      });
+      made = await bookPoll(db, found, timeId, me);
     } catch (error) {
       if (error instanceof Stop) return stopped(c, error);
       if (error instanceof Refused) return c.json(problem('slot_unavailable', error.reason === 'limit' ? 'The meeting limit for that period is reached. Choose another time.' : 'The host has something else at that time now. Choose another.'), 409);
@@ -361,7 +317,11 @@ export const pollRoutes = new Hono()
     const again = !closed && row.keepFree && !row.bookingId ? await hostHours(db, row.appointment.hostId!, row.durationMin, row.appointment.timezone) : null;
     const taken: string[] = [];
     const done = await db.$transaction(async tx => {
-      const changed = await tx.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {closedAt: closed ? new Date() : null}});
+      const changed = await tx.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {
+        closedAt: closed ? new Date() : null,
+        // Opened again after its last day: nobody can answer, so it must not book itself a moment later. Staff choose.
+        ...(!closed && row.closesAt && row.closesAt.getTime() <= Date.now() ? {autoBook: false} : {}),
+      }});
       if (!changed.count) return changed;
       if (closed) await letGo(tx, row.appointmentId);
       // Closing let its times go: they are kept again, except what was booked meanwhile. Staff are told which.

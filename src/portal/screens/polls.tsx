@@ -92,7 +92,7 @@ function PollList({open, readOnly, onClose, onNew, onOpen}: {open: boolean; read
   );
 }
 
-const EMPTY = {title: '', durationMin: '30', place: 'PLATFORM_MEETING', value: '', hostId: '', closesOn: ''};
+const EMPTY = {title: '', durationMin: '30', place: 'PLATFORM_MEETING', value: '', hostId: '', closesOn: '', maxAnswers: ''};
 
 function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () => void; onBack: () => void; onMade: (id: number) => void}) {
   const me = useMe();
@@ -104,7 +104,14 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
   const [timesError, setTimesError] = useState<string>();
   const [showNames, setShowNames] = useState(false);
   const [keepFree, setKeepFree] = useState(false);
-  const form = useForm(EMPTY, {title: [rules.required('Say what it is about.'), rules.maxLength(L.title, `Keep it under ${L.title} characters.`)]});
+  const [oneEach, setOneEach] = useState(false);
+  const [autoBook, setAutoBook] = useState(false);
+  // It books by itself: only for who may book it by hand.
+  const canBook = Boolean(me.data?.abilities.manageBookings || me.data?.abilities.manageOwnBookings);
+  const form = useForm(EMPTY, {
+    maxAnswers: [v => (!v.trim() || (/^\d{1,2}$/.test(v.trim()) && Number(v) >= P.fewest && Number(v) <= P.voters) ? null : `Choose ${P.fewest} to ${P.voters} people.`)],
+    title: [rules.required('Say what it is about.'), rules.maxLength(L.title, `Keep it under ${L.title} characters.`)],
+  });
   const {values} = form;
   const place = values.place as LocationKind;
   const make = useMutation({
@@ -120,7 +127,7 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
       // The answer is final: a corrected poll is a new attempt.
       if (error.status < 500) forgetAttempt(['poll', body]);
       const where = Object.entries(error.fields).find(([k]) => k.startsWith('location'))?.[1];
-      form.setServerErrors({title: error.fields.title, durationMin: error.fields.durationMin, hostId: error.fields.hostId, closesOn: error.fields.closesOn, value: where});
+      form.setServerErrors({title: error.fields.title, durationMin: error.fields.durationMin, hostId: error.fields.hostId, closesOn: error.fields.closesOn, maxAnswers: error.fields.maxAnswers, value: where});
       setTimesError(error.fields.times);
       if (error.status === 409) void queryClient.invalidateQueries({queryKey: ['polls', 'free']});
     },
@@ -142,9 +149,12 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
       closesOn: v.closesOn ? new Date(`${v.closesOn}T23:59:59`).toISOString() : null,
       showNames,
       keepFree,
+      oneEach,
+      maxAnswers: v.maxAnswers.trim() ? Number(v.maxAnswers) : null,
+      autoBook: autoBook && Boolean(v.closesOn),
     });
   });
-  const extras = [values.closesOn && 'last day set', showNames && 'names shown', keepFree && 'times kept free'].filter(Boolean).join(', ');
+  const extras = [values.closesOn && 'last day set', showNames && 'names shown', keepFree && 'times kept free', oneEach && 'one time each', values.maxAnswers.trim() && `at most ${values.maxAnswers.trim()} people`, autoBook && values.closesOn && 'booked by itself'].filter(Boolean).join(', ');
   return (
     <Drawer
       open={open}
@@ -216,12 +226,25 @@ function NewPoll({open, onClose, onBack, onMade}: {open: boolean; onClose: () =>
           error={timesError}
         />
         <div className="form-groups">
-          <FormGroup title="More choices" summary={extras ? extras[0]!.toUpperCase() + extras.slice(1) : 'No last day, names hidden'} invalid={Boolean(form.error('closesOn'))}>
+          <FormGroup title="More choices" summary={extras ? extras[0]!.toUpperCase() + extras.slice(1) : 'No last day, names hidden'} invalid={Boolean(form.error('closesOn') ?? form.error('maxAnswers'))}>
             <Field id="f-closesOn" label="Last day to answer" optional error={form.error('closesOn')}>
               <input {...form.field('closesOn')} type="date" min={today()} />
             </Field>
             <Checkbox label="Show who can come" description="People see each other’s names, never the addresses. Left off, they see only how many." checked={showNames} onChange={setShowNames} />
             <Checkbox label="Keep these times free" description="Nobody can book them until you choose one or close the poll." checked={keepFree} onChange={setKeepFree} />
+            <Checkbox label="One time each" description="Everybody picks only the time that suits them best." checked={oneEach} onChange={setOneEach} />
+            <Field id="f-maxAnswers" label="At most this many people" optional error={form.error('maxAnswers')} hint={`${P.fewest} to ${P.voters}. When it is full, only those who answered can still change their answer.`}>
+              <input {...form.field('maxAnswers')} type="text" inputMode="numeric" autoComplete="off" maxLength={2} />
+            </Field>
+            {canBook && (
+              <Checkbox
+                label="Book the best time by itself when voting ends"
+                description={values.closesOn ? 'The time most people can come, or the earliest of them. If none can be booked, you get an email and decide yourself.' : 'Choose the last day to answer first.'}
+                checked={autoBook && Boolean(values.closesOn)}
+                onChange={setAutoBook}
+                disabled={!values.closesOn}
+              />
+            )}
           </FormGroup>
         </div>
         {make.error && !(make.error instanceof ApiError && Object.keys(make.error.fields).length) && <ErrorNote error={make.error} title="No poll made" />}
@@ -383,10 +406,15 @@ function OnePoll({open, id, readOnly, onClose, onBack}: {open: boolean; id: numb
                 : poll.state === 'cancelled'
                   ? 'The meeting was cancelled. You can choose another time.'
                   : poll.closesAt
-                    ? `People can answer until ${formatWhen(poll.closesAt)}.`
+                    ? `People can answer until ${formatWhen(poll.closesAt)}.${poll.autoBook && poll.state === 'open' ? ' Then the best time is booked by itself, unless you choose one first.' : ''}`
                     : undefined
             }
             actions={<Badge tone={TONES[poll.state]}>{POLL_WORDS[poll.state]}</Badge>}>
+            {(poll.oneEach || poll.maxAnswers !== null) && (
+              <p className="muted">
+                {[poll.oneEach && 'One time each.', poll.maxAnswers !== null && (poll.answers >= poll.maxAnswers ? `Full: ${poll.maxAnswers} people answered.` : `At most ${poll.maxAnswers} people.`)].filter(Boolean).join(' ')}
+              </p>
+            )}
             {poll.path && poll.state === 'open' && (
               <div className="form-stack">
                 <Field id="f-poll-link" label="The link for everybody">
@@ -400,6 +428,11 @@ function OnePoll({open, id, readOnly, onClose, onBack}: {open: boolean; id: numb
               </div>
             )}
           </Card>
+          {poll.autoFailed && poll.state === 'over' && (
+            <Notice tone="warning" title="No time was booked by itself">
+              {best ? 'None of the times people chose could be booked. It is yours to decide.' : 'Nobody chose a time. It is yours to decide.'}
+            </Notice>
+          )}
           {taken.length > 0 && (
             <Notice tone="warning" title={taken.length === 1 ? 'One time was booked while the poll was closed' : `${taken.length} times were booked while the poll was closed`}>
               {taken.map(formatWhen).join(', ')}. People can still tick {taken.length === 1 ? 'it' : 'them'}, but you can’t choose {taken.length === 1 ? 'it' : 'them'} unless that booking goes.

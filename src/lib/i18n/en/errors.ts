@@ -37,6 +37,7 @@ export const errors = {
   'err.emailOnly': 'Only email addresses at {names} can book this.',
   'err.blocked': 'You can’t book this online. Please contact us instead.',
 
+  'err.paused': 'Not taking bookings right now.',
   'err.noService': 'This appointment is not taking bookings.',
   'err.noSuch': 'No such appointment.',
   'err.notBookable': 'This appointment is not taking bookings right now. Contact the host.',
@@ -44,6 +45,12 @@ export const errors = {
   'err.signInPaid': 'Sign in or create an account to book a paid appointment.',
   'err.signInBook': 'Sign in or create an account to book.',
   'err.signInPackage': 'Sign in to use your package.',
+  'err.member.signIn': 'This is for members. Sign in with the account that has your membership.',
+  'err.member.use': 'Sign in to use your membership.',
+  'err.member.only': 'This is for members only, and your account has no active membership for it.',
+  'err.member.none': 'Your account has no active membership for this. Book at the normal price instead.',
+  'err.member.notIncluded': 'Your membership doesn’t include this. Book at the normal price instead.',
+  'err.member.used': 'You have used all the visits your membership includes until it renews. Book at the normal price instead.',
   'err.signInList': 'Sign in or create an account to join the waiting list.',
 
   'err.notAvailable': 'That time is not available. Choose another.',
@@ -83,6 +90,7 @@ export const errors = {
   'err.priceGone': 'This appointment can’t be paid for right now. Try again later, or contact the host.',
   'err.choosePay': 'Choose how to pay.',
   'err.notPending': 'This booking is no longer waiting for payment.',
+  'err.paySignIn': 'Sign in with the account you booked with, then pay.',
   'err.checkout': 'The payment could not be started. Try again in a minute.',
   'err.package': 'Your package could not be used. Try again.',
   'err.pkgMissing': 'We can’t find that package. Reload the page.',

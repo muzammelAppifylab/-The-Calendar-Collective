@@ -15,7 +15,7 @@ import {stopYes} from '../consents';
 import {handleOf} from '../contact-queries';
 import {contactScope, findPerson, type Handle} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
-import {withOwnerAddress} from '../owner-address';
+import {myAddress} from '../owner-address';
 import {PERMISSIONS} from '../permissions';
 
 /**
@@ -171,12 +171,12 @@ export const contactEmailRoutes = new Hono()
   .post('/emails/test', textBody, withViewer, requireAuth, refuseDemo, manage, emails, withDb, async c => {
     const {subject, body} = c.req.valid('json');
     const me = c.var.viewer;
-    const [mine] = await withOwnerAddress(c.var.db, [{email: me.email ?? ''}]);
-    if (!mine?.email) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
+    const mine = await myAddress(c.var.db, me);
+    if (!mine) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
     try {
       const sent = await sendEmail(baseUrl(), {
         ...newsContent(subject, body, 'contact-news-test'),
-        to: mine.email,
+        to: mine,
         variables: filled({first_name: (me.name ?? '').split(' ')[0] ?? ''}),
         // The same text asked for twice is one email.
         idempotencyKey: `news-test-${me.id}-${(await sha256Hex(`${subject}\n${body}`)).slice(0, 24)}`,
@@ -187,7 +187,7 @@ export const contactEmailRoutes = new Hono()
       if (error instanceof SiteKeyMissing) return c.json(problem('not_sent', 'Email isn’t connected here.'), 503);
       throw error;
     }
-    return c.json({to: mine.email});
+    return c.json({to: mine});
   })
 
   .post('/emails', sendBody, withViewer, requireAuth, refuseDemo, manage, emails, withDb, async c => {

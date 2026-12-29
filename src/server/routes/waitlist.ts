@@ -10,6 +10,7 @@ import {isBlocked} from '../blocked';
 import {can} from '../can';
 import {answerIn, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
+import {membershipFor} from '../member-booking';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
@@ -64,9 +65,11 @@ export const waitlistRoutes = new Hono()
     const [over, a, settings] = await Promise.all([overLimit(c, db, {kind: 'book'}), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
     if (over) return tooMany(c);
     const t = answerIn(c, settings);
+    if (a?.paused) return c.json(problem('paused', t('err.paused')), 409);
     if (!a || !waitOf(a)) return c.json(problem('not_found', t('err.noList')), 404);
     const signedIn = viewer.id !== null && viewer.id !== undefined;
-    if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', t('err.signInList')), 401);
+    if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', t(a.members?.only ? 'err.member.signIn' : 'err.signInList')), 401);
+    if (a.members?.only && !(await membershipFor(db, viewer, a.id))) return c.json(problem('members_only', t('err.member.only')), 403);
     // An account's own address and name; a guest's as they type them.
     const email = signedIn ? normalizeEmail(viewer.email) : input.email;
     const name = (signedIn && !input.name ? (viewer.name ?? '') : input.name).slice(0, CONNECT_LIMITS.name);

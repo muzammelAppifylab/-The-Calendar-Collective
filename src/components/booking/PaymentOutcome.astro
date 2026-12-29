@@ -14,6 +14,7 @@ import {titleIn} from '../../lib/own-texts';
 import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
 import type {PageLanguage} from '../../server/client-language';
 import Icon from '../home/Icon.astro';
+import PlaceMap from './PlaceMap.astro';
 import TestModeBadge from '../payments/TestModeBadge.astro';
 
 interface Props {
@@ -38,12 +39,15 @@ const tagNumber = booking?.appointment.tag;
 const tag = typeof tagNumber === 'number' && tagNumber >= 1 && tagNumber <= 6 ? `tag-${tagNumber}` : null;
 const refund = booking?.needsRefund ? ` ${say(t('outcome.refund'))}` : '';
 
+// Paid once it had begun: it isn't booked, and nobody else has to have taken it.
+const begun = Boolean(booking && new Date(booking.startsAt).getTime() <= Date.now());
+
 const words: Record<typeof state, {title: string; lede: string}> = {
   booked: {title: t('done.booked'), lede: `${t('outcome.paid', {amount})} ${t('done.sent')}`},
   paid: {title: t('outcome.thanks'), lede: `${t('outcome.paid', {amount})}${renewsOn && ` ${t('outcome.renews', {date: renewsOn})}`}`},
   slot_taken: {
-    title: t('outcome.takenTitle'),
-    lede: `${t('outcome.taken', {amount})}${refund}`,
+    title: t(begun ? 'outcome.cancelledTitle' : 'outcome.takenTitle'),
+    lede: `${t(begun ? 'outcome.cancelled' : 'outcome.taken', {amount})}${refund}`,
   },
   cancelled: {title: t('outcome.cancelledTitle'), lede: `${t('outcome.cancelled', {amount})}${refund}`},
   waiting: {title: t('outcome.waitingTitle'), lede: t('outcome.waiting')},
@@ -102,7 +106,7 @@ const reload = Astro.url.pathname + Astro.url.search;
               {(good || waiting) && (
                 <div class="bk-pass-wide">
                   <dt>{t('word.where')}</dt>
-                  <dd><span class="bk-pass-strong"><bdi>{paidWhere(booking.location, say, t)}</bdi></span></dd>
+                  <dd><span class="bk-pass-strong"><bdi>{paidWhere(booking.location, say, t)}</bdi></span>{booking.location.kind === 'IN_PERSON' && booking.location.value && <PlaceMap place={booking.location} t={t} />}</dd>
                 </div>
               )}
             </dl>

@@ -58,11 +58,13 @@ export interface ApprovalService {
   approvalNoticeMin: number;
   /** A paid service is confirmed by its payment: nobody is asked to pay for a booking that may be refused. */
   paid: boolean;
+  /** Paid online, but only once its host said yes (`approve_then_pay`): it always waits. */
+  approveThenPay?: boolean;
 }
 
 /** Whether a booking of this service waits for its host. `offers`: how many times the client offered. */
 export function needsApproval(s: ApprovalService, b: {start: Date; now: Date; email: string | null; offers: number}): boolean {
-  if (s.paid) return false;
+  if (s.paid) return s.approveThenPay === true;
   if (b.offers > 1 || s.approval === 'ALWAYS') return true;
   if (s.approval === 'SHORT_NOTICE') return b.start.getTime() - b.now.getTime() < s.approvalNoticeMin * 60_000;
   // An account without an address (the site owner's own) says nothing either.

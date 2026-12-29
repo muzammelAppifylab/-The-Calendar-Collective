@@ -682,6 +682,37 @@
   overflow-wrap: anywhere;
 }
 
+/* Under an address: "Show map" and "Open in maps" (PlaceMap.astro). */
+.place-map {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-3);
+  margin-top: var(--space-1);
+  font-size: 0.8125rem;
+}
+
+.place-map > .button {
+  padding-inline: 0;
+}
+
+.place-map-box {
+  flex: 1 0 100%;
+  margin-top: var(--space-2);
+}
+
+.place-map-box iframe {
+  display: block;
+  width: 100%;
+  height: 240px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.place-map-credit {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
 .fact-strong {
   display: block;
   font-weight: 600;

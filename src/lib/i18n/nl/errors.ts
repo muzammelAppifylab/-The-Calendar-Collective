@@ -37,6 +37,7 @@ export const errors: Same<typeof source> = {
   'err.emailOnly': 'Hier kan alleen worden geboekt met een e-mailadres van {names}.',
   'err.blocked': 'U kunt dit niet online boeken. Neem contact met ons op.',
 
+  'err.paused': 'Boeken is nu niet mogelijk.',
   'err.noService': 'Hier kan niet worden geboekt.',
   'err.noSuch': 'Deze boekingspagina bestaat niet.',
   'err.notBookable': 'Hier kan nu niet worden geboekt. Neem contact op met uw {@host}.',
@@ -44,6 +45,12 @@ export const errors: Same<typeof source> = {
   'err.signInPaid': 'Log in of maak een account aan om een betaalde afspraak te boeken.',
   'err.signInBook': 'Log in of maak een account aan om te boeken.',
   'err.signInPackage': 'Log in om uw pakket te gebruiken.',
+  'err.member.signIn': 'Dit is voor leden. Log in met het account dat uw lidmaatschap heeft.',
+  'err.member.use': 'Log in om uw lidmaatschap te gebruiken.',
+  'err.member.only': 'Dit is alleen voor leden, en uw account heeft hiervoor geen actief lidmaatschap.',
+  'err.member.none': 'Uw account heeft hiervoor geen actief lidmaatschap. Boek voor de normale prijs.',
+  'err.member.notIncluded': 'Dit zit niet in uw lidmaatschap. Boek voor de normale prijs.',
+  'err.member.used': 'U hebt alle afspraken gebruikt die uw lidmaatschap tot de verlenging bevat. Boek voor de normale prijs.',
   'err.signInList': 'Log in of maak een account aan om op de wachtlijst te komen.',
 
   'err.notAvailable': 'Deze tijd is niet beschikbaar. Kies een andere.',
@@ -83,6 +90,7 @@ export const errors: Same<typeof source> = {
   'err.priceGone': 'Deze afspraak kan nu niet worden betaald. Probeer het later opnieuw, of neem contact op met uw {@host}.',
   'err.choosePay': 'Kies hoe u wilt betalen.',
   'err.notPending': 'Deze boeking wacht niet meer op betaling.',
+  'err.paySignIn': 'Log in met het account waarmee u hebt geboekt en betaal daarna.',
   'err.checkout': 'De betaling kon niet worden gestart. Probeer het over een minuut opnieuw.',
   'err.package': 'Uw pakket kon niet worden gebruikt. Probeer het opnieuw.',
   'err.pkgMissing': 'We kunnen dat pakket niet vinden. Laad de pagina opnieuw.',

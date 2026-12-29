@@ -22,6 +22,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'شخص آخر',
   'mail.paid': 'المبلغ المدفوع: {amount}',
   'mail.paidPackage': 'مدفوع بزيارة من باقة.',
+  'mail.membership': 'مشمول في عضويتك.',
 
   'mail.where': 'المكان: {place}',
   'mail.whereAsk': 'المكان: حضوريًا (سيخبرك {@host} بالمكان).',
@@ -30,6 +31,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'الهاتف: سيتصل بك {@host}.',
   'mail.join': 'الانضمام: {link}',
   'mail.joinEmail': 'الانضمام: استخدم رابط الانضمام في رسالة التأكيد.',
+  'mail.recorded': 'يُسجَّل هذا الاجتماع.',
   'mail.joinLater': 'الانضمام: عبر الإنترنت. سيرسل {@host} رابط الانضمام قبل البداية.',
 
   'mail.confirmed.subject': 'تم التأكيد: {title}',
@@ -55,6 +57,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'السبب: {reason}',
   'mail.notBooked': 'لم يتم الحجز.',
   'mail.notBookedAgain': 'لم يتم الحجز. يمكنك اختيار موعد آخر.',
+  'mail.toPay.subject': 'تمت الموافقة: ادفع لتأكيد {title}',
+  'mail.toPay': 'خبر سار: وافق {@host} على طلبك. يتأكد الحجز بعد الدفع. ادفع من الرابط في هذه الرسالة.',
+  'mail.payBy': 'آخر موعد للدفع: {when}. بعد ذلك يصبح الموعد متاحًا للآخرين.',
+  'mail.notPaid': 'وافق {@host} على طلبك، لكن لم يتم الدفع في الوقت المحدد: {title} ({when}).',
 
   'mail.cancelled.subject': 'تم الإلغاء: {title}',
   'mail.cancelled': 'أُلغي حجزك: {title} ({when}).',
@@ -99,6 +105,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': 'طلب إليك من {name}: اختر موعدًا جديدًا لـ{title} ({when}).',
   'mail.askMoveNote': 'يبقى حجزك كما هو حتى تختار. استخدم الرابط في هذه الرسالة لاختيار موعد.',
   'mail.paidLate': 'وصلت دفعتك مقابل {title} ({when}) بعد انتهاء مدة الاحتفاظ بالموعد، وكان شخص آخر قد حجزه.',
+  'mail.paidBegun': 'وصلت دفعتك مقابل {title} ({when}) بعد الموعد المقرر للبدء.',
   'mail.paidLateNote': 'لذلك لم يتم الحجز، وسيُردّ إليك المبلغ.',
 
   'mail.again.subject': 'حجزك: {title}',

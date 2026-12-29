@@ -9,6 +9,7 @@ import {appointmentQuery, appointmentsQuery, automationsQuery, bookingSettingsQu
 import {useMe} from '../shared';
 import {followUp, RuleDrawer} from './automation-editor';
 import {type Choices, namesFrom} from './automation-conditions';
+import {useActionWords} from './automation-contact';
 import {TextRemindersCard} from './text-reminders';
 import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, type MenuItem, ReadOnlyBadge, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
 
@@ -127,7 +128,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
   const toggle = useMutation({
     mutationFn: (rule: AutomationRule) => bookingApi.updateAutomation(rule.id, {active: !rule.active}),
     onSuccess: ({rule}) => {
-      toast.success(rule.active ? 'Turned on.' : 'Turned off. Emails it had planned are cancelled.');
+      toast.success(rule.active ? 'Turned on.' : rule.action ? 'Turned off.' : 'Turned off. Emails it had planned are cancelled.');
       return refresh();
     },
     onError: failed,
@@ -151,14 +152,20 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
   });
   const remove = useMutation({mutationFn: (id: number) => bookingApi.deleteAutomation(id), onSuccess: refresh});
 
+  /** May they make, change and remove the ones that change contacts, in this list? */
+  const contactsOf = (of: number | null) => Boolean(abilities?.manageBookings || (of !== null && abilities?.manageOwnBookings));
+  const actionWords = useActionWords([...(items ?? []), ...(everywhere.data?.items ?? [])].some(r => r.action));
+  /** What it is called where it has no subject. */
+  const nameOf = (rule: AutomationRule) => (rule.action ? actionWords(rule.action) : rule.subject);
+
   const cap = scope === null ? L.globalRules : L.perAppointment;
   const full = (items?.length ?? 0) >= cap;
 
   const menu = (rule: AutomationRule) => {
     const actions: MenuItem[] = [
       {label: 'Edit', icon: 'pencil', onSelect: () => setDrawer(rule)},
-      ...(followUp(rule) && !(full && rule.appointmentId === scope) ? [{label: 'Add a second reminder', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
-      ...(rule.trigger === 'ended' && emailing ? [{label: 'Add a “come back” email', icon: 'plus' as const, onSelect: onComeBack}] : []),
+      ...(!rule.action && followUp(rule) && !(full && rule.appointmentId === scope) ? [{label: 'Add a second reminder', icon: 'plus' as const, onSelect: () => setDrawer({follow: rule})}] : []),
+      ...(!rule.action && rule.trigger === 'ended' && emailing ? [{label: 'Add a “come back” email', icon: 'plus' as const, onSelect: onComeBack}] : []),
       {label: rule.active ? 'Turn off' : 'Turn on', icon: rule.active ? 'ban' : 'check', onSelect: () => toggle.mutate(rule)},
       'separator',
       {
@@ -167,15 +174,15 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
         danger: true,
         onSelect: () =>
           void confirm({
-            title: `Delete “${rule.subject}”?`,
-            body: 'It is removed for good, and the emails it had planned are not sent.',
-            confirmLabel: 'Delete email',
+            title: `Delete “${nameOf(rule)}”?`,
+            body: rule.action ? 'It is removed for good. What it already changed in Contacts stays.' : 'It is removed for good, and the emails it had planned are not sent.',
+            confirmLabel: rule.action ? 'Delete automation' : 'Delete email',
             pendingLabel: 'Deleting…',
             action: () => remove.mutateAsync(rule.id),
-          }).then(ok => ok && toast.success('Email deleted.')),
+          }).then(ok => ok && toast.success(rule.action ? 'Automation deleted.' : 'Email deleted.')),
       },
     ];
-    return <Menu label={`Actions for ${rule.subject}`} items={readOnly ? [{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}] : actions} />;
+    return <Menu label={`Actions for ${nameOf(rule)}`} items={readOnly || (rule.action && !contactsOf(rule.appointmentId)) ? [{label: 'View', icon: 'eye', onSelect: () => setDrawer(rule)}] : actions} />;
   };
 
   /** Its state, and what may be done about it. */
@@ -217,7 +224,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
     };
   };
 
-  const twice = (rule: AutomationRule) => (rule.active && !rule.conditions.length ? secondEmail(rule, switches) : null);
+  const twice = (rule: AutomationRule) => (rule.active && !rule.action && !rule.conditions.length ? secondEmail(rule, switches) : null);
   const columns: Column<Row>[] = [
     {
       key: 'when',
@@ -244,7 +251,11 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
       key: 'email',
       header: 'Email',
       cell: row =>
-        row.kind === 'own' ? (
+        row.kind === 'own' && row.rule.action ? (
+          <>
+            <span className="muted">Contact:</span> {actionWords(row.rule.action)}
+          </>
+        ) : row.kind === 'own' ? (
           <>
             <span className="muted">{TO[row.rule.recipient]}:</span> {row.rule.subject}
           </>
@@ -305,7 +316,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
             <ReadOnlyBadge />
           ) : (
             <Button icon="plus" onClick={() => setDrawer('new')} disabled={full || waiting || (scope === null && !canAll)}>
-              New email
+              {contactsOf(scope) ? 'New automation' : 'New email'}
             </Button>
           )
         }
@@ -359,8 +370,9 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
         choices={choicesFor(editScope)}
         switches={switches}
         mayUseAddress={Boolean(abilities?.manageAppointments)}
+        mayChangeContacts={contactsOf(editScope)}
         onClose={() => setDrawer(null)}
-        readOnly={readOnly}
+        readOnly={readOnly || Boolean(editing?.action && !contactsOf(editing.appointmentId))}
       />
       {hoursDrawer}
     </div>

@@ -150,10 +150,13 @@ export async function openAtProvider(
     started = res.ok ? {ok: true, providerRef: res.data.orderId, step: res.data.step} : res;
   }
   if (!started.ok) {
-    await db.providerCheckout.updateMany({where: {id: checkoutId, status: 'open'}, data: {status: 'failed'}});
+    // One that is open at the provider already can still be paid: asking for it again went wrong, not the payment.
+    await db.providerCheckout.updateMany({where: {id: checkoutId, status: 'open', providerRef: null}, data: {status: 'failed'}});
     return started;
   }
   if (started.providerRef) {
+    // Two clicks at once, and the other one's request got no answer: this one is open.
+    await db.providerCheckout.updateMany({where: {id: checkoutId, status: 'failed', providerRef: null}, data: {status: 'open'}});
     await db.providerCheckout.update({
       where: {id: checkoutId},
       data: {providerRef: started.providerRef, ...(provider === 'ezypay' ? {providerPaymentId: started.providerRef} : {})},

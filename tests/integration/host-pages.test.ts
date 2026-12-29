@@ -1,7 +1,8 @@
-import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
+import {afterAll, beforeAll, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import '../../src/server/background';
 import {app} from '../../src/server/app';
+import {bannerDeps} from '../../src/server/routes/banners';
 import {suggestSlug} from '../../src/server/routes/hosts';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
@@ -193,6 +194,95 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
     expect((await host.request('PUT', '/site-api/appointments/host-limits', {maxPerDay: 3})).status).toBe(200);
     expect((await host.request('PUT', '/site-api/hosts/manage', {slug: 'set-by-staff', bio: 'Hi again', timezone: 'UTC'})).status).toBe(200);
     expect(await db.hostProfile.findUnique({where: {userId: hostId}, select: {maxPerDay: true, bio: true}})).toEqual({maxPerDay: 3, bio: 'Hi again'});
+  });
+
+  it('the page is as it was until its host chooses more; what is left out of a save stays', async () => {
+    const put = (body: Record<string, unknown>) => host.request('PUT', '/site-api/hosts/manage', {slug: 'maria-lopez', bio: 'Coach.', timezone: 'UTC', ...body});
+    const first = await put({});
+    expect(first.status).toBe(200);
+    expect(first.json.profile).toMatchObject({pageOn: true, inSearch: true, headline: '', website: null, photo: null, accent: null, layout: 'LIST', border: 'EDGE', corners: 'SOFT', showDetails: true, showPrice: true, services: []});
+
+    const chosen = {headline: 'Yoga teacher', website: 'https://example.com/me', accent: 3, layout: 'GRID', border: 'BOLD', corners: 'ROUND', showPrice: false};
+    expect((await put({...chosen, headline: '  Yoga   teacher '})).json.profile).toMatchObject(chosen);
+    expect((await pageOf('maria-lopez')).json.host).toMatchObject({...chosen, inSearch: true, photoUrl: null});
+    expect((await put({bio: 'New'})).json.profile).toMatchObject({...chosen, bio: 'New'});
+    expect((await put({website: '', accent: null})).json.profile).toMatchObject({website: null, accent: null, headline: 'Yoga teacher'});
+
+    for (const [field, value] of [['border', 'DOTTED'], ['corners', 1], ['layout', 'list'], ['accent', 7], ['pageOn', 'yes'], ['headline', 'x'.repeat(81)], ['website', 'javascript:alert(1)'], ['website', 'http://example.com'], ['photoFileId', 'nope'], ['hiddenServices', ['1']], ['hiddenServices', 5]] as const) {
+      const res = await put({[field]: value});
+      expect(res.status, field).toBe(422);
+      expect(res.json.fields).toHaveProperty(field);
+    }
+  });
+
+  it('a page that is off is a 404 that nothing links to; one kept out of search opens and says so', async () => {
+    const put = (body: Record<string, unknown>) => host.request('PUT', '/site-api/hosts/manage', {slug: 'maria-lopez', timezone: 'UTC', ...body});
+    const hostId = await userId('host@example.test');
+    const made = await host.post('/site-api/appointments/manage', appointment({title: 'Open call'}));
+    expect(made.status).toBe(201);
+    expect((await admin.post('/site-api/groups', {name: 'Sales', slug: 'sales', pageOn: true, members: [{userId: hostId, isAdmin: false}]})).status).toBe(201);
+    const inTeam = async () => ((await new Browser(app, '192.0.2.61').get('/site-api/groups/page/sales')).json.team as {members: {slug: string | null}[]}).members[0]!.slug;
+    const cover = async () => ((await admin.get('/site-api/time-off/colleagues')).json.items as {id: number; page: boolean}[]).find(i => i.id === hostId)?.page;
+
+    expect((await put({})).status).toBe(200);
+    expect([await inTeam(), await cover(), (await sitemap()).hosts.length]).toEqual(['maria-lopez', true, 1]);
+
+    expect((await put({inSearch: false})).status).toBe(200);
+    const quiet = await pageOf('maria-lopez');
+    expect([quiet.status, quiet.headers.get('x-robots-tag')]).toEqual([200, 'noindex']);
+    expect((await sitemap()).hosts).toEqual([]);
+
+    expect((await put({inSearch: true, pageOn: false})).status).toBe(200);
+    expect((await pageOf('maria-lopez')).status).toBe(404);
+    expect([await inTeam(), await cover(), (await sitemap()).hosts.length]).toEqual([null, false, 0]);
+    // Its own link still books, and the page comes back as it was.
+    expect((await new Browser(app, '192.0.2.62').get('/site-api/appointments/open-call')).status).toBe(200);
+    expect((await put({pageOn: true})).status).toBe(200);
+    expect(await listedOn('maria-lopez')).toEqual(['open-call']);
+  });
+
+  it('a hidden service is off the page only, and hidden words are never sent', async () => {
+    const put = (body: Record<string, unknown>) => host.request('PUT', '/site-api/hosts/manage', {slug: 'maria-lopez', timezone: 'UTC', ...body});
+    const one = (await host.post('/site-api/appointments/manage', appointment({title: 'One', description: 'Quiet words'}))).json.appointment as {id: number};
+    expect((await host.post('/site-api/appointments/manage', appointment({title: 'Two'}))).status).toBe(201);
+    const saved = await put({hiddenServices: [one.id, one.id]});
+    expect((saved.json.profile as {services: {title: string; hidden: boolean}[]}).services.map(s => [s.title, s.hidden])).toEqual([['One', true], ['Two', false]]);
+    expect(await listedOn('maria-lopez')).toEqual(['two']);
+    expect((await sitemap()).appointments.map(a => a.slug).sort()).toEqual(['one', 'two']);
+    expect((await put({hiddenServices: [], showDetails: false})).status).toBe(200);
+    expect(await listedOn('maria-lopez')).toEqual(['one', 'two']);
+    expect(JSON.stringify((await pageOf('maria-lopez')).json)).not.toContain('Quiet words');
+  });
+
+  it('a photo is one its host uploaded that nothing else has; the one replaced is deleted', async () => {
+    const put = (who: Browser, slug: string, photoFileId: string | null) => who.request('PUT', '/site-api/hosts/manage', {slug, timezone: 'UTC', photoFileId});
+    const id = (n: number) => `file_${String(n).padStart(26, '0')}`;
+    const [me, them] = [await userId('host@example.test'), await userId('other@example.test')];
+    await db.bannerFile.createMany({
+      data: [
+        {fileId: id(1), uploadedBy: me, url: 'https://cdn.example.test/1.jpg'},
+        {fileId: id(2), uploadedBy: me, url: 'https://cdn.example.test/2.jpg'},
+        {fileId: id(3), uploadedBy: them, url: 'https://cdn.example.test/3.jpg'},
+        {fileId: id(4), uploadedBy: me},
+      ],
+    });
+    const deleted: string[] = [];
+    const real = bannerDeps.deleteFile;
+    bannerDeps.deleteFile = (async (_url: unknown, fileId: string) => (deleted.push(fileId), {ok: true, data: {}})) as unknown as typeof real;
+    try {
+      expect((await put(host, 'maria-lopez', id(1))).json.profile).toMatchObject({photo: {fileId: id(1), url: 'https://cdn.example.test/1.jpg'}});
+      expect((await pageOf('maria-lopez')).json.host).toMatchObject({photoUrl: 'https://cdn.example.test/1.jpg'});
+      // Somebody else's, one that never finished, and one already on a page.
+      for (const wrong of [id(3), id(4), id(9)]) expect((await put(host, 'maria-lopez', wrong)).status, wrong).toBe(422);
+      expect((await put(other, 'other-host', id(1))).status).toBe(422);
+      expect((await host.post('/site-api/appointments/manage', appointment({bannerFileId: id(1)}))).status).toBe(422);
+      expect((await put(host, 'maria-lopez', id(2))).status).toBe(200);
+      await vi.waitFor(async () => expect(await db.bannerFile.findUnique({where: {fileId: id(1)}, select: {fileId: true}})).toBeNull());
+      expect(deleted).toEqual([id(1)]);
+      expect((await put(host, 'maria-lopez', null)).json.profile).toMatchObject({photo: null});
+    } finally {
+      bannerDeps.deleteFile = real;
+    }
   });
 });
 

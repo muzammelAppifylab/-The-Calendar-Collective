@@ -15,6 +15,7 @@ export function paymentText(b: BookingAdminRow, priceName: (key: string) => stri
     return b.due.paidAt ? `${amount}, paid at the location` : b.status === 'CANCELLED' ? `${amount}, not paid` : toPayText(amount);
   }
   if (b.fromPackage) return 'Paid with a package';
+  if (b.fromMembership) return 'Included in membership';
   if (!b.priceKey) return 'Free';
   // Staff who book for a client take the money themselves: never shown as if it was paid here.
   return b.staffMade ? `${priceName(b.priceKey)}, not paid online` : priceName(b.priceKey);

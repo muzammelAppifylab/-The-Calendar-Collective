@@ -17,6 +17,7 @@
  */
 import type {AwayNotice, Slot, SlotDay, SlotsAnswer} from './booking';
 import {showNobody} from './booking-ask';
+import {weekdaySpan} from './booking-window';
 import {LANG_PARAM, languageOf} from './i18n/languages';
 import {isRtl, languageHeader, pageTag, SLOT, t, withNodes} from './i18n/page';
 import {LINK_HEADER} from './one-off-link';
@@ -37,6 +38,8 @@ export interface PickerOptions {
   weekStartsOn?: number;
   /** Days ahead people may book (the calendar stops there). */
   windowDays: number;
+  /** The service's zone when `windowDays` counts Mondays to Fridays there. */
+  weekdaysIn?: string | null;
   /**
    * The service's own first and last bookable day (`YYYY-MM-DD`, in ITS zone): both set, they replace `windowDays`. A
    * visitor elsewhere may see a time of theirs a day off, so the calendar reaches one day further each way.
@@ -276,7 +279,9 @@ export function bookableDays(options: PickerOptions, tz: string): {today: string
   const today = todayIn(tz);
   const margin = options.fixedZone ? 0 : 1;
   const from = options.firstDay && options.lastDay ? addDays(options.firstDay, -margin) : today;
-  const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : addDays(today, Math.max(0, options.windowDays));
+  // Weekdays are counted, and end, in the service's own zone.
+  const last = options.weekdaysIn ? addDays(addDays(todayIn(options.weekdaysIn), weekdaySpan(todayIn(options.weekdaysIn), options.windowDays)), tz === options.weekdaysIn ? 0 : margin) : addDays(today, Math.max(0, options.windowDays));
+  const until = options.firstDay && options.lastDay ? addDays(options.lastDay, margin) : last;
   return {today, firstDay: from > today ? from : today, lastDay: until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until};
 }
 

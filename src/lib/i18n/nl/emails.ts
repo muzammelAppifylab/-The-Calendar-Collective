@@ -15,6 +15,7 @@ export const emails: Same<typeof source> = {
   'mail.anotherHost': 'iemand anders',
   'mail.paid': 'Betaald: {amount}',
   'mail.paidPackage': 'Betaald met een afspraak uit een pakket.',
+  'mail.membership': 'Inbegrepen in uw lidmaatschap.',
 
   'mail.where': 'Waar: {place}',
   'mail.whereAsk': 'Waar: op locatie (uw {@host} laat u weten waar).',
@@ -23,6 +24,7 @@ export const emails: Same<typeof source> = {
   'mail.hostCalls': 'Telefoon: uw {@host} belt u.',
   'mail.join': 'Deelnemen: {link}',
   'mail.joinEmail': 'Deelnemen: gebruik de deelnamelink in uw bevestigingsmail.',
+  'mail.recorded': 'Deze online afspraak wordt opgenomen.',
   'mail.joinLater': 'Deelnemen: online. Uw {@host} stuurt de deelnamelink vóór het begin.',
 
   'mail.confirmed.subject': 'Bevestigd: {title}',
@@ -48,6 +50,10 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Reden: {reason}',
   'mail.notBooked': 'Er is niets geboekt.',
   'mail.notBookedAgain': 'Er is niets geboekt. U kunt gerust een andere tijd kiezen.',
+  'mail.toPay.subject': 'Akkoord: betaal om {title} te bevestigen',
+  'mail.toPay': 'Goed nieuws: uw {@host} heeft uw aanvraag goedgekeurd. De boeking is rond zodra u hebt betaald. Betaal met de link in deze e-mail.',
+  'mail.payBy': 'Betaal vóór {when}. Daarna is de tijd weer vrij voor anderen.',
+  'mail.notPaid': 'Uw {@host} heeft uw aanvraag voor {title} op {when} goedgekeurd, maar er is niet op tijd betaald.',
 
   'mail.cancelled.subject': 'Geannuleerd: {title}',
   'mail.cancelled': 'Uw boeking voor {title} op {when} is geannuleerd.',
@@ -92,6 +98,7 @@ export const emails: Same<typeof source> = {
   'mail.askMove': '{name} vraagt u een nieuwe tijd te kiezen voor {title} op {when}.',
   'mail.askMoveNote': 'Tot die tijd blijft uw boeking zoals hij is. Gebruik de link in deze e-mail om een tijd te kiezen.',
   'mail.paidLate': 'Uw betaling voor {title} op {when} kwam binnen toen we die tijd niet meer voor u vasthielden, en iemand anders had hem toen al geboekt.',
+  'mail.paidBegun': 'Uw betaling voor {title} op {when} kwam binnen na de begintijd.',
   'mail.paidLateNote': 'Er is dus niets geboekt en u krijgt uw betaling terug.',
 
   'mail.again.subject': 'Uw boeking: {title}',

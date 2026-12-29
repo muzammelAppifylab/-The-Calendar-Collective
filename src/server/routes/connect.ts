@@ -74,6 +74,7 @@ export const connectRoutes = new Hono()
     const [over, a, settings] = await Promise.all([overLimit(c, db, {kind: 'book'}), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
     if (over) return tooMany(c);
     const t = answerIn(c, settings);
+    if (a?.paused) return c.json(problem('paused', t('err.paused')), 409);
     if (!a || !connectAllowed(a, settings)) return c.json(problem('not_found', t('err.noCalls')), 404);
     const refused = emailRefusal(a.emailRule, a.emailDomains, input.email, t);
     if (refused) return c.json(invalid({email: refused}), 422);

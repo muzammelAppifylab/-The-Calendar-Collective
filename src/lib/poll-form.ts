@@ -65,7 +65,7 @@ export function bindPoll(root: HTMLElement): void {
             const label = document.createElement('label');
             label.className = 'bk-choice poll-time';
             const input = document.createElement('input');
-            Object.assign(input, {type: 'checkbox', name: 'timeIds', value: String(t.id), checked: ticked.has(t.id), disabled: Date.parse(t.startsAt) <= Date.now()});
+            Object.assign(input, {type: page.oneEach ? 'radio' : 'checkbox', name: 'timeIds', value: String(t.id), checked: ticked.has(t.id), disabled: Date.parse(t.startsAt) <= Date.now()});
             const when = document.createElement('span');
             when.className = 'num';
             when.textContent = t.label;
@@ -87,6 +87,10 @@ export function bindPoll(root: HTMLElement): void {
     draw(page, new Set(mine?.timeIds ?? []));
     if (!mine) return;
     if (form && button) {
+      // Full for others, never for who answered.
+      form.hidden = false;
+      const full = root.querySelector<HTMLElement>('[data-poll-full]');
+      if (full) full.hidden = true;
       (form.elements.namedItem('name') as HTMLInputElement).value = mine.name;
       (form.elements.namedItem('email') as HTMLInputElement).value = mine.email;
       if (none) none.checked = !mine.timeIds.length;
@@ -135,7 +139,7 @@ export function bindPoll(root: HTMLElement): void {
     const name = String(data.get('name') ?? '').trim();
     const email = String(data.get('email') ?? '').trim();
     const timeIds = ticks().filter(t => t.checked).map(t => Number(t.value));
-    if (!timeIds.length && !none?.checked) return fail(say('poll.tick'), ticks().find(t => !t.disabled));
+    if (!timeIds.length && !none?.checked) return fail(say(root.dataset.one === undefined ? 'poll.tick' : 'poll.pick'), ticks().find(t => !t.disabled));
     if (!name) return fail(say('form.name'), form.querySelector<HTMLElement>('[name="name"]'));
     if (!/^\S+@\S+\.\S+$/.test(email)) return fail(say('form.anyEmail'), form.querySelector<HTMLElement>('[name="email"]'));
     const words = button.textContent;

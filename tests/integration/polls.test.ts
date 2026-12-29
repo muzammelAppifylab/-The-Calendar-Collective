@@ -204,6 +204,19 @@ describe.skipIf(!DATABASE_URL)('meeting polls (integration, real Postgres)', () 
     expect(emails.filter(e => e.subject?.startsWith('The time is set'))).toHaveLength(2);
   });
 
+  it('cancelled without an email: nobody who was coming is told', async () => {
+    const poll = await make();
+    const a = poll.timeList[0]!.id;
+    await answer(poll, 'Maria Lopez', [a]);
+    await answer(poll, 'Ben Ode', [a]);
+    const {bookingId} = (await choose(poll, 0)).json.poll as Poll;
+    await runEffectsJob(db, {});
+    emails.length = 0;
+    expect((await owner.post(`/site-api/bookings/admin/${bookingId}/cancel`, {emailClient: false})).status).toBe(200);
+    await runEffectsJob(db, {});
+    expect(emails.filter(e => e.to === 'maria@example.test' || e.to === 'ben@example.test')).toEqual([]);
+  });
+
   it('opened again, it keeps its times again, and says which were booked meanwhile', async () => {
     const poll = await make({keepFree: true});
     const close = (closed: boolean) => owner.post(`/site-api/polls/${poll.id}/close`, {closed});

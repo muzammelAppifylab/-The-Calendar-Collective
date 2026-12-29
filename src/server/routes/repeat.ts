@@ -38,6 +38,7 @@ export const repeatRoutes = new Hono().get('/:slug', repeatQuery, withDb, async 
   const a = await loadLiveAppointment(c.var.db, c.req.param('slug'));
   const max = a && !a.hostGone ? repeatMax(a) : 0;
   if (!a || !max) return c.json(problem('not_found', t('err.noSuch')), 404);
+  if (a.paused) return c.json(problem('paused', t('err.paused')), 409);
   const durationMin = q.duration ?? a.durationMin;
   if (!a.durationOptions.includes(durationMin)) return c.json(invalid({duration: t('err.durationOffered')}), 422);
   const now = new Date();

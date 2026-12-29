@@ -108,7 +108,7 @@ async function placeOf(db: PrismaClient, rule: RoutingRule): Promise<{answer: St
   }
   if (rule.to === 'HOST') {
     const [row] = await db.$queryRaw<{slug: string; name: string}[]>`
-      SELECT hp."slug", u."name" FROM "host_profiles" hp JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active' WHERE hp."user_id" = ${rule.toId} AND hp."slug" IS NOT NULL`;
+      SELECT hp."slug", u."name" FROM "host_profiles" hp JOIN "users" u ON u."id" = hp."user_id" AND u."status" = 'active' WHERE hp."user_id" = ${rule.toId} AND hp."slug" IS NOT NULL AND hp."page_on"`;
     return row ? {answer: {to: 'PAGE', path: `/u/${encodeURIComponent(row.slug)}/`}, label: hostNameFor(row.name) || 'A host'} : null;
   }
   const team = await db.hostGroup.findFirst({where: {id: rule.toId, pageOn: true}, select: {slug: true, name: true}});

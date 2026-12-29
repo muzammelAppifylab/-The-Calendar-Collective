@@ -44,6 +44,10 @@ export const pollSelect = {
   closedAt: true,
   showNames: true,
   keepFree: true,
+  oneEach: true,
+  maxAnswers: true,
+  autoBook: true,
+  autoToldAt: true,
   bookingId: true,
   createdById: true,
   createdAt: true,
@@ -108,6 +112,8 @@ export async function pollPage(db: PrismaClient, id: number, voteId: number | nu
     times: timesOf(p, p.showNames),
     chosen: chosenOf(p, booked),
     showNames: p.showNames,
+    oneEach: p.oneEach,
+    full: p.maxAnswers !== null && p.votes.length >= p.maxAnswers,
     mine: voteId === null ? null : await mineOf(db, p, booked, voteId),
   };
 }
@@ -149,6 +155,10 @@ export async function pollDetail(db: PrismaClient, p: PollRow, fullEmails: boole
     place: locationsOf(p.appointment)[0]!.kind,
     showNames: p.showNames,
     keepFree: p.keepFree,
+    oneEach: p.oneEach,
+    maxAnswers: p.maxAnswers,
+    autoBook: p.autoBook,
+    autoFailed: p.autoToldAt !== null && p.bookingId === null,
     timeList: timesOf(p, true),
     votes: p.votes.map(v => ({id: v.id, name: v.name, email: fullEmails ? v.email : maskEmail(v.email), timeIds: v.times.map(t => t.timeId)})),
   };
@@ -193,6 +203,7 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     bufferAfterMin: 0,
     timezone: schedule?.timezone ?? timezone,
     bookingWindowDays: L.bookingWindowDays.max,
+    windowWeekdays: false,
     minNoticeMin: 0,
     capacity: 1,
     confirmationRedirectUrl: null,
@@ -202,16 +213,24 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     bookingUntil: null,
     lockTimezone: false,
     policyText: '',
+    paused: false,
+    pausedText: '',
     emailRule: 'ANY',
     emailDomains: [],
     hideAddress: false,
+    recordMeeting: false,
+    recordingFor: 'STAFF',
+    roomPeople: null,
     calendarTitle: '',
     calendarText: '',
     replyTo: null,
     redirectDetails: false,
     requireAccount: false,
+    members: null,
     approval: 'OFF',
     approvalNoticeMin: 0,
+    approveThenPay: false,
+    payWithinHours: 24,
     offerTimes: 0,
     holdMin: 0,
     connectNow: false,
@@ -294,6 +313,8 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
     JOIN "poll_votes" v ON v."poll_id" = p."id"
     LEFT JOIN "booking_guests" g ON g."booking_id" = b."id" AND g."email" = v."email"
     WHERE ${which} AND b."starts_at" > now() AND b."erased_at" IS NULL AND b."status" IN ('CONFIRMED', 'CANCELLED') AND v."email" IS DISTINCT FROM b."email"
+      -- Cancelled with "Email the client" unticked: nobody who was coming is told.
+      AND NOT (b."status" = 'CANCELLED' AND b."cancel_tell_client" IS FALSE)
       AND v."told" IS DISTINCT FROM ${NEWS}
       -- A time was chosen: everybody hears it once. A move or a cancellation: only who was coming.
       AND ((b."status" = 'CONFIRMED' AND (v."told" IS NULL OR v."told" NOT LIKE b."id" || ':%')) OR ((g."email" IS NOT NULL OR v."extra") AND v."told" LIKE b."id" || ':%'))

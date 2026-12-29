@@ -14,6 +14,7 @@ import {moneyLine} from './booking-money';
 import type {NoticeTopic} from '../lib/notice-choices';
 import {RATING_LIMITS} from '../lib/ratings';
 import {REFUND_HOW} from '../lib/sales';
+import {cancelledQuietly, tellsOfCancel} from './cancel-quietly';
 import {bookingLanguage, type ClientLanguage, english} from './client-language';
 import {enqueueEffects, enqueueFrom} from './effects';
 import {noteEmailProblem, noteEmailSent} from './email-status';
@@ -25,12 +26,14 @@ import {linkUsesBack} from './link-uses';
 import {wantsNotice} from './notice-choices';
 import {newsLinks} from './news-link';
 import {hostNameFor, joinNames, withOwnerAddress} from './owner-address';
+import {visitsBack} from './packages';
 import {releaseHosts} from './pool';
 import {tellLowRatings} from './ratings';
 import {sendSetNotice} from './set-notices';
 import {loadBookingSettings} from './routes/booking-settings';
 import {purgeWebhookDeliveries} from './webhooks/deliver';
 import {purgeTexts} from './texts';
+import {toBePaid} from './to-be-paid';
 
 export {whereLine};
 
@@ -282,6 +285,7 @@ const bookingForEmail = {
   effectsVersion: true,
   cancelReason: true,
   cancelNote: true,
+  cancelTellClient: true,
   cancelledAt: true,
   noShowAt: true,
   rescheduledAt: true,
@@ -296,10 +300,12 @@ const bookingForEmail = {
   checkoutId: true,
   dueMinor: true,
   clientPackageId: true,
+  membershipUseId: true,
   dueCurrency: true,
   handedFromHostId: true,
   placeChanged: true,
   approvedAt: true,
+  payAskedAt: true,
   priceKey: true,
   guestsChanged: true,
   erasedAt: true,
@@ -336,7 +342,7 @@ const bookingForEmail = {
   // Its platform meeting, if one was made (one row per booking, host and target).
   syncs: {
     where: {target: PLATFORM_MEETING},
-    select: {id: true, hostId: true, externalId: true, appliedVersion: true, status: true, attempts: true},
+    select: {id: true, hostId: true, externalId: true, recordingFor: true, appliedVersion: true, status: true, attempts: true},
     orderBy: {id: 'asc'},
     take: 1,
   },
@@ -423,6 +429,9 @@ export const minutesOf = (b: {startsAt: Date; endsAt: Date}) => Math.round((b.en
  */
 export const meetsOnPlatform = (loaded: Loaded) => isPlatformMeeting(locationOf(loaded.booking)) && loaded.booking.syncs[0]?.status !== 'skipped';
 
+/** Its room is recorded: said next to every way in. */
+export const isRecorded = (loaded: Loaded) => meetsOnPlatform(loaded) && loaded.booking.syncs[0]?.status === 'active' && loaded.booking.syncs[0].recordingFor !== null;
+
 /** The owner's own title and text for this booking's calendar entries, or `usual` and no text. A group's names nobody. `lang`: for the client's own. */
 export const wordsOf = (loaded: Pick<Loaded, 'booking' | 'hosts'>, usual?: string, lang?: Lang) => {
   const {booking: b, hosts} = loaded;
@@ -495,6 +504,8 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
   return [
     '',
     loaded.language.own('mail.guests'),
+    // They never saw the booking page.
+    ...(isRecorded(loaded) ? [loaded.language.t('mail.recorded')] : []),
     ...booking.guests.map((guest, i) => {
       const {token} = tokens[i]!;
       const {t} = loaded.language;
@@ -509,6 +520,8 @@ async function guestLines(db: PrismaClient, loaded: Loaded): Promise<string[]> {
 /**
  * The emails this booking is owed now, from its state (called by the outbox drain, `effects.ts`):
  *   PENDING_APPROVAL                        "Request sent" (+ the hosts' "New request")
+ *   PENDING_PAYMENT, its host approved it   "Approved: pay to confirm" (an unpaid booking of any other kind: nothing)
+ *   CANCELLED, approved and never paid      "Not booked": the client, and the hosts who hear of requests
  *   CONFIRMED, no confirmation yet          the confirmation (+ the host's "New booking")
  *   CONFIRMED, moved since the last notice  "Rescheduled" (+ host)
  *   CONFIRMED, handed to another host       "Your host has changed" (+ the new host, + the one before)
@@ -532,6 +545,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
   const {handedOver, previousHost} = loaded;
 
   if (booking.status === 'PENDING_APPROVAL') return sendRequestSent(db, loaded, {when, hostWhen});
+  if (toBePaid(booking)) return sendPayRequest(db, loaded, when);
+  if (booking.status === 'CANCELLED' && booking.cancelReason === 'payment_timeout' && booking.payAskedAt) return sendNotPaid(db, loaded, {when, hostWhen});
   if (booking.status === 'CANCELLED' && isRequestEnd(booking.cancelReason)) return sendRequestEnded(db, loaded, booking.cancelReason, {when, hostWhen});
 
   // Made with others in one go: one email for all of them.
@@ -566,7 +581,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
             t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
             t('mail.when', {when}),
             ...withLine(loaded),
-            whereLine(where, {platform, join: siteLink(joinPath(token))}, false, undefined, own),
+            whereLine(where, {platform, join: siteLink(joinPath(token)), recorded: isRecorded(loaded)}, false, undefined, own),
             ...(money ? [money(t)] : []),
             '',
             changeLine(loaded),
@@ -676,8 +691,8 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
     // Paid for: the client is told their money comes back, the hosts that somebody must send it.
     const refund = booking.needsRefund ? [t('mail.refund')] : [];
     const refundOwed = booking.needsRefund ? ['', `It was paid for, so a refund is owed. ${REFUND_HOW} Then mark it as refunded in your dashboard.`] : [];
-    // `notifyCancelled` is about the client: the hosts always hear that a time is free again.
-    if (inviteeEmail && a.notifyCancelled) {
+    // `notifyCancelled`, or what staff chose, is about the client: the hosts always hear that a time is free again.
+    if (inviteeEmail && tellsOfCancel(booking)) {
       notices.push(
         reason && byHost
           ? {
@@ -748,7 +763,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
           '',
           t('mail.moved', {title: loaded.title, when}),
           ...(handedOver && hosts[0] && hostNameFor(hosts[0].name) ? [own('mail.hostNow', {name: hosts[0].name})] : withLine(loaded)),
-          whereLine(where, {platform}, false, undefined, own),
+          whereLine(where, {platform, recorded: isRecorded(loaded)}, false, undefined, own),
           '',
           t(a.allowMove ? 'mail.fileMovedChange' : 'mail.fileMoved'),
           ...tellGuests,
@@ -782,7 +797,7 @@ export async function sendBookingNotices(db: PrismaClient, loaded: Loaded): Prom
 /* ------------------------------ requests ------------------------------ */
 
 /** The manage link of a request: the same from "Request sent" to the confirmation, so the first email keeps working. */
-const requestToken = (bookingId: number) => signedToken(`${bookingId}:request`);
+export const requestToken = (bookingId: number) => signedToken(`${bookingId}:request`);
 
 /** How a request ended without a booking. */
 type RequestEnd = 'declined' | 'withdrawn' | 'not_answered';
@@ -903,6 +918,86 @@ async function remindOfRequests(db: PrismaClient, now: Date): Promise<void> {
   }
 }
 
+/** The host said yes and it is to be paid online: the client gets the link to pay (their manage link), once. */
+async function sendPayRequest(db: PrismaClient, loaded: Loaded, when: string): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, contact, language} = loaded;
+  const {t, own} = language;
+  const mark = `pay:${booking.startsAt.getTime()}`;
+  if (booking.lastNotice === mark || !booking.holdExpiresAt || booking.holdExpiresAt <= new Date()) return;
+  // The same link as in "Request sent"; made here when that email never went.
+  const {token, hash} = await requestToken(booking.id);
+  const still = {id: booking.id, status: 'PENDING_PAYMENT', payAskedAt: {not: null}};
+  const {count} = await db.booking.updateMany({where: still, data: {manageTokenHash: hash}});
+  if (!count) return;
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact,
+        language,
+        subject: t('mail.toPay.subject', {title: loaded.title}),
+        key: `booking-${booking.id}-pay-invitee`,
+        text: [
+          hiLine(loaded, inviteeName),
+          '',
+          own('mail.toPay'),
+          t('mail.payBy', {when: formatWhen(booking.holdExpiresAt, booking.timezone, whenTag(language))}),
+          '',
+          t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
+          t('mail.when', {when}),
+          ...withLine(loaded),
+          '',
+          t('mail.takeBack'),
+        ].join('\n'),
+        path: managePath(token),
+      },
+      `pay request ${booking.id}`
+    );
+  }
+  await db.booking.updateMany({where: still, data: {lastNotice: mark}});
+}
+
+/** Approved, and never paid: its time is free again. The client is told, and the hosts who hear of requests. Once. */
+async function sendNotPaid(db: PrismaClient, loaded: Loaded, at: {when: string; hostWhen: string}): Promise<void> {
+  const {booking, inviteeEmail, inviteeName, hosts, contact, language} = loaded;
+  const {t, own} = language;
+  const a = booking.appointment;
+  const mark = `not_paid:${booking.startsAt.getTime()}`;
+  if (booking.lastNotice === mark) return;
+  if (inviteeEmail) {
+    await trySend(
+      {
+        to: inviteeEmail,
+        contact,
+        language,
+        subject: t('mail.notBooked.subject', {title: loaded.title}),
+        key: `booking-${booking.id}-not-paid-invitee`,
+        text: [hiLine(loaded, inviteeName), '', own('mail.notPaid', {title: loaded.title, when: at.when}), '', t(a.oneOff ? 'mail.notBooked' : 'mail.notBookedAgain')].join('\n'),
+        ...bookAgain(a),
+      },
+      `not paid ${booking.id}`
+    );
+  }
+  const {count} = await db.booking.updateMany({where: {id: booking.id, status: 'CANCELLED'}, data: {lastNotice: mark}});
+  if (!count) return;
+  await Promise.all(
+    hosts.map(
+      host =>
+        host.wants('request') &&
+        bestEffort(
+          {
+            to: host.email,
+            subject: `Not paid in time: ${a.title}`,
+            key: `booking-${booking.id}-not-paid-h${host.id}`,
+            text: `You approved ${inviteeName}'s request for ${a.title} on ${at.hostWhen}, but they didn't pay in time. The time is free again.${inviteeEmail ? ' They were told.' : ''}`,
+            path: '/dashboard/bookings',
+          },
+          `not paid ${booking.id}`
+        )
+    )
+  );
+}
+
 /** A request that didn't become a booking: whoever didn't do it is told, once. */
 async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEnd, at: {when: string; hostWhen: string}): Promise<void> {
   const {booking, inviteeEmail, inviteeName, hosts, contact, language} = loaded;
@@ -912,10 +1007,10 @@ async function sendRequestEnded(db: PrismaClient, loaded: Loaded, end: RequestEn
   const mark = `${end}:${startMs}`;
   if (booking.lastNotice === mark) return;
   /** The hosts heard of it (one taken back at once may never have reached them). */
-  const hostsKnow = booking.lastNotice?.startsWith('requested:') ?? false;
+  const hostsKnow = /^(requested|pay):/.test(booking.lastNotice ?? '');
   const keyBase = `booking-${booking.id}-${end}`;
   const many = booking.offers.length > 1;
-  if (inviteeEmail && end !== 'withdrawn') {
+  if (inviteeEmail && end !== 'withdrawn' && !cancelledQuietly(booking)) {
     const reason = end === 'declined' ? booking.cancelNote?.trim() || null : null;
     // A template: what the host typed, and the names, are values the platform fills in and escapes.
     await trySend(
@@ -1031,7 +1126,7 @@ async function sendHandover(db: PrismaClient, loaded: Loaded, at: {when: string;
           hiLine(loaded, inviteeName),
           '',
           t('mail.handover', {title: loaded.title, when: at.when, name: hostNameFor(host.name) ?? own('mail.anotherHost')}),
-          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded)}, false, undefined, own),
+          whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), recorded: isRecorded(loaded)}, false, undefined, own),
           ...(change ? ['', t(`mail.toChange.${change}`)] : []),
         ].join('\n'),
       },
@@ -1099,7 +1194,7 @@ async function sendPlaceChanged(db: PrismaClient, loaded: Loaded, at: {when: str
           hiLine(loaded, inviteeName),
           '',
           t(`mail.${kind}`, {title: loaded.title, when: at.when}),
-          whereLine(where, {platform: meetsOnPlatform(loaded)}, false, undefined, own),
+          whereLine(where, {platform: meetsOnPlatform(loaded), recorded: isRecorded(loaded)}, false, undefined, own),
           '',
           t(change ? `mail.filePlace.${change}` : 'mail.filePlace'),
           ...(booking.guests.length ? ['', own('mail.tellGuests')] : []),
@@ -1225,7 +1320,9 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
   const a = booking.appointment;
   const mark = `refund:${at.startMs}`;
   if (booking.lastNotice === mark) return;
-  const keyBase = `booking-${booking.id}-refund-owed`;
+  // Paid once it had begun: nobody else took the time.
+  const begun = at.startMs <= Date.now();
+  const keyBase = `booking-${booking.id}-refund-owed${begun ? '-begun' : ''}`;
   if (inviteeEmail) {
     // Busy or today's limit throws (the outbox tries again); refused for good is logged and the hosts still hear.
     await trySend(
@@ -1238,7 +1335,7 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
         text: [
           hiLine(loaded, inviteeName),
           '',
-          t('mail.paidLate', {title: loaded.title, when: at.when}),
+          t(begun ? 'mail.paidBegun' : 'mail.paidLate', {title: loaded.title, when: at.when}),
           t('mail.paidLateNote'),
           ...anotherTime(a, t),
         ].join('\n'),
@@ -1256,7 +1353,7 @@ async function sendRefundOwed(db: PrismaClient, loaded: Loaded, at: {when: strin
           subject: `Refund owed: ${a.title}`,
           key: hostKey(`${keyBase}-host`, i, host.id),
           text: [
-            `${inviteeName} paid for ${a.title} on ${at.hostWhen} after their hold ran out, and the time was taken by then.`,
+            `${inviteeName} paid for ${a.title} on ${at.hostWhen} ${begun ? 'after it was due to start' : 'after their hold ran out, and the time was taken by then'}.`,
             `The booking is cancelled, and a refund is owed. ${REFUND_HOW}`,
           ].join('\n'),
           path: '/dashboard/bookings',
@@ -1320,7 +1417,7 @@ export async function resendLink(db: PrismaClient, bookingId: number): Promise<'
         t('mail.what', {title: loaded.title, count: minutesOf(booking)}),
         t('mail.when', {when: formatWhen(booking.startsAt, booking.timezone, whenTag(language))}),
         ...withLine(loaded),
-        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token))}, false, undefined, own),
+        whereLine(locationOf(booking), {platform: meetsOnPlatform(loaded), join: siteLink(joinPath(token)), recorded: isRecorded(loaded)}, false, undefined, own),
         '',
         changeLine(loaded),
       ].join('\n'),
@@ -1341,7 +1438,7 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
     db.booking.findMany({
       where: {
         AND: [
-          {OR: [{status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}}, {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: new Date()}, manageTokenHash: {not: null}}]},
+          {OR: [{status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}}, {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: new Date()}, manageTokenHash: {not: null}}, {status: 'PENDING_PAYMENT', payAskedAt: {not: null}, holdExpiresAt: {gt: new Date()}, manageTokenHash: {not: null}}]},
           {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
         ],
       },
@@ -1404,11 +1501,13 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
         -- Again on the row itself: a payment confirmed meanwhile (its row re-read once its lock is free)
         -- must stay confirmed. The subquery's answer alone is from before that payment.
         AND "status" = 'PENDING_PAYMENT' AND "hold_expires_at" < ${now}
-      RETURNING "id"
+      RETURNING "id", "version", "pay_asked_at"
     ),
     ${releaseHosts(Prisma.sql`c`)},
     -- A hold made through a single-use link gives the link its use back.
-    ${linkUsesBack(Prisma.sql`c`)}
+    ${linkUsesBack(Prisma.sql`c`)},
+    -- One its host had approved: its client is told that the time to pay is over.
+    fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM c WHERE "pay_asked_at" IS NOT NULL)`)})
     SELECT count(*) FROM h`;
   // 1b. Requests nobody answered by the time they would start: refused, their time free, their client told.
   await db.$executeRaw`
@@ -1426,6 +1525,7 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
     ),
     ${releaseHosts(Prisma.sql`c`)},
     ${linkUsesBack(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     SELECT count(*) FROM h`;
   // 1b2. The ones still in time to answer.
@@ -1461,12 +1561,14 @@ export async function runBookingCleanup(db: PrismaClient): Promise<void> {
   if (missed.length) await enqueueEffects(db, missed.map(row => row.id));
   // 4. Automation notices that are done (sent, cancelled, skipped, failed) go 30 days after they were
   //    due (for a sent one: about when it was sent), 5,000 at a time (partial index `booking_notices_due_done_idx`). That a
-  //    client was asked how a visit was is known for as long as they are not asked again.
+  //    client was asked how a visit was is known for as long as they are not asked again,
+  //    and that a contact was changed for a year, so a booking that is moved late never changes it twice.
   await db.$executeRaw`
     DELETE FROM "booking_notices" WHERE "id" IN (
       SELECT "id" FROM "booking_notices" WHERE "status" <> 'pending' AND "due_at" < ${new Date(now.getTime() - 30 * 86_400_000)}
         AND ("status" <> 'sent' OR "due_at" < ${new Date(now.getTime() - (RATING_LIMITS.askAgainDays + 1) * 86_400_000)}
           OR "rule_id" NOT IN (SELECT "id" FROM "notification_rules" WHERE "ask_rating"))
+        AND ("acted_at" IS NULL OR "due_at" < ${new Date(now.getTime() - 365 * 86_400_000)})
       ORDER BY "due_at" LIMIT 5000
     )`;
   // 5. Single-use links go 30 days after they expired (used up or not), 5,000 at a time (index `one_off_links_expires_at_idx`).

@@ -26,11 +26,13 @@ import {openPicker} from './booking-picker-views';
 import {bindMatch, carriedBy, forgetStart, takeStart} from './booking-ask';
 import {offerReminder, openAgain} from './booking-unfinished';
 import {couponCode} from './coupons';
+import type {MyMembership} from './members';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {type HeldTime, forgetHeld, takeHeld} from './held-time';
 import {SLOT, t} from './i18n/page';
 import {forgetLinkToken, LINK_CODES, takeLinkToken} from './one-off-link';
+import {setPlaceMap} from './place-map';
 import {type LengthCost, payLabel} from './prices';
 import {rules, type Rule} from './rules';
 import {siteFetch} from '../platform/browser';
@@ -187,14 +189,20 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const payNote = form.querySelector<HTMLElement>('[data-pay-note]');
   // Prepaid visits of the signed-in client that can pay for this (`GET /site-api/packages/mine`); one is ticked to start with.
   const packageBox = form.querySelector<HTMLElement>('[data-packages]');
+  const packageTitle = packageBox?.querySelector('[data-package-title]');
+  const packageWords = packageTitle?.textContent ?? '';
   let packages: {id: number; name: string; left: number; expiresAt: string}[] = [];
+  // What their membership includes here (`GET /site-api/member-booking/mine`): ticked before any package. Null: nothing.
+  let included: {left: number | null} | null = null;
+  const memberOffer = () => (cost()?.keys.length && included && included.left !== 0 ? included : null);
+  const usesMember = () => Boolean(memberOffer()) && packageBox?.querySelector<HTMLInputElement>('input:checked')?.value === 'member';
   const usable = () => (cost()?.keys.length ? packages.filter(p => !chosen || p.expiresAt > chosen.start) : []);
   const usedPackage = (): number | null => {
     const id = Number(packageBox?.querySelector<HTMLInputElement>('input:checked')?.value);
     return usable().some(p => p.id === id) ? id : null;
   };
   const payAt = (): 'ONLINE' | 'LOCATION' | null => {
-    if (!cost()?.keys.length || usedPackage()) return null;
+    if (!cost()?.keys.length || usedPackage() || usesMember()) return null;
     if (form.dataset.pay === 'CHOICE') return payChoice?.querySelector<HTMLInputElement>('input:checked')?.value === 'LOCATION' ? 'LOCATION' : 'ONLINE';
     return form.dataset.pay === 'LOCATION' ? 'LOCATION' : 'ONLINE';
   };
@@ -208,11 +216,14 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   /** The button, and the ways to pay online, follow where they pay. */
   const showPay = () => {
     const now = cost();
-    const visit = usedPackage() !== null;
+    const visit = usedPackage() !== null || usesMember();
     if (priceChoice) priceChoice.hidden = visit || (now?.keys.length ?? 0) < 2;
     for (const el of [payChoice, payNote, codeBox]) if (el) el.hidden = visit || !now?.keys.length;
-    if (now && !submit.disabled) submit.textContent = payLabel(now, payAt() !== 'ONLINE', t);
+    if (now && !submit.disabled) submit.textContent = paid && approval === 'ALWAYS' ? t('book.request') : payLabel(now, payAt() !== 'ONLINE', t);
     $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
+    // A visit already paid for (a package, a membership) is only asked for: no link to pay follows.
+    const note = form.querySelector<HTMLElement>('[data-request-note]');
+    if (note && paid && approval === 'ALWAYS') note.textContent = (visit ? note.dataset.covered : note.dataset.pays) ?? '';
   };
   payChoice?.addEventListener('change', showPay);
   packageBox?.addEventListener('change', showPay);
@@ -221,8 +232,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (!packageBox) return;
     const before = packageBox.querySelector<HTMLInputElement>('input:checked')?.value;
     const list = usable();
-    packageBox.hidden = !list.length;
-    const options = list.map(p => ({value: String(p.id), text: t('package.use', {name: p.name, count: p.left})}));
+    const member = memberOffer();
+    packageBox.hidden = !list.length && !member;
+    packageTitle!.textContent = member ? t('member.title') : packageWords;
+    const options = [
+      ...(member ? [{value: 'member', text: member.left === null ? t('member.use') : t('member.useLeft', {count: member.left})}] : []),
+      ...list.map(p => ({value: String(p.id), text: t('package.use', {name: p.name, count: p.left})})),
+    ];
     packageBox.querySelector('[data-package-list]')!.replaceChildren(
       ...(options.length ? [...options, {value: '', text: t('package.pay')}] : []).map((o, i, all) => {
         const label = document.createElement('label');
@@ -295,6 +311,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const res = await siteFetch(`/site-api/packages/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
     const body = res?.ok ? ((await res.json().catch(() => null)) as {usable?: typeof packages} | null) : null;
     packages = Array.isArray(body?.usable) ? body.usable : [];
+    if (root.dataset.memberFree) {
+      const mine = await siteFetch(`/site-api/member-booking/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
+      included = mine?.ok ? (((await mine.json().catch(() => null)) as MyMembership | null)?.included ?? null) : null;
+    }
     showPackages();
   };
   // Several locations: the one ticked; the only one otherwise. "The host calls you" shows the number field.
@@ -411,6 +431,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     layout: root.dataset.layout,
     weekStartsOn: Number(root.dataset.weekStart ?? 1),
     windowDays: Number(root.dataset.window) || 60,
+    weekdaysIn: root.dataset.weekdays,
     firstDay: root.dataset.from,
     lastDay: root.dataset.until,
     fixedZone: root.dataset.zone,
@@ -514,11 +535,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   /** "Send request" when the host answers first (the server decides; this only says so in time). */
   function showLabel() {
-    if (paid || !chosen || submit.disabled) return;
+    // Paid online but approved first: the page says so as `ALWAYS`; any other priced service is `OFF`.
+    if ((paid && approval !== 'ALWAYS') || !chosen || submit.disabled) return;
     const email = mode === 'user' ? (account?.email ?? null) : $<HTMLInputElement>('#bk-email', form).value.trim().toLowerCase();
     // Until an address is typed, nothing says it is a free one.
     const visits = (repeat.body().repeat as {starts: string[]} | undefined)?.starts.length;
-    const asks = needsApproval({approval, approvalNoticeMin, paid}, {start: new Date(chosen.start), now: new Date(), email: email || 'someone@work.example', offers: others.length + 1});
+    const asks = needsApproval({approval, approvalNoticeMin, paid, approveThenPay: paid}, {start: new Date(chosen.start), now: new Date(), email: email || 'someone@work.example', offers: others.length + 1});
     submit.textContent = asks ? t('book.request') : visits ? t('book.visits', {count: visits}) : choices.services() > 1 ? t('book.services', {count: choices.services()}) : t('book.confirm');
     $('[data-request-note]', form).hidden = !asks;
   }
@@ -729,12 +751,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       showStep(pick);
       return {ok: false, message: t('book.timeFirst')};
     }
-    const code = usedPackage() ? '' : typedCode();
+    const code = usedPackage() || usesMember() ? '' : typedCode();
     if (code && (coupon?.code !== code || coupon.minutes !== usualCost()?.minutes) && !(await useCode())) {
       codeInput!.focus();
       return {ok: false};
     }
-    if (providerCheckout && providerCheckout.start === chosen.start && providerCheckout.code === code && !usedPackage()) return payAtProvider(providerCheckout);
+    if (providerCheckout && providerCheckout.start === chosen.start && providerCheckout.code === code && !usedPackage() && !usesMember()) return payAtProvider(providerCheckout);
     providerCheckout = null;
     const value = (name: string) => (form.elements.namedItem(name) as HTMLInputElement | null)?.value.trim() ?? '';
     const answers: Record<string, string | boolean | string[]> = {};
@@ -748,6 +770,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     const priceKey = priceChoice && !priceChoice.hidden ? form.querySelector<HTMLInputElement>('input[name="priceKey"]:checked')?.value : undefined;
     const pay = payAt();
     const visit = usedPackage();
+    const member = usesMember();
     const gateway = pay === 'ONLINE' ? form.querySelector<HTMLInputElement>('input[name="gateway"]:checked')?.value : undefined;
     if (gatewaysShown && pay === 'ONLINE' && !gateway) return {ok: false, message: t('pay.choose')};
     const notYet = repeat.problem();
@@ -768,6 +791,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(code ? {coupon: code} : {}),
       ...(pay && payChoice ? {payAt: pay} : {}),
       ...(visit ? {package: visit} : {}),
+      ...(member ? {member: true} : {}),
       ...(gateway ? {gateway} : {}),
       ...(linkToken ? {link: linkToken} : {}),
       ...(guests.length && !visits.repeat && choices.services() === 1 ? {guests} : {}),
@@ -789,6 +813,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       gateway ?? '',
       ...(payChoice ? [pay ?? ''] : []),
       ...(visit ? [`package-${visit}`] : []),
+      ...(member ? ['member'] : []),
       ...(code ? [`code-${code}`] : []),
       as === 'guest' ? value('email') : '',
       linkToken ? 'link' : '',
@@ -950,7 +975,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     gatewaysShown = true;
   }
 
-  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
+  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; fromMembership?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
 
   function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
     // The ticket stands beside the panel on the booking page, in it in an embed.
@@ -972,6 +997,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ? sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')
       : email ? t('done.sentTo', {email}) : t('done.sent');
     if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
+    if (booking.fromMembership) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('member.included');
     if (booking.toPay) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('pay.atLocation', {amount: booking.toPay});
     // Whose turn it was, on a service several people share.
     if (booking.host) {
@@ -1010,6 +1036,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
                 ? t('where.linkLater')
                 : t('where.linkInEmail');
     }
+    setPlaceMap(done.querySelector('[data-place-map]'), place);
     const links = calendarLinks({
       title: booking.calendar?.title ?? root.dataset.title ?? t('cal.fileTitle'),
       start: booking.startsAt,

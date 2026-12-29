@@ -10,6 +10,7 @@
  */
 
 import {LOCATION_KINDS, LOCATION_LABELS, type LocationKind} from './booking';
+import type {ContactAction} from './contact-actions';
 import type {OwnTexts} from './own-texts';
 
 export const TRIGGERS = [
@@ -417,6 +418,8 @@ export interface AutomationRule {
   answerFallback: string;
   /** The subject, the body and `answerFallback` in other languages (src/lib/own-texts.ts); left out while nothing is written. */
   texts?: OwnTexts;
+  /** It changes the client's contact and sends nothing (src/lib/contact-actions.ts); left out for a message. */
+  action?: ContactAction;
   position: number;
   updatedAt: string;
 }

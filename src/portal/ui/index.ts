@@ -13,4 +13,5 @@ export * from './form';
 export * from './icon';
 export * from './nav';
 export * from './overlay';
+export * from './rich-text';
 export * from './table';
