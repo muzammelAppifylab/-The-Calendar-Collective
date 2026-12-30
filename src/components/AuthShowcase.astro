@@ -1,7 +1,7 @@
 ---
 /**
  * The panel beside the sign-in and sign-up forms (`/account/login/`, `/account/register/`):
- * a headline, a few promises and a sample day of bookings. Decoration only (`aria-hidden`);
+ * a headline, a few promises and a client's sample week. Decoration only (`aria-hidden`);
  * hidden on narrow screens, where the form fills the page.
  */
 interface Props {
@@ -12,10 +12,10 @@ interface Props {
 const {title, points} = Astro.props;
 
 const day = [
-  {time: '09:00', label: 'Intro call', who: '1:1 · 30 min', tag: 4},
-  {time: '10:30', label: 'Portfolio review', who: '1:1 · 45 min', tag: 2},
-  {time: '13:00', label: 'Group workshop', who: '6 of 8 seats', tag: 5},
-  {time: '16:00', label: 'Coaching session', who: 'Paid · 60 min', tag: 1},
+  {time: 'Mon', label: 'Intro call', who: '9:00 AM · 30 min', tag: 4},
+  {time: 'Tue', label: 'Portfolio review', who: '10:30 AM · 45 min', tag: 2},
+  {time: 'Thu', label: 'Group workshop', who: '1:00 PM · 2 h', tag: 5},
+  {time: 'Fri', label: 'Coaching session', who: '4:00 PM · 1 h', tag: 1},
 ];
 ---
 
@@ -26,7 +26,7 @@ const day = [
   </ul>
   <div class="auth-day">
     <div class="auth-day-head">
-      <span>Today</span>
+      <span>This week</span>
       <span class="auth-day-count">4 bookings</span>
     </div>
     <ol class="auth-day-list">

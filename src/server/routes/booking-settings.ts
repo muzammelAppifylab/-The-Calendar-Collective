@@ -20,6 +20,7 @@ import {OWNER_EMAIL_PROBLEMS} from '../email-status';
 import {PERMISSIONS} from '../permissions';
 import {setRatingEmail} from '../ratings';
 import {requireReadOr} from '../read-access';
+import {videoRoom} from '../recordings';
 
 /**
  * Site-wide booking settings (one row in `platform_settings`).
@@ -37,6 +38,7 @@ import {requireReadOr} from '../read-access';
  *   GET /site-api/booking-settings/extras   whoever is signed in: {on: ['events', …]}, the bigger tools the dashboard shows (src/lib/extras.ts)
  *   PUT /site-api/booking-settings/extras   `site:booking:settings`: {name, on}: one of them
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
+ *   GET /site-api/booking-settings/video      who edits a service: {room: 'ok' | 'full' | 'off' | null}, whether a recording could be saved
  *   GET /site-api/booking-settings/translations/:language   the same readers: our texts in it, and the owner's corrections
  *   PUT /site-api/booking-settings/translations   `site:booking:settings`: {language, key, text}: one of them corrected (null = ours again)
  *
@@ -310,6 +312,13 @@ export const bookingSettingsRoutes = new Hono()
     // Null: no Site Key here, or the platform didn't answer. Unknown is never shown as "not set up".
     // `available` alone is true without a package too: `blocked` says what is missing (src/platform/meetings.ts).
     return c.json({available: usage?.ok ? usage.data.available && !usage.data.blocked : null});
+  })
+
+  // Whether a recording could be saved as a video now (cached for 5 minutes, never the hours themselves): said in a service's
+  // form beside "Record the meeting". Null: unknown, and nothing is said.
+  .get('/video', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({room: await videoRoom(c.req.url)});
   })
 
   // Our texts in one language, with the English they come from: read when "Correct a text" is opened.

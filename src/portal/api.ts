@@ -16,7 +16,9 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly fields: Record<string, string> = {}
+    readonly fields: Record<string, string> = {},
+    /** The answer's `error`, where a screen does something about one of them. */
+    readonly code: string = ''
   ) {
     super(message);
   }
@@ -26,8 +28,8 @@ export class ApiError extends Error {
 export async function read<T>(response: Promise<Response>): Promise<T> {
   const res = await response;
   const body = (await res.json().catch(() => null)) as
-    | (T & {message?: string; fields?: Record<string, string>})
+    | (T & {error?: string; message?: string; fields?: Record<string, string>})
     | null;
-  if (!res.ok) throw new ApiError(body?.message ?? `Request failed (${res.status})`, res.status, body?.fields);
+  if (!res.ok) throw new ApiError(body?.message ?? `Request failed (${res.status})`, res.status, body?.fields, body?.error);
   return body as T;
 }

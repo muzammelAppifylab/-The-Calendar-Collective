@@ -23,7 +23,7 @@ after comparing with EzyCourse.
 | 🟥 Needs work in EzyStudio first (one-click Google and Outlook calendars, refunds and more) | 17 |
 | ⬜ Left out: not a fit | 4 |
 
-The automatic tests pass, except two that compare folder paths and fail on Windows only. **It has not run on a real site yet:** a real payment, email, online meeting and
+The automatic tests pass. **It has not run on a real site yet:** a real payment, email, online meeting and
 Google calendar still need a try.
 
 **Jump to:** [the big chart](#the-big-chart) · [17 more options](#new-17-more-options) · [all 147 features](#all-147-features)
@@ -87,19 +87,19 @@ Each one is off, or changes nothing, until somebody uses it.
 | # | Option | What it does |
 | --- | --- | --- |
 | 1 | Duplicate a service | Makes a draft copy with its hours, questions, prices and emails |
-| 2 | Pause bookings | Stops new bookings on a service for a while, with your own message. Bookings already made stay |
-| 3 | More bulk actions | Approve, decline or cancel many bookings at once |
-| 4 | Count weekdays only | "5 days ahead" can skip Saturday and Sunday |
+| 2 | Pause bookings | Stops new bookings on a service for a while, with your own message and a day to start again by itself. Bookings already made stay |
+| 3 | More bulk actions | Approve, decline or cancel many bookings at once. Pause, publish or delete many services at once |
+| 4 | Count weekdays only | "5 days ahead" can mean 5 weekdays, Monday to Friday |
 | 5 | More poll choices | One time each, a limit on answers, "None of these", and booking the best time when voting ends |
 | 6 | Give a time from the waiting list | Staff book a waiting client in one step |
-| 7 | Send a test email | An automation's email goes to you first |
+| 7 | Send a test email | An automation's email, a booking email or news goes to you first, as clients will see it |
 | 8 | Cancel without an email | Staff choose if the client is told |
-| 9 | Filters for services | Find services by host, status, length or place |
-| 10 | Bold, lists and links in descriptions | With a small toolbar |
-| 11 | Services for members only | Only people with a membership you choose can book |
+| 9 | Filters for services | In the dashboard: find services by host, length, place, or paused |
+| 10 | Bold, lists and links in descriptions | With a small toolbar, for services, events and packages |
+| 11 | Services for members only | Only people with a membership you choose can book. Others see how to join, at `/memberships/` |
 | 12 | Visits included in a membership | Every visit, or a number of visits each billing period |
 | 13 | Approve first, then pay | The client pays only after the host says yes |
-| 14 | Record online meetings | Staff save the recording, and the client can watch it if you allow that |
+| 14 | Record online meetings | Staff are told when a recording is ready to save. The client can watch it if you allow that |
 | 15 | Map for an address | The map loads only when the client presses "Show map" |
 | 16 | Automations that change contacts | Add to a list, take off a list, move a deal, or set a reminder |
 | 17 | Calendar for clients | "Your bookings" as a month |
@@ -109,6 +109,25 @@ Good to know:
 - A recording must be saved by staff within 30 days, and uses the EzyStudio plan's video hours.
 - Members-only services and included visits work with memberships sold through EzyStudio's own payments.
 - "Approve first, then pay" was tested with test payments only, not yet with PayPal or Ezypay.
+
+## Where things are in the dashboard
+
+| Screen | What you do there |
+| --- | --- |
+| **Overview** | See what needs an answer, what is next, and a set-up list you can hide |
+| **Bookings** | A list by tab (upcoming, requests, unpaid, past, cancelled) or a calendar. Click a booking to see it, move it or cancel it |
+| **Contacts** | Clients and companies |
+| **Payments** | Who takes the payment, payment links, packages and coupons |
+| **Analytics** | Bookings, cancellations, no-shows, busy times and ratings |
+| **Appointments** | Services, events, templates, question forms and meeting polls |
+| **Availability** | Working hours, time off and connected calendars |
+| **Emails** | Every email a booking sends, in the order it happens. Turn some off, or add your own |
+| **Your page** | One public page for each host |
+| **Booking settings** | General, Look, Words and languages, and More tools |
+| **Users, Roles, Activity** | Who can sign in, what they may do, and who did what |
+
+A tool you turn off under More tools disappears from the menus; nothing is deleted. The website's menu shows Events,
+Packages and Memberships only when there is something on them.
 
 ## All 147 features
 

@@ -724,17 +724,6 @@
   font-size: 0.8125rem;
 }
 
-/* The duration is the summary's one italic flourish ("30 min"). */
-.fact-duration {
-  font-family: var(--font-display);
-  font-style: italic;
-  font-size: 1.0625rem;
-}
-
-.fact-price {
-  font-weight: 600;
-}
-
 /* Chosen slot, shown once picked. */
 .summary-when {
   display: grid;
@@ -800,9 +789,8 @@
 
 /* ------------------------------------------------------ status badges -- */
 
-/* Dot + icon + word, never colour alone:
+/* Icon + word, never colour alone:
    <span class="booking-status" data-status="confirmed">
-     <span class="booking-status-dot" aria-hidden="true"></span>
      <svg class="booking-status-icon" aria-hidden="true">…</svg> Confirmed
    </span>
    data-status: confirmed | pending | cancelled | no-show */
@@ -821,14 +809,6 @@
   font-weight: 500;
   line-height: 1.2;
   white-space: nowrap;
-}
-
-.booking-status-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .booking-status-icon {
@@ -1196,6 +1176,14 @@
 @container (min-width: 640px) {
   .ms-embed-body {
     grid-template-columns: 1fr minmax(200px, 260px);
+  }
+}
+
+/* Under the calendar, all the times: the frame scrolls, not a box in it. */
+@container (max-width: 639.98px) {
+  .ms-embed-body .slots.is-scroll {
+    max-height: none;
+    overflow: visible;
   }
 }
 

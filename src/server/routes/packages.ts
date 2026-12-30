@@ -3,6 +3,7 @@ import {createMiddleware} from 'hono/factory';
 import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
+import {joinPath, MEMBER_LIMITS, plansOf} from '../../lib/members';
 import {type BoughtDetail, type BoughtPackage, type EntryKind, type Money, type MyPackage, type PackageAdmin, type PackageInput, type PackageOffer, packageState, SALE_LIMITS as L, type ValidUnit} from '../../lib/sales';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
@@ -12,10 +13,13 @@ import {maskEmail} from '../booking-queries';
 import {can} from '../can';
 import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
+import {closedPackages} from '../member-booking';
 import {packagesFor} from '../packages';
 import {sellingCatalogue} from '../payments/settings';
+import {isPaused, notPaused} from '../paused';
 import {PERMISSIONS} from '../permissions';
 import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
+import {clearSiteMenu} from '../site-menu';
 import {clearAppointmentCaches} from './appointments';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
 import {gatewayBody, saleItem, saleSelect} from './pay-links';
@@ -25,7 +29,7 @@ import {textsOf} from '../../lib/own-texts';
  * Packages: visits paid for in advance (docs/API.md, src/server/packages.ts).
  *
  *   GET  /site-api/packages                      PUBLIC: what is on sale
- *   GET  /site-api/packages/mine                 the viewer's own; `?appointment=<slug>`: the ones that can pay for it
+ *   GET  /site-api/packages/mine                 the viewer's own, and `closed`: those on sale they could book nothing with (members only); `?appointment=<slug>`: the ones that can pay for it
  *   GET  /site-api/packages/payment?checkout=    the viewer's own payment, asked about where the money is
  *   GET  /site-api/packages/payment/status?checkout=   the recorded status only
  *   POST /site-api/packages/:id/checkout         {gateway?}: buys one; needs an account
@@ -41,10 +45,9 @@ import {textsOf} from '../../lib/own-texts';
  */
 const PAGE = 20;
 
-async function pricesNow(c: Context, db: PrismaClient): Promise<Map<string, Money>> {
-  const catalogue = await sellingCatalogue(db, c.req.url);
-  return new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
-}
+type Selling = Awaited<ReturnType<typeof sellingCatalogue>>;
+const pricesIn = (catalogue: Selling): Map<string, Money> => new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
+const pricesNow = async (c: Context, db: PrismaClient): Promise<Map<string, Money>> => pricesIn(await sellingCatalogue(db, c.req.url));
 
 /** Bought, or perhaps being paid for right now: what the package holds stays as the buyer saw it. */
 const inUse = () => ({OR: [{status: {in: ['PAID', 'REFUNDED']}}, {createdAt: {gt: new Date(Date.now() - 2 * 86_400_000)}}]});
@@ -102,7 +105,7 @@ const correctBody = validator('json', (value, c) => {
 });
 
 /** Every service's page says whether a package covers it. */
-const clearServices = (db: PrismaClient, ids: readonly number[]) => (ids.length ? clearAppointmentCaches(db, {id: {in: [...ids]}}) : Promise.resolve());
+const clearServices = (db: PrismaClient, ids: readonly number[]) => Promise.all([clearSiteMenu(), ids.length ? clearAppointmentCaches(db, {id: {in: [...ids]}}) : null]);
 
 async function adminRows(c: Context, db: PrismaClient, id?: number): Promise<PackageAdmin[]> {
   const [rows, prices] = await Promise.all([
@@ -112,7 +115,7 @@ async function adminRows(c: Context, db: PrismaClient, id?: number): Promise<Pac
       take: L.packages,
       select: {
         id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true, onSale: true,
-        services: {select: {appointment: {select: {id: true, title: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+        services: {select: {appointment: {select: {id: true, title: true, status: true, paused: true, pausedUntil: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
         _count: {select: {bought: {where: {refundedAt: null}}, sales: {where: inUse()}}},
       },
     }),
@@ -122,7 +125,8 @@ async function adminRows(c: Context, db: PrismaClient, id?: number): Promise<Pac
     ...p,
     validUnit: p.validUnit as ValidUnit,
     price: prices.get(p.priceKey) ?? null,
-    services: services.map(s => s.appointment),
+    services: services.map(({appointment: a}) => ({id: a.id, title: a.title})),
+    closed: !services.some(({appointment: a}) => a.status === 'LIVE' && !isPaused(a)),
     serviceIds: services.map(s => s.appointment.id),
     sold: _count.bought,
     locked: _count.sales > 0,
@@ -150,21 +154,26 @@ async function boughtOf(c: Context, db: PrismaClient, rows: BoughtRow[]): Promis
 export const packageRoutes = new Hono()
   .get('/', withDb, async c => {
     const db = c.var.db;
-    const [rows, prices] = await Promise.all([
+    const [rows, catalogue] = await Promise.all([
       db.package.findMany({
-        where: {onSale: true, services: {some: {appointment: {status: 'LIVE'}}}},
+        where: {onSale: true, services: {some: {appointment: {status: 'LIVE', ...notPaused()}}}},
         orderBy: {id: 'asc'},
         take: L.packages,
         select: {
           id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
-          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true, membersOnly: true, memberPlans: true, paused: true, pausedUntil: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
         },
       }),
-      pricesNow(c, db),
+      sellingCatalogue(db, c.req.url),
     ]);
+    // Packages are on sale, but what they cost can't be read for a moment: never "there are none".
+    if (rows.length && !catalogue.ok && !catalogue.unset) return c.json(problem('payments_unavailable', answerIn(c)('err.sale.cant')), 503);
+    const prices = pricesIn(catalogue);
     const items = rows.flatMap(({priceKey, services, ...p}): PackageOffer[] => {
       const price = prices.get(priceKey);
-      return price ? [{...p, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null}))}] : [];
+      const plans = [...new Map(services.flatMap(s => plansOf(s.appointment.memberPlans)).map(m => [m.key, m])).values()].slice(0, MEMBER_LIMITS.plans);
+      const members = services.every(s => s.appointment.membersOnly) ? {members: {plans: plans.map(m => m.name), keys: plans.map(m => m.key)}} : {};
+      return price ? [{...p, ...members, validUnit: p.validUnit as ValidUnit, price, services: services.map(({appointment: a}) => ({title: a.title, ...textsOf(a.texts, ['title']), slug: a.visibility === 'PUBLIC' ? a.slug : null, paused: isPaused(a)}))}] : [];
     });
     return c.json({items});
   })
@@ -176,8 +185,11 @@ export const packageRoutes = new Hono()
     const slug = c.req.query('appointment');
     if (slug !== undefined) return c.json({usable: await packagesFor(db, me, slug.slice(0, 120))});
     // What ran out long ago isn't news any more.
-    const rows = await db.clientPackage.findMany({where: {userId: me, expiresAt: {gt: new Date(Date.now() - 90 * 86_400_000)}}, orderBy: {id: 'desc'}, take: 50, select: minePackage});
-    return c.json({items: rows.map(mineOf)});
+    const [rows, closed] = await Promise.all([
+      db.clientPackage.findMany({where: {userId: me, expiresAt: {gt: new Date(Date.now() - 90 * 86_400_000)}}, orderBy: {id: 'desc'}, take: 50, select: minePackage}),
+      closedPackages(db, c.var.viewer),
+    ]);
+    return c.json({items: rows.map(mineOf), closed});
   })
 
   .get('/payment', withViewer, requireAuth, withDb, async c => {
@@ -204,10 +216,12 @@ export const packageRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage', account: me})) return tooMany(c);
-    const found = id ? await db.package.findFirst({where: {id, onSale: true, services: {some: {appointment: {status: 'LIVE'}}}}, select: {id: true, name: true, priceKey: true}}) : null;
+    const found = id ? await db.package.findFirst({where: {id, onSale: true, services: {some: {appointment: {status: 'LIVE', ...notPaused()}}}}, select: {id: true, name: true, priceKey: true}}) : null;
     if (!found) return c.json(problem('not_found', answerIn(c)('err.sale.package')), 404);
     // Paid in another window a moment ago: said, not charged again.
     if (await confirmOpenSales(c, db, {packageId: found.id, userId: me})) return c.json(problem('package_paid', answerIn(c)('err.sale.bought')), 409);
+    // Everything in it is for members, and they aren't one: every visit would be refused.
+    if ((await closedPackages(db, viewer, Prisma.sql`p."id" = ${found.id}`)).length) return c.json({...problem('members_only', answerIn(c)('err.sale.members')), join: joinPath([], '/packages/')}, 403);
     const way = await wayToPay(c, db, found.priceKey, c.req.valid('json').gateway);
     if (way instanceof Response) return way;
     const saleId = await db.$transaction(async tx => {

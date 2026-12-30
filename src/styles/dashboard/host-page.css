@@ -34,7 +34,7 @@
   }
 
   .screen-profile .profile-preview .host-preview {
-    max-height: calc(100vh - 220px);
+    max-height: max(12rem, calc(100vh - 300px));
     overflow: auto;
   }
 }
@@ -43,6 +43,16 @@
   .screen-profile .profile-layout {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.profile-unsaved {
+  margin-inline-end: auto;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.screen-profile .profile-preview .notice-box {
+  margin-top: var(--space-4);
 }
 
 /* The panel's own frame is in book-page.css, which the dashboard doesn't load. `:where`: the look chosen still wins. */
@@ -69,12 +79,16 @@
 
 .host-preview .host-name {
   font-size: 1.375rem;
-  overflow-wrap: anywhere;
 }
 
-.host-preview .host-bio p {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
+/* Narrower than the page itself: cards still show side by side. */
+.host-preview .host-panel[data-layout='GRID'] .host-list {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.host-preview .host-panel[data-layout='GRID'] .host-link {
+  padding: var(--space-3);
 }
 
 /* A `.field`'s inputs are as wide as it is: the hidden file input would make the page scroll sideways. */

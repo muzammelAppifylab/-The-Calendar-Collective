@@ -84,7 +84,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       const made = await booked();
       const leaving = (await admin.get(`/site-api/bookings/admin/leaving/${saraId}`)).json;
       expect(leaving).toMatchObject({upcoming: 1, next: [{id: made, name: 'Maria Lopez', title: 'Haircut'}], services: [{id, title: 'Haircut'}]});
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0, recordings: 0, waiting: 0});
       // The public view is cached by now: suspending must clear it.
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
 
@@ -92,7 +92,7 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(404);
       expect((await visitor().get(`/site-api/appointments/haircut/slots?from=${today()}&to=${today()}&tz=UTC`)).status).toBe(404);
       expect((await book(visitor(), {email: 'new@example.test', start: slot(12)})).status).toBe(404);
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 1, requests: 0});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 1, requests: 0, recordings: 0, waiting: 0});
       expect(((await admin.get('/site-api/bookings/admin?when=all&needs=host')).json.items as {id: number}[]).map(b => b.id)).toEqual([made]);
       expect(((await admin.get(`/site-api/bookings/admin?hostId=${bobId}`)).json.items as unknown[])).toHaveLength(0);
       const services = (await admin.get('/site-api/bookings/admin/services')).json.items as {title: string}[];
@@ -103,10 +103,18 @@ describe.skipIf(!DATABASE_URL)('everyday booking cases (integration, real Postgr
       expect([stays.status, stays.json.message]).toEqual([422, 'This booking’s host no longer has an active account. Hand it to somebody else.']);
       expect((await admin.post(`/site-api/bookings/admin/${made}/move`, {hostId: bobId})).status).toBe(200);
       expect((await row(made)).hostId).toBe(bobId);
-      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0});
+      expect((await admin.get('/site-api/bookings/admin/attention')).json).toEqual({refunds: 0, hostless: 0, requests: 0, recordings: 0, waiting: 0});
 
       expect((await suspend(saraId, 'active')).status).toBe(200);
       expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
+    });
+
+    it('a host who deletes their account stops taking bookings at once, whatever is cached', async () => {
+      await make();
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(200);
+      expect((await sara.post('/site-api/auth/delete-account', {password: 'a long test passphrase', confirm: 'DELETE'})).status).toBe(200);
+      expect((await visitor().get('/site-api/appointments/haircut')).status).toBe(404);
+      expect((await book(visitor())).status).toBe(404);
     });
 
     it('their bookings are listed soonest first', async () => {

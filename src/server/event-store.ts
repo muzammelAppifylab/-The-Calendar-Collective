@@ -33,6 +33,7 @@ import {bookingsMeanwhile} from './event-hosts';
 import {BINDS, takenSeats} from './events';
 import {sellingCatalogue} from './payments/settings';
 import {maxPerSale} from './sale-checkout';
+import {clearSiteMenu} from './site-menu';
 import {dateIn, isCalendarDate, isTimeZone, timeIn, zonedToUtc} from './slots';
 
 /** What the pages and the dashboard read of events, and the form staff save, checked. Seats are taken in events.ts. */
@@ -40,7 +41,7 @@ import {dateIn, isCalendarDate, isTimeZone, timeIn, zonedToUtc} from './slots';
 const PUBLIC_KEY = 'events:public';
 const PUBLIC_TTL = 300;
 /** After every change of an event: the public list is read anew. */
-export const clearEvents = () => cache.del(PUBLIC_KEY);
+export const clearEvents = () => Promise.all([cache.del(PUBLIC_KEY), clearSiteMenu()]);
 
 const placeOf = (e: {placeKind: string; placeValue: string}): EventPlace => ({kind: e.placeKind as PlaceKind, text: e.placeKind === 'ADDRESS' ? e.placeValue : null});
 type Dates = {startsAt: Date; endsAt: Date; timezone: string};

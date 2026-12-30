@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'Inbegrepen in uw lidmaatschap.',
 
   'mail.where': 'Waar: {place}',
+  'mail.map': 'Openen in kaarten: {link}',
   'mail.whereAsk': 'Waar: op locatie (uw {@host} laat u weten waar).',
   'mail.callHost': 'Telefoon: bel uw {@host} op {number}.',
   'mail.hostCallsOn': 'Telefoon: uw {@host} belt u op uw nummer dat eindigt op {digits}.',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Bevestigd: {title}',
   'mail.confirmed': 'Uw boeking is bevestigd.',
+  'mail.confirmed.list': 'We hebben deze tijd voor u gekozen omdat u op de wachtlijst stond.',
   'mail.calendar': 'Aan uw agenda toevoegen (Apple, Outlook)',
   'mail.change.both': 'Wilt u annuleren of verzetten? Gebruik de link in deze e-mail ({window}).',
   'mail.change.cancel': 'Wilt u annuleren? Gebruik de link in deze e-mail ({window}).',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'Aanvraag verstuurd: {title}',
   'mail.requested': 'Uw {@host} heeft uw aanvraag ontvangen. Er is nog niets geboekt: u krijgt een e-mail zodra er antwoord is.',
+  'mail.requestedPay': 'Na akkoord krijgt u een link om te betalen. De boeking is rond zodra u hebt betaald.',
   'mail.offered': 'Tijden die u hebt voorgesteld:',
   'mail.takeBack': 'Toch niet? Trek de aanvraag in met de link in deze e-mail.',
   'mail.notBooked.subject': 'Niet geboekt: {title}',
@@ -53,6 +56,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'Akkoord: betaal om {title} te bevestigen',
   'mail.toPay': 'Goed nieuws: uw {@host} heeft uw aanvraag goedgekeurd. De boeking is rond zodra u hebt betaald. Betaal met de link in deze e-mail.',
   'mail.payBy': 'Betaal vóór {when}. Daarna is de tijd weer vrij voor anderen.',
+  'mail.payPrice': 'Te betalen: {amount}',
+  'mail.payRemind.subject': 'Nog te betalen: {title}',
+  'mail.payRemind': 'Uw aanvraag is goedgekeurd, maar nog niet betaald. Er is dus nog niets geboekt. Betaal met de link in deze e-mail.',
   'mail.notPaid': 'Uw {@host} heeft uw aanvraag voor {title} op {when} goedgekeurd, maar er is niet op tijd betaald.',
 
   'mail.cancelled.subject': 'Geannuleerd: {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'Uw boeking: {title}',
   'mail.linkAgain': 'Hier is de link naar uw boeking nog een keer.',
+  'mail.recording.subject': 'De opname van {title} is klaar',
+  'mail.recording': 'De opname van uw online afspraak {title} op {when} is klaar om te bekijken.',
   'mail.find.subject': {one: 'De link naar uw boeking', other: 'De links naar uw boekingen'},
   'mail.find': {
     one: 'U hebt om de link naar uw boeking gevraagd. Open hem om de boeking te bekijken en te wijzigen.',

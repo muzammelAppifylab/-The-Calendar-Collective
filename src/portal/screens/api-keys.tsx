@@ -8,7 +8,7 @@ import {bookingApi} from '../booking-api';
 import {copyText} from '../booking-shared';
 import {apiKeysQuery} from '../queries';
 import {ago, when} from '../shared';
-import {Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FormGroup, PageHeader, RadioCards, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
+import {Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FormGroup, Menu, PageHeader, RadioCards, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * The "API keys" tab of `/dashboard/webhooks` (holders of `manageApiKeys`: nobody by default, the owner always): keys
@@ -16,10 +16,13 @@ import {Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Fie
  */
 
 const REACH: Record<ApiReach, {title: string; description: string}> = {
-  read: {title: 'Read', description: 'See services, free times and bookings, with clients’ names and email addresses as you see them.'},
+  read: {title: 'Read only', description: 'See services, free times and bookings, with clients’ names and email addresses as you see them.'},
   book: {title: 'Read and book', description: 'Also book, move and cancel for clients, and mark no-shows.'},
   all: {title: 'Everything', description: 'Also see contacts and erase a client’s details for good.'},
 };
+
+/** The last day a key works, with its year: it can be next year. */
+const dayOf = (iso: string) => new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric'}).format(new Date(iso));
 
 const LASTS = [{value: '', label: 'Until I remove it'}, ...L.days.map(days => ({value: String(days), label: days === 365 ? '1 year' : `${days} days`}))];
 
@@ -183,7 +186,7 @@ export function ApiKeys({frame}: {frame: (children: ReactNode) => ReactNode}) {
 
   const ask = (key: ApiKeyItem) =>
     void confirm({
-      title: `Remove the key "${key.name}"?`,
+      title: `Remove the key “${key.name}”?`,
       body: 'It stops working at once, and what uses it can’t reach this site any more. There is no undo: you would make a new one.',
       confirmLabel: 'Remove key',
       pendingLabel: 'Removing…',
@@ -201,7 +204,7 @@ export function ApiKeys({frame}: {frame: (children: ReactNode) => ReactNode}) {
         </span>
       ),
     },
-    {key: 'reach', header: 'May', cell: k => REACH[k.reach].title},
+    {key: 'reach', header: 'Can', cell: k => REACH[k.reach].title},
     {key: 'owner', header: 'Acts as', hideOnMobile: true, cell: k => (k.mine ? 'You' : k.owner)},
     {key: 'used', header: 'Last used', width: 'shrink', cell: k => (k.lastUsedAt ? <span title={when(k.lastUsedAt)}>{ago(k.lastUsedAt)}</span> : 'Never')},
     {
@@ -209,17 +212,13 @@ export function ApiKeys({frame}: {frame: (children: ReactNode) => ReactNode}) {
       header: 'Works until',
       width: 'shrink',
       hideOnMobile: true,
-      cell: k => (expired(k) ? <StatusBadge tone="danger">Expired</StatusBadge> : k.expiresAt ? when(k.expiresAt) : 'No end date'),
+      cell: k => (expired(k) ? <StatusBadge tone="danger">Expired</StatusBadge> : k.expiresAt ? dayOf(k.expiresAt) : 'No end date'),
     },
     {
       key: 'actions',
       header: 'Actions',
       actions: true,
-      cell: k => (
-        <Button size="sm" variant="ghost" icon="trash" onClick={() => ask(k)} aria-label={`Remove the key ${k.name}`}>
-          Remove
-        </Button>
-      ),
+      cell: k => <Menu label={`Actions for the key ${k.name}`} items={[{label: 'Remove', icon: 'trash', danger: true, onSelect: () => ask(k)}]} />,
     },
   ];
 

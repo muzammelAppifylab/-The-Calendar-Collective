@@ -20,13 +20,13 @@ const MINUTE = 60_000;
 /** Can be one of a chain: one-to-one with one host, free, booked at once. */
 export const combinable = (a: LiveAppointment): boolean => isPlain(a) && !isPooled(a) && !a.hostGone && a.hostId !== null;
 
-/** The services a client may add to `a` now, in the owner's order. `fresh`: for a booking (`loadBookableAppointment`). */
+/** The services a client may add to `a` now, in the owner's order. One that asks for a sign-in only where `a` asks for it too. `fresh`: for a booking (`loadBookableAppointment`). */
 export async function extrasOf(db: PrismaClient, a: LiveAppointment, fresh = false): Promise<LiveAppointment[]> {
   const ids = (a.combos ?? []).slice(0, COMBOS_MAX);
   if (!ids.length || !combinable(a)) return [];
   const rows = await db.appointment.findMany({where: {id: {in: ids}, status: 'LIVE'}, select: {slug: true}, take: COMBOS_MAX});
   const found = await Promise.all(rows.map(r => (fresh ? loadBookableAppointment(db, r.slug) : loadLiveAppointment(db, r.slug))));
-  return ids.flatMap(id => found.filter((x): x is LiveAppointment => x?.id === id && !x.paused && combinable(x) && hostKeyOf(x) === hostKeyOf(a) && x.requireAccount === a.requireAccount && sameMembers(x.members, a.members)));
+  return ids.flatMap(id => found.filter((x): x is LiveAppointment => x?.id === id && !x.paused && combinable(x) && hostKeyOf(x) === hostKeyOf(a) && (a.requireAccount || !x.requireAccount) && sameMembers(x.members, a.members)));
 }
 
 export const comboViews = (extras: readonly LiveAppointment[]): ComboService[] => extras.map(x => ({slug: x.slug, title: x.title, durationMin: x.durationMin, ...textsOf(x.texts, ['title'])}));

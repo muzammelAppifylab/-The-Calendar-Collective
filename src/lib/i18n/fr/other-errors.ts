@@ -8,7 +8,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.chosen': 'Un créneau a déjà été choisi.',
   'err.poll.over': 'Ce sondage n’accepte plus de réponses.',
   'err.poll.changed': 'Les créneaux ont changé. Rechargez la page et choisissez à nouveau.',
-  'err.poll.other': 'Une réponse a déjà été donnée avec cette adresse. Pour la modifier, utilisez le navigateur dans lequel elle a été envoyée.',
+  'err.poll.other': 'Une réponse a déjà été donnée avec cette adresse. Pour la modifier, utilisez son propre lien ou le navigateur dans lequel elle a été envoyée.',
   'err.poll.full': 'Ce sondage a déjà {max} réponses, le maximum possible.',
   'err.poll.one': 'Choisissez un seul créneau.',
   'err.poll.again': 'Rechargez la page et répondez à nouveau.',
@@ -29,6 +29,7 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Ce forfait n’est pas en vente.',
   'err.sale.none': 'Ce paiement est introuvable.',
   'err.sale.bought': 'Vous venez d’acheter ce forfait. Rechargez la page pour le voir.',
+  'err.sale.members': 'Ce forfait est réservé aux membres. Abonnez-vous d’abord, puis achetez-le.',
 
   'err.talk.gone': 'Cette page ne fonctionne plus. Refaites une demande depuis la page de réservation.',
   'err.wait.gone': 'Vous n’êtes plus sur cette liste d’attente.',

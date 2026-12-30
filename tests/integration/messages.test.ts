@@ -147,7 +147,7 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
       };
       expect(await wrong({conditions: [{kind: 'price', is: 'paid'}, {kind: 'visit', is: 'first'}, {kind: 'not_coming'}, {kind: 'not_rebooked'}]})).toContain('At most 3');
       expect(await wrong({conditions: [{kind: 'not_coming'}, {kind: 'not_coming'}]})).toContain('once');
-      expect(await wrong({conditions: [{kind: 'answer', questionId: a.questions[0].id, value: 'x'}]})).toContain('one service');
+      expect(await wrong({conditions: [{kind: 'answer', questionId: a.questions[0].id, value: 'x'}]})).toContain('one appointment');
       expect(await wrong({conditions: [{kind: 'service', ids: [99999]}]})).toContain('gone');
       expect(await wrong({appointmentId: a.id, conditions: [{kind: 'answer', questionId: 99999, value: 'x'}]})).toContain('question');
       expect(await wrong({conditions: 'x'})).toContain('list');
@@ -198,7 +198,7 @@ describe.skipIf(!DATABASE_URL)('messages (integration, real Postgres)', () => {
       const made = await add(admin, over);
       await book({phone: '+442079460000', location: 0, answers: {[a.questions[0].id]: 'second@example.test'}});
       const mail = mails('Desk', 'desk@example.test')[0]!;
-      expect(mail.text).toBe('Maria Lopez Phone: call the guest. [hidden]');
+      expect(mail.text).toBe('Maria Lopez Phone: call the client. [hidden]');
       expect(mail.key).toMatch(/-address$/);
       // The owner may see addresses: saved by them, the desk gets the answer and the number.
       expect((await owner.request('PATCH', `/site-api/automations/${made.id}`, {body: over.body})).status).toBe(200);

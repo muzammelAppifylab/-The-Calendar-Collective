@@ -151,7 +151,7 @@ describe.skipIf(!DATABASE_URL)('safer booking (integration, real Postgres)', () 
       await book({start: slot(10, 3)});
       const {id} = await last();
       const reminders = () => emails.filter(e => e.subject === 'Still waiting for your answer: Intro call');
-      expect(emails.find(e => e.subject === 'New request: Intro call')!.text).toContain('/dashboard/bookings?needs=answer');
+      expect(emails.find(e => e.subject === 'New request: Intro call')!.text).toContain(`/dashboard/bookings?booking=${id}`);
       await runBookingCleanup(db);
       expect(reminders()).toHaveLength(0);
       const from = (created: number, ends: number) => db.booking.update({where: {id}, data: {createdAt: new Date(Date.now() - created * 3_600_000), holdExpiresAt: new Date(Date.now() + ends * 3_600_000)}});
@@ -165,7 +165,7 @@ describe.skipIf(!DATABASE_URL)('safer booking (integration, real Postgres)', () 
       await Promise.all([runBookingCleanup(db), runBookingCleanup(db)]);
       expect(reminders()).toHaveLength(1);
       expect(reminders()[0]!.text).toContain('Maria Lopez');
-      expect(reminders()[0]!.text).toContain('/dashboard/bookings?needs=answer');
+      expect(reminders()[0]!.text).toContain(`/dashboard/bookings?booking=${id}`);
       await runBookingCleanup(db);
       expect(reminders()).toHaveLength(1);
     });

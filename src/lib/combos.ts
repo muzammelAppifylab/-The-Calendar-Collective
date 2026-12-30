@@ -1,5 +1,6 @@
 /** Services a client may add to a booking, done one after the other. Shared by the booking page, the dashboard and the server. */
 
+import type {MemberRules} from './members';
 import type {OwnTexts} from './own-texts';
 
 /** Other services one service may be combined with. */
@@ -21,6 +22,10 @@ export interface ComboChoice {
   durationMin: number;
   /** Not published yet: clients can't add it until it is. */
   live: boolean;
+  /** Clients sign in to book it. */
+  requireAccount: boolean;
+  /** Whom it is for, when only for members. */
+  members: MemberRules | null;
 }
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;

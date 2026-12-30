@@ -104,6 +104,12 @@ const serviceOut = (s: StaffService) => ({
   id: s.id,
   slug: s.slug,
   title: s.title,
+  /** Clients can't book it now; the key still can. */
+  paused: s.paused,
+  /** Clients need a membership to book it; the key doesn't. */
+  membersOnly: s.membersOnly,
+  /** Clients can join a waiting list when it is full. */
+  waitingList: s.waitingList,
   /** Minutes; the default first. */
   durations: s.durations,
   places: s.locations.map(l => ({position: l.position, kind: l.kind, value: l.value})),
@@ -257,7 +263,7 @@ export const operations = {
     return change(call, id, 'move', 'move', {start: v.start, hostId: v.hostId});
   }),
 
-  cancelBooking: needs('book', async (call, id: unknown, raw: unknown) => change(call, id, 'cancel', 'cancel', {reason: objectOf(raw).reason})),
+  cancelBooking: needs('book', async (call, id: unknown, raw: unknown) => change(call, id, 'cancel', 'cancel', {reason: objectOf(raw).reason, emailClient: objectOf(raw).emailClient})),
 
   markNoShow: needs('book', async (call, id: unknown) => change(call, id, 'no_show', 'no-show')),
 

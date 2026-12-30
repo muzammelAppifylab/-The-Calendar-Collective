@@ -71,9 +71,12 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect([(await guest.get('/site-api/packages')).json.items, (await page()).packages]).toEqual([[], false]);
     const id = await make({onSale: false});
     expect((await guest.get('/site-api/packages')).json.items).toEqual([]);
+    // The website's menu has the link only while there is one.
+    expect((await guest.get('/site-api/site/menu')).json).toMatchObject({events: false, packages: false});
     expect((await buy(id)).status).toBe(404);
     expect((await owner.post(`/site-api/packages/admin/${id}`, body())).status).toBe(200);
-    expect((await guest.get('/site-api/packages')).json.items).toEqual([{id, name: '3 massages', description: 'Cheaper together', visits: 3, validFor: 6, validUnit: 'MONTHS', price: {amountMinor: 5000, currency: 'GBP'}, services: [{title: 'Massage', slug: 'massage'}]}]);
+    expect((await guest.get('/site-api/site/menu')).json).toMatchObject({events: false, packages: true});
+    expect((await guest.get('/site-api/packages')).json.items).toEqual([{id, name: '3 massages', description: 'Cheaper together', visits: 3, validFor: 6, validUnit: 'MONTHS', price: {amountMinor: 5000, currency: 'GBP'}, services: [{title: 'Massage', slug: 'massage', paused: false}]}]);
     expect((await page()).packages).toBe(true);
     expect((await buy(id, guest)).status).toBe(401);
     // A double click: one checkout. Told three times: one package.

@@ -78,6 +78,18 @@ export interface RatingRow {
   count: number;
 }
 
+/** What one client wrote, in Analytics: whoever sees the booking sees this. */
+export interface RatingSaid {
+  id: number;
+  stars: number;
+  comment: string;
+  /** When the visit was. */
+  startsAt: string;
+  service: string;
+  /** null: they left no name. */
+  client: string | null;
+}
+
 /** `GET /site-api/analytics/ratings`: of the visits in these days. */
 export interface RatingReport {
   from: string;
@@ -87,4 +99,6 @@ export interface RatingReport {
   low: number;
   services: RatingRow[];
   hosts: RatingRow[];
+  /** The newest visits a client wrote something about. */
+  said: RatingSaid[];
 }

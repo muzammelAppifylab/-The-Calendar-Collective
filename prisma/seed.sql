@@ -29,25 +29,25 @@ INSERT INTO "appointments" ("type", "title", "tag", "slug", "duration_min", "slo
    'A relaxed 30-minute call to say hello and see how we can help.', 0, 5, 'Europe/London', 60, 240,
    1, 60, NULL, 'LIVE', 0, 0, now(), '[]'),
   ('STANDARD', 'Strategy session (sample)', 3, 'sample-strategy-session', 60, 30, 'ONLINE', NULL,
-   'A focused hour to plan your next steps together.', 5, 10, 'Europe/London', 90, 720,
+   E'A focused hour to plan your next steps together.\n\n**What we cover**\n- Where you are now\n- What to do *first*\n- A short plan you take with you', 5, 10, 'Europe/London', 90, 720,
    1, 1440, 3, 'LIVE', 1, 0, now(), '[60, 90]'),
   ('STANDARD', 'Office visit (sample)', 5, 'sample-office-visit', 45, 45, 'IN_PERSON', '1 Example Street, London',
    'Come and meet the team in person.', 0, 15, 'Europe/London', 30, 1440,
-   3, NULL, NULL, 'DRAFT', 2, 0, now(), '[]')
+   3, NULL, NULL, 'LIVE', 2, 0, now(), '[]')
 ON CONFLICT ("slug") DO NOTHING;
 
 -- Where each sample meets (step 2.4), in order: the intro call online here or by phone (the guest gives a
 -- number), the strategy session online, the office visit in person. Primary key (appointment, position):
 -- safe to run twice.
-INSERT INTO "appointment_locations" ("appointment_id", "position", "kind", "value")
-SELECT a."id", l.position, l.kind, l.value
+INSERT INTO "appointment_locations" ("appointment_id", "position", "kind", "value", "pin_lat", "pin_lng")
+SELECT a."id", l.position, l.kind, l.value, l.lat, l.lng
 FROM "appointments" a
 JOIN (VALUES
-  ('sample-intro-call', 0, 'PLATFORM_MEETING', NULL),
-  ('sample-intro-call', 1, 'PHONE_INVITEE', NULL),
-  ('sample-strategy-session', 0, 'PLATFORM_MEETING', NULL),
-  ('sample-office-visit', 0, 'IN_PERSON', '1 Example Street, London')
-) AS l(slug, position, kind, value) ON l.slug = a."slug"
+  ('sample-intro-call', 0, 'PLATFORM_MEETING', NULL, NULL::numeric, NULL::numeric),
+  ('sample-intro-call', 1, 'PHONE_INVITEE', NULL, NULL, NULL),
+  ('sample-strategy-session', 0, 'PLATFORM_MEETING', NULL, NULL, NULL),
+  ('sample-office-visit', 0, 'IN_PERSON', '1 Example Street, London', 51.507400, -0.127800)
+) AS l(slug, position, kind, value, lat, lng) ON l.slug = a."slug"
 ON CONFLICT DO NOTHING;
 
 -- Weekly hours: Monday to Friday (1-5), written in each appointment's own time zone.
@@ -209,6 +209,20 @@ ON CONFLICT DO NOTHING;
 INSERT INTO "contact_fields" ("name", "kind", "position")
 SELECT 'Birthday', 'date', 0 WHERE NOT EXISTS (SELECT 1 FROM "contact_fields");
 
+-- The strategy session has a waiting list, with one person on it: a time that opens would be kept 2 hours for them. A day far
+-- ahead, and no offer yet: sample data never emails anyone (example.com takes no mail either).
+UPDATE "appointments" SET "wait_min" = 120 WHERE "slug" = 'sample-strategy-session' AND "wait_min" = 0;
+INSERT INTO "waitlist_entries" ("appointment_id", "name", "email", "timezone", "from_date", "until_date")
+SELECT a."id", 'Lee Sample', 'lee.sample@example.com', 'Europe/London', current_date + 60, current_date + 74
+FROM "appointments" a WHERE a."slug" = 'sample-strategy-session'
+ON CONFLICT DO NOTHING;
+
+-- An automation that changes the contact, switched off: after a visit, the client goes on the list of regular clients.
+INSERT INTO "notification_rules" ("appointment_id", "trigger", "offset_min", "recipient", "subject", "body", "active", "position", "action", "updated_at")
+SELECT NULL, 'ended', 0, 'host', '', '', false, 1, jsonb_build_object('kind', 'list_add', 'listId', l."id"), now()
+FROM "contact_lists" l WHERE l."name" = 'Regular clients (sample)'
+  AND NOT EXISTS (SELECT 1 FROM "notification_rules" r WHERE r."action" IS NOT NULL);
+
 -- A free event next month, with a programme and two people coming.
 INSERT INTO "events" ("slug", "title", "description", "starts_at", "ends_at", "timezone", "place_kind", "place_value", "seats", "status", "created_by_id", "updated_at")
 VALUES ('sample-open-evening', 'Open evening (sample)', 'Meet the team, ask your questions and stay for a drink.',
@@ -246,8 +260,8 @@ ON CONFLICT ("slug") DO NOTHING;
 INSERT INTO "appointment_locations" ("appointment_id", "position", "kind")
 SELECT a."id", 0, 'PLATFORM_MEETING' FROM "appointments" a WHERE a."slug" = 'sample-poll-kick-off'
 ON CONFLICT DO NOTHING;
-INSERT INTO "meeting_polls" ("appointment_id", "duration_min", "created_by_id")
-SELECT a."id", 45, 0 FROM "appointments" a WHERE a."slug" = 'sample-poll-kick-off'
+INSERT INTO "meeting_polls" ("appointment_id", "duration_min", "created_by_id", "max_answers")
+SELECT a."id", 45, 0, 10 FROM "appointments" a WHERE a."slug" = 'sample-poll-kick-off'
 ON CONFLICT DO NOTHING;
 INSERT INTO "poll_times" ("poll_id", "starts_at")
 SELECT p."id", date_trunc('day', now()) + t.at

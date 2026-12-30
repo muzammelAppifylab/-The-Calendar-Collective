@@ -122,6 +122,7 @@ answers too (its link is how people reach it, and it books), with `X-Robots-Tag:
   "recorded": false,                             // its online meetings are recorded: say so before they book
   "policyText": "",                              // the owner's cancellation policy, plain text; "" = none
   "paused": false, "pausedText": "",             // true: not taking bookings for now (no times; everything that books answers 409 `paused`), and the owner's words about it
+  "pausedUntil": null,                           // the day it takes bookings again ("YYYY-MM-DD", in `timezone`); null = not said
   "bannerUrl": null,                             // the picture above the page
   "approval": "OFF",                             // when a booking waits for its host ("Requests" below); OFF when it is paid, ALWAYS when it is approved first and paid then
   "approvalNoticeMin": 1440,                     // SHORT_NOTICE: when it starts in less than this many minutes
@@ -180,6 +181,10 @@ host is free (the union); collective only when EVERY active host is (the interse
 is left out until the others catch up. `FIXED_ROTATING`: every fixed host AND at least one of the others is free. Still one query: each host's rows by a `LATERAL` read on
 the GiST index, plus the pool's counts.
 
+### `GET /site-api/site/menu`
+
+Public, the same for everybody: `{events, packages, memberships}`, true while that page has something on it. The website's menu and the sitemap read it. Cached 5 minutes; saving an event or a package clears it.
+
 ### `GET /site-api/services`
 Every service of the business, for `/services/`: `{services: [{slug, title, tag, description, durationOptions, locationKinds,
 capacity, assignment, hosts, priceKeys, lengthPrices, free}]}`. LIVE, PUBLIC appointments whose host is an active user (pooled:
@@ -203,7 +208,7 @@ list: LIVE and `PUBLIC` only (never a draft, an UNLISTED one or one they hid), b
 // 200
 {"host": {"slug": "maria-lopez", "name": "Maria López", "bio": "…", "timezone": "Europe/London",
   "appointments": [{"slug": "intro-call", "title": "Intro call", "tag": 3, "description": "first 200 characters, without formatting",
-    "durationMin": 30, "durationOptions": [30, 60], "locationKinds": ["PLATFORM_MEETING", "IN_PERSON"], "capacity": 1, "free": true}]}}
+    "durationMin": 30, "durationOptions": [30, 60], "locationKinds": ["PLATFORM_MEETING", "IN_PERSON"], "capacity": 1, "free": true, "paused": false, "membersOnly": false}]}}
 // and headline, website, photoUrl, inSearch (false: `X-Robots-Tag: noindex`), accent, layout, border, corners, showDetails, showPrice
 // 404 not_found: unknown or malformed address, no page yet, a page that is off, or a suspended host
 ```
@@ -315,7 +320,11 @@ the one a coupon opened, are written on it). Approved, it is `PENDING_PAYMENT` w
 "New booking", reminders and automations wait for the payment. One paid with a package's visit, of a free length, or approved with
 `{free: true}` is CONFIRMED at once. The payment confirms it as any paid booking's does. Not paid in time: CANCELLED (`payment_timeout`),
 its time, link and coupon free again, the client and the hosts told; a payment that still arrives confirms it when its time is free, else
-it is a refund owed. Taken back by the client, or cancelled by staff (`withdrawn`, `declined`): the same, and money that still arrives is owed back.
+it is a refund owed. The client is reminded once, a day before the deadline or halfway when they have less than two days
+(`bookings.pay_reminded_at`; asked again, by a new deadline or address, once more). While it waits staff may send the link again, correct
+the address, give more time or book it without the payment (`src/server/unpaid.ts`). Leaving the checkout leads back to the request through
+`GET /site-api/bookings/pay-back/:id`: a 303 to its page, by a link the browser that pressed Pay keeps in an http-only cookie, so the
+provider never sees it; any other browser goes to `/book/manage/`. Taken back by the client, or cancelled by staff (`withdrawn`, `declined`): the same, and money that still arrives is owed back.
 
 **Keeping a time** (`holdMin`). `POST /site-api/bookings/hold` `{appointment, start, duration?, hold?}` → `{hold, until}`: the
 time is this browser's until `until`, and `hold` (send it back to move it, and with the booking) is the only proof of it. No
@@ -347,7 +356,7 @@ Only for a free one-to-one service booked at once (no approval, no offering seve
 | `GET /site-api/visits/:token` | the manage link of any of them | `{kind, every, visits: [{title, startsAt, endsAt, timezone, status, current, path, canCancel, canMove}]}`, `path`: each one's own manage page | 404 |
 | `POST /site-api/visits/:token/cancel` | the same | body `{reason?}` → `{ok, cancelled, left}`: all that may still be cancelled, with one email | 404, 409 `too_late`, 429 |
 | `GET /site-api/visits/:token/invite.ics` | the same | one calendar file with all of them | 404 |
-| `GET /site-api/visits/admin/:id`, `POST …/cancel` | `site:booking:read` / `site:booking:manage` (or `_own`) | the same for staff, from a booking they may read; the cancel takes `{reason?, emailClient?}` (as a cancel of one) and is audited `booking_set_cancelled` | 404 |
+| `GET /site-api/visits/admin/:id`, `POST …/cancel` | `site:booking:read` / `site:booking:manage` (or `_own`) | the same for staff, from a booking they may read; `notifies`: cancelling those that are left emails the client by itself (one of their services with `notifyCancelled` is enough, for the client's one email is about them all); the cancel takes `{reason?, emailClient?}` (as a cancel of one) and is audited `booking_set_cancelled` | 404 |
 
 **Blocked people** (below) get `403 not_allowed`, "You can’t book this online. Please contact us instead.", whatever is on the list.
 
@@ -435,7 +444,7 @@ stored, and it only ever travels in emails to the booker. The page reads it from
 | `PUT /site-api/bookings/by-token/:token/guests` | the token | `{guests: string[]}`: the whole list as it should be, ≤ 10 | `{guests: GuestLink[]}`: each guest's own calendar and joining link, to forward (guests are never emailed; who stays keeps their link) | 404, 409 `not_allowed` / `booking_changed`, 422 `fields.guests`, 429 |
 | `GET /site-api/bookings/by-token/:token/invite.ics` | the token, or a guest's | — | `text/calendar` (attachment `booking.ics`), see below | 404 (bad or unknown token, or still unpaid) |
 | `GET /site-api/bookings/by-token/:token/join` | the token, or a guest's | — | `{url, expiresAt}`: a fresh link into THIS booking's meeting (or the host's own `LINK` the booking chose, `expiresAt: null`) | 404; 409 `not_active` (not CONFIRMED) / `no_meeting` / `not_live` (+ `startsAt`, `timezone`); 410 `meeting_over`; 429; 503 `meetings_unavailable` |
-| `POST /site-api/recordings/by-token/:token` | the client's token (never a guest's) | — | `{state, link?}`: the recorded meeting of a CONFIRMED booking that is over, when its room was made with `recordingFor: "CLIENT"`. `state`: `play` (+ `link: {url, expiresAt, kind}`, short-lived, theirs: never keep it), `not_ready`, `gone` (deleted after 30 days) or `none` | 404 (also when they may not watch); 429; 503 `recording_unavailable` |
+| `POST /site-api/recordings/by-token/:token` | the client's token (never a guest's) | — | `{state, link?}`: the recorded meeting of a CONFIRMED booking that is over, when its room was made with `recordingFor: "CLIENT"`. `state`: `play` (+ `link: {url, expiresAt, kind}`, short-lived, theirs: never keep it), `not_ready`, `gone` (deleted after 30 days) or `none` (`not_ready` too while the meeting runs over its time). `BookingView` and `MyBooking` say it first: `watch` = `later` (over, staff haven't saved it), `ready` (`canWatch` is true), `gone`, or null | 404 (also when they may not watch); 429; 503 `recording_unavailable` |
 
 The calendar file is always the booking's newest version: times in UTC with the booker's zone in
 `X-WR-TIMEZONE`, `METHOD:PUBLISH` (`CANCEL` once cancelled, `STATUS:CANCELLED`), UID
@@ -504,6 +513,8 @@ a checkout that fails to start gives it back, a payment that fails or runs out l
 
 The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed-in person) lists these, moves one and cancels one; `?view=calendar` shows them on a month.
 
+Mine = booked with my account, and, **only once my address is verified**, the ones made without an account (as a guest, or by staff) with that same address, unless erased. One rule for the list, the calendar and every `/mine/:id` route (`src/server/my-bookings.ts`); anybody else's is a 404.
+
 | Method + path | Auth | Answer |
 | --- | --- | --- |
 | `GET /site-api/bookings/mine?when=&cursor=` | signed in | `{items: MyBooking[], nextCursor}`, 25 a page. `when=upcoming`: still to come, the next one first; `when=past`: over or cancelled, newest first; neither: all, newest first |
@@ -515,7 +526,7 @@ The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed
 | `POST /site-api/bookings/mine/:id/reschedule` | signed in, own booking | body `{start, timezone?}`; the same rules, answers and errors as `by-token/:token/reschedule`; 404 not mine |
 
 `MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
-location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`; `host`: who it is with, null when nobody is named).
+location: {kind, value, pin?}, canChange, platformMeeting, host, offers?, fromMembership, fromPackage, paid?, toPay?, calendar?, rate?: {path, stars}}` (as in `BookingView`; `paid`: cancelling owes the money back; `calendar`: while confirmed and not over; `rate`: over and still open for a rating, while ratings are on; `offers`: every time of a request that offers several; `host`: who it is with, null when nobody is named).
 
 ## Settings
 
@@ -528,9 +539,10 @@ location: {kind, value}, canChange, platformMeeting, host}` (as in `BookingView`
 | `PUT /site-api/booking-settings/translations` | `site:booking:settings` | `{language, key, text}` (the same variables, plain text, ≤ 1000; every plural form; `null` = ours back) | `{ok: true}`; read at once by pages and emails; the public settings have them as `corrections`, once languages are offered; 422 `fields.text` or `fields['text.<form>']`; 404; 409 `too_many_corrections`; audited `translation_changed` (which text, never its words) |
 | `GET /site-api/own-texts/:language` | `site:appointment:manage` or **read** `site:setup:read` | — | `{language, items, more}`: what the owner wrote for clients (live services, their questions and choices, emails) and nobody wrote in this language yet, at most 100 at once. Our own ready texts are never in it. 404 for English and languages not offered |
 | `PUT /site-api/own-texts/questions/:id` | `site:appointment:manage` | `{texts}`: a question's, each field in every language | `{ok: true}`; 404; 422. A service's and an email's texts are saved where they always were |
-| `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
+| `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`; `marketing_not_set_up`, `marketing_not_included`: only the ones that bring a client back, cleared by the next news that goes), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
 | `GET /site-api/booking-settings/extras` | signed in | — | `{on: ["events" \| "polls" \| "templates" \| "teams" \| "routing"]}`: the bigger tools the dashboard shows (`src/lib/extras.ts`), none to begin with. Only screens: a public page of one keeps working while it is off |
 | `PUT /site-api/booking-settings/extras` | `site:booking:settings` | `{name, on: boolean}` | `{on}` after it; 422; audited |
+| `GET /site-api/booking-settings/video` | `site:appointment:manage` / `_own` or **read** | — | `{room: "ok" \| "full" \| "off" \| null}`: whether a recording could be saved as a video now, cached 5 minutes; null when the platform doesn't say. Never the hours |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
 
 ---
@@ -543,10 +555,11 @@ Slots included); POST, PATCH, DELETE and the PUT need `manage` / `_own` as befor
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/appointments/prices` | `{prices: PriceOption[], ready, mode}`: the catalogue's ONE-TIME prices (`{key, name, amountCents, currency, interval}`); 503 when payments are unreachable |
-| `GET /site-api/appointments/manage?before=&status=&type=&hostId=&length=&place=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, durationOptions, locationKinds, capacity, host, updatedAt, priceKeys`) newest first, 20 a page; `status` DRAFT/LIVE, `hostId` the services that host owns or is one of the hosts of (404 for somebody the viewer doesn't look after), `length` SHORT (to 30 min) / MEDIUM (31 to 60) / LONG and `place` IN_PERSON / PHONE / ROOM / LINK (any length or place offered counts; another word is ignored), `search` in the title; all together; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage?before=&status=&type=&hostId=&length=&place=&search=` | `{items: AppointmentSummary[], nextBefore}` (each with `id, tag, slug, title, type, status, visibility, position, durationMin, durationOptions, locationKinds, capacity, host, updatedAt, priceKeys, paused, membersOnly, approval`) newest first, 20 a page; `status` DRAFT / LIVE (paused ones too) / PAUSED (live or draft), `hostId` the services that host owns or is one of the hosts of (404 for somebody the viewer doesn't look after), `length` SHORT (to 30 min) / MEDIUM (31 to 60) / LONG and `place` IN_PERSON / PHONE / ROOM / LINK (any length or place offered counts; another word is ignored), `search` in the title; all together; `_own` holders see only theirs |
+| `GET /site-api/appointments/manage/hosts` | `{items: [{id, name, active}]}`, by name (≤ 500): who has a service in that list, for its Host filter, `active` false for a suspended account; same people as the list, `_own` holders get only themselves and their teams' people; names, never an address |
 | `GET /site-api/appointments/manage/:id` | `{appointment: AppointmentAdmin}`; 404 |
 | `POST /site-api/appointments/manage` | 201 `{appointment}`; 403 (another host without `manage`); 409 slug taken; 422; 503 payments |
-| `POST /site-api/appointments/manage/:id/duplicate` | `Idempotency-Key` header required. 201 `{id, slug, title, emailsLeftOut}`: a DRAFT copy titled “… (copy)” with its own free address and its settings, hours, questions, places, hosts, prices, texts and emails. Not copied: bookings, waiting list, links, coupons, the picture, round robin’s counts, shared meeting limits, calendar choices, the link to a template; its team, unless the viewer may put services in it; emails to a fixed address without `manage` (`emailsLeftOut` = how many). 400 `idempotency_key_required`; 403 (a host the viewer can’t make services for); 404; 409 `not_allowed` (a template, a one-off meeting, a poll’s service), `host_inactive`, `too_long`, `idempotency_conflict`; audited `appointment_created` with `copyOf` |
+| `POST /site-api/appointments/manage/:id/duplicate` | `Idempotency-Key` header required. 201 `{id, slug, title, emailsLeftOut, notCopied}`: a DRAFT copy titled “… (copy)” with its own free address and its settings, hours, questions, places, hosts, prices, texts and emails. Not copied: its title in other languages, a pause with its words and day, bookings, waiting list, links, coupons, packages it is in, site-wide automations for chosen services, the picture, round robin’s counts, shared meeting limits, calendar choices, the link to a template; its team, unless the viewer may put services in it; emails to a fixed address without `manage` (`emailsLeftOut` = how many). `notCopied` names what this original has and the copy lacks: `picture`, `coupons`, `packages`, `emails`, `calendars`, `limits`. 400 `idempotency_key_required`; 403 (a host the viewer can’t make services for); 404; 409 `not_allowed` (a template, a one-off meeting, a poll’s service), `host_inactive`, `too_long`, `idempotency_conflict`; audited `appointment_created` with `copyOf` |
 | `PATCH /site-api/appointments/manage/:id` | `{appointment}`; send only what changes; a list you send REPLACES the whole list (`hosts` too), and only a list that differs from the stored one is written; edits of one appointment at once run one after the other (a row lock), each against what the last one saved. `questions` keep their ids: send each question's `id` (from `GET`) and it is matched by id (renamed, moved or changed, it keeps its id; an id the appointment doesn't have is a new question); without ids, a question is matched by its label, then by its place; a question left out is deleted. Answers, and a booking page already open, refer to questions by id. A new `hostId` moves upcoming bookings to that host when the appointment is and stays one-host, under both hosts' locks, each at a new `version` with its effects queued (its platform meeting is made again; the clients and both hosts are emailed, the time is the same); 409 `fields.hostId`, nothing changed, when any of them falls on that host's bookings, holds, time off or outside calendars (buffers included). A pool change never moves a booking. 409 `fields.slug` only when another appointment has the address; a linked schedule must be the (new) host's (422 `fields.scheduleId`); a pool change is audited (`appointment_pool_changed`) |
 | `GET /site-api/appointments/manage/:id/upcoming` | `{bookings}`: how many are still to come with its host now (1,000 at most), before a new host takes them over; 404 |
 | `POST /site-api/appointments/manage/:id/places` | body `{kind, from: string[]}` → `{changed}`: its upcoming bookings still at an old address, number or link (`IN_PERSON`, `PHONE_HOST`, `LINK`) get the one the service has now, and each client is emailed. 409 `not_allowed` when it has none or several of that kind; 404; audited `booking_places_changed`. A PATCH that changes the locations answers `places: [{kind, from, to, bookings}]`: what to offer |
@@ -554,7 +567,7 @@ Slots included); POST, PATCH, DELETE and the PUT need `manage` / `_own` as befor
 | `POST /site-api/appointments/manage/bulk` | body `{ids (1–50), action: "publish" \| "draft" \| "pause" \| "resume" \| "delete"}` → `{done: number[], skipped: [{id, reason}]}`: each by the rule of its own button; one that isn't mine is "No such appointment."; one audit row with the ids |
 | `GET /site-api/appointments/host-limits?hostId=` | `{limits: {hostId, maxPerDay, maxPerWeek, maxPerMonth, maxPerYear, maxMinutesPerDay, maxMinutesPerWeek, maxMinutesPerMonth}}` (null = no limit); default me; another host needs `site:appointment:manage` or `site:setup:read` (else 404); 404 unknown host |
 | `PUT /site-api/appointments/host-limits` | body `{hostId?}` and those limits (within the bounds of an appointment's, or null): the host's meetings across all their appointments; `{limits}`; another host needs `site:appointment:manage` (never `site:setup:read`), else 404; 422; audited |
-| `GET /site-api/combos?hostId=` | `{services: [{id, title, durationMin, live}]}`: that host's services that may be combined with one another; same people as `host-limits` |
+| `GET /site-api/combos?hostId=` | `{services: [{id, title, durationMin, live, requireAccount, members}]}`: that host's services that may be combined with one another; same people as `host-limits` |
 | `GET /site-api/limit-groups?hostId=` | `{hostId, items: LimitGroup[], services}`: one limit over several of a host's services together, and the services to choose from; same people as `host-limits` |
 | `POST /site-api/limit-groups` | body `{hostId?, services: number[] (2–100, that host's), maxPerDay, maxPerWeek, maxPerMonth}` (one at least); 201 `{group}`; 409 `too_many_limits` (10 a host); 422; 404; audited |
 | `PUT /site-api/limit-groups/:id`, `DELETE …/:id` | the same body, all of it; `{group}` / `{ok: true}`; 404 another host's without `manage`; audited |
@@ -575,8 +588,9 @@ Body (create; every field optional on PATCH):
     {"kind": "PHONE_HOST", "value": "+44 20 7946 0000"},   // the invitee calls the host (E.164, kept as +442079460000)
     {"kind": "LINK", "value": "https://meet.example.com/abc"}, // the host's own meeting link (https only, ≤ 500)
     {"kind": "IN_PERSON", "value": "12 High St, London",   // an address (≤ 300)
-     "pin": {"lat": 51.50335, "lng": -0.12764}}   // optional, its map pin; also taken as text: "51.50335, -0.12764" or a full Google Maps
-                                      // or OpenStreetMap link (never opened; a short link is a 422). The list replaces the pins too
+     "pin": {"lat": 51.50335, "lng": -0.12764}}   // optional, its map pin; also taken as text: "51.50335, -0.12764", 51°30'12.1"N 0°07'39.5"W, or a full Google Maps
+                                      // or OpenStreetMap link (never opened; a short link is a 422). The list replaces the pins too:
+                                      // send no pin with a new address unless it is still right. Client emails link to it under "Where:"
   ],                                  // each once (422 fields.locations)
   // Before step 2.4: "locationKind" ("ONLINE" / "IN_PERSON"), "locationText", "meetingUrl" are still
   // accepted when `locations` is not sent, and become one location (IN_PERSON → IN_PERSON; ONLINE with
@@ -590,7 +604,7 @@ Body (create; every field optional on PATCH):
                                       // "place": {"link", "phone", "address"} (null = none): used instead of the service's LINK / PHONE_HOST / IN_PERSON when they get the booking
                                       // (kept by the booking; a move to another host takes that host's). A row left out is removed, a field left out is its default
                                       // pooled needs one active host (422 fields.hosts); SINGLE takes none; anyone but me needs site:appointment:manage (403); active users only (422)
-  "description": "",                  // ≤ 5000, plain text: **bold**, *italic*, lines starting "- " or "1. ", [words](https:// or mailto: address); the rest stays as typed
+  "description": "",                  // ≤ 5000, plain text: **bold**, *italic*, lines starting "- " or "1. " (a pasted "• " or "* " too), [words](https:// or mailto: address); the rest stays as typed. All of it is shown, in the embed behind "More about this". An event's (≤ 5000) and a package's (≤ 500) have the same marks
   "bufferBeforeMin": 0, "bufferAfterMin": 0,     // 0–240
   "scheduleId": 4,                    // a schedule of the host (its hours and zone apply); null/absent = the hours below
   "timezone": "Europe/London",        // the zone of the hours below (default UTC)
@@ -608,11 +622,12 @@ Body (create; every field optional on PATCH):
   "lockTimezone": false,              // its times are always shown in its own zone
   "policyText": "",                   // the cancellation policy clients read, ≤ 1000
   "paused": false, "pausedText": "",  // true: LIVE, but clients can't book it for now ("Pausing" below); what they read, ≤ 300
+  "pausedUntil": null,                // with `paused`: the day clients can book again ("YYYY-MM-DD", from its start in the service's zone, after today, ≤ 2 years); null = until it is resumed
   "emailRule": "ANY",                 // or "ALLOW" (only these domains) / "BLOCK" (any but these); sent together with
   "emailDomains": [],                 // ≤ 50 domains ("example.com"); needed unless "ANY"
   "hideAddress": false,               // an IN_PERSON address is given only once the booking is confirmed
   "recordMeeting": false,             // rooms on this site (PLATFORM_MEETING) made from now on are recorded; clients are told
-  "recordingFor": "STAFF",            // or "CLIENT": the client may watch it too, once staff saved it
+  "recordingFor": "STAFF",            // or "CLIENT": the client may watch it too, once staff saved it (rooms made from now on; one booking: /recordings/admin/:id/client)
   "roomPeople": null,                 // people in the room at once, 2–300 and at least the seats and hosts; null = worked out
   "calendarTitle": "", "calendarText": "", // the calendar entry, ≤ 120 / ≤ 1000; {service}, {client} (first name; empty in a group), {host}; "" = ours
   "bannerFileId": null,               // a picture from POST /site-api/banners that no other service has; answers carry `banner: {fileId, url}`
@@ -750,7 +765,7 @@ A rule to the `host` follows each host's own choices (`/site-api/notice-choices`
 | `rescheduled` | each time it moves | minutes after |
 | `ended` | after the end; moves with a reschedule | minutes after |
 | `cancelled` | when a confirmed booking is cancelled (once) | minutes after |
-| `no_show` | when marked as a no-show (once) | minutes after |
+| `no_show` | when it is marked as a no-show (once) | minutes after |
 | `requested`, `approved`, `declined` | when a request comes in, is approved, is declined (once each) | minutes after |
 | `paid` | when it is paid online (never for a package visit or one paid at the location) | minutes after |
 | `refund_owed` | when a paid booking was cancelled; not sent once the money went back | minutes after |
@@ -766,10 +781,12 @@ A rule to the `host` follows each host's own choices (`/site-api/notice-choices`
 `active: true` while ratings are off is 409 `ratings_off`, deleting it while they are on is 409 `ratings_on`.
 
 `action` instead of `recipient`, `subject` and `body` (`ContactAction` in `src/lib/contact-actions.ts`): the rule **sends nothing and changes the client's
-contact**: `{kind: "list_add", listId}`, `{kind: "list_remove", listId}`, `{kind: "reminder", days: 0–365, text}` (≤ 300; under the booking host's own "To do", due that
-many days after it runs) or `{kind: "deal", stageId}` (while deals are on: their newest deal moves there; without one, a deal named after the service is made).
+contact**: `{kind: "list_add", listId}`, `{kind: "list_remove", listId}`, `{kind: "reminder", days: 0–365, text, byEmail?}` (≤ 300; under the booking host's own "To do", due that
+many days after it runs; `byEmail: true`: also to their own address then) or `{kind: "deal", stageId}` (while deals are on: their newest deal that isn't in a closed stage moves there; without one, a deal named after the service is made).
 The triggers, `offsetMin` and `conditions` are the same. It runs **once per booking and rule**, also when the booking moves. Nothing happens, and nothing fails, when the
-list or the stage was deleted, deals are off, the client was erased, or a guest without an account has nothing saved in Contacts; a signed-in client gets their contact row.
+list or the stage was deleted, deals are off or the client was erased. A client nothing is saved about yet, a guest too, is saved in Contacts as when staff do it by hand (not by `list_remove`).
+In the list (`GET`) such a rule also has `runs: {lastAt, of, skipped}`: its last change, and how many of its newest runs (100 at most, of the last 30 days) changed nothing.
+A removed stage takes the rules that move deals to it to `moveTo`.
 Being on a list is never a yes to news. Making, changing or deleting one also needs `site:booking:manage` (or `_own`, for a rule of a service they host): else 403.
 Sending any of `recipient`, `addressId`, `subject`, `body`, `texts`, `answerFallback`, `askAttending` with it is 422, and so is turning a message into a change or back.
 The rule is answered with `action` (left out for a message), `recipient: "host"` and an empty `subject` and `body`.
@@ -791,8 +808,8 @@ may see addresses (`site:booking:emails`). The platform fills each reader's valu
 | `GET /site-api/automations/built-in` | `manage` or `site:setup:read`: `{services, cancelled, noShow}`: how many services there are, and for how many the client's "cancelled" and "no-show" emails are on |
 | `PUT /site-api/automations/built-in` | `manage`; `{cancelled?: boolean, noShow?: boolean}`: on or off for every service, templates and their copies too; the same answer; audited (`built_in_email_on` / `_off`) |
 | `PUT /site-api/automations/order` | body `{appointmentId, ids}`: every rule of that list once, in the new order; `{items}`; 409 when the list changed meanwhile |
-| `POST /site-api/automations/preview` | body `{subject, body, recipient}`: `{preview: {subject, text}}` with sample values (the platform's `previewEmail`; sends nothing); 422; 503 `try_later` |
-| `POST /site-api/automations/test` | the preview's body; sends that email, subject starting `[Test] `, to the signed-in person's own address only (the owner's: Booking settings) and nothing is kept of it: `{to, test}` (`test: true`: a copy that emails nobody); 409 `no_address`, `not_sent` (why, in words); 503 `not_sent`; 429 over 30 an hour per person |
+| `POST /site-api/automations/preview` | body `{subject, body, recipient, answerFallback?, texts?, language?, askAttending?, askRating?, conditions?}`: `{preview: {subject, text}}` with sample values (the platform's `previewEmail`; sends nothing), as a client reads it in `language` (one they are offered, else their first), with its button (which opens the home page); 422; 503 `try_later`, `not_connected` |
+| `POST /site-api/automations/test` | the preview's body; sends that email, subject starting `[Test] `, to the signed-in person's own address only (the owner's: Booking settings) and nothing is kept of it: `{to, test}` (`test: true`: a copy that emails nobody); one that brings the client back (`not_rebooked`) goes as news, as the real one; 409 `no_address`, `not_sent` (why, in words); 503 `not_sent`; 429 over 30 an hour per person |
 
 **Fixed addresses** (`/site-api/notice-addresses`, `site:appointment:manage`; `site:setup:read` reads): at most 10, like the front desk. `GET`:
 `{items, max}` (masked without `site:booking:emails`); `POST {label, email}`: 201 `{item, asked}`; `POST /:id/ask`: asked again, at most every 5
@@ -938,7 +955,7 @@ The GET is also **read** (`site:setup:read`: any active host's); the PUT is not.
 | --- | --- |
 | `GET /site-api/hosts/manage?hostId=` | `{profile: {hostId, name, slug, suggestedSlug, timezone, pageOn, inSearch, headline, bio, website, photo: {fileId, url} \| null, accent, layout, border, corners, showDetails, showPrice, services}}`; `services`: everything the page could list, each with `id` and `hidden`; `slug` null = no page yet (`suggestedSlug` comes from the name); default me; another host needs `manage` or `site:setup:read` and must be active (else 404) |
 | `GET /site-api/hosts/manage/people` | `site:user:read`: `{items: [{id, name, canHost}]}`, everybody who hosts here or has a role that can, by name (≤ 500); never the clients |
-| `PUT /site-api/hosts/manage` | body `{hostId?, slug, bio?, timezone, …}`; of the rest, what is left out stays as it is: `pageOn` (off: the page is a 404 and nothing links to it), `inSearch`, `headline` ≤ 80, `website` (https, or null), `photoFileId` (a picture the caller uploaded through `/site-api/banners`; null = none), `accent` 1–6 or null, `layout` `LIST`/`GRID`, `border` `EDGE`/`THIN`/`BOLD`/`NONE`, `corners` `SOFT`/`SQUARE`/`ROUND`, `showDetails`, `showPrice`, `hiddenServices` (≤ 200 service ids); `slug` 3–60 lower-case letters, digits and single dashes, not a reserved word (`RESERVED_HOST_SLUGS`: `manage`, `admin`, `sitemap`…); `bio` ≤ 500; `{profile}`; 409 `fields.slug` when another host has it; 422; 404 as GET; clears the sitemap; audited (`host_profile_changed`). Changing the address breaks links to the old one. |
+| `PUT /site-api/hosts/manage` | body `{hostId?, slug, bio?, …}`; of the rest, what is left out stays as it is: `timezone`, `pageOn` (off: the page is a 404 and nothing links to it), `inSearch`, `headline` ≤ 80, `website` (https, or null), `photoFileId` (a picture the caller uploaded through `/site-api/banners`; null = none), `accent` 1–6 or null, `layout` `LIST`/`GRID`, `border` `EDGE`/`THIN`/`BOLD`/`NONE`, `corners` `SOFT`/`SQUARE`/`ROUND`, `showDetails`, `showPrice`, `hiddenServices` (≤ 200 service ids; one hidden before that isn't live and public now stays hidden); `slug` 3–60 lower-case letters, digits and single dashes, not a reserved word (`RESERVED_HOST_SLUGS`: `manage`, `admin`, `sitemap`…); `bio` ≤ 500; `{profile}`; 409 `fields.slug` when another host has it; 422; 404 as GET; clears the sitemap; audited (`host_profile_changed`). Changing the address breaks links to the old one. |
 
 ### Teams (`site:group:manage`; read `site:setup:read`)
 
@@ -1031,7 +1048,7 @@ Query (all optional): `when` = `upcoming` (default) | `today` | `week` (from the
 `range` (+ `from`, `to`, inclusive, ≤ 366 days) | `past` | `all`; `tz` = the admin's browser
 zone (Today/This week/This month are theirs, default UTC); `type`; `status` (CONFIRMED,
 PENDING_APPROVAL, PENDING_PAYMENT, CANCELLED, NO_SHOW); `appointmentId`; `hostId` (booked with them); `needs` = `refund` (a refund
-is owed) | `host` (still to come, and none of its hosts has an active account; always soonest first) | `answer` (a request waiting for its host); `search` (first/last name; an email only
+is owed) | `host` (still to come, and none of its hosts has an active account; always soonest first) | `answer` (a request waiting for its host) | `recording` (a recording nobody saved yet, the oldest first); `search` (first/last name; an email only
 with `site:booking:emails`); `cursor`.
 ```jsonc
 // 200 (upcoming/today/week/month/range: soonest first; past/all: latest first; 25 a page)
@@ -1047,6 +1064,7 @@ with `site:booking:emails`); `cursor`.
   "guestCount": 0, "createdAt": "…",
   "hosts": [{"id": 12, "name": "Ana"}],   // who it is booked with: the host, the round-robin host, or every collective host
   "attending": false,                     // the client pressed "Yes, I'm coming"
+  "toPay": false,                         // approved, and the client has yet to pay: staff may still cancel it
   "staffMade": false,                     // staff booked it for the client: nothing was paid online (`priceKey` is what they owe)
   "erased": false                         // the client's details were erased when they asked
 }], "nextCursor": "1793786400000.41"}
@@ -1056,25 +1074,33 @@ with `site:booking:emails`); `cursor`.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/bookings/admin/calendar?from=&to=&tz=&type=` | The calendar: every booking not cancelled starting in `from`..`to` (dates, inclusive, ≤ 42 days) in `tz` (default UTC), soonest first → `{items: [{id, status, startsAt, endsAt, appointment: {id, title, tag, type}, invitee: {name}, canMove, emailed}], truncated}` (names only: no addresses, no answers; `canMove`: confirmed, not over, and the viewer may move it (`…/move` decides again); `emailed`: a move is emailed to the client; `truncated`: more than the cap). Scope as the list; 422 bad dates or range |
-| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`, `rating`: `{stars, comment, at}` or null; a request: `offers`, the starts to choose from, and `answerBy`); 404 |
-| `POST /site-api/bookings/admin/:id/approve` | body `{start?, free?}` (`start` required when several times are offered: one of them) → `{ok: true, startsAt, endsAt, payUntil}`: the request is booked (`payUntil`: not yet, the client was asked to pay by then; `free: true` books it without payment), its time, seats, limits and the host's calendar checked again in one locked statement. Repeating it answers the same. 409 `slot_unavailable` / `already_booked` / `not_bookable` / `not_allowed` (answered, taken back or too late) / `booking_changed`; 422 `fields.start`; 404; audited `booking_approved` |
-| `POST /site-api/bookings/admin/:id/decline` | body `{reason?}` (≤ 500, in the client's email) → `{ok: true, status: 'CANCELLED'}`; 409 `not_allowed`; 404; audited `booking_declined` |
+| `GET /site-api/bookings/admin/:id` | `{booking: BookingAdminDetail}` (row + `answers: [{questionId, label, kind, value, values?}]` (`values`: ticked checkboxes; `kind` missing on old answers), `checkoutId`, `utm`: the link's campaign tags or null, `cancelledAt`, `keptQuiet` (staff chose not to tell the client that it was cancelled), `noShowAt`, `guests`: the guests' addresses, masked without `site:booking:emails`, `hostNote` (plain text or null), `canEditNote`, `bookedBy`: the staff member who booked it for the client, or null, `refundedAt`, `rating`: `{stars, comment, at}` or null; a request: `offers`, the starts to choose from, and `answerBy`); 404 |
+| `POST /site-api/bookings/admin/:id/approve` | body `{start?, free?, takeKept?}` (`start` required when several times are offered: one of them) → `{ok: true, startsAt, endsAt, payUntil}`: the request is booked (`payUntil`: not yet, the client was asked to pay by then; `free: true` books it without payment), its time, seats, limits and the host's calendar checked again in one locked statement. Repeating it answers the same. 409 `slot_unavailable` / `already_booked` / `not_bookable` / `not_allowed` (answered, taken back or too late) / `booking_changed`; 422 `fields.start`; 404; audited `booking_approved` |
+| `POST /site-api/bookings/admin/:id/confirm-unpaid` | body `{paid?}` (`cash`, `card` or `other`: how they paid outside the site, written on the booking as `due`, paid; left out or null = they don't pay); one approved and not paid yet: booked without an online payment → `{ok: true, changed}`; 409 `price_unavailable` (the amount can't be read); 422 `fields.paid`; `changed: false`: it was booked already, by a payment too. Under the hosts' locks: a payment that arrives later is a refund owed. 409 `not_allowed` (not approved, or too late); 404; audited `booking_confirmed_unpaid` |
+| `POST /site-api/bookings/admin/:id/more-time` | body `{hours}` (one of 2, 12, 24, 48, 72, from now; never past the start) → `{ok: true, payUntil}`: the client is sent the link to pay again. 422 `fields.hours` (also when they have that long already); 409 `not_allowed`; 404; 429; audited `booking_pay_extended` |
+| `POST /site-api/bookings/admin/:id/decline` | body `{reason?, emailClient?}` (`reason` ≤ 500, in the client's email; `emailClient: false` tells the client nothing, left out = they are told whatever the service's `notifyCancelled` says) → `{ok: true, status: 'CANCELLED'}`; 409 `not_allowed`; 404; 422; audited `booking_declined` |
 | `PUT /site-api/bookings/admin/:id/note` | body `{note}` (≤ 2,000 after trimming; empty or blank clears it) → `{ok: true, hostNote}`. A host of the booking (its appointment's host, or booked with them) or `site:booking:manage`; anyone else who may see it 403 `not_host`, the rest 404; 422 too long or not text. ONE statement (it writes only when the text changed), then an audit row `booking_note_saved` with the note's length, never its words. The note is for staff: it is never in the invitee's or a guest's pages, emails, calendar file or `/bookings/mine`, nor in a webhook |
 | `POST /site-api/bookings/admin/:id/no-show` | `{ok: true, status: 'NO_SHOW'}`; only a CONFIRMED booking that has started (409 `not_allowed`); emails the invitee when the appointment says so; audited |
 | `POST /site-api/bookings/admin/:id/cancel` | body `{reason?, emailClient?}` (`reason` ≤ 500: kept, and in the invitee's cancelled email; `emailClient`: `false` tells the client nothing about it, automations to them included, `true` sends the email whatever the service says, left out = the service's `notifyCancelled`; kept with the booking, so a retry follows it; the hosts, webhooks and calendars are as always; 422 `fields.emailClient`); `{ok: true, status: 'CANCELLED'}`; CONFIRMED or PENDING_PAYMENT (409 otherwise); no cutoff for staff; emails both sides when the appointment says so; audited. A paid booking is NOT refunded automatically: it is marked "Refund owed" (`needsRefund`), the client's email says so, and staff refund it at the provider. |
 | `POST /site-api/bookings/admin/:id/refunded` | the money went back: `{ok: true}`, clears "Refund owed" for good; repeating it answers the same; 409 `not_allowed` (none owed); 404; audited `booking_refunded`. A full refund reported by the platform, Stripe or PayPal does the same by itself; a partial one never does (it shows as `partRefund`), nor does Ezypay's (its answer doesn't tell them apart) |
 | `POST /site-api/bookings/admin/:id/paid` | a payment at the location: body `{how: 'cash' \| 'card' \| 'other'}`, or `{how: null}` to take it back → `{ok: true, how}`. Only a confirmed booking or a no-show that is paid there; repeating it answers the same; 409 `not_allowed`; 422 `fields.how`; 404; audited `booking_paid` / `booking_not_paid`. Marked as paid, it owes a refund when it is cancelled. Rows have `due: {amountMinor, currency, paidAt, how} \| null`, the detail `paidBy`; `?needs=payment` lists the confirmed ones still to pay |
-| `PUT /site-api/bookings/admin/:id/email` | body `{email}` → `{ok: true}`: a mistyped address corrected on a guest's confirmed booking still to come. The old link stops working and the confirmation goes to the new address with a new one. 409 `account_email` (an account's address is its own) / `already_booked` / `not_allowed`; 422 (not an address, or the one it has); 404; audited `booking_email_changed`, never the address |
+| `PUT /site-api/bookings/admin/:id/email` | body `{email}` → `{ok: true}`: a mistyped address corrected on a guest's confirmed booking still to come, or on one approved that waits for payment. The old link stops working and the confirmation (or the link to pay) goes to the new address with a new one. 409 `account_email` (an account's address is its own) / `already_booked` / `not_allowed`; 422 (not an address, or the one it has); 404; audited `booking_email_changed`, never the address |
 | `POST /site-api/bookings/admin/:id/attended` | `{ok: true, status: 'CONFIRMED'}`: undoes a no-show. A client who was emailed about it is told it was a mistake; the statistics give it back; 409 `not_allowed`; audited `booking_attended` |
 | `POST /site-api/bookings/admin/:id/cancel-session` | body `{reason?, emailClient?}` (as a cancel) → `{ok: true, cancelled}`: every booking of that group session (same service, start and end), as if each was cancelled; whoever is still at the checkout too (paying then is a refund owed). 404 when the service isn't a group one; 409 when nobody is booked any more; audited `booking_session_cancelled` |
-| `POST /site-api/bookings/admin/:id/message` | body `{message}` (1 to 2,000) → `{ok: true}`: an email to the client. The writer never sees the address, a reply goes to the contact email, and the text is not kept. 30 an hour per staff account (429); 409 `no_email` / `not_allowed` (unpaid); 503 `email_not_sent`; audited `booking_message_sent` |
+| `POST /site-api/bookings/admin/:id/message` | body `{message}` (1 to 2,000) → `{ok: true}`: an email to the client. The writer never sees the address, a reply goes to the contact email, and the text is not kept. 30 an hour per staff account (429); 409 `no_email` / `not_allowed` (unpaid, and never approved); 503 `email_not_sent`; audited `booking_message_sent` |
 | `PUT /site-api/bookings/admin/:id/place` | body `{value}` → `{ok: true, value}`: another address, number or link for this one booking (its kind stays), checked as on a service; the client and the hosts are emailed. 409 `not_allowed` / `booking_changed`; 422 `fields.value`; audited `booking_place_changed` |
-| `POST /site-api/bookings/admin/:id/resend` | `{ok: true}`: emails the client their link again (at most once a minute). 409 `not_allowed` / `no_email`; 503 `email_not_sent`; 404; audited `booking_link_resent` |
-| `GET /site-api/bookings/admin/attention` | `{refunds, hostless, requests}`: what waits for staff, each counted to 100, for the overview's notices. Scope as the list |
+| `POST /site-api/bookings/admin/:id/resend` | `{ok: true}`: emails the client their link again (at most once a minute); of one approved and not paid, the link to pay. 409 `not_allowed` / `no_email`; 503 `email_not_sent`; 404; audited `booking_link_resent` |
+| `GET /site-api/bookings/admin/attention` | `{refunds, hostless, requests, recordings, waiting}` (`recordings`: ready and not saved yet, a group's once; `waiting`: people on their services' waiting lists): what waits for staff, each counted to 100, for the overview's notices. Scope as the list |
 | `GET /site-api/bookings/admin/leaving/:userId` | `site:booking:manage`: before an account is suspended, `{upcoming, next: [{id, startsAt, name, title}], services: [{id, title}]}`: their confirmed bookings still to come (counted to 100, the first 5) and the live one-to-one services that stop |
 | `POST /site-api/bookings/admin/:id/meeting/start` | `{url, expiresAt}`: the HOST's link into the booking's platform meeting (it goes live; open it at once, never store it). Only the booking's host (any of a collective booking's hosts; an appointment with no host: its staff), else 403 `not_host`; 404 outside the staff scope; 409 `not_active` / `no_meeting` / `minutes_out` / `needs_package`; 410 `meeting_over`; 503 `meetings_unavailable` |
 | `POST /site-api/recordings/admin/:id` | `site:booking:read` / `_own`: `{state, deletesAfter?, link?}` of the booking's recorded meeting. `state`: `play` (+ `link`, short-lived), `ready` (save it to watch, before `deletesAfter`), `saving`, `failed` (save again), `not_ready`, `gone`, `none`. 404 outside the staff scope or when its room was not recorded; 403 the demo account; 503 `recording_unavailable` |
 | `POST /site-api/recordings/admin/:id/save` | keeps the recording as one of the site's videos (it uses the owner's video hours), which is what makes it playable; the same answer. 409 `not_ready` / `video_plan`; 410 `gone` |
+| `POST /site-api/recordings/admin/:id/client` | `site:booking:manage` / `_own`; body `{watch: boolean}` → `{recordingFor}`: whether THIS booking's client may watch it, before or after the meeting, whatever the service says; a new room after a move keeps it. Taken back, no link is made for them any more. 404 not recorded; 422 `fields.watch`; audited |
+
+**Who hears of a recording** (`src/server/recordings.ts`, in `booking-cleanup`): the hosts, one email a room when it can be saved and one about 3 days before the
+platform deletes it; each client who may watch, one email once it is saved and plays. Nothing is saved by itself. Rows carry
+`recordingState` (`ready`, `saving`, `failed`, `saved`, `none`, `gone`; null = not known yet) and `recordingDeletesAt`; `needs=recording` lists
+what waits to be saved. A client can't move a visit that has passed when its meeting was recorded.
 
 Rows (and the detail) carry `platformMeeting`: a CONFIRMED booking with a platform meeting (the
 dashboard's "Start meeting" action, from 15 minutes before the start until its end).
@@ -1086,12 +1112,12 @@ upcoming booking per person" (unless `allowRepeat`) still hold, decided in the s
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`?id=`: that one only) (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys, lengthPrices`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
+| `GET /site-api/bookings/admin/services` | `{items: StaffService[], truncated}`: the LIVE services I may book, by title, at most 100 (`?id=`: that one only) (`id, slug, title, durations, locations` with their values, `assignment, hosts, anyHost, priceKeys, lengthPrices, paused, membersOnly, waitingList`; `hosts` for round robin only). `_own`: those they host, or are in the pool of |
 | `GET /site-api/bookings/admin/services/:id/slots?from=&to=&tz=&duration=&hostId=` | the free times, shaped as the public slots route (≤ 42 days); `hostId`: one host of a round robin; `hostIds=1,2`: who joins, where clients choose that; 404 not one of mine or not LIVE; 422 |
-| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, hostIds?, priceKey?, note?, contact?, waiting?}` → 201 `{id, startsAt, endsAt}`. `waiting`: somebody on this service's waiting list (see there). Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
+| `POST /site-api/bookings/admin` | `Idempotency-Key` header required. Body `{appointmentId, start, timezone?, firstName, lastName?, email?, phone?, location?, duration?, hostId?, hostIds?, priceKey?, note?, contact?, waiting?, takeKept?}` → 201 `{id, startsAt, endsAt}`. `waiting`: somebody on this service's waiting list (see there). Confirmed at once, no payment taken (`priceKey`, required when there are several, says what is owed). No email: nobody is emailed but the host, and the client isn't in Contacts. The questions aren't asked. `contact` `{id, email, phone}` (from a contact's "Book"): use the address (`email: true`) or number (`phone: true`) on file, which the staff member may only see masked; 404 when they may not see that person. A number they only see masked is used only where the host calls the client (they need it then), never written in the answers. `phone` is kept as an answer, or as the location when the host calls the client. `note` is the host note. 409 `slot_unavailable` / `already_booked` / `idempotency_conflict`; 422; 404; 429 over 60 in 10 minutes; audited `booking_made` |
 | `GET /site-api/bookings/admin/:id/slots?from=&to=&tz=&hostId=` | where this booking could move to, at its own length (its own time counts as free), on its host's calendar or `hostId`'s; 403 another host without `site:booking:manage`; 409 `not_bookable` (a draft); 422 (also when its host has left: name another); 404 |
 | `GET /site-api/bookings/admin/:id/hosts` | `site:booking:manage` only: `{hosts: [{id, name}], fixed}`: the round robin's active pool, else everyone active who hosts here; `fixed` = `collective` (everyone attends) or `group` (one host for the session): it can't be handed over |
-| `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?, place?}` (a start or a host; `place`: the new host's own number or link, 422 `fields.place`) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. Booked back to back with others, a new start moves all that are still to come (`…/slots` then lists where they all fit). 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
+| `POST /site-api/bookings/admin/:id/move` | body `{start?, hostId?, place?, takeKept?}` (a start or a host; `place`: the new host's own number or link, 422 `fields.place`) → `{ok: true, startsAt, endsAt}`. A CONFIRMED booking until it ends. Another host needs `site:booking:manage` (403). Without `hostId` it stays with its host. Handed over at the same time, its start isn't checked against the hours. Booked back to back with others, a new start moves all that are still to come (`…/slots` then lists where they all fit). 409 `slot_unavailable` (taken, or that host isn't free) / `booking_changed` (changed meanwhile: reload) / `time_kept` (see the waiting list) / `not_allowed` / `not_bookable`; 422; 404; audited `booking_moved` / `booking_handed_over` |
 
 A handover emails the client, the new host and the one before, each once; a platform meeting is made again for the new
 host. It sends no webhook of its own (`hostIds` is in the next one). When the client later moves a one-host booking
@@ -1114,7 +1140,7 @@ booking for them too. Decided under a lock per client, so bookings sent at once 
 | `POST /site-api/bookings/admin/:id/guests` | body `{add: string[], remove: number[]}` (`remove`: their `position`) → `{guests: GuestLink[]}`, addresses masked without `site:booking:emails`. Nobody is emailed. 409 `not_allowed` / `booking_changed`; 422 `fields.add`; audited `booking_guests_changed` (how many, never who) |
 | `POST /site-api/bookings/admin/:id/guests/:position/no-show` | body `{missed: boolean}`; once it has started (409 before); nobody is emailed; audited |
 | `POST /site-api/bookings/admin/:id/host-no-show` | `site:booking:manage` only: body `{missed: boolean}`, the same |
-| `POST /site-api/bookings/admin/bulk` | body `{ids (1–100), action: "cancel" \| "no_show" \| "approve" \| "decline", reason?, emailClient?}` (`emailClient`: only for `cancel`) → `{done, skipped: [{id, reason}]}`: each by the rule of its own button, a booking that isn't mine is "No such booking."; one audit row with the ids |
+| `POST /site-api/bookings/admin/bulk` | body `{ids (1–50), action: "cancel" \| "no_show" \| "approve" \| "decline", reason?, emailClient?}` (`emailClient`: for `cancel` and `decline`, as in the single one; the dashboard sends approvals 10 at a time, so each group has its own audit row) → `{done, skipped: [{id, reason}]}`: each by the rule of its own button, a booking that isn't mine is "No such booking."; one audit row with the ids |
 
 ### Blocked people (`site:booking:manage`)
 Who may not book online: an address, or everyone at a domain (up to 1,000). Checked on every booking a client makes, never
@@ -1202,12 +1228,12 @@ address added by us. It isn't tried after 20 hours.
 ### Fields, lists and stages: `/site-api/contacts/setup`
 `GET` (whoever sees contacts): `{fields, lists, deals: {on, stages}, has: {companies, reminders}}` (`has`: whether there is anything to show
 under those two tabs). The rest needs `site:booking:settings`, with
-`:part` one of `fields` (12), `lists` (50), `stages` (12): `POST /:part` `{name, kind?, options?}` (kind: text, number,
-date, choice; it can't change later), `PATCH /:part/:id`, `POST /:part/order` `{ids}` (every id; 409 `changed`),
+`:part` one of `fields` (12), `lists` (50), `stages` (12): `POST /:part` `{name, kind?, options?, closed?}` (kind: text, number,
+date, choice; it can't change later; `closed`, stages only: `won`, `lost` or null = still going on; automations leave a deal in a closed stage), `PATCH /:part/:id`, `POST /:part/order` `{ids}` (every id; 409 `changed`),
 `DELETE /:part/:id` (a field takes its answers; a stage with deals needs `?moveTo=`, 409 `stage_has_deals`; the last one
 stays, 409 `last_stage`), `PUT /deals` `{on}`.
 
-`POST /site-api/contacts/lists/:list` `{ids}` (`site:booking:manage`): puts up to 50 people on a list at once → `{added}`.
+`POST /site-api/contacts/lists/:list` `{ids, on?}` (`site:booking:manage`): puts up to 50 people on a list at once, or takes them off it with `on: false` → `{changed}`.
 
 ### Import: `POST /site-api/contacts/import/check` and `/import`
 `site:booking:manage`. `{header, rows: [{line, cells}], listId?}` → `{added, updated, same, skipped: [{line, reason}], …}`; `check`
@@ -1233,7 +1259,7 @@ requester reaches it (anyone else, the owner included, gets a 404).
 | Route | Answer |
 | --- | --- |
 | `POST /site-api/exports/now` `{kind, filter}` (as below) | 200 `{file: {fileName, rows, csv} \| null}`: a list of at most 2,000 rows at once, nothing stored, so it works without file storage; `null` = longer: make it with the job below. Audited `booking_export_downloaded` (`direct: true`). 30 an hour per person (429) |
-| `POST /site-api/exports` `{kind: "bookings" \| "contacts" \| "event", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search`, `list`, `company`, `favourites` for contacts; `eventId`, whose people are exported, for event), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
+| `POST /site-api/exports` `{kind: "bookings" \| "contacts" \| "event", filter}` | 202 `{export: ExportStatus}` (`running`; locally the job has already run, so `ready`). Signed out 401 and without the permission 403, before the body is checked. `filter`: the list's query (`when`, `tz`, `from`, `to`, `status`, `type`, `appointmentId`, `hostId`, `needs`, `search` for bookings; `search`, `list`, `company`, `favourites` for contacts; `eventId`, whose people are exported, for event; `tz` for each: the zone the file's times are written in, named in their headers, else UTC), checked as the list checks it (422 with `fields`). 409 `export_running` `{export}` while one of theirs runs (one per person: a unique index decides; one running over 15 minutes is marked failed); 429 after ten in an hour; 503 `busy` when the job could not be queued |
 | `GET /site-api/exports/latest?kind=` | `{export: ExportStatus \| null}`: their newest of that kind (the dashboard asks every 2 s while it runs) |
 | `GET /site-api/exports/:id` | `{export: ExportStatus}`; 404 not theirs |
 | `GET /site-api/exports/:id/download` | `{url, expiresAt}`: a 5-minute link to the file, opened at once (audited `booking_export_downloaded`). 403 `access_changed` when their export or read scope is gone or shrank since (an `all` export needs `all`
@@ -1329,12 +1355,12 @@ refunded package give nothing back.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/packages` | PUBLIC: `{items}` on sale (`PackageOffer`), with the live services they cover |
-| `GET /site-api/packages/mine` | signed in: `{items}`; with `?appointment=<slug>`: `{usable: [{id, name, left, expiresAt}]}` for the booking form |
+| `GET /site-api/packages` | PUBLIC: `{items}` on sale (`PackageOffer`), with the live services they cover (`paused` on each); one whose services are all paused is left out; 503 when some are on sale and the prices can't be read |
+| `GET /site-api/packages/mine` | signed in: `{items, closed}` (`closed`: ids on sale whose live services are all for members they aren't one of; buying one is 403 `members_only`); with `?appointment=<slug>`: `{usable: [{id, name, left, expiresAt}]}` for the booking form |
 | `GET /site-api/packages/payment?checkout=` · `/payment/status?checkout=` | the viewer's own payment: `{status, title, amount}`, asked at the provider · `{status}` as recorded; else 404 |
 | `POST /site-api/packages/:id/checkout` | `{gateway?}`, signed in → 201 `{checkout}`; a double click gets the same checkout; 409 `package_paid` when an earlier one turns out to be paid just now; 404 not on sale; otherwise as a payment link's |
 | `POST /site-api/bookings` | `package: <id>` (from `mine`) books a priced service with a visit: `CONFIRMED`, no checkout, `booking.fromPackage: true`. 409 `package_unavailable` in plain words (used up, ran out, ends before the visit, another service, refunded); 401 for a guest; 422 `fields.package` |
-| `GET /site-api/packages/admin` · `/services` | `{items}`: every package (50 at most) · the services one can cover |
+| `GET /site-api/packages/admin` · `/services` | `{items}`: every package (50 at most; `closed`: none of its services takes bookings now, so it isn’t shown) · the services one can cover |
 | `POST /site-api/packages/admin` · `/:id` | `{name, description, visits, priceKey, validFor, validUnit: DAYS \| MONTHS, serviceIds, onSale}` → `{package}`; once bought (or perhaps being paid for), its visits, services and time can't change: 409 `package_sold`; 422; audited `package_created` / `package_edited` |
 | `GET /site-api/packages/admin/:id/bought?before=` | `{items, nextBefore}`: who bought it, 20 at a time; addresses in full only with `site:booking:emails` |
 | `GET /site-api/packages/admin/bought/:id` | `{bought, entries, payment}`: its lines (the newest 200) |
@@ -1344,21 +1370,32 @@ refunded package give nothing back.
 
 A service can be for members: holders of a subscription sold with the site's built-in payments (`memberships`, open by `grantsAccess`:
 past due still counts, cancelled until its end). Theirs when bought signed in, or with their address once that is verified. A service's
-`members` names 1 to 10 of them by price key; answers have `plans: [{key, name}]`, the public page only the names. One switch or both:
+`members` names 1 to 10 of them by price key; answers have `plans: [{key, name}]`, the public page `plans` (names) and `keys`. Clients join on
+`/memberships/?plans=<key,key>&next=<path>` (`joinPath`, `src/lib/members.ts`), signed in, with the site's own checkout. One switch or both:
 
 - `only`: nobody else books it, on any way a client books (`POST /bookings`, paid or not, repeats, added services, `/bookings/hold`,
-  `/waiting-list`): 401 `sign_in_required`, or 403 `members_only`. The page still opens and says for whom it is. In a frame it opens on the
+  `/waiting-list`): 401 `sign_in_required`, or 403 `members_only` with `join`, the way to become one. The page still opens and says for whom it is. In a frame it opens on the
   site; "talk now" isn't offered. A service can be added to it only when both are for the same members. Staff, the public API and MCP
   book for anybody, as by hand. A booking made before the membership ended stays, and can be moved or cancelled.
 - `free`: on a priced service, members may send `member: true` with `POST /bookings`: `CONFIRMED`, no checkout, `booking.fromMembership: true`.
   `visits` (1–99, null = every time) is how often in a billing period, counted per membership and service when it is booked, by the
   day the period ends (`membership_uses`); without such a day, by calendar month. Used up: 409 `membership_unavailable`; without
-  `member` they pay the normal price. A cancel gives the visit back as a package does, to the period it was taken from; moving keeps it.
+  `member` they pay the normal price. A client's cancel gives the visit back as a package does, to the period it was taken from: once that
+  is over it is gone, and the booking's page doesn't promise it (`visitBackUntil`, on `GET /bookings/by-token/:token`: the day the period
+  ends, or null). A cancel by the host, a decline or an unanswered request gives it back into the period of now. Moving keeps it.
+- A membership that ends (`accessEndsAt`) covers visits that start before then, on both kinds of service: later ones are a 409
+  `membership_ends` with the date (`/bookings`, `/bookings/hold`, and moving an included visit, unless the host asked for a new time),
+  and the waiting list offers its holder no later time.
 
 | Method + path | Answer |
 | --- | --- |
-| `GET /site-api/member-booking/mine?appointment=<slug>` | signed in: `{member, included: {left} \| null}`; `left: null` = every time |
-| `GET /site-api/member-booking/plans` | staff who manage services: `{plans, unavailable, ownProvider}`. `unavailable`: why the catalogue can't be read (no Site Key); chosen ones stay, new ones are a 422. `ownProvider`: bookings are paid to the owner's own account, which sells no memberships |
+| `GET /site-api/member-booking/mine?appointment=<slug>` | signed in: `{member, included: {left} \| null, until?}`; `left: null` = every time; `until`: the last day counted visits are for |
+| `GET /site-api/member-booking/memberships` | signed in: `{memberships: [{id, subscriptionId, name, state, renewsAt, endsAt, theirs, services: [{id, slug, title, only, free, visits, used, left}]}]}`, the newest 10, open ones first; `state`: `open`, `past_due`, `ending`, `over`; only services on public pages. Cancel: `POST /site-api/memberships/:subscriptionId/cancel` |
+| `GET /site-api/contacts/:id/memberships` | staff who may see the contact: `{memberships, offered, canCorrect}`, the same without `subscriptionId`; `_own`: only the services they reach. `theirs: false`: bought with their address, which no account has verified |
+| `POST /site-api/contacts/:id/memberships/:membership/visits` | `site:payments:manage`: `{serviceId, visits: 1 \| -1}` adds or takes one included visit in the billing period of now → the same as the GET; 409 with none left to take; audited `membership_corrected` |
+| `GET /site-api/memberships/plans` | PUBLIC: `{ready, items}`: the monthly and yearly prices (`MembershipOffer`), each with the listed services only its holders book (`opens`) and those it includes; 503 when the prices can't be read |
+| `POST /site-api/checkout` | for a membership the signed-in buyer has already and that renews: 409 `already_member` |
+| `GET /site-api/member-booking/plans` | staff who manage services, or see payments: `{plans, unavailable, ownProvider}`. `unavailable`: why the catalogue can't be read (no Site Key); chosen ones stay, new ones are a 422. `ownProvider`: bookings are paid to the owner's own account, which sells no memberships |
 
 ## Text reminders (`site:booking:settings`; look only: `site:setup:read`)
 
@@ -1408,7 +1445,7 @@ Off again: the emails still to go are cancelled and every link is a 404.
 | --- | --- | --- | --- |
 | `GET /site-api/ratings/:ref` | the link | — | `{title, startsAt, timezone, state: "open" \| "over", rating: {stars, comment, changeUntil} \| null}`, nothing about the client. Changes nothing. 404: ratings are off, or the visit is not over, was cancelled, missed or erased |
 | `POST /site-api/ratings/:ref` | the link | `{stars: 1–5, comment?: ≤ 1,000}` | `{ok: true}`; one rating per visit, given up to 60 days after it and changeable for 7 days, then 409 `rating_over`; 404 as above; 422; 429 |
-| `GET /site-api/analytics/ratings` | `site:booking:read` / `_own` | the query of `GET /site-api/analytics` | `{ratings: {from, to, average, count, low, services: [{id, name, average, count}], hosts: [...]}}`: of the visits that took place in these days, 50 rows a list, most rated first; `_own`: their own visits, and only themselves among the hosts |
+| `GET /site-api/analytics/ratings` | `site:booking:read` / `_own` | the query of `GET /site-api/analytics` | `{ratings: {from, to, average, count, low, services: [{id, name, average, count}], hosts: [...], said: [{id, stars, comment, startsAt, service, client}]}}`: of the visits that took place in these days, 50 rows a list, most rated first; `said`: the newest 5 a client wrote about; `_own`: their own visits, and only themselves among the hosts |
 
 1 or 2 stars: the visit's hosts get one email about it unless they turned "Low ratings" off (no host to write to: the owner's or the contact address), without the comment; one that could not go is
 tried again by the 15-minute cleanup. Staff read the comment on the booking and in the CSV. With `ratingsPublic`, `GET /site-api/appointments/:slug`
@@ -1430,6 +1467,15 @@ With `autoBook` a `poll-booking` job books the time most people can come just af
 "choose" does and once. Staff who chose or closed first win. Nobody chose a time, or none is free: its maker gets one email and decides
 (`autoFailed`).
 
+`PATCH /site-api/polls/:id` `{title?, closesOn?, maxAnswers?, oneEach?, autoBook?}` changes a poll that isn't booked: 422 on the field when the
+answers given don't allow it (fewer people than answered, `oneEach` after somebody chose two times), when its last day has passed and no
+new one is given, and by the rules of `autoBook` above (403 for who may not book). 409 `not_allowed` once it became a meeting or every
+time passed. `POST /:id/close` `{closed: false, closesOn?}` needs a new last day (or null) when the old one has passed. A full poll with
+`autoBook` still waits for its last day: answers can change until then. Without `autoBook` its maker gets one email when voting ends or
+the poll is full (`tellEndedPolls`, the 15-minute cleanup); it opens `/dashboard/appointments?poll=<id>`. A booking has
+places for 10 guests: whoever comes beyond them joins an online meeting from their own poll page (`mine.joinHere`,
+`POST /site-api/polls/by-link/:ref/join` `{vote}` → `{url}`), and its room is made that much larger.
+
 ### Pausing (`paused` of a service; off to begin with)
 
 A paused LIVE service keeps its page, its embed and its place on lists, but the page says "Not taking bookings right now" (and
@@ -1438,6 +1484,16 @@ time, a repeat, "talk now" and joining the waiting list answer 409 `paused`, and
 statement itself checks it (`insertIfFree`), so a pause also wins over a booking on its way. Nobody on the waiting list is offered a
 time until it is resumed. Staff (and API keys and AI tools, which book as staff) still book it; moves, cancels, reminders, requests
 already made and payments already started go on.
+
+With `pausedUntil` it takes bookings again by itself from the start of that day: no job runs. "Paused now" is one rule,
+`src/server/paused.ts` (`isPaused`, `pausedSql`, `pausedNow` / `notPaused`), asked by every read, the cached service and the booking
+statement; every answer's `paused` is that rule's, never the stored column. The page says "Bookings open again on …", unless the
+owner's words name the day already. `paused: true` on a service that isn't paused starts without a day unless one is sent;
+`paused: false` takes it away. The bulk `pause` clears the words and the day of an earlier pause, and a duplicate has neither.
+
+While it is paused: a package none of whose services takes bookings isn't listed or sold (`closed` in `/packages/admin`), a form that
+leads to it falls back as for a draft, and it doesn't count for "I'm available now". `GET /site-api/appointments/manage/paused` →
+`{services}`: how many of the viewer's live services are paused (to 100), for the overview.
 
 ### Talk now (`connectNow` of a service; off to begin with)
 For a free, one-to-one service in the site's own room that needs no account. The booking page shows it only while somebody is there: a
@@ -1459,16 +1515,24 @@ host who pressed "I'm available now" (two hours at most, while their dashboard i
 When a time opens (a cancel, a move, new hours), it is kept for the first person whose days it is in, and they get one email. Not
 booked within `waitMin` it goes to the next one; after three offers a person is taken off. Nobody else can book a kept time
 (`slot_holds`). Offers go out when a booking changes and with the 15-minute cleanup. None (`waitMin` reads 0 on the page) where clients
-choose who joins, or where their answer picks the host: nor is "talk now".
+choose who joins, or where their answer picks the host: nor is "talk now". Switched off with people on it, the list offers nothing more:
+staff still see it and may give them a time or take them off, and their page says it is closed.
+
+Staff may book or move a booking over a kept time, once asked: the slots routes for staff list `kept: [{start, name, until}]` (`name` null
+for a service that isn't theirs; a group with a seat to spare or another free host isn't kept), and `POST /bookings/admin` and
+`/admin/:id/move` answer 409 `time_kept` with `fields: {kept, keptUntil}` until the same request has `takeKept: true`. That offer then ends
+without counting as one of their three: they stay on the list, and get one email that the time is taken. The same goes for several services booked back to back (whichever
+of them needs the time; `together` in the slots answer: how many move at once) and for `/admin/:id/approve` with one of several offered times.
 
 | Method + path | Answer |
 | --- | --- |
 | `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`), `null` without an account: the page is emailed, since anybody can type somebody else's address; joining again changes the days; 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
-| `GET /site-api/waiting-list/by-link/:ref` | `{title, from, until, offer: {start, until, path} \| null}`; 404 once booked, left or over |
+| `GET /site-api/waiting-list/by-link/:ref` | `{title, from, until, timezone, offer: {start, until, path} \| null, closed?, book?}` (`closed`: the list isn't used any more; `book`: the booking page); 404 once booked, left or over |
 | `POST /site-api/waiting-list/by-link/:ref/leave` | off the list; a time kept for them goes to the next one |
-| `GET /site-api/waiting-list?appointmentId=` | staff (`site:booking:read`, or a host for their own service): `{items}` in the order they are asked; addresses in full only with `site:booking:emails` |
+| `GET /site-api/waiting-list?appointmentId=` | staff (`site:booking:read`, or a host for their own service): `{items, state, timezone}` in the order they are asked; `state`: `on`, `off`, `draft`, `paused` or `unused` (an answer or the client picks the host); `timezone`: where the days are; addresses in full only with `site:booking:emails` |
+| `GET /site-api/waiting-list/services` | the same staff: `{items: [{id, title, people}]}`, their services somebody waits for, the longest list first (200 at most) |
 | `DELETE /site-api/waiting-list/:id` | staff who manage it; the person isn't told; audited `waiting_removed` |
-| `POST /site-api/bookings/admin` with `waiting: <id>` | "Give a time": staff who manage the list book that person as any staff booking, with the name, address, zone and language they joined with (the request's own are ignored; `firstName` may be left out). In one transaction they leave the list and a time kept for them is let go; refused (409), they keep their place. 404 not on a list of theirs, or no longer; the same `Idempotency-Key` again answers the same booking |
+| `POST /site-api/bookings/admin` with `waiting: <id>` | "Give a time": staff who manage the list book that person as any staff booking, with the name, address, zone and language they joined with (the request's own are ignored; `firstName` may be left out). In one transaction they leave the list and a time kept for them is let go; refused (409), they keep their place. 404 not on a list of theirs, or no longer; the same `Idempotency-Key` again answers the same booking. Their confirmation says the time was picked for them from the list. `…/services/:id/slots?waiting=<id>`: a time kept for them isn't marked as kept |
 
 `offer.path` opens the booking page at the kept time; its token is after `#` and goes out only as `hold` in the booking's body.
 
@@ -1524,7 +1588,8 @@ Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, 
 - `/site-api/role-access/*` (`site:role:read`, changes `site:user:update`): who has a role, and invitations to one
   (`src/server/routes/role-access.ts`).
 - `GET /site-api/activity?before=&kind=&period=&who=` (`site:audit:read`): the audit log, filtered
-  (`src/server/routes/activity.ts`).
+  (`src/server/routes/activity.ts`). Each line has `targetName` (what it was done to; a booking: its client) and `targetNote` (a booking's or an email's
+  service), both null when it is gone or the reader may not see that kind of record.
 
 ## Staff: analytics (`site:booking:read` / `_own`)
 
@@ -1617,7 +1682,7 @@ still counts them: it isn't told who they are).
   409 `nobody` (no one with a yes), 409 `sent_already` (the same email to the same people a moment ago). It goes in the background in parts of 1,000, each with a
   fixed key: a retry never sends one twice, and a yes stopped before its part is left out. Today's email limit: it waits and goes on by itself. A
   problem only the owner can fix: it stops and says so. `POST …/emails/audience` `{audience}`: `{yes, leftOut}`; `…/preview`, `…/test` `{subject, body}` (the
-  test goes to your own address); `GET …/emails/sent?cursor=` (25); `POST …/emails/:id/stop` and `/again`.
+  test goes to your own address: `{to, test}`, counted with the tests of booking emails, 30 an hour); `GET …/emails/sent?cursor=` (25); `POST …/emails/:id/stop` and `/again`.
 - **Automatic ones** (`GET …/emails`: `{yes, messages}`; `POST …/emails/messages`, `PATCH`/`DELETE …/messages/:id`; at most 10, off to begin with): `moment`
   `after_last` (`days` after the last visit, for who has nothing booked), `after_first`, or `date_field` (every year on a date field, 29 February on
   the 28th in other years). Once a day from 09:00 UTC, each once per visit or year, and at most one automatic email per person in 7 days.

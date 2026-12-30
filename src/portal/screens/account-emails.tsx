@@ -12,7 +12,10 @@ export function EmailChoices() {
   const query = useQuery(noticeChoicesQuery);
   const save = useMutation({
     mutationFn: (body: Partial<NoticeChoices> & {news?: boolean}) => bookingApi.saveNoticeChoices(body),
-    onSuccess: data => queryClient.setQueryData(noticeChoicesQuery.queryKey, data),
+    onSuccess: (data, sent) => {
+      queryClient.setQueryData(noticeChoicesQuery.queryKey, data);
+      toast.success(Object.values(sent)[0] ? 'Turned on.' : 'Turned off.');
+    },
     onError: error => toast.danger(error.message),
   });
   if (query.error || !query.data) return <Card title="Emails">{query.error ? <ErrorNote error={query.error} /> : <LoadingBlock rows={4} />}</Card>;

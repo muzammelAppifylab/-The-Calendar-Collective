@@ -1,11 +1,12 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
-import {type EventDetail, eventDay, eventHour, type EventRow, eventWhen, roomOpensAt, seatsText, zoneText} from '../../lib/events';
+import {type EventDetail, type EventRow, roomOpensAt, seatsText, zoneText} from '../../lib/events';
 import {copyText} from '../booking-shared';
 import {eventApi, eventQuery, eventsQuery} from '../event-api';
+import {browserTimeZone} from '../queries';
 import {useMe} from '../shared';
-import {Badge, Button, Card, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Notice, SegmentedControl, useConfirm, useToast} from '../ui';
+import {Badge, Button, Card, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, SegmentedControl, Toolbar, useConfirm, useToast} from '../ui';
 import {EventForm} from './event-form';
 import {CheckIn, EventPeople} from './event-people';
 
@@ -15,8 +16,21 @@ import {CheckIn, EventPeople} from './event-people';
  */
 const isOver = (e: EventRow) => Date.parse(e.endsAt) <= Date.now();
 const stateOf = (e: EventRow) =>
-  e.status === 'CANCELLED' ? ({tone: 'neutral', text: 'Cancelled'} as const) : isOver(e) ? ({tone: 'neutral', text: 'Over'} as const) : e.status === 'LIVE' ? ({tone: 'success', text: 'Public'} as const) : ({tone: 'info', text: 'Draft'} as const);
-const whenText = (e: EventRow) => `${eventWhen(e.startsAt, e.endsAt, e.timezone)} (${zoneText(e.timezone)})`;
+  e.status === 'CANCELLED' ? ({tone: 'neutral', text: 'Cancelled'} as const) : isOver(e) ? ({tone: 'neutral', text: 'Over'} as const) : e.status === 'LIVE' ? ({tone: 'success', text: 'Live'} as const) : ({tone: 'neutral', text: 'Draft'} as const);
+/** `Wed, Dec 30, 5:00–7:00 PM` as Bookings writes it, on the event's own clock; that clock is named when it isn't the reader's. */
+const inZone = (iso: string, timeZone: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(undefined, {...options, timeZone}).format(new Date(iso));
+const dayText = (iso: string, zone: string) => {
+  const year = inZone(iso, zone, {year: 'numeric'}) === inZone(new Date().toISOString(), zone, {year: 'numeric'}) ? {} : ({year: 'numeric'} as const);
+  return inZone(iso, zone, {weekday: 'short', day: 'numeric', month: 'short', ...year});
+};
+const hourText = (iso: string, zone: string) => inZone(iso, zone, {hour: 'numeric', minute: '2-digit'});
+const whenText = ({startsAt, endsAt, timezone}: EventRow) => {
+  const [from, to] = [dayText(startsAt, timezone), dayText(endsAt, timezone)];
+  const when = from === to ? `${from}, ${hourText(startsAt, timezone)}–${hourText(endsAt, timezone)}` : `${from}, ${hourText(startsAt, timezone)} – ${to}, ${hourText(endsAt, timezone)}`;
+  return timezone === browserTimeZone() ? when : `${when} (${zoneText(timezone)})`;
+};
+const pageOf = (slug: string) => `${window.location.origin}/events/${encodeURIComponent(slug)}/`;
+const openTab = (url: string) => void window.open(url, '_blank', 'noopener,noreferrer');
 const takenText = (e: EventRow) => (e.seats === null ? `${seatsText(e.confirmed)} taken` : `${e.confirmed} of ${seatsText(e.seats)} taken`);
 
 export function Events({
@@ -40,9 +54,29 @@ export function Events({
   const query = useInfiniteQuery(eventsQuery(past));
   const rows = query.data?.pages.flatMap(p => p.items);
   const form = creating || editing !== null;
+  const copyLink = useCopyLink();
+  /** The page with all of them is there while one is live and still to come. */
+  const allPage = !past && rows?.some(e => e.status === 'LIVE' && !isOver(e));
+  const actions = (e: EventRow): MenuItem[] => [
+    {label: 'Open', icon: 'eye', onSelect: () => onOpen(e.id)},
+    ...(e.status === 'DRAFT'
+      ? []
+      : ([
+          {label: 'Copy link', icon: 'link', onSelect: () => copyLink(pageOf(e.slug))},
+          {label: 'See its page', icon: 'external', onSelect: () => openTab(pageOf(e.slug))},
+        ] satisfies MenuItem[])),
+  ];
   return (
     <>
-      <div className="toolbar">
+      <Toolbar
+        label="Which events"
+        end={
+          allPage && (
+            <Button variant="ghost" icon="external" onClick={() => openTab(`${window.location.origin}/events/`)}>
+              See the events page
+            </Button>
+          )
+        }>
         <SegmentedControl
           label="Which events"
           value={past ? 'past' : 'next'}
@@ -52,7 +86,7 @@ export function Events({
             {value: 'past', label: 'Past and cancelled'},
           ]}
         />
-      </div>
+      </Toolbar>
       <Card flush>
         {query.error && !rows ? (
           <div className="card-body">
@@ -90,6 +124,7 @@ export function Events({
                   </span>
                   {e.refunds > 0 && <Badge tone="warning">{e.refunds === 1 ? '1 refund owed' : `${e.refunds} refunds owed`}</Badge>}
                   <Badge tone={state.tone}>{state.text}</Badge>
+                  <Menu label={`Actions for ${e.title}`} items={actions(e)} />
                 </li>
               );
             })}
@@ -118,12 +153,18 @@ export function Events({
   );
 }
 
+function useCopyLink() {
+  const toast = useToast();
+  return (link: string) => void copyText(link).then(ok => (ok ? toast.success('Link copied.') : toast.danger('Copy did not work. Open the page and copy its address.')));
+}
+
 function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; id: number; code: string; readOnly: boolean; onClose: () => void; onEdit: () => void}) {
   const me = useMe();
   const abilities = me.data?.abilities;
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
+  const copyLink = useCopyLink();
   const query = useQuery({...eventQuery(id), enabled: open});
   const e = query.data?.event;
   // An email on its way: how far it is.
@@ -153,7 +194,9 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
   });
   const seePeople = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
   const atDoor = Boolean(abilities?.manageBookings || abilities?.manageOwnBookings);
-  const link = e?.path && `${window.location.origin}${e.path}`;
+  const link = e?.path && pageOf(e.slug);
+  /** With one ticket the title says it all, unless that ticket has an end of its own. */
+  const kindsShown = e && (e.kinds.length > 1 || e.kinds.some(k => k.seats !== null && k.seats !== e.seats));
   const state = e && stateOf(e);
   const opens = e && new Date(roomOpensAt(e)).toISOString();
 
@@ -161,7 +204,7 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
     e &&
     void confirm({
       title: `Cancel “${e.title}”?`,
-      body: `${e.people ? `${e.people === 1 ? '1 person has a ticket and is' : `${e.people} people have a ticket and are`} told by email, and paid tickets are marked as refund owed: you send the money back yourself.` : 'Nobody has a ticket yet.'} This can’t be undone.`,
+      body: `${e.people ? `${e.people === 1 ? '1 person has a ticket and is' : `${e.people} people have a ticket and are`} told by email${e.kinds.some(k => k.priceKey) ? ', and paid tickets are marked as refund owed: you send the money back yourself' : ''}.` : 'Nobody has a ticket yet.'} This can’t be undone.`,
       confirmLabel: 'Cancel the event',
       cancelLabel: 'Keep it',
       pendingLabel: 'Cancelling…',
@@ -181,7 +224,7 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
           </Button>
           {e?.canEdit && (
             <Button icon="pencil" onClick={onEdit}>
-              Change
+              Edit
             </Button>
           )}
         </>
@@ -215,37 +258,39 @@ function OneEvent({open, id, code, readOnly, onClose, onEdit}: {open: boolean; i
           )}
           <Card title={takenText(e)} description={e.held ? `${seatsText(e.held)} more kept while people pay` : undefined} actions={<Badge tone={state!.tone}>{state!.text}</Badge>}>
             <div className="form-stack">
-              <ul className="ev-kinds" aria-label="Tickets">
-                {e.kinds.map(k => (
-                  <li key={k.id}>
-                    <span>{k.name}</span>
-                    <span className="num muted">{k.seats === null ? k.confirmed : `${k.confirmed} of ${k.seats}`}</span>
-                  </li>
-                ))}
-              </ul>
+              {kindsShown && (
+                <ul className="ev-kinds" aria-label="Tickets">
+                  {e.kinds.map(k => (
+                    <li key={k.id}>
+                      <span>{k.name}</span>
+                      <span className="num muted">{k.seats === null ? k.confirmed : `${k.confirmed} of ${k.seats}`}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {link ? (
                 <>
-                  <Field id="f-event-link" label="The link of its page">
+                  <Field id="f-event-link" label="Link to its page">
                     <input id="f-event-link" value={link} readOnly onFocus={x => x.currentTarget.select()} />
                   </Field>
                   <div className="poll-actions">
-                    <Button size="sm" variant="secondary" icon="copy" onClick={() => void copyText(link).then(ok => (ok ? toast.success('Link copied.') : toast.danger('Copy did not work. Select the link and copy it.')))}>
+                    <Button size="sm" variant="secondary" icon="copy" onClick={() => copyLink(link)}>
                       Copy link
                     </Button>
-                    <Button size="sm" variant="ghost" icon="external" onClick={() => void window.open(link, '_blank', 'noopener,noreferrer')}>
-                      Open the page
+                    <Button size="sm" variant="ghost" icon="external" onClick={() => openTab(link)}>
+                      See its page
                     </Button>
                   </div>
                 </>
               ) : (
-                <p className="muted">A draft: only your team sees it. Change it and tick “Public” when it is ready.</p>
+                <p className="muted">A draft: only your team sees it. {e.canEdit && 'Edit it and tick “Live” when it is ready.'}</p>
               )}
               {e.form.place.kind === 'ROOM' && e.status === 'LIVE' && !isOver(e) && (
                 <div>
                   <Button size="sm" variant="secondary" icon="video" disabled={!e.roomOpen || !e.canEdit} pending={room.isPending} pendingLabel="Opening…" onClick={() => room.mutate()}>
                     Open the room
                   </Button>
-                  {!e.roomOpen && <p className="muted">{`You can open it from ${eventDay(opens!, e.timezone)}, ${eventHour(opens!, e.timezone)}. People then join from their ticket.`}</p>}
+                  {!e.roomOpen && <p className="muted">{`You can open it from ${dayText(opens!, e.timezone)}, ${hourText(opens!, e.timezone)}. People then join from their ticket.`}</p>}
                 </div>
               )}
               {room.error && <ErrorNote error={room.error} />}

@@ -4,7 +4,7 @@ import {POLL_LIMITS as P, type PollDetail, type PollMine, type PollPage, pollSta
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {guestLinks} from './booking-guests';
-import {formatWhen, sendNotice, whenTag} from './booking-notices';
+import {formatWhen, PLATFORM_MEETING, sendNotice, whenTag} from './booking-notices';
 import {maskEmail} from './booking-queries';
 import {bookingLanguage} from './client-language';
 import {appointmentLocationSelect, bookingLocationOf, locationsOf, locationsSelect, legacySelect} from './locations';
@@ -24,7 +24,8 @@ import {NO_LIMITS} from './slots';
  *
  * Two links, both signed with the site's secret and stored nowhere: the poll's (`/poll/<id>.<token>/`, for everybody) and
  * each person's own (after its `#`, which a browser never sends to a server or another site), which shows and changes
- * their answer and, once it is booked, gives them the calendar file and the joining link.
+ * their answer and, once it is booked, gives them the calendar file and the joining link. A booking holds 10 guests: whoever comes
+ * beyond them (`poll_votes.extra`) joins the online meeting from their own page instead (`roomFor`).
  */
 export const pollMessage = (id: number) => `poll:${id}`;
 export const voteMessage = (id: number) => `poll-vote:${id}`;
@@ -48,27 +49,28 @@ export const pollSelect = {
   maxAnswers: true,
   autoBook: true,
   autoToldAt: true,
+  endedToldAt: true,
   bookingId: true,
   createdById: true,
   createdAt: true,
   appointment: {select: {slug: true, title: true, hostId: true, timezone: true, ...legacySelect, locations: locationsSelect}},
   times: {select: {id: true, startsAt: true}, orderBy: {startsAt: 'asc'}, take: P.times},
-  votes: {select: {id: true, name: true, email: true, locale: true, times: {select: {timeId: true}, take: P.times}}, orderBy: {id: 'asc'}, take: P.voters},
+  votes: {select: {id: true, name: true, email: true, locale: true, extra: true, times: {select: {timeId: true}, take: P.times}}, orderBy: {id: 'asc'}, take: P.voters},
 } as const satisfies Prisma.MeetingPollSelect;
 
 export type PollRow = Prisma.MeetingPollGetPayload<{select: typeof pollSelect}>;
-type Booked = {id: number; status: string; startsAt: Date; email: string | null};
+type Booked = {id: number; status: string; startsAt: Date};
 
 /** The meetings these polls became, by booking id. */
 export async function bookedOf(db: Pick<PrismaClient, 'booking'>, polls: readonly {bookingId: number | null}[]): Promise<Map<number, Booked>> {
   const ids = polls.flatMap(p => (p.bookingId === null ? [] : [p.bookingId]));
   if (!ids.length) return new Map();
-  const rows = await db.booking.findMany({where: {id: {in: ids}}, select: {id: true, status: true, startsAt: true, email: true}, take: ids.length});
+  const rows = await db.booking.findMany({where: {id: {in: ids}}, select: {id: true, status: true, startsAt: true}, take: ids.length});
   return new Map(rows.map(b => [b.id, b]));
 }
 
 /** `booking`: null while none was made; a booking that is gone counts as called off. */
-const bookingOf = (p: {bookingId: number | null}, booked: Map<number, Booked>) => (p.bookingId === null ? null : (booked.get(p.bookingId) ?? {id: p.bookingId, status: 'CANCELLED', startsAt: null, email: null}));
+const bookingOf = (p: {bookingId: number | null}, booked: Map<number, Booked>) => (p.bookingId === null ? null : (booked.get(p.bookingId) ?? {id: p.bookingId, status: 'CANCELLED', startsAt: null}));
 
 export const stateOf = (p: Pick<PollRow, 'closesAt' | 'closedAt' | 'bookingId' | 'times'>, booked: Map<number, Booked>, now = new Date()) =>
   pollState({closesAt: p.closesAt, closedAt: p.closedAt, booking: bookingOf(p, booked), lastStart: p.times.at(-1)?.startsAt ?? null}, now);
@@ -88,8 +90,30 @@ const timesOf = (p: PollRow, names: boolean): PollTimeView[] =>
 async function mineOf(db: PrismaClient, p: PollRow, booked: Map<number, Booked>, voteId: number): Promise<PollMine | null> {
   const vote = p.votes.find(v => v.id === voteId);
   if (!vote) return null;
-  const links = p.bookingId && chosenOf(p, booked) ? (await guestLinks(db, p.bookingId)).find(l => l.email === vote.email) : undefined;
-  return {name: vote.name, email: vote.email, timeIds: vote.times.map(t => t.timeId), calendarUrl: links?.calendarUrl ?? null, joinUrl: links?.joinUrl ?? null};
+  const on = p.bookingId !== null && chosenOf(p, booked) !== null;
+  const links = on && !vote.extra ? (await guestLinks(db, p.bookingId!)).find(l => l.email === vote.email) : undefined;
+  return {
+    name: vote.name,
+    email: vote.email,
+    timeIds: vote.times.map(t => t.timeId),
+    calendarUrl: links?.calendarUrl ?? null,
+    joinUrl: links?.joinUrl ?? null,
+    joinHere: on && vote.extra && (await roomFor(db, p.id, voteId)) !== null,
+  };
+}
+
+/**
+ * The room of the meeting a poll became, for somebody who comes to it beyond the guests its booking holds. Null: they don't, it
+ * was called off, or it has no online room (yet).
+ */
+export async function roomFor(db: PrismaClient, pollId: number, voteId: number): Promise<string | null> {
+  const vote = await db.pollVote.findFirst({where: {id: voteId, pollId, extra: true}, select: {poll: {select: {bookingId: true}}}});
+  if (!vote?.poll.bookingId) return null;
+  const booking = await db.booking.findFirst({
+    where: {id: vote.poll.bookingId, status: 'CONFIRMED'},
+    select: {syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {externalId: true}, take: 1}},
+  });
+  return booking?.syncs[0]?.externalId ?? null;
 }
 
 /** The poll's page. `voteId`: whose own link was shown. Null: no such poll. */
@@ -215,6 +239,7 @@ export async function hostHours(db: Pick<PrismaClient, 'user' | 'availabilitySch
     policyText: '',
     paused: false,
     pausedText: '',
+    pausedUntil: null,
     emailRule: 'ANY',
     emailDomains: [],
     hideAddress: false,
@@ -292,7 +317,7 @@ interface News {
   starts_at: Date;
   status: string;
   on_it: boolean;
-  /** They come too, but the booking had no place left for one more guest: no link of their own. */
+  /** They come too, but the booking had no place left for one more guest: they join from their page, and have no calendar file. */
   extra: boolean;
   booking_id: number;
 }
@@ -346,7 +371,7 @@ export async function tellVoters(db: PrismaClient, bookingId?: number): Promise<
       : [
           t('mail.dear', {name: '{{name}}'}),
           moved ? t('mail.poll.moved', tags) : t('mail.poll.set', tags),
-          r.on_it || (comes && at?.kind !== 'PLATFORM_MEETING') ? '{{where}}' : comes ? t('mail.poll.later') : t('mail.poll.without'),
+          comes ? '{{where}}' : t('mail.poll.without'),
           ...(r.on_it && path ? [t('mail.poll.calendar')] : []),
         ];
     try {

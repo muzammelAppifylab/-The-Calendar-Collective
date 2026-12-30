@@ -57,10 +57,25 @@ export interface WaitingPage {
   texts?: OwnTexts;
   from: string;
   until: string;
+  /** Their own: what the time is written in before the browser says its zone. */
+  timezone: string;
   /** The time kept for them now. */
   offer: {start: string; until: string; path: string} | null;
+  /** The list isn't used any more: no other time is offered. `book`: the booking page, while there is one. */
+  closed?: true;
+  book?: string;
   /** What they joined in; missing = the site's default. */
   language?: string;
+}
+
+/** Whether a service's list is used: `off` switched off, `unused` where clients choose who joins or their answer picks the host. */
+export type ListState = 'on' | 'off' | 'draft' | 'paused' | 'unused';
+
+/** A service people wait for, for staff. */
+export interface WaitingService {
+  id: number;
+  title: string;
+  people: number;
 }
 
 export interface WaitingRow {
@@ -69,6 +84,7 @@ export interface WaitingRow {
   email: string;
   from: string;
   until: string;
+  timezone: string;
   since: string;
   offerStart: string | null;
   offerUntil: string | null;

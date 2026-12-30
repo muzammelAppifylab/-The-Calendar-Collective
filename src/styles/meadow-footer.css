@@ -6,7 +6,8 @@
   flex-direction: column;
   width: 100%;
   overflow: hidden;
-  background: var(--mrf-ground);
+  /* The page's own colour at the very top: when the footer starts between two pixels, the dark ground would show as a line. */
+  background: linear-gradient(var(--mrf-page, var(--bg)) 0 2px, var(--mrf-ground) 2px);
   color: var(--mrf-text);
   font-family: var(--mrf-sans);
   -webkit-font-smoothing: antialiased;
@@ -21,13 +22,18 @@
   height: var(--mrf-hero);
   z-index: 0;
   pointer-events: none;
+  /* Until the hills are drawn over it: their colours, never the page fading straight to the dark ground. */
+  background: linear-gradient(to bottom, var(--mrf-dusk) 35%, #7c70f0 62%, #2d2585 80%, var(--mrf-ground) 100%);
 }
 .mrf-scene canvas {
   display: block;
   width: 100%;
   height: 100%;
   max-width: none;
+  opacity: 0;
+  transition: opacity 0.5s;
 }
+.mrf-in .mrf-scene canvas { opacity: 1; }
 /* The page's own background fades into the sky, so a warm or night sky never starts on a hard line. */
 .mrf-edge {
   position: absolute;
@@ -39,13 +45,17 @@
      grey: white and a dark sky mixed directly look muddy in the middle. */
   background: linear-gradient(
     to bottom,
-    var(--bg, #fff) 0%,
-    color-mix(in srgb, var(--bg, #fff) 62%, var(--mrf-dusk)) 18%,
+    var(--mrf-page, var(--bg)) 0%,
+    color-mix(in srgb, var(--mrf-page, var(--bg)) 62%, var(--mrf-dusk)) 18%,
     color-mix(in srgb, var(--mrf-dusk) 55%, transparent) 46%,
     color-mix(in srgb, var(--mrf-dusk) 18%, transparent) 74%,
     transparent 100%
   );
 }
+/* The booking pages sit on the grey surface: the fade starts from that. */
+body:has(.book-page) .mrf-root { --mrf-page: var(--surface); }
+/* Every page but home: a low strip of hills, then the links. */
+.mrf-low .mrf-edge { height: calc(var(--mrf-hero) * 0.6); }
 .mrf-hero {
   position: relative;
   z-index: 2;
@@ -466,6 +476,7 @@
   .mrf-col h3 { margin-bottom: 4px; }
 }
 .mrf-spacer { flex: 1 0 clamp(48px, 9vw, 120px); }
+.mrf-low .mrf-spacer { flex-basis: 40px; }
 
 @media (prefers-reduced-motion: reduce) {
   .mrf-hero { transform: none; }

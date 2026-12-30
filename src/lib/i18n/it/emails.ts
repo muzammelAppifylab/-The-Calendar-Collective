@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'Compreso nel suo abbonamento.',
 
   'mail.where': 'Dove: {place}',
+  'mail.map': 'Apri in mappe: {link}',
   'mail.whereAsk': 'Dove: di persona (le comunicheremo il luogo).',
   'mail.callHost': 'Telefono: chiami il numero {number}.',
   'mail.hostCallsOn': 'Telefono: la chiameremo noi al suo numero che termina con {digits}.',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Confermata: {title}',
   'mail.confirmed': 'La sua prenotazione è confermata.',
+  'mail.confirmed.list': 'Abbiamo scelto questo orario per lei perché era in lista d’attesa.',
   'mail.calendar': 'Aggiungi al calendario (Apple, Outlook)',
   'mail.change.both': 'Deve annullare o spostare? Usi il link in questa e-mail ({window}).',
   'mail.change.cancel': 'Deve annullare? Usi il link in questa e-mail ({window}).',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'Richiesta inviata: {title}',
   'mail.requested': 'Abbiamo ricevuto la sua richiesta. Non è ancora prenotato: riceverà un’e-mail appena ci sarà una risposta.',
+  'mail.requestedPay': 'Se la richiesta viene accettata, riceverà un link per pagare. L’appuntamento è prenotato appena avrà pagato.',
   'mail.offered': 'Orari che ha proposto:',
   'mail.takeBack': 'Ha cambiato idea? Ritiri la richiesta con il link in questa e-mail.',
   'mail.notBooked.subject': 'Non prenotato: {title}',
@@ -53,6 +56,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'Accettata: paghi per confermare {title}',
   'mail.toPay': 'Buone notizie: la sua richiesta è stata accettata. L’appuntamento è prenotato appena avrà pagato. Paghi con il link in questa e-mail.',
   'mail.payBy': 'Paghi entro questo orario: {when}. Dopo, l’orario torna libero per gli altri.',
+  'mail.payPrice': 'Da pagare: {amount}',
+  'mail.payRemind.subject': 'Ancora da pagare: {title}',
+  'mail.payRemind': 'La sua richiesta è stata accettata, ma non è ancora pagata: per questo non è prenotata. Paghi con il link in questa e-mail.',
   'mail.notPaid': 'La sua richiesta per {title} di {when} è stata accettata, ma non è stata pagata in tempo.',
 
   'mail.cancelled.subject': 'Annullata: {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'La sua prenotazione: {title}',
   'mail.linkAgain': 'Ecco di nuovo il link alla sua prenotazione.',
+  'mail.recording.subject': 'La registrazione di {title} è pronta',
+  'mail.recording': 'La registrazione della sua riunione {title} del {when} è pronta da guardare.',
   'mail.find.subject': {one: 'Il link alla sua prenotazione', many: 'I link alle sue prenotazioni', other: 'I link alle sue prenotazioni'},
   'mail.find': {
     one: 'Ha chiesto il link alla sua prenotazione. Lo apra per vederla e modificarla.',

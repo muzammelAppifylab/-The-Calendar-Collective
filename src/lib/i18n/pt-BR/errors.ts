@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'A sua conta não tem uma assinatura ativa para isto. Agende pelo preço normal.',
   'err.member.notIncluded': 'A sua assinatura não inclui isto. Agende pelo preço normal.',
   'err.member.used': 'Você já usou todos os atendimentos que a sua assinatura inclui até a renovação. Agende pelo preço normal.',
+  'err.member.ends': 'A sua assinatura vale até {date}. Escolha um horário anterior ou agende pelo preço normal.',
+  'err.member.endsOnly': 'Isto é só para membros, e a sua assinatura vale até {date}. Escolha um horário anterior.',
+  'err.member.endsMove': 'A sua assinatura vale até {date}, e este atendimento está incluído nela. Escolha um horário anterior.',
+  'err.member.have': 'Você já tem esta assinatura.',
   'err.signInList': 'Entre ou crie uma conta para participar da lista de espera.',
 
   'err.notAvailable': 'Esse horário não está disponível. Escolha outro.',

@@ -8,7 +8,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.chosen': 'Er is al een tijd gekozen.',
   'err.poll.over': 'Deze poll neemt geen antwoorden meer aan.',
   'err.poll.changed': 'De tijden zijn gewijzigd. Laad de pagina opnieuw en kies nog eens.',
-  'err.poll.other': 'Er is al geantwoord met dit e-mailadres. Gebruik de browser waarin dat is gedaan om dat antwoord te wijzigen.',
+  'err.poll.other': 'Er is al geantwoord met dit e-mailadres. Gebruik de eigen link van dat antwoord of de browser waarin het is gegeven om het te wijzigen.',
   'err.poll.full': 'Deze poll heeft al {max} antwoorden, en meer is niet mogelijk.',
   'err.poll.one': 'Kies maar één tijd.',
   'err.poll.again': 'Laad de pagina opnieuw en antwoord nog eens.',
@@ -29,6 +29,7 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Dit pakket is niet te koop.',
   'err.sale.none': 'Deze betaling bestaat niet.',
   'err.sale.bought': 'U hebt dit pakket net gekocht. Laad de pagina opnieuw om het te zien.',
+  'err.sale.members': 'Dit pakket is alleen voor leden. Word eerst lid en koop het daarna.',
 
   'err.talk.gone': 'Deze pagina werkt niet meer. Vraag het gesprek opnieuw aan op de boekingspagina.',
   'err.wait.gone': 'U staat niet meer op deze wachtlijst.',

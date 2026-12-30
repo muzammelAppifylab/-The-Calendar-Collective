@@ -6,7 +6,7 @@ import {api, ApiError, read} from '../api';
 import {copyText} from '../booking-shared';
 import {useMe} from '../shared';
 import {groupPeopleQuery, groupQuery, groupsQuery, teamApi, teamUrl} from '../team-api';
-import {Badge, Button, buttonClass, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, Menu, type MenuItem, Notice, Select, useConfirm, useForm, useToast} from '../ui';
+import {Button, buttonClass, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Blank, Field, IconButton, LoadingBlock, Menu, type MenuItem, Notice, Select, StatusBadge, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * The Teams tab on Users (`/site-api/groups`): who is in a team, who looks after it, and its page. A team's admins manage its
@@ -56,7 +56,7 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
         {members.map((m, i) => (
           <div key={m.userId} className="pool-row">
             <span className="pool-name">
-              {m.name} {!m.active && <Badge tone="warning">Suspended</Badge>}
+              {m.name} {!m.active && <StatusBadge tone="danger">Suspended</StatusBadge>}
             </span>
             <span className="pool-actions">
               <IconButton icon="arrow-up" size="sm" label={`Move ${m.name} up`} disabled={i === 0} onClick={() => up(i)} />
@@ -71,7 +71,7 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
         ))}
         {people.error ? (
           <ErrorNote error={people.error} title="The people could not load" />
-        ) : (
+        ) : !people.isPending && !free.length ? null : (
           <div className="pool-add">
             <Select
               aria-label="Add somebody"
@@ -96,6 +96,7 @@ function Members({members, setMembers, error}: {members: Member[]; setMembers: (
           </Notice>
         )}
         {giveHost.error && <ErrorNote error={giveHost.error} title="The role was not given" />}
+        {!people.isPending && !people.error && !free.length && members.length < L.members && <p className="muted">Somebody missing? Give them a role like Host first, and they show here.</p>}
         {error && (
           <p className="field-error" role="alert">
             {error}
@@ -143,12 +144,20 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
     },
   });
   const loading = old !== null && !saved;
+  const people = (list: readonly Member[]) => list.map(m => `${m.userId}:${m.isAdmin}`).join();
+  const changed =
+    !saved ||
+    form.values.name.trim() !== saved.name ||
+    form.values.slug.trim().toLowerCase() !== saved.slug ||
+    form.values.text.trim() !== saved.text ||
+    pageOn !== saved.pageOn ||
+    people(members) !== people(saved.members);
   return (
     <Drawer
       open={id !== null}
       onClose={onClose}
       dismissible={!save.isPending}
-      title={old === null ? 'New team' : saved ? `Team ${saved.name}` : 'Team'}
+      title={old === null ? 'New team' : saved ? `Edit ${saved.name}` : 'Edit team'}
       description="Hosts who work together. Put a service in a team in the service’s Host settings."
       onSubmit={form.submit(v => save.mutate({name: v.name.trim(), slug: v.slug.trim().toLowerCase(), text: v.text.trim(), pageOn, members: members.map(m => ({userId: m.userId, isAdmin: m.isAdmin}))}))}
       footer={
@@ -156,8 +165,8 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={loading}>
-            Save team
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={loading || !changed}>
+            {old === null ? 'Create team' : 'Save team'}
           </Button>
         </>
       }>
@@ -177,7 +186,7 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
               <Checkbox label="Show a page for this team" description="Its people and its listed services, for clients to choose from." checked={pageOn} onChange={setPageOn} />
               {pageOn && (
                 <>
-                  <Field id="f-slug" label="Address" optional error={form.error('slug')} hint={`${window.location.origin}/team/${form.values.slug.trim().toLowerCase() || 'made-from-the-name'}/`}>
+                  <Field id="f-slug" label="Address" optional error={form.error('slug')} hint={`${window.location.origin}/team/${form.values.slug.trim().toLowerCase() || saved?.slug || 'made-from-the-name'}/`}>
                     <input {...form.field('slug')} type="text" autoComplete="off" autoCapitalize="none" spellCheck={false} maxLength={L.slug.max} />
                   </Field>
                   <Field id="f-text" label="Text" optional error={form.error('text')} hint="Under the name, on the page.">
@@ -195,7 +204,9 @@ function TeamDrawer({id, onClose}: {id: number | 'new' | null; onClose: () => vo
 }
 
 export function Teams() {
-  const canChange = Boolean(useMe().data?.abilities.manageGroups);
+  const can = useMe().data?.abilities;
+  // The server's rule: a team's admin reaches all of this, so only somebody who has it all may make one.
+  const canChange = Boolean(can?.manageGroups && can.manageAppointments && can.manageSchedules && can.seeBookings && can.manageBookings && can.exportBookings);
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -220,7 +231,7 @@ export function Teams() {
   const columns: Column<GroupSummary>[] = [
     {key: 'name', header: 'Team', cell: t => <span className="cell-title">{t.name}</span>},
     {key: 'members', header: 'People', width: 'shrink', cell: t => t.members},
-    {key: 'admins', header: 'Admins', cell: t => t.admins.join(', ') || <span className="muted">None</span>},
+    {key: 'admins', header: 'Admins', cell: t => t.admins.join(', ') || <Blank />},
     {key: 'services', header: 'Services', width: 'shrink', cell: t => t.services},
     {
       key: 'page',
@@ -228,11 +239,11 @@ export function Teams() {
       width: 'shrink',
       cell: t =>
         t.pageOn ? (
-          <a className={buttonClass({variant: 'link', size: 'sm'})} href={teamUrl(t.slug)} target="_blank" rel="noreferrer">
+          <a className={buttonClass({variant: 'link', size: 'sm'})} href={teamUrl(t.slug)} target="_blank" rel="noopener noreferrer" aria-label={`Open the page of ${t.name}`}>
             Open
           </a>
         ) : (
-          <span className="muted">Off</span>
+          <Blank label="Off" />
         ),
     },
   ];
@@ -244,7 +255,7 @@ export function Teams() {
       cell: t => {
         const items: MenuItem[] = [
           {label: 'Edit', icon: 'pencil', onSelect: () => setOpen(t.id)},
-          ...(t.pageOn ? [{label: 'Copy the page’s link', icon: 'copy', onSelect: () => void copy(t)} as MenuItem] : []),
+          ...(t.pageOn ? [{label: 'Copy page link', icon: 'copy', onSelect: () => void copy(t)} as MenuItem] : []),
           'separator',
           {label: 'Delete', icon: 'trash', danger: true, onSelect: () => void askRemove(t)},
         ];
@@ -258,9 +269,8 @@ export function Teams() {
     </Button>
   );
   return (
-    <div className="users-panel">
-      {Boolean(teams.data?.items.length) && add && <div className="toolbar admin-toolbar">{add}</div>}
-      <Card flush>
+    <>
+      <Card flush title="Teams" description="Hosts who work together, and who looks after them." actions={Boolean(teams.data?.items.length) && add}>
         <DataTable
           caption="Teams"
           columns={columns}
@@ -276,6 +286,6 @@ export function Teams() {
         />
       </Card>
       <TeamDrawer id={open} onClose={() => setOpen(null)} />
-    </div>
+    </>
   );
 }

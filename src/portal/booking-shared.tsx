@@ -61,12 +61,11 @@ export const BOOKING_STATUS: Record<BookingStatus, {label: string; tone: Tone; d
   NO_SHOW: {label: 'No-show', tone: 'danger', data: 'no-show', icon: 'user-x'},
 };
 
-/** Dot + icon + word, never colour alone (`.booking-status[data-status]`). */
+/** Icon + word, never colour alone (`.booking-status[data-status]`). */
 export function BookingStatusBadge({status}: {status: BookingStatus}) {
   const info = BOOKING_STATUS[status] ?? BOOKING_STATUS.CONFIRMED;
   return (
     <span className="booking-status" data-status={info.data}>
-      <span className="booking-status-dot" aria-hidden="true" />
       <Icon name={info.icon} size={14} className="booking-status-icon" />
       {info.label}
     </span>
@@ -90,7 +89,9 @@ export const bookingUrl = (slug: string) => `${window.location.origin}/book/${en
 /** "£45.00" from minor units. */
 export const formatMoney = (amountCents: number, currency: string) => {
   try {
-    return new Intl.NumberFormat(undefined, {style: 'currency', currency}).format(amountCents / 100);
+    const format = new Intl.NumberFormat(undefined, {style: 'currency', currency});
+    // Yen have no cents: the smallest unit is the currency's own.
+    return format.format(amountCents / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
   } catch {
     return `${(amountCents / 100).toFixed(2)} ${currency}`;
   }
@@ -125,10 +126,16 @@ export const localDateKey = (iso: string | Date) => {
 const timeFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit'});
 export const formatTime = (iso: string) => timeFormat.format(new Date(iso));
 export const formatTimeRange = (start: string, end: string) => `${formatTime(start)}–${formatTime(end)}`;
-export const formatDay = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short'}).format(new Date(iso));
-export const formatWhen = (iso: string) =>
-  new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit'}).format(new Date(iso));
+/** The year too, half a year or more away in another one: "Wed, Dec 30" of which year? */
+const yearOf = (at: Date) => (at.getFullYear() !== new Date().getFullYear() && Math.abs(at.getTime() - Date.now()) > 180 * 86_400_000 ? {year: 'numeric' as const} : {});
+export const formatDay = (iso: string) => {
+  const at = new Date(iso);
+  return new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', ...yearOf(at)}).format(at);
+};
+export const formatWhen = (iso: string) => {
+  const at = new Date(iso);
+  return new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', ...yearOf(at), hour: 'numeric', minute: '2-digit'}).format(at);
+};
 
 /** "Now" while it runs, "In 25 min" when it starts within the hour, else null. */
 export function whenChip(start: string, end: string, now: number): {label: string; now: boolean} | null {

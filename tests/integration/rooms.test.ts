@@ -65,9 +65,12 @@ describe.skipIf(!DATABASE_URL)('rooms without a booking (integration, real Postg
     meetingMode.current = 'needs_package';
     const headers = key();
     expect((await start(owner, headers)).json.error).toBe('needs_package');
+    expect((await owner.get('/site-api/rooms')).json).toEqual({rooms: [], ready: false});
     meetingMode.current = 'down';
     expect((await start(owner, headers)).status).toBe(503);
+    expect((await owner.get('/site-api/rooms')).json.ready).toBeNull();
     meetingMode.current = 'ok';
+    expect((await owner.get('/site-api/rooms')).json.ready).toBe(true);
     const room = (await start(owner, headers)).json.room as Room;
     meetingMode.current = 'needs_package';
     const refused = await join(room);

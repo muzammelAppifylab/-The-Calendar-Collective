@@ -4,11 +4,10 @@ import {useEffect, useState} from 'react';
 import {ANSWER_EMAIL_RE, BOOKING_LIMITS as L, type AppointmentSummary, type OneOffLink} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {bookingUrl, copyText} from '../booking-shared';
+import {bookingUrl, copyText, formatWhen} from '../booking-shared';
 import {oneOffLinksQuery} from '../queries';
-import {when} from '../shared';
 import {EmailTimes} from './email-times';
-import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, ReadOnlyBadge, Select, useConfirm, useToast} from '../ui';
+import {Badge, Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Notice, ReadOnlyBadge, Select, useConfirm, useToast} from '../ui';
 
 /**
  * "Link for one client", opened from an appointment's ⋯ menu on the Appointments screen
@@ -39,7 +38,7 @@ function LinkRow({link, onRevoke, busy}: {link: OneOffLink; onRevoke: ((link: On
           {link.maxUses === 1 ? 'booking' : 'bookings'} used
         </p>
         <p className="muted">
-          Made {when(link.createdAt)} · expires {when(link.expiresAt)}
+          Made {formatWhen(link.createdAt)} · expires {formatWhen(link.expiresAt)}
         </p>
       </div>
       {onRevoke && (
@@ -145,7 +144,7 @@ export function OneOffLinksDrawer({
       title="Link for one client"
       description={
         appointment
-          ? `A link to “${appointment.title}” with the client’s name filled in. It books once, then stops working, or as often as you allow.`
+          ? `A link to “${appointment.title}” with the client’s name filled in. It books once, then stops working${appointment.oneOff ? '' : ', or as often as you allow'}.`
           : undefined
       }
       onSubmit={event => {
@@ -176,6 +175,11 @@ export function OneOffLinksDrawer({
         {appointment?.status === 'DRAFT' && (
           <p className="muted">This appointment is a draft: its links book once it is live.</p>
         )}
+        {appointment?.paused && (
+          <Notice tone="warning" title="Bookings are paused">
+            A link can be made, but nobody can book with it until bookings resume. A link’s time to expire runs on meanwhile.
+          </Notice>
+        )}
         {!readOnly && (
           <>
             <div className="form-grid">
@@ -201,9 +205,12 @@ export function OneOffLinksDrawer({
         )}
         {!readOnly && (
           <div className="form-grid">
-            <Field id="f-link-uses" label="Bookings allowed" error={fieldErrors?.maxUses}>
-              <Select id="f-link-uses" value={maxUses} onChange={event => setMaxUses(event.target.value)} options={[...USES.map(n => ({value: String(n), label: usesLabel(n)})), ...(appointment?.oneOff ? [] : [{value: ANY, label: 'No limit'}])]} disabled={create.isPending} />
-            </Field>
+            {/* Made for one meeting: its link books once, and there is nothing to choose. */}
+            {!appointment?.oneOff && (
+              <Field id="f-link-uses" label="Bookings allowed" error={fieldErrors?.maxUses}>
+                <Select id="f-link-uses" value={maxUses} onChange={event => setMaxUses(event.target.value)} options={[...USES.map(n => ({value: String(n), label: usesLabel(n)})), {value: ANY, label: 'No limit'}]} disabled={create.isPending} />
+              </Field>
+            )}
             {!anyTimes && <Field id="f-link-days" label="Expires after" error={fieldErrors?.expiresInDays}>
               <Select id="f-link-days" value={days} onChange={event => setDays(event.target.value)} options={DAYS.map(n => ({value: String(n), label: daysLabel(n)}))} disabled={create.isPending} />
             </Field>}
@@ -211,7 +218,7 @@ export function OneOffLinksDrawer({
         )}
         {!readOnly && !anyTimes && <p className="muted">If the client cancels, the use is not given back: make them a new link.</p>}
         {full && !readOnly && !anyTimes && <p className="muted">This appointment has {L.linksPerAppointment} active links, the most it keeps. Revoke one to make another.</p>}
-        {create.error && !fieldErrors && <ErrorNote error={create.error} title="No link made" />}
+        {create.error && !fieldErrors?.maxUses && !fieldErrors?.expiresInDays && <ErrorNote error={create.error} title="No link made" />}
 
         {made && (
           <div className="one-off-made" role="status">

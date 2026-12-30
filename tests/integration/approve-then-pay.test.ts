@@ -307,8 +307,14 @@ describe.skipIf(!DATABASE_URL)('approve first, then the client pays (integration
     expect(taken.status, JSON.stringify(taken.json)).toBe(200);
     expect(await row(back)).toMatchObject({status: 'CANCELLED', cancelReason: 'withdrawn', needsRefund: false});
     expect(await free()).toBe(true);
+    // Its own page says how it ended, and that money is owed back once some has arrived.
+    const ownPage = `/site-api/bookings/by-token/${tokenOf('member@example.test')}`;
+    const ended = (await visitor().get(ownPage)).json.booking as Record<string, unknown>;
+    expect(ended).toMatchObject({status: 'CANCELLED', ended: 'withdrawn', canCancel: false});
+    expect(ended).not.toHaveProperty('refund');
     await payPlatform(open, {tell: 2});
     expect(await row(back)).toMatchObject({status: 'CANCELLED', cancelReason: 'withdrawn', needsRefund: true});
+    expect((await visitor().get(ownPage)).json.booking).toMatchObject({ended: 'withdrawn', refund: 'owed'});
 
     const off = await ask();
     await approve(off);

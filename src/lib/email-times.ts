@@ -29,12 +29,14 @@ export function timeLink(p: Pick<EmailTimesInput, 'origin' | 'slug' | 'duration'
   return `${p.origin}/book/${encodeURIComponent(p.slug)}/${query ? `?${query}` : ''}${p.token ? `#${p.token}` : ''}`;
 }
 
-/** "Tue 29 Dec, 14:00", in the client's zone. */
+/** "2:00 PM", in the client's zone. */
+export const clockLabel = (start: string, timezone: string): string =>
+  new Intl.DateTimeFormat('en-US', {hour: 'numeric', minute: '2-digit', timeZone: timezone}).format(new Date(start)).replace(/\s/g, ' ');
+
+/** "Tue, Dec 29, 2:00 PM", in the client's zone. */
 export function timeLabel(start: string, timezone: string): string {
-  const at = new Date(start);
-  const day = new Intl.DateTimeFormat('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: timezone}).format(at).replace(',', '');
-  const time = new Intl.DateTimeFormat('en-GB', {hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: timezone}).format(at);
-  return `${day}, ${time}`;
+  const day = new Intl.DateTimeFormat('en-US', {weekday: 'short', day: 'numeric', month: 'short', timeZone: timezone}).format(new Date(start));
+  return `${day}, ${clockLabel(start, timezone)}`;
 }
 
 const escape = (text: string) => text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');

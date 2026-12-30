@@ -1,4 +1,5 @@
 import type {PriceOption} from '../../lib/booking';
+import {SiteKeyMissing} from '../../platform/api';
 import type {PrismaClient} from '../../platform/db';
 import {isProvider, type Mode, type Provider, providerMode} from '../../platform/payment-providers';
 import {listPrices} from '../../platform/payments';
@@ -54,18 +55,23 @@ export async function providerPriceOptions(db: Pick<PrismaClient, 'providerPrice
 
 /**
  * The one-time prices an appointment can charge, from the catalogue the owner picked:
- * `{ok: true, provider, prices}`, or `{ok: false, message}` when the platform's catalogue can't be read.
+ * `{ok: true, provider, prices}`, or `{ok: false, message}` when the platform's catalogue can't be read. `unset`: there is
+ * none to read, as this copy of the site has no Site Key, so nothing is for sale; without it, it is down for now.
  */
 export async function sellingCatalogue(
   db: Pick<PrismaClient, 'providerSettings' | 'providerPrice'>,
   requestUrl: string | URL
-): Promise<{ok: true; provider: PaymentChoice; mode: Mode | null; ready: boolean; prices: PriceOption[]} | {ok: false; message: string}> {
+): Promise<{ok: true; provider: PaymentChoice; mode: Mode | null; ready: boolean; prices: PriceOption[]} | {ok: false; message: string; unset?: true}> {
   const picked = await pickedProvider(db);
   if (picked) {
     const prices = await providerPriceOptions(db, picked.provider, picked.mode);
     return {ok: true, provider: picked.provider, mode: picked.mode, ready: picked.mode !== null, prices};
   }
-  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60});
+  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60}).catch(error => {
+    if (error instanceof SiteKeyMissing) return null;
+    throw error;
+  });
+  if (!catalogue) return {ok: false, message: 'Payments aren’t set up on this site yet.', unset: true};
   if (!catalogue.ok) return {ok: false, message: catalogue.message};
   const prices = catalogue.data.prices
     .filter(p => p.interval === 'one_time')

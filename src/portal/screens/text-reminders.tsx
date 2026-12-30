@@ -3,7 +3,8 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {type TextReminders, textProblem} from '../../lib/text-reminders';
 import {bookingApi} from '../booking-api';
 import {textRemindersQuery} from '../queries';
-import {useMe, when} from '../shared';
+import {formatWhen} from '../booking-shared';
+import {useMe} from '../shared';
 import {Card, ErrorNote, LoadingBlock, Notice, Switch, useToast} from '../ui';
 
 /** Text reminders (a card under the booking emails, `/site-api/text-reminders`): one switch; the keys are site secrets. */
@@ -31,7 +32,7 @@ export function TextRemindersCard() {
   if (!canManage && !abilities?.seeSetup) return null;
   const wrong = data?.keys.filter(k => k.state !== 'ready') ?? [];
   return (
-    <Card title="Text reminders" description="Clients can tick “Text me a reminder” when they book. The text goes out together with their reminder email.">
+    <Card title="Text reminders" description="Clients can tick “Text me a reminder” when they book. It goes out together with their reminder email.">
       {error && !data ? (
         <ErrorNote error={error} />
       ) : !data ? (
@@ -57,7 +58,7 @@ export function TextRemindersCard() {
             </Notice>
           )}
           {data.on && data.problem && (
-            <Notice tone="warning" title={`A text did not go out (${when(data.problem.at)})`}>
+            <Notice tone="warning" title={`A text did not go out (${formatWhen(data.problem.at)})`}>
               {textProblem(data.problem.code)}
             </Notice>
           )}

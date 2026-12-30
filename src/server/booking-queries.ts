@@ -9,6 +9,7 @@ import {
   type BookingNeed,
   BOOKING_STATUSES,
   type BookingFilter,
+  maskPhone,
   QUESTION_KINDS,
   type QuestionKind,
 } from '../lib/booking';
@@ -51,6 +52,8 @@ export type AdminFilter = {
   hostId?: number;
   /** Only bookings somebody still has to do something about: a refund, or a host who is still here. */
   needs?: BookingNeed;
+  /** Beside a day, a week, a month or a range: only what isn't over yet, or only what is (the list's Upcoming and Past tabs). */
+  time?: 'upcoming' | 'past';
   search: string;
 };
 
@@ -75,10 +78,26 @@ export function parseAdminFilter(value: Record<string, unknown>): AdminFilter | 
   if (value.hostId && !hostId) fields.hostId = 'Choose a host.';
   const needs = typeof value.needs === 'string' && value.needs ? value.needs : undefined;
   if (needs && !(BOOKING_NEEDS as readonly string[]).includes(needs)) fields.needs = 'Choose what to show.';
+  const time = value.time === 'upcoming' || value.time === 'past' ? value.time : undefined;
+  if (value.time && !time) fields.time = 'Choose upcoming or past.';
   const search = typeof value.search === 'string' ? value.search.trim().slice(0, 80) : '';
   if (Object.keys(fields).length) return {fields};
-  return {when, tz, from, to, status, appointmentId, ...(hostId ? {hostId} : {}), ...(needs ? {needs: needs as BookingNeed} : {}), search};
+  return {when, tz, from, to, status, appointmentId, ...(hostId ? {hostId} : {}), ...(needs ? {needs: needs as BookingNeed} : {}), ...(time ? {time} : {}), search};
 }
+
+/**
+ * What isn't over yet (one going on now is still upcoming: its host has to find it), or what is. A meeting lasts 12 hours at
+ * most, so the start says enough for the index. Pure.
+ */
+export const timeWhere = (time: 'upcoming' | 'past', now: Date): Prisma.BookingWhereInput =>
+  time === 'upcoming' ? {startsAt: {gte: new Date(now.getTime() - 86_400_000)}, endsAt: {gt: now}} : {startsAt: {lt: now}, OR: [{endsAt: {lte: now}}, {status: 'NO_SHOW'}]};
+
+/** Names: every word typed is in the first or the last name, so "Jo Example" finds Jo Example. Pure. */
+export const nameWhere = (search: string): Prisma.BookingWhereInput => ({
+  AND: search.split(/\s+/).filter(Boolean).slice(0, 5).map(word => ({
+    OR: [{firstName: {contains: word, mode: 'insensitive' as const}}, {lastName: {contains: word, mode: 'insensitive' as const}}],
+  })),
+});
 
 /** The [start, end) of a filter in the admin's zone, and its order. Pure. */
 export function filterWindow(when: BookingFilter, tz: string, now: Date, from = '', to = '', weekStartsOn = 1): {start?: Date; end?: Date; order: 'asc' | 'desc'} {
@@ -134,15 +153,17 @@ export const adminSelect = {
   erasedAt: true,
   attendingAt: true,
   moveAskedAt: true,
+  payAskedAt: true,
   checkoutId: true,
+  holdExpiresAt: true,
   releasedAt: true,
   createdAt: true,
   answers: true,
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
   locationKind: true,
   locationValue: true,
-  appointment: {select: {id: true, slug: true, title: true, capacity: true, notifyCancelled: true, ...appointmentLocationSelect}},
-  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true}, take: 1},
+  appointment: {select: {id: true, slug: true, title: true, capacity: true, hostId: true, groupId: true, notifyCancelled: true, ...appointmentLocationSelect}},
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true, recordingState: true, recordingDeletesAt: true}, take: 1},
   // Who it is booked with (a collective booking: every host).
   hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: L.poolHosts},
   createdById: true,
@@ -179,11 +200,17 @@ export function storedAnswers(json: unknown): BookingAnswer[] {
   });
 }
 
+/** The answers for somebody without the emails permission: addresses and numbers masked, the rest as given. Pure. */
+export const maskedAnswers = (answers: BookingAnswer[]): BookingAnswer[] =>
+  answers.map(({values, ...a}) =>
+    a.kind === 'email' ? {...a, value: maskEmail(a.value)} : a.kind === 'phone' && a.value ? {...a, value: maskPhone(a.value)} : {...a, ...(values ? {values} : {})}
+  );
+
 /** The first answer as `Label: value`, cut to 80 characters. */
 export function answersExcerpt(answers: unknown, fullEmails = false): string | null {
-  // Without the emails permission an email answer is never shown: take the first answer that is not one.
+  // Without the emails permission an address or a number is never shown: take the first answer that is neither.
   const first = Array.isArray(answers)
-    ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || a.kind !== 'email'))
+    ? (answers as Array<{label?: unknown; value?: unknown; kind?: unknown} | null>).find(a => a && (fullEmails || (a.kind !== 'email' && a.kind !== 'phone')))
     : undefined;
   if (!first || first.value === undefined || first.value === '') return null;
   const text = `${String(first.label ?? '').trim()}: ${String(first.value).trim()}`.replace(/\s+/g, ' ');
@@ -224,10 +251,7 @@ export async function adminBookingsWhere(
   let searchWhere: Prisma.BookingWhereInput | undefined;
   if (q.search) {
     // Names: any part of them, on the `bookings_{first,last}_name_trgm_idx` GIN indexes (performance.md "Search").
-    const or: Prisma.BookingWhereInput[] = [
-      {firstName: {contains: q.search, mode: 'insensitive'}},
-      {lastName: {contains: q.search, mode: 'insensitive'}},
-    ];
+    const or: Prisma.BookingWhereInput[] = [nameWhere(q.search)];
     if (o.fullEmails && q.search.includes('@')) {
       const needle = q.search.toLowerCase();
       // A guest's address: any part of it (the `bookings_email_trgm_idx` GIN index). An account's: up to 50
@@ -239,9 +263,11 @@ export async function adminBookingsWhere(
     searchWhere = {OR: or};
   }
   const goneHosts = q.needs === 'host' ? await hostsWhoLeft(db, o.now) : [];
+  const time = q.when === 'upcoming' || q.when === 'past' ? q.when : q.time;
   const where: Prisma.BookingWhereInput = {
     AND: [
-      window.start || window.end ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
+      time ? timeWhere(time, o.now) : {},
+      q.when !== time && (window.start || window.end) ? {startsAt: {...(window.start ? {gte: window.start} : {}), ...(window.end ? {lt: window.end} : {})}} : {},
       q.status ? {status: q.status} : {},
       q.appointmentId ? {appointmentId: q.appointmentId} : {},
       q.hostId ? {hosts: {some: {hostId: q.hostId}}} : {},
@@ -249,14 +275,16 @@ export async function adminBookingsWhere(
       // On its partial index (`bookings_to_pay_idx`).
       q.needs === 'payment' ? {status: 'CONFIRMED', dueMinor: {not: null}, duePaidAt: null} : {},
       q.needs === 'host' ? {status: 'CONFIRMED', endsAt: {gt: o.now}, hostId: {in: goneHosts}, hosts: {none: {active: true, hostId: {notIn: goneHosts}}}} : {},
+      // Its room's recording waits to be saved (`booking_syncs_recording_to_save_idx`).
+      q.needs === 'recording' ? {erasedAt: null, syncs: {some: {target: PLATFORM_MEETING, status: 'active', recordingState: {in: ['ready', 'failed']}}}} : {},
       // Asked now, whatever the window: the first of several offered times may be behind us.
       q.needs === 'answer' ? {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: o.now}} : {},
       o.all ? {} : ownBookings(o.me),
       searchWhere ?? {},
     ],
   };
-  // A booking whose host has left: the soonest is the most urgent, whatever the window.
-  return {where, order: q.needs === 'host' || q.needs === 'answer' ? 'asc' : window.order};
+  // A booking whose host has left: the soonest is the most urgent, whatever the window (the oldest recording is deleted first).
+  return {where, order: q.needs === 'host' || q.needs === 'answer' || q.needs === 'recording' ? 'asc' : time === 'past' ? 'desc' : window.order};
 }
 
 /**

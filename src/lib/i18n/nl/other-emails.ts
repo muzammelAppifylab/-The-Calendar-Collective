@@ -10,7 +10,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.cancelled': '{title} op {when} is geannuleerd.',
   'mail.poll.online': 'Online. De deelnamelink staat op uw pagina hieronder.',
   'mail.poll.link': 'Online: {link}',
-  'mail.poll.later': 'De afspraak is online. Uw {@host} stuurt u de deelnamelink.',
   'mail.poll.without': 'U hebt aangegeven dat u op deze tijd niet kunt, dus we rekenen niet op u.',
   'mail.poll.calendar': 'Op uw pagina staat een agendabestand om de afspraak aan uw agenda toe te voegen.',
 
@@ -31,6 +30,9 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer': 'Er is een tijd vrijgekomen voor {title}: {when}.',
   'mail.offer.keep': 'We houden die voor u vast tot {until}. Open de pagina hieronder om te boeken of om u af te melden voor de wachtlijst. Daarna gaat de tijd naar de volgende op de lijst.',
   'mail.offer.last': 'Dit is ons laatste aanbod: daarna halen we u van de lijst. Op de boekingspagina kunt u zich opnieuw aanmelden.',
+  'mail.taken.subject': 'Deze tijd is bezet: {title}',
+  'mail.taken': 'We hielden {when} voor u vast voor {title}, maar die tijd is nu bezet. Het spijt ons.',
+  'mail.taken.page': 'U staat nog steeds op de wachtlijst. Open de pagina hieronder om uw plek te bekijken of om u af te melden.',
   'mail.unfinished.subject': 'Uw boeking voor {title} afronden?',
   'mail.unfinished': 'U bent begonnen met een boeking voor {title}, maar hebt die niet afgerond. Uw gegevens zijn er nog: kies een tijd en uw boeking is rond.',
   'mail.unfinished.once': 'Dit is de enige e-mail hierover.',

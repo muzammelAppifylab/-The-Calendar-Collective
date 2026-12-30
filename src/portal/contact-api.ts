@@ -1,10 +1,11 @@
 import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import type {ImportPart, ImportResult} from '../lib/contact-import';
-import type {CompaniesPage, ContactCard, ContactSetup, Deal, DealBoard, DealChoices, FieldKind, NotesPage, TodoPage} from '../lib/contacts';
+import type {CompaniesPage, ContactCard, ContactSetup, Deal, DealBoard, DealChoices, FieldKind, NotesPage, StageEnd, TodoPage} from '../lib/contacts';
+import type {ContactMemberships} from '../lib/members';
 import type {Audience, AudienceCount, CampaignItem, Moment, NewsOverview} from '../lib/news';
 import {siteFetch} from '../platform/browser';
-import {read} from './api';
+import {ApiError, read} from './api';
 
 /** What staff keep about their contacts: the calls (`src/server/routes/contact-*.ts`) and their queries. */
 
@@ -42,16 +43,37 @@ export interface MessagePayload {
   active: boolean;
 }
 
+/** `contactApi.add`: this person is there already, as `contact`. */
+export class ContactExists extends ApiError {
+  constructor(
+    message: string,
+    fields: Record<string, string>,
+    readonly contact: string
+  ) {
+    super(message, 409, fields, 'contact_exists');
+  }
+}
+
+type NewContact = {firstName: string; lastName: string; email: string; phone: string; company: string};
 type Done = {ok: true};
 type NewsText = {subject: string; body: string};
 
 export const contactApi = {
-  add: (body: {firstName: string; lastName: string; email: string; phone: string; company: string}) => send<{id: string}>('POST', '', body),
+  add: async (body: NewContact) => {
+    const answer = await siteFetch(BASE, {method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
+    if (answer.status === 409) {
+      const there = (await answer.clone().json().catch(() => null)) as {message?: string; fields?: Record<string, string>; id?: string} | null;
+      if (there?.id) throw new ContactExists(there.message ?? 'This person is already in your contacts.', there.fields ?? {}, there.id);
+    }
+    return read<{id: string}>(Promise.resolve(answer));
+  },
   card: (id: string) => get<ContactCard>(`/${id}/card`),
   edit: (id: string, body: CardPatch) => send<Done>('PATCH', `/${id}/card`, body),
+  memberships: (id: string) => get<ContactMemberships>(`/${id}/memberships`),
+  correctVisits: (id: string, membership: number, serviceId: number, visits: 1 | -1) => send<ContactMemberships>('POST', `/${id}/memberships/${membership}/visits`, {serviceId, visits}),
   favourite: (id: string, on: boolean) => send<Done>('PUT', `/${id}/favourite`, {on}),
   onList: (id: string, list: number, on: boolean) => send<Done>('PUT', `/${id}/lists/${list}`, {on}),
-  manyOnList: (list: number, ids: string[]) => send<{added: number}>('POST', `/lists/${list}`, {ids}),
+  manyOnList: (list: number, ids: string[], on: boolean) => send<{changed: number}>('POST', `/lists/${list}`, {ids, on}),
   notes: (id: string, cursor?: string) => get<NotesPage>(`/${id}/notes${after(cursor)}`),
   addNote: (id: string, body: string) => send<{id: number}>('POST', `/${id}/notes`, {body}),
   deleteNote: (id: string, note: number) => send<Done>('DELETE', `/${id}/notes/${note}`),
@@ -62,8 +84,8 @@ export const contactApi = {
   runImport: (part: ImportPart, listId: number | null) => send<ImportResult>('POST', '/import', {...part, listId}),
   // ---- the setup (site:booking:settings) ----
   switchDeals: (on: boolean) => send<ContactSetup>('PUT', '/setup/deals', {on}),
-  addItem: (part: SetupPart, body: {name: string; kind?: FieldKind; options?: string[]}) => send<{id: number}>('POST', `/setup/${part}`, body),
-  editItem: (part: SetupPart, id: number, body: {name?: string; options?: string[]}) => send<Done>('PATCH', `/setup/${part}/${id}`, body),
+  addItem: (part: SetupPart, body: {name: string; kind?: FieldKind; options?: string[]; closed?: StageEnd | null}) => send<{id: number}>('POST', `/setup/${part}`, body),
+  editItem: (part: SetupPart, id: number, body: {name?: string; options?: string[]; closed?: StageEnd | null}) => send<Done>('PATCH', `/setup/${part}/${id}`, body),
   orderItems: (part: SetupPart, ids: number[]) => send<Done>('POST', `/setup/${part}/order`, {ids}),
   removeItem: (part: SetupPart, id: number, moveTo?: number) => send<Done>('DELETE', `/setup/${part}/${id}${moveTo ? `?moveTo=${moveTo}` : ''}`),
   // ---- deals (a 404 while they are off) ----
@@ -73,7 +95,7 @@ export const contactApi = {
   deleteDeal: (id: number) => send<Done>('DELETE', `/deals/${id}`),
   // ---- emails to those who said yes ----
   previewNews: (body: NewsText) => send<{preview: {subject: string; text: string}}>('POST', '/emails/preview', body),
-  testNews: (body: NewsText) => send<{to: string}>('POST', '/emails/test', body),
+  testNews: (body: NewsText) => send<{to: string; test: boolean}>('POST', '/emails/test', body),
   sendNews: (body: NewsText & {audience: Audience}) => send<{id: number; total: number}>('POST', '/emails', body),
   actOnNews: (id: number, what: 'stop' | 'again') => send<Done>('POST', `/emails/${id}/${what}`),
   addMessage: (body: MessagePayload) => send<{id: number}>('POST', '/emails/messages', body),
@@ -87,6 +109,7 @@ export const contactApi = {
 export const contactSetupQuery = queryOptions({queryKey: ['contacts', 'setup'], queryFn: () => get<ContactSetup>('/setup')});
 /** Everything staff keep about one contact. */
 export const contactCardQuery = (id: string) => queryOptions({queryKey: ['contacts', 'card', id], queryFn: () => contactApi.card(id)});
+export const contactMembershipsQuery = (id: string) => queryOptions({queryKey: ['contacts', 'memberships', id], queryFn: () => contactApi.memberships(id)});
 export const companiesQuery = infiniteQueryOptions({
   queryKey: ['contacts', 'companies'],
   initialPageParam: undefined as string | undefined,

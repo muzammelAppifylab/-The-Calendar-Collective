@@ -25,6 +25,8 @@ export interface PaidBooking {
   host: string | null;
   /** Unpaid: the time is kept for them until then (ISO); null once it is paid or gone. */
   heldUntil: string | null;
+  /** Approved by its host first, and still to be paid: the way back to that request, where it can be paid again; null = anything else. */
+  backPath: string | null;
   /** Google's "add to calendar" link; null unless the booking is confirmed. */
   googleUrl: string | null;
   /** The owner's own thank-you page, with the booking's details when they asked for them; null = none, or not confirmed. */
@@ -65,6 +67,13 @@ export function paidWhen(b: Pick<PaidBooking, 'startsAt' | 'endsAt' | 'timezone'
   const day = t && t.lang !== 'en' ? date : date.replace(',', '');
   const time = new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone});
   return {date: day, time: `${time.format(start)} – ${time.format(new Date(b.endsAt))}`, zone: timeZone.replaceAll('_', ' ')};
+}
+
+/** "3:00 PM", with the day before it when that isn't today: until when a time is kept, in the booking's own time zone. */
+export function heldTime(until: Date, timeZone: string, t: Say, now = new Date()): string {
+  const day = new Intl.DateTimeFormat('en-CA', {timeZone});
+  const date = day.format(until) === day.format(now) ? {} : ({weekday: 'short', day: 'numeric', month: 'short'} as const);
+  return new Intl.DateTimeFormat(clockTag(t), {...date, ...CLOCK, timeZone}).format(until);
 }
 
 /** Where, in words, for the client. */

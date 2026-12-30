@@ -1,13 +1,13 @@
 import {Prisma} from '../generated/prisma/client';
 import {STATS_TIMEZONE} from '../lib/analytics';
-import {type PublicRating, RATING_LIMITS as L, type RatingReport} from '../lib/ratings';
+import {type PublicRating, RATING_LIMITS as L, type RatingReport, type RatingSaid} from '../lib/ratings';
 import {DontRetry} from '../platform/background';
 import {cache} from '../platform/cache';
 import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import type {AnalyticsScope} from './analytics';
 import {hostOfSql} from './booking-queries';
-import {formatWhen, sendNotice, signedToken} from './booking-notices';
+import {bookingPath, formatWhen, sendNotice, signedToken} from './booking-notices';
 import {wantsNotice} from './notice-choices';
 import {withOwnerAddress} from './owner-address';
 import {signedId} from './pay-links';
@@ -119,7 +119,7 @@ export async function tellLowRatings(db: PrismaClient, bookingId?: number): Prom
           subject: 'A low rating: {{event}}',
           key: `booking-${b.id}-low-rating-${p.id}`,
           text: 'A client rated {{event}} on {{when}}: {{stars}} of 5.\n\nWhat they said, if anything, is on the booking. Only your team sees it.',
-          path: '/dashboard/bookings',
+          path: bookingPath(b.id),
           template: {ref: 'low-rating', variables: {event: b.appointment.title, when: formatWhen(b.startsAt, b.appointment.timezone), stars: String(stars.get(b.id))}},
         });
       }
@@ -152,12 +152,14 @@ export async function publicRating(db: Pick<PrismaClient, '$queryRaw'>, appointm
   return rating;
 }
 
-/** Rows of each table of the report. */
+/** Rows of each table of the report, and how many clients' words. */
 const ROWS = 50;
+const SAID = 5;
 
 /**
  * Analytics, "Ratings": of the visits that took place `from`..`to` (analytics zone). ONE statement. A visit with several
- * hosts counts for each; with `_own` the viewer's own visits and their teams', and only themselves and their teams' people among the hosts.
+ * hosts counts for each; with `_own` the viewer's own visits and their teams', and only themselves and their teams' people among the hosts. What clients
+ * wrote is what the booking itself shows the same viewer.
  */
 export async function readRatings(
   db: Pick<PrismaClient, '$queryRaw'>,
@@ -170,10 +172,10 @@ export async function readRatings(
       : Prisma.sql`AND (b."host_id" = ${q.hostId} OR EXISTS (SELECT 1 FROM "booking_hosts" bh WHERE bh."booking_id" = b."id" AND bh."host_id" = ${q.hostId}))`;
   const scope = q.scope.all ? Prisma.empty : Prisma.sql`AND ${hostOfSql(q.scope.me)}`;
   const only = q.scope.all ? Prisma.empty : Prisma.sql`WHERE h."host_id" = ANY(${peopleOf(q.scope.me)}::int[])`;
-  const rows = await db.$queryRaw<{kind: 'all' | 'service' | 'host'; id: number | null; name: string | null; average: number | null; count: number; low: number}[]>`
+  const rows = await db.$queryRaw<{kind: 'all' | 'service' | 'host'; id: number | null; name: string | null; average: number | null; count: number; low: number; said: RatingSaid[] | null}[]>`
     WITH r AS (
-      SELECT b."id", b."appointment_id", COALESCE(b."host_id", a."host_id") AS "host_id", a."title", s."stars"
-      FROM "bookings" b JOIN "booking_ratings" s ON s."booking_id" = b."id" JOIN "appointments" a ON a."id" = b."appointment_id"
+      SELECT b."id", b."starts_at", COALESCE(NULLIF(concat_ws(' ', NULLIF(b."first_name", ''), NULLIF(b."last_name", '')), ''), c."name") AS "client", s."comment", b."appointment_id", COALESCE(b."host_id", a."host_id") AS "host_id", a."title", s."stars"
+      FROM "bookings" b JOIN "booking_ratings" s ON s."booking_id" = b."id" JOIN "appointments" a ON a."id" = b."appointment_id" LEFT JOIN "users" c ON c."id" = b."user_id"
       WHERE b."starts_at" >= ((${q.from}::date)::timestamp AT TIME ZONE ${STATS_TIMEZONE}) AND b."starts_at" < ((${q.to}::date + 1)::timestamp AT TIME ZONE ${STATS_TIMEZONE})
         AND b."status" = 'CONFIRMED' ${appointment} ${host} ${scope}
     ),
@@ -182,12 +184,14 @@ export async function readRatings(
       UNION
       SELECT r."id", bh."host_id", r."stars" FROM r JOIN "booking_hosts" bh ON bh."booking_id" = r."id" AND bh."host_id" > 0
     )
-    SELECT 'all' AS "kind", NULL::int AS "id", NULL::text AS "name", avg("stars")::float8 AS "average", count(*)::int AS "count", (count(*) FILTER (WHERE "stars" <= ${L.low}))::int AS "low" FROM r
+    SELECT 'all' AS "kind", NULL::int AS "id", NULL::text AS "name", avg("stars")::float8 AS "average", count(*)::int AS "count", (count(*) FILTER (WHERE "stars" <= ${L.low}))::int AS "low",
+      (SELECT json_agg(json_build_object('id', w."id", 'stars', w."stars", 'comment', w."comment", 'startsAt', to_char(w."starts_at" AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'service', w."title", 'client', w."client") ORDER BY w."starts_at" DESC, w."id" DESC)
+        FROM (SELECT * FROM r WHERE r."comment" <> '' ORDER BY r."starts_at" DESC, r."id" DESC LIMIT ${SAID}) w) AS "said" FROM r
     UNION ALL
-    (SELECT 'service', "appointment_id", max("title"), avg("stars")::float8, count(*)::int, 0 FROM r GROUP BY "appointment_id" ORDER BY 5 DESC, 2 LIMIT ${ROWS})
+    (SELECT 'service', "appointment_id", max("title"), avg("stars")::float8, count(*)::int, 0, NULL::json FROM r GROUP BY "appointment_id" ORDER BY 5 DESC, 2 LIMIT ${ROWS})
     UNION ALL
-    (SELECT 'host', h."host_id", max(u."name"), avg(h."stars")::float8, count(*)::int, 0 FROM h LEFT JOIN "users" u ON u."id" = h."host_id" ${only} GROUP BY h."host_id" ORDER BY 5 DESC, 2 LIMIT ${ROWS})`;
+    (SELECT 'host', h."host_id", max(u."name"), avg(h."stars")::float8, count(*)::int, 0, NULL::json FROM h LEFT JOIN "users" u ON u."id" = h."host_id" ${only} GROUP BY h."host_id" ORDER BY 5 DESC, 2 LIMIT ${ROWS})`;
   const all = rows.find(r => r.kind === 'all');
   const list = (kind: 'service' | 'host') => rows.filter(r => r.kind === kind).map(r => ({id: r.id!, name: r.name, average: r.average!, count: r.count}));
-  return {from: q.from, to: q.to, average: all?.average ?? null, count: all?.count ?? 0, low: all?.low ?? 0, services: list('service'), hosts: list('host')};
+  return {from: q.from, to: q.to, average: all?.average ?? null, count: all?.count ?? 0, low: all?.low ?? 0, services: list('service'), hosts: list('host'), said: all?.said ?? []};
 }

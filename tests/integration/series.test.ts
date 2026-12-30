@@ -245,6 +245,8 @@ describe.skipIf(!DATABASE_URL)('a booking that repeats (integration, real Postgr
     await db.booking.updateMany({where: {email: 'paid@example.test'}, data: {needsRefund: true}});
     expect((await visitor().post(`/site-api/visits/${tokenOf('paid@example.test')}/cancel`, {})).status).toBe(200);
     expect(mails('admin@example.test').map(e => e.subject)).toEqual(['Cancelled: Lesson']);
+    expect(mails('admin@example.test')[0]!.text).toContain('A refund is owed.');
+    expect(mails('paid@example.test').at(-1)!.text).toContain('Your payment will be refunded.');
   });
 
   it('a corrected address gets the whole set again, the old link shows nothing', async () => {

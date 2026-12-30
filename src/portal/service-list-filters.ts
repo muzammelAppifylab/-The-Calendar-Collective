@@ -3,7 +3,7 @@ import type {AppointmentFilter} from './booking-api';
 
 /** The services list's filters in the address bar (`/dashboard/appointments?status=LIVE&length=SHORT`): only the ones chosen. */
 export interface ServiceSearch {
-  status?: 'LIVE' | 'DRAFT';
+  status?: 'LIVE' | 'DRAFT' | 'PAUSED';
   type?: 'ONE_OFF';
   hostId?: number;
   length?: LengthFilter;
@@ -16,7 +16,7 @@ export function readServiceSearch(search: Record<string, unknown>): ServiceSearc
   const hostId = Number(search.hostId);
   const words = typeof search.search === 'string' || typeof search.search === 'number' ? String(search.search).trim().slice(0, 80) : '';
   return {
-    ...(search.status === 'LIVE' || search.status === 'DRAFT' ? {status: search.status} : {}),
+    ...(search.status === 'LIVE' || search.status === 'DRAFT' || search.status === 'PAUSED' ? {status: search.status} : {}),
     ...(search.type === 'ONE_OFF' ? {type: search.type} : {}),
     ...(Number.isSafeInteger(hostId) && hostId > 0 ? {hostId} : {}),
     ...(isLengthFilter(search.length) ? {length: search.length} : {}),

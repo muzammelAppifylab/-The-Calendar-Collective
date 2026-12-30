@@ -2,7 +2,7 @@ import {queryOptions, useQuery} from '@tanstack/react-query';
 
 import {isPriced} from '../lib/prices';
 import {bookingApi} from './booking-api';
-import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, pricesQuery, schedulesQuery} from './queries';
+import {bookingSettingsQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, pricesQuery, schedulesQuery} from './queries';
 import type {Me} from './shared';
 import type {IconName} from './ui';
 
@@ -13,6 +13,10 @@ export interface SetupStep {
   /** Still being read. `done` undefined without it: it could not be read, and nothing waits for it. */
   waiting?: boolean;
   to?: string;
+  /** The part of "Your account" it opens. */
+  tab?: 'security';
+  /** Something that stopped working: the checklist can't be hidden while it lasts. */
+  problem?: boolean;
   icon: IconName;
 }
 
@@ -37,7 +41,6 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
   const schedules = useQuery({...schedulesQuery(null), enabled: hours});
   const calendar = useQuery({...hostCalendarsQuery(null), enabled: hours});
   const booking = useQuery({...bookingSettingsQuery, enabled: settings});
-  const email = useQuery({...emailProblemQuery, enabled: settings});
   const owner = useQuery({...ownerSettingsQuery, enabled: settings && isOwner});
   const items = live.data?.items;
   const paid = Boolean(items?.some(isPriced));
@@ -61,10 +64,10 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
     });
     // Said only when it stopped working: connecting one is a choice.
     if (calendar.data?.calendars.some(c => c.vanished)) {
-      steps.push({label: 'Look at your calendar settings', detail: 'Many bookings’ entries disappeared from your calendar at once. No booking was cancelled.', done: false, to: '/availability', icon: 'calendar'});
+      steps.push({label: 'Look at your calendar settings', detail: 'Many bookings’ entries disappeared from your calendar at once. No booking was cancelled.', done: false, problem: true, to: '/availability', icon: 'calendar'});
     }
     if (calendar.data?.calendars.some(c => c.problem)) {
-      steps.push({label: 'Reconnect your calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', icon: 'calendar'});
+      steps.push({label: 'Reconnect your calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, problem: true, to: '/availability', icon: 'calendar'});
     }
   }
   if (services) {
@@ -90,7 +93,6 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
         icon: 'mail',
       });
     }
-    if (email.data?.problem) steps.push({label: 'Get booking emails going out', detail: email.data.problem.message, done: false, icon: 'mail'});
   }
   if (payments.data) {
     const {provider, providers} = payments.data;

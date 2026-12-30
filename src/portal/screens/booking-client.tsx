@@ -69,7 +69,7 @@ export function MessageClient({booking: b, onClose}: {booking: BookingAdminRow; 
 
 /** The words for a place whose value is the host's own; the others have nothing to change. */
 export const PLACE_WORDS: Partial<Record<BookingAdminRow['location']['kind'], {label: string; type: 'text' | 'tel' | 'url'; hint: string}>> = {
-  IN_PERSON: {label: 'address', type: 'text', hint: 'Only this booking changes.'},
+  IN_PERSON: {label: 'address', type: 'text', hint: 'Only this booking changes. If the old address had a map, it goes away: “Open in maps” then searches for the new one.'},
   PHONE_HOST: {label: 'number', type: 'tel', hint: 'With its country code. Only this booking changes.'},
   LINK: {label: 'link', type: 'url', hint: 'An https:// link. Only this booking changes.'},
 };

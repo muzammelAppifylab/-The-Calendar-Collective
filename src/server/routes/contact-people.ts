@@ -100,10 +100,11 @@ const reminderBody = validator('json', (value, c) => {
 });
 
 const peopleBody = validator('json', (value, c) => {
-  const ids = objectOf(value).ids;
+  const {ids, on} = objectOf(value);
   const handles = Array.isArray(ids) && ids.length <= L.tick ? [...new Set(ids)].map(id => (typeof id === 'string' ? handleOf(id) : null)) : [];
   if (!handles.length || handles.some(h => !h)) return c.json(invalid({ids: `Choose 1 to ${L.tick} people.`}), 422);
-  return {handles: handles as Handle[]};
+  if (on !== undefined && typeof on !== 'boolean') return c.json(invalid({on: 'Say yes or no.'}), 422);
+  return {handles: handles as Handle[], on: on !== false};
 });
 
 const flagBody = (key: 'on' | 'done') =>
@@ -164,7 +165,7 @@ export const contactPeopleRoutes = new Hono()
       // Added by somebody else a moment ago, imported, or they booked: open that one.
       const id = row.old !== null ? `c${row.old}` : row.account !== null ? `u${row.account}` : row.guest !== null ? `g${row.guest}` : null;
       return id
-        ? c.json({...problem('contact_exists', 'This person is already in your contacts.'), fields: {email: 'This person is already in your contacts. Search for them by name.'}, id}, 409)
+        ? c.json({...problem('contact_exists', 'This person is already in your contacts.'), fields: {email: 'This person is already in your contacts.'}, id}, 409)
         : c.json(problem('too_many', `You can keep at most ${L.saved.toLocaleString('en')} people.`), 409);
     }
     await audit(db, {actorUserId: me, action: 'contact_added', target: ['contact', row.made]});
@@ -285,30 +286,32 @@ export const contactPeopleRoutes = new Hono()
     return c.json({ok: true});
   })
 
-  // Several people onto one list (ticked on the screen). Somebody the viewer may not change is left out.
+  // Several people onto one list, or off it with `on: false` (ticked on the screen). Somebody the viewer may not change is left out.
   .post('/lists/:list', peopleBody, ...write, async c => {
     const db = c.var.db;
     const me = c.var.viewer.id!;
-    const {handles} = c.req.valid('json');
+    const {handles, on} = c.req.valid('json');
     const list = idOf(c.req.param('list'));
     const [reach, known] = await Promise.all([contactScope(c, PERMISSIONS.BOOKING_MANAGE), db.contactList.findUnique({where: {id: list}, select: {id: true}})]);
     if (!known) return c.json(problem('not_found', 'That list is gone. Reload the page.'), 404);
     const ids: number[] = [];
-    // A few at a time: each may need a row of their own first.
+    // A few at a time: each may need a row of their own first (nobody without one is on a list).
     for (let at = 0; at < handles.length; at += 5) {
       const found = await Promise.all(
         handles.slice(at, at + 5).map(async handle => {
           const person = await findPerson(db, handle, reach);
-          return person && ensureContact(db, person, me);
+          return person && (on ? ensureContact(db, person, me) : person.contactId);
         })
       );
       ids.push(...found.filter(id => id !== null));
     }
-    const added = await db.$executeRaw`
-      INSERT INTO "contact_list_members" ("contact_id", "list_id") SELECT ct."id", l."id" FROM "contacts" ct, "contact_lists" l WHERE ct."id" = ANY(${ids}::int[]) AND l."id" = ${list}
-      ON CONFLICT ("contact_id", "list_id") DO NOTHING`;
-    if (added) await audit(db, {actorUserId: me, action: 'contact_listed', target: ['contact_list', list], meta: {list, on: true, people: added}});
-    return c.json({added});
+    const changed = on
+      ? await db.$executeRaw`
+          INSERT INTO "contact_list_members" ("contact_id", "list_id") SELECT ct."id", l."id" FROM "contacts" ct, "contact_lists" l WHERE ct."id" = ANY(${ids}::int[]) AND l."id" = ${list}
+          ON CONFLICT ("contact_id", "list_id") DO NOTHING`
+      : (await db.contactListMember.deleteMany({where: {listId: list, contactId: {in: ids}}})).count;
+    if (changed) await audit(db, {actorUserId: me, action: 'contact_listed', target: ['contact_list', list], meta: {list, on, people: changed}});
+    return c.json({changed});
   })
 
   .get('/:id/notes', ...read, async c => {

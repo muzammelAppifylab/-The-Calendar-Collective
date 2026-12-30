@@ -1,14 +1,14 @@
 import {useInfiniteQuery, useMutation, useQueryClient} from '@tanstack/react-query';
 import {type FormEvent, useEffect, useState} from 'react';
 
-import {codeText, type EventDetail, type EventPerson, type LostReason, type PeopleFilter, readCode, ticketsText} from '../../lib/events';
+import {codeText, type EventDetail, type EventPerson, type LostReason, type PeopleFilter, readCode} from '../../lib/events';
 import {REFUND_HOW} from '../../lib/sales';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatTime} from '../booking-shared';
 import {eventApi, eventPeopleQuery, eventQuery} from '../event-api';
 import {useMe} from '../shared';
-import {Badge, Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, SearchInput, SegmentedControl, useConfirm, useToast} from '../ui';
+import {Badge, Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, SearchBox, SegmentedControl, Toolbar, useConfirm, useToast} from '../ui';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
 import {moneyText} from './pay-links';
@@ -98,7 +98,6 @@ export function EventPeople({event}: {event: EventDetail}) {
   const refresh = useRefreshPeople(event.id);
   const erase = useEraseClient();
   const [show, setShow] = useState<PeopleFilter>(event.status === 'CANCELLED' ? 'cancelled' : 'coming');
-  const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const query = useInfiniteQuery(eventPeopleQuery(event.id, show, search));
   const rows = query.data?.pages.flatMap(p => p.items);
@@ -117,19 +116,31 @@ export function EventPeople({event}: {event: EventDetail}) {
   // Somebody else's event: this person sees the event, not who comes.
   if (query.error instanceof ApiError && query.error.status === 404) return null;
 
+  const askRefunded = (p: EventPerson) =>
+    void confirm({
+      title: `Mark ${p.name}’s payment as refunded?`,
+      body: `This only writes it down. ${REFUND_HOW}`,
+      confirmLabel: 'Mark as refunded',
+      pendingLabel: 'Saving…',
+      tone: 'primary',
+      action: () => refunded.mutateAsync(p.owed),
+    }).then(ok => ok && toast.success(`${p.name}’s refund is recorded.`));
+
   const items = (p: EventPerson): MenuItem[] => {
-    if (!canManage) return [];
+    const owed: MenuItem[] = p.refund === 'owed' && abilities?.managePayments ? [{label: 'Mark as refunded', icon: 'credit-card', onSelect: () => askRefunded(p)}] : [];
+    if (!canManage) return owed;
     // Theirs to erase once nothing of it is still to come: everywhere, so only for who manages every booking.
     const gone: MenuItem[] =
       abilities?.manageBookings && !p.erased && (over || p.status === 'CANCELLED')
-        ? [{label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `t${p.id}`, name: p.name, ticket: true, onErased: () => void refresh()})}]
+        ? ['separator', {label: 'Erase details', icon: 'trash', danger: true, onSelect: () => erase({id: `t${p.id}`, name: p.name, ticket: true, onErased: () => void refresh()})}]
         : [];
-    if (p.status !== 'CONFIRMED') return gone;
+    if (p.status !== 'CONFIRMED') return owed.length ? [...owed, ...gone] : gone.slice(1);
     const set = (count: number) => arrived.mutate({person: p.id, count});
     return [
       ...(p.arrived < p.quantity ? [{label: p.quantity === 1 ? 'Is here' : 'All are here', icon: 'check', onSelect: () => set(p.quantity)} as MenuItem] : []),
       ...Array.from({length: p.quantity - 1}, (_, i): MenuItem => ({label: `${i + 1} of ${p.quantity} here`, checked: p.arrived === i + 1, onSelect: () => set(i + 1)})),
       ...(p.arrived ? [{label: 'Not here after all', icon: 'x', onSelect: () => set(0)} as MenuItem] : []),
+      ...owed,
       ...(over
         ? gone
         : ([
@@ -156,31 +167,25 @@ export function EventPeople({event}: {event: EventDetail}) {
   return (
     <Card
       title="People"
-      description={`${ticketsText(event.confirmed)} taken${event.held ? `, ${event.held} being paid now` : ''}${event.arrived ? `, ${event.arrived} here` : ''}`}
+      description={event.arrived ? `${event.arrived} of ${event.confirmed} here` : undefined}
       flush>
       <div className="ev-people-tools">
-        <SegmentedControl
-          label="Who to show"
-          value={show}
-          onChange={setShow}
-          options={[
-            {value: 'coming', label: 'Coming'},
-            {value: 'here', label: 'Here'},
-            {value: 'cancelled', label: 'Cancelled'},
-          ]}
-        />
-        <form
-          role="search"
-          noValidate
-          onSubmit={e => {
-            e.preventDefault();
-            setSearch(typed.trim());
-          }}>
-          <SearchInput label="Search by name or code" placeholder="Name or code" value={typed} maxLength={100} onChange={e => setTyped(e.target.value)} />
-          <Button type="submit" size="sm" variant="secondary">
-            Search
-          </Button>
-        </form>
+        <Toolbar label="Who to show">
+          <SearchBox label="Search by name or code" placeholder="Name or code" value={search} maxLength={100} onSearch={setSearch} />
+          {/* Called off: nobody comes any more. */}
+          {event.status !== 'CANCELLED' && (
+            <SegmentedControl
+              label="Who to show"
+              value={show}
+              onChange={setShow}
+              options={[
+                {value: 'coming', label: 'Coming'},
+                {value: 'here', label: 'Here'},
+                {value: 'cancelled', label: 'Cancelled'},
+              ]}
+            />
+          )}
+        </Toolbar>
       </div>
       {query.error && !rows ? (
         <div className="card-body">
@@ -207,26 +212,7 @@ export function EventPeople({event}: {event: EventDetail}) {
                 </span>
                 {p.arrived > 0 && <Badge tone="success">{p.arrived === p.quantity ? 'Here' : `${p.arrived} of ${p.quantity} here`}</Badge>}
                 {p.refund === 'sent' && <Badge>Refunded</Badge>}
-                {p.refund === 'owed' &&
-                  (abilities?.managePayments ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        void confirm({
-                          title: 'Mark this payment as refunded?',
-                          body: `This only writes it down. ${REFUND_HOW}`,
-                          confirmLabel: 'Mark refunded',
-                          pendingLabel: 'Saving…',
-                          tone: 'primary',
-                          action: () => refunded.mutateAsync(p.owed),
-                        })
-                      }>
-                      Refund owed
-                    </Button>
-                  ) : (
-                    <Badge tone="warning">Refund owed</Badge>
-                  ))}
+                {p.refund === 'owed' && <Badge tone="warning">Refund owed</Badge>}
                 {menu.length > 0 && <Menu label={`More actions for ${p.name}`} items={menu} />}
               </li>
             );

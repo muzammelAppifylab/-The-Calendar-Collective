@@ -102,9 +102,9 @@ async function placeOf(db: PrismaClient, rule: RoutingRule): Promise<{answer: St
   if (!rule.toId) return null;
   if (rule.to === 'SERVICE') {
     const row = await db.appointment.findFirst({where: {id: rule.toId, status: 'LIVE', oneOff: false}, select: {id: true, slug: true, title: true}});
-    // Its host has left: its page is closed.
+    // Its host has left, or its bookings are paused: its page takes none.
     const open = row && (await loadLiveAppointment(db, row.slug));
-    return open && !open.hostGone ? {answer: {to: 'SERVICE', slug: row.slug}, label: row.title.slice(0, 200), appointmentId: row.id} : null;
+    return open && !open.hostGone && !open.paused ? {answer: {to: 'SERVICE', slug: row.slug}, label: row.title.slice(0, 200), appointmentId: row.id} : null;
   }
   if (rule.to === 'HOST') {
     const [row] = await db.$queryRaw<{slug: string; name: string}[]>`

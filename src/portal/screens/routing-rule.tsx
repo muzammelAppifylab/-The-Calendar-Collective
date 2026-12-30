@@ -28,7 +28,7 @@ export const conditionsOf = (rule: EditRule, questions: readonly Question[]): Co
 
 export const newCondition = (key: number, q: Question): EditCondition => ({key, question: q.key, op: opsFor(q.kind)[0]!, text: '', picks: answers(q).slice(0, 1)});
 
-function ConditionRow({c, n, id, questions, onChange, onRemove}: {c: EditCondition; n: number; id: string; questions: Question[]; onChange: (patch: Partial<EditCondition>) => void; onRemove: () => void}) {
+function ConditionRow({c, n, id, questions, onChange, onRemove}: {c: EditCondition; n: number; id: string; questions: Question[]; onChange: (patch: Partial<EditCondition>) => void; /** None: a rule needs one condition at least. */ onRemove?: () => void}) {
   const q = questions.find(x => x.key === c.question);
   const ops = q ? opsFor(q.kind) : [];
   const op = ops.includes(c.op) ? c.op : ops[0];
@@ -72,29 +72,35 @@ function ConditionRow({c, n, id, questions, onChange, onRemove}: {c: EditConditi
           )}
         </Field>
       )}
-      <div>
-        <Button variant="ghost" size="sm" icon="trash" onClick={onRemove} aria-label={`Remove condition ${n}`}>
-          Remove
-        </Button>
-      </div>
+      {onRemove && (
+        <div>
+          <Button variant="ghost" size="sm" icon="trash" onClick={onRemove} aria-label={`Remove condition ${n}`}>
+            Remove
+          </Button>
+        </div>
+      )}
     </li>
   );
 }
 
-const TO_LABELS: Record<ToKind, string> = {SERVICE: 'A service', HOST: 'A host’s page', GROUP: 'A team’s page', LINK: 'Another website', MESSAGE: 'A message'};
+const TO_LABELS: Record<ToKind, string> = {SERVICE: 'An appointment', HOST: 'A host’s page', GROUP: 'A team’s page', LINK: 'Another website', MESSAGE: 'A message'};
 
-/** Where a rule leads, with the hosts it asks for. */
-function Destination({rule, id, choices, onChange}: {rule: EditRule; id: string; choices: RoutingChoices; onChange: (patch: Partial<EditRule>) => void}) {
+/** A service to choose, with why nobody is sent there now. */
+export const serviceLabel = (s: RoutingChoices['services'][number]): string => (!s.live ? `${s.title} (draft)` : s.paused ? `${s.title} (paused)` : s.title);
+
+/** Where a rule leads, with the hosts it asks for. `last`: "otherwise". */
+function Destination({rule, id, choices, last, onChange}: {rule: EditRule; id: string; choices: RoutingChoices; last: boolean; onChange: (patch: Partial<EditRule>) => void}) {
   const list =
     rule.to === 'SERVICE'
-      ? choices.services.map(s => ({id: s.id, label: s.live ? s.title : `${s.title} (draft)`}))
+      ? choices.services.map(s => ({id: s.id, label: serviceLabel(s)}))
       : rule.to === 'HOST'
-        ? choices.hosts.map(h => ({id: h.id, label: h.name}))
+        ? choices.hosts.map(h => ({id: h.id, label: h.pageOn ? h.name : `${h.name} (page is off)`}))
         : rule.to === 'GROUP'
           ? choices.teams.map(t => ({id: t.id, label: t.pageOn ? t.name : `${t.name} (page is off)`}))
           : null;
   const service = rule.to === 'SERVICE' ? choices.services.find(s => s.id === rule.toId) : undefined;
-  const off = rule.toId !== null && (rule.to === 'GROUP' ? choices.teams.find(t => t.id === rule.toId)?.pageOn === false : service?.live === false);
+  const off = rule.toId !== null && (rule.to === 'GROUP' ? choices.teams.find(t => t.id === rule.toId)?.pageOn === false : rule.to === 'HOST' ? choices.hosts.find(h => h.id === rule.toId)?.pageOn === false : service && (!service.live || service.paused));
+  const instead = last ? 'a message to contact you' : '“Otherwise”';
   return (
     <>
       <div className="form-grid">
@@ -102,7 +108,7 @@ function Destination({rule, id, choices, onChange}: {rule: EditRule; id: string;
           <Select id={`${id}-to`} value={rule.to} onChange={event => onChange({to: event.target.value as ToKind, toId: null, toText: '', tags: []})} options={(Object.keys(TO_LABELS) as ToKind[]).map(k => ({value: k, label: TO_LABELS[k]}))} />
         </Field>
         {list ? (
-          <Field id={`${id}-id`} label="Which one" hint={off ? 'It is off now: people get “Otherwise” until it is on.' : undefined}>
+          <Field id={`${id}-id`} label="Which one" hint={off ? (service?.live ? `Its bookings are paused: people get ${instead} until they resume.` : `It is off now: people get ${instead} until it is on.`) : undefined}>
             <Select
               id={`${id}-id`}
               value={rule.toId === null ? '' : String(rule.toId)}
@@ -123,7 +129,7 @@ function Destination({rule, id, choices, onChange}: {rule: EditRule; id: string;
       {service?.roundRobin && (choices.tags.length > 0 || rule.tags.length > 0) && (
         <>
           <div className="limit-services" role="group" aria-label="Only hosts with">
-            <p className="muted">Only hosts with all of these. Nothing ticked: any host of the service.</p>
+            <p className="muted">Only hosts with all of these. Nothing ticked: any host of the appointment.</p>
             {choices.tags.map(t => (
               <Checkbox key={t.id} label={`${t.kind}: ${t.name}`} checked={rule.tags.includes(t.id)} disabled={!rule.tags.includes(t.id) && rule.tags.length >= L.tags} onChange={on => onChange({tags: on ? [...rule.tags, t.id] : rule.tags.filter(x => x !== t.id)})} />
             ))}
@@ -184,12 +190,12 @@ export function RuleEditor({rule, index, count, questions, choices, error, nextK
         <p className="muted">Everybody no rule fits.</p>
       ) : (
         <>
-          <Field id={`${id}-name`} label="Name" optional hint="Only you see it, in the history.">
+          <Field id={`${id}-name`} label="Name" optional hint="Only your team sees it, under Answers.">
             <input id={`${id}-name`} value={rule.name} maxLength={L.ruleName} aria-describedby={`${id}-name-hint`} onChange={event => onChange({name: event.target.value})} />
           </Field>
           <ol className="routing-conditions">
             {rule.conditions.map((c, i) => (
-              <ConditionRow key={c.key} c={c} n={i + 1} id={`${id}-c${c.key}`} questions={questions} onChange={patch => set(c.key, patch)} onRemove={() => onChange({conditions: rule.conditions.filter(x => x.key !== c.key)})} />
+              <ConditionRow key={c.key} c={c} n={i + 1} id={`${id}-c${c.key}`} questions={questions} onChange={patch => set(c.key, patch)} onRemove={rule.conditions.length > 1 ? () => onChange({conditions: rule.conditions.filter(x => x.key !== c.key)}) : undefined} />
             ))}
           </ol>
           {rule.conditions.length > 1 && (
@@ -212,7 +218,7 @@ export function RuleEditor({rule, index, count, questions, choices, error, nextK
           </div>
         </>
       )}
-      <Destination rule={rule} id={id} choices={choices} onChange={onChange} />
+      <Destination rule={rule} id={id} choices={choices} last={index === null} onChange={onChange} />
       {error && (
         <p className="field-error editor-error" role="alert" tabIndex={-1}>
           {error}

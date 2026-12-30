@@ -35,7 +35,7 @@ const {site, viewer} = await staticContext(Astro.request);
         </div>
         <div class="field">
           <label for="code-value">Code from the email</label>
-          <input id="code-value" name="code" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="6" />
+          <input id="code-value" name="code" type="text" autocomplete="one-time-code" inputmode="numeric" maxlength="7" spellcheck="false" />
         </div>
         <p class="notice" data-form-status hidden></p>
         <button class="button" type="submit">Confirm my email</button>
@@ -49,14 +49,15 @@ const {site, viewer} = await staticContext(Astro.request);
         <p class="notice" data-form-status hidden></p>
         <button class="button ghost" type="submit">Send a new code</button>
       </form>
+      <p class="auth-links">Already confirmed? <a href="/account/login/" data-keep-next>Sign in</a></p>
     </div>
   </main>
 </Base>
 
 <script>
-  import {nextPath, replaceWithMessage, signUpEmail, takeToken} from '../../lib/account';
+  import {keepNext, nextPath, replaceWithMessage, signUpEmail, takeToken} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
-  import {AUTH_RULES} from '../../lib/rules';
+  import {AUTH_RULES, rules} from '../../lib/rules';
   import {verifyOutcome} from '../../lib/verify-outcome';
   import {siteFetch} from '../../platform/browser';
 
@@ -64,6 +65,7 @@ const {site, viewer} = await staticContext(Astro.request);
   // every `astro:page-load` (the first load, each navigation, back/forward) while it is this page.
   document.addEventListener('astro:page-load', () => {
     if (!document.querySelector('#verify-form')) return;
+    keepNext();
     const token = takeToken();
     const verify = document.querySelector<HTMLFormElement>('#verify-form')!;
     const resend = document.querySelector<HTMLFormElement>('#resend-form')!;
@@ -83,10 +85,19 @@ const {site, viewer} = await staticContext(Astro.request);
         rules: {},
         pendingLabel: 'Confirming…',
         async submit() {
-          const {data, result} = await postJson(siteFetch, '/site-api/auth/register/verify', {token: signUpLink, next: nextPath()});
+          const {data, res, result} = await postJson(siteFetch, '/site-api/auth/register/verify', {token: signUpLink, next: nextPath()});
+          // No answer, or a moment's trouble: the same button works again.
+          if (!result.ok && (!res || res.status >= 429)) return result;
           if (!result.ok) {
+            // This link won't work: say why where they go on, with the code.
             linkForm.hidden = true;
             codeForm.hidden = false;
+            const status = codeForm.querySelector<HTMLElement>('[data-form-status]')!;
+            status.textContent = result.message ?? 'This link has expired. Ask for a new code.';
+            status.className = 'notice notice-error';
+            status.setAttribute('role', 'alert');
+            status.hidden = false;
+            (codeForm.elements.namedItem('code') as HTMLInputElement).focus();
             offerResend();
             return result;
           }
@@ -107,7 +118,7 @@ const {site, viewer} = await staticContext(Astro.request);
     }
 
     bindForm(codeForm, {
-      rules: {email: AUTH_RULES.email},
+      rules: {email: AUTH_RULES.email, code: [rules.required('Enter the 6-digit code from the email.')]},
       pendingLabel: 'Confirming…',
       async submit(values) {
         const {data, result} = await postJson(siteFetch, '/site-api/auth/register/verify', {...values, next: nextPath()});
@@ -138,7 +149,12 @@ const {site, viewer} = await staticContext(Astro.request);
       pendingLabel: 'Sending…',
       async submit(values) {
         const {result} = await postJson(siteFetch, '/site-api/auth/resend-verification', values);
-        if (result.ok) replaceWithMessage(resend, result.message ?? 'Check your inbox.');
+        // The new code goes in the form above; this one stays, to ask again.
+        if (result.ok) {
+          verify.hidden = true;
+          codeForm.hidden = false;
+          (codeForm.elements.namedItem('email') as HTMLInputElement).value = String(values.email);
+        }
         return result;
       },
     });

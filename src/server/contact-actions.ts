@@ -14,8 +14,8 @@ import {dealsOn} from './routes/contact-setup';
  * Automations that change the client's contact (`notification_rules.action`, src/lib/contact-actions.ts). They are armed,
  * claimed and checked ("only if") as the ones that send (automations.ts); this is only what they do.
  *
- * WHO. The contact of whoever booked. A signed-in client gets a row when staff kept nothing about them yet; a guest without
- * one is left alone, and so is somebody who was erased (their booking names nobody any more).
+ * WHO. The contact of whoever booked, made now when nothing was saved about them yet, as staff doing it by hand would (coming
+ * off a list makes none). Somebody who was erased is left alone.
  * ONCE. `booking_notices.acted_at` is set in the same transaction as the change and never cleared: a run that is tried again,
  * or a booking that moved, finds it set.
  * GONE. A list or a stage that was deleted, or deals that are off: nothing happens, and nothing fails.
@@ -61,9 +61,11 @@ async function contactOf(db: PrismaClient, bookingId: number, action: ContactAct
     ) p LEFT JOIN LATERAL (${contactOfSql(Prisma.sql`p."account"`, Prisma.sql`p."email"`)}) ct ON true`;
   if (!who) return null;
   if (who.contact_id !== null) return who.contact_id;
-  // A guest nothing is kept about, or a list they can't be on.
-  if (who.user_id === null || action.kind === 'list_remove') return null;
-  return ensureContact(db, {handle: {kind: 'u', id: who.user_id}, userId: who.user_id, email: who.email, contactId: null}, by);
+  // A list they can't be on.
+  if (action.kind === 'list_remove') return null;
+  // It reads the booking again under its lock: null when it was erased meanwhile, or has no address.
+  const handle = who.user_id === null ? {kind: 'g' as const, id: bookingId} : {kind: 'u' as const, id: who.user_id};
+  return ensureContact(db, {handle, userId: who.user_id, email: who.email, contactId: null}, by);
 }
 
 export interface ActionRun {
@@ -100,20 +102,19 @@ export async function runContactAction(db: PrismaClient, action: ContactAction, 
         return 'done';
       case 'reminder': {
         const made = await tx.$executeRaw`
-          INSERT INTO "contact_reminders" ("contact_id", "user_id", "body", "due_at")
-          SELECT ${contactId}::int, u."id", ${action.text}, now() + make_interval(days => ${action.days}::int) FROM "users" u
+          INSERT INTO "contact_reminders" ("contact_id", "user_id", "body", "due_at", "by_email")
+          SELECT ${contactId}::int, u."id", ${action.text}, now() + make_interval(days => ${action.days}::int), ${action.byEmail === true} FROM "users" u
           WHERE u."id" = ${hostId}::int AND u."status" = 'active'
             AND (SELECT count(*) FROM "contact_reminders" r WHERE r."user_id" = u."id" AND r."done_at" IS NULL) < ${CONTACT_LIMITS.reminders}`;
         return made ? 'done' : 'nothing';
       }
       case 'deal': {
         // Their newest open deal; `version`: somebody editing it now is told. One won or lost is over: it stays where it is.
-        const over = {stage: {is: {OR: ['won', 'lost'].map(equals => ({name: {equals, mode: 'insensitive' as const}}))}}};
-        const newest = await tx.deal.findFirst({where: {contactId, NOT: over}, select: {id: true}, orderBy: {id: 'desc'}});
+        const newest = await tx.deal.findFirst({where: {contactId, stage: {closed: null}}, select: {id: true}, orderBy: {id: 'desc'}});
         // None open: "Visit ended → Won" makes no new one at every visit, and "Cancelled → Lost" none beside one that is over.
         if (!newest) {
-          const stage = await tx.dealStage.findUnique({where: {id: action.stageId}, select: {name: true}});
-          const losing = stage?.name.toLowerCase() === 'lost';
+          const stage = await tx.dealStage.findUnique({where: {id: action.stageId}, select: {closed: true}});
+          const losing = stage?.closed === 'lost';
           if (await tx.deal.findFirst({where: {contactId, ...(losing ? {} : {stageId: action.stageId})}, select: {id: true}})) return 'done';
         }
         if (newest) {

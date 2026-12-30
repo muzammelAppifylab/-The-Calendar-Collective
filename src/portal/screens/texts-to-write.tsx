@@ -4,13 +4,14 @@ import {useState} from 'react';
 import type {BookingSettings} from '../../lib/booking';
 import {type Lang, languageOf, offered} from '../../lib/i18n/languages';
 import {englishName} from '../../lib/own-texts';
+import {plainText} from '../../lib/rich-text';
 import type {TextToWrite} from '../../lib/untranslated';
 import {bookingApi} from '../booking-api';
 import {textsToWriteQuery} from '../queries';
 import {useMe} from '../shared';
-import {Button, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, Select, useToast} from '../ui';
+import {Button, EmptyState, ErrorNote, Field, FormattedTextarea, FormGroup, LoadingBlock, Select, useToast} from '../ui';
 
-const keyOf = (item: TextToWrite) => `${item.kind}-${item.id}-${item.field}`;
+const keyOf = (item: TextToWrite, language: Lang) => `${language}-${item.kind}-${item.id}-${item.field}`;
 const saveText = (item: TextToWrite, language: Lang, text: string): Promise<unknown> => {
   const texts = {[item.field]: {...item.written, [language]: text}};
   if (item.kind === 'question') return bookingApi.saveQuestionTexts(item.id, texts);
@@ -32,10 +33,10 @@ export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettin
   const abilities = me.data?.abilities;
   const query = useQuery({...textsToWriteQuery(lang ?? 'en'), enabled: Boolean(lang && (abilities?.manageAppointments || abilities?.seeSetup))});
   const save = useMutation({
-    mutationFn: ({item, text}: {item: TextToWrite; text: string}) => saveText(item, lang!, text),
-    onSuccess: (_answer, {item}) => {
+    mutationFn: ({item, language, text}: {item: TextToWrite; language: Lang; text: string}) => saveText(item, language, text),
+    onSuccess: (_answer, {item, language}) => {
       toast.success('Saved.');
-      setDrafts(current => ({...current, [keyOf(item)]: ''}));
+      setDrafts(current => ({...current, [keyOf(item, language)]: ''}));
       void queryClient.invalidateQueries({queryKey: ['appointments']});
       void queryClient.invalidateQueries({queryKey: ['automations']});
       return queryClient.invalidateQueries({queryKey: ['own-texts']});
@@ -52,10 +53,7 @@ export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettin
             <Select
               id="write-language"
               value={lang}
-              onChange={event => {
-                setChosen(event.target.value as Lang);
-                setDrafts({});
-              }}
+              onChange={event => setChosen(event.target.value as Lang)}
               options={langs.map(l => ({value: l, label: `${englishName(l)} (${languageOf(l).name})`}))}
             />
           </Field>
@@ -71,10 +69,12 @@ export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettin
         ) : (
           <ul className="texts-to-write">
             {items.map(item => {
-              const key = keyOf(item);
+              const key = keyOf(item, lang);
               const id = `write-${key}`;
               const text = drafts[key] ?? '';
-              const busy = save.isPending && keyOf(save.variables.item) === key;
+              // A service's description may have bold, lists and links.
+              const formatted = item.kind === 'service' && item.field === 'description';
+              const busy = save.isPending && keyOf(save.variables.item, save.variables.language) === key;
               const control = {
                 id,
                 lang,
@@ -87,15 +87,15 @@ export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettin
               };
               return (
                 <li key={key}>
-                  <Field id={id} label={`${item.service ?? 'Every service'}: ${item.label}`} hint={item.text}>
-                    {item.long ? <textarea {...control} rows={4} /> : <input {...control} autoComplete="off" />}
+                  <Field id={id} label={`${item.service ?? 'Every service'}: ${item.label}`} hint={formatted ? plainText(item.text) : item.text}>
+                    {formatted ? <FormattedTextarea {...control} rows={4} /> : item.long ? <textarea {...control} rows={4} /> : <input {...control} autoComplete="off" />}
                   </Field>
                   {!readOnly && text.trim() && (
-                    <Button size="sm" pending={busy} pendingLabel="Saving…" disabled={save.isPending && !busy} onClick={() => save.mutate({item, text})}>
+                    <Button size="sm" pending={busy} pendingLabel="Saving…" disabled={save.isPending && !busy} onClick={() => save.mutate({item, language: lang, text})}>
                       Save
                     </Button>
                   )}
-                  {save.error && keyOf(save.variables.item) === key && <ErrorNote error={save.error} title="Not saved" />}
+                  {save.error && keyOf(save.variables.item, save.variables.language) === key && <ErrorNote error={save.error} title="Not saved" />}
                 </li>
               );
             })}

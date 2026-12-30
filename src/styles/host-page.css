@@ -1,7 +1,7 @@
 /*
  * The host page (/u/<slug>/): one card like the booking panel (book-page.css frames it), the host's
- * avatar, name and bio, then their appointments as links to /book/<slug>/, each in its type's colour
- * (booking.css `.tag-N`). Import AFTER booking.css and book-page.css, on that page only. Tokens only, no hex.
+ * avatar, name and bio, then their appointments as links to /book/<slug>/, each with a dot in its type's
+ * colour (booking.css `.tag-N`). Import AFTER booking.css and book-page.css, on that page only. Tokens only, no hex.
  */
 .host-panel {
   display: grid;
@@ -43,6 +43,26 @@
   margin: var(--space-1) 0 0;
 }
 
+/* What people typed: a long word wraps inside the page, on a phone too. */
+.host-head > div,
+.host-item-title {
+  min-width: 0;
+}
+
+.host-name,
+.host-headline,
+.host-bio p,
+.host-item-title,
+.host-item-desc,
+.team-person {
+  overflow-wrap: anywhere;
+}
+
+/* One line break in a bio is one on the page. */
+.host-bio p {
+  white-space: pre-line;
+}
+
 .host-site {
   display: flex;
   align-items: center;
@@ -52,6 +72,9 @@
 }
 
 .host-site a {
+  /* Easy to press, without taking more room. */
+  margin-block: -10px;
+  padding-block: 10px;
   overflow-wrap: anywhere;
 }
 
@@ -96,7 +119,6 @@
   gap: var(--space-2);
   padding: var(--space-4);
   border: 1px solid var(--line);
-  border-inline-start: 4px solid var(--t, var(--accent));
   border-radius: var(--radius);
   color: inherit;
   text-decoration: none;
@@ -126,6 +148,55 @@
   font-size: 1.0625rem;
 }
 
+/* A service: its colour as a dot before its name, and the way to book it at the end of the line. */
+.host-item-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* What kind it is stays quiet: the dot has the colour. */
+.host-item-name + .type-chip {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.host-item-name + .type-chip::before {
+  content: none;
+}
+
+.host-item-name .type-dot {
+  transform: translateY(-1px);
+}
+
+.host-item-go {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin-inline-start: auto;
+  color: var(--accent-text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.host-link:hover .host-item-go {
+  text-decoration: underline;
+}
+
+[dir='rtl'] .host-item-go svg {
+  transform: scaleX(-1);
+}
+
+/* Under the list: the other things to book. */
+.host-more {
+  margin: 0;
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
 .host-item-facts {
   display: flex;
   flex-wrap: wrap;
@@ -138,6 +209,11 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
+}
+
+.host-item-flag {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .host-item-desc {
@@ -173,9 +249,10 @@ a.team-person:focus-visible {
   box-shadow: var(--focus-ring);
 }
 
-/* The look a host chose (`HostPageLook`), on `.host-panel`. Border: EDGE is the default above. */
-.host-panel[data-border='THIN'] .host-link {
-  border-inline-start: 1px solid var(--line);
+/* The look a host chose (`HostPageLook`), on `.host-panel`. Border: THIN is the default above; EDGE is the
+   service's own colour all around it (never a stripe on one side). */
+.host-panel[data-border='EDGE'] .host-link {
+  border-color: var(--t, var(--accent));
 }
 
 .host-panel[data-border='BOLD'],
@@ -192,7 +269,6 @@ a.team-person:focus-visible {
   background: var(--surface);
 }
 
-.host-panel[data-border='THIN'] .host-link:hover,
 .host-panel[data-border='NONE'] .host-link:hover {
   border-color: var(--line-strong);
 }

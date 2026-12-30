@@ -10,7 +10,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.cancelled': 'Le rendez-vous pour {title}, le {when}, est annulé.',
   'mail.poll.online': 'En ligne. Le lien pour rejoindre est sur votre page, ci-dessous.',
   'mail.poll.link': 'En ligne : {link}',
-  'mail.poll.later': 'Le rendez-vous a lieu en ligne. Votre {@host} vous enverra le lien pour rejoindre.',
   'mail.poll.without': 'Vous avez indiqué que ce créneau ne vous convient pas : nous ne vous attendons donc pas.',
   'mail.poll.calendar': 'Sur votre page, un fichier de calendrier permet de l’ajouter à votre calendrier.',
 
@@ -31,6 +30,9 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer': 'Un créneau s’est libéré pour {title} : {when}.',
   'mail.offer.keep': 'Nous vous le gardons jusqu’au {until}. Ouvrez la page ci-dessous pour le réserver ou pour quitter la liste d’attente. Ensuite, il sera proposé à la personne suivante.',
   'mail.offer.last': 'C’est notre dernière proposition : ensuite, nous vous retirons de la liste. Vous pourrez vous y réinscrire sur la page de réservation.',
+  'mail.taken.subject': 'Ce créneau est pris : {title}',
+  'mail.taken': 'Nous vous gardions un créneau pour {title}, {when}, mais il est pris maintenant. Nous en sommes désolés.',
+  'mail.taken.page': 'Vous êtes toujours sur la liste d’attente. Ouvrez la page ci-dessous pour voir votre place ou pour quitter la liste.',
   'mail.unfinished.subject': 'Terminer votre réservation : {title}',
   'mail.unfinished': 'Vous avez commencé à réserver {title}, sans aller jusqu’au bout. Vos coordonnées sont toujours là : choisissez un créneau et c’est réservé.',
   'mail.unfinished.once': 'C’est le seul e-mail que vous recevrez à ce sujet.',

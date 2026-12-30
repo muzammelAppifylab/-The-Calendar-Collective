@@ -3,7 +3,7 @@ import type {ServiceAction, ServicesDone} from '../lib/bulk-services';
 import type {ComboChoice} from '../lib/combos';
 import type {LengthFilter, PlaceFilter} from '../lib/service-filters';
 import type {GroupPerson} from '../lib/groups';
-import type {RecordingAnswer} from '../lib/recordings';
+import type {RecordingAnswer, VideoRoom} from '../lib/recordings';
 import type {StaffVisits} from '../lib/series';
 import type {
   AppointmentAdmin,
@@ -46,6 +46,7 @@ import type {
   ShowIf,
   GuestLink,
   OneOffMeeting,
+  ServiceHost,
   SlotsAnswer,
   StaffService,
   CalendarConnection,
@@ -74,11 +75,11 @@ import type {Entry} from '../lib/i18n/translate';
 import {LINK_HEADER} from '../lib/one-off-link';
 import type {OwnTexts} from '../lib/own-texts';
 import type {LengthPrice, PaidHow, PayWhere} from '../lib/prices';
-import type {ConnectMine, WaitingRow} from '../lib/instant';
+import type {ConnectMine, ListState, WaitingRow, WaitingService} from '../lib/instant';
 import type {QuickRoom} from '../lib/rooms';
 import type {PollDetail, PollSummary} from '../lib/polls';
 import type {TextReminders} from '../lib/text-reminders';
-import type {MemberPlanChoices, MemberRulesInput} from '../lib/members';
+import type {MemberPlanChoices, MemberRulesInput, MembershipCard} from '../lib/members';
 import type {CouponInput, CouponItem, CouponService} from '../lib/coupons';
 import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
 import type {SlackNotices, WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
@@ -133,6 +134,9 @@ export interface AutomationPayload {
   /** The subject, the email and `answerFallback` in other languages; left out = as they are. */
   texts?: OwnTexts;
 }
+
+/** What "Preview" and "Send me a test" send: the email as it is in the form. `language`: one clients read; else their first. */
+export type AutomationDraft = Pick<AutomationPayload, 'subject' | 'body' | 'recipient' | 'answerFallback' | 'askAttending' | 'conditions' | 'texts'> & {askRating: boolean; language?: Lang};
 
 /** One that changes the client's contact: no recipient, no words. */
 export type ContactAutomationPayload = Pick<AutomationPayload, 'offsetMin' | 'active' | 'conditions'> & {action: ContactAction};
@@ -193,6 +197,8 @@ export interface AppointmentPayload extends LimitFields {
   /** Clients can't book it for now; `pausedText`: what they read, '' = only our words. */
   paused?: boolean;
   pausedText?: string;
+  /** `YYYY-MM-DD`: the day clients can book again; null = when it is resumed. */
+  pausedUntil?: string | null;
   /** Sent together: which email addresses may book. */
   emailRule?: EmailRule;
   emailDomains?: string[];
@@ -304,6 +310,8 @@ export interface StaffBookingPayload {
   outside?: true;
   /** Somebody on the service's waiting list: booked as the list has them, and off it. */
   waiting?: number;
+  /** They were asked (`time_kept`): the time is kept for somebody on a waiting list. */
+  takeKept?: true;
 }
 
 /** What the dashboard sends to make a one-off meeting. */
@@ -333,10 +341,14 @@ export interface PollPayload {
   autoBook: boolean;
 }
 
+/** What can still change of a poll; only what is given changes. */
+export type PollChange = Partial<Pick<PollPayload, 'title' | 'closesOn' | 'maxAnswers' | 'oneEach' | 'autoBook'>>;
+
 type SlotDays = {from: string; to: string; tz: string};
 
 export interface AppointmentFilter {
-  status: '' | 'DRAFT' | 'LIVE';
+  /** `PAUSED`: every service that is paused, live or draft. */
+  status: '' | 'DRAFT' | 'LIVE' | 'PAUSED';
   type: '' | 'ONE_OFF';
   /** A host's id: the services they own, or are one of the hosts of. */
   hostId: string;
@@ -358,6 +370,8 @@ export interface BookingFilter {
   hostId: string;
   /** Only bookings that wait for staff. */
   needs: '' | BookingNeed;
+  /** Beside a day, a week, a month or a range: only what isn't over yet, or only what is. */
+  time: '' | 'upcoming' | 'past';
 }
 
 /** A one-time price of the site's payments catalogue, offered as an appointment's payment plan. */
@@ -389,7 +403,10 @@ export const bookingApi = {
   // ---- appointments (site:appointment:manage | manage_own) ----
   appointments: (filter: AppointmentFilter, before?: string) =>
     read<AppointmentsPage>(siteFetch(`${BASE}/appointments/manage${qs({before, ...filter})}`)),
+  /** Whom the list can be filtered by. */
+  serviceHosts: () => read<{items: ServiceHost[]}>(siteFetch(`${BASE}/appointments/manage/hosts`)),
   appointment: (id: number) => read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage/${id}`)),
+  pausedServices: () => read<{services: number}>(siteFetch(`${BASE}/appointments/manage/paused`)),
   createAppointment: (body: AppointmentPayload) =>
     read<{appointment: AppointmentAdmin}>(siteFetch(`${BASE}/appointments/manage`, json('POST', body))),
   /** A draft copy of a service. `key`: one per copy wanted, the same on a retry. */
@@ -403,7 +420,8 @@ export const bookingApi = {
     return read<OneOffMeeting>(siteFetch(`${BASE}/one-off-meetings`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
   },
   // ---- rooms without a booking ----
-  rooms: () => read<{rooms: QuickRoom[]}>(siteFetch(`${BASE}/rooms`)),
+  /** `ready`: online meetings work here; null: the platform didn't say. */
+  rooms: () => read<{rooms: QuickRoom[]; ready: boolean | null}>(siteFetch(`${BASE}/rooms`)),
   startRoom: (body: {title: string; durationMin: number}, key: string) => {
     const init = json('POST', body);
     return read<{room: QuickRoom}>(siteFetch(`${BASE}/rooms`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
@@ -415,7 +433,8 @@ export const bookingApi = {
   setConnect: (on: boolean) => read<ConnectMine>(siteFetch(`${BASE}/connect/mine`, json('POST', {on}))),
   acceptConnect: (id: number) => read<{bookingId: number}>(siteFetch(`${BASE}/connect/requests/${id}/accept`, json('POST', {}))),
   // ---- waiting list ----
-  waiting: (appointmentId: number) => read<{items: WaitingRow[]}>(siteFetch(`${BASE}/waiting-list${qs({appointmentId: String(appointmentId)})}`)),
+  waitingServices: () => read<{items: WaitingService[]}>(siteFetch(`${BASE}/waiting-list/services`)),
+  waiting: (appointmentId: number) => read<{items: WaitingRow[]; state: ListState; timezone: string}>(siteFetch(`${BASE}/waiting-list${qs({appointmentId: String(appointmentId)})}`)),
   removeWaiting: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/waiting-list/${id}`, json('DELETE', {}))),
   // ---- meeting polls ----
   polls: (before?: string) => read<{items: PollSummary[]; nextBefore: number | null}>(siteFetch(`${BASE}/polls${qs({before})}`)),
@@ -429,7 +448,9 @@ export const bookingApi = {
   /** `taken`: opened again, these times can't be kept free any more. */
   /** Each guest's own links, as after a change of the list. */
   guestLinks: (id: number) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/admin/${id}/guests/links`)),
-  closePoll: (id: number, closed: boolean) => read<{poll: PollDetail; taken?: string[]}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed}))),
+  changePoll: (id: number, body: PollChange) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}`, json('PATCH', body))),
+  /** `closesOn`: a new last day to answer, asked for when the old one has passed. */
+  closePoll: (id: number, closed: boolean, closesOn?: string | null) => read<{poll: PollDetail; taken?: string[]}>(siteFetch(`${BASE}/polls/${id}/close`, json('POST', {closed, closesOn}))),
   removePollAnswer: (id: number, voteId: number) => read<{poll: PollDetail}>(siteFetch(`${BASE}/polls/${id}/votes/${voteId}`, json('DELETE'))),
   deletePoll: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/polls/${id}`, json('DELETE'))),
   updateAppointment: (id: number, body: Partial<AppointmentPayload>) =>
@@ -458,6 +479,7 @@ export const bookingApi = {
           status: filter.status,
           hostId: filter.hostId,
           needs: filter.needs,
+          time: filter.time,
           tz: filter.tz,
         })}`
       )
@@ -468,9 +490,14 @@ export const bookingApi = {
   booking: (id: number) => read<{booking: BookingAdminDetail}>(siteFetch(`${BASE}/bookings/admin/${id}`)),
   cancelBooking: (id: number, reason = '', emailClient?: boolean) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/cancel`, json('POST', {...(reason ? {reason} : {}), emailClient}))),
   /** A request becomes a booking (`start`: which of the times offered). `payUntil`: the client pays first; `free`: nothing to pay. */
-  approveRequest: (id: number, start: string | null, free = false) =>
-    read<{ok: true; startsAt: string; endsAt: string; payUntil: string | null}>(siteFetch(`${BASE}/bookings/admin/${id}/approve`, json('POST', {...(start ? {start} : {}), ...(free ? {free} : {})}))),
-  declineRequest: (id: number, reason: string) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/decline`, json('POST', reason ? {reason} : {}))),
+  approveRequest: (id: number, start: string | null, free = false, takeKept?: true) =>
+    read<{ok: true; startsAt: string; endsAt: string; payUntil: string | null}>(siteFetch(`${BASE}/bookings/admin/${id}/approve`, json('POST', {...(start ? {start} : {}), ...(free ? {free} : {}), ...(takeKept ? {takeKept} : {})}))),
+  /** Approved and not paid: booked without the payment (`changed: false`: it was booked already). */
+  /** `paid`: how they paid outside the site; null = they don't pay. */
+  confirmUnpaid: (id: number, paid: PaidHow | null) => read<{ok: true; changed: boolean}>(siteFetch(`${BASE}/bookings/admin/${id}/confirm-unpaid`, json('POST', {paid}))),
+  /** So many hours from now to pay an approved booking, never past its start. */
+  giveMoreTime: (id: number, hours: number) => read<{ok: true; payUntil: string}>(siteFetch(`${BASE}/bookings/admin/${id}/more-time`, json('POST', {hours}))),
+  declineRequest: (id: number, reason: string, emailClient?: boolean) => read<{ok: true; status: 'CANCELLED'}>(siteFetch(`${BASE}/bookings/admin/${id}/decline`, json('POST', {...(reason ? {reason} : {}), emailClient}))),
   /** Who may not book online. */
   blockedClients: () => read<{items: BlockedClient[]}>(siteFetch(`${BASE}/blocked-clients`)),
   blockClient: (who: {value: string} | {bookingId: number}) => read<{ok: true; added: boolean}>(siteFetch(`${BASE}/blocked-clients`, json('POST', who))),
@@ -487,8 +514,8 @@ export const bookingApi = {
   // ---- staff book for a client, move a booking, hand it over (site:booking:manage | manage_own) ----
   /** `id`: that one only. */
   staffServices: (id?: number) => read<{items: StaffService[]; truncated: boolean}>(siteFetch(`${BASE}/bookings/admin/services${qs({id: id ? String(id) : undefined})}`)),
-  serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null, hostIds: number[] = []) =>
-    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/services/${id}/slots${qs({...days, duration: String(duration), hostId: hostId ? String(hostId) : undefined, hostIds: hostIds.join(',')})}`)),
+  serviceSlots: (id: number, days: SlotDays, duration: number, hostId: number | null, hostIds: number[] = [], waiting?: number) =>
+    read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/services/${id}/slots${qs({...days, duration: String(duration), hostId: hostId ? String(hostId) : undefined, hostIds: hostIds.join(','), waiting: waiting ? String(waiting) : undefined})}`)),
   /** `key`: one per attempt, the same on a retry (a double click books once). */
   bookForClient: (body: StaffBookingPayload, key: string) => {
     const init = json('POST', body);
@@ -497,7 +524,7 @@ export const bookingApi = {
   bookingSlots: (id: number, days: SlotDays, hostId: number | null) =>
     read<SlotsAnswer>(siteFetch(`${BASE}/bookings/admin/${id}/slots${qs({...days, hostId: hostId ? String(hostId) : undefined})}`)),
   handoverHosts: (id: number) => read<HandoverHosts>(siteFetch(`${BASE}/bookings/admin/${id}/hosts`)),
-  moveBooking: (id: number, body: {start?: string; hostId?: number; place?: string; outside?: true}) =>
+  moveBooking: (id: number, body: {start?: string; hostId?: number; place?: string; outside?: true; takeKept?: true}) =>
     read<{ok: true; startsAt: string; endsAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/move`, json('POST', body))),
   /** The client is asked to choose a new time, by email. */
   askMove: (id: number, message: string) => read<{ok: true}>(siteFetch(`${BASE}/bookings/admin/${id}/ask-move`, json('POST', message ? {message} : {}))),
@@ -522,6 +549,7 @@ export const bookingApi = {
   markNoShow: (id: number) => read<{ok: true; status: 'NO_SHOW'}>(siteFetch(`${BASE}/bookings/admin/${id}/no-show`, json('POST', {}))),
   /** The recorded meeting, asked for when pressed: where it stands, and a fresh link once it can play. */
   watchRecording: (id: number) => read<RecordingAnswer>(siteFetch(`${BASE}/recordings/admin/${id}`, json('POST', {}))),
+  shareRecording: (id: number, watch: boolean) => read<{recordingFor: RecordingFor}>(siteFetch(`${BASE}/recordings/admin/${id}/client`, json('POST', {watch}))),
   saveRecording: (id: number) => read<RecordingAnswer>(siteFetch(`${BASE}/recordings/admin/${id}/save`, json('POST', {}))),
   /** The host goes live in the booking's platform meeting: the answer is the host's own link (never stored). */
   startMeeting: (id: number) => read<{url: string; expiresAt: string}>(siteFetch(`${BASE}/bookings/admin/${id}/meeting/start`, json('POST', {}))),
@@ -600,10 +628,10 @@ export const bookingApi = {
     read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations`, json('POST', body))),
   updateAutomation: (id: number, body: Partial<AutomationPayload> | ContactAutomationPayload) => read<{rule: AutomationRule}>(siteFetch(`${BASE}/automations/${id}`, json('PATCH', body))),
   deleteAutomation: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/automations/${id}`, json('DELETE'))),
-  previewAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient' | 'answerFallback'>) =>
+  previewAutomation: (body: AutomationDraft) =>
     read<{preview: {subject: string; text: string | null}}>(siteFetch(`${BASE}/automations/preview`, json('POST', body))),
   /** To my own address; `test`: a copy of the site that emails nobody. */
-  testAutomation: (body: Pick<AutomationPayload, 'subject' | 'body' | 'recipient' | 'answerFallback'>) =>
+  testAutomation: (body: AutomationDraft) =>
     read<{to: string; test: boolean}>(siteFetch(`${BASE}/automations/test`, json('POST', body))),
 
   // ---- single-use links (site:appointment:manage for all | manage_own for appointments they host) ----
@@ -659,6 +687,7 @@ export const bookingApi = {
   // ---- settings (public read, site:booking:settings to change) ----
   settings: () => read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`)),
   emailProblem: () => read<{problem: {code: string; message: string; since: string | null} | null}>(siteFetch(`${BASE}/booking-settings/email`)),
+  videoRoom: () => read<{room: VideoRoom | null}>(siteFetch(`${BASE}/booking-settings/video`)),
   meetingsReady: () => read<{available: boolean | null}>(siteFetch(`${BASE}/booking-settings/meetings`)),
   extras: () => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`)),
   setExtra: (name: Extra, on: boolean) => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`, json('PUT', {name, on}))),
@@ -677,6 +706,8 @@ export const bookingApi = {
   /** `ready`: these prices can be paid now. */
   prices: () => read<{prices: PriceOption[]; ready: boolean; mode: 'test' | 'live' | null}>(siteFetch(`${BASE}/appointments/prices`)),
   /** The memberships a service can be for. Never fails because the catalogue can't be read: it says so. */
+  myMemberships: () => read<{memberships: MembershipCard[]}>(siteFetch(`${BASE}/member-booking/memberships`)),
+  cancelMembership: (id: string) => read<{ok: true; accessEndsAt: string | null}>(siteFetch(`${BASE}/memberships/${encodeURIComponent(id)}/cancel`, json('POST', {atPeriodEnd: true}))),
   memberPlans: () => read<MemberPlanChoices>(siteFetch(`${BASE}/member-booking/plans`)),
 
   // ---- how paid bookings are paid (site:payments:view to read, site:payments:manage to change) ----

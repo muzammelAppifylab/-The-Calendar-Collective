@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'Uw account heeft hiervoor geen actief lidmaatschap. Boek voor de normale prijs.',
   'err.member.notIncluded': 'Dit zit niet in uw lidmaatschap. Boek voor de normale prijs.',
   'err.member.used': 'U hebt alle afspraken gebruikt die uw lidmaatschap tot de verlenging bevat. Boek voor de normale prijs.',
+  'err.member.ends': 'Uw lidmaatschap loopt tot {date}. Kies een eerdere tijd, of boek voor de normale prijs.',
+  'err.member.endsOnly': 'Dit is alleen voor leden, en uw lidmaatschap loopt tot {date}. Kies een eerdere tijd.',
+  'err.member.endsMove': 'Uw lidmaatschap loopt tot {date}, en deze afspraak is erbij inbegrepen. Kies een eerdere tijd.',
+  'err.member.have': 'U hebt dit lidmaatschap al.',
   'err.signInList': 'Log in of maak een account aan om op de wachtlijst te komen.',
 
   'err.notAvailable': 'Deze tijd is niet beschikbaar. Kies een andere.',

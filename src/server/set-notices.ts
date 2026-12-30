@@ -1,11 +1,11 @@
 import {Prisma} from '../generated/prisma/client';
 import type {PrismaClient} from '../platform/db';
-import {bestEffort, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, isRecorded, joinPath, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
-import {tellsOfCancel} from './cancel-quietly';
+import {anotherTime, bestEffort, bookAgain, changeLine, confirmationManageToken, formatWhen, hiLine, hostKey, isRecorded, joinPath, laterLink, type Loaded, locationOf, managePath, meetsOnPlatform, siteLink, trySend, whenTag, whereLine, withLine} from './booking-notices';
 import {type ClientLanguage, english} from './client-language';
 import {enqueueEffects} from './effects';
 import {newsLinks} from './news-link';
 import {titleIn} from '../lib/own-texts';
+import {REFUND_HOW} from '../lib/sales';
 
 /**
  * Bookings made in one go (`booking-sets.ts`) are ONE email, whatever happens to several of them at once: confirmed, all
@@ -23,12 +23,14 @@ interface Sibling {
   texts: Prisma.JsonValue;
   last_notice: string | null;
   needs_refund: boolean;
+  /** Its client hears that it is cancelled: what staff chose, else its own service's setting. */
+  tells: boolean;
   told: boolean;
 }
 
 /** This booking's group for `rule` (on the alias `x`, `b` = this one), in order of time. `told`: it has heard `kind` of its present time. */
 const siblings = (db: PrismaClient, b: Loaded['booking'], rule: Prisma.Sql, kinds: string[]) => db.$queryRaw<Sibling[]>`
-  SELECT x."id", x."version", x."starts_at", x."ends_at", a."title", a."texts", x."last_notice", x."needs_refund",
+  SELECT x."id", x."version", x."starts_at", x."ends_at", a."title", a."texts", x."last_notice", x."needs_refund", COALESCE(x."cancel_tell_client", a."notify_cancelled") AS tells,
     COALESCE(x."last_notice" = ANY(SELECT k || ':' || (EXTRACT(EPOCH FROM x."starts_at") * 1000)::bigint FROM unnest(${kinds}::text[]) AS k), false) AS told
   FROM "bookings" b JOIN "bookings" x ON x."series_id" = b."series_id" JOIN "appointments" a ON a."id" = x."appointment_id"
   WHERE b."id" = ${b.id} AND ${rule}
@@ -153,7 +155,8 @@ async function cancelled(db: PrismaClient, loaded: Loaded): Promise<boolean> {
   const hosting = lines(rows, a.timezone);
   const values = {invitee_name: inviteeName, ...(reason ? {reason} : {})};
   const notices = [
-    ...(inviteeEmail && tellsOfCancel(b)
+    // Several services in one email: one of them that tells its clients is enough.
+    ...(inviteeEmail && rows.some(r => r.tells)
       ? [
           {
             to: inviteeEmail,
@@ -170,8 +173,11 @@ async function cancelled(db: PrismaClient, loaded: Loaded): Promise<boolean> {
               ...client.text,
               ...(reason && byHost ? ['', t('mail.reason', {reason: '{{reason}}'})] : []),
               '',
+              ...(refund ? [t('mail.refund')] : []),
               t('mail.set.fileCancels'),
+              ...anotherTime(a, t),
             ].join('\n'),
+            ...bookAgain(a),
             template: {ref: 'booking-set-cancelled', variables: {...values, event: loaded.title, ...client.tags}},
           },
         ]
@@ -180,7 +186,7 @@ async function cancelled(db: PrismaClient, loaded: Loaded): Promise<boolean> {
       to: host.email,
       subject: chain ? `Cancelled: ${rows.length} bookings` : 'Cancelled: {{event}}',
       key: hostKey(`booking-${b.id}-set-cancelled-v${b.version}-host`, i, host.id),
-      text: [byHost ? `{{invitee_name}}'s ${what} are cancelled.` : `{{invitee_name}} cancelled their ${what}.`, ...hosting.text, ...(reason ? ['', 'Reason: {{reason}}'] : [])].join('\n'),
+      text: [byHost ? `{{invitee_name}}'s ${what} are cancelled.` : `{{invitee_name}} cancelled their ${what}.`, ...hosting.text, ...(reason ? ['', 'Reason: {{reason}}'] : []), ...(refund ? ['', `A refund is owed. ${REFUND_HOW} Then mark it as refunded in your dashboard.`] : [])].join('\n'),
       path: '/dashboard/bookings',
       template: {ref: 'booking-set-cancelled-host', variables: {...values, event: a.title, ...hosting.tags}},
     }])),
@@ -202,6 +208,8 @@ async function moved(db: PrismaClient, loaded: Loaded): Promise<boolean> {
   if (next?.id !== b.id) return true;
   const client = lines(rows, b.timezone, undefined, language);
   const hosting = lines(rows, a.timezone);
+  // Any one of them opens a page that shows them all.
+  const link = inviteeEmail ? await laterLink(loaded) : null;
   const notices = [
     ...(inviteeEmail
       ? [
@@ -211,7 +219,8 @@ async function moved(db: PrismaClient, loaded: Loaded): Promise<boolean> {
             language,
             subject: t('mail.set.moved.subject', {count: rows.length}),
             key: `booking-${b.id}-set-rescheduled-v${b.version}-invitee`,
-            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, ...(isRecorded(loaded) ? [t('mail.recorded')] : []), '', ...withLine(loaded), t('mail.set.fileMoved')].join('\n'),
+            text: [hiLine(loaded, '{{invitee_name}}'), '', t('mail.set.moved', {count: rows.length}), ...client.text, ...(isRecorded(loaded) ? [t('mail.recorded')] : []), '', ...withLine(loaded), t('mail.set.fileMoved'), ...(link ? [t('mail.set.link')] : [])].join('\n'),
+            path: link?.path,
             template: {ref: 'booking-set-rescheduled', variables: {invitee_name: inviteeName, event: loaded.title, ...client.tags}},
           },
         ]

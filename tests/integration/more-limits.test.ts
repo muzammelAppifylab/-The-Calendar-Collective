@@ -100,20 +100,24 @@ describe.skipIf(!DATABASE_URL)('more limits (integration, real Postgres)', () =>
       expect(await slotsOn(b.slug, same)).toEqual([]);
       expect((await book(b.slug, at(same, '09:00'))).status).toBe(409);
     }
-    const next = `${year + 1}-02-10`;
-    expect((await slotsOn(b.slug, next)).length).toBe(8);
-    expect((await book(b.slug, at(next, '09:00'))).status).toBe(201);
-    expect((await book(a.slug, at(next, '12:00'))).status).toBe(409);
-    expect(await slotsOn(a.slug, `${year + 1}-03-10`)).toEqual([]);
+    // Nothing can be booked more than a year ahead, so in the first and last days of a year the next one is out of reach.
+    const [next, after] = [`${year + 1}-01-05`, `${year + 1}-01-06`];
+    if (after < addDays(today(), 364)) {
+      expect((await slotsOn(b.slug, next)).length).toBe(8);
+      expect((await book(b.slug, at(next, '09:00'))).status).toBe(201);
+      expect((await book(a.slug, at(next, '12:00'))).status).toBe(409);
+      expect(await slotsOn(a.slug, after)).toEqual([]);
+    }
   });
 
   it('a year on a service counts that service only', async () => {
-    const year = Number(day.slice(0, 4)) + 1;
+    // Three days of one year, whatever today is.
+    const first = addDays(day, 2).slice(0, 4) === day.slice(0, 4) ? day : `${Number(day.slice(0, 4)) + 1}-01-02`;
     const [a, b] = [await create(host, {maxPerYear: 1}), await create(host, {title: 'Demo', slug: 'demo'})];
-    expect((await book(b.slug, at(`${year}-02-01`, '09:00'))).status).toBe(201);
-    expect((await book(a.slug, at(`${year}-02-10`, '09:00'))).status).toBe(201);
-    expect(await slotsOn(a.slug, `${year}-05-10`)).toEqual([]);
-    expect((await slotsOn(b.slug, `${year}-05-10`)).length).toBe(8);
+    expect((await book(b.slug, at(first, '09:00'))).status).toBe(201);
+    expect((await book(a.slug, at(addDays(first, 1), '09:00'))).status).toBe(201);
+    expect(await slotsOn(a.slug, addDays(first, 2))).toEqual([]);
+    expect((await slotsOn(b.slug, addDays(first, 2))).length).toBe(8);
   });
 
   it('bounds are checked on both', async () => {

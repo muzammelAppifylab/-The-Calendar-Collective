@@ -178,8 +178,8 @@ export function ImportContacts({onClose}: {onClose: () => void}) {
         </>
       ) : (
         <>
-          <Notice title="Importing is not permission to send marketing">
-            People you import have not agreed to marketing emails, and none is noted for them. Only add people who know you have their details.
+          <Notice title="Importing is not a yes to news emails">
+            Only add people who know you have their details.
           </Notice>
           <div className="form-stack">
             <p>

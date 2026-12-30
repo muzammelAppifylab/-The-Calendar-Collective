@@ -54,9 +54,24 @@ export interface NewProviderPrice {
   requestKey: string;
 }
 
-/** The events each provider's webhook sends (paste them when adding the webhook). */
-export const WEBHOOK_EVENTS_OF: Record<ProviderName, string[]> = {
-  stripe: ['checkout.session.completed', 'checkout.session.async_payment_succeeded', 'checkout.session.async_payment_failed', 'checkout.session.expired', 'charge.refunded'],
-  ezypay: ['payment.succeeded', 'payment.failed', 'payment.refunded'],
-  paypal: ['CHECKOUT.ORDER.APPROVED', 'PAYMENT.CAPTURE.COMPLETED', 'PAYMENT.CAPTURE.DENIED', 'PAYMENT.CAPTURE.REFUNDED'],
+/** The events each provider's webhook sends: `name` as the provider lists it (what the owner ticks there), and what it means. */
+export const WEBHOOK_EVENTS_OF: Record<ProviderName, {name: string; means: string}[]> = {
+  stripe: [
+    {name: 'checkout.session.completed', means: 'Somebody paid'},
+    {name: 'checkout.session.async_payment_succeeded', means: 'A slow payment came through'},
+    {name: 'checkout.session.async_payment_failed', means: 'A slow payment failed'},
+    {name: 'checkout.session.expired', means: 'Somebody left without paying'},
+    {name: 'charge.refunded', means: 'Money went back'},
+  ],
+  ezypay: [
+    {name: 'payment.succeeded', means: 'Somebody paid'},
+    {name: 'payment.failed', means: 'A payment failed'},
+    {name: 'payment.refunded', means: 'Money went back'},
+  ],
+  paypal: [
+    {name: 'CHECKOUT.ORDER.APPROVED', means: 'Somebody agreed to pay'},
+    {name: 'PAYMENT.CAPTURE.COMPLETED', means: 'The money came in'},
+    {name: 'PAYMENT.CAPTURE.DENIED', means: 'A payment failed'},
+    {name: 'PAYMENT.CAPTURE.REFUNDED', means: 'Money went back'},
+  ],
 };

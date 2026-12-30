@@ -12,10 +12,10 @@ export interface HeldTime {
 
 const key = (slug: string) => `held-time:${slug}`;
 
-/** From the address (then taken out of it), else what this tab kept. BEFORE anything rewrites the address. */
-export function takeHeld(slug: string): HeldTime | null {
+/** From the address (then taken out of it), else what this tab kept. BEFORE anything rewrites the address. `chosen`: the time a reload brings back. */
+export function takeHeld(slug: string, chosen: string | null = null): HeldTime | null {
   const at = new URLSearchParams(window.location.search);
-  const time = new Date(at.get('time') ?? at.get('start') ?? '');
+  const time = new Date(at.get('time') ?? at.get('start') ?? chosen ?? '');
   const start = Number.isNaN(time.getTime()) ? null : time.toISOString();
   const [, token, until] = /^#held=([A-Za-z0-9_-]{20,100})\.(\d{13})$/.exec(window.location.hash) ?? [];
   try {

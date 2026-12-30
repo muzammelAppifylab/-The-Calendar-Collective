@@ -59,9 +59,9 @@ const visitSelect = {
   locationKind: true,
   locationValue: true,
   appointment: {
-    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, membersOnly: true, paused: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
+    select: {title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, membersOnly: true, paused: true, pausedUntil: true, allowRepeat: true, allowGuests: true, capacity: true, calendarTitle: true, calendarText: true, ...appointmentLocationSelect},
   },
-  syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, take: 1},
+  syncs: {where: {target: PLATFORM_MEETING}, select: {status: true, recordingFor: true, recordingState: true}, take: 1},
 } as const;
 
 /** The link of its own that a visit has: the one this page was opened with, or the one its email would have; none for one nobody was told of yet. */
@@ -91,14 +91,16 @@ export const visitRoutes = new Hono()
     if (!mine?.seriesId) return c.json(problem('not_found', 'No such booking.'), 404);
     const [series, rows] = await Promise.all([
       db.bookingSeries.findUnique({where: {id: mine.seriesId}, select: {kind: true, every: true}}),
-      db.booking.findMany({where: {AND: [{seriesId: mine.seriesId}, own]}, select: {id: true, status: true, startsAt: true, endsAt: true, appointment: {select: {title: true}}}, orderBy: [{startsAt: 'asc'}, {id: 'asc'}], take: MAX}),
+      db.booking.findMany({where: {AND: [{seriesId: mine.seriesId}, own]}, select: {id: true, status: true, startsAt: true, endsAt: true, appointment: {select: {title: true, notifyCancelled: true}}}, orderBy: [{startsAt: 'asc'}, {id: 'asc'}], take: MAX}),
     ]);
     const now = Date.now();
+    const open = rows.filter(r => r.status === 'CONFIRMED' && r.endsAt.getTime() > now);
     return c.json({
       kind: (series?.kind ?? 'SERIES') as Visits['kind'],
       every: (series?.every ?? null) as Every | null,
       visits: rows.map(r => ({id: r.id, title: r.appointment.title, startsAt: r.startsAt.toISOString(), status: r.status as BookingStatus})),
-      left: rows.filter(r => r.status === 'CONFIRMED' && r.endsAt.getTime() > now).length,
+      left: open.length,
+      notifies: open.some(r => r.appointment.notifyCancelled),
     } satisfies StaffVisits);
   })
 

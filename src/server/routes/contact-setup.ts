@@ -3,7 +3,7 @@ import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
-import {cleanLine, CONTACT_LIMITS as L, type ContactFieldDef, type ContactSetup, FIELD_KINDS, type FieldKind} from '../../lib/contacts';
+import {cleanLine, CONTACT_LIMITS as L, type ContactFieldDef, type ContactSetup, FIELD_KINDS, type FieldKind, STAGE_ENDS, type StageEnd} from '../../lib/contacts';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
@@ -17,10 +17,11 @@ import {PERMISSIONS} from '../permissions';
  *   GET    /site-api/contacts/setup                    whoever sees contacts: what the screen needs
  *   PUT    /site-api/contacts/setup/deals              {on}: the Deals tab for everyone (off until then; the deals are kept)
  *   POST   /site-api/contacts/setup/:part              {name, kind?, options?}; part: fields, lists or stages
- *   PATCH  /site-api/contacts/setup/:part/:id          {name?, options?}
+ *   PATCH  /site-api/contacts/setup/:part/:id          {name?, options?, closed?}; `closed` (stages): 'won', 'lost' or null
  *   POST   /site-api/contacts/setup/:part/order        {ids}: every id, in the new order
  *   DELETE /site-api/contacts/setup/:part/:id?moveTo=  a field takes its answers with it, a list lets its people go; a
- *                                                      stage with deals needs `moveTo`, the stage they go to
+ *                                                      stage with deals needs `moveTo`, the stage they go to, and the
+ *                                                      automations that move deals to it with them
  *
  * Writes: `site:booking:settings`. The limits hold with two people adding at once (one lock).
  */
@@ -59,17 +60,17 @@ export async function loadSetup(c: Context, db: PrismaClient): Promise<ContactSe
   const [fields, lists, stages, on, [has]] = await Promise.all([
     loadFields(db),
     db.contactList.findMany(named),
-    db.dealStage.findMany(named),
+    db.dealStage.findMany({...named, select: {id: true, name: true, closed: true}}),
     dealsOn(db),
     db.$queryRaw<ContactSetup['has'][]>`
       SELECT EXISTS (SELECT 1 FROM "contacts" ct WHERE ct."company" IS NOT NULL AND ${seenSql(reach)}) AS companies,
         EXISTS (SELECT 1 FROM "contact_reminders" r WHERE r."user_id" = ${reach.me}) AS reminders`,
   ]);
   // While deals are off nothing of them shows; the setup screen says "off" and turns them on.
-  return {fields, lists, deals: {on, stages: on ? stages : []}, has: has!};
+  return {fields, lists, deals: {on, stages: on ? stages.map(s => ({...s, closed: s.closed as StageEnd | null})) : []}, has: has!};
 }
 
-/** `{name?, kind?, options?}`, each checked when given. */
+/** `{name?, kind?, options?, closed?}`, each checked when given. */
 const itemBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   const fields: Fields = {};
@@ -77,6 +78,8 @@ const itemBody = validator('json', (value, c) => {
   if (name === '') fields.name = 'Enter a name.';
   const kind = v.kind === undefined ? undefined : FIELD_KINDS.find(k => k === v.kind);
   if (v.kind !== undefined && !kind) fields.kind = 'Choose text, number, date or choice.';
+  const closed = v.closed === undefined || v.closed === null ? v.closed : STAGE_ENDS.find(e => e === v.closed);
+  if (v.closed && !closed) fields.closed = 'Choose what a deal there is: still going on, won or lost.';
   let options: string[] | undefined;
   if (v.options !== undefined) {
     options = [];
@@ -88,7 +91,7 @@ const itemBody = validator('json', (value, c) => {
     else if (options.some(o => o.length > L.fieldOption)) fields.options = `Keep each choice to ${L.fieldOption} characters.`;
   }
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
-  return {name, kind, options};
+  return {name, kind, options, closed};
 });
 
 const orderBody = validator('json', (value, c) => {
@@ -128,7 +131,7 @@ export const contactSetupRoutes = new Hono()
       ...(on
         ? [
             db.$executeRaw`
-              INSERT INTO "deal_stages" ("name", "position") SELECT s."name", s."n" FROM unnest(${FIRST_STAGES}::text[]) WITH ORDINALITY AS s("name", "n")
+              INSERT INTO "deal_stages" ("name", "closed", "position") SELECT s."name", CASE WHEN s."name" IN ('Won', 'Lost') THEN lower(s."name") END, s."n" FROM unnest(${FIRST_STAGES}::text[]) WITH ORDINALITY AS s("name", "n")
               WHERE NOT EXISTS (SELECT 1 FROM "deal_stages")`,
           ]
         : []),
@@ -159,13 +162,13 @@ export const contactSetupRoutes = new Hono()
     const part = partOf(c);
     if (!part) return noPart(c);
     const {table, max, name: long, one, target} = PARTS[part];
-    const {name, kind, options = []} = c.req.valid('json');
+    const {name, kind, options = [], closed} = c.req.valid('json');
     if (!name) return c.json(invalid({name: 'Enter a name.'}), 422);
     if (name.length > long) return tooLong(c, long);
     if (part === 'fields' && !kind) return c.json(invalid({kind: 'Choose text, number, date or choice.'}), 422);
     if (part === 'fields' && kind === 'choice' && !options.length) return c.json(invalid({options: 'Add at least one choice.'}), 422);
     const db = c.var.db;
-    const extra = part === 'fields' ? {columns: Prisma.sql`, "kind", "options"`, values: Prisma.sql`, ${kind!}, ${JSON.stringify(kind === 'choice' ? options : [])}::jsonb`} : {columns: Prisma.empty, values: Prisma.empty};
+    const extra = part === 'fields' ? {columns: Prisma.sql`, "kind", "options"`, values: Prisma.sql`, ${kind!}, ${JSON.stringify(kind === 'choice' ? options : [])}::jsonb`} : part === 'stages' ? {columns: Prisma.sql`, "closed"`, values: Prisma.sql`, ${closed ?? null}::text`} : {columns: Prisma.empty, values: Prisma.empty};
     let id: number | undefined;
     try {
       const [, rows] = await db.$transaction([
@@ -190,7 +193,7 @@ export const contactSetupRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!part || !id) return noPart(c);
     const {name: long, one, target} = PARTS[part];
-    const {name, options} = c.req.valid('json');
+    const {name, options, closed} = c.req.valid('json');
     if (name && name.length > long) return tooLong(c, long);
     const db = c.var.db;
     let count: number;
@@ -205,6 +208,8 @@ export const contactSetupRoutes = new Hono()
           UPDATE "contact_fields" SET "name" = COALESCE(${name ?? null}, "name"),
             "options" = CASE WHEN "kind" = 'choice' THEN COALESCE(${options ? JSON.stringify(options) : null}::jsonb, "options") ELSE "options" END
           WHERE "id" = ${id}`;
+      } else if (part === 'stages') {
+        count = await db.$executeRaw`UPDATE "deal_stages" SET "name" = COALESCE(${name ?? null}, "name"), "closed" = CASE WHEN ${closed !== undefined} THEN ${closed ?? null}::text ELSE "closed" END WHERE "id" = ${id}`;
       } else {
         count = await db.$executeRaw`UPDATE ${PARTS[part].table} SET "name" = COALESCE(${name ?? null}, "name") WHERE "id" = ${id}`;
       }
@@ -233,6 +238,10 @@ export const contactSetupRoutes = new Hono()
         // Locked: a deal put in it from here on waits, then finds the stage gone (its foreign key).
         await tx.$executeRaw`SELECT 1 FROM "deal_stages" WHERE "id" = ${id} FOR UPDATE`;
         if (moveTo) await tx.$executeRaw`UPDATE "deals" SET "stage_id" = ${moveTo}, "version" = "version" + 1, "updated_at" = now() WHERE "stage_id" = ${id}`;
+        // Automations that move deals to it follow them.
+        if (moveTo) await tx.$executeRaw`
+          UPDATE "notification_rules" SET "action" = jsonb_set("action", '{stageId}', to_jsonb(${moveTo}::int)), "updated_at" = now()
+          WHERE "action" @> jsonb_build_object('kind', 'deal', 'stageId', ${id}::int)`;
         const count = await tx.$executeRaw`DELETE FROM "deal_stages" s WHERE s."id" = ${id} AND NOT EXISTS (SELECT 1 FROM "deals" d WHERE d."stage_id" = s."id")`;
         return count ? ('done' as const) : ('has_deals' as const);
       });

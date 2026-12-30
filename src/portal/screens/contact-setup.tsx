@@ -1,10 +1,12 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 import {useState} from 'react';
 
-import {CONTACT_LIMITS as L, type FieldKind, type NamedItem} from '../../lib/contacts';
+import {CONTACT_LIMITS as L, type FieldKind, type NamedItem, type StageEnd} from '../../lib/contacts';
 import {ApiError} from '../api';
 import {contactApi, contactSetupQuery, type SetupPart} from '../contact-api';
-import {Button, Card, Drawer, ErrorNote, Field, LoadingBlock, Menu, Modal, Select, Switch, useConfirm, useForm, useToast} from '../ui';
+import {useMe} from '../shared';
+import {Button, buttonClass, Card, Drawer, ErrorNote, Field, LoadingBlock, Menu, Modal, Select, Switch, useConfirm, useForm, useToast} from '../ui';
 
 /** "Set up": the owner's own fields, the lists, and deals, all in one drawer. Everything applies at once. */
 
@@ -16,27 +18,35 @@ const KINDS: {value: FieldKind; label: string}[] = [
 ];
 const kindLabel = (kind: FieldKind) => KINDS.find(k => k.value === kind)!.label;
 
+/** What a deal in a stage is. Automations leave one that is closed where it is. */
+const ENDS: {value: StageEnd | ''; label: string}[] = [
+  {value: '', label: 'Still going on'},
+  {value: 'won', label: 'Closed: won'},
+  {value: 'lost', label: 'Closed: lost'},
+];
+
 const WORDS: Record<SetupPart, {one: string; add: string; max: number; long: number; remove: string}> = {
   fields: {one: 'field', add: 'Add field', max: L.fields, long: L.label, remove: 'What is filled in there is deleted for everybody.'},
-  lists: {one: 'list', add: 'Add list', max: L.lists, long: L.label, remove: 'The people on it stay in your contacts.'},
+  lists: {one: 'list', add: 'Add list', max: L.lists, long: L.label, remove: 'The people on it stay in your contacts. An automation that uses this list does nothing from then on.'},
   stages: {one: 'stage', add: 'Add stage', max: L.stages, long: L.stage, remove: 'Its deals move to the stage you choose.'},
 };
 
-type Item = NamedItem & {kind?: FieldKind; options?: string[]};
+type Item = NamedItem & {kind?: FieldKind; options?: string[]; closed?: StageEnd | null};
+type ItemKeys = 'name' | 'kind' | 'options' | 'closed';
 const optionsOf = (text: string) => text.split('\n').map(x => x.trim()).filter(Boolean);
 
 /** Add one, or change its name (and a choice's options). */
 export function ItemForm({part, item, onAdded, onClose}: {part: SetupPart; item: Item | null; onAdded?: (id: number) => void; onClose: () => void}) {
   const words = WORDS[part];
   const queryClient = useQueryClient();
-  const form = useForm({name: item?.name ?? '', kind: item?.kind ?? 'text', options: (item?.options ?? []).join('\n')} as Record<'name' | 'kind' | 'options', string>, {
+  const form = useForm({name: item?.name ?? '', kind: item?.kind ?? 'text', options: (item?.options ?? []).join('\n'), closed: item?.closed ?? ''} as Record<ItemKeys, string>, {
     name: [v => (v.trim() ? null : 'Enter a name.')],
     options: [],
   });
   const choice = part === 'fields' && form.values.kind === 'choice';
-  const save = useMutation<{id?: number}, Error, Record<'name' | 'kind' | 'options', string>>({
+  const save = useMutation<{id?: number}, Error, Record<ItemKeys, string>>({
     mutationFn: async v => {
-      const options = choice ? {options: optionsOf(v.options)} : {};
+      const options = {...(choice ? {options: optionsOf(v.options)} : {}), ...(part === 'stages' ? {closed: (v.closed || null) as StageEnd | null} : {})};
       if (item) {
         await contactApi.editItem(part, item.id, {name: v.name, ...options});
         return {};
@@ -55,7 +65,7 @@ export function ItemForm({part, item, onAdded, onClose}: {part: SetupPart; item:
     save.mutate(v);
   });
   return (
-    <Modal open onClose={onClose} dismissible={!save.isPending} size="sm" title={item ? `Change ${words.one}` : words.add}>
+    <Modal open onClose={onClose} dismissible={!save.isPending} size="sm" title={item ? `Edit ${words.one}` : `New ${words.one}`}>
       <form className="form-stack" noValidate onSubmit={submit}>
         <Field id="f-name" label="Name" error={form.error('name')}>
           <input {...form.field('name')} type="text" autoComplete="off" maxLength={words.long} />
@@ -63,6 +73,11 @@ export function ItemForm({part, item, onAdded, onClose}: {part: SetupPart; item:
         {part === 'fields' && !item && (
           <Field id="f-kind" label="What it holds" error={form.error('kind')} hint="This can’t be changed later.">
             <Select {...form.field('kind')} options={KINDS} />
+          </Field>
+        )}
+        {part === 'stages' && (
+          <Field id="f-closed" label="A deal here is" error={form.error('closed')} hint="Automations never move a deal out of a closed stage.">
+            <Select {...form.field('closed')} options={ENDS} />
           </Field>
         )}
         {choice && (
@@ -92,6 +107,7 @@ function RemoveStage({stage, others, onClose}: {stage: NamedItem; others: NamedI
     mutationFn: () => contactApi.removeItem('stages', stage.id, Number(to)),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['contacts']});
+      void queryClient.invalidateQueries({queryKey: ['automations']});
       onClose();
     },
   });
@@ -112,7 +128,7 @@ function RemoveStage({stage, others, onClose}: {stage: NamedItem; others: NamedI
           </Button>
         </>
       }>
-      <Field id="stage-to" label="Move its deals to" hint="Deals are never deleted with their stage.">
+      <Field id="stage-to" label="Move its deals to" hint="Deals are never deleted with their stage. Automations that move deals to it move them there too.">
         <Select id="stage-to" aria-describedby="stage-to-hint" value={to} onChange={event => setTo(event.target.value)} options={others.map(s => ({value: String(s.id), label: s.name}))} />
       </Field>
       {remove.error && <ErrorNote error={remove.error} />}
@@ -148,13 +164,14 @@ function Items({part, items, readOnly}: {part: SetupPart; items: Item[]; readOnl
               <span className="list-row-text">
                 <span className="list-row-title">{item.name}</span>
                 {item.kind && <span className="list-row-sub">{item.kind === 'choice' ? item.options!.join(', ') : kindLabel(item.kind)}</span>}
+                {item.closed && <span className="list-row-sub">{ENDS.find(e => e.value === item.closed)!.label}</span>}
               </span>
               {!readOnly && (
                 <Menu
                   label={`Actions for ${item.name}`}
                   disabled={order.isPending}
                   items={[
-                    {label: 'Change', icon: 'pencil', onSelect: () => setEditing(item)},
+                    {label: 'Edit', icon: 'pencil', onSelect: () => setEditing(item)},
                     {label: 'Move up', icon: 'arrow-up', disabled: at === 0, onSelect: () => move(at, -1)},
                     {label: 'Move down', icon: 'arrow-down', disabled: at === items.length - 1, onSelect: () => move(at, 1)},
                     'separator',
@@ -180,7 +197,7 @@ function Items({part, items, readOnly}: {part: SetupPart; items: Item[]; readOnl
       {!readOnly && (
         <div className="contact-setup-add">
           <Button variant="secondary" size="sm" icon="plus" disabled={items.length >= words.max} onClick={() => setEditing('new')}>
-            {words.add}
+            New {words.one}
           </Button>
           {items.length >= words.max && <span className="muted">That is the most you can have.</span>}
         </div>
@@ -195,10 +212,12 @@ export function ContactSetupDrawer({readOnly, onClose}: {readOnly: boolean; onCl
   const queryClient = useQueryClient();
   const toast = useToast();
   const setup = useQuery(contactSetupQuery);
+  const abilities = useMe().data?.abilities;
   const deals = useMutation({
     mutationFn: contactApi.switchDeals,
     onSuccess: next => {
       queryClient.setQueryData(contactSetupQuery.queryKey, next);
+      toast.success(next.deals.on ? 'Deals are on.' : 'Deals are off.');
       void queryClient.invalidateQueries({queryKey: ['contacts']});
     },
     onError: error => toast.danger(error.message),
@@ -240,6 +259,17 @@ export function ContactSetupDrawer({readOnly, onClose}: {readOnly: boolean; onCl
             </div>
             {s.deals.on && <Items part="stages" items={s.deals.stages} readOnly={readOnly} />}
           </Card>
+          {(abilities?.manageAppointments || abilities?.manageOwnAppointments || abilities?.seeSetup) && (
+            <Card
+              title="Automations"
+              description="When somebody books, comes or cancels: put them on a list, remind the host or move their deal, by itself."
+              actions={
+                <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/emails">
+                  Open automations
+                </Link>
+              }
+            />
+          )}
         </>
       )}
     </Drawer>

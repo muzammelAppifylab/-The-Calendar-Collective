@@ -29,7 +29,7 @@ import PayForm from '../../../components/payments/PayForm.astro';
 import Base from '../../../layouts/Base.astro';
 import {BOOKING_LIMITS, type BookingSettings, type BookingStatus, type BookingView, changeKind, cutoffIn, durationText, entryNote, locationIcon, type PublicAppointment} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
-import {CLOCK, clockTag} from '../../../lib/i18n/dates';
+import {momentIn, timeIn} from '../../../lib/i18n/dates';
 import {cut, SLOT} from '../../../lib/i18n/translate';
 import type {Visits as VisitsAnswer} from '../../../lib/series';
 import {allowMap} from '../../../lib/map-pin';
@@ -56,7 +56,7 @@ const found = answer?.ok ? await read<{booking: BookingView; service: PublicAppo
 // The booking's own language, as its emails have it; one made before there were languages: the visitor's.
 const language = pageLanguage(Astro.request, contact, found?.booking.language);
 const booking = found ? bookingIn(found.booking, language.lang) : null;
-const {t, say} = language;
+const {t, say, own} = language;
 /** Booked with others in one go: all of them. */
 const set = booking?.inSet ? await read<VisitsAnswer>(api.visits[':token'].$get({param: {token}})).catch(() => null) : null;
 const missing = !valid || answer?.status === 404;
@@ -72,8 +72,7 @@ const zoneLabel = (tz: string) => tz.replaceAll('_', ' ');
 const when = (b: Pick<BookingView, 'startsAt' | 'endsAt' | 'timezone'>) => {
   try {
     const day = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', timeZone: b.timezone}).format(new Date(b.startsAt));
-    const time = new Intl.DateTimeFormat(t.tag, {hour: 'numeric', minute: '2-digit', timeZone: b.timezone});
-    return t('when.short', {date: day, from: time.format(new Date(b.startsAt)), to: time.format(new Date(b.endsAt))});
+    return t('when.short', {date: day, from: timeIn(t, b.startsAt, b.timezone), to: timeIn(t, b.endsAt, b.timezone)});
   } catch {
     return b.startsAt;
   }
@@ -85,29 +84,41 @@ const STATUS: Record<BookingStatus, {key: string; icon: 'check' | 'clock' | 'x' 
   CANCELLED: {key: 'cancelled', icon: 'x'},
   NO_SHOW: {key: 'no-show', icon: 'user-x'},
 };
-const status = booking ? STATUS[booking.status] : null;
 /** Its host approved it, and it is booked once it is paid: until then it is still a request they can take back. */
 const payUntil = booking?.payUntil ? new Date(booking.payUntil) : null;
 const payOpen = Boolean(payUntil && payUntil > new Date());
 const request = booking?.status === 'PENDING_APPROVAL' || payUntil !== null;
-const payBy = booking && payUntil ? new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(payUntil) : '';
+/** Approved, and the time to pay is over: nothing is booked, and nothing is left to take back. */
+const lapsed = payUntil !== null && !payOpen;
+const status = booking ? STATUS[lapsed ? 'CANCELLED' : booking.status] : null;
+// Cancelling gives an included visit back only while its billing period runs; said with the day when the period ends before the visit.
+const backUntil = booking?.fromMembership && booking.canCancel ? booking.visitBackUntil : null;
+const includedText = !backUntil
+  ? t('member.included')
+  : booking!.startsAt.slice(0, 10) < backUntil
+    ? t('member.back')
+    : t('member.backBy', {date: new Intl.DateTimeFormat(t.tag, {day: 'numeric', month: 'long', timeZone: 'UTC'}).format(new Date(`${backUntil}T00:00:00Z`))});
+const payBy = booking && payUntil ? momentIn(t, payUntil, booking.timezone) : '';
 const canMove = Boolean(booking?.canMove);
-const canCancel = Boolean(booking?.canCancel);
+/** There is a calendar to move it on; without one (its service is closed) the page says so. */
+const movable = canMove && appointment !== null;
+const canCancel = Boolean(booking?.canCancel) && !lapsed;
 const passed = Boolean(booking && booking.status === 'CONFIRMED' && new Date(booking.endsAt) <= new Date());
 const place = booking?.location ?? null;
 allowMap(Astro.csp, place ? [place] : []);
-const meeting = booking?.platformMeeting
+const joinUrl = booking?.platformMeeting
   ? `/b/${token}/join`
   : place?.kind === 'LINK' && place.value && /^https:\/\//.test(place.value)
     ? place.value
     : null;
+const meeting = passed ? null : joinUrl;
 /** Our sentence with a value in it: only the sentence takes the owner's words. */
 const sayWithValue = (key: 'where.callHost' | 'where.hostCallsOn', number: string) => say(t(key, {number: SLOT})).replace(SLOT, () => number);
 /** Where, in words (the invitee's own number is masked by the API: `•••• 0000`). */
 const placeText = !place
   ? ''
   : place.kind === 'IN_PERSON'
-    ? place.value || t(place.later ? 'where.inPersonLater' : 'where.inPerson')
+    ? place.value || t(place.later && request ? 'where.inPersonLater' : 'where.inPerson')
     : place.kind === 'PHONE_HOST'
       ? place.value ? sayWithValue('where.callHost', place.value) : t('where.phoneCall')
       : place.kind === 'PHONE_INVITEE'
@@ -123,7 +134,7 @@ const alsoOffered =
 const keepDuration = booking && appointment?.durationOptions?.includes(booking.appointment.durationMin) ? booking.appointment.durationMin : null;
 // "Add to calendar": our file (always the newest version of this booking) and Google's add link (no token in it).
 const calendar =
-  booking && booking.status === 'CONFIRMED'
+  booking && booking.status === 'CONFIRMED' && !passed
     ? {
         ics: `/site-api/bookings/by-token/${token}/invite.ics`,
         google: googleCalendarUrl({
@@ -145,8 +156,7 @@ const ticket = (b: BookingView) => {
       return '';
     }
   };
-  const clock = (at: string) => new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: b.timezone}).format(new Date(at));
-  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: t('when.range', {from: clock(b.startsAt), to: clock(b.endsAt)})};
+  return {month: part({month: 'short'}), day: part({day: 'numeric'}), weekday: part({weekday: 'long'}), time: t('when.range', {from: timeIn(t, b.startsAt, b.timezone), to: timeIn(t, b.endsAt, b.timezone)})};
 };
 const shown = booking ? ticket(booking) : null;
 // When the invitee's own changes close (the appointment's cutoff before the start), in the booking's zone.
@@ -155,7 +165,7 @@ const closes = (() => {
   const at = new Date(booking.changesCloseAt);
   const before = Math.round((new Date(booking.startsAt).getTime() - at.getTime()) / 60_000);
   try {
-    const text = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: booking.timezone}).format(at);
+    const text = momentIn(t, at, booking.timezone);
     return {text, before: before > 0 ? t('span.before', {length: cutoffIn(before, t)}) : t('span.start')};
   } catch {
     return {text: booking.changesCloseAt, before: cutoffIn(before, t)};
@@ -165,21 +175,40 @@ const closes = (() => {
 const foot = (() => {
   if (!booking || !closes) return null;
   if (payUntil) return null;
-  if (request) return say(t('manage.requestFoot'));
+  if (request) return `${say(t('manage.requestFoot'))}${booking.paysAfter ? ` ${t('manage.requestPay')}` : ''}`;
   if (booking.status !== 'CONFIRMED') return null;
   const ask = contact?.contactEmail || contact?.contactPhone ? t('contact.usIfChange') : say(t('contact.hostIfChange'));
   const allowed = changeKind(booking);
-  if (passed && canMove) return t('manage.passedFoot');
+  if (passed) return movable ? t('manage.passedFoot') : null;
+  // Asked by the host: they may move it whatever the cutoff.
+  if (booking.moveAsked && !booking.canChange) return null;
+  // Said on its own below: its service takes no new times.
+  if (canMove && !movable) return null;
   if (!allowed) return ask;
   return booking.canChange ? t(`manage.until.${allowed}`, {time: closes.text, before: closes.before}) : `${t('manage.closed', {time: closes.text, before: closes.before})} ${ask}`;
 })();
+/** Why it isn't on, said first; with what happens to the money. */
+const ended = (() => {
+  if (booking?.status !== 'CANCELLED') return null;
+  const title = booking.appointment.title;
+  const why =
+    booking.ended === 'declined' ? own('mail.declinedMany', {title})
+    : booking.ended === 'not_answered' ? own('mail.unansweredMany', {title})
+    : booking.ended === 'withdrawn' ? t('manage.takenBackDone')
+    : booking.ended === 'not_paid' ? t('manage.payOver')
+    : t('manage.isCancelled');
+  return `${why}${booking.refund === 'sent' ? ` ${t('mail.ticket.refunded')}` : booking.refund ? ` ${say(t('outcome.refund'))}` : ''}`;
+})();
+const wasRequest = request || Boolean(booking?.ended);
+/** Over, or never on: their way to another time. */
+const bookAgain = booking?.appointment.bookAgain && (ended || lapsed || booking.status === 'NO_SHOW' || (passed && !movable)) ? `/book/${encodeURIComponent(booking.appointment.slug)}/` : null;
 // The type's colour (`.tag-N`) when the public view was read; the picker adds it otherwise.
 const tag = appointment && typeof appointment.tag === 'number' && appointment.tag >= 1 && appointment.tag <= 6 ? `tag-${appointment.tag}` : null;
 const moveTo = cut(t('manage.moveTo', {when: SLOT}));
 const withHost = cut(t('done.with', {host: SLOT}));
 ---
 
-<Base site={site} viewer={viewer} title={t(booking ? 'manage.title' : missing ? 'manage.notFound' : 'page.unavailable')} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language} languageSave={booking ? `/site-api/bookings/by-token/${token}/language` : undefined}>
+<Base site={site} viewer={viewer} title={t(booking ? (wasRequest ? 'manage.request' : 'manage.title') : missing ? 'manage.notFound' : 'page.unavailable')} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language} languageSave={booking ? `/site-api/bookings/by-token/${token}/language` : undefined}>
   <main id="main" tabindex="-1" class="book-page">
    <div class="wrap">
     {
@@ -201,18 +230,23 @@ const withHost = cut(t('done.with', {host: SLOT}));
           data-duration={keepDuration ?? ''}>
           <section class="bk-manage-card" aria-labelledby="manage-title">
             <div class="bk-manage-head">
-              <p class="t-label">{t(request ? 'manage.request' : 'manage.title')}</p>
-              <span class="booking-status" data-status={status.key} data-status-badge>
-                <span class="booking-status-dot" aria-hidden="true"></span>
+              <p class="t-label">{t(wasRequest ? 'manage.request' : 'manage.title')}</p>
+              <span class="booking-status" data-status={status.key}>
                 <Icon name={status.icon} size={14} class="booking-status-icon" />
-                <span data-status-text>{t(`status.${booking.status}`)}</span>
+                <span>{t(booking.ended === 'withdrawn' ? 'manage.takenBack' : `status.${lapsed ? 'CANCELLED' : booking.status}`)}</span>
               </span>
             </div>
             <h1 id="manage-title" class="bk-manage-title">
               {booking.appointment.title}
             </h1>
 
-            {booking.moveAsked && (
+            {ended && (
+              <p class="notice bk-ended" data-ended tabindex="-1">
+                {ended} {bookAgain && <a href={bookAgain}>{t('manage.bookAgain')}</a>}
+              </p>
+            )}
+
+            {booking.moveAsked && movable && (
               <p class="notice bk-move-asked" data-move-asked>
                 <strong>{say(t('manage.moveAsked'))}</strong> {t('manage.moveAskedNote')}
               </p>
@@ -222,6 +256,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
               <div class="bk-pay-box" data-pay-box>
                 <p>
                   {payOpen && <strong>{t('manage.toPay')}</strong>} {payOpen ? t('manage.payBy', {when: payBy}) : t('manage.payOver')}
+                  {bookAgain && <a href={bookAgain}>{t('manage.bookAgain')}</a>}
                 </p>
                 {payOpen && (
                   <PayForm
@@ -297,6 +332,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
                       )}
                       {place?.kind === 'IN_PERSON' && place.value && <PlaceMap place={place} t={t} />}
                       {booking.recorded && !passed && <span class="fact-hint" data-recorded>{t('record.join')}</span>}
+                      {booking.watch === 'later' && <span class="fact-hint">{t('record.later')}</span>}
+                      {booking.watch === 'gone' && <span class="fact-hint">{t('record.gone')}</span>}
                       {booking.canWatch && (
                         <span class="fact-more">
                           <a href={`/b/${token}/watch`} data-watch data-astro-reload>{t('record.watch')}</a>
@@ -304,22 +341,22 @@ const withHost = cut(t('done.with', {host: SLOT}));
                       )}
                     </dd>
                   </div>
-                  {booking.fromPackage && (
+                  {booking.fromPackage && !ended && (
                     <div class="fact">
                       <dt>
                         <Icon name="card" size={16} />
                         <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
-                      <dd>{t(booking.canCancel ? 'package.paidBack' : 'package.paid')}</dd>
+                      <dd>{t(canCancel ? 'package.paidBack' : 'package.paid')}</dd>
                     </div>
                   )}
-                  {booking.fromMembership && (
+                  {booking.fromMembership && !ended && (
                     <div class="fact" data-from-membership>
                       <dt>
                         <Icon name="card" size={16} />
                         <span class="visually-hidden">{t('word.payment')}</span>
                       </dt>
-                      <dd>{t(booking.canCancel ? 'member.back' : 'member.included')}</dd>
+                      <dd>{includedText}</dd>
                     </div>
                   )}
                   {booking.toPay && (
@@ -339,9 +376,11 @@ const withHost = cut(t('done.with', {host: SLOT}));
                       </dt>
                       <dd>
                         <span data-guest-names>{booking.guests.join(', ')}</span>
-                        <span class="fact-hint">
-                          {say(booking.canEditGuests ? t('guests.saveBelow') : t('guests.forward', {count: booking.guests.length}))}
-                        </span>
+                        {booking.status === 'CONFIRMED' && !passed && (
+                          <span class="fact-hint">
+                            {say(booking.canEditGuests ? t('guests.saveBelow') : t('guests.forward', {count: booking.guests.length}))}
+                          </span>
+                        )}
                       </dd>
                     </div>
                   )}
@@ -364,13 +403,6 @@ const withHost = cut(t('done.with', {host: SLOT}));
 
               <p class="notice" data-manage-status role="status" hidden></p>
 
-              {booking.policyText && (booking.status === 'CONFIRMED' || booking.status === 'PENDING_PAYMENT') && (
-                <div class="bk-details-add">
-                  <span class="bk-details-label">{t('word.policy')}</span>
-                  <p class="bk-policy-text">{booking.policyText}</p>
-                </div>
-              )}
-
               {booking.canEditGuests && (
                 <div data-guest-editor>
                   <div class="bk-details-add">
@@ -384,7 +416,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
                   <form class="bk-guest-form" id="bk-guest-form" data-guests-form novalidate hidden>
                     <div class="field">
                       <label for="bk-guests-edit">{say(t('guests.addresses'))}</label>
-                      <textarea id="bk-guests-edit" rows="3" spellcheck="false" autocomplete="off" data-guests-text aria-describedby="bk-guests-edit-hint">{booking.guests.join('\n')}</textarea>
+                      <textarea id="bk-guests-edit" rows="3" spellcheck="false" autocomplete="off" dir="ltr" data-guests-text aria-describedby="bk-guests-edit-hint">{booking.guests.join('\n')}</textarea>
                       <p class="field-hint" id="bk-guests-edit-hint">{say(t('guests.editHint', {max: BOOKING_LIMITS.guests}))}</p>
                     </div>
                     <p class="field-error" data-guests-error role="alert" hidden></p>
@@ -402,12 +434,19 @@ const withHost = cut(t('done.with', {host: SLOT}));
                 </div>
               )}
 
-              {canMove || canCancel ? (
+              {booking.policyText && !passed && !lapsed && (booking.status === 'CONFIRMED' || booking.status === 'PENDING_PAYMENT') && (
+                <div class="bk-details-add">
+                  <span class="bk-details-label">{t('word.policy')}</span>
+                  <p class="bk-policy-text">{booking.policyText}</p>
+                </div>
+              )}
+
+              {movable || canCancel ? (
                 <>
                   <div class="bk-details-add" data-manage-actions>
                     <span class="bk-details-label">{t(request ? 'manage.mind' : passed ? 'manage.another' : 'manage.change')}</span>
                     <div class="bk-add-buttons">
-                      {canMove && appointment && (
+                      {movable && (
                         <button class="button ghost small-button" type="button" data-reschedule-open>
                           {t('manage.pick')}
                         </button>
@@ -419,9 +458,9 @@ const withHost = cut(t('done.with', {host: SLOT}));
                       )}
                     </div>
                   </div>
-                  {canCancel && <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" hidden>
+                  {canCancel && <div class="bk-confirm-box" data-cancel-box role="group" aria-labelledby="cancel-q" tabindex="-1" hidden>
                     <p id="cancel-q">
-                      <strong>{t(request ? 'manage.takeBackAsk' : 'manage.cancelAsk')}</strong> {say(t('manage.cancelNote'))}
+                      <strong>{t(request ? 'manage.takeBackAsk' : 'manage.cancelAsk')}</strong> {say(t('manage.cancelNote'))}{booking.paid && ` ${t('mail.refund')}`}
                     </p>
                     <div class="field" hidden={request}>
                       <label for="bk-cancel-reason">{t('manage.reason')}</label>
@@ -440,21 +479,18 @@ const withHost = cut(t('done.with', {host: SLOT}));
                   </div>}
                   {foot && <p class="bk-details-foot" data-manage-policy>{foot}</p>}
                 </>
-              ) : booking.status === 'CONFIRMED' ? (
+              ) : foot ? (
                 <p class="bk-details-foot">{foot}</p>
-              ) : booking.status === 'PENDING_PAYMENT' ? (
+              ) : booking.status === 'PENDING_PAYMENT' && !lapsed ? (
                 <p class="bk-details-foot">{t('manage.unpaid')}</p>
-              ) : booking.status === 'CANCELLED' ? (
-                <p class="bk-details-foot">
-                  {t('manage.isCancelled')} {booking.appointment.bookAgain && <a href={`/book/${encodeURIComponent(booking.appointment.slug)}/`}>{t('manage.bookAgain')}</a>}
-                </p>
+              ) : bookAgain && !ended && !lapsed ? (
+                <p class="bk-details-foot"><a href={bookAgain}>{t('manage.bookAgain')}</a></p>
               ) : null}
             </div>
             <ContactLine contact={contact} t={t} />
           </section>
-          {set && <Visits token={token} set={set} t={t} />}
 
-          {canMove && appointment && (
+          {movable && (
             <section class="bk-reschedule booking-step" data-reschedule aria-labelledby="reschedule-title" hidden>
               <h2 id="reschedule-title" class="bk-step-title" tabindex="-1">
                 {t('manage.pick')}
@@ -482,7 +518,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
               </button>
             </section>
           )}
-          {canMove && !appointment && <p class="muted">{say(t('manage.noMove'))}{canCancel && ` ${t('manage.stillCancel')}`}</p>}
+          {canMove && !movable && !passed && <p class="muted">{say(t('manage.noMove'))}{canCancel && ` ${t('manage.stillCancel')}`}</p>}
+          {set && <Visits token={token} set={set} t={t} />}
         </div>
       ) : missing ? (
         <div class="wrap narrow section center">
@@ -501,6 +538,10 @@ const withHost = cut(t('done.with', {host: SLOT}));
           <p class="t-label">{t('manage.title')}</p>
           <h1 class="t-display-m">{t('manage.down')}</h1>
           <p class="lede">{t('page.ourSide')}</p>
+          <p>
+            <a class="button" href={`/book/manage/${token}/`} data-astro-reload>{t('tryAgain')}</a>
+          </p>
+          <ContactLine contact={contact} t={t} />
         </div>
       )
     }
@@ -509,9 +550,9 @@ const withHost = cut(t('done.with', {host: SLOT}));
 </Base>
 
 <script>
-  import {ticketParts, whenText} from '../../../lib/booking-picker';
+  import {whenText} from '../../../lib/booking-picker';
   import {openPicker} from '../../../lib/booking-picker-views';
-  import type {BookingView, GuestLink, Slot} from '../../../lib/booking';
+  import type {GuestLink, Slot} from '../../../lib/booking';
   import {bindManagePay} from '../../../lib/manage-pay';
   import {languageHeader, t} from '../../../lib/i18n/page';
   import {siteFetch} from '../../../platform/browser';
@@ -544,6 +585,26 @@ const withHost = cut(t('done.with', {host: SLOT}));
     }
   }
 
+  /** The page after a change is the server's own (what it is now, and what they may still do), with what was done said on it. */
+  const SAID = 'bk:said';
+  function showAgain(done: 'moved' | 'cancelled') {
+    try {
+      window.sessionStorage.setItem(SAID, done);
+    } catch {
+      /* blocked storage: the page itself still shows it */
+    }
+    window.location.reload();
+  }
+  function takeSaid(): string | null {
+    try {
+      const done = window.sessionStorage.getItem(SAID);
+      window.sessionStorage.removeItem(SAID);
+      return done;
+    } catch {
+      return null;
+    }
+  }
+
   document.addEventListener('astro:page-load', () => {
     const root = document.querySelector<HTMLElement>('[data-manage]');
     if (!root) return;
@@ -552,12 +613,14 @@ const withHost = cut(t('done.with', {host: SLOT}));
     const base = `/site-api/bookings/by-token/${token}`;
     const q = <T extends HTMLElement>(s: string) => root.querySelector<T>(s);
     const statusLine = q<HTMLElement>('[data-manage-status]')!;
-    const actions = q<HTMLElement>('[data-manage-actions]');
-    const say = (text: string) => {
-      statusLine.textContent = text;
+    const done = takeSaid();
+    if (done === 'moved') {
+      statusLine.textContent = t('manage.moveDone');
       statusLine.className = 'notice notice-ok';
       statusLine.hidden = false;
-    };
+      statusLine.tabIndex = -1;
+      statusLine.focus();
+    } else if (done === 'cancelled') q<HTMLElement>('[data-ended]')?.focus();
     const fail = (box: HTMLElement | null, data: Record<string, unknown> | null) => {
       if (!box) return;
       box.textContent = typeof data?.message === 'string' ? data.message : t('form.failed');
@@ -575,7 +638,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
     cancelOpen?.addEventListener('click', () => {
       if (!cancelBox) return;
       cancelBox.hidden = false;
-      cancelYes?.focus();
+      cancelBox.focus();
     });
     cancelNo?.addEventListener('click', () => {
       if (cancelBox) cancelBox.hidden = true;
@@ -592,23 +655,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
         fail(error, data);
         return;
       }
-      cancelBox!.hidden = true;
-      actions?.remove();
-      q('[data-to-pay]')?.remove();
-      q('[data-pay-box]')?.remove();
-      q<HTMLElement>('[data-manage-policy]')?.remove();
-      q<HTMLElement>('[data-reschedule]')?.remove();
-      q<HTMLElement>('[data-move-asked]')?.remove();
-      q<HTMLElement>('[data-guest-editor]')?.remove();
-      const badge = q<HTMLElement>('[data-status-badge]');
-      if (badge) {
-        badge.dataset.status = 'cancelled';
-        const text = badge.querySelector('[data-status-text]');
-        if (text) text.textContent = t(root.dataset.request ? 'manage.takenBack' : 'status.CANCELLED');
-      }
-      say(t(root.dataset.request ? 'manage.takenBackDone' : 'manage.cancelDone'));
-      statusLine.tabIndex = -1;
-      statusLine.focus();
+      showAgain('cancelled');
     });
 
     /* ---- reschedule ---- */
@@ -648,6 +695,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
           onNext(slot, tz) {
             chosen = slot;
             zone = tz;
+            const error = q<HTMLElement>('[data-move-error]');
+            if (error) error.hidden = true;
             if (!moveBox) return;
             moveBox.querySelector('[data-move-when]')!.textContent = t('when.zone', {when: whenText(slot.start, slot.end, tz), zone: tz.replaceAll('_', ' ')});
             moveBox.hidden = false;
@@ -667,6 +716,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
     q<HTMLButtonElement>('[data-reschedule-close]')?.addEventListener('click', close);
     moveNo?.addEventListener('click', () => {
       if (moveBox) moveBox.hidden = true;
+      panel?.querySelector<HTMLElement>('#reschedule-title')?.focus();
     });
     moveYes?.addEventListener('click', async () => {
       if (!chosen) return;
@@ -674,36 +724,12 @@ const withHost = cut(t('done.with', {host: SLOT}));
       if (error) error.hidden = true;
       const reset = busy(moveYes, t('manage.moving'), moveNo ? [moveNo] : []);
       const {ok, data} = await post(`${base}/reschedule`, {start: chosen.start, timezone: zone});
-      reset();
       if (!ok) {
+        reset();
         fail(error, data);
         return;
       }
-      const booking = (data?.booking ?? null) as BookingView | null;
-      if (booking) {
-        const whenEl = q<HTMLElement>('[data-when]');
-        if (whenEl) whenEl.textContent = whenText(booking.startsAt, booking.endsAt, booking.timezone);
-        const tzEl = q<HTMLElement>('[data-when-tz]');
-        if (tzEl) tzEl.textContent = booking.timezone.replaceAll('_', ' ');
-        // A team booking may have gone to somebody else with the new time.
-        const hostEl = q<HTMLElement>('[data-host]');
-        if (hostEl) hostEl.textContent = booking.host ?? '';
-        const hostRow = q<HTMLElement>('[data-host-row]');
-        if (hostRow) hostRow.hidden = !booking.host;
-        const parts = ticketParts(booking.startsAt, booking.endsAt, booking.timezone);
-        for (const [name, value] of Object.entries(parts)) {
-          const node = q<HTMLElement>(`[data-ticket-${name}]`);
-          if (node) node.textContent = value;
-        }
-      }
-      if (moveBox) moveBox.hidden = true;
-      if (panel) panel.hidden = true;
-      // Said about the old time.
-      q<HTMLElement>('[data-manage-policy]')?.remove();
-      q<HTMLElement>('[data-move-asked]')?.remove();
-      say(t('manage.moveDone'));
-      statusLine.tabIndex = -1;
-      statusLine.focus();
+      showAgain('moved');
     });
 
     /* ---- guests ---- */

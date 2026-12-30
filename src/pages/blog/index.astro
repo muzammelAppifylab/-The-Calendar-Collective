@@ -23,7 +23,7 @@ const [featured, ...rest] = posts;
 const topics = [...new Set(posts.flatMap(post => post.data.tags))].sort();
 ---
 
-<Base site={site} viewer={viewer} isStatic title="Blog" description={`Stories and updates from ${name}.`}>
+<Base site={site} viewer={viewer} isStatic noindex={!featured} title="Blog" description={`Stories and updates from ${name}.`}>
   <main id="main" tabindex="-1" class="blog">
     <header class="blog-head wrap">
       <p class="blog-eyebrow">
@@ -31,7 +31,7 @@ const topics = [...new Set(posts.flatMap(post => post.data.tags))].sort();
         The blog
       </p>
       <h1 class="t-display-xl">Stories, guides <span class="t-flourish">and updates</span></h1>
-      <p class="t-lede blog-lede">How hosts fill their calendars, what is new in the product, and small tips that save a booking.</p>
+      <p class="t-lede blog-lede">What is new here, and small tips for your next booking.</p>
       <div class="blog-toolbar">
         {
           topics.length > 0 && (
@@ -47,12 +47,12 @@ const topics = [...new Set(posts.flatMap(post => post.data.tags))].sort();
             </div>
           )
         }
-        <a class="blog-rss" href="/rss.xml">
+        {featured && (<a class="blog-rss" href="/rss.xml">
           <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
             ><path d="M4 11a9 9 0 0 1 9 9"></path><path d="M4 4a16 16 0 0 1 16 16"></path><circle cx="5" cy="19" r="1"></circle></svg
           >
           RSS feed
-        </a>
+        </a>)}
       </div>
     </header>
 

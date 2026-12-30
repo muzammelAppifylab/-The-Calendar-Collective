@@ -3,12 +3,11 @@ import {useQuery} from '@tanstack/react-query';
 import type {CampaignRow} from '../../lib/campaign-report';
 import type {AnalyticsFilter} from '../booking-api';
 import {campaignsQuery} from '../queries';
-import {Card, type Column, DataTable, EmptyState} from '../ui';
+import {Blank, Card, type Column, DataTable, EmptyState} from '../ui';
 
-const none = <span className="muted">—</span>;
 const columns: Column<CampaignRow>[] = [
-  {key: 'source', header: 'Source', cell: r => r.source ?? none},
-  {key: 'campaign', header: 'Campaign', cell: r => r.campaign ?? none},
+  {key: 'source', header: 'Source', cell: r => r.source ?? <Blank />},
+  {key: 'campaign', header: 'Campaign', cell: r => r.campaign ?? <Blank />},
   {key: 'bookings', header: 'Bookings', align: 'end', width: 'shrink', cell: r => r.bookings.toLocaleString()},
 ];
 
@@ -26,7 +25,7 @@ export function CampaignsCard({filter}: {filter: AnalyticsFilter}) {
         error={query.error}
         empty={
           <EmptyState icon="link" title="No campaign links in these days">
-            Make one with “Link for one client” in a service’s menu, and add where you share it.
+            Make one with “Link for one client” in an appointment’s menu, and add where you share it.
           </EmptyState>
         }
       />

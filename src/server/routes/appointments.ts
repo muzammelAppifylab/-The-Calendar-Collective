@@ -47,6 +47,7 @@ import {
   type RrMode,
   RR_MODES,
   type ShowIf,
+  type ServiceHost,
   SLUG_RE,
   START_TIMES,
   type StartTimes,
@@ -81,7 +82,8 @@ import {PERMISSIONS} from '../permissions';
 import {copyOf, managedNow, managedProblems, managedSelect, pushTemplate} from '../managed';
 import {type LiveMatch, matchOf, matchOption, matchSelect, narrow} from '../match';
 import {startedBy} from '../started';
-import {type Reach, readReachOf, reachesHost, reachOf, servicesOfWho} from '../reach';
+import {isPaused, pauseColumns, pausedNow} from '../paused';
+import {peopleOf, type Reach, readReachOf, reachesHost, reachOf, serviceSql, servicesOfWho} from '../reach';
 import {ofHost, ofLength, ofPlace} from '../service-filters';
 import {requireReadOr} from '../read-access';
 import {
@@ -173,6 +175,7 @@ const pageSelect = {
   policyText: true,
   paused: true,
   pausedText: true,
+  pausedUntil: true,
   emailRule: true,
   emailDomains: true,
   hideAddress: true,
@@ -221,8 +224,9 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   bookingUntil: dayOf(row.bookingUntil),
   lockTimezone: row.lockTimezone,
   policyText: row.policyText,
-  paused: row.paused,
+  paused: isPaused(row),
   pausedText: row.pausedText,
+  pausedUntil: isPaused(row) ? (row.pausedUntil?.toISOString() ?? null) : null,
   emailRule: row.emailRule as EmailRule,
   emailDomains: choicesOf(row.emailDomains),
   hideAddress: row.hideAddress,
@@ -321,6 +325,8 @@ export interface LiveAppointment {
   /** Clients can't book it for now (its page says so). An entry cached before there was such a thing has none. */
   paused: boolean;
   pausedText: string;
+  /** When it takes bookings again by itself (an instant). `loadLiveAppointment` looks at it each time, so a cached pause ends on time. */
+  pausedUntil?: string | null;
   emailRule: EmailRule;
   emailDomains: string[];
   hideAddress: boolean;
@@ -447,7 +453,9 @@ export const clearAddresses = (slugs: readonly string[]) => Promise.all([clearSi
  */
 export async function loadLiveAppointment(db: PrismaClient, slug: string): Promise<LiveAppointment | null> {
   if (!SLUG_RE.test(slug) || slug.length > L.slug) return null;
-  return cache.getOrSet(cacheKey(slug), DAY_SECONDS, () => readAppointment(db, slug, ['LIVE']));
+  const a = await cache.getOrSet(cacheKey(slug), DAY_SECONDS, () => readAppointment(db, slug, ['LIVE']));
+  // Its day to resume came after it was cached.
+  return a && a.paused && !isPaused(a) ? {...a, paused: false, pausedUntil: null} : a;
 }
 
 /** The read behind `loadLiveAppointment`, never cached itself. */
@@ -604,7 +612,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     loadLiveAppointment(db, slug),
     db.appointment.findFirst({
       where: {slug, status: 'LIVE'},
-      select: {id: true, payWhere: true, paused: true, ...memberSelect, ...priceSelect},
+      select: {id: true, payWhere: true, paused: true, pausedUntil: true, ...memberSelect, ...priceSelect},
     }),
   ]);
   if (!cached || !fresh || fresh.id !== cached.id) {
@@ -612,7 +620,7 @@ export async function loadBookableAppointment(db: PrismaClient, slug: string, o:
     return !fresh && o.forStaff ? readAppointment(db, slug, ['DRAFT']) : null;
   }
   if (cached.hostGone && !o.forStaff) return null;
-  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh), payWhere: fresh.payWhere as PayWhere, paused: fresh.paused, members: memberRulesOf(fresh)};
+  return {...cached, priceKeys: fresh.prices.map(p => p.priceKey), lengthPrices: lengthPricesOf(fresh), payWhere: fresh.payWhere as PayWhere, paused: isPaused(fresh), members: memberRulesOf(fresh)};
 }
 
 /** A row's limits (a service's, or a host's) as the slot rules take them. */
@@ -862,6 +870,9 @@ function hostOnPage(a: LiveAppointment): {name: string} | null {
   return name ? {name} : null;
 }
 
+/** The day a pause ends, in the service's zone. */
+const pauseDay = (until: Date | string | null | undefined, zone: string) => (until ? dateIn(new Date(until), zone) : null);
+
 /** The public view: never the meeting link, the host's id or the redirect. */
 export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSettings, 'guestBookingEnabled' | 'guestPayEnabled'>, extras: readonly LiveAppointment[] = []): PublicAppointment {
   return {
@@ -899,8 +910,8 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     // Said by the page's own read, which asks whether a reminder goes to its clients.
     textReminder: false,
     guestBookingAllowed: guestMayBook(a, settings),
-    // Their names only. What a membership includes means nothing on a service nobody pays for.
-    members: a.members && (a.members.only || isPriced(a)) ? {...a.members, free: a.members.free && isPriced(a), plans: a.members.plans.map(p => p.name)} : null,
+    // Their names, and the keys that lead to joining. What a membership includes means nothing on a service nobody pays for.
+    members: a.members && (a.members.only || isPriced(a)) ? {...a.members, free: a.members.free && isPriced(a), plans: a.members.plans.map(p => p.name), keys: a.members.plans.map(p => p.key)} : null,
     allowGuests: guestsAllowed(a),
     cancelCutoffMin: cutoffMinOf(a),
     allowCancel: a.allowCancel,
@@ -912,6 +923,7 @@ export function publicAppointment(a: LiveAppointment, settings: Pick<BookingSett
     policyText: a.policyText,
     paused: a.paused === true,
     pausedText: a.paused ? a.pausedText : '',
+    pausedUntil: pauseDay(a.paused ? a.pausedUntil : null, a.timezone),
     bannerUrl: a.bannerUrl,
     approval: approvesThenPays(a) ? 'ALWAYS' : isPriced(a) ? 'OFF' : a.approval,
     approvalNoticeMin: a.approvalNoticeMin,
@@ -970,6 +982,8 @@ export interface AppointmentInput {
   tag?: number | null;
   title?: string;
   slug?: string;
+  /** An edit that empties the address: made from the title again (`slugOfTitle`). */
+  remakeSlug?: true;
   durationMin?: number;
   /** Durations offered as sent (the default is `durationMin`, else the first of these); merged by `durationPlan`. */
   durationOptions?: number[];
@@ -1014,6 +1028,8 @@ export interface AppointmentInput {
   policyText?: string;
   paused?: boolean;
   pausedText?: string;
+  /** The day it resumes (`YYYY-MM-DD`), with `paused`. */
+  pausedUntil?: string | null;
   emailRule?: EmailRule;
   emailDomains?: string[];
   hideAddress?: boolean;
@@ -1397,7 +1413,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     if (!SLUG_RE.test(slug) || slug.length > L.slug) fields.slug = 'Use lower-case letters, digits and dashes, like intro-call.';
     else if (RESERVED_SLUGS.has(slug)) fields.slug = 'That address is reserved. Choose another.';
     else input.slug = slug;
-  }
+  } else if (partial && v.slug === '') input.remakeSlug = true;
   if (has('durationOptions')) {
     const list = v.durationOptions === null ? [] : v.durationOptions;
     const d = L.durationMin;
@@ -1452,7 +1468,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     else input.description = d.trim();
   }
   for (const key of ['bufferBeforeMin', 'bufferAfterMin'] as const) {
-    if (need(key)) input[key] = int(key, L.bufferMin.min, L.bufferMin.max, `A buffer is 0 to ${L.bufferMin.max} minutes.`, 0);
+    if (need(key)) input[key] = int(key, L.bufferMin.min, L.bufferMin.max, `A gap is 0 to ${L.bufferMin.max} minutes.`, 0);
   }
   if (need('timezone')) {
     const tz = v.timezone ?? 'UTC';
@@ -1472,9 +1488,9 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
   }
   if (need('capacity')) {
     const cap = L.capacity;
-    input.capacity = int('capacity', cap.min, cap.max, `Seats per slot are ${cap.min} to ${cap.max}.`, cap.default);
+    input.capacity = int('capacity', cap.min, cap.max, `Seats per time are ${cap.min} to ${cap.max}.`, cap.default);
   }
-  if (has('confirmationRedirectUrl')) input.confirmationRedirectUrl = url('confirmationRedirectUrl', 'The redirect must be an https:// link.');
+  if (has('confirmationRedirectUrl')) input.confirmationRedirectUrl = url('confirmationRedirectUrl', 'Your thank-you page must be an https:// link.');
   if (need('notifyCancelled')) input.notifyCancelled = bool('notifyCancelled', true);
   if (need('notifyNoShow')) input.notifyNoShow = bool('notifyNoShow', true);
   // Guests and the invitee's cutoff (step 2.5): guests on by default (as Calendly); an empty cutoff = 240.
@@ -1521,6 +1537,11 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     else input.bookingDates = {from, until};
   }
   for (const key of ['lockTimezone', 'paused', 'hideAddress', 'redirectDetails', 'requireAccount'] as const) if (has(key)) input[key] = bool(key, false);
+  if (has('pausedUntil')) {
+    if (v.pausedUntil === null || v.pausedUntil === '') input.pausedUntil = null;
+    else if (isCalendarDate(v.pausedUntil)) input.pausedUntil = v.pausedUntil;
+    else fields.pausedUntil = 'Choose the day clients can book again, or leave it empty.';
+  }
   if (has('members')) {
     const members = parseMembers(v.members);
     if (members && 'error' in members) fields.members = members.error;
@@ -1760,10 +1781,12 @@ const appointmentBody = (partial: boolean) =>
 
 /** The list's `type` filter: the one-off meetings, left out of the list otherwise. */
 const ONE_OFF = 'ONE_OFF';
+/** The list's `status` filter: DRAFT, LIVE, or the ones that are paused. */
+const PAUSED = 'PAUSED';
 
 const listQuery = validator('query', value => ({
   before: typeof value.before === 'string' ? value.before : '',
-  status: typeof value.status === 'string' && (APPOINTMENT_STATUSES as readonly string[]).includes(value.status) ? value.status : '',
+  status: typeof value.status === 'string' && [...APPOINTMENT_STATUSES, PAUSED].includes(value.status) ? value.status : '',
   type: typeof value.type === 'string' && value.type === ONE_OFF ? ONE_OFF : '',
   hostId: typeof value.hostId === 'string' ? value.hostId : '',
   length: isLengthFilter(value.length) ? value.length : null,
@@ -1816,6 +1839,7 @@ const adminSelect = {
   scheduleId: true,
   groupId: true,
   group: {select: {name: true}},
+  schedule: {select: {timezone: true}},
   ...managedSelect,
   assignment: true,
   rrMode: true,
@@ -1851,7 +1875,12 @@ const summarySelect = {
   updatedAt: true,
   oneOff: true,
   paused: true,
+  pausedUntil: true,
+  timezone: true,
+  schedule: {select: {timezone: true}},
   waitMin: true,
+  membersOnly: true,
+  approval: true,
   // The payment plans, in the same query (a join).
   ...priceSelect,
 } satisfies Prisma.AppointmentSelect;
@@ -1876,7 +1905,12 @@ type SummaryRow = {
   updatedAt: Date;
   oneOff: boolean;
   paused: boolean;
+  pausedUntil: Date | null;
+  timezone: string;
+  schedule: {timezone: string} | null;
   waitMin: number;
+  membersOnly: boolean;
+  approval: string;
   prices: {priceKey: string}[];
   lengthPrices: {durationMin: number; priceKey: string}[];
 };
@@ -1897,8 +1931,11 @@ const toSummary = (row: SummaryRow, hosts: Map<number, string>): AppointmentSumm
   assignment: row.assignment as Assignment,
   updatedAt: row.updatedAt.toISOString(),
   oneOff: row.oneOff,
-  paused: row.paused,
+  paused: isPaused(row),
+  pausedUntil: pauseDay(isPaused(row) ? row.pausedUntil : null, row.schedule?.timezone ?? row.timezone),
   waitMin: row.waitMin,
+  membersOnly: row.membersOnly,
+  approval: row.approval as ApprovalRule,
   priceKeys: row.prices.map(p => p.priceKey),
   lengthPrices: lengthPricesOf(row),
 });
@@ -1930,6 +1967,7 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     allowRepeat: row.allowRepeat,
     cancelCutoffMin: row.cancelCutoffMin,
     ...pageOf(row),
+    pausedUntil: pauseDay(isPaused(row) ? row.pausedUntil : null, row.schedule?.timezone ?? row.timezone),
     banner: row.banner?.url ? {fileId: row.banner.fileId, url: row.banner.url} : null,
     ...limitFieldsOf(row),
     startTimes: row.startTimes as StartTimes,
@@ -2095,7 +2133,7 @@ export function startingReminders(input: Pick<AppointmentInput, 'reminderMin' | 
   return input.hostReminders ? [rule('guest', 0), rule('host', 1)] : [rule('guest', 0)];
 }
 
-/** The scalar columns of an input (children go through `childData`; the reminder is automations; durations through `durationPlan`; the banner through `bannerFor`). */
+/** The scalar columns of an input (children go through `childData`; the reminder is automations; the day a pause ends through `pauseEnd`; durations through `durationPlan`; the banner through `bannerFor`). */
 export function scalarData(input: AppointmentInput) {
   const {
     weeklyHours: _w,
@@ -2114,12 +2152,24 @@ export function scalarData(input: AppointmentInput) {
     durationOptions: _do,
     durationMin: _dm,
     texts: _t,
+    remakeSlug: _rs,
+    pausedUntil: _pu,
     bookingDates,
     bannerFileId: _b,
     ...scalars
   } = input;
   const day = (date: string | undefined) => (date ? new Date(`${date}T00:00:00Z`) : null);
   return {...scalars, ...(bookingDates === undefined ? {} : {bookingFrom: day(bookingDates?.from), bookingUntil: day(bookingDates?.until)})};
+}
+
+/** The moment a pause ends: the start of the day sent, in the zone of the hours the service will have. Read only when a day is sent. */
+async function pauseEnd(db: PrismaClient, input: AppointmentInput, scheduleId: number | null, own: string): Promise<{until?: Date | null} | {error: string}> {
+  if (!input.pausedUntil || input.paused === false) return {until: input.pausedUntil === undefined ? undefined : null};
+  const schedule = scheduleId ? await db.availabilitySchedule.findUnique({where: {id: scheduleId}, select: {timezone: true}}) : null;
+  const until = zonedToUtc(input.pausedUntil, 0, schedule?.timezone ?? own);
+  if (until.getTime() <= Date.now()) return {error: 'Choose a day after today, or leave it empty.'};
+  if (until.getTime() > Date.now() + 731 * DAY_SECONDS * 1000) return {error: 'Choose a day in the next two years.'};
+  return {until};
 }
 
 /** Locations as stored (`position` = their order). */
@@ -2137,6 +2187,15 @@ export function isSlugTaken(error: unknown): boolean {
   if (Array.isArray(constraint?.fields)) return constraint.fields.length === 1 && constraint.fields[0] === 'slug';
   if (e.meta?.target !== undefined) return /^(appointments_slug_key|slug)$/.test(String(e.meta.target));
   return typeof e.message === 'string' && /appointments_slug_key/.test(e.message);
+}
+
+/** The address a service gets from its title: the plain one when it is free, else the one like it that it has, or a new one. */
+async function slugOfTitle(tx: Prisma.TransactionClient, title: string, now: {id: number; slug: string}): Promise<string> {
+  const made = slugify(title);
+  const base = RESERVED_SLUGS.has(made) ? `${made}-1` : made;
+  const other = await tx.appointment.findUnique({where: {slug: base}, select: {id: true}});
+  if (!other || other.id === now.id) return base;
+  return now.slug.startsWith(`${base}-`) && /^[0-9a-f]{6}$/.test(now.slug.slice(base.length + 1)) ? now.slug : `${base}-${crypto.randomUUID().slice(0, 6)}`;
 }
 
 /** Postgres refused an overlap (`23P01`, the `booking_hosts_no_overlap` exclusion constraint), however the driver reports it. */
@@ -2187,9 +2246,11 @@ const poolIds = (row: {hostId: number | null; pool: {userId: number}[]}) => [row
 const editSelect = {
   id: true,
   slug: true,
+  title: true,
   hostId: true,
   assignment: true,
   paused: true,
+  pausedUntil: true,
   rrMode: true,
   pool: {select: {userId: true, priority: true, share: true, fixed: true, ...hostPlaceSelect, active: true}, take: L.poolHosts},
   weeklyHours: adminSelect.weeklyHours,
@@ -2417,11 +2478,11 @@ export const appointmentRoutes = new Hono()
       select: summarySelect,
       where: {
         // Each may be an OR of its own: all of them must hold.
-        AND: [servicesOfWho(reach), ...(host ? [ofHost(host)] : []), ...(length ? [ofLength(length)] : []), ...(place ? [ofPlace(place)] : [])],
+        AND: [servicesOfWho(reach), ...(host ? [ofHost(host)] : []), ...(length ? [ofLength(length)] : []), ...(place ? [ofPlace(place)] : []), ...(status === PAUSED ? [pausedNow()] : [])],
         // Templates have their own list (`routes/managed.ts`).
         isTemplate: false,
         ...(cursor ? {id: {lt: cursor}} : {}),
-        ...(status ? {status} : {}),
+        ...(status && status !== PAUSED ? {status} : {}),
         // A meeting poll's own service is seen in the poll.
         ...(type === ONE_OFF ? {oneOff: true, poll: {is: null}} : {oneOff: false}),
         ...(type && type !== ONE_OFF ? {type} : {}),
@@ -2437,6 +2498,28 @@ export const appointmentRoutes = new Hono()
       nextBefore: rows.length > PAGE_SIZE ? page.at(-1)!.id : null,
     };
     return c.json(answer);
+  })
+
+  // Whom the list can be filtered by: who has a service in it, somebody who left too. Names, as the list's own rows have them.
+  .get('/manage/hosts', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const items = await c.var.db.$queryRaw<ServiceHost[]>`
+      SELECT u."id", u."name", u."status" = 'active' AS "active" FROM "users" u
+      WHERE u."id" IN (
+        SELECT a."host_id" FROM "appointments" a WHERE a."host_id" IS NOT NULL AND NOT a."is_template" AND ${serviceSql(reach)}
+        UNION SELECT h."user_id" FROM "appointment_hosts" h JOIN "appointments" a ON a."id" = h."appointment_id" WHERE NOT a."is_template" AND ${serviceSql(reach)}
+      ) AND ${reach.all ? Prisma.sql`true` : Prisma.sql`u."id" = ANY(${peopleOf(reach)}::int[])`}
+      ORDER BY lower(u."name"), u."id" LIMIT 500`;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items});
+  })
+
+  // How many live services of theirs clients can't book now: the overview's line. Counted to 100.
+  .get('/manage/paused', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const reach = await readReachOf(c, PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE);
+    const services = await c.var.db.appointment.count({where: {AND: [servicesOfWho(reach), pausedNow()], status: 'LIVE', isTemplate: false, oneOff: false}, take: 100});
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({services});
   })
 
   .get('/manage/:id', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
@@ -2499,11 +2582,15 @@ export const appointmentRoutes = new Hono()
     if ('unavailable' in members) return c.json(invalid({members: members.unavailable}), 422);
     if ('field' in members) return c.json(invalid({members: members.field}), 422);
 
+    const pause = await pauseEnd(db, input, input.scheduleId ?? null, input.timezone ?? 'UTC');
+    if ('error' in pause) return c.json(invalid({pausedUntil: pause.error}), 422);
+
     const base = input.slug ?? slugify(input.title!);
     const startSlug = RESERVED_SLUGS.has(base) ? `${base}-1` : base;
     const reminders = startingReminders(input);
     const data = {
       ...scalarData(input),
+      ...pauseColumns(null, {paused: input.paused, until: pause.until}),
       ...members.data,
       ...banner,
       title: input.title!,
@@ -2551,6 +2638,7 @@ export const appointmentRoutes = new Hono()
             ...legacySelect,
             locations: locationsSelect,
             scheduleId: true,
+            timezone: true,
             assignment: true,
             rrMode: true,
             capacity: true,
@@ -2628,6 +2716,8 @@ export const appointmentRoutes = new Hono()
     if (prices?.fields) return c.json(invalid(prices.fields), 422);
     if ('unavailable' in members) return c.json(invalid({members: members.unavailable}), 422);
     if ('field' in members) return c.json(invalid({members: members.field}), 422);
+    const pause = await pauseEnd(db, input, scheduleId, input.timezone ?? found.timezone);
+    if ('error' in pause) return c.json(invalid({pausedUntil: pause.error}), 422);
 
     let saved;
     try {
@@ -2708,6 +2798,8 @@ export const appointmentRoutes = new Hono()
           where: {id: fresh.id},
           data: {
             ...scalarData(input),
+            ...(input.remakeSlug ? {slug: await slugOfTitle(tx, input.title ?? fresh.title, fresh)} : {}),
+            ...pauseColumns(fresh, {paused: input.paused, until: pause.until}),
             ...members.data,
             ...(texts ? {texts} : {}),
             ...banner,
@@ -2731,7 +2823,7 @@ export const appointmentRoutes = new Hono()
       if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
         return c.json(invalid({hostId: 'That host already has bookings or time off at times this appointment has bookings. Choose another host.'}), 409);
       }
-      if (isSlugTaken(error)) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
+      if (isSlugTaken(error)) return c.json(invalid({slug: input.remakeSlug ? 'Somebody just took that address. Save again for another one.' : 'That address is taken. Choose another.'}), 409);
       throw error;
     }
     const {row, assignment, rrMode, pool, reset, before} = saved;
@@ -2747,7 +2839,7 @@ export const appointmentRoutes = new Hono()
       ...saved.copies.map(slug => cache.del(cacheKey(slug))),
       found.isTemplate ? audit(db, {actorUserId: me, action: 'template_changed', target: ['appointment', row.id], meta: {copies: saved.copies.length}}) : null,
       cache.del(SITEMAP_KEY),
-      row.paused !== before.paused ? audit(db, {actorUserId: me, action: row.paused ? 'appointment_paused' : 'appointment_resumed', target: ['appointment', row.id]}) : null,
+      isPaused(row) !== isPaused(before) ? audit(db, {actorUserId: me, action: isPaused(row) ? 'appointment_paused' : 'appointment_resumed', target: ['appointment', row.id]}) : null,
       input.hosts || assignment !== before.assignment || rrMode !== before.rrMode
         ? audit(db, {
             actorUserId: me,
@@ -2823,7 +2915,7 @@ export const appointmentRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const where = {id: id ?? 0, ...servicesOfWho(reach)};
-    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
+    const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, title: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
     if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
     const kept = undeletable(found);
     if (kept) return c.json(kept, 409);
@@ -2839,7 +2931,7 @@ export const appointmentRoutes = new Hono()
     }
     await Promise.all([cache.del(cacheKey(found.slug)), cache.del(SITEMAP_KEY)]);
     if (found.bannerFileId) background(c, dropBanners(db, c.req.url, [found.bannerFileId]));
-    await audit(db, {actorUserId: me, action: 'appointment_deleted', target: ['appointment', found.id]});
+    await audit(db, {actorUserId: me, action: 'appointment_deleted', target: ['appointment', found.id], meta: {name: found.title}});
     return c.json({ok: true});
   })
 

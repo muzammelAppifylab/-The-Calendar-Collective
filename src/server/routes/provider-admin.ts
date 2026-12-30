@@ -170,7 +170,7 @@ export const providerAdminRoutes = new Hono()
     const mode = providerMode(pick)!;
     // A key sells one price at a time: checked before the provider is called, so no price is made there for nothing.
     const taken = await db.providerPrice.findFirst({where: {provider: pick, mode, key: body.key, archivedAt: null}, select: {id: true}});
-    if (taken) return c.json(invalid({key: 'A price with this key is on sale already. Archive it first, or use another key.'}), 409);
+    if (taken) return c.json(invalid({key: 'A price with this key is on sale already. Stop selling that one first, or use another key.'}), 409);
     // One key per attempt from the form: a retry of the same create makes no second price.
     const idempotencyKey = `price:${body.requestKey}`;
     let made: {providerPriceId: string | null; providerProductId: string | null};
@@ -196,7 +196,7 @@ export const providerAdminRoutes = new Hono()
       if ((error as {code?: unknown} | null)?.code !== 'P2002') throw error;
       // The same create sent twice at once: the first one's row is the answer.
       const same = await db.providerPrice.findFirst({where: {provider: pick, mode, key: body.key, archivedAt: null, providerPriceId: made.providerPriceId}, select: priceSelect});
-      if (!same) return c.json(invalid({key: 'A price with this key is on sale already. Archive it first, or use another key.'}), 409);
+      if (!same) return c.json(invalid({key: 'A price with this key is on sale already. Stop selling that one first, or use another key.'}), 409);
       row = same;
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'payments_price_created', target: ['provider_price', row.id], meta: {provider: pick, mode, key: row.key}});

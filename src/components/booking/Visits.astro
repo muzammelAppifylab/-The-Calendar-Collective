@@ -3,6 +3,7 @@
  * On the manage page of a booking made with others in one go (a repeat, several services back to back): all of them, each
  * with the page to change it on, and "Cancel all that are left". `src/server/routes/visits.ts`.
  */
+import {timeIn} from '../../lib/i18n/dates';
 import {titleIn} from '../../lib/own-texts';
 import type {Say} from '../../lib/i18n/translate';
 import type {Visits} from '../../lib/series';
@@ -18,10 +19,9 @@ const chain = set.kind === 'CHAIN';
 const now = Date.now();
 const when = (v: Visits['visits'][number]) => {
   const day = new Intl.DateTimeFormat(t.tag, {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: v.timezone}).format(new Date(v.startsAt));
-  const time = new Intl.DateTimeFormat(t.tag, {hour: '2-digit', minute: '2-digit', timeZone: v.timezone});
-  return t('when.short', {date: day, from: time.format(new Date(v.startsAt)), to: time.format(new Date(v.endsAt))});
+  return t('when.short', {date: day, from: timeIn(t, v.startsAt, v.timezone), to: timeIn(t, v.endsAt, v.timezone)});
 };
-const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() > now).length;
+const left = set.visits.filter(v => v.status === 'CONFIRMED' && v.canCancel && new Date(v.endsAt).getTime() > now).length;
 ---
 
 <section class="bk-manage-card bk-set" aria-labelledby="visits-title" data-visits data-token={token}>
@@ -53,7 +53,7 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
         <button class="button danger small-button" type="button" data-visits-open>
           {t('visits.cancelLeft', {count: left})}
         </button>
-        <div class="bk-confirm-box" data-visits-box role="group" aria-labelledby="visits-q" hidden>
+        <div class="bk-confirm-box" data-visits-box role="group" aria-labelledby="visits-q" tabindex="-1" hidden>
           <p id="visits-q">
             <strong>{t('visits.cancelAll', {count: left})}</strong> {t('visits.cancelNote')}
           </p>
@@ -88,16 +88,25 @@ const left = set.visits.filter(v => v.canCancel && new Date(v.endsAt).getTime() 
     const show = (on: boolean) => {
       box.hidden = !on;
       open.hidden = on;
-      (on ? yes : open).focus();
+      (on ? box : open).focus();
     };
     open.addEventListener('click', () => show(true));
     no.addEventListener('click', () => show(false));
     yes.addEventListener('click', async () => {
-      yes.disabled = true;
+      const idle = yes.textContent;
+      const busy = (on: boolean) => {
+        yes.disabled = no.disabled = on;
+        yes.setAttribute('aria-busy', String(on));
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner';
+        spinner.setAttribute('aria-hidden', 'true');
+        yes.replaceChildren(...(on ? [spinner, t('manage.cancelling')] : [idle ?? '']));
+      };
+      busy(true);
       error.hidden = true;
       const {res, result} = await postJson(siteFetch, `/site-api/visits/${root.dataset.token}/cancel`, {});
       if (res?.ok) return window.location.reload();
-      yes.disabled = false;
+      busy(false);
       error.textContent = (!result.ok && result.message) || t('visits.failed');
       error.hidden = false;
     });

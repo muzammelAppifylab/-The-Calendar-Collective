@@ -134,7 +134,7 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect(toGuest[0]!.text).toBe(['Hi Maria Lopez,', '', 'A reminder of your booking: Intro call.', `When: ${formatWhen(booking.startsAt, 'Europe/London')}`, join].join('\n'));
     const toHost = emails.filter(e => e.to === 'host@example.test' && e.subject === 'Reminder: Intro call with Maria Lopez');
     expect(toHost).toHaveLength(1);
-    expect(toHost[0]!.text).toBe(['Intro call with Maria Lopez', `When: ${formatWhen(booking.startsAt, 'UTC')}`, join, '', `${PLATFORM}/dashboard/bookings`].join('\n'));
+    expect(toHost[0]!.text).toBe(['Intro call with Maria Lopez', `When: ${formatWhen(booking.startsAt, 'UTC')}`, join, '', `${PLATFORM}/dashboard/bookings?booking=${booking.id}`].join('\n'));
     expect(toHost[0]!.path).toBe('/dashboard/bookings');
     expect((await noticesOf(booking.id)).map(n => n.status)).toEqual(['sent', 'sent']);
 
@@ -299,6 +299,11 @@ describe.skipIf(!DATABASE_URL)('automations (integration, real Postgres)', () =>
     expect((await admin.request('PATCH', `/site-api/automations/${ruleId}`, {trigger: 'ended'})).status).toBe(422);
     expect((await admin.request('PATCH', `/site-api/automations/${ruleId}`, {active: false})).status).toBe(200);
     expect((await noticesOf(booking.id))[0]!.status).toBe('cancelled');
+    // Its time changed while it was off: on again, it is planned for the new one.
+    expect((await admin.request('PATCH', `/site-api/automations/${ruleId}`, {offsetMin: 120})).status).toBe(200);
+    expect((await admin.request('PATCH', `/site-api/automations/${ruleId}`, {active: true})).status).toBe(200);
+    const back = (await noticesOf(booking.id))[0]!;
+    expect([back.status, back.dueAt.getTime()]).toEqual(['pending', booking.startsAt.getTime() - 120 * 60_000]);
     expect((await admin.delete(`/site-api/automations/${ruleId}`)).status).toBe(200);
     expect(await noticesOf(booking.id)).toEqual([]);
   });

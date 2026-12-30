@@ -313,6 +313,6 @@ export const scheduleRoutes = new Hono()
       if ((error as {code?: unknown} | null)?.code === 'P2003') return inUse();
       throw error;
     }
-    await audit(db, {actorUserId: c.var.viewer.id, action: 'schedule_deleted', target: ['schedule', found.id], meta: {ownerId: found.ownerId}});
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'schedule_deleted', target: ['schedule', found.id], meta: {ownerId: found.ownerId, name: found.name}});
     return c.json({ok: true});
   });

@@ -2,6 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {type HostPageAppointment, isLocationKind} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {legacyLocation} from './locations';
+import {pausedSql} from './paused';
 import {durationsOf} from './routes/appointments';
 import {listTexts} from '../lib/own-texts';
 import {plainText} from '../lib/rich-text';
@@ -35,7 +36,7 @@ export const ABOUT = Prisma.sql`CASE WHEN a."description" ~ '[*[]|(^|\\n) *(-|1[
 export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit: number): Promise<HostPageAppointment[]> {
   const rows = await db.$queryRaw<Row[]>`
     SELECT a."slug", a."title", a."texts", a."tag", ${ABOUT} AS "description", a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions",
-      a."capacity",
+      a."capacity", ${pausedSql(Prisma.sql`a`)} AS "paused", a."members_only" AS "membersOnly",
       (SELECT array_agg(l."kind"::text ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
       a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
       EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id") AS "paid"
@@ -51,5 +52,7 @@ export async function listedServices(db: PrismaClient, which: Prisma.Sql, limit:
     locationKinds: a.locationKinds?.length ? a.locationKinds.filter(isLocationKind) : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
     capacity: a.capacity,
     free: !a.paid,
+    paused: a.paused,
+    membersOnly: a.membersOnly,
   }));
 }

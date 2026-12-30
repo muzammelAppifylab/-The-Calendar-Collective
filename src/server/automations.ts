@@ -11,13 +11,13 @@ import {SiteKeyMissing} from '../platform/api';
 import {DontRetry} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {sendEmail} from '../platform/email';
-import {baseUrl, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
+import {baseUrl, bookingPath, formatWhen, minutesOf, noticeHtml, PLATFORM_MEETING, RETRY, siteLink, whenTag} from './booking-notices';
 import {cancelledQuietly} from './cancel-quietly';
 import {bookingLanguage, type ClientLanguage, clientLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {saidYes, stopYes} from './consents';
 import {runContactAction} from './contact-actions';
-import {appointmentLocationSelect, bookingLocationOf, isPlatformMeeting, whereLine} from './locations';
+import {bookingLocationOf, clientLocationSelect, isPlatformMeeting, locationsOf, mapLine, whereLine, withPin} from './locations';
 import {comingPath} from './attending';
 import {ASK, ratePath} from './ratings';
 import {kickEffects} from './effects';
@@ -286,7 +286,7 @@ const noticeSelect = {
       createdById: true,
       needsRefund: true,
       appointment: {
-        select: {slug: true, oneOff: true, title: true, texts: true, ...appointmentLocationSelect, hostId: true, timezone: true, replyTo: true},
+        select: {slug: true, oneOff: true, title: true, texts: true, ...clientLocationSelect, hostId: true, timezone: true, replyTo: true},
       },
       hosts: {where: {hostId: {gt: 0}}, select: {hostId: true}, orderBy: {hostId: 'asc'}, take: 20},
       syncs: {where: {target: PLATFORM_MEETING}, select: {status: true}, orderBy: {id: 'asc'}, take: 1},
@@ -578,22 +578,34 @@ const TEMPLATE_VARIABLES = VARIABLES.map(v => ({name: v.name}));
  * dashboard under it. Throws to retry (busy, today's limit); DontRetry when retrying can't help.
  */
 async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], values: Record<string, string>, forHost: boolean, siteReply: string | null, language: ClientLanguage, {settings, choices}: Pick<Batch, 'settings' | 'choices'>): Promise<void> {
-  const {subject, body, written} = ruleText(n, language, offered(settings)[0]);
-  // Each language of a template has a ref of its own.
-  const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}`;
-  const answers = answerValues(n, language.lang, choices);
-  const variables = {...values, ...answers};
-  const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name}))];
+  const {subject, body: typed, written} = ruleText(n, language, offered(settings)[0]);
   const toClient = n.rule.recipient === 'guest';
+  const at = n.booking.appointment;
+  // The link to the map of an address with a pin, on a line of its own under a line that ends with {{location}}.
+  const map = toClient && (n.booking.status === 'CONFIRMED' || !at.hideAddress) ? mapLine(withPin(bookingLocationOf(n.booking, at), locationsOf(at)), language.own)[0] : undefined;
+  const body = map ? typed.replace(/\{\{location\}\}[ \t]*$/gm, '{{location}}\n{{location_map}}') : typed;
+  const mapped = body !== typed;
+  // Each language of a template has a ref of its own.
+  const ref = `automation-${n.rule.id}${language.lang === SOURCE ? '' : `-${language.lang}`}${mapped ? '-map' : ''}`;
+  const answers = answerValues(n, language.lang, choices);
+  const variables = {...values, ...answers, ...(mapped ? {location_map: map!} : {})};
+  const declared = [...TEMPLATE_VARIABLES, ...Object.keys(answers).map(name => ({name})), ...(mapped ? [{name: 'location_map'}] : [])];
   const replyTo = n.booking.appointment.replyTo ?? siteReply;
   // A client's button: "Yes, I'm coming" on a reminder that asks (until they said so), "Rate your visit" after one. The link is
   // each booking's own: a value.
   const coming = toClient && n.rule.askAttending && n.rule.trigger === 'before_start' && !n.booking.attendingAt ? await comingPath(n.booking.id, n.booking.startsAt) : null;
   const rate = toClient && n.rule.askRating ? await ratePath(n.booking.id) : null;
-  const ask = coming ? {name: 'coming', label: language.t('coming.yes'), path: coming} : rate ? {name: 'rating', label: language.t('mail.rate.open'), path: rate} : null;
+  // A host's opens this booking.
+  const ask = coming
+    ? {name: 'coming', label: language.t('coming.yes'), path: coming}
+    : rate
+      ? {name: 'rating', label: language.t('mail.rate.open'), path: rate}
+      : forHost
+        ? {name: 'details', label: undefined, path: bookingPath(n.booking.id)}
+        : null;
   const marketing = comesBack(n);
-  const link = forHost ? siteLink('/dashboard/bookings') : ask ? `{{${ask.name}_url}}` : null;
-  const text = !link ? body : `${body}\n\n${ask ? `${ask.label}: ` : ''}${link}`;
+  const link = ask ? `{{${ask.name}_url}}` : null;
+  const text = !link ? body : `${body}\n\n${ask?.label ? `${ask.label}: ` : ''}${link}`;
   let sent: Awaited<ReturnType<typeof sendEmail>>;
   try {
     sent = await sendEmail(baseUrl(), {
@@ -621,7 +633,7 @@ async function sendRuleEmail(db: PrismaClient, n: LoadedNotice, to: string[], va
   if (sent.ok) {
     // They used the link to stop: their yes ends here too.
     if (marketing && sent.messages.some(m => m.reason === 'suppressed_unsubscribe')) await stopYes(db, to[0]!);
-    return void (await noteEmailSent());
+    return void (await noteEmailSent(marketing));
   }
   // The owner hears of a problem only they can fix (the dashboard's notice).
   await noteEmailProblem(sent.problem);

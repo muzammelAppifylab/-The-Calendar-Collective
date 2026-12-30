@@ -71,7 +71,8 @@ export function bindBuyButtons(): void {
           return;
         }
         if (res.status >= 400 && res.status < 500 && answer?.error !== 'e_site_payments_in_progress') forgetAttempt(attempt);
-        fail(translated() ? t('checkout.failed') : (answer?.message ?? 'Checkout did not open. Try again.'));
+        // Our own route says this one in the page's language.
+        fail(answer?.error === 'already_member' && answer.message ? answer.message : translated() ? t('checkout.failed') : (answer?.message ?? 'Checkout did not open. Try again.'));
       } catch {
         fail(translated() ? t('checkout.offline') : 'Checkout did not open. Check your connection and try again.');
       }

@@ -3,8 +3,11 @@ import {useState} from 'react';
 
 import {rules} from '../../lib/rules';
 import type {PermissionRow, RoleRow} from '../../lib/types';
+import {grants, ownCodename} from '../../platform/auth/codenames';
+import {CATALOGUE, PERMISSIONS} from '../../server/permissions';
 import {api, ApiError, read} from '../api';
 import {permissionsQuery, rolesQuery} from '../queries';
+import {roleText, useMayGive} from '../role-queries';
 import {RolePeople} from './role-people';
 import {useMe} from '../shared';
 import {
@@ -26,7 +29,6 @@ import {
   useToast,
 } from '../ui';
 
-/** The role form's rules: the SAME limits `src/platform/auth/admin.ts` enforces. */
 /** A role's id, made from its name: "Front desk" is `front-desk`; one that starts with no letter of ours gets `role-`. */
 export const roleId = (name: string, taken: readonly string[]): string => {
   const plain = name
@@ -42,12 +44,41 @@ export const roleId = (name: string, taken: readonly string[]): string => {
   }
 };
 
+/** The role form's rules: the SAME limits `src/platform/auth/admin.ts` enforces. */
 const ROLE_RULES = {
   name: [rules.required('Enter a name.'), rules.maxLength(80)],
   description: [rules.maxLength(255)],
 };
 
 const OWNER = 'owner';
+
+/** What this site checks: a permission left over from something it doesn't have isn't shown (a role that has it keeps it). */
+const USED = new Set<string>(Object.values(CATALOGUE).map(p => p.codename));
+
+/** What comes with a wider permission: "own" with "every", "see" with "manage". */
+const COMES_WITH: Record<string, string> = {
+  [PERMISSIONS.PAYMENTS_VIEW]: PERMISSIONS.PAYMENTS_MANAGE,
+  [PERMISSIONS.WEBHOOK_READ]: PERMISSIONS.WEBHOOK_MANAGE,
+};
+
+/** The title of the wider permission among `picked` that already allows `codename`; null when none does. */
+function widerOf(codename: string, picked: readonly string[], titles: ReadonlyMap<string, string>): string | null {
+  const wide = COMES_WITH[codename] ?? [...USED].find(other => other !== codename && ownCodename(other) === codename);
+  const by = picked.find(have => have !== codename && (grants(new Set([have]), codename) || (wide !== undefined && grants(new Set([have]), wide))));
+  return by ? (titles.get(by) ?? null) : null;
+}
+
+/** What a role allows, by subject, without what a wider permission of it covers. */
+function allowed(role: RoleRow, catalogue: PermissionRow[], titles: ReadonlyMap<string, string>): {group: string; titles: string[]}[] {
+  const out: {group: string; titles: string[]}[] = [];
+  for (const p of catalogue) {
+    if (!USED.has(p.codename) || !role.permissions.includes(p.codename) || widerOf(p.codename, role.permissions, titles)) continue;
+    const group = out.find(g => g.group === p.group);
+    if (group) group.titles.push(p.title);
+    else out.push({group: p.group, titles: [p.title]});
+  }
+  return out;
+}
 
 /**
  * `/roles` (site:role:read): what each role allows. Editing needs
@@ -58,6 +89,7 @@ export function Roles() {
   const me = useMe();
   const canEdit = Boolean(me.data?.abilities.editRoles);
   const canChangePeople = Boolean(me.data?.abilities.updateUsers);
+  const mayGive = useMayGive();
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -75,8 +107,8 @@ export function Roles() {
   const askDelete = async (role: RoleRow) => {
     const done = await confirm({
       title: `Delete the “${role.name}” role?`,
-      body: 'Everyone who has it loses what it allowed at once, and this cannot be undone.',
-      confirmLabel: 'Remove from everyone and delete',
+      body: `${role.members?.count ? 'Everyone who has it loses what it allowed at once, and open' : 'Open'} invitations to it stop working. This can’t be undone.`,
+      confirmLabel: 'Delete role',
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(role.slug),
     });
@@ -84,10 +116,10 @@ export function Roles() {
   };
 
   return (
-    <div className="app-page app-page-medium screen-roles">
+    <div className="app-page screen-roles">
       <PageHeader
         title="Roles"
-        description="A role is a set of permissions. Give roles to people on the Users screen."
+        description="What each role lets people do, and who has it."
         actions={
           canEdit && (
             <Button icon="plus" onClick={() => setEditing('new')}>
@@ -126,6 +158,9 @@ export function Roles() {
         <div className="grid-2 roles-grid">
           {roles.data.roles.map(role => {
             const fixed = role.slug === OWNER;
+            const text = roleText(role);
+            const groups = allowed(role, catalogue.data?.permissions ?? [], titles);
+            const mine = mayGive(role.permissions);
             const busy = remove.isPending && remove.variables === role.slug;
             return (
               <Card
@@ -134,32 +169,28 @@ export function Roles() {
                 title={
                   <span className="roles-title">
                     {role.name}
-                    {fixed ? (
-                      <Badge tone="brand" icon="lock">
-                        Fixed
-                      </Badge>
-                    ) : (
-                      role.isSystem && <Badge>Built-in</Badge>
-                    )}
+                    {role.isSystem && <Badge>Built-in</Badge>}
                   </span>
                 }
-                description={<code>{role.slug}</code>}
+                description={text || undefined}
                 footer={
                   role.members && (
                     <div className="roles-footer">
                       <p className="roles-members">
                         <Icon name="users" size={14} />
-                        {role.members.count === 0
-                          ? 'Nobody has this role yet'
-                          : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
+                        {fixed
+                          ? 'Whoever opens this with “View as admin”'
+                          : role.members.count === 0
+                            ? 'Nobody has this role yet'
+                            : `${role.members.count}${role.members.more ? '+' : ''} ${role.members.count === 1 && !role.members.more ? 'person' : 'people'}`}
                       </p>
                       {!fixed && (
                         <Button
                           variant="ghost"
                           size="sm"
-                          icon={canChangePeople ? 'user-plus' : 'users'}
+                          aria-label={`${canChangePeople && mine ? 'Manage people' : 'See people'} with the ${role.name} role`}
                           onClick={() => setPeople(role)}>
-                          {canChangePeople ? 'Invite & assign' : 'People'}
+                          {canChangePeople && mine ? 'Manage people' : 'See people'}
                         </Button>
                       )}
                     </div>
@@ -167,6 +198,7 @@ export function Roles() {
                 }
                 actions={
                   canEdit &&
+                  mine &&
                   !fixed && (
                     <Menu
                       label={`Actions for the ${role.name} role`}
@@ -189,23 +221,21 @@ export function Roles() {
                   )
                 }>
                 <div className="roles-body" aria-busy={busy || undefined}>
-                  {role.description && (
-                    <p className="roles-description">{role.description}</p>
-                  )}
-                  {fixed ? (
-                    <p className="muted">
-                      Everything, always. The owner role cannot be changed.
-                    </p>
-                  ) : role.permissions.length ? (
-                    <span className="badges roles-permissions">
-                      {role.permissions.map(codename => (
-                        <span key={codename} title={codename}>
-                          <Badge>{titles.get(codename) ?? codename}</Badge>
-                        </span>
+                  {fixed ? null : catalogue.error ? (
+                    <ErrorNote error={catalogue.error} />
+                  ) : catalogue.isPending ? (
+                    <LoadingBlock rows={2} />
+                  ) : groups.length ? (
+                    <dl className="roles-allows">
+                      {groups.map(g => (
+                        <div key={g.group}>
+                          <dt>{g.group}</dt>
+                          <dd>{g.titles.join(', ')}</dd>
+                        </div>
                       ))}
-                    </span>
+                    </dl>
                   ) : (
-                    <p className="muted">Signed in, nothing more.</p>
+                    <p className="muted">Nothing in this dashboard besides their own account.</p>
                   )}
                 </div>
               </Card>
@@ -218,7 +248,7 @@ export function Roles() {
         <RolePeople
           key={people.slug}
           role={people}
-          canChange={canChangePeople}
+          canChange={canChangePeople && mayGive(people.permissions)}
           onClose={() => setPeople(null)}
         />
       )}
@@ -269,7 +299,7 @@ function RoleForm({
     {
       slug: role?.slug ?? '',
       name: role?.name ?? '',
-      description: role?.description ?? '',
+      description: role ? roleText(role) : '',
     },
     ROLE_RULES
   );
@@ -294,7 +324,13 @@ function RoleForm({
     },
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
-  const groups = [...new Set(catalogue.map(p => p.group))];
+  const mayGive = useMayGive();
+  const known = catalogue.filter(p => USED.has(p.codename));
+  const titles = new Map(known.map(p => [p.codename, p.title]));
+  const groups = [...new Set(known.map(p => p.group))];
+  const same = (a: readonly string[], b: readonly string[]) => [...a].sort().join() === [...b].sort().join();
+  const changed =
+    !role || form.values.name.trim() !== role.name || form.values.description.trim() !== roleText(role) || !same(picked, role.permissions);
   const fieldErrors = save.error instanceof ApiError ? save.error.fields : {};
   const onField = ['slug', 'name', 'description'].some(name => fieldErrors[name]);
 
@@ -304,15 +340,15 @@ function RoleForm({
       onClose={onClose}
       dismissible={!save.isPending}
       title={role ? `Edit ${role.name}` : 'New role'}
-      description="You can only give a role permissions you hold yourself."
+      description="Tick what people with this role may do."
       onSubmit={form.submit(values => save.mutate(values))}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-            {role ? 'Save changes' : 'Create role'}
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!changed || !catalogue.length}>
+            {role ? 'Save role' : 'Create role'}
           </Button>
         </>
       }>
@@ -335,24 +371,28 @@ function RoleForm({
           groups.map(group => (
             <fieldset className="checkbox-group" key={group}>
               <legend>{group}</legend>
-              {catalogue
+              {known
                 .filter(p => p.group === group)
-                .map(permission => (
-                  <Checkbox
-                    key={permission.codename}
-                    label={permission.title}
-                    description={permission.description ?? undefined}
-                    checked={picked.includes(permission.codename)}
-                    disabled={save.isPending}
-                    onChange={checked =>
-                      setPicked(current =>
-                        checked
-                          ? [...current, permission.codename]
-                          : current.filter(codename => codename !== permission.codename)
-                      )
-                    }
-                  />
-                ))}
+                .map(permission => {
+                  const wider = widerOf(permission.codename, picked, titles);
+                  const mine = mayGive([permission.codename]);
+                  return (
+                    <Checkbox
+                      key={permission.codename}
+                      label={permission.title}
+                      description={wider ? `Comes with “${wider}”.` : mine ? (permission.description ?? undefined) : 'You can’t give this: you don’t have it yourself.'}
+                      checked={wider !== null || picked.includes(permission.codename)}
+                      disabled={save.isPending || wider !== null || !mine}
+                      onChange={checked =>
+                        setPicked(current =>
+                          checked
+                            ? [...current, permission.codename]
+                            : current.filter(codename => codename !== permission.codename)
+                        )
+                      }
+                    />
+                  );
+                })}
             </fieldset>
           ))
         )}

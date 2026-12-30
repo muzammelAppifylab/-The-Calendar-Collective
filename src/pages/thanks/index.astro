@@ -34,14 +34,20 @@ type Answer = {
 };
 
 const id = Astro.url.searchParams.get('checkout') ?? '';
-const [{site, viewer}, found, settings] = await Promise.all([
+const [{site, viewer}, answer, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
-  id ? read<Answer>(backend(Astro.request).checkout[':id'].$get({param: {id}})) : Promise.resolve(null),
+  id ? backend(Astro.request).checkout[':id'].$get({param: {id}}).catch(() => null) : Promise.resolve(undefined),
   read<{settings: BookingSettings}>(backend(Astro.request)['booking-settings'].$get()).catch(() => null),
 ]);
+const found = answer?.ok ? await read<Answer>(Promise.resolve(answer)) : null;
+/** The payment is there, or may be: it just can't be read now. */
+const down = answer !== undefined && !found && (!answer || answer.ok || answer.status >= 500);
 const checkout = found?.checkout ?? null;
 const booking = found?.booking ?? null;
-if (!checkout) Astro.response.status = 404;
+// A membership is shown where it is kept, with its Cancel.
+if (checkout?.status === 'paid' && checkout.subscription && viewer.state === 'user') return Astro.redirect(`/memberships/?checkout=${encodeURIComponent(checkout.id)}`, 303);
+if (!checkout) Astro.response.status = down ? 503 : 404;
+if (down) Astro.response.headers.set('Retry-After', '60');
 allowMap(Astro.csp, booking ? [booking.location] : []);
 const state = paymentState(checkout, booking);
 const language = pageLanguage(Astro.request, settings?.settings);
@@ -56,6 +62,7 @@ const tag = language.lang === 'en' ? undefined : t.tag;
     booking={booking}
     language={language}
     amount={checkout ? formatMoney(checkout.amountCents, checkout.currency, tag) : ''}
+    down={down}
     renewsOn={formatDate(checkout?.subscription?.currentPeriodEnd ?? null, tag)}
   />
 </Base>

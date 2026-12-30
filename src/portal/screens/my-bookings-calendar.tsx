@@ -5,7 +5,7 @@ import type {MyBooking} from '../../lib/booking';
 import {BOOKING_STATUS, BookingStatusBadge, formatDay, formatTime, formatTimeRange, localDateKey} from '../booking-shared';
 import {addDays, calendarTitle, startOfDay, stepAnchor, visibleDays, visibleRange} from '../calendar-dates';
 import {bookingSettingsQuery, browserTimeZone, myCalendarQuery} from '../queries';
-import {Button, Card, DefinitionList, Drawer, ErrorNote, IconButton, LoadingBlock, Notice} from '../ui';
+import {Button, Card, DefinitionList, Drawer, ErrorNote, IconButton, LoadingBlock, Notice, Toolbar} from '../ui';
 
 /** Bookings a cell shows before "+N more", and dots on a phone. */
 const CHIPS = 3;
@@ -16,7 +16,13 @@ const weekdayLong = new Intl.DateTimeFormat(undefined, {weekday: 'long'});
 const dayLong = new Intl.DateTimeFormat(undefined, {weekday: 'long', day: 'numeric', month: 'long'});
 
 const countOf = (n: number) => `${n} booking${n === 1 ? '' : 's'}`;
-const describe = (b: MyBooking) => `${formatTimeRange(b.startsAt, b.endsAt)}, ${b.appointment.title}${b.host ? ` with ${b.host}` : ''}, ${BOOKING_STATUS[b.status]?.label ?? b.status}`;
+
+/** When, with every time a request offers. */
+export const whenOf = (b: MyBooking) => {
+  const length = new Date(b.endsAt).getTime() - new Date(b.startsAt).getTime();
+  return (b.offers?.length ? b.offers : [b.startsAt]).map(start => `${formatDay(start)}, ${formatTimeRange(start, new Date(new Date(start).getTime() + length).toISOString())}`).join(' or ');
+};
+const describe = (b: MyBooking) => `${b.offers?.length ? whenOf(b) : formatTimeRange(b.startsAt, b.endsAt)}, ${b.appointment.title}${b.host ? ` with ${b.host}` : ''}, ${BOOKING_STATUS[b.status]?.label ?? b.status}`;
 
 /**
  * `/dashboard/my-bookings?view=calendar`: the signed-in person's own bookings on a month, in their browser's zone,
@@ -24,18 +30,26 @@ const describe = (b: MyBooking) => `${formatTimeRange(b.startsAt, b.endsAt)}, ${
  * it with the same buttons. One request per month shown.
  */
 export function MyBookingsCalendar({
+  chosen,
+  setChosen,
   row,
   actions,
   whereOf,
+  costOf,
   joinError,
+  layouts,
 }: {
+  /** The chosen day: it decides the month too. */
+  chosen: Date;
+  setChosen: (day: Date | ((day: Date) => Date)) => void;
   row: (b: MyBooking) => ReactNode;
   actions: (b: MyBooking) => ReactNode;
-  whereOf: (b: MyBooking) => string;
+  whereOf: (b: MyBooking) => ReactNode;
+  costOf: (b: MyBooking) => string | null;
   joinError: Error | null;
+  /** The List / Calendar switch, at the end of the toolbar. */
+  layouts: ReactNode;
 }) {
-  // The chosen day decides the month too.
-  const [chosen, setChosen] = useState(() => startOfDay(new Date()));
   const [openId, setOpenId] = useState<number | null>(null);
   const settings = useQuery(bookingSettingsQuery);
   const weekStartsOn = settings.data?.settings.weekStartsOn ?? 1;
@@ -64,13 +78,9 @@ export function MyBookingsCalendar({
   const today = startOfDay(new Date());
   const todayKey = localDateKey(today);
   const chosenKey = localDateKey(chosen);
-  /** Another month opens on today when it holds it, else on its first day. */
   const step = (by: 1 | -1) => {
     setOpenId(null);
-    setChosen(day => {
-      const first = stepAnchor('month', day, by);
-      return first.getMonth() === today.getMonth() && first.getFullYear() === today.getFullYear() ? today : first;
-    });
+    setChosen(day => stepAnchor('month', day, by));
   };
 
   const items = query.data?.items ?? [];
@@ -86,12 +96,18 @@ export function MyBookingsCalendar({
   const ofDay = byDay.get(chosenKey) ?? [];
   // Read from the answer, so it follows a cancel or a move.
   const open = items.find(b => b.id === openId);
+  // Another month's bookings are on show until this one's are here.
+  const loading = query.isPlaceholderData;
+  const gone = openId !== null && !open && !loading && !query.isPending;
+  // Not on these weeks any more: it doesn't open again by itself when they come back.
+  useEffect(() => {
+    if (gone) setOpenId(null);
+  }, [gone]);
+  const howMany = (n: number) => (n || !loading ? countOf(n) : 'loading');
 
-  if (query.error && !query.data) return <ErrorNote error={query.error} />;
-  if (settings.isPending || query.isPending) return <LoadingBlock rows={6} />;
   return (
     <section className="cal cal-mine" aria-label="Your bookings by month" aria-busy={query.isFetching || undefined}>
-      <div className="cal-toolbar">
+      <Toolbar label="Month" end={layouts}>
         <div className="cal-nav">
           <Button variant="secondary" size="sm" onClick={() => {
               setOpenId(null);
@@ -105,14 +121,25 @@ export function MyBookingsCalendar({
             {calendarTitle('month', chosen)}
           </h3>
         </div>
-      </div>
+      </Toolbar>
       {query.data?.truncated && (
         <Notice tone="warning" title="Too many bookings to show at once">
           Only the first ones of these weeks are on the calendar. The list has them all.
         </Notice>
       )}
-      {query.error && <ErrorNote error={query.error} />}
-
+      {query.error && (
+        <Notice
+          tone="danger"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => void query.refetch()} pending={query.isFetching} pendingLabel="Trying…">
+              Try again
+            </Button>
+          }>
+          {query.error.message}
+        </Notice>
+      )}
+      {settings.isPending || query.isPending ? <LoadingBlock rows={6} /> : query.data && (
+        <>
       <div className="cal-month-wrap">
         <table className="cal-month">
           <thead>
@@ -142,7 +169,7 @@ export function MyBookingsCalendar({
                         aria-pressed={isChosen}
                         // One stop for Tab; the arrow keys go from day to day.
                         tabIndex={isChosen ? 0 : -1}
-                        aria-label={`${dayLong.format(day)}${key === todayKey ? ' (today)' : ''}: ${countOf(list.length)}`}
+                        aria-label={`${dayLong.format(day)}${key === todayKey ? ' (today)' : ''}: ${howMany(list.length)}`}
                         onKeyDown={onDayKey}
                         onClick={() => setChosen(day)}>
                         {day.getDate()}
@@ -180,7 +207,7 @@ export function MyBookingsCalendar({
       </div>
 
       <h3 className="cal-day-title" aria-live="polite">
-        {`${dayLong.format(chosen)}: ${ofDay.length ? countOf(ofDay.length) : 'no bookings'}`}
+        {`${dayLong.format(chosen)}: ${ofDay.length ? countOf(ofDay.length) : loading ? 'Loading…' : 'no bookings'}`}
       </h3>
       {joinError && !open && <ErrorNote error={joinError} />}
       {ofDay.length > 0 && (
@@ -190,15 +217,18 @@ export function MyBookingsCalendar({
           </ul>
         </Card>
       )}
+        </>
+      )}
 
       {open && (
-        <Drawer open onClose={() => setOpenId(null)} title={open.appointment.title} description={`${formatDay(open.startsAt)}, ${formatTimeRange(open.startsAt, open.endsAt)}`}>
+        <Drawer open onClose={() => setOpenId(null)} title={open.appointment.title} description={whenOf(open)}>
           <div className="form-stack">
             <DefinitionList
               items={[
                 {label: 'Status', value: <BookingStatusBadge status={open.status} />},
                 ...(open.host ? [{label: 'With', value: open.host}] : []),
                 {label: 'Where', value: whereOf(open)},
+                ...(costOf(open) ? [{label: 'Price', value: costOf(open)}] : []),
               ]}
             />
             {joinError && <ErrorNote error={joinError} />}

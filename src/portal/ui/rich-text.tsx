@@ -1,6 +1,7 @@
 import {type KeyboardEvent, type ReactNode, type TextareaHTMLAttributes, useRef, useState} from 'react';
 
-import {type Edited, type Inline, LINK_ATTRS, linkAddress, parseRich, putLink, SHOWN_PARAGRAPHS, toggleList, toggleMark} from '../../lib/rich-text';
+import {languageOf} from '../../lib/i18n/languages';
+import {dropLink, type Edited, enterInList, type Inline, LINK_ATTRS, linkAddress, linkAt, linkProblem, parseRich, putLink, refusedLink, toggleList, toggleMark} from '../../lib/rich-text';
 import {Button, IconButton} from './button';
 import {Field} from './form';
 import type {IconName} from './icon';
@@ -12,14 +13,14 @@ const inline = (nodes: readonly Inline[]): ReactNode[] =>
     return n.type === 'bold' ? <strong key={i}>{inline(n.children)}</strong> : <em key={i}>{inline(n.children)}</em>;
   });
 
-/** A text with the little formatting of `src/lib/rich-text.ts`, as a booking page shows it. */
-export function FormattedText({text}: {text: string}) {
+/** A text with the little formatting of `src/lib/rich-text.ts`, as a page for clients shows it. `lang`: what it is written in, when that is known. */
+export function FormattedText({text, lang}: {text: string; lang?: string}) {
   return (
-    <div className="rich-text">
-      {parseRich(text, SHOWN_PARAGRAPHS).map((b, i) => {
+    <div className="rich-text" lang={lang} dir={lang ? languageOf(lang as Parameters<typeof languageOf>[0]).dir : 'auto'}>
+      {parseRich(text).map((b, i) => {
         if (b.type === 'text') return <p key={i}>{inline(b.children)}</p>;
         const items = b.items.map((item, k) => <li key={k}>{inline(item)}</li>);
-        return b.ordered ? <ol key={i}>{items}</ol> : <ul key={i}>{items}</ul>;
+        return b.ordered ? <ol key={i} start={b.start}>{items}</ol> : <ul key={i}>{items}</ul>;
       })}
     </div>
   );
@@ -37,16 +38,18 @@ const TOOLS: {tool: Tool; icon: IconName; label: string; key?: string}[] = [
 /**
  * A textarea with Bold, Italic, List, Numbered list and Link above it, and what clients will see under it. Spread
  * `form.field(name)` into it as into a `<textarea>`. Its value stays plain text (`src/lib/rich-text.ts`). The buttons are one
- * stop for the Tab key, the arrow keys go between them; Ctrl or ⌘ with B, I and K work while typing.
+ * stop for the Tab key, the arrow keys go between them; Ctrl or ⌘ with B, I and K work while typing, and
+ * Enter goes on with a list.
  */
 export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTextAreaElement> & {id: string; value: string; onChange: (event: {target: {value: string}}) => void; ref?: (node: HTMLElement | null) => void}) {
   const {id, value, onChange, disabled} = props;
   const area = useRef<HTMLTextAreaElement | null>(null);
   const [current, setCurrent] = useState(0);
-  /** What was selected when Link was pressed, while its address is asked for. */
-  const [linking, setLinking] = useState<{start: number; end: number} | null>(null);
+  /** What was selected when Link was pressed, while its address is asked for. `was`: it is in a link already. */
+  const [linking, setLinking] = useState<{start: number; end: number; was: boolean} | null>(null);
   const [address, setAddress] = useState('');
   const [wrong, setWrong] = useState(false);
+  const refused = refusedLink(value);
 
   /** Puts the edit in the box as if it was typed, so Undo takes it back. */
   const apply = (next: Edited) => {
@@ -70,9 +73,10 @@ export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTe
     if (!node || node.disabled || node.readOnly) return;
     const now = {text: node.value, start: node.selectionStart, end: node.selectionEnd};
     if (tool === 'link') {
-      setAddress('');
+      const link = linkAt(now);
+      setAddress(link?.address.replace(/^mailto:/i, '') ?? '');
       setWrong(false);
-      setLinking(linking ? null : {start: now.start, end: now.end});
+      setLinking(linking ? null : {start: now.start, end: now.end, was: link !== null});
     } else apply(tool === 'list' || tool === 'numbers' ? toggleList(now, tool === 'numbers') : toggleMark(now, tool, `${tool} text`));
   };
 
@@ -122,7 +126,7 @@ export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTe
       </div>
       {linking && (
         <div className="rich-link">
-          <Field id={`${id}-link`} label="Link address" error={wrong ? 'Type a web address, like https://example.com, or an email address.' : undefined}>
+          <Field id={`${id}-link`} label="Link address" error={wrong ? linkProblem(address) : undefined}>
             <input
               id={`${id}-link`}
               value={address}
@@ -148,8 +152,19 @@ export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTe
           </Field>
           <div className="rich-link-actions">
             <Button size="sm" variant="secondary" onClick={addLink}>
-              Add link
+              {linking.was ? 'Change link' : 'Add link'}
             </Button>
+            {linking.was && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setLinking(null);
+                  apply(dropLink({text: value, ...linking}));
+                }}>
+                Remove link
+              </Button>
+            )}
             <Button size="sm" variant="ghost" onClick={stopLinking}>
               Cancel
             </Button>
@@ -163,6 +178,14 @@ export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTe
           ref?.(node);
         }}
         onKeyDown={event => {
+          if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.nativeEvent.isComposing) {
+            const node = event.currentTarget;
+            const next = enterInList({text: node.value, start: node.selectionStart, end: node.selectionEnd});
+            if (!next || (node.maxLength >= 0 && next.text.length > node.maxLength)) return;
+            event.preventDefault();
+            apply(next);
+            return;
+          }
           if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
           const tool = TOOLS.find(t => t.key === event.key.toLowerCase());
           if (!tool) return;
@@ -171,9 +194,10 @@ export function FormattedTextarea({ref, ...props}: TextareaHTMLAttributes<HTMLTe
         }}
       />
       {value.trim() && (
-        <div className="rich-preview" role="group" aria-label="Preview" lang={props.lang} dir={props.dir}>
+        <div className="rich-preview" role="group" aria-label="Preview">
           <p className="rich-preview-label">Clients see</p>
-          <FormattedText text={value} />
+          <FormattedText text={value} lang={props.lang} />
+          {refused && <p className="field-error">{`The link to ${refused} doesn’t work, so clients see it as you typed it. ${linkProblem(refused)}`}</p>}
         </div>
       )}
     </div>

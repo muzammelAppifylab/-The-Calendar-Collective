@@ -1,7 +1,7 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
 import '../../src/server/background';
-import {mapFrameUrl, mapsLink, parsePin, pinText} from '../../src/lib/map-pin';
+import {mapFrameUrl, mapsLink, parsePin, pinInDoubt, pinText} from '../../src/lib/map-pin';
 import {app} from '../../src/server/app';
 import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
@@ -28,7 +28,10 @@ describe('parsePin', () => {
   it.each([
     ['https://maps.app.goo.gl/AbCdEf123', 'short'],
     ['https://goo.gl/maps/AbC', 'short'],
+    ['https://share.google/AbCdEf', 'short'],
     ['https://osm.org/go/euu4oZ', 'short'],
+    [`51°61'0"N 0°7'0"W`, 'unknown'],
+    [`95°0'0"N 0°7'0"W`, 'range'],
     ['https://www.google.com/maps?cid=123', 'none'],
     ['https://www.google.com/maps/dir/A/B/@51.5,-0.1,12z', 'none'],
     ['https://www.google.com/maps/search/cafe/@51.5,-0.1,12z', 'none'],
@@ -42,6 +45,24 @@ describe('parsePin', () => {
     ['javascript:alert(1)', 'unknown'],
     [`51.5, ${'1'.repeat(3000)}`, 'unknown'],
   ])('refuses %s', (text, problem) => expect(parsePin(text)).toEqual({problem}));
+
+  it.each([
+    [`51°30'12.1"N 0°07'39.5"W`, 51.503361, -0.127639],
+    ['51°30′12.1″N, 0°07′39.5″W', 51.503361, -0.127639],
+    [`33°52'S 151°12.5'E`, -33.866667, 151.208333],
+    ['51.50335° N, 0.12764° W', 51.50335, -0.12764],
+    ['51° N, 5° E', 51, 5],
+    ['https://www.google.com/maps/place/51%C2%B030%2712.1%22N+0%C2%B007%2739.5%22W/@51.4,-0.2,17z', 51.503361, -0.127639],
+  ])('reads degrees: %s', (text, lat, lng) => expect(parsePin(text)).toEqual({pin: {lat, lng}}));
+
+  it('an address changed under its pin is asked about', () => {
+    const place = {value: '1 High Street', pin: '51.5, -0.1', pinFor: '1 High Street'};
+    expect(pinInDoubt(place)).toBe(false);
+    expect(pinInDoubt({...place, value: ' 1 high  street '})).toBe(false);
+    expect(pinInDoubt({...place, value: '2 New Road'})).toBe(true);
+    expect(pinInDoubt({...place, value: '2 New Road', pin: ''})).toBe(false);
+    expect(pinInDoubt({...place, value: '2 New Road', pinFor: ''})).toBe(false);
+  });
 
   it('writes a pin so that it reads back, tiny numbers too, and makes its links', () => {
     for (const pin of [eye, {lat: 0.000001, lng: -0.000001}, {lat: 0, lng: 180}, {lat: -90, lng: 10}]) expect(parsePin(pinText(pin))).toEqual({pin});
@@ -148,6 +169,30 @@ describe.skipIf(!DATABASE_URL)('map pins (integration, real Postgres)', () => {
     await expect(row(1, null)).rejects.toThrow();
     await expect(row(1, 181)).rejects.toThrow();
     await expect(row(1, 1, 'LINK')).rejects.toThrow();
+  });
+
+  const MAP = 'https://www.google.com/maps/search/?api=1&query=51.50335%2C-0.12764';
+  const mailsTo = (hour: number) => emails.filter(e => e.to === `maria${hour}@example.test`);
+
+  it('the client’s emails have a link to the map under the address; the host’s don’t, nor does an address without a pin', async () => {
+    const {id} = await make();
+    // Untouched words of ours, and the address in the middle of a sentence.
+    for (const body of ['When: {{when}}\n{{location}}', 'Come to us ({{location}}) in time.'])
+      expect((await owner.post('/site-api/automations', {appointmentId: id, trigger: 'booked', offsetMin: 0, recipient: 'guest', subject: body.startsWith('When') ? 'Line {{location}}' : 'Middle', body})).status).toBe(201);
+    await book(10);
+    const confirmed = mailsTo(10).find(e => e.subject === 'Confirmed: Intro call')!;
+    expect(confirmed.text).toContain(`Where: 1 Example Street, London\nOpen in maps: ${MAP}`);
+    const line = mailsTo(10).find(e => e.subject?.startsWith('Line'))!;
+    expect(line.subject).toBe('Line Where: 1 Example Street, London');
+    expect(line.text).toContain(`Where: 1 Example Street, London\nOpen in maps: ${MAP}`);
+    expect(line.sent!.html).toContain('{{location}}<br>{{location_map}}');
+    expect(mailsTo(10).find(e => e.subject === 'Middle')!.text).not.toContain('maps');
+    for (const other of emails.filter(e => e.to !== 'maria10@example.test')) expect(other.text ?? '').not.toContain('google.com/maps');
+
+    expect((await patch(id, {locations: [PLACE]})).status).toBe(200);
+    await book(12);
+    expect(mailsTo(12).length).toBeGreaterThan(1);
+    for (const mail of mailsTo(12)) expect(mail.text ?? '').not.toContain('Open in maps');
   });
 
   it('nobody else sets it', async () => {

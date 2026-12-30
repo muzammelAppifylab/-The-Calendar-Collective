@@ -108,8 +108,10 @@ export interface PackageOffer {
   validFor: number;
   validUnit: ValidUnit;
   price: Money;
-  /** The services it covers that can be booked now; `slug` null = only with its own link. */
-  services: {title: string; texts?: OwnTexts; slug: string | null}[];
+  /** The live services it covers, at least one of them taking bookings now (`paused`: not this one); `slug` null = only with its own link. */
+  services: {title: string; texts?: OwnTexts; slug: string | null; paused: boolean}[];
+  /** Every one of them is only for members: of which memberships (names, and keys to join with). */
+  members?: {plans: string[]; keys: string[]};
 }
 
 /** One of the viewer's own packages. */
@@ -149,6 +151,8 @@ export interface PackageAdmin extends PackageInput {
   id: number;
   price: Money | null;
   services: {id: number; title: string}[];
+  /** None of its services takes bookings now (paused, or a draft): it isn't shown or sold until one does. */
+  closed: boolean;
   /** How many were bought (and not refunded). */
   sold: number;
   /** Somebody bought it, or is paying for it: what it holds stays as it is. */

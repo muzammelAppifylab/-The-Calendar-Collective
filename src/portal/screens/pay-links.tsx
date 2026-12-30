@@ -8,19 +8,25 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatMoney, formatWhen, localDateKey} from '../booking-shared';
 import {payLinkQuery, payLinksQuery, salePricesQuery} from '../queries';
-import {when} from '../shared';
-import {Badge, Button, buttonClass, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Select, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FilterSelect, LoadingBlock, LoadMore, Menu, type MenuItem, Select, Toolbar, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * Payment links (the "Payment links" tab of Payments, `/site-api/pay-links`): a page a client pays on for something that
  * isn't a booking. `NewPayLink` is also opened from a contact.
  */
 
+/** "Dec 30, 2026": a day, in the reader's own way of writing it. */
+export const dayText = (iso: string) => new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 export const moneyText = (m: Money | null) => (m ? formatMoney(m.amountMinor, m.currency) : 'Not for sale now');
 const TONES = {open: 'info', paid: 'success', refunded: 'neutral', stopped: 'neutral', expired: 'warning'} as const;
 const FILTER_LABELS: Record<PayLinkFilter, string> = {open: 'To be paid', paid: 'Paid', refund: 'Refund owed'};
 
-const stateText = (link: PayLinkRow) => (link.reusable && link.paid ? `Paid ${link.paid} ${link.paid === 1 ? 'time' : 'times'}` : PAY_LINK_WORDS[link.state]);
+/** One that many people pay says how often; stopped or run out, that as well. */
+const stateText = (link: PayLinkRow) => {
+  if (!link.reusable || !link.paid) return PAY_LINK_WORDS[link.state];
+  const times = `${link.paid} ${link.paid === 1 ? 'time' : 'times'}`;
+  return link.state === 'open' ? `Paid ${times}` : `${PAY_LINK_WORDS[link.state]}, paid ${times}`;
+};
 
 /** The prices for sale, as a choice (also of a package). Takes what `form.field()` gives. */
 export function PriceSelect(props: Omit<ComponentProps<typeof Select>, 'options'>) {
@@ -30,7 +36,7 @@ export function PriceSelect(props: Omit<ComponentProps<typeof Select>, 'options'
     <Select
       {...props}
       disabled={prices.isPending}
-      options={[{value: '', label: prices.isPending ? 'Loading…' : prices.error ? 'The prices could not load' : 'Choose a price'}, ...list.map(p => ({value: p.key, label: `${p.name} · ${formatMoney(p.amountCents, p.currency)}`}))]}
+      options={[{value: '', label: prices.isPending ? 'Loading…' : prices.error ? 'The prices could not load' : list.length ? 'Choose a price' : 'No prices yet'}, ...list.map(p => ({value: p.key, label: `${p.name} · ${formatMoney(p.amountCents, p.currency)}`}))]}
     />
   );
 }
@@ -88,6 +94,29 @@ const useCopyLink = () => {
     else toast.danger('Copy did not work. Select the link and copy it.');
   };
 };
+
+/** Stop a link (asked first), or let it be paid again. */
+function useStopLink() {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const stop = useMutation({
+    mutationFn: ({id, stopped}: {id: number; stopped: boolean}) => bookingApi.stopPayLink(id, stopped),
+    onSuccess: (_answer, {stopped}) => {
+      toast.success(stopped ? 'Link stopped.' : 'Link turned on.');
+      return queryClient.invalidateQueries({queryKey: ['pay-links']});
+    },
+  });
+  const askStop = (id: number) =>
+    void confirm({
+      title: 'Stop this payment link?',
+      body: 'Nobody can pay with it any more. What was paid stays paid, and you can turn it on again.',
+      confirmLabel: 'Stop link',
+      pendingLabel: 'Stopping…',
+      action: () => stop.mutateAsync({id, stopped: true}),
+    });
+  return {stop, askStop};
+}
 
 /** "New payment link". `person`: for this contact (their address is found by the server). */
 export function NewPayLink({open, person, onClose, onMade}: {open: boolean; person?: {id: string; name: string}; onClose: () => void; onMade: (id: number) => void}) {
@@ -150,7 +179,7 @@ export function NewPayLink({open, person, onClose, onMade}: {open: boolean; pers
         <Field id="f-title" label="What is it for?" hint="The client sees this, like “Logo design, second half”." error={form.error('title')}>
           <input {...form.field('title')} maxLength={L.title} />
         </Field>
-        <Field id="f-priceKey" label="Price" hint="You choose one of your prices. Another amount needs its own price first." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price" hint="Another amount needs its own price first." error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <p>
@@ -177,7 +206,6 @@ export function NewPayLink({open, person, onClose, onMade}: {open: boolean; pers
 export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canManage: boolean; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const confirm = useConfirm();
   const copy = useCopyLink();
   const {data, error} = useQuery({...payLinkQuery(id ?? 0), enabled: id !== null});
   const saved = () => queryClient.invalidateQueries({queryKey: ['pay-links']});
@@ -188,21 +216,13 @@ export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canM
       return saved();
     },
   });
-  const stop = useMutation({mutationFn: (stopped: boolean) => bookingApi.stopPayLink(id!, stopped), onSuccess: saved});
+  const {stop, askStop} = useStopLink();
   const link = data?.link;
   const close = () => {
     send.reset();
     stop.reset();
     onClose();
   };
-  const askStop = () =>
-    void confirm({
-      title: 'Stop this payment link?',
-      body: 'Nobody can pay with it any more. What was paid stays paid, and you can turn it on again.',
-      confirmLabel: 'Stop link',
-      pendingLabel: 'Stopping…',
-      action: () => stop.mutateAsync(true),
-    });
   return (
     <Drawer
       open={id !== null}
@@ -232,11 +252,11 @@ export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canM
             actions={
               canManage && (link.state === 'open' || link.state === 'stopped') ? (
                 link.state === 'open' ? (
-                  <Button size="sm" variant="secondary" onClick={askStop}>
+                  <Button size="sm" variant="secondary" onClick={() => askStop(link.id)}>
                     Stop
                   </Button>
                 ) : (
-                  <Button size="sm" variant="secondary" pending={stop.isPending} onClick={() => stop.mutate(false)}>
+                  <Button size="sm" variant="secondary" pending={stop.isPending} pendingLabel="Turning on…" onClick={() => stop.mutate({id: link.id, stopped: false})}>
                     Turn on again
                   </Button>
                 )
@@ -244,25 +264,21 @@ export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canM
             }>
             <DefinitionList
               items={[
-                {label: 'State', value: <Badge tone={TONES[link.state]}>{stateText(link)}</Badge>},
+                {label: 'Status', value: <Badge tone={TONES[link.state]}>{stateText(link)}</Badge>},
                 {label: 'Can be paid', value: link.reusable ? 'More than once' : 'Once'},
                 ...(link.email ? [{label: 'Client', value: link.email}] : []),
-                ...(link.validUntil ? [{label: 'Last day to pay', value: when(link.validUntil)}] : []),
+                ...(link.validUntil ? [{label: 'Last day to pay', value: dayText(link.validUntil)}] : []),
                 {label: 'Emailed', value: link.sentAt ? formatWhen(link.sentAt) : 'Not yet'},
               ]}
             />
           </Card>
           {link.path && link.state === 'open' && (
             <Card title="Link" description="Anyone with it can pay. It says nothing about the client.">
-              <div className="form-stack">
-                <Field id="f-pay-link" label="Address">
-                  <input id="f-pay-link" value={`${window.location.origin}${link.path}`} readOnly onFocus={event => event.currentTarget.select()} />
-                </Field>
-                <div>
-                  <Button size="sm" variant="secondary" icon="copy" onClick={() => void copy(link.path!)}>
-                    Copy link
-                  </Button>
-                </div>
+              <div className="copy-line field">
+                <input value={`${window.location.origin}${link.path}`} readOnly aria-label="Link" onFocus={event => event.currentTarget.select()} />
+                <Button variant="secondary" icon="copy" onClick={() => void copy(link.path!)}>
+                  Copy
+                </Button>
               </div>
             </Card>
           )}
@@ -277,19 +293,36 @@ export function PayLinkDrawer({id, canManage, onClose}: {id: number | null; canM
   );
 }
 
-export function PayLinksPanel({canManage}: {canManage: boolean}) {
+/** `making`: the header's "New payment link" was pressed. */
+export function PayLinksPanel({canManage, making, onMade}: {canManage: boolean; making: boolean; onMade: () => void}) {
   const [show, setShow] = useState<'' | PayLinkFilter>('');
   const [open, setOpen] = useState<number | null>(null);
-  const [making, setMaking] = useState(false);
+  const toast = useToast();
+  const copy = useCopyLink();
+  const {stop, askStop} = useStopLink();
   const query = useInfiniteQuery(payLinksQuery(show));
   const rows = query.data?.pages.flatMap(p => p.items);
+  const actionsOf = (l: PayLinkRow): MenuItem[] => [
+    {label: 'Open', icon: 'eye', onSelect: () => setOpen(l.id)},
+    ...(l.path && l.state === 'open' ? [{label: 'Copy link', icon: 'copy', onSelect: () => void copy(l.path!)} as const] : []),
+    ...(canManage && l.state === 'stopped' ? [{label: 'Turn on again', icon: 'refresh', onSelect: () => stop.mutate({id: l.id, stopped: false}, {onError: e => toast.danger(e.message)})} as const] : []),
+    ...(canManage && l.state === 'open' ? (['separator', {label: 'Stop link', icon: 'ban', danger: true, onSelect: () => askStop(l.id)}] as const) : []),
+  ];
   const columns: Column<PayLinkRow>[] = [
-    {key: 'title', header: 'For', cell: l => l.title},
+    {
+      key: 'title',
+      header: 'For',
+      cell: l => (
+        <button type="button" className="link-button cell-title" onClick={() => setOpen(l.id)}>
+          {l.title}
+        </button>
+      ),
+    },
     {key: 'client', header: 'Client', hideOnMobile: true, cell: l => l.email ?? 'Anyone with the link'},
     {key: 'price', header: 'Amount', width: 'shrink', cell: l => <span className="num">{moneyText(l.price)}</span>},
     {
       key: 'state',
-      header: 'State',
+      header: 'Status',
       width: 'shrink',
       cell: l => (
         <>
@@ -297,39 +330,26 @@ export function PayLinksPanel({canManage}: {canManage: boolean}) {
         </>
       ),
     },
-    {key: 'made', header: 'Made', width: 'shrink', hideOnMobile: true, cell: l => when(l.createdAt)},
+    {key: 'made', header: 'Made', width: 'shrink', hideOnMobile: true, cell: l => dayText(l.createdAt)},
     {
       key: 'actions',
       header: '',
       actions: true,
-      cell: l => (
-        <Button size="sm" variant="secondary" onClick={() => setOpen(l.id)}>
-          Open
-        </Button>
-      ),
+      cell: l => <Menu label={`Actions for “${l.title}”`} items={actionsOf(l)} />,
     },
   ];
   return (
-    <>
-      <Card
-        title="Payment links"
-        description="For work that isn’t a booking: make a link, send it, and see when it is paid."
-        actions={
-          canManage ? (
-            <Button size="sm" icon="plus" onClick={() => setMaking(true)}>
-              New payment link
-            </Button>
-          ) : undefined
-        }
-        flush>
-        <div className="toolbar card-body">
-          <Select
-            aria-label="Show"
-            value={show}
-            onChange={event => setShow(event.target.value as '' | PayLinkFilter)}
-            options={[{value: '', label: 'All links'}, ...PAY_LINK_FILTERS.map(f => ({value: f, label: FILTER_LABELS[f]}))]}
-          />
-        </div>
+    <div className="tab-stack">
+      <Toolbar filtered={show !== ''} onClear={() => setShow('')}>
+        <FilterSelect
+          label="Status"
+          icon="credit-card"
+          value={show}
+          onChange={value => setShow(value as '' | PayLinkFilter)}
+          options={[{value: '', label: 'All'}, ...PAY_LINK_FILTERS.map(f => ({value: f, label: FILTER_LABELS[f]}))]}
+        />
+      </Toolbar>
+      <Card flush>
         <DataTable
           caption="Payment links"
           columns={columns}
@@ -337,6 +357,7 @@ export function PayLinksPanel({canManage}: {canManage: boolean}) {
           rowKey={l => l.id}
           loading={query.isPending}
           error={query.error}
+          busyKey={stop.isPending ? stop.variables.id : null}
           empty={
             <EmptyState icon="link" title={show ? 'No links like this' : 'No payment links yet'}>
               {show ? 'Choose another filter.' : canManage ? 'Make one for a deposit, a product or any other work.' : 'The owner makes them here.'}
@@ -348,14 +369,14 @@ export function PayLinksPanel({canManage}: {canManage: boolean}) {
       {canManage && (
         <NewPayLink
           open={making}
-          onClose={() => setMaking(false)}
+          onClose={onMade}
           onMade={id => {
-            setMaking(false);
+            onMade();
             setOpen(id);
           }}
         />
       )}
       <PayLinkDrawer id={open} canManage={canManage} onClose={() => setOpen(null)} />
-    </>
+    </div>
   );
 }

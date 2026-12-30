@@ -65,7 +65,11 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
   const submit = form.submit(v => {
     if (made) return;
     const needs = VALUE[v.place as LocationKind];
-    if (needs && !v.value.trim()) return form.setServerErrors({value: needs.missing});
+    if (needs && !v.value.trim()) {
+      form.setServerErrors({value: needs.missing});
+      document.getElementById('f-value')?.focus();
+      return;
+    }
     make.mutate({
       title: v.title.trim(),
       durationMin: Number(v.durationMin),
@@ -118,7 +122,7 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
               {copied ? 'Copied' : 'Copy link'}
             </Button>
           </div>
-          <Notice>To see or delete it later, choose “One-off meetings” in the type list of this screen.</Notice>
+          <Notice>To see or delete it later, open “More filters” above the list and choose the kind “One-off meetings”.</Notice>
         </div>
       ) : (
         <div className="form-stack">
@@ -151,7 +155,7 @@ export function OneOffMeetingDrawer({open, onClose}: {open: boolean; onClose: ()
           <Field id="f-lastDay" label="Last day to book" error={form.error('lastDay')} hint="They choose a free time up to this day, in the host’s usual hours.">
             <input {...form.field('lastDay')} type="date" min={localDateKey(new Date())} max={localDateKey(addDays(new Date(), L.linkDays.max - 1))} />
           </Field>
-          {make.error && !(make.error instanceof ApiError && Object.keys(make.error.fields).length) && <ErrorNote error={make.error} />}
+          {make.error && !(make.error instanceof ApiError && Object.keys(make.error.fields).some(key => ['title', 'durationMin', 'hostId', 'lastDay'].includes(key) || (key.startsWith('location') && VALUE[place]))) && <ErrorNote error={make.error} />}
         </div>
       )}
     </Drawer>

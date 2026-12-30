@@ -306,9 +306,10 @@ export const webhookRoutes = new Hono()
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.WEBHOOK_MANAGE), withDb, async c => {
     const id = idOf(c.req.param('id'));
     // Its deliveries go with it (cascade): nothing more is sent to it.
-    const {count} = id ? await c.var.db.webhookSubscription.deleteMany({where: {id, kind: 'webhook'}}) : {count: 0};
-    if (!count) return notFound(c);
-    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'webhook_deleted', target: ['webhook', id!]});
+    const [gone] = id ? await c.var.db.$queryRaw<{url: string}[]>`DELETE FROM "webhook_subscriptions" WHERE "id" = ${id}::int AND "kind" = 'webhook' RETURNING "url"` : [];
+    if (!gone) return notFound(c);
+    // Its host only: the rest of an address is often its secret.
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'webhook_deleted', target: ['webhook', id!], meta: {name: new URL(gone.url).host}});
     return c.json({ok: true});
   })
 

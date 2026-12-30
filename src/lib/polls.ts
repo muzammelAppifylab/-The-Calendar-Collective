@@ -35,6 +35,9 @@ export function pollState(p: {closesAt: Date | null; closedAt: Date | null; book
 export const bestTimes = <T extends {startsAt: Date; count: number}>(times: readonly T[], now = new Date()): T[] =>
   times.filter(t => t.count > 0 && t.startsAt > now).sort((a, b) => b.count - a.count || a.startsAt.getTime() - b.startsAt.getTime());
 
+/** Of the times offered, the ones that will have passed when voting ends: nobody can book them then. Pure. */
+export const timesBefore = (times: readonly string[], closesAt: Date): string[] => times.filter(t => Date.parse(t) <= closesAt.getTime()).sort();
+
 export interface PollTimeView {
   id: number;
   startsAt: string;
@@ -75,6 +78,8 @@ export interface PollMine {
   /** Once it is booked, for the people it suits. */
   calendarUrl: string | null;
   joinUrl: string | null;
+  /** They join from this page (`POST …/join`): the booking had no place left for one more guest. */
+  joinHere: boolean;
 }
 
 export interface PollSummary {

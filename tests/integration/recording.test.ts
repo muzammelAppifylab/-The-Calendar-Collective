@@ -150,6 +150,8 @@ describe.skipIf(!DATABASE_URL)('recorded meetings (integration, real Postgres)',
     // Not over yet.
     expect((await watch(b.token)).status).toBe(404);
     await over(b.id);
+    // Kept on the booking once somebody (or the job) has seen it is saved.
+    expect((await admin.post(`/site-api/recordings/admin/${b.id}`, {})).json).toMatchObject({state: 'play'});
     expect((await visitor().get(`/site-api/bookings/by-token/${b.token}`)).json.booking).toMatchObject({canWatch: true});
     const seen = await watch(b.token);
     expect(seen.json).toMatchObject({state: 'play', link: {kind: 'hls'}});
@@ -180,7 +182,9 @@ describe.skipIf(!DATABASE_URL)('recorded meetings (integration, real Postgres)',
     await over(b.id);
     await db.booking.update({where: {id: b.id}, data: {userId: await userId('bob@example.test')}});
     meetingRecordings.set(b.room, {status: 'saved', videoId: 'vid_abcdefgh'});
-    expect((await bob.get('/site-api/bookings/mine?when=past')).json.items).toMatchObject([{id: b.id, canWatch: true}]);
+    expect((await bob.get('/site-api/bookings/mine?when=past')).json.items).toMatchObject([{id: b.id, canWatch: false, watch: 'later'}]);
+    await sara.post(`/site-api/recordings/admin/${b.id}`, {});
+    expect((await bob.get('/site-api/bookings/mine?when=past')).json.items).toMatchObject([{id: b.id, canWatch: true, watch: 'ready'}]);
     expect((await bob.post(`/site-api/recordings/mine/${b.id}`, {})).json).toMatchObject({state: 'play'});
     expect((await sara.post(`/site-api/recordings/mine/${b.id}`, {})).status).toBe(404);
   });

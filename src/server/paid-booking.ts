@@ -5,9 +5,11 @@ import {inLanguage, textsOf} from '../lib/own-texts';
 import type {PaidBooking} from '../lib/paid-booking';
 import type {PrismaClient} from '../platform/db';
 import {hostsOfBookings} from './booking-hosts';
+import {backPath} from './claims';
 import {bookingLanguage} from './client-language';
 import {loadBookingSettings} from './routes/booking-settings';
 import {bookingLocationOf, calendarLocation, clientLocationSelect, forInvitee, locationsOf, withPin} from './locations';
+import {toBePaid} from './to-be-paid';
 
 /**
  * The booking a payment was for, for the thanks pages. The buyer is part of the WHERE: a payment's address
@@ -21,6 +23,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     select: {
       id: true,
       holdExpiresAt: true,
+      payAskedAt: true,
       status: true,
       cancelReason: true,
       needsRefund: true,
@@ -73,6 +76,7 @@ export async function paidBookingFor(db: PrismaClient, which: {id: number} | {ch
     location: forInvitee(withPin(location, locationsOf(a)), confirmed, a.hideAddress),
     host: host || null,
     heldUntil: row.status === 'PENDING_PAYMENT' ? (row.holdExpiresAt?.toISOString() ?? null) : null,
+    backPath: toBePaid(row) && row.holdExpiresAt && row.holdExpiresAt.getTime() > Date.now() ? backPath(row.id) : null,
     googleUrl: confirmed
       ? googleCalendarUrl({
           title: words.title,

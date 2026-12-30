@@ -69,7 +69,7 @@ function OwnPlaces({host, kinds, onChange}: {host: PoolRow; kinds: OwnPlaceKind[
         const {key, label, placeholder, max} = PLACES[kind];
         const id = `f-pool-${host.userId}-${key}`;
         return (
-          <Field key={kind} id={id} label={label} optional hint={`Used when ${host.name} gets the booking. Empty: the service’s.`}>
+          <Field key={kind} id={id} label={label} optional hint={`Used when ${host.name} gets the booking. Empty: the appointment’s.`}>
             <input id={id} value={host.place[key]} maxLength={max} placeholder={placeholder} aria-describedby={`${id}-hint`} onChange={event => onChange({...host.place, [key]: event.target.value})} />
           </Field>
         );

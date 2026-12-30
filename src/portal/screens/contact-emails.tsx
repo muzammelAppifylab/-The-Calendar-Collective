@@ -1,16 +1,17 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 
-import {type Audience, type AutoMessage, type CampaignItem, DEFAULT_WORDING, describeMoment, FIRST_NAME_TAG, MOMENT_LABELS, MOMENTS, type Moment, NEWS_LIMITS as L, newsTextProblem, readyNews} from '../../lib/news';
+import {type Audience, type AutoMessage, type CampaignItem, DEFAULT_WORDING, describeMoment, FIRST_NAME_TAG, MOMENT_LABELS, MOMENTS, type Moment, NEWS_LIMITS as L, newsTextProblem, readableNews, readyNews} from '../../lib/news';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {formatWhen} from '../booking-shared';
+import {formatTime, formatWhen} from '../booking-shared';
 import {contactApi, contactSetupQuery, type MessagePayload, newsAudienceQuery, newsQuery, newsSentQuery} from '../contact-api';
 import {type OwnTexts, sameTexts} from '../../lib/own-texts';
 import {bookingSettingsQuery, contactsQuery} from '../queries';
 import {InsertTag, useInsertTag} from './insert-tag';
 import {OtherLanguages} from './other-languages';
-import {Badge, Button, Card, Drawer, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, Menu, Notice, SearchInput, Select, Switch, useConfirm, useForm, useToast} from '../ui';
+import {PreviewAndTest} from './preview-and-test';
+import {Badge, Button, Card, Drawer, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, Menu, Notice, SearchInput, Select, StatusBadge, Switch, useConfirm, useForm, useToast} from '../ui';
 
 const people = (n: number) => (n === 1 ? '1 person' : `${n.toLocaleString()} people`);
 const TEXT_RULES = {
@@ -23,12 +24,8 @@ const NEWS_TAGS = [{name: FIRST_NAME_TAG.replace(/[{}]/g, ''), label: 'Their fir
 
 /** The subject and the text of an email, with "Preview" and "Send me a test"; `form`: `useForm` with both. */
 function EmailText({form}: {form: ReturnType<typeof useForm<{subject: string; body: string} & Record<string, string>>>}) {
-  const toast = useToast();
   const {insert, used} = useInsertTag(form);
-  const text = () => ({subject: form.values.subject.trim(), body: form.values.body.trim()});
   const ready = [...TEXT_RULES.subject.map(r => r(form.values.subject)), ...TEXT_RULES.body.map(r => r(form.values.body))].every(x => !x);
-  const preview = useMutation({mutationFn: () => contactApi.previewNews(text())});
-  const test = useMutation({mutationFn: () => contactApi.testNews(text()), onSuccess: data => toast.success(`Sent to ${data.to}.`)});
   return (
     <>
       <InsertTag tags={NEWS_TAGS} onInsert={insert} />
@@ -38,54 +35,41 @@ function EmailText({form}: {form: ReturnType<typeof useForm<{subject: string; bo
       <Field id="f-body" label="Email" error={form.error('body')} hint="Plain text: a blank line starts a new paragraph. An unsubscribe link is added below.">
         <textarea {...form.field('body')} {...used('body')} rows={10} maxLength={L.body} />
       </Field>
-      <div className="form-actions">
-        <Button variant="secondary" size="sm" icon="eye" disabled={!ready} pending={preview.isPending} pendingLabel="Previewing…" onClick={() => preview.mutate()}>
-          Preview
-        </Button>
-        <Button variant="secondary" size="sm" icon="mail" disabled={!ready} pending={test.isPending} pendingLabel="Sending…" onClick={() => test.mutate()}>
-          Send me a test
-        </Button>
-      </div>
-      {preview.error && <ErrorNote error={preview.error} title="No preview" />}
-      {test.error && <ErrorNote error={test.error} title="No test sent" />}
-      {preview.data && (
-        <Notice tone="info" title={preview.data.preview.subject}>
-          <span className="automation-preview">{preview.data.preview.text}</span>
-        </Notice>
-      )}
+      <PreviewAndTest draft={{subject: form.values.subject.trim(), body: form.values.body.trim()}} onPreview={contactApi.previewNews} onTest={contactApi.testNews} ready={ready} />
     </>
   );
 }
 
 type Picked = {id: string; name: string};
 
-/** People one by one: search, press to add. */
+/** People one by one: type, press to add. */
 function PickPeople({picked, onChange}: {picked: Picked[]; onChange: (picked: Picked[]) => void}) {
   const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
   const found = useInfiniteQuery({...contactsQuery({search}), enabled: search.length > 0});
   const rows = found.data?.pages[0]?.items.slice(0, 8);
   const look = () => setSearch(typed.trim().replace(/\s+/g, ' '));
+  // By itself, a short pause after typing (`SearchBox` is a form, and this is inside one).
+  useEffect(() => {
+    const timer = window.setTimeout(look, typed.trim() ? 350 : 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [typed]);
   return (
     <div className="form-stack">
-      <div className="news-search">
-        <SearchInput
-          label="Search contacts by the start of a name, company or email"
-          placeholder="Name, company or email"
-          value={typed}
-          autoComplete="off"
-          onChange={event => setTyped(event.target.value)}
-          onKeyDown={event => {
-            if (event.key !== 'Enter') return;
-            // The form around it is the email's.
-            event.preventDefault();
-            look();
-          }}
-        />
-        <Button variant="secondary" onClick={look}>
-          Search
-        </Button>
-      </div>
+      <SearchInput
+        label="Search contacts by the start of a name, company or email"
+        placeholder="Name, company or email"
+        value={typed}
+        autoComplete="off"
+        onChange={event => setTyped(event.target.value)}
+        onKeyDown={event => {
+          if (event.key !== 'Enter') return;
+          // The form around it is the email's.
+          event.preventDefault();
+          look();
+        }}
+      />
       {found.error && <ErrorNote error={found.error} />}
       {search && found.isPending && <LoadingBlock rows={2} />}
       {rows && !rows.length && <p className="muted">Nobody matches.</p>}
@@ -123,15 +107,20 @@ function PickPeople({picked, onChange}: {picked: Picked[]; onChange: (picked: Pi
   );
 }
 
-/** "Write an email": who, what, and how many of them said yes, before it is sent. */
-function ComposeNews({onClose}: {onClose: () => void}) {
+/** An email that isn't sent yet. */
+type NewsDraft = {subject: string; body: string; to: string; picked: Picked[]};
+const NO_DRAFT: NewsDraft = {subject: '', body: '', to: 'all', picked: []};
+
+/** "Write an email": who, what, and how many of them said yes, before it is sent. `onClose` gets what to go on with next time. */
+function ComposeNews({draft, onClose}: {draft: NewsDraft; onClose: (draft: NewsDraft) => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const setup = useQuery(contactSetupQuery);
-  const form = useForm<{subject: string; body: string} & Record<string, string>>({subject: '', body: ''}, TEXT_RULES);
-  const [to, setTo] = useState('all');
-  const [picked, setPicked] = useState<Picked[]>([]);
+  const form = useForm<{subject: string; body: string} & Record<string, string>>({subject: draft.subject, body: draft.body}, TEXT_RULES);
+  const [to, setTo] = useState(draft.to);
+  const [picked, setPicked] = useState<Picked[]>(draft.picked);
+  const close = () => onClose({subject: form.values.subject, body: form.values.body, to, picked});
   const audience: Audience | null = to === 'all' ? {to: 'all'} : to === 'people' ? (picked.length ? {to: 'people', ids: picked.map(p => p.id)} : null) : {to: 'list', listId: Number(to)};
   const count = useQuery(newsAudienceQuery(audience));
   const send = useMutation({
@@ -139,7 +128,7 @@ function ComposeNews({onClose}: {onClose: () => void}) {
     onSuccess: made => {
       void queryClient.invalidateQueries({queryKey: ['contacts', 'news']});
       toast.success(`On its way to ${people(made.total)}.`);
-      onClose();
+      onClose(NO_DRAFT);
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
@@ -151,15 +140,15 @@ function ComposeNews({onClose}: {onClose: () => void}) {
   return (
     <Drawer
       open
-      onClose={onClose}
+      onClose={close}
       dismissible={!send.isPending}
       title="Write an email"
-      description="Only people who said yes to news emails get it."
+      description="Only people who said yes to news emails get it. Close it any time: what you wrote stays while this page is open."
       onSubmit={submit}
       footer={
         <>
-          <Button variant="secondary" onClick={onClose} disabled={send.isPending}>
-            Cancel
+          <Button variant="secondary" onClick={close} disabled={send.isPending}>
+            Close
           </Button>
           <Button type="submit" icon="mail" disabled={!count.data?.yes} pending={send.isPending} pendingLabel="Sending…">
             Send
@@ -194,12 +183,16 @@ function ComposeNews({onClose}: {onClose: () => void}) {
   );
 }
 
+/** When the automatic ones start each day (`AUTO_HOUR`, src/server/campaigns.ts), on this reader's clock. */
+const autoTime = () => formatTime(new Date(new Date().setUTCHours(9, 0, 0, 0)).toISOString());
+
 /** What a new one starts with, per moment, until somebody types their own. */
 const ready = (moment: Moment) => readyNews(moment, `${location.origin}/services/`);
 
 /** One automatic email: when, and what. */
 function MessageDrawer({message, canSetUp, onClose}: {message: AutoMessage | null; canSetUp: boolean; onClose: () => void}) {
   const queryClient = useQueryClient();
+  const toast = useToast();
   const setup = useQuery(contactSetupQuery);
   const dates = setup.data?.fields.filter(f => f.kind === 'date') ?? [];
   const form = useForm<{subject: string; body: string} & Record<string, string>>(
@@ -229,6 +222,7 @@ function MessageDrawer({message, canSetUp, onClose}: {message: AutoMessage | nul
     mutationFn: body => (message ? contactApi.editMessage(message.id, body) : contactApi.addMessage(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['contacts', 'news']});
+      toast.success(message ? 'Email saved.' : 'Email added.');
       onClose();
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
@@ -242,8 +236,8 @@ function MessageDrawer({message, canSetUp, onClose}: {message: AutoMessage | nul
       open
       onClose={onClose}
       dismissible={!save.isPending}
-      title={message ? 'Change automatic email' : 'New automatic email'}
-      description="Sent in the morning (from 09:00 UTC) to people who said yes to news emails, at most one automatic email a week each."
+      title={message ? 'Edit automatic email' : 'New automatic email'}
+      description={`Goes out each day at about ${autoTime()} your time, only to people who said yes to news emails. Nobody gets more than one automatic email a week.`}
       onSubmit={event => {
         setTried(true);
         submit(event);
@@ -254,7 +248,7 @@ function MessageDrawer({message, canSetUp, onClose}: {message: AutoMessage | nul
             Cancel
           </Button>
           <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-            {message ? 'Save' : 'Add automatic email'}
+            {message ? 'Save email' : 'Add email'}
           </Button>
         </>
       }>
@@ -323,13 +317,20 @@ function AskForYes({yes, readOnly, bare}: {yes: number; readOnly: boolean; bare:
         bare
           ? 'Write to your clients about offers and news. Only people who say yes get them: turn on a tick box on your booking form, and write your first email once somebody ticked it.'
           : `${yes ? `${people(yes)} said yes to news emails.` : 'Nobody said yes to news emails yet.'} An address typed without signing in counts once they press the link in their confirmation email.`
+      }
+      footer={
+        settings?.newsEnabled && !readOnly ? (
+          <Button type="submit" form="news-words" disabled={!changed} pending={saving('newsText')} pendingLabel="Saving…">
+            Save
+          </Button>
+        ) : undefined
       }>
       {query.error ? (
         <ErrorNote error={query.error} />
       ) : !settings ? (
         <LoadingBlock rows={2} />
       ) : (
-        <form className="form-stack" noValidate onSubmit={form.submit(v => save.mutate({newsText: v.newsText.trim(), ...(written ? {texts: {newsText: written.newsText ?? {}}} : {})}))}>
+        <form id="news-words" className="form-stack" noValidate onSubmit={form.submit(v => save.mutate({newsText: v.newsText.trim(), ...(written ? {texts: {newsText: written.newsText ?? {}}} : {})}))}>
           <Switch
             label="Ask on the booking form"
             description="A tick box, empty to begin with. Clients book the same with or without it."
@@ -351,13 +352,6 @@ function AskForYes({yes, readOnly, bare}: {yes: number; readOnly: boolean; bare:
               parts={[{texts, onChange: setWritten, fields: [{field: 'newsText', label: 'Words beside the tick box', typed: form.values.newsText, max: L.wording, empty: DEFAULT_WORDING}]}]}
             />
           )}
-          {changed && !readOnly && (
-            <div>
-              <Button type="submit" variant="secondary" pending={saving('newsText')} pendingLabel="Saving…">
-                Save
-              </Button>
-            </div>
-          )}
           {readOnly && <p className="muted">Only somebody who may change booking settings can change these.</p>}
         </form>
       )}
@@ -371,10 +365,18 @@ function Automatic({messages, canSetUp, adding, onAdded}: {messages: AutoMessage
   const confirm = useConfirm();
   const [editing, setEditing] = useState<AutoMessage | 'new' | null>(null);
   const saved = () => queryClient.invalidateQueries({queryKey: ['contacts', 'news']});
-  const turn = useMutation({mutationFn: (m: {id: number; active: boolean}) => contactApi.editMessage(m.id, {active: m.active}), onSuccess: saved, onError: error => toast.danger(error.message)});
-  const remove = useMutation({mutationFn: (id: number) => contactApi.deleteMessage(id), onSuccess: saved, onError: error => toast.danger(error.message)});
+  const turn = useMutation({
+    mutationFn: (m: {id: number; active: boolean}) => contactApi.editMessage(m.id, {active: m.active}),
+    onSuccess: (_, m) => {
+      toast.success(m.active ? 'Turned on.' : 'Turned off.');
+      return saved();
+    },
+    onError: error => toast.danger(error.message),
+  });
+  const remove = useMutation({mutationFn: (id: number) => contactApi.deleteMessage(id), onSuccess: saved});
   const askRemove = async (m: AutoMessage) => {
-    if (await confirm({title: `Delete “${m.subject}”?`, body: 'Nothing more is sent for it.', confirmLabel: 'Delete', tone: 'danger'})) remove.mutate(m.id);
+    const gone = await confirm({title: `Delete “${readableNews(m.subject)}”?`, body: 'It is removed for good, and nothing more is sent for it.', confirmLabel: 'Delete email', pendingLabel: 'Deleting…', action: () => remove.mutateAsync(m.id)});
+    if (gone) toast.success('Email deleted.');
   };
   return (
     <Card
@@ -393,16 +395,17 @@ function Automatic({messages, canSetUp, adding, onAdded}: {messages: AutoMessage
           {messages.map(m => (
             <li key={m.id} className="list-row">
               <button type="button" className="link-button list-row-text" onClick={() => setEditing(m)}>
-                <span className="list-row-title">{m.subject}</span>
-                <span className="list-row-sub">{`${describeMoment(m)} · ${m.sent.toLocaleString()} sent`}</span>
+                <span className="list-row-title">{readableNews(m.subject)}</span>
+                <span className="list-row-sub">{`${describeMoment(m)} · ${m.sent.toLocaleString()} sent in the last 90 days`}</span>
               </button>
-              <Badge tone={m.active ? 'success' : 'neutral'}>{m.active ? 'On' : 'Off'}</Badge>
+              <StatusBadge tone={m.active ? 'success' : 'neutral'}>{m.active ? 'On' : 'Off'}</StatusBadge>
               <Menu
-                label={`Actions for ${m.subject}`}
+                label={`Actions for ${readableNews(m.subject)}`}
                 disabled={turn.isPending || remove.isPending}
                 items={[
-                  {label: m.active ? 'Turn off' : 'Turn on', icon: 'zap', onSelect: () => turn.mutate({id: m.id, active: !m.active})},
-                  {label: 'Change', icon: 'pencil', onSelect: () => setEditing(m)},
+                  {label: 'Edit', icon: 'pencil', onSelect: () => setEditing(m)},
+                  {label: m.active ? 'Turn off' : 'Turn on', icon: m.active ? 'ban' : 'check', onSelect: () => turn.mutate({id: m.id, active: !m.active})},
+                  'separator',
                   {label: 'Delete', icon: 'trash', danger: true, onSelect: () => void askRemove(m)},
                 ]}
               />
@@ -445,14 +448,14 @@ function SentRow({item}: {item: CampaignItem}) {
   return (
     <li className="list-row">
       <button type="button" className="link-button list-row-text" onClick={() => setOpen(true)}>
-        <span className="list-row-title">{item.subject}</span>
+        <span className="list-row-title">{readableNews(item.subject)}</span>
         <span className="list-row-sub">
           {[formatWhen(item.createdAt), `sent to ${item.sent.toLocaleString()} of ${item.total.toLocaleString()}`, item.automatic ? 'automatic' : item.by].filter(Boolean).join(' · ')}
         </span>
         {item.problem && <span className="list-row-sub">{item.problem}</span>}
       </button>
-      <Badge tone={STATUS[item.status].tone}>{STATUS[item.status].label}</Badge>
-      {item.status === 'sending' && left > 0 && <IconButton icon="x" size="sm" label={`Stop sending ${item.subject}`} pending={act.isPending} onClick={() => void stop()} />}
+      <StatusBadge tone={STATUS[item.status].tone}>{STATUS[item.status].label}</StatusBadge>
+      {item.status === 'sending' && left > 0 && <IconButton icon="x" size="sm" label={`Stop sending ${readableNews(item.subject)}`} pending={act.isPending} onClick={() => void stop()} />}
       {item.status === 'stopped' && left > 0 && (
         <Button variant="secondary" size="sm" pending={act.isPending} pendingLabel="Sending…" onClick={() => act.mutate('again')}>
           Send again
@@ -462,35 +465,54 @@ function SentRow({item}: {item: CampaignItem}) {
         <Drawer
           open
           onClose={() => setOpen(false)}
-          title={item.subject}
+          title={readableNews(item.subject)}
           description={`Sent to ${item.sent.toLocaleString()} of ${people(item.total)}${item.leftOut ? `, ${item.leftOut.toLocaleString()} left out: they stopped news emails first` : ''}. Whoever used the unsubscribe link is skipped too, and still counted here.`}
           footer={
             <Button variant="secondary" onClick={() => setOpen(false)}>
               Close
             </Button>
           }>
-          <span className="automation-preview">{item.body}</span>
+          <span className="automation-preview">{readableNews(item.body)}</span>
         </Drawer>
       )}
     </li>
   );
 }
 
-/**
- * Emails › News: who said yes, automatic emails, and what was sent. While news is off and there is nothing of it, only the
- * switch. `adding`: open on a new automatic email (a "come back" email).
- */
-export function NewsEmails({canSetUp, adding, onAdded}: {canSetUp: boolean; adding: boolean; onAdded: () => void}) {
+/** What the News tab reads. `bare`: news is off and there is nothing of it. */
+function useNews() {
   const query = useQuery(newsQuery);
   const sent = useInfiniteQuery(newsSentQuery);
   const settings = useQuery(bookingSettingsQuery);
-  const [writing, setWriting] = useState(false);
   const items = sent.data?.pages.flatMap(p => p.items);
-  if (query.error && !query.data) return <ErrorNote error={query.error} />;
-  if (!query.data || settings.isPending || sent.isPending) return <LoadingBlock rows={6} />;
-  const {yes, messages} = query.data;
+  const loading = !query.data || settings.isPending || sent.isPending;
   // What was sent, a yes and an automatic email stay in sight when the question is turned off: they go on.
-  if (settings.data && !settings.data.settings.newsEnabled && !yes && !messages.length && !items?.length && !sent.error)
+  const bare = Boolean(!loading && settings.data && !settings.data.settings.newsEnabled && !query.data?.yes && !query.data?.messages.length && !items?.length && !sent.error);
+  return {query, sent, items, loading, bare};
+}
+
+/** "Write an email", in the page's header, once there is news to send. */
+export function WriteNews({onWrite}: {onWrite: () => void}) {
+  const {loading, bare} = useNews();
+  if (loading || bare) return null;
+  return (
+    <Button icon="mail" onClick={onWrite}>
+      Write an email
+    </Button>
+  );
+}
+
+/**
+ * Emails › News: who said yes, automatic emails, and what was sent. While news is off and there is nothing of it, only the
+ * switch. `adding`: open on a new automatic email (a "come back" email); `writing`: the header's button was pressed.
+ */
+export function NewsEmails({canSetUp, adding, onAdded, writing, onWritten}: {canSetUp: boolean; adding: boolean; onAdded: () => void; writing: boolean; onWritten: () => void}) {
+  const {query, sent, items, loading, bare} = useNews();
+  const draft = useRef(NO_DRAFT);
+  if (query.error && !query.data) return <ErrorNote error={query.error} />;
+  if (loading || !query.data) return <LoadingBlock rows={6} />;
+  const {yes, messages} = query.data;
+  if (bare)
     return (
       <div className="news-stack">
         {adding && (
@@ -505,14 +527,7 @@ export function NewsEmails({canSetUp, adding, onAdded}: {canSetUp: boolean; addi
     <div className="news-stack">
       <AskForYes yes={yes} readOnly={!canSetUp} bare={false} />
       <Automatic messages={messages} canSetUp={canSetUp} adding={adding} onAdded={onAdded} />
-      <Card
-        title="Sent"
-        flush={Boolean(items?.length)}
-        actions={
-          <Button icon="mail" onClick={() => setWriting(true)}>
-            Write an email
-          </Button>
-        }>
+      <Card title="Sent" flush={Boolean(items?.length)}>
         {items?.length ? (
           <ul className="list" aria-label="Emails sent">
             {items.map(item => (
@@ -529,7 +544,15 @@ export function NewsEmails({canSetUp, adding, onAdded}: {canSetUp: boolean; addi
         {items?.length && sent.error ? <ErrorNote error={sent.error} /> : null}
       </Card>
       <LoadMore query={sent} />
-      {writing && <ComposeNews onClose={() => setWriting(false)} />}
+      {writing && (
+        <ComposeNews
+          draft={draft.current}
+          onClose={next => {
+            draft.current = next;
+            onWritten();
+          }}
+        />
+      )}
     </div>
   );
 }

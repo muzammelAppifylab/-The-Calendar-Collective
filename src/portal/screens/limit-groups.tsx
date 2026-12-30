@@ -47,7 +47,7 @@ function GroupForm({group, services, hostId, onDone}: {group: LimitGroup | null;
   // Inside the drawer's own form: a button's click, never a second form.
   const submit = () =>
     form.submit(v => {
-      if (chosen.length < 2) return setProblem('Choose at least two services.');
+      if (chosen.length < 2) return setProblem('Choose at least two appointments.');
       if (!v.maxPerDay.trim() && !v.maxPerWeek.trim() && !v.maxPerMonth.trim()) return setProblem('Give at least one limit.');
       setProblem(undefined);
       const n = (value: string) => (value.trim() ? Number(value) : null);
@@ -55,11 +55,14 @@ function GroupForm({group, services, hostId, onDone}: {group: LimitGroup | null;
     })();
   return (
     <fieldset className="form-section">
-      <legend>{group ? 'Change this limit' : 'One limit for several services'}</legend>
+      <legend>{group ? 'Change this limit' : 'One limit for several appointments'}</legend>
       <div className="form-stack">
-        <div className="limit-services" role="group" aria-label="Services it counts">
+        <div className="limit-services" role="group" aria-label="Appointments it counts">
           {services.map(s => (
-            <Checkbox key={s.id} label={s.title} checked={chosen.includes(s.id)} onChange={on => setChosen(current => (on ? [...current, s.id] : current.filter(id => id !== s.id)))} />
+            <Checkbox key={s.id} label={s.title} checked={chosen.includes(s.id)} onChange={on => {
+                setProblem(undefined);
+                setChosen(current => (on ? [...current, s.id] : current.filter(id => id !== s.id)));
+              }} />
           ))}
         </div>
         <div className="form-grid">
@@ -95,7 +98,7 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
   const groups = useQuery(limitGroupsQuery(hostId));
   const [open, setOpen] = useState<number | 'new' | null>(null);
   const remove = useMutation({mutationFn: (id: number) => hoursApi.deleteLimitGroup(id), onSuccess: () => queryClient.invalidateQueries({queryKey: ['limit-groups']})});
-  if (groups.error) return <ErrorNote error={groups.error} title="The limits for several services could not load" />;
+  if (groups.error) return <ErrorNote error={groups.error} title="The limits for several appointments could not load" />;
   if (groups.isPending) return <LoadingBlock rows={2} />;
   const {items, services} = groups.data;
   if (services.length < 2 && !items.length) return null;
@@ -103,7 +106,7 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
     // `appt-form`: the look of the lists and parts in the appointment form.
     <div className="appt-form overrides-editor">
       <div className="editor-head">
-        <p className="editor-title">Several services together</p>
+        <p className="editor-title">Several appointments together</p>
         {!readOnly && open === null && (
           <Button variant="secondary" size="sm" icon="plus" disabled={items.length >= L.limitGroups || services.length < 2} onClick={() => setOpen('new')}>
             Add a limit
@@ -122,7 +125,7 @@ export function LimitGroupsEditor({hostId, readOnly}: {hostId: number | null; re
               <span>
                 <strong>{saying(g)}</strong>
                 <br />
-                <span className="muted">{g.services.map(s => s.title).join(', ') || 'No service any more'}</span>
+                <span className="muted">{g.services.map(s => s.title).join(', ') || 'No appointment any more'}</span>
               </span>
               {!readOnly && (
                 <span className="limit-group-actions">

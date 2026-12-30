@@ -47,7 +47,7 @@ if (!events.length) {
               <h1 class="host-name">{t('event.title')}</h1>
               <p class="host-zone">{t('event.text')}</p>
             </header>
-            <ul class="host-list">
+            <ul class="host-list ev-list">
               {events.map(e => (
                 <li class="host-item">
                   <a class="host-link" href={`/events/${encodeURIComponent(e.slug)}/`} data-astro-prefetch>

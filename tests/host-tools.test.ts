@@ -1,7 +1,7 @@
 import {describe, expect, it} from 'vitest';
 
 import {changesAllowed, entryNote} from '../src/lib/booking';
-import {bulkChoices} from '../src/lib/bulk-bookings';
+import {bookingsFor, bulkChoices, toldOfCancel} from '../src/lib/bulk-bookings';
 import {emailTimes, timeLabel, timeLink} from '../src/lib/email-times';
 import {linkCookieOf} from '../src/lib/one-off-link';
 import {guestPlaces} from '../src/server/booking-guests';
@@ -21,8 +21,8 @@ describe('times for an email', () => {
   });
 
   it('writes times in the client’s zone, past midnight too', () => {
-    expect(timeLabel('2026-12-29T14:00:00Z', 'Europe/London')).toBe('Tue 29 Dec, 14:00');
-    expect(timeLabel('2026-12-29T20:30:00Z', 'Asia/Dhaka')).toBe('Wed 30 Dec, 02:30');
+    expect(timeLabel('2026-12-29T14:00:00Z', 'Europe/London')).toBe('Tue, Dec 29, 2:00 PM');
+    expect(timeLabel('2026-12-29T20:30:00Z', 'Asia/Dhaka')).toBe('Wed, Dec 30, 2:30 AM');
   });
 
   it('each time once, in order, at most ten; the title is escaped in HTML', () => {
@@ -37,15 +37,26 @@ describe('times for an email', () => {
   });
 });
 
-it('many bookings: only what fits every one of them', () => {
+it('many bookings: each action is for those it fits', () => {
   const now = Date.parse('2026-12-29T12:00:00Z');
-  const row = (status: 'CONFIRMED' | 'PENDING_APPROVAL' | 'CANCELLED', from: number) => ({status, startsAt: new Date(now + from * 3_600_000).toISOString(), endsAt: new Date(now + (from + 1) * 3_600_000).toISOString()});
+  const row = (status: 'CONFIRMED' | 'PENDING_APPROVAL' | 'CANCELLED' | 'PENDING_PAYMENT', from: number, toPay = false) => ({status, toPay, startsAt: new Date(now + from * 3_600_000).toISOString(), endsAt: new Date(now + (from + 1) * 3_600_000).toISOString()});
   expect(bulkChoices([], now)).toEqual([]);
   expect(bulkChoices([row('CONFIRMED', 2), row('CONFIRMED', 5)], now)).toEqual(['cancel']);
   expect(bulkChoices([row('CONFIRMED', -3)], now)).toEqual(['no_show']);
   expect(bulkChoices([row('PENDING_APPROVAL', 2)], now)).toEqual(['approve', 'decline']);
-  expect(bulkChoices([row('CONFIRMED', 2), row('CONFIRMED', -3)], now)).toEqual([]);
-  expect(bulkChoices([row('CONFIRMED', 2), row('CANCELLED', 2)], now)).toEqual([]);
+  // This morning's and this afternoon's, a cancelled one among them.
+  const day = [row('CONFIRMED', 2), row('CONFIRMED', -3), row('CANCELLED', 2)];
+  expect(bulkChoices(day, now)).toEqual(['cancel', 'no_show']);
+  expect([bookingsFor(day, 'cancel', now), bookingsFor(day, 'no_show', now), bookingsFor(day, 'approve', now)]).toEqual([[day[0]], [day[1]], []]);
+  // At the checkout: it frees itself. Approved and not paid yet: staff may call it off.
+  expect(bulkChoices([row('CANCELLED', 2), row('PENDING_PAYMENT', 2)], now)).toEqual([]);
+  expect(bulkChoices([row('PENDING_PAYMENT', 2, true)], now)).toEqual(['cancel']);
+});
+
+it('cancelling many: who is emailed while nobody touches the box', () => {
+  const row = (notifyCancelled: boolean, set: number | null = null, toPay = false, email: string | null = 'm•••@example.test') => ({toPay, set: set ? {id: set, position: 1} : null, invitee: {email}, appointment: {notifyCancelled}});
+  const rows = [row(true), row(false), row(false, null, true), row(false, 7), row(true, 7), row(false, 8), row(true, null, false, null)];
+  expect(toldOfCancel(rows).map(b => rows.indexOf(b))).toEqual([0, 2, 3, 4]);
 });
 
 it('guests’ places: free ones before the ones just left, none past the limit', () => {

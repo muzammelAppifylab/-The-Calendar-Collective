@@ -89,6 +89,9 @@ export interface FakeMeeting {
 }
 /** What `GET /meetings/:id/recording` answers, by meeting (none: not recorded), and every playback asked of the platform's video. */
 export const meetingRecordings = new Map<number, {status: string; videoId?: string | null; deletesAfter?: string | null}>();
+/** How a video stands (`GET /videos/:id`; none: ready), and what `/videos/usage` answers. */
+export const videoStatus = new Map<string, string>();
+export const videoUsageAnswer: {current: {available: boolean; full: boolean | null} | null} = {current: {available: true, full: false}};
 export const playbacks: {videoId: string; viewer: Record<string, unknown>}[] = [];
 /** Every meetings call: method, path after `/meetings`, body. */
 export const meetingCalls: {method: string; path: string; body: Record<string, unknown> | null}[] = [];
@@ -314,7 +317,14 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     if (meetingMode.current === 'down') throw new TypeError('fetch failed');
     return fakeMeetings(method, path, body);
   }
-  // The platform's video (`src/platform/video.ts`): playback links only.
+  if (url === `${PLATFORM}/api/site/v1/videos/usage`) {
+    const usage = videoUsageAnswer.current;
+    if (!usage) throw new TypeError('fetch failed');
+    return new Response(JSON.stringify({data: {available: usage.available, kept: {limitMinutes: 600, usedMinutes: 0, full: usage.full}, watched: {}}}), {status: 200});
+  }
+  const asked = url.startsWith(`${PLATFORM}/api/site/v1/videos/`) && /\/videos\/(\w+)$/.exec(url);
+  if (asked) return new Response(JSON.stringify({data: {video: {id: asked[1], status: videoStatus.get(asked[1]!) ?? 'ready'}}}), {status: 200});
+  // The platform's video (`src/platform/video.ts`): playback links.
   const play = url.startsWith(`${PLATFORM}/api/site/v1/videos/`) && /\/videos\/(\w+)\/playback$/.exec(url);
   if (play) {
     playbacks.push({videoId: play[1]!, viewer: (JSON.parse(String(init?.body ?? '{}')) as {viewer: Record<string, unknown>}).viewer});
@@ -424,7 +434,7 @@ export const db = createDb(DATABASE_URL || 'postgresql://unused@localhost/unused
 
 export async function resetDatabase() {
   await db.$executeRawUnsafe(
-    'TRUNCATE "host_groups", "host_group_members", "managed_templates", "host_tags", "host_tag_people", "booking_match_tags", "routing_forms", "routing_questions", "routing_rules", "routing_rule_tags", "routing_entries", "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_series", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients", "quick_rooms", "host_presence", "events", "event_agenda", "event_ticket_kinds", "event_signups" RESTART IDENTITY CASCADE'
+    'TRUNCATE "host_groups", "host_group_members", "managed_templates", "host_tags", "host_tag_people", "booking_match_tags", "routing_forms", "routing_questions", "routing_rules", "routing_rule_tags", "routing_entries", "empty_searches", "pending_sign_ups", "users", "user_roles", "refresh_tokens", "password_resets", "email_verifications", "email_changes", "recovery_codes", "sign_in_codes", "login_attempts", "audit_events", "jobs", "job_deliveries", "bookings", "booking_series", "booking_hosts", "booking_fx_queue", "booking_syncs", "host_profiles", "host_calendars", "connected_calendars", "calendar_skips", "limit_groups", "limit_group_services", "schedule_trips", "extra_hours", "busy_blocks", "booking_attempts", "weekly_hours", "date_overrides", "availability_schedules", "invitee_questions", "appointment_prices", "appointments", "notification_rules", "booking_notices", "one_off_links", "role_invites", "webhook_subscriptions", "webhook_deliveries", "booking_daily_stats", "booking_exports", "idempotency_keys", "slot_holds", "blocked_clients", "banner_files", "provider_settings", "provider_prices", "provider_checkouts", "provider_events", "contacts", "contact_fields", "contact_values", "contact_lists", "contact_list_members", "contact_notes", "contact_reminders", "contact_favourites", "deals", "deal_stages", "api_keys", "pay_links", "packages", "sales", "client_packages", "booking_ratings", "notice_addresses", "notice_choices", "email_consents", "unfinished_bookings", "contact_messages", "campaigns", "campaign_recipients", "quick_rooms", "host_presence", "events", "event_agenda", "event_ticket_kinds", "event_signups", "orders", "memberships" RESTART IDENTITY CASCADE'
   );
   await db.$executeRawUnsafe('DELETE FROM "roles" WHERE NOT "is_system"');
   await db.$executeRawUnsafe('UPDATE "auth_state" SET "owner_user_id" = NULL, "owner_env_id" = NULL');
@@ -437,6 +447,8 @@ export async function resetDatabase() {
   meetings.clear();
   meetingRecordings.clear();
   playbacks.length = 0;
+  videoStatus.clear();
+  videoUsageAnswer.current = {available: true, full: false};
   meetingMode.current = 'ok';
   meetingCap.current = null;
   appEmailMode.current = 'ok';

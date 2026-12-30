@@ -1,6 +1,8 @@
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'vitest';
 
+import {readyText} from '../../src/lib/automations';
 import {app} from '../../src/server/app';
+import {emailsGoOut, noteEmailProblem, noteEmailSent} from '../../src/server/email-status';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 
 /** "Send me a test" of a booking email: the text in the form, to nobody but whoever asks. */
@@ -65,6 +67,63 @@ describe.skipIf(!DATABASE_URL)('a test of a booking email (integration, real Pos
     appEmailMode.current = 'E_EMAIL_DAILY_LIMIT';
     expect(JSON.stringify((await host.post(URL, draft)).json)).toContain('Try again tomorrow');
     expect((await db.platformSetting.findUnique({where: {id: 1}, select: {emailProblem: true}}))?.emailProblem ?? null).toBeNull();
+  });
+
+  it('has the button the real one has, with a link that answers for nobody; only a client’s email does', async () => {
+    const reminder = {...draft, askAttending: true};
+    const seen = (await host.post('/site-api/automations/preview', reminder)).json.preview as {text: string};
+    expect(seen.text).toMatch(/Yes, I[’']m coming: https?:\/\/[^/]+\/$/);
+    expect((await host.post(URL, reminder)).status).toBe(200);
+    expect(emails.at(-1)!.text).toBe(seen.text);
+    expect(emails.at(-1)!.html).toMatch(/<a href="https?:\/\/[^/"]+\/"[^>]*>Yes, I[^<]*m coming<\/a>/);
+    expect(((await host.post('/site-api/automations/preview', {...draft, askRating: true})).json.preview as {text: string}).text).toContain('Rate your visit: ');
+    expect(((await host.post('/site-api/automations/preview', {...reminder, recipient: 'host'})).json.preview as {text: string}).text).not.toContain('coming');
+  });
+
+  it('reads as the client’s: their language, our words in it, and the owner’s own', async () => {
+    expect((await owner.request('PUT', '/site-api/booking-settings', {clientLanguage: 'es', clientLanguages: ['fr']})).status).toBe(200);
+    const ours = {...readyText('before_start', 'guest'), recipient: 'guest', askAttending: true};
+    const read = async (body: object) => (await host.post('/site-api/automations/preview', body)).json.preview as {subject: string; text: string};
+    const spanish = await read(ours);
+    expect(spanish.subject).toContain('Recordatorio');
+    expect(spanish.text).toMatch(/noviembre/);
+    expect((await read({...ours, language: 'fr'})).text).toMatch(/novembre/);
+    // One nobody is offered: the first.
+    expect(await read({...ours, language: 'de'})).toEqual(spanish);
+    const own = {...draft, texts: {body: {fr: 'À bientôt {{answer_12}}'}, answerFallback: {fr: 'rien'}}, language: 'fr'};
+    expect((await read(own)).text).toBe('À bientôt rien');
+    expect((await host.post(URL, own)).status).toBe(200);
+    expect(emails.at(-1)!.text).toBe('À bientôt rien');
+    // A host reads English.
+    expect((await read({...draft, recipient: 'host'})).text).toContain('November');
+    const wrong = await host.post(URL, {...draft, texts: {body: {fr: 'Hi {{nobody}}'}}});
+    expect([wrong.status, Object.keys(wrong.json.fields as object)]).toEqual([422, ['texts.body.fr']]);
+  });
+
+  it('one that brings them back is tested as the news it is, and what stops it is told to the owner until news goes out', async () => {
+    const back = {...draft, conditions: [{kind: 'not_rebooked'}]};
+    expect((await host.post(URL, back)).status).toBe(200);
+    expect((emails.at(-1)!.sent as {stream?: string}).stream).toBe('marketing');
+    await host.post(URL, draft);
+    expect((emails.at(-1)!.sent as {stream?: string}).stream).toBeUndefined();
+    appEmailMode.current = 'E_EMAIL_MARKETING_NOT_SET_UP';
+    const off = await host.post(URL, {...back, subject: 'Again'});
+    expect([off.status, JSON.stringify(off.json)]).toEqual([409, expect.stringContaining('postal address')]);
+    appEmailMode.current = 'ok';
+    const told = async () => ((await owner.get('/site-api/booking-settings/email')).json.problem as {code: string} | null)?.code ?? null;
+    await noteEmailProblem('marketing_not_set_up');
+    expect([await told(), await emailsGoOut(db)]).toEqual(['marketing_not_set_up', true]);
+    // Any other email went: it is still so. One that holds back all of them comes first.
+    await noteEmailSent();
+    expect(await told()).toBe('marketing_not_set_up');
+    await noteEmailProblem('not_set_up');
+    await noteEmailProblem('marketing_not_included');
+    expect([await told(), await emailsGoOut(db)]).toEqual(['not_set_up', false]);
+    await noteEmailSent();
+    expect(await told()).toBeNull();
+    await noteEmailProblem('marketing_not_included');
+    expect((await host.post(URL, {...back, subject: 'Once more'})).status).toBe(200);
+    expect(await told()).toBeNull();
   });
 
   it('30 an hour for each person', async () => {

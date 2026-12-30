@@ -3,6 +3,7 @@ import {CONNECT_LIMITS as L, type ConnectMine, type ConnectPage} from '../lib/in
 import type {PrismaClient} from '../platform/db';
 import {publish} from '../platform/realtime';
 import {joinPath, manageLinkToken} from './booking-notices';
+import {pausedSql} from './paused';
 import {refHolds, refId, signedRef} from './signed-ref';
 import {textsOf} from '../lib/own-texts';
 
@@ -57,11 +58,11 @@ export async function anybodyThere(db: Pick<PrismaClient, '$queryRaw'>, appointm
   return row?.there === true;
 }
 
-/** The host's own view, which also says their dashboard is open. One statement for the presence, one for the requests. */
+/** The host's own view, which also says their dashboard is open. A paused service gets no new requests, so it isn't counted; one that waits already can be answered. One statement for the presence, one for the requests. */
 export async function connectMine(db: PrismaClient, hostId: number): Promise<ConnectMine> {
   const [state] = await db.$queryRaw<{services: number; until: Date | null}[]>`
     WITH p AS (UPDATE "host_presence" SET "seen_at" = now() WHERE "host_id" = ${hostId} AND "until" > now() RETURNING "until")
-    SELECT (SELECT count(*) FROM "appointments" a WHERE ${ANSWERS(Prisma.sql`${hostId}::int`)})::int AS services, (SELECT "until" FROM p) AS until`;
+    SELECT (SELECT count(*) FROM "appointments" a WHERE ${ANSWERS(Prisma.sql`${hostId}::int`)} AND NOT ${pausedSql(Prisma.sql`a`)})::int AS services, (SELECT "until" FROM p) AS until`;
   const until = state?.until ?? null;
   const rows = until
     ? await db.$queryRaw<{id: number; name: string; title: string; duration_min: number; created_at: Date}[]>`

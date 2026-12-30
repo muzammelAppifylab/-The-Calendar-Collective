@@ -130,6 +130,7 @@
 
 .cal-chips {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 2px;
   margin: 0;
   padding: 0;
@@ -280,6 +281,16 @@ span.cal-col-head {
   overflow-y: auto;
 }
 
+/* When the hours scroll, the days' names keep clear of the scroll bar too, so each stays over its column. */
+.cal-time[data-scrolls] .cal-time-head,
+.cal-time[data-scrolls] .cal-time-body {
+  scrollbar-gutter: stable;
+}
+
+.cal-time[data-scrolls] .cal-time-head {
+  overflow: hidden;
+}
+
 .cal-gutter {
   display: grid;
   grid-auto-rows: var(--hour);
@@ -389,6 +400,25 @@ span.cal-col-head {
 
 /* ---- Phones: the month shows coloured dots, a week scrolls sideways ---- */
 @media (max-width: 640px) {
+  .cal-nav .button,
+  .my-booking .button,
+  .my-booking-actions .button {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  /* The dots are too small to press: the whole cell opens its day. */
+  .cal:not(.cal-mine) .cal-cell {
+    position: relative;
+  }
+
+  .cal:not(.cal-mine) .cal-daynum::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+  }
+
   .screen-bookings .bk-layout {
     margin-inline-start: 0;
   }
@@ -435,13 +465,19 @@ span.cal-col-head {
 }
 
 /* ---- Your bookings, as a month (src/portal/screens/my-bookings-calendar.tsx): the chosen day's bookings are under it ---- */
-.my-bookings-layout {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: var(--space-3);
+.my-bookings-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
 }
 
-.my-bookings-layout .segment {
+.my-bookings-list .list-bar,
+.cal-mine .list-bar {
+  align-items: center;
+}
+
+.my-bookings-list .segment,
+.cal-mine .segment {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);

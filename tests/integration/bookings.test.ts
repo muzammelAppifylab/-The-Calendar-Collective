@@ -231,8 +231,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((booked.json.booking as {location: unknown}).location).toEqual({kind: 'LINK', value: 'https://meet.example.test/room'});
     // The confirmation job ran (locally): a manage link to the guest, a lead notice to the host.
     expect(manageToken('maria@example.test')).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(emails.some(e => e.to === 'admin@example.test' && e.path === '/dashboard/bookings')).toBe(true);
-    const stored = await db.booking.findFirstOrThrow({select: {manageTokenHash: true, confirmationSentAt: true}});
+    const stored = await db.booking.findFirstOrThrow({select: {id: true, manageTokenHash: true, confirmationSentAt: true}});
+    expect(emails.some(e => e.to === 'admin@example.test' && e.text?.endsWith(`/dashboard/bookings?booking=${stored.id}`))).toBe(true);
     expect(stored.manageTokenHash).toHaveLength(64);
     expect(stored.confirmationSentAt).not.toBeNull();
 
@@ -358,6 +358,15 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect((await visitor.post(`/site-api/bookings/by-token/${token2}/cancel`)).status).toBe(409);
   });
 
+  it('a client who booked with an account: their address is masked for staff like a guest\'s, never missing', async () => {
+    await admin.post('/site-api/appointments/manage', appointment({questions: []}));
+    expect((await member.post('/site-api/bookings', guest())).status).toBe(201);
+    type Row = {id: number; invitee: {kind: string; email: string | null}};
+    const [mine] = (await admin.get('/site-api/bookings/admin?when=upcoming&tz=UTC')).json.items as Row[];
+    expect(mine!.invitee).toMatchObject({kind: 'user', email: expect.stringMatching(/^.•••@/)});
+    expect(((await admin.get(`/site-api/bookings/admin/${mine!.id}`)).json.booking as Row).invitee.email).toBe(mine!.invitee.email);
+  });
+
   it('bookings list: permission, own scope, masked emails; no-show and cancel', async () => {
     const adminAppt = await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     await host.post('/site-api/appointments/manage', appointment({title: 'Host call', questions: []}));
@@ -386,6 +395,9 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
 
     // Filters: search, status, today.
     expect(((await admin.get('/site-api/bookings/admin?when=all&search=lopez')).json.items as unknown[]).length).toBe(1);
+    expect(((await admin.get('/site-api/bookings/admin?when=all&search=maria%20lopez')).json.items as unknown[]).length).toBe(1);
+    // Theirs to act on: said with each booking.
+    expect(((await host.get('/site-api/bookings/admin?when=all')).json.items as {reach?: boolean}[]).map(b => b.reach)).toEqual([true]);
     expect(((await admin.get('/site-api/bookings/admin?when=today&tz=UTC')).json.items as unknown[]).length).toBe(0);
     expect((await admin.get('/site-api/bookings/admin?when=someday')).status).toBe(422);
 

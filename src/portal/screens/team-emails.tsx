@@ -13,14 +13,14 @@ export function TeamEmails({readOnly}: {readOnly: boolean}) {
   const addresses = useQuery(noticeAddressesQuery);
   return (
     <div className="booking-emails">
-      <Card title="Shared addresses" description="Like the front desk. Choose one under “To” in an email of your own, and it goes there.">
+      <Card title="Shared addresses" description="Like the front desk. Choose one under “To” when you write a booking email, and it goes there.">
         {addresses.error ? <ErrorNote error={addresses.error} title="The addresses could not load" /> : addresses.isPending ? <LoadingBlock rows={2} /> : <AddressList readOnly={readOnly} />}
       </Card>
       <Card
         title="What hosts get"
         description={
           <>
-            Each host chooses for themselves, in <Link to="/account" search={{tab: 'emails'}}>Your account › Emails</Link>. A booking handed over, a new address or link, and a refund that is owed always reach them.
+            These are on until a host turns them off for themselves, in <Link to="/account" search={{tab: 'emails'}}>Your account › Emails</Link>. A booking handed over, a new address or link, and a refund that is owed always reach them.
           </>
         }
         flush>
@@ -31,7 +31,7 @@ export function TeamEmails({readOnly}: {readOnly: boolean}) {
                 <span className="list-row-title">{NOTICE_LABELS[key].title}</span>
                 <span className="list-row-sub">{NOTICE_LABELS[key].description}</span>
               </span>
-              <span className="muted">{key === 'monthly' ? 'Off until they turn it on' : 'On until they turn it off'}</span>
+              {key === 'monthly' && <span className="muted">Off until they turn it on</span>}
             </li>
           ))}
         </ul>

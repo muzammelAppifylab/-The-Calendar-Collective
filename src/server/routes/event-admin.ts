@@ -266,7 +266,7 @@ export const eventAdminRoutes = new Hono()
 
   .delete('/:id', ...manage, async c => {
     const db = c.var.db;
-    const found = await db.event.findFirst({where: await reach(c, PERMISSIONS.APPOINTMENT_MANAGE), select: {id: true, bannerFileId: true}});
+    const found = await db.event.findFirst({where: await reach(c, PERMISSIONS.APPOINTMENT_MANAGE), select: {id: true, title: true, bannerFileId: true}});
     if (!found) return noEvent(c);
     const gone = await db.$transaction(async tx => {
       if (!(await lockEvent(tx, found.id)) || (await tx.eventSignup.findFirst({where: {eventId: found.id}, select: {id: true}}))) return false;
@@ -275,7 +275,7 @@ export const eventAdminRoutes = new Hono()
     });
     if (!gone) return c.json(problem('not_allowed', 'People signed up for this event, so it stays. Cancel it if it is off.'), 409);
     await clearEvents();
-    await audit(db, {actorUserId: c.var.viewer.id, action: 'event_deleted', target: ['event', found.id]});
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'event_deleted', target: ['event', found.id], meta: {name: found.title}});
     if (found.bannerFileId) background(c, dropBanners(db, c.req.url, [found.bannerFileId]));
     return c.json({ok: true});
   })

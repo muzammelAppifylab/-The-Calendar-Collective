@@ -41,8 +41,7 @@ if (!team) {
 const text = team?.text
   .split(/\n\s*\n/)
   .map(p => p.trim())
-  .filter(Boolean)
-  .slice(0, 6) ?? [];
+  .filter(Boolean) ?? [];
 // No script of this page says anything.
 const language = pageLanguage(Astro.request, contact?.settings, null, []);
 const {t} = language;

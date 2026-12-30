@@ -10,7 +10,7 @@ export interface Choices {
   services: {id: number; title: string}[];
   hosts: {id: number; name: string}[];
   questions: InviteeQuestion[];
-  /** The rule belongs to one service: its answers can be asked, its name can't. */
+  /** The rule belongs to one appointment: its answers can be asked, its name can't. */
   one: boolean;
 }
 
@@ -76,7 +76,7 @@ function Lengths({id, minutes, onChange}: {id: string; minutes: number[]; onChan
 function ConditionValue({id, value: c, choices, onChange}: {id: string; value: Condition; choices: Choices; onChange: (c: Condition) => void}) {
   switch (c.kind) {
     case 'service':
-      return <Ticks legend="Services" options={choices.services.map(s => ({value: s.id, label: s.title}))} picked={c.ids} onChange={ids => onChange({...c, ids})} />;
+      return <Ticks legend="Appointments" options={choices.services.map(s => ({value: s.id, label: s.title}))} picked={c.ids} onChange={ids => onChange({...c, ids})} />;
     case 'host':
       return <Ticks legend="Hosts" options={choices.hosts.map(h => ({value: h.id, label: h.name}))} picked={c.ids} onChange={ids => onChange({...c, ids})} />;
     case 'length':

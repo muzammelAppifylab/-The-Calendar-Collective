@@ -54,9 +54,10 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import WaitingList from '../../components/booking/WaitingList.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationText, locationsText, type PublicAppointment} from '../../lib/booking';
-import {bookingData, themeAttr} from '../../lib/booking-page';
+import {bookingData, chosenQuery, themeAttr} from '../../lib/booking-page';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {allowMap} from '../../lib/map-pin';
+import type {MyMembership} from '../../lib/members';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
 import {ownText, serviceIn} from '../../lib/own-texts';
 import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
@@ -117,6 +118,10 @@ if (appointment && !appointment.free) {
 const paid = Boolean(appointment && !appointment.free);
 const signedIn = viewer.state === 'user';
 const backPath = `/book/${encodeURIComponent(slug)}/`;
+// Services for members: what the visitor's own membership gives them. Nobody else books one of them: joining comes first.
+const mine = appointment?.members && signedIn && !appointment.paused ? await read<MyMembership>(backend(Astro.request)['member-booking'].mine.$get({query: {appointment: slug}})).catch(() => null) : null;
+const closed = Boolean(appointment?.members?.only && mine?.member === false);
+const nextPath = `${backPath}${chosenQuery(Astro.url.searchParams, viaLink)}`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
 const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
@@ -144,7 +149,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
         {appointment.bannerUrl && <img class="bk-banner" src={appointment.bannerUrl} alt="" width="1600" height="400" decoding="async" fetchpriority="high" data-banner />}
         <div
           class:list={['booking-shell', 'book-panel', tag]}
-          data-booking={appointment.paused ? undefined : ''}
+          data-booking={appointment.paused || closed ? undefined : ''}
+          data-closed={closed ? '' : undefined}
           data-signed-in={signedIn ? '1' : '0'}
           data-link={viaLink ? '1' : '0'}
           {...bookingData(appointment, own)}>
@@ -158,12 +164,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
                 </p>
               )
             }
-            <!-- Step 1: a day and a time (and, when there is a choice, how long). Paused: a line that says so, and no steps. -->
-            {appointment.paused ? <PausedNote text={appointment.pausedText} t={t} /> : (
+            <!-- Step 1: a day and a time (and, when there is a choice, how long). Paused, or for members they aren't one of: a line that says so, and no steps. -->
+            {appointment.paused ? <PausedNote text={appointment.pausedText} until={appointment.pausedUntil} t={t} /> : closed ? <MemberNote members={appointment.members!} viewer={viewer} mine={mine} next={nextPath} closed t={t} /> : (
             <section class="booking-step" data-step="pick" aria-labelledby="pick-title">
               <h2 id="pick-title" class="visually-hidden">{t('pick.title')}</h2>
               {appointment.connectNow && !viaLink && <ConnectNow t={t} recorded={appointment.recorded} />}
-              {appointment.members && <MemberNote slug={slug} members={appointment.members} viewer={viewer} loginHref={loginHref} t={t} />}
+              {appointment.members && <MemberNote members={appointment.members} viewer={viewer} mine={mine} next={nextPath} t={t} />}
               <PickNotes appointment={appointment} costs={costs} t={t} />
               <div class="booking-picker" data-picker>
                 <div class="bk-col-cal" data-cal>
@@ -178,12 +184,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
             )}
 
             <!-- Step 2: your details (or sign in) -->
-            {!appointment.paused && <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />}
+            {!appointment.paused && !closed && <BookingForm appointment={appointment} prices={byKey} costs={costs} say={say} t={t} privacyUrl={own?.privacyUrl ?? null} loginHref={loginHref} registerHref={registerHref} news={newsWords} unfinished={Boolean(own?.unfinishedEnabled) && !viaLink} />}
           </div>
         </div>
 
         <!-- Step 3: done: a ticket (check + title, the booking, a barcode, add to calendar) -->
-        {!appointment.paused && <BookingDone appointment={appointment} priceText={priceText} say={say} t={t} />}
+        {!appointment.paused && !closed && <BookingDone appointment={appointment} priceText={priceText} say={say} t={t} />}
         </div>
         <div class="bk-help">
           <p>
@@ -225,7 +231,7 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
 
 <script>
   import {startExtras} from '../../lib/booking-extras';
-  import {startBooking} from '../../lib/booking-flow';
+  import {keepForLater, startBooking} from '../../lib/booking-flow';
   import {openLinkGate} from '../../lib/one-off-gate';
 
   document.addEventListener('astro:page-load', () => {
@@ -234,6 +240,8 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
       startBooking(root);
       startExtras(root);
     }
+    const closed = document.querySelector<HTMLElement>('[data-closed]');
+    if (closed) keepForLater(closed);
     const gate = document.querySelector<HTMLElement>('[data-link-gate]');
     if (gate) void openLinkGate(gate);
   });

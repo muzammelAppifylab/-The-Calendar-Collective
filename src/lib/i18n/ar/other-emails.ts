@@ -10,7 +10,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.cancelled': 'أُلغي {title}، وكان موعده {when}.',
   'mail.poll.online': 'عبر الإنترنت. رابط الانضمام في صفحتك أدناه.',
   'mail.poll.link': 'عبر الإنترنت: {link}',
-  'mail.poll.later': 'الاجتماع عبر الإنترنت. سيرسل إليك {@host} رابط الانضمام.',
   'mail.poll.without': 'ذكرتَ أن هذا الوقت لا يناسبك، فلا ننتظر حضورك.',
   'mail.poll.calendar': 'في صفحتك ملف تقويم لإضافته إلى تقويمك.',
 
@@ -31,6 +30,9 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer': 'توفّر وقت لـ {title}: {when}.',
   'mail.offer.keep': 'نحتفظ لك به حتى {until}. افتح الصفحة أدناه لحجزه أو للخروج من قائمة الانتظار. بعد ذلك ينتقل إلى الشخص التالي.',
   'mail.offer.last': 'هذا هو عرضنا الأخير: بعده نزيلك من القائمة. يمكنك الانضمام إليها مجددًا من صفحة الحجز.',
+  'mail.taken.subject': 'لم يعد هذا الوقت متاحًا: {title}',
+  'mail.taken': 'كنا نحتفظ لك بوقت لـ {title}، {when}، لكنه حُجز الآن. نعتذر عن ذلك.',
+  'mail.taken.page': 'ما زلت على قائمة الانتظار. افتح الصفحة أدناه لرؤية مكانك أو للخروج من القائمة.',
   'mail.unfinished.subject': 'هل تكمل حجز {title}؟',
   'mail.unfinished': 'بدأت حجز {title} ولم تكمله. بياناتك ما زالت محفوظة: اختر وقتًا وسيتم الحجز.',
   'mail.unfinished.once': 'هذه هي الرسالة الوحيدة بشأنه.',

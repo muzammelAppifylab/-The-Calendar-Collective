@@ -10,7 +10,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.cancelled': 'Esta reunião foi cancelada: {title}, {when}.',
   'mail.poll.online': 'Online. O link de acesso está na sua página, abaixo.',
   'mail.poll.link': 'Online: {link}',
-  'mail.poll.later': 'Será online. Você receberá o link de acesso.',
   'mail.poll.without': 'Você disse que este horário não serve para você, por isso não contamos com a sua presença.',
   'mail.poll.calendar': 'Na sua página há um arquivo para adicionar a reunião ao seu calendário.',
 
@@ -31,6 +30,9 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer': 'Um horário foi liberado para {title}: {when}.',
   'mail.offer.keep': 'Ele está guardado para você até {until}. Abra a página abaixo para agendá-lo ou para sair da lista de espera. Depois disso, ele passa para a próxima pessoa.',
   'mail.offer.last': 'Esta é a nossa última oferta: depois disso, tiramos você da lista. Você pode entrar nela de novo na página de agendamento.',
+  'mail.taken.subject': 'Este horário já foi ocupado: {title}',
+  'mail.taken': 'Guardamos um horário para você em {title}, {when}, mas ele já foi ocupado. Sentimos muito.',
+  'mail.taken.page': 'Você continua na lista de espera. Abra a página abaixo para ver o seu lugar ou para sair da lista.',
   'mail.unfinished.subject': 'Quer concluir o agendamento de {title}?',
   'mail.unfinished': 'Você começou a agendar {title}, mas não terminou. Seus dados continuam salvos: escolha um horário e o agendamento está feito.',
   'mail.unfinished.once': 'Este é o único e-mail sobre isso.',

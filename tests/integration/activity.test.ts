@@ -53,6 +53,26 @@ describe.skipIf(!DATABASE_URL)('activity (integration, real Postgres)', () => {
     expect((await owner.get('/site-api/activity?period=year')).status).toBe(422);
   });
 
+  it('says the names of what was changed, only to who may see them; a deleted one keeps its number', async () => {
+    const team = await db.hostGroup.create({data: {name: 'Front desk', slug: 'front-desk'}, select: {id: true}});
+    const log = (type: string, id: number | string, action: string) => db.auditEvent.create({data: {actorUserId: memberId, action, targetType: type, targetId: String(id)}});
+    await log('group', team.id, 'group_changed');
+    await log('group', 999_999, 'group_deleted');
+    await log('role', 'admin', 'role_updated');
+    const role = await db.role.create({data: {slug: 'auditor', name: 'Auditor'}, select: {id: true}});
+    const permission = await db.permission.findUniqueOrThrow({where: {codename: 'site:audit:read'}, select: {id: true}});
+    await db.rolePermission.create({data: {roleId: role.id, permissionId: permission.id}});
+    await db.userRole.create({data: {userId: memberId, roleId: role.id}});
+
+    const named = async (who: Browser) => {
+      const res = await who.get('/site-api/activity');
+      expect(res.status).toBe(200);
+      return Object.fromEntries((res.json.events as {action: string; targetName: string | null}[]).map(e => [e.action, e.targetName]));
+    };
+    expect(await named(owner)).toMatchObject({group_changed: 'Front desk', group_deleted: null, role_updated: expect.any(String)});
+    expect(await named(member)).toMatchObject({group_changed: null});
+  });
+
   it('pages newest first with a keyset', async () => {
     const first = await owner.get('/site-api/activity');
     const ids = (first.json.events as {id: string}[]).map(e => BigInt(e.id));

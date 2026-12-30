@@ -207,6 +207,7 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       '/site-api/booking-settings/meetings',
       // Appointments (+ the appointment form, host limits, single-use links)
       '/site-api/appointments/manage',
+      '/site-api/appointments/manage/hosts',
       `/site-api/appointments/manage/${ids.ownerAppointment}`,
       `/site-api/appointments/manage/${ids.hostAppointment}`,
       `/site-api/appointments/manage/${ids.unlisted}`,

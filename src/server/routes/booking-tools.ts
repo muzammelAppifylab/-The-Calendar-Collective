@@ -19,6 +19,7 @@ import {chainMoveSlots, chainOf} from '../chain-moves';
 import {withOwnHosts} from '../choose-hosts';
 import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
+import {mineWhere} from '../my-bookings';
 import {PERMISSIONS} from '../permissions';
 import {addDays, groupByDate, zonedToUtc} from '../slots';
 import {narrowMove} from '../match';
@@ -163,7 +164,7 @@ async function wordsOf(res: Response): Promise<string> {
 
 const BULK_SQL: Record<Exclude<BulkAction, 'approve'>, {run: (db: PrismaClient, ids: number[], reason: string | null, scope: Prisma.Sql, emailClient: boolean | null) => Promise<ActionRow[]>; why: (row: ActionRow) => string}> = {
   cancel: {run: cancelBookings, why: row => (row.status === 'CANCELLED' ? 'It is cancelled already.' : cancelRefusal(row.status))},
-  decline: {run: (db, ids, reason, scope) => declineBookings(db, ids, reason, scope), why: () => declineRefusal},
+  decline: {run: declineBookings, why: () => declineRefusal},
   no_show: {run: (db, ids, _reason, scope) => markNoShow(db, ids, scope), why: row => (row.status === 'NO_SHOW' ? 'It is marked already.' : noShowRefusal)},
 };
 
@@ -175,7 +176,7 @@ export const bookingToolRoutes = new Hono()
   })
   .get('/mine/:id/slots', slotsQuery, withViewer, requireAuth, withDb, async c => {
     const id = idOf(c.req.param('id'));
-    const row = id ? await c.var.db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: viewSelect}) : null;
+    const row = id ? await c.var.db.booking.findFirst({where: {id, ...mineWhere(c.var.viewer)}, select: viewSelect}) : null;
     if (!row) return c.json(problem('not_found', NO_BOOKING), 404);
     return ownSlots(c, c.var.db, row, c.req.valid('query'));
   })
@@ -187,7 +188,7 @@ export const bookingToolRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', NO_BOOKING), 404);
     const me = c.var.viewer.id!;
-    return editMine(c, c.var.db, {id, userId: me}, c.req.valid('json').guests, NO_BOOKING, me);
+    return editMine(c, c.var.db, {id, ...mineWhere(c.var.viewer)}, c.req.valid('json').guests, NO_BOOKING, me);
   })
 
   // The booking stays as it is until the client chooses: their link lets them, even past the cutoff.
@@ -341,7 +342,7 @@ export const bookingToolRoutes = new Hono()
       }
     }
     if (done.length) {
-      await audit(db, {actorUserId: c.var.viewer.id, action: `bookings_${action}`, target: ['booking', done[0]!], meta: {bookings: done.length, ids: done.map(String), ...(action === 'cancel' && emailClient !== null ? {emailClient} : {})}});
+      await audit(db, {actorUserId: c.var.viewer.id, action: `bookings_${action}`, target: ['booking', done[0]!], meta: {bookings: done.length, ids: done.map(String), ...((action === 'cancel' || action === 'decline') && emailClient !== null ? {emailClient} : {})}});
       background(c, kickEffects(c.req.url));
     }
     return c.json({done: done.length, skipped} satisfies BulkAnswer);

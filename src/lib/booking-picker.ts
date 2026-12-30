@@ -247,9 +247,9 @@ export const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = ''
 };
 
 const SVG = 'http://www.w3.org/2000/svg';
-/** A 16px stroke chevron (decorative): back or on, the way the page reads. */
-export function chevron(to: 'left' | 'right') {
-  const dir = isRtl() ? (to === 'left' ? 'right' : 'left') : to;
+/** A stroke chevron (decorative): back or on, the way the page reads; or down, on a list that opens. */
+export function chevron(to: 'left' | 'right' | 'down') {
+  const dir = to !== 'down' && isRtl() ? (to === 'left' ? 'right' : 'left') : to;
   const svg = document.createElementNS(SVG, 'svg');
   svg.setAttribute('width', '18');
   svg.setAttribute('height', '18');
@@ -261,7 +261,7 @@ export function chevron(to: 'left' | 'right') {
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
   const path = document.createElementNS(SVG, 'path');
-  path.setAttribute('d', dir === 'left' ? 'm15 18-6-6 6-6' : 'm9 18 6-6-6-6');
+  path.setAttribute('d', dir === 'down' ? 'm6 9 6 6 6-6' : dir === 'left' ? 'm15 18-6-6 6-6' : 'm9 18 6-6-6-6');
   svg.append(path);
   return svg;
 }
@@ -285,13 +285,13 @@ export function bookableDays(options: PickerOptions, tz: string): {today: string
   return {today, firstDay: from > today ? from : today, lastDay: until > addDays(today, MAX_AHEAD_DAYS) ? addDays(today, MAX_AHEAD_DAYS) : until};
 }
 
+/** What `extra` says now, as part of a key: times read for one choice are not shown for another. */
+export const extraKey = (options: PickerOptions): string => new URLSearchParams(options.extra?.()).toString();
+
 /**
  * The days with open times in a range (at most `BOOKING_LIMITS.slotRangeDays`), for the duration chosen; null = it failed.
  * `opening`: what a visitor sees before turning a page (the site counts how often that is empty).
  */
-/** What `extra` says now, as part of a key: times read for one choice are not shown for another. */
-export const extraKey = (options: PickerOptions): string => new URLSearchParams(options.extra?.()).toString();
-
 export async function readSlots(options: PickerOptions, range: {from: string; to: string; tz: string}, opening = false): Promise<SlotDay[] | null> {
   try {
     const qs = new URLSearchParams({...range, ...options.extra?.()});
@@ -308,11 +308,47 @@ export async function readSlots(options: PickerOptions, range: {from: string; to
     const answer = (await res.json()) as SlotsAnswer;
     applyTag(options.root, answer.tag);
     showAway(answer.away ?? null);
-    showNobody(answer);
+    // Paused while this page was open: said, instead of empty days.
+    showNobody(answer.paused ? {nobody: t('away.paused')} : answer);
     return answer.days.filter(day => day.slots.length > 0);
   } catch {
     return null;
   }
+}
+
+/** One read covers this many days (`BOOKING_LIMITS.slotRangeDays`). */
+const READ_DAYS = 42;
+
+/** The first day with an open time from `from` on; at most `reads` requests. Null: none; undefined: it couldn't be read. */
+export async function findOpenDay(options: PickerOptions, {from, lastDay, tz}: {from: string; lastDay: string; tz: string}, reads: number, opening = false): Promise<string | null | undefined> {
+  for (let i = 0; i < reads && from <= lastDay; i++) {
+    const to = addDays(from, READ_DAYS - 1) > lastDay ? lastDay : addDays(from, READ_DAYS - 1);
+    const found = await readSlots(options, {from, to, tz}, opening);
+    if (!found) return undefined;
+    if (found.length) return found[0]!.date;
+    from = addDays(to, 1);
+  }
+  return null;
+}
+
+/** "Go to the next open time" in an empty month or week: goes there, or `words` say that nothing is. `stale`: the calendar moved on meanwhile. */
+export function nextOpenButton(words: HTMLElement, lastDay: string, find: () => Promise<string | null | undefined>, stale: () => boolean, go: (day: string) => void): HTMLButtonElement {
+  const button = el('button', 'button link', t('cal.nextOpen'));
+  button.type = 'button';
+  button.addEventListener('click', async () => {
+    if (button.getAttribute('aria-disabled') === 'true') return;
+    button.setAttribute('aria-disabled', 'true');
+    const open = await find();
+    if (stale()) return;
+    button.removeAttribute('aria-disabled');
+    if (open) go(open);
+    else if (open === undefined) words.textContent = t('cal.failed');
+    else {
+      button.remove();
+      words.textContent = t('cal.emptyUntil', {day: longDate(lastDay)});
+    }
+  });
+  return button;
 }
 
 /** "Ana is away until 5 January. Book with Ben": where the page has a place for it, for the days being shown. */
@@ -425,11 +461,14 @@ export function zoneControls(options: PickerOptions, uid: string, tz: string, on
   tzLine.append(...withNodes(t('cal.timesIn', {zone: SLOT}), tzName), ' · ', tzButton);
   const tzField = el('div', tzHost ? 'bk-tz-field is-inline' : 'field bk-tz-field');
   tzField.hidden = !tzHost;
-  const tzLabel = el('label', tzHost ? 'bk-tz-label' : '', t(tzHost ? 'cal.zone' : 'cal.yourZone'));
+  // Beside its globe it reads by itself.
+  const tzLabel = el('label', tzHost ? 'visually-hidden' : '', t(tzHost ? 'cal.zone' : 'cal.yourZone'));
   tzLabel.htmlFor = `${uid}-tz`;
   const tzSelect = el('select', tzHost ? 'bk-tz-select' : '');
   tzSelect.id = `${uid}-tz`;
-  tzField.append(tzLabel, tzSelect);
+  const tzPick = el('span', 'bk-tz-pick');
+  tzPick.append(tzSelect, chevron('down'));
+  tzField.append(tzLabel, tzPick);
   tzButton.setAttribute('aria-controls', tzSelect.id);
   for (const zone of timeZones(tz)) {
     const option = el('option', '', nameOf(zone));
@@ -679,12 +718,12 @@ export function createPicker(options: PickerOptions): Picker | null {
     if (!selectedDate) {
       const box = el('div', 'slots-empty');
       const nextOpen = days ? [...days.keys()].sort()[0] : undefined;
-      box.append(el('p', '', t(nextOpen ? 'cal.chooseDay' : over() ? 'cal.closed' : 'cal.emptyMonth')));
+      const words = el('p', '', t(nextOpen ? 'cal.chooseDay' : over() ? 'cal.closed' : 'cal.emptyMonth'));
+      box.append(words);
       if (!nextOpen && !next.disabled) {
-        const go = el('button', 'button link', t('cal.seeNextMonth'));
-        go.type = 'button';
-        go.addEventListener('click', () => changeMonth(1, false));
-        box.append(go);
+        const token = loadToken;
+        const from = `${addMonths(month, 1)}-01`;
+        box.append(nextOpenButton(words, lastDay, () => findOpenDay(options, {from, lastDay, tz}, 9), () => token !== loadToken, day => selectDate(day, true)));
       }
       slotsHost!.replaceChildren(slotsHead(null), box);
       return;
@@ -705,7 +744,7 @@ export function createPicker(options: PickerOptions): Picker | null {
       slotsHost!.replaceChildren(head, box);
       return;
     }
-    const list = el('ul', `slots is-scroll${options.twoColumns ? ' is-2col' : ''}`);
+    const list = el('ul', `slots is-scroll${options.twoColumns ? ' is-2col' : ''}${options.capacity > 1 ? ' is-group' : ''}`);
     list.setAttribute('aria-label', t('cal.timesOn', {day: longDate(selectedDate)}));
     for (const slot of slots) list.append(slotRow(slot));
     slotsHost!.replaceChildren(head, list);
@@ -818,6 +857,11 @@ export function createPicker(options: PickerOptions): Picker | null {
     if ((!selectedDate || monthOf(selectedDate) !== shown) && days.size) {
       selectedDate = [...days.keys()].sort()[0]!;
       if (!focusDate || monthOf(focusDate) !== shown) focusDate = selectedDate;
+    }
+    // Another day is shown now: the time chosen on the last one is let go, as when a day is pressed.
+    if (selectedSlot && dateIn(selectedSlot.start, tz) !== selectedDate) {
+      selectedSlot = null;
+      options.onSelect?.(null, tz);
     }
     renderGrid(false);
     renderSlots('ready');

@@ -13,6 +13,7 @@ import '../../styles/host-page.css';
 import Icon from '../../components/home/Icon.astro';
 import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationsText, locationIcon, locationsText} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
 import type {EventCard} from '../../lib/events';
 import {priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
@@ -33,8 +34,9 @@ const [{site, viewer}, found, selling, events, settings] = await Promise.all([
   read<{events: EventCard[]}>(api.events.$get()).catch(() => null),
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
+const own = settings?.settings;
 // No script of this page says anything.
-const language = pageLanguage(Astro.request, settings?.settings, null, []);
+const language = pageLanguage(Astro.request, own, null, []);
 const {t} = language;
 const services = found?.services.map(s => inLanguage(s, language.lang)) ?? null;
 if (!services) {
@@ -57,15 +59,13 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
 
 {
   services ? (
-    <Base site={site} viewer={viewer} title={t('services.title')} description={t('services.description')} bare={!language.plain} privacyUrl={settings?.settings.privacyUrl} language={language}>
+    <Base site={site} viewer={viewer} title={t('services.title')} description={t('services.description')} bare={!language.plain} privacyUrl={own?.privacyUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page host-page">
         <div class="wrap">
           <div class="book-panel host-panel">
             <header>
               <h1 class="host-name">{t('services.title')}</h1>
-              <p class="host-zone">
-                <Icon name="globe" size={14} /> {t('services.text')}
-              </p>
+              <p class="host-zone">{t('services.text')}</p>
             </header>
             {services.length === 0 ? (
               <p class="host-empty">{t('host.empty')}</p>
@@ -77,14 +77,17 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
                     <li class:list={['host-item', tagOf(s.tag)]}>
                       <a class="host-link" href={`/book/${encodeURIComponent(s.slug)}/`} data-astro-prefetch>
                         <span class="host-item-head">
-                          <span class="host-item-title">{s.title}</span>
+                          <span class="host-item-name"><span class="type-dot" aria-hidden="true"></span><span class="host-item-title">{s.title}</span></span>
                           <span class="type-chip">{t(s.capacity > 1 ? 'kind.group' : 'kind.one')}</span>
+                          {!s.paused && <span class="host-item-go">{t('embed.book')} <Icon name="arrow-right" size={14} /></span>}
                         </span>
                         <span class="host-item-facts">
                           <span><Icon name="user" size={14} /> <span class="visually-hidden">{`${t('word.with')} `}</span>{serviceHosts(s, t)}</span>
                           <span><Icon name="clock" size={14} /> {durationsText(s.durationOptions, t)}</span>
                           <span><Icon name={s.locationKinds.length === 1 ? locationIcon(s.locationKinds[0]!) : 'map-pin'} size={14} /> {locationsText(s.locationKinds, t)}</span>
                           <span><Icon name="card" size={14} /> {priceText(s, s.durationOptions, byKey, t)}</span>
+                          {s.membersOnly && <span class="host-item-flag">{t('services.members')}</span>}
+                          {s.paused && <span class="host-item-flag">{t('paused.title')}</span>}
                         </span>
                         {s.description && <span class="host-item-desc">{s.description}</span>}
                       </a>
@@ -94,8 +97,8 @@ const tagOf = (tag: number | null) => (typeof tag === 'number' && tag >= 1 && ta
               </section>
             )}
             {events?.events.length ? (
-              <p>
-                <a href="/events/" data-astro-prefetch>{t('services.events')}</a>
+              <p class="host-more">
+                <a href="/events/">{t('services.events')}</a>
               </p>
             ) : null}
           </div>

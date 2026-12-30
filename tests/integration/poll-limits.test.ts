@@ -36,13 +36,17 @@ describe.skipIf(!DATABASE_URL)('limits of a meeting poll (integration, real Post
   const one = async (p: Poll) => (await owner.get(`/site-api/polls/${p.id}`)).json.poll as Poll;
   const auto = (over: Json = {}, by = owner) => make({autoBook: true, closesOn: at(23, 1), ...over}, by);
 
-  it('opened again after its last day, it doesn’t book itself', async () => {
+  it('opened again after its last day, it needs a new one, and books itself only after that', async () => {
     const poll = await auto();
     expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: true})).status).toBe(200);
     expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: false})).json.poll).toMatchObject({autoBook: true});
     await owner.post(`/site-api/polls/${poll.id}/close`, {closed: true});
     await db.meetingPoll.update({where: {id: poll.id}, data: {closesAt: new Date(Date.now() - 60_000)}});
-    expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: false})).json.poll).toMatchObject({autoBook: false});
+    expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: false})).status).toBe(422);
+    expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: false, closesOn: null})).status).toBe(422);
+    expect((await owner.post(`/site-api/polls/${poll.id}/close`, {closed: false, closesOn: at(23, 1)})).json.poll).toMatchObject({autoBook: true, state: 'open'});
+    await bookBest(db, poll.id);
+    expect(await db.booking.count()).toBe(0);
   });
   const end = (p: Poll) => db.$executeRaw`UPDATE "meeting_polls" SET "closes_at" = now() - interval '1 minute' WHERE "id" = ${p.id}`;
   const busy = async (hour: number) => {

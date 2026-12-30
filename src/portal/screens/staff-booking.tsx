@@ -1,8 +1,9 @@
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import {BOOKING_LIMITS as L, type BookingAdminDetail, durationText, isRotating, normalizePhone} from '../../lib/booking';
 import {joinWords} from '../../lib/choose-hosts';
+import {splitName} from '../../lib/contact-import';
 import {CONTACT_LIMITS} from '../../lib/contacts';
 import {attemptKey, forgetAttempt} from '../../lib/idempotency';
 import {isPriced, pricesOf} from '../../lib/prices';
@@ -10,10 +11,11 @@ import {ApiError} from '../api';
 import {bookingApi, type StaffBookingPayload} from '../booking-api';
 import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking-shared';
 import {timeZones} from '../hours-editor';
-import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServiceQuery, staffServicesQuery} from '../queries';
+import {bookingQuery, browserTimeZone, contactsQuery, handoverHostsQuery, meQuery, pricesQuery, staffServiceQuery, staffServicesQuery} from '../queries';
 import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
 import {OutsideTime} from './outside-time';
-import {TimePicker, today} from './time-picker';
+import {useTakeKept} from './take-kept';
+import {type Suits, TimePicker, today} from './time-picker';
 
 /**
  * Staff book for a client (`NewBooking`), and move a booking or hand it to another host (`MoveBooking`): two
@@ -41,17 +43,61 @@ export interface WaitingFor {
   appointmentId: number;
   /** The days that suit them, for the staff member to see. */
   days: string;
-  /** The first of them, `YYYY-MM-DD`. */
-  from: string;
+  /** The same, as dates, and the time kept for them now. */
+  suits: Suits;
+  /** Their own time zone. */
+  timezone: string;
+}
+
+const zoneName = (tz: string) => tz.replaceAll('_', ' ');
+const inZone = (iso: string, tz: string) => new Date(iso).toLocaleString(undefined, {weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: tz});
+
+/** Contacts whose name starts with what is typed: one press fills the form in, so a client who booked before isn't typed again. */
+function KnownClients({typed, onPick}: {typed: string; onPick: (person: BookFor) => void}) {
+  const abilities = useQuery(meQuery).data?.abilities;
+  const now = typed.trim();
+  const [words, setWords] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWords(now), 350);
+    return () => window.clearTimeout(timer);
+  }, [now]);
+  const sees = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
+  const found = useInfiniteQuery({...contactsQuery({search: words}), enabled: sees && words.length > 1});
+  const people = words.length > 1 && words === now ? (found.data?.pages[0]?.items.slice(0, 4) ?? []) : [];
+  if (!people.length) return null;
+  return (
+    <div role="group" aria-label="Already in your contacts">
+      <p className="field-hint">Already in your contacts</p>
+      <ul className="list correct-list">
+        {people.map(c => (
+          <li key={c.id} className="list-row">
+            <div className="list-row-text">
+              <p className="list-row-title">{c.name}</p>
+              {(c.email || c.phone) && <p className="list-row-sub">{c.email ?? c.phone}</p>}
+            </div>
+            <div className="list-row-buttons">
+              <Button size="sm" variant="secondary" aria-label={`Book for ${c.name}`} onClick={() => onPick({id: c.id, ...splitName(c.name), email: c.email, phone: c.phone, hidden: !abilities?.seeBookingEmails})}>
+                Choose
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 }
 
 /** "New booking": staff book a client who phoned, wrote or walked in. Confirmed at once; no payment is taken. */
-export function NewBooking({open, onClose, person, waiting}: {open: boolean; onClose: () => void; person?: BookFor; waiting?: WaitingFor}) {
+export function NewBooking({open, onClose, person: from, waiting}: {open: boolean; onClose: () => void; person?: BookFor; waiting?: WaitingFor}) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const takeKept = useTakeKept();
   const all = useQuery({...staffServicesQuery, enabled: open && !waiting});
   const one = useQuery({...staffServiceQuery(waiting?.appointmentId ?? 0), enabled: open && Boolean(waiting)});
   const services = waiting ? one : all;
+  /** Chosen from the contacts while typing. */
+  const [picked, setPicked] = useState<BookFor | null>(null);
+  const person = from ?? picked ?? undefined;
   const [date, setDate] = useState(today);
   const [start, setStart] = useState('');
   const [timeError, setTimeError] = useState<string>();
@@ -93,13 +139,25 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
     setStart('');
   };
 
+  /** Fills in who it is for; null: empty again, everything else as it is. */
+  const choose = (who: BookFor | null) => {
+    setPicked(who);
+    form.set('firstName', who?.firstName ?? '');
+    form.set('lastName', who?.lastName ?? '');
+    form.set('email', (!who?.hidden && who?.email) || '');
+    form.set('phone', (!who?.hidden && who?.phone) || '');
+    setOnFile({email: Boolean(who?.hidden && who.email), phone: Boolean(who?.hidden && who.phone)});
+  };
+
   // Each opening starts empty, in this browser's zone.
   useEffect(() => {
     if (!open) return;
-    const shown = person && !person.hidden ? {email: person.email ?? '', phone: person.phone ?? ''} : {};
-    form.reset({...EMPTY, timezone: browserTimeZone(), ...(person ? {firstName: person.firstName, lastName: person.lastName, ...shown} : {}), ...(waiting ? {firstName: waiting.name} : {})});
-    setOnFile({email: Boolean(person?.hidden && person.email), phone: Boolean(person?.hidden && person.phone)});
-    setDate(waiting && waiting.from > today() ? waiting.from : today());
+    setPicked(null);
+    const shown = from && !from.hidden ? {email: from.email ?? '', phone: from.phone ?? ''} : {};
+    form.reset({...EMPTY, timezone: browserTimeZone(), ...(from ? {firstName: from.firstName, lastName: from.lastName, ...shown} : {}), ...(waiting ? {firstName: waiting.name} : {})});
+    setOnFile({email: Boolean(from?.hidden && from.email), phone: Boolean(from?.hidden && from.phone)});
+    const first = waiting?.suits.offerStart ? localDateKey(waiting.suits.offerStart) : waiting?.suits.from;
+    setDate(first && first > today() ? first : today());
     setStart('');
     setTimeError(undefined);
     setOutside(false);
@@ -108,14 +166,23 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
   }, [open]);
   // From a waiting list the service is known: chosen once, when it is loaded.
   useEffect(() => {
-    if (open && waiting && services.data && !form.values.service) pickService(String(waiting.appointmentId));
+    if (open && waiting && services.data && !form.values.service) {
+      pickService(String(waiting.appointmentId));
+      // The time kept for them is the likeliest one.
+      setStart(waiting.suits.offerStart ?? '');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, services.data]);
 
   const book = useMutation({
-    mutationFn: (body: StaffBookingPayload) => bookingApi.bookForClient(body, attemptKey(['staff-booking', body])),
+    mutationFn: (body: StaffBookingPayload) => takeKept(take => {
+      const sent = {...body, ...(take ? {takeKept: take} : {})};
+      return bookingApi.bookForClient(sent, attemptKey(['staff-booking', sent]));
+    }),
     onSuccess: (answer, body) => {
-      forgetAttempt(['staff-booking', body]);
+      // They kept to "Choose another time".
+      if (!answer) return void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
+      for (const sent of [body, {...body, takeKept: true}]) forgetAttempt(['staff-booking', sent]);
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
       if (waiting) void queryClient.invalidateQueries({queryKey: ['waiting']});
@@ -128,8 +195,8 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
       const {appointmentId, hostId, priceKey, start: when, ...rest} = error.fields;
       form.setServerErrors({...rest, ...(appointmentId ? {service: appointmentId} : {}), ...(hostId ? {host: hostId} : {}), ...(priceKey ? {price: priceKey} : {})});
       if (when) setTimeError(when);
-      // The time went meanwhile: show what is free now.
-      if (error.status === 409) {
+      // The time went meanwhile: show what is free now. A client who has a booking already keeps the time chosen.
+      if (error.status === 409 && error.code !== 'already_booked' && error.code !== 'too_many_bookings') {
         if (!outside) setStart('');
         void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
       }
@@ -138,6 +205,7 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
 
   const submit = form.submit(v => {
     if (!start) return;
+    if (chosen?.choose && joining.length < chosen.choose.min) return;
     if (callsClient && !v.phone.trim() && !onFile.phone) return form.setServerErrors({phone: 'Enter the client’s number: you call them for this one.'});
     setTimeError(undefined);
     book.mutate({
@@ -171,7 +239,7 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
       onClose={onClose}
       dismissible={!book.isPending}
       title={waiting ? `Give ${waiting.name} a time` : 'New booking'}
-      description={waiting ? `They asked for ${waiting.days}. Once booked they get the confirmation email and leave the waiting list.` : person ? `For ${[person.firstName, person.lastName].filter(Boolean).join(' ')}. Change anything you need to.` : 'Book for a client who phoned, wrote or came in.'}
+      description={waiting ? `They asked for ${waiting.days}. Their time zone is ${zoneName(waiting.timezone)}. Once booked they get the confirmation email and leave the waiting list.` : from ? `For ${[from.firstName, from.lastName].filter(Boolean).join(' ')}. Change anything you need to.` : 'Book for a client who phoned, wrote or came in.'}
       onSubmit={onSubmit}
       footer={
         <>
@@ -188,16 +256,17 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
       ) : !services.data ? (
         <LoadingBlock rows={4} />
       ) : !services.data.items.length ? (
-        <Notice title="No services to book">{waiting ? 'This service isn’t live, or you may not book it.' : 'Publish an appointment first: only live ones can be booked.'}</Notice>
+        <Notice title="No services to book">{waiting ? 'This service isn’t live, or you may not book it.' : 'Only live services can be booked. Make one live on the Appointments screen first.'}</Notice>
       ) : (
         <div className="form-stack">
           {!waiting && <Field id="f-service" label="Service" error={form.error('service')} hint={services.data.truncated ? 'The first 100 services, by name.' : undefined}>
             <Select
               {...form.field('service')}
               onChange={event => pickService(event.target.value)}
-              options={[{value: '', label: 'Choose a service…'}, ...services.data.items.map(s => ({value: String(s.id), label: s.title}))]}
+              options={[{value: '', label: 'Choose a service…'}, ...services.data.items.map(s => ({value: String(s.id), label: s.paused ? `${s.title} (paused)` : s.title}))]}
             />
           </Field>}
+          {chosen?.paused && <Notice tone="info" title="Bookings are paused">Clients can’t book this service now. You still can, for them.</Notice>}
           {chosen && (
             <>
               {chosen.durations.length > 1 && (
@@ -260,10 +329,15 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
                   }}
                   error={timeError}
                 />
-              ) : chosen.choose && joining.length < chosen.choose.min ? null : (
+              ) : chosen.choose && joining.length < chosen.choose.min ? (
+                <p className={timeError ? 'field-error' : 'muted'} role={timeError ? 'alert' : undefined}>
+                  Choose who joins to see the free times.
+                </p>
+              ) : (
                 <>
                   <TimePicker
-                    source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, hostIds: joining, duration: Number(values.duration)}}
+                    source={{kind: 'service', id: chosen.id, hostId: values.host ? Number(values.host) : null, hostIds: joining, duration: Number(values.duration), ...(waiting ? {waiting: waiting.id} : {})}}
+                    suits={waiting?.suits}
                     date={date}
                     onDate={setDate}
                     value={start}
@@ -282,6 +356,11 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
                   />
                 </>
               )}
+              {waiting && start && waiting.timezone !== browserTimeZone() && (
+                <p className="field-hint">
+                  For {waiting.name} that is {inZone(start, waiting.timezone)}, in {zoneName(waiting.timezone)} time.
+                </p>
+              )}
               {priceKeys.length > 0 && (
                 <>
                   {priceKeys.length > 1 && (
@@ -296,12 +375,21 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
               )}
             </>
           )}
+          {picked && (
+            <p className="muted">
+              From your contacts.{' '}
+              <Button variant="link" size="sm" onClick={() => choose(null)}>
+                Somebody else
+              </Button>
+            </p>
+          )}
           {!waiting && <Field id="f-firstName" label="Client’s first name" error={form.error('firstName')}>
             <input {...form.field('firstName')} type="text" autoComplete="off" maxLength={L.firstName} />
           </Field>}
           {!waiting && <Field id="f-lastName" label="Client’s last name" optional error={form.error('lastName')}>
             <input {...form.field('lastName')} type="text" autoComplete="off" maxLength={L.lastName} />
           </Field>}
+          {open && !waiting && !person && <KnownClients typed={`${values.firstName.trim()} ${values.lastName.trim()}`} onPick={choose} />}
           {person?.hidden && person.email && (
             <Checkbox label={`Email the confirmation to ${person.email}`} description="The address in their contact. Turn it off to type another one." checked={onFile.email} onChange={email => setOnFile(now => ({...now, email}))} />
           )}
@@ -321,7 +409,7 @@ export function NewBooking({open, onClose, person, waiting}: {open: boolean; onC
           {!waiting && <Field id="f-timezone" label="Client’s time zone" error={form.error('timezone')} hint="Their emails show the time in this zone.">
             <Select {...form.field('timezone')} options={(timeZones.includes(values.timezone) ? timeZones : [values.timezone, ...timeZones]).map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
           </Field>}
-          <Field id="f-note" label="Note for the host" optional error={form.error('note')} hint="Only you and other staff see it.">
+          <Field id="f-note" label="Note for the host" optional error={form.error('note')} hint="The service’s questions aren’t asked, so write what matters here. Only you and other staff see it.">
             <textarea {...form.field('note')} rows={3} maxLength={CONTACT_LIMITS.hostNote} />
           </Field>
           {book.error && !(book.error instanceof ApiError && Object.keys(book.error.fields).length) && <ErrorNote error={book.error} />}
@@ -358,6 +446,7 @@ export function MoveBooking({id, onClose}: {id: number | null; onClose: () => vo
 function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDetail; canHandOver: boolean; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const takeKept = useTakeKept();
   const hosts = useQuery({...handoverHostsQuery(b.id), enabled: canHandOver});
   /** '' = its host now. */
   const [host, setHost] = useState('');
@@ -371,12 +460,16 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
 
   const others = hosts.data?.hosts.filter(h => !b.hosts.some(x => x.id === h.id)) ?? [];
   const newHost = others.find(h => String(h.id) === host);
-  const moving = when === 'new';
+  /** Nobody to hand it to: only its time can change, so its times show at once. */
+  const timeOnly = Boolean(hosts.data && (hosts.data.fixed || !others.length));
+  const moving = when === 'new' || timeOnly;
   const ownContact = b.location.kind === 'LINK' || b.location.kind === 'PHONE_HOST';
 
   const move = useMutation({
-    mutationFn: () => bookingApi.moveBooking(b.id, {...(moving ? {start, ...(outside ? {outside: true as const} : {})} : {}), ...(newHost ? {hostId: newHost.id} : {}), ...(newHost && ownContact && place.trim() ? {place: place.trim()} : {})}),
+    mutationFn: () =>
+      takeKept(take => bookingApi.moveBooking(b.id, {...(moving ? {start, ...(outside ? {outside: true as const} : {})} : {}), ...(newHost ? {hostId: newHost.id} : {}), ...(newHost && ownContact && place.trim() ? {place: place.trim()} : {}), ...(take ? {takeKept: take} : {})})),
     onSuccess: answer => {
+      if (!answer) return void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
       toast.success(
@@ -420,13 +513,13 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
       }>
       <div className="form-stack">
         {canHandOver && hosts.error && <ErrorNote error={hosts.error} />}
-        {canHandOver && !hosts.error && !hosts.data?.fixed && (
-          <Field id="move-host" label="Host" hint={!hosts.data ? 'Loading the hosts…' : others.length ? undefined : 'There is nobody else to hand it to yet.'}>
+        {canHandOver && !hosts.error && !timeOnly && (
+          <Field id="move-host" label="Host" hint={hosts.data ? undefined : 'Loading the hosts…'}>
             <Select
               id="move-host"
               value={host}
               disabled={!others.length}
-              aria-describedby="move-host-hint"
+              aria-describedby={hosts.data ? undefined : 'move-host-hint'}
               onChange={event => {
                 setHost(event.target.value);
                 setStart('');
@@ -459,7 +552,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             />
           </Field>
         )}
-        {canHandOver && !hosts.data?.fixed && (
+        {canHandOver && !timeOnly && (
           <Field id="move-when" label="Time">
             <Select
               id="move-when"
@@ -475,7 +568,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             />
           </Field>
         )}
-        {(moving || hosts.data?.fixed) && outside && (
+        {moving && outside && (
           <OutsideTime
             value={start}
             onPick={value => {
@@ -490,7 +583,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             error={error}
           />
         )}
-        {(moving || hosts.data?.fixed) && !outside && (
+        {moving && !outside && (
           <TimePicker
             source={{kind: 'booking', id: b.id, hostId: newHost?.id ?? null}}
             now={newHost ? undefined : b.startsAt}
@@ -505,7 +598,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             error={error}
           />
         )}
-        {(moving || hosts.data?.fixed) && !outside && (
+        {moving && !outside && (
           <OutsideButton
             onClick={() => {
               setOutside(true);
@@ -514,7 +607,7 @@ function MoveForm({booking: b, canHandOver, onClose}: {booking: BookingAdminDeta
             }}
           />
         )}
-        {!moving && !hosts.data?.fixed && error && (
+        {!moving && error && (
           <p className="field-error" role="alert">
             {error}
           </p>

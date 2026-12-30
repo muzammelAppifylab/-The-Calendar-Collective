@@ -3,11 +3,12 @@ import {Hono} from 'hono';
 import {type Assignment, BOOKING_LIMITS as L, isLocationKind} from '../../lib/booking';
 import {isPriced, keepOffered, type LengthPrice} from '../../lib/prices';
 import {type ServiceListItem, SERVICES_MAX} from '../../lib/services';
-import type {Prisma} from '../../generated/prisma/client';
+import {Prisma} from '../../generated/prisma/client';
 import {withDb} from '../../platform/guards';
 import {legacyLocation} from '../locations';
 import {hostNameFor} from '../owner-address';
 import {ABOUT, ABOUT_LENGTH} from '../listed-services';
+import {pausedSql} from '../paused';
 import {durationsOf} from './appointments';
 import {listTexts} from '../../lib/own-texts';
 import {plainText} from '../../lib/rich-text';
@@ -44,12 +45,14 @@ type ServiceRow = {
   locationKinds: string[] | null;
   legacyKind: string;
   legacyUrl: string | null;
+  paused: boolean;
+  membersOnly: boolean;
 };
 
 export const serviceRoutes = new Hono().get('/', withDb, async c => {
   const rows = await c.var.db.$queryRaw<ServiceRow[]>`
     SELECT a."slug", a."title", a."texts", a."tag", ${ABOUT} AS "description",
-      a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity", a."assignment",
+      a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity", a."assignment", ${pausedSql(Prisma.sql`a`)} AS "paused", a."members_only" AS "membersOnly",
       CASE a."assignment"
         WHEN 'SINGLE' THEN CASE WHEN h."id" IS NOT NULL THEN ARRAY[h."name"::text] END
         WHEN 'COLLECTIVE' THEN pool."names"
@@ -91,6 +94,8 @@ export const serviceRoutes = new Hono().get('/', withDb, async c => {
       priceKeys,
       lengthPrices,
       free: !isPriced({priceKeys, lengthPrices}),
+      paused: a.paused,
+      membersOnly: a.membersOnly,
     };
   });
   return c.json({services});

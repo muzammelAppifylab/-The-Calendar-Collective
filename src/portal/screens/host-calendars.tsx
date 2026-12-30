@@ -7,7 +7,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {hostCalendarsQuery} from '../queries';
 import {ago, useMe} from '../shared';
-import {Badge, Button, Card, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, useConfirm, useForm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, Drawer, ErrorNote, Field, FormGroup, LoadingBlock, Notice, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * A host's calendars, on the Availability screen (`/site-api/calendars`): up to five, Google ones shared with the site's own
@@ -32,7 +32,7 @@ const general = (error: Error | null) => (error && !(error instanceof ApiError &
 function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boolean}) {
   if (!owner) return <p className="muted">Google Calendar isn’t turned on for this site yet. The site’s owner can turn it on from this screen.</p>;
   return (
-    <div className="form-stack">
+    <FormGroup title="Set up Google Calendar" summary="You do this once. Then every host can connect their own, and bookings are added to it." invalid={connection.state === 'invalid'}>
       {connection.state === 'invalid' && (
         <Notice tone="warning" title="The key doesn’t look right">
           Paste the whole file Google gave you into <code>{connection.secretName}</code>, from the first {'{'} to the last {'}'}.
@@ -57,8 +57,7 @@ function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boo
           On this app’s Secrets page in your EzyStudio dashboard, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
         </li>
       </ol>
-      <p className="muted">You do this once. Then each host connects their own calendar here.</p>
-    </div>
+    </FormGroup>
   );
 }
 
@@ -236,7 +235,7 @@ function SettingsDrawer({calendar, services, mayCancel, onClose, onDone}: {calen
         {blocks && services.length > 1 && (
           <div className="appt-form">
             <fieldset className="form-section">
-              <legend>Services it blocks</legend>
+              <legend>Appointments it blocks</legend>
               <div className="limit-services">
                 {services.map(s => (
                   <Checkbox key={s.id} label={s.title} checked={!skips.includes(s.id)} onChange={on => setSkips(current => (on ? current.filter(id => id !== s.id) : [...current, s.id]))} />
@@ -261,7 +260,7 @@ function SettingsDrawer({calendar, services, mayCancel, onClose, onDone}: {calen
         {google && adds && (calendar.canWrite || calendar.cancelOnDelete) && (
           <Checkbox
             label="Deleting an entry cancels the booking"
-            description="When you delete a booking’s entry in Google, the booking is cancelled within 15 minutes and the client is told. A paid booking is marked as a refund you owe. Moving the entry to a calendar that isn’t connected here counts as deleting it."
+            description="When you delete a booking’s entry in Google, the booking is cancelled within 15 minutes. The client is told if the appointment emails clients about cancellations. A paid booking is marked as a refund you owe. Moving the entry to a calendar that isn’t connected here counts as deleting it."
             checked={cancels}
             disabled={!mayCancel && !calendar.cancelOnDelete}
             onChange={setCancels}
@@ -297,7 +296,7 @@ function SettingsDrawer({calendar, services, mayCancel, onClose, onDone}: {calen
 const doing = (cal: HostCalendar, services: CalendarConnection['services']) => {
   const skipped = services.filter(s => cal.skips.includes(s.id)).length;
   return [
-    !cal.blocks ? 'Doesn’t block bookings' : skipped ? `Blocks bookings, but not for ${skipped === 1 ? '1 service' : `${skipped} services`}` : 'Blocks bookings',
+    !cal.blocks ? 'Doesn’t block bookings' : skipped ? `Blocks bookings, but not for ${skipped === 1 ? '1 appointment' : `${skipped} appointments`}` : 'Blocks bookings',
     cal.addsBookings && 'bookings are added here',
     cal.cancelOnDelete && 'deleting an entry cancels the booking',
   ]
@@ -382,11 +381,27 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
   const mayCancel = Boolean(abilities?.manageBookings || (abilities?.manageOwnBookings && (hostId === null || hostId === me.data?.viewer.id)));
   const fullUp = calendars.length >= L.calendars;
   return (
-    <Card title="Calendars" description="What is in your calendars blocks bookings, and each booking is added to one of them.">
+    <Card
+      title="Calendars"
+      description={fullUp ? `At most ${L.calendars} calendars. Disconnect one to connect another.` : 'What is in them blocks bookings, and new bookings can be added to a Google one.'}
+      actions={
+        readOnly || !data ? undefined : (
+          <>
+            <Button variant="secondary" icon="link" disabled={fullUp} onClick={() => setOpen('link')}>
+              Connect with a link
+            </Button>
+            {data.state === 'ready' && (
+              <Button variant="secondary" icon="plus" disabled={fullUp} onClick={() => setOpen('google')}>
+                Connect Google Calendar
+              </Button>
+            )}
+          </>
+        )
+      }>
       {query.isPending ? (
         <LoadingBlock rows={2} />
       ) : query.error ? (
-        <ErrorNote error={query.error} title="Your calendars could not load" />
+        <ErrorNote error={query.error} title="The calendars could not load" />
       ) : !data ? null : (
         <div className="form-stack">
           {calendars.length > 0 ? (
@@ -396,24 +411,11 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
               ))}
             </ul>
           ) : (
-            <p className="muted">No calendar connected.</p>
+            <p className="muted">{readOnly ? 'No calendar connected.' : 'No calendar connected. A link works for iCloud, Outlook, Fastmail, Proton and Google.'}</p>
           )}
           {googles.length > 0 && !googles.some(c => c.addsBookings) && <p className="muted">New bookings aren’t added to any calendar. To choose one, open its settings.</p>}
           {googles.length > 0 && <p className="muted">Move a booking here, not in Google Calendar: the client only hears about changes made here. An event marked “Free” doesn’t block bookings.</p>}
           {data.state !== 'ready' && !readOnly && <TurnOn connection={data} owner={Boolean(abilities?.manageBookingSettings)} />}
-          {!readOnly && (
-            <div className="form-actions">
-              {data.state === 'ready' && (
-                <Button size="sm" variant="secondary" icon="plus" disabled={fullUp} onClick={() => setOpen('google')}>
-                  Connect Google Calendar
-                </Button>
-              )}
-              <Button size="sm" variant="secondary" icon="link" disabled={fullUp} onClick={() => setOpen('link')}>
-                Connect with a link
-              </Button>
-              {fullUp && <span className="muted">{`At most ${L.calendars}. Disconnect one first.`}</span>}
-            </div>
-          )}
         </div>
       )}
       {!readOnly && data?.shareWith && <GoogleDrawer open={open === 'google'} onClose={() => setOpen(null)} hostId={hostId} shareWith={data.shareWith} onDone={keep} />}

@@ -1,32 +1,66 @@
 ---
 /**
- * Above the calendar of a service for members, or one their membership includes: for whom it is, and what the visitor's own
- * membership gives them (`GET /site-api/member-booking/mine`). Only says it: the server decides when they book.
+ * Above the calendar of a service for members, or one their membership includes: for whom it is, what the visitor's own
+ * membership gives them (`mine`), and the way to join (`/memberships/`). Only says it: the server decides when they book.
+ * Inside another website (no `viewer`): the one line only, as nobody is known there.
  */
-import type {PublicMemberRules, MyMembership} from '../../lib/members';
+import {joinPath, type MyMembership, type PublicMemberRules} from '../../lib/members';
+import {formatDate} from '../../lib/format';
+import {dateTag} from '../../lib/i18n/dates';
 import type {Say} from '../../lib/i18n/translate';
 import type {Viewer} from '../../lib/types';
-import {backend, read} from '../../server/backend';
 
 interface Props {
-  slug: string;
   members: PublicMemberRules;
-  viewer: Viewer;
-  loginHref: string;
   t: Say;
+  viewer?: Viewer;
+  /** `GET /site-api/member-booking/mine`; null = not known. */
+  mine?: MyMembership | null;
+  /** The booking page to come back to, with the time in its address. */
+  next?: string;
+  /** In place of the calendar: they aren't a member, and nobody else can book it. */
+  closed?: boolean;
 }
 
-const {slug, members, viewer, loginHref, t} = Astro.props;
-const mine = viewer.state === 'user' ? await read<MyMembership>(backend(Astro.request)['member-booking'].mine.$get({query: {appointment: slug}})).catch(() => null) : null;
+const {members, t, viewer, mine = null, next = null, closed = false} = Astro.props;
 const plans = members.plans.join(t('comma'));
-const guest = viewer.state === 'guest';
-const spent = mine?.included?.left === 0;
-// Known only for somebody signed in; one whose session is being refreshed is asked nothing.
-const more = guest ? t(members.only ? 'member.signIn' : 'member.freeSignIn') : members.only && mine?.member === false ? t('member.none') : spent ? t('member.used') : null;
+const guest = viewer?.state === 'guest';
+const outside = mine?.member === false;
+const left = mine?.included?.left;
+// Known only for somebody signed in; one whose session is being refreshed is told nothing.
+const more = guest
+  ? `${t(members.only ? 'member.signIn' : 'member.freeSignIn')}${members.only ? ` ${t('member.orJoin')}` : ''}`
+  : outside
+    ? t('member.none')
+    : left === 0
+      ? t('member.used')
+      : typeof left === 'number' && mine?.until
+        ? t('member.left', {count: left, date: formatDate(mine.until, dateTag(t))})
+        : mine?.included
+          ? t('member.included')
+          : mine?.member
+            ? t('member.yes')
+            : null;
+const line = t(members.only ? 'member.only' : 'member.free', {plans});
+const joinHref = joinPath(members.keys, next);
 ---
 
-<p class="notice bk-pick-note" data-members>
-  {t(members.only ? 'member.only' : 'member.free', {plans})}{' '}
-  {more && <span>{more}</span>}{' '}
-  {guest && <a href={loginHref}>{t('form.signIn')}</a>}
-</p>
+{
+  closed ? (
+    <div class="bk-signin bk-members" data-members>
+      <h2>{line}</h2>
+      <p>{more}</p>
+      <div class="bk-actions">
+        <a class="button button-lg" href={joinHref} data-join-link>
+          {t('member.join')}
+        </a>
+      </div>
+    </div>
+  ) : (
+    <p class="notice bk-pick-note" data-members>
+      {line} {more && <span>{more}</span>}{' '}
+      {guest && <a href={`/account/login/?next=${encodeURIComponent(next ?? '/')}`} data-signin-link>{t('form.signIn')}</a>}{' '}
+      {(guest || outside) && <a href={joinHref} data-join-link>{t('member.join')}</a>}
+    </p>
+  )
+}

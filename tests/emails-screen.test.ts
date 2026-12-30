@@ -4,7 +4,7 @@ import {createElement} from 'react';
 import {renderToString} from 'react-dom/server';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
-import {readyText} from '../src/lib/automations';
+import {readableTags, readyText} from '../src/lib/automations';
 import {ALL_NOTICES} from '../src/lib/notice-choices';
 import type {Abilities} from '../src/lib/types';
 import {routeTree} from '../src/portal/routes';
@@ -53,7 +53,19 @@ describe('the Emails screen', () => {
 
   it('one list of what a booking sends, and a warning about a second email', async () => {
     const {html} = await open('/emails', ADMIN);
-    for (const text of ['Booking emails', 'News', 'Team', 'Before and after', 'Changes', 'Requests', 'Payments', 'Always on', 'On for 2 of 3', 'When they don’t finish booking', RULE.subject, 'Second email']) expect(html, text).toContain(text);
+    for (const text of ['Booking emails', 'News', 'Team', 'Before and after', 'Changes', 'Requests', 'Payments', 'Waiting list', 'Always on', 'On for 2 of 3', 'When they don’t finish booking', readableTags(RULE.subject), 'Second email', 'New automation']) expect(html, text).toContain(text);
+    // In the order they happen, also those no automation can be about.
+    const order = [
+      ['When it is booked', 'When a recording is ready', 'When a saved recording can be watched', 'When a client gives a low rating', 'When it is marked as a no-show', 'When a no-show was a mistake'],
+      ['When a request comes in', 'When a request is still not answered', 'When a client takes back a request', 'When a request is approved', 'When a request is declined or not answered'],
+      ['When a request is approved but still to be paid', 'When an approved request is still not paid', 'When an approved request is not paid in time', 'When they pay too late to be booked', 'When a refund is owed'],
+      ['When they join the waiting list', 'When a time opens for them', 'When your team books the time kept for them'],
+    ];
+    for (const texts of order) {
+      const at = texts.map(text => html.indexOf(`>${text}<`));
+      expect(Math.min(...at), texts.join()).toBeGreaterThan(-1);
+      expect(at, texts.join()).toEqual([...at].sort((a, b) => a - b));
+    }
   });
 
   it('news that is off is one switch', async () => {
@@ -74,7 +86,7 @@ describe('the Emails screen', () => {
       [['appointments', 'one', 12], {appointment: service}],
     ]);
     expect(html).toContain('Always on');
-    for (const text of ['role="tab"', 'Every appointment', 'don’t finish booking', RULE.subject]) expect(html, text).not.toContain(text);
+    for (const text of ['role="tab"', 'Every appointment', 'don’t finish booking', readableTags(RULE.subject)]) expect(html, text).not.toContain(text);
   });
 
   it('who only writes to clients gets the emails that need a yes', async () => {

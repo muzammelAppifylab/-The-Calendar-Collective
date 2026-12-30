@@ -10,6 +10,7 @@ import '../../styles/host-page.css';
 import '../../styles/event-page.css';
 
 import ContactLine from '../../components/booking/ContactLine.astro';
+import FormattedText from '../../components/booking/FormattedText.astro';
 import SignUp from '../../components/events/SignUp.astro';
 import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
@@ -18,6 +19,8 @@ import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import {eventDay, eventHour, type EventPage, eventWhen, placeText, zoneText} from '../../lib/events';
+import {mapsLink} from '../../lib/map-pin';
+import {parseRich} from '../../lib/rich-text';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
@@ -70,7 +73,7 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
               <ul class="ev-facts">
                 <li><Icon name="calendar" size={16} /> <span>{when}</span></li>
                 {event.place.kind !== 'ADDRESS' && <li class="ev-local muted" data-local-from={event.startsAt} data-local-to={event.endsAt} data-local-zone={event.timezone} hidden />}
-                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? <bdi>{event.place.text}</bdi> : t('event.online')}</span></li>
+                <li><Icon name={event.place.kind === 'ADDRESS' ? 'map-pin' : 'video'} size={16} /> <span>{event.place.kind === 'ADDRESS' ? <><bdi>{event.place.text}</bdi> <a class="ev-map" href={mapsLink(event.place.text ?? '')} target="_blank" rel="noopener noreferrer">{t('map.open')}</a></> : t('event.online')}</span></li>
               </ul>
             </header>
 
@@ -82,7 +85,7 @@ const days = event ? [...new Set(event.agenda.map(row => eventDay(row.at, event.
             {event.description && (
               <section aria-labelledby="about-title">
                 <h2 id="about-title" class="bk-step-title">{t('event.about')}</h2>
-                <p class="ev-text">{event.description}</p>
+                <div class="ev-text rich-text"><FormattedText blocks={parseRich(event.description)} /></div>
               </section>
             )}
 

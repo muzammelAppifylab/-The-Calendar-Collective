@@ -3,7 +3,7 @@ import {useState} from 'react';
 
 import {CONTACT_LIMITS as L, type ContactCard, type ContactReminder, type TodoItem} from '../../lib/contacts';
 import {ApiError} from '../api';
-import {formatWhen, localDateKey} from '../booking-shared';
+import {formatDay, formatWhen, localDateKey} from '../booking-shared';
 import {contactApi, contactSetupQuery, todoQuery} from '../contact-api';
 import {ItemForm} from './contact-setup';
 import {Badge, Button, Card, Checkbox, EmptyState, ErrorNote, Field, IconButton, LoadingBlock, LoadMore, useConfirm, useForm, useToast} from '../ui';
@@ -18,6 +18,14 @@ const useSaved = () => {
     return queryClient.invalidateQueries({queryKey: ['contacts']});
   };
 };
+
+/** A day (and its time) as Bookings writes it; with its year when it is over half a year away in another one. */
+export function whenText(iso: string, time = true): string {
+  const at = new Date(iso);
+  const now = new Date();
+  if (at.getFullYear() === now.getFullYear() || Math.abs(at.getTime() - now.getTime()) < 183 * 86_400_000) return time ? formatWhen(iso) : formatDay(iso);
+  return at.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', ...(time ? {hour: 'numeric', minute: '2-digit'} : {})});
+}
 
 /** The lists they are on: a tick saves at once. */
 export function ListsCard({id, card, canSetUp}: {id: string; card: ContactCard; canSetUp: boolean}) {
@@ -65,7 +73,7 @@ export function ListsCard({id, card, canSetUp}: {id: string; card: ContactCard; 
 export function NotesCard({id, card}: {id: string; card: ContactCard}) {
   const saved = useSaved();
   const confirm = useConfirm();
-  const form = useForm({note: ''}, {note: [v => (v.trim() ? null : 'Write a note first.')]});
+  const form = useForm({note: ''}, {});
   const add = useMutation({
     mutationFn: (body: string) => contactApi.addNote(id, body),
     onSuccess: () => {
@@ -85,14 +93,14 @@ export function NotesCard({id, card}: {id: string; card: ContactCard}) {
   const notes = [...card.notes.items, ...(older.data?.pages.flatMap(p => p.items) ?? [])];
   const more = older.data ? older : {hasNextPage: card.notes.nextCursor !== null, isFetchingNextPage: older.isFetching, fetchNextPage: () => older.refetch()};
   return (
-    <Card title="Notes" description="Staff who can see this person can read them. They never can.">
+    <Card title="Notes" description="For staff who can see this person. The client never sees them.">
       <div className="form-stack">
         {card.canEdit && (
           <form className="contact-write" noValidate onSubmit={form.submit(v => add.mutate(v.note))}>
             <Field id="f-note" label="New note" error={form.error('note')}>
               <textarea {...form.field('note')} rows={2} maxLength={L.note} />
             </Field>
-            <Button type="submit" variant="secondary" size="sm" className="contact-write-add" pending={add.isPending} pendingLabel="Adding…">
+            <Button type="submit" variant="secondary" size="sm" className="contact-write-add" disabled={!form.values.note.trim()} pending={add.isPending} pendingLabel="Adding…">
               Add note
             </Button>
             {add.error && !(add.error instanceof ApiError && Object.keys(add.error.fields).length) && <ErrorNote error={add.error} />}
@@ -105,14 +113,14 @@ export function NotesCard({id, card}: {id: string; card: ContactCard}) {
                 <p className="contact-note-text">{n.body}</p>
                 <div className="contact-note-foot">
                   <span className="muted num">
-                    {n.author ?? 'Somebody who left'}, {formatWhen(n.createdAt)}
+                    {n.author ?? 'Somebody who left'}, {whenText(n.createdAt)}
                   </span>
                   {n.canDelete && (
                     <IconButton
                       icon="trash"
                       size="sm"
                       label="Delete this note"
-                      onClick={() => void confirm({title: 'Delete this note?', confirmLabel: 'Delete note', pendingLabel: 'Deleting…', action: () => contactApi.deleteNote(id, n.id).then(saved)})}
+                      onClick={() => void confirm({title: 'Delete this note?', body: 'This can’t be undone.', confirmLabel: 'Delete note', pendingLabel: 'Deleting…', action: () => contactApi.deleteNote(id, n.id).then(saved)})}
                     />
                   )}
                 </div>
@@ -135,22 +143,25 @@ const tomorrow = () => {
   return localDateKey(day);
 };
 
-/** One reminder: tick it when it is done (or undo it from the message). */
+/** One reminder. Done, it stays in its place with an Undo until the list is read again. */
 function ReminderRow({reminder: r, onOpen, contact}: {reminder: ContactReminder; contact?: TodoItem['contact']; onOpen?: (id: string) => void}) {
   const saved = useSaved();
+  const queryClient = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
+  const [isDone, setIsDone] = useState(false);
   const done = useMutation({
-    mutationFn: () => contactApi.reminderDone(r.id, true),
-    onSuccess: () => {
-      toast.success('Done.');
-      return saved();
+    mutationFn: (on: boolean) => contactApi.reminderDone(r.id, on),
+    onSuccess: (_, on) => {
+      setIsDone(on);
+      // Not read again at once: the row would go, and its Undo with it.
+      return queryClient.invalidateQueries({queryKey: ['contacts'], refetchType: 'none'});
     },
     onError: error => toast.danger(error.message),
   });
   const late = new Date(r.dueAt).getTime() < Date.now();
   return (
-    <li className="list-row contact-reminder">
+    <li className="list-row contact-reminder" data-done={isDone ? '' : undefined}>
       <span className="list-row-text">
         <span className="list-row-title contact-reminder-text">{r.body}</span>
         <span className="list-row-sub num">
@@ -162,13 +173,18 @@ function ReminderRow({reminder: r, onOpen, contact}: {reminder: ContactReminder;
             'Somebody you can no longer see'
           ) : null}
           {contact !== undefined && ' · '}
-          {formatWhen(r.dueAt)}
+          {whenText(r.dueAt)}
           {r.byEmail && ' · by email too'}
         </span>
       </span>
-      {late && <Badge tone="warning">Due</Badge>}
-      <Button variant="secondary" size="sm" icon="check" pending={done.isPending} pendingLabel="Saving…" onClick={() => done.mutate()}>
-        Done
+      {late && !isDone && <Badge tone="warning">Due</Badge>}
+      {isDone && (
+        <span className="muted" role="status">
+          Done
+        </span>
+      )}
+      <Button variant="secondary" size="sm" icon={isDone ? undefined : 'check'} pending={done.isPending} pendingLabel="Saving…" onClick={() => done.mutate(!isDone)}>
+        {isDone ? 'Undo' : 'Done'}
       </Button>
       <IconButton
         icon="trash"
@@ -186,6 +202,11 @@ export function RemindersCard({id, card, readOnly}: {id: string; card: ContactCa
   const saved = useSaved();
   const [open, setOpen] = useState(false);
   const form = useForm({body: '', day: tomorrow(), time: '09:00', byEmail: false as boolean}, {body: [v => (v.trim() ? null : 'Write what to remember.')], day: [v => (v ? null : 'Choose a day.')], time: [v => (v ? null : 'Choose a time.')]});
+  const close = () => {
+    form.reset({body: '', day: tomorrow(), time: '09:00', byEmail: false});
+    add.reset();
+    setOpen(false);
+  };
   const add = useMutation({
     // The day and time as this person reads them, in their own time zone.
     mutationFn: (v: {body: string; day: string; time: string; byEmail: boolean}) => contactApi.remind(id, {body: v.body, dueAt: new Date(`${v.day}T${v.time}`).toISOString(), byEmail: v.byEmail}),
@@ -223,12 +244,12 @@ export function RemindersCard({id, card, readOnly}: {id: string; card: ContactCa
             </Field>
           </div>
           <Checkbox label="Email me too" description="To the address of your own account." checked={form.values.byEmail} onChange={on => form.set('byEmail', on)} />
-          <div className="form-actions">
+          <div className="form-actions contact-form-end">
+            <Button variant="secondary" size="sm" disabled={add.isPending} onClick={close}>
+              Cancel
+            </Button>
             <Button type="submit" size="sm" pending={add.isPending} pendingLabel="Saving…">
               Save reminder
-            </Button>
-            <Button variant="ghost" size="sm" disabled={add.isPending} onClick={() => setOpen(false)}>
-              Cancel
             </Button>
           </div>
           {add.error && !(add.error instanceof ApiError && Object.keys(add.error.fields).length) && <ErrorNote error={add.error} />}

@@ -2,7 +2,7 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 
 import {BOOKING_LIMITS} from '../src/lib/booking';
 import {bookableDays, type PickerOptions} from '../src/lib/booking-picker';
-import {weekdaySpan} from '../src/lib/booking-window';
+import {weekdaySpan, weekendNeeds} from '../src/lib/booking-window';
 import {forStaff} from '../src/server/staff-bookings';
 import type {LiveAppointment} from '../src/server/routes/appointments';
 import {addDays, bookingSpan, computeSlots, type SlotRules, weekdayOf, zonedToUtc} from '../src/server/slots';
@@ -44,6 +44,19 @@ describe('weekdaySpan', () => {
       }
       expect(weekdaySpan(today, BOOKING_LIMITS.windowWeekdays)).toBeLessThanOrEqual(BOOKING_LIMITS.bookingWindowDays.max);
     }
+  });
+});
+
+describe('weekendNeeds', () => {
+  it('says how far ahead weekend hours need, and nothing where a weekday is open or it is far enough', () => {
+    expect(weekendNeeds([6], 1, true)).toBe(6);
+    expect(weekendNeeds([6], 6, true)).toBeNull();
+    expect(weekendNeeds([0, 6], 5, true)).toBe(6);
+    expect(weekendNeeds([6], 3, false)).toBe(7);
+    expect(weekendNeeds([0, 6], 3, false)).toBe(6);
+    expect(weekendNeeds([0, 6], 60, false)).toBeNull();
+    expect(weekendNeeds([1, 6], 1, true)).toBeNull();
+    expect(weekendNeeds([], 1, true)).toBeNull();
   });
 });
 

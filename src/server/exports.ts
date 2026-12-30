@@ -9,9 +9,12 @@ import {DontRetry, type JobInfo} from '../platform/background';
 import type {PrismaClient} from '../platform/db';
 import {completeUpload, createUpload, deleteFile} from '../platform/files';
 import {SiteKeyMissing} from '../platform/api';
+import {formatMoney} from '../lib/format';
 import {dueText} from './booking-money';
 import {baseUrl} from './booking-notices';
 import {CSV_BOM, type CsvCell, csvRow} from './csv';
+import {sellingCatalogue} from './payments/settings';
+import {isTimeZone} from './slots';
 import {putFromServer} from './storage-put';
 import {bookingLocationOf} from './locations';
 import {
@@ -21,6 +24,7 @@ import {
   maskEmail,
   parseAdminFilter,
   scopeSql,
+  maskedAnswers,
   storedAnswers,
   userEmails,
 } from './booking-queries';
@@ -94,13 +98,28 @@ const STORAGE_WORDS: Record<string, string> = {
 
 const LOCATION_WORDS: Record<LocationKind, string> = {
   IN_PERSON: 'In person',
-  PHONE_INVITEE: 'Phone: the host calls the guest',
-  PHONE_HOST: 'Phone: the guest calls the host',
+  PHONE_INVITEE: 'Phone: the host calls the client',
+  PHONE_HOST: 'Phone: the client calls the host',
   LINK: 'The host’s meeting link',
   PLATFORM_MEETING: 'Online meeting',
 };
 
-const CANCELLED_BY: Record<string, string> = {invitee: 'Guest', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed', declined: 'Host declined', withdrawn: 'Guest took it back', not_answered: 'Not answered'};
+const CANCELLED_BY: Record<string, string> = {invitee: 'Client', host: 'Host', payment_failed: 'Payment failed', payment_timeout: 'Payment not finished', paid_slot_taken: 'Paid too late: refund owed', declined: 'Host declined', withdrawn: 'Client took it back', not_answered: 'Not answered'};
+
+/** As the dashboard says them (`BOOKING_STATUS`, src/portal/booking-shared.tsx). */
+const STATUS_WORDS: Record<BookingStatus, string> = {CONFIRMED: 'Confirmed', PENDING_PAYMENT: 'Pending payment', PENDING_APPROVAL: 'Request', CANCELLED: 'Cancelled', NO_SHOW: 'No-show'};
+
+/** The time zone the file's times are in: the one the list was asked in, named in each header. */
+const zoneOf = (r: Row): string => {
+  const tz = (r.filter as {tz?: unknown} | null)?.tz;
+  return isTimeZone(tz) ? tz : 'UTC';
+};
+
+/** `2026-12-30 17:00` in `tz`: every spreadsheet reads it as a date and a time. */
+function stamper(tz: string): (at: Date | string | null | undefined) => string {
+  const format = new Intl.DateTimeFormat('sv-SE', {timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  return at => (at ? format.format(new Date(at)) : '');
+}
 
 /** The file's name: the list and today (UTC). */
 export const exportFileName = (kind: ExportKind, now: Date, name = '') => `${kind}${name && ` ${name.slice(0, 60)}`} ${now.toISOString().slice(0, 10)}.csv`;
@@ -216,12 +235,12 @@ export function statusOf(r: Row, now = Date.now()): ExportStatus {
 
 /* ------------------------------- the rows ------------------------------- */
 
-const BOOKING_HEADER = [
+const bookingHeader = (tz: string) => [
   'Booking ID',
   'Status',
-  'Starts (UTC)',
-  'Ends (UTC)',
-  'Guest time zone',
+  `Starts (${tz})`,
+  `Ends (${tz})`,
+  'Client time zone',
   'Appointment',
   'Hosts',
   'Name',
@@ -235,7 +254,7 @@ const BOOKING_HEADER = [
   'Cancel reason',
   'Host note',
   'Answers',
-  'Booked at (UTC)',
+  `Booked at (${tz})`,
   'Campaign',
   'Guests who didn’t come',
   'Host didn’t come',
@@ -248,7 +267,7 @@ const BOOKING_HEADER = [
 ];
 
 /** Then the owner's own fields, by name. The importer reads the names back (`src/lib/contact-import.ts`). */
-const CONTACT_HEADER = ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', 'Last booking (UTC)', 'Next booking (UTC)', 'Company', 'Lists'];
+const contactHeader = (tz: string) => ['Name', 'Email', 'Phone', 'Booked as', 'Bookings', `Last booking (${tz})`, `Next booking (${tz})`, 'Company', 'Lists'];
 const BOOKED_AS = {user: 'Account', guest: 'Guest', saved: 'Not booked yet'} as const;
 
 type Batch = CsvCell[][];
@@ -264,6 +283,9 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
   const parsed = parseAdminFilter((r.filter ?? {}) as Record<string, unknown>);
   if ('fields' in parsed) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
   const full = r.full_emails;
+  const stamp = stamper(zoneOf(r));
+  // What each price key costs, as the list shows it: read once, and only when a booking has one.
+  let prices: Map<string, string> | null = null;
   const {where, order} = await adminBookingsWhere(db, parsed, {all: r.scope === 'all', me: who, fullEmails: full, now: new Date(r.created_at)});
   let after: {at: Date; id: number} | null = null;
   let left = limit;
@@ -276,38 +298,43 @@ async function* bookingBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
       take,
     });
     if (!rows.length) return;
-    const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], full);
+    const users = await userEmails(db, [...rows.map(b => b.userId), ...rows.flatMap(b => b.hosts.map(h => h.hostId))], true);
     for (const b of rows) seen.add(b.appointment.id);
+    if (!prices && rows.some(b => b.priceKey)) {
+      const catalogue = await sellingCatalogue(db, baseUrl()).catch(() => null);
+      prices = new Map(catalogue?.ok ? catalogue.prices.map(p => [p.key, formatMoney(p.amountCents, p.currency, 'en-GB')]) : []);
+    }
     yield rows.map(b => {
       const user = b.userId ? users.get(b.userId) : undefined;
       const email = b.email ?? user?.email ?? null;
       const where = bookingLocationOf(b, b.appointment);
       // The guest's own number is as private as their address (step 2.8).
       const detail = where.kind === 'PHONE_INVITEE' && where.value && !full ? maskPhone(where.value) : where.value;
-      const answers = storedAnswers(b.answers)
+      const given = storedAnswers(b.answers);
+      const answers = (full ? given : maskedAnswers(given))
         .filter(a => a.value !== '')
-        .map(a => `${a.label}: ${a.kind === 'email' && !full ? maskEmail(a.value) : a.value}`)
+        .map(a => `${a.label}: ${a.value}`)
         .join('; ');
       return [
         b.id,
-        b.status as BookingStatus,
-        b.startsAt,
-        b.endsAt,
+        STATUS_WORDS[b.status as BookingStatus] ?? b.status,
+        stamp(b.startsAt),
+        stamp(b.endsAt),
         b.timezone,
         b.appointment.title,
-        b.hosts.map(h => users.get(h.hostId)?.name ?? `User ${h.hostId}`).join('; '),
+        b.hosts.map(h => users.get(h.hostId)?.name ?? 'Deleted user').join('; '),
         [b.firstName, b.lastName].filter(Boolean).join(' ') || user?.name || '',
         email ? (full ? email : maskEmail(email)) : '',
         b.userId ? 'Account' : 'Guest',
         LOCATION_WORDS[where.kind],
         detail ?? '',
         b.guests.map(g => (full ? g.email : maskEmail(g.email))).join('; '),
-        b.priceKey ?? '',
+        dueText(b) ?? (b.priceKey ? (prices?.get(b.priceKey) ?? 'No longer for sale') : ''),
         b.cancelReason ? (CANCELLED_BY[b.cancelReason] ?? b.cancelReason) : '',
         b.cancelNote ?? '',
         b.hostNote ?? '',
         answers,
-        b.createdAt,
+        stamp(b.createdAt),
         // `source=google; campaign=spring`: the tags of the link they booked through.
         Object.entries(cleanUtm(b.utm) ?? {}).map(([key, value]) => `${key}=${value}`).join('; '),
         b.guests.filter(g => g.noShowAt).map(g => (full ? g.email : maskEmail(g.email))).join('; '),
@@ -334,6 +361,7 @@ async function* contactBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
   const filter = parseContactFilter((r.filter ?? {}) as Record<string, unknown>);
   if ('fields' in filter) throw new ExportRefused('The filter of this export is no longer valid. Export again.');
   const all = r.scope === 'all';
+  const stamp = stamper(zoneOf(r));
   const scope = scopeSql(all, who);
   const names = new Map((await db.contactList.findMany({select: {id: true, name: true}, take: 100})).map(l => [l.id, l.name]));
   let cursor: Handle | null = null;
@@ -355,8 +383,8 @@ async function* contactBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
       c.phone ?? '',
       BOOKED_AS[c.kind],
       c.bookings,
-      c.lastAt ? new Date(c.lastAt) : null,
-      c.nextAt ? new Date(c.nextAt) : null,
+      stamp(c.lastAt),
+      stamp(c.nextAt),
       c.company ?? '',
       c.lists.flatMap(id => names.get(id) ?? []).join('; '),
       ...fields.map(f => {
@@ -370,12 +398,12 @@ async function* contactBatches(db: PrismaClient, r: Row, who: Reach, limit: numb
   }
 }
 
-const EVENT_HEADER = ['Name', 'Email', 'Ticket', 'Seats', 'Code', 'Status', 'Arrived', 'Arrived at (UTC)', 'Paid', 'Currency', 'Refund', 'Signed up (UTC)'];
+const eventHeader = (tz: string) => ['Name', 'Email', 'Ticket', 'Seats', 'Code', 'Status', 'Arrived', `Arrived at (${tz})`, 'Paid', 'Currency', 'Refund', `Signed up (${tz})`];
 const REFUND_WORDS = {owed: 'Owed', sent: 'Sent back'} as const;
 const LEFT_WORDS: Record<string, string> = {staff: 'Cancelled by staff', event: 'Event cancelled', full: 'Paid too late', left: 'Given back', expired: 'Not paid in time'};
-const personCells = (p: EventPerson): CsvCell[] => [
-  p.name, p.email ?? '', p.ticket, p.quantity, codeText(p.code), p.status === 'CONFIRMED' ? 'Coming' : LEFT_WORDS[p.reason ?? ''] ?? 'Cancelled', p.arrived, p.arrivedAt ? new Date(p.arrivedAt) : null,
-  p.paid ? toDecimal(p.paid.amountMinor, p.paid.currency) : '', p.paid?.currency ?? '', p.refund ? REFUND_WORDS[p.refund] : '', new Date(p.createdAt),
+const personCells = (p: EventPerson, stamp: ReturnType<typeof stamper>): CsvCell[] => [
+  p.name, p.email ?? '', p.ticket, p.quantity, codeText(p.code), p.status === 'CONFIRMED' ? 'Coming' : LEFT_WORDS[p.reason ?? ''] ?? 'Cancelled', p.arrived, stamp(p.arrivedAt),
+  p.paid ? toDecimal(p.paid.amountMinor, p.paid.currency) : '', p.paid?.currency ?? '', p.refund ? REFUND_WORDS[p.refund] : '', stamp(p.createdAt),
 ];
 
 /** Who has a ticket of one event, then whose ticket was cancelled, 1,000 a batch. `own`: only of an event the requester made. */
@@ -383,12 +411,13 @@ async function* eventBatches(db: PrismaClient, r: Row, limit: number): AsyncGene
   const id = Number((r.filter as {eventId?: unknown} | null)?.eventId);
   const event = Number.isSafeInteger(id) && id > 0 ? await db.event.findFirst({where: {id, ...(r.scope === 'all' ? {} : {createdById: r.user_id})}, select: {id: true}}) : null;
   if (!event) throw new ExportRefused('This event is not there any more.');
+  const stamp = stamper(zoneOf(r));
   let left = limit;
   for (const show of ['coming', 'cancelled'] as const) {
     let before: number | null = null;
     while (left > 0) {
       const page: Awaited<ReturnType<typeof peopleOf>> = await peopleOf(db, event.id, {show, search: '', before, full: r.full_emails, take: Math.min(L.batch, left)});
-      if (page.items.length) yield page.items.map(personCells);
+      if (page.items.length) yield page.items.map(p => personCells(p, stamp));
       left -= page.items.length;
       if (!page.next) break;
       before = page.next;
@@ -400,8 +429,9 @@ async function* eventBatches(db: PrismaClient, r: Row, limit: number): AsyncGene
 async function readExport(db: PrismaClient, r: Row, who: Reach, limit: number): Promise<{header: string; batches: AsyncGenerator<Batch>; seen: Set<number>}> {
   const own: ContactFields = r.kind === 'contacts' ? await db.contactField.findMany({select: {id: true, name: true, kind: true}, orderBy: [{position: 'asc'}, {id: 'asc'}], take: 50}) : [];
   const seen = new Set<number>();
+  const tz = zoneOf(r);
   return {
-    header: CSV_BOM + csvRow(r.kind === 'contacts' ? [...CONTACT_HEADER, ...own.map(f => f.name)] : r.kind === 'event' ? EVENT_HEADER : BOOKING_HEADER),
+    header: CSV_BOM + csvRow(r.kind === 'contacts' ? [...contactHeader(tz), ...own.map(f => f.name)] : r.kind === 'event' ? eventHeader(tz) : bookingHeader(tz)),
     batches: r.kind === 'contacts' ? contactBatches(db, r, who, limit, own) : r.kind === 'event' ? eventBatches(db, r, limit) : bookingBatches(db, r, who, limit, seen),
     seen,
   };

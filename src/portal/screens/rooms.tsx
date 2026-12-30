@@ -9,7 +9,7 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {copyText, formatTime} from '../booking-shared';
 import {roomsQuery} from '../queries';
-import {Button, Card, Drawer, ErrorNote, Field, LoadingBlock, Select, useConfirm, useForm, useToast} from '../ui';
+import {Button, Card, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useConfirm, useForm, useToast} from '../ui';
 
 /** "Start a room" on the Bookings screen (`/site-api/rooms`): a meeting now, without a booking, and the link to let people in. */
 export function RoomsDrawer({open, onClose}: {open: boolean; onClose: () => void}) {
@@ -35,6 +35,8 @@ export function RoomsDrawer({open, onClose}: {open: boolean; onClose: () => void
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   const full = rooms.length >= L.open;
+  /** No meetings package: said before a name is typed, not after. */
+  const off = query.data?.ready === false;
   return (
     <Drawer
       open={open}
@@ -42,20 +44,26 @@ export function RoomsDrawer({open, onClose}: {open: boolean; onClose: () => void
       dismissible={!start.isPending}
       title="Start a room"
       description="An online meeting now, without a booking. Send the link to whoever should join."
-      onSubmit={form.submit(v => start.mutate({title: v.title.trim(), durationMin: Number(v.durationMin)}))}
+      onSubmit={off ? undefined : form.submit(v => start.mutate({title: v.title.trim(), durationMin: Number(v.durationMin)}))}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={start.isPending}>
             Close
           </Button>
-          <Button type="submit" icon="video" pending={start.isPending} pendingLabel="Starting…" disabled={full}>
-            Start room
-          </Button>
+          {!off && (
+            <Button type="submit" icon="video" pending={start.isPending} pendingLabel="Starting…" disabled={full || query.isPending}>
+              Start room
+            </Button>
+          )}
         </>
       }>
       <div className="form-stack">
         {query.error ? <ErrorNote error={query.error} /> : query.isPending ? <LoadingBlock rows={2} /> : rooms.map(r => <OpenRoom key={r.id} room={r} />)}
-        {full ? (
+        {query.isPending ? null : off ? (
+          <Notice tone="warning" title="Online meetings aren’t on">
+            The site’s owner turns them on with a meetings package, on the dashboard’s Plugins → Meetings page.
+          </Notice>
+        ) : full ? (
           <p className="muted">You have {L.open} rooms open. End one to start another.</p>
         ) : (
           <>

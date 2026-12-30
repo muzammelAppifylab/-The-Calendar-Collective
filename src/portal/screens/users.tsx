@@ -4,21 +4,22 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import {useNavigate} from '@tanstack/react-router';
-import {type FormEvent, useState} from 'react';
+import {useNavigate, useSearch} from '@tanstack/react-router';
+import {useState} from 'react';
 
 import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
 import {extrasQuery, leavingQuery, rolesQuery, usersQuery} from '../queries';
 import {formatWhen} from '../booking-shared';
-import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
-import {ago, useMe, when} from '../shared';
+import {allInvitesQuery, inviteDate, type OpenInviteRow, roleText, useMayGive} from '../role-queries';
+import {ago, useMe} from '../shared';
 import {InviteUser} from './invite-user';
 import {HostTags} from './host-tags';
 import {Teams} from './teams';
 import {
   Badge,
+  Blank,
   Button,
   Card,
   Checkbox,
@@ -27,34 +28,30 @@ import {
   Drawer,
   EmptyState,
   ErrorNote,
+  FilterSelect,
   LoadingBlock,
   LoadMore,
   Menu,
   type MenuItem,
   PageHeader,
   Person,
-  SearchInput,
+  SearchBox,
   StatusBadge,
   Tabs,
+  Toolbar,
   useConfirm,
   useToast,
 } from '../ui';
 
 type StatusFilter = '' | 'active' | 'suspended';
 
-type StatusTab = 'all' | 'active' | 'suspended' | 'invites' | 'teams';
+type UsersTab = 'users' | 'invites' | 'teams';
 
-/** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
-const STATUS_TABS: {value: StatusTab; label: string}[] = [
-  {value: 'all', label: 'All users'},
+const STATUSES = [
+  {value: '', label: 'Everyone'},
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
-  {value: 'invites', label: 'Invitations'},
-  {value: 'teams', label: 'Teams'},
 ];
-
-const dateOf = (iso: string) =>
-  new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 
 /** Before a host is suspended: the bookings and services that lose them. */
 function Leaving({left}: {left: HostLeaving}) {
@@ -81,27 +78,37 @@ function Leaving({left}: {left: HostLeaving}) {
   );
 }
 
-/** Open invitations across roles: who was invited to what, when it lapses, and revoke. */
+/** Open invitations across roles: who was invited to what, until when, and revoke. */
 function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () => void}) {
   const queryClient = useQueryClient();
+  const confirm = useConfirm();
   const toast = useToast();
+  const mayGive = useMayGive();
+  const roles = useQuery(rolesQuery);
   const invites = useQuery(allInvitesQuery);
   const revoke = useMutation({
     mutationFn: (id: number) => read(api['role-access'].invites[':id'].$delete({param: {id: String(id)}})),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({queryKey: ['roles']});
-      toast.success('The invitation is revoked.');
-    },
-    onError: err => toast.danger(err instanceof Error ? err.message : 'Could not revoke the invitation.'),
+    onSuccess: () => queryClient.invalidateQueries({queryKey: ['roles']}),
   });
+  const askRevoke = async (row: OpenInviteRow) => {
+    const done = await confirm({
+      title: `Revoke the invitation for ${row.email}?`,
+      body: 'The link you sent stops working. You can invite them again.',
+      confirmLabel: 'Revoke invitation',
+      pendingLabel: 'Revoking…',
+      action: () => revoke.mutateAsync(row.id),
+    });
+    if (done) toast.success('The invitation is revoked.');
+  };
+  const canRevoke = (row: OpenInviteRow) => mayGive(roles.data?.roles.find(role => role.slug === row.role.slug)?.permissions ?? []);
   const columns: Column<OpenInviteRow>[] = [
-    {key: 'email', header: 'Invited', cell: row => <Person name={row.email} detail={`Sent ${dateOf(row.createdAt)}`} />},
+    {key: 'email', header: 'Invited', cell: row => <Person name={row.email} detail={`Sent ${inviteDate(row.createdAt)}`} />},
     {key: 'role', header: 'Role', cell: row => <Badge tone="info">{row.role.name}</Badge>},
     {
       key: 'expires',
       header: 'Expires',
       width: 'shrink',
-      cell: row => <span className="muted">{dateOf(row.expiresAt)}</span>,
+      cell: row => <span className="muted">{inviteDate(row.expiresAt)}</span>,
     },
   ];
   if (canChange)
@@ -109,21 +116,21 @@ function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () =
       key: 'actions',
       header: 'Actions',
       actions: true,
-      cell: row => (
-        <Button
-          variant="ghost"
-          size="sm"
-          pending={revoke.isPending && revoke.variables === row.id}
-          pendingLabel="Revoking…"
-          disabled={revoke.isPending}
-          onClick={() => revoke.mutate(row.id)}
-          aria-label={`Revoke the invitation for ${row.email}`}>
-          Revoke
-        </Button>
-      ),
+      cell: row =>
+        canRevoke(row) && (
+          <Menu
+            label={`Actions for the invitation for ${row.email}`}
+            items={[{label: 'Revoke', icon: 'ban', danger: true, onSelect: () => void askRevoke(row)}]}
+            disabled={revoke.isPending && revoke.variables === row.id}
+          />
+        ),
     });
   return (
-    <Card flush>
+    <Card
+      flush
+      footer={
+        canChange && Boolean(invites.data?.invites.length) && <p className="muted users-note">Lost a link? Invite the same address again: the new link replaces the old one.</p>
+      }>
       <DataTable
         caption="Open invitations"
         columns={columns}
@@ -146,7 +153,7 @@ function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () =
 
 /**
  * `/users` (site:user:read): every account, newest first, keyset-paged.
- * Find one by its exact email. Actions need site:user:update; the server
+ * The owner can find one by its exact email (the server refuses it to anybody else). Actions need site:user:update; the server
  * refuses anything that would act on someone with more access than you.
  */
 export function Users() {
@@ -157,20 +164,23 @@ export function Users() {
   const confirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
   const [filter, setFilter] = useState<{email: string; status: StatusFilter}>({
     email: '',
     status: '',
   });
   const [editing, setEditing] = useState<AdminUser | null>(null);
   const [inviting, setInviting] = useState(false);
-  const [tab, setTab] = useState<StatusTab>('all');
+  const asked: UsersTab = useSearch({from: '/users'}).tab ?? 'users';
+  const setTab = (next: UsersTab) => void navigate({to: '/users', search: next === 'users' ? {} : {tab: next}, replace: true});
   // Inviting hands out a role: it needs both abilities, and the server checks again.
   const canInvite = Boolean(abilities?.updateUsers && abilities?.manageRoles);
 
   const users = useInfiniteQuery(usersQuery(filter));
   // Role names for the badges; only people who may see roles can read them.
   const roles = useQuery({...rolesQuery, enabled: Boolean(abilities?.manageRoles)});
+  const mayGive = useMayGive();
+  /** Everything somebody's roles allow: whoever has more than the viewer isn't theirs to change. */
+  const allowsOf = (user: AdminUser) => (roles.data?.roles ?? []).filter(role => user.roles.includes(role.slug)).flatMap(role => role.permissions);
   const roleNames = new Map(roles.data?.roles.map(role => [role.slug, role.name]));
   const refresh = () => queryClient.invalidateQueries({queryKey: ['users']});
 
@@ -196,17 +206,12 @@ export function Users() {
     null;
   const rows = users.data?.pages.flatMap(page => page.users);
 
-  const search = (event: FormEvent) => {
-    event.preventDefault();
-    setFilter(current => ({...current, email: email.trim()}));
-  };
-
   const askEndSessions = async (user: AdminUser) => {
     const done = await confirm({
       title: `Sign ${user.name} out everywhere?`,
-      body: 'Every device they use is signed out now; they can sign in again whenever they like.',
+      body: 'Every device they use is signed out now. They can sign in again.',
       confirmLabel: 'Sign out everywhere',
-      pendingLabel: 'Ending…',
+      pendingLabel: 'Signing out…',
       tone: 'primary',
       action: () => endSessions.mutateAsync(user.id),
     });
@@ -248,8 +253,8 @@ export function Users() {
           }
         : {
             title: `Reactivate ${user.name}?`,
-            body: 'They can sign in again with their usual details.',
-            confirmLabel: 'Let them sign in',
+            body: 'They can sign in again as before, and their services can take bookings again.',
+            confirmLabel: 'Reactivate',
             pendingLabel: 'Reactivating…',
             tone: 'primary',
             action: () => setUserStatus.mutateAsync({id: user.id, status: 'active'}),
@@ -271,8 +276,8 @@ export function Users() {
       header: 'Name',
       cell: user => (
         <span className="users-person">
-          <Person name={user.name} detail={user.platformOwner ? 'Comes from the dashboard' : user.email} />
-          {!user.emailVerified && <Badge tone="warning">Unconfirmed</Badge>}
+          <Person name={user.name} detail={user.platformOwner ? 'The site’s owner' : user.id === viewerId ? `${user.email} · You` : user.email} />
+          {!user.emailVerified && <Badge tone="warning">Email not confirmed</Badge>}
         </span>
       ),
     },
@@ -289,7 +294,7 @@ export function Users() {
             ))}
           </span>
         ) : (
-          <span className="muted">None</span>
+          <Blank />
         ),
     },
     {
@@ -312,7 +317,7 @@ export function Users() {
           <time
             className="muted"
             dateTime={user.lastLoginAt}
-            title={when(user.lastLoginAt)}>
+            title={formatWhen(user.lastLoginAt)}>
             {ago(user.lastLoginAt)}
           </time>
         ) : (
@@ -327,8 +332,8 @@ export function Users() {
       header: 'Actions',
       actions: true,
       cell: user => {
-        if (user.platformOwner) return null;
         const self = user.id === viewerId;
+        if (user.platformOwner || (!self && !mayGive(allowsOf(user)))) return null;
         const items: MenuItem[] = [];
         if (abilities.manageRoles)
           items.push({
@@ -336,11 +341,13 @@ export function Users() {
             icon: 'shield',
             onSelect: () => setEditing(user),
           });
-        items.push({
-          label: 'End sessions',
-          icon: 'log-out',
-          onSelect: () => void askEndSessions(user),
-        });
+        // Your own devices are in Your account; somebody suspended is signed out already.
+        if (!self && user.status === 'active')
+          items.push({
+            label: 'Sign out everywhere',
+            icon: 'log-out',
+            onSelect: () => void askEndSessions(user),
+          });
         if (user.twoFactor && !self)
           items.push({
             label: 'Turn off two-step sign-in',
@@ -348,7 +355,7 @@ export function Users() {
             onSelect: () => void askDisableTwoFactor(user),
           });
         if (!self) {
-          items.push('separator');
+          if (items.length) items.push('separator');
           items.push(
             user.status === 'active'
               ? {
@@ -364,6 +371,7 @@ export function Users() {
                 }
           );
         }
+        if (!items.length) return null;
         return (
           <Menu
             label={`Actions for ${user.name}`}
@@ -377,14 +385,23 @@ export function Users() {
 
   const filtered = Boolean(filter.email || filter.status);
   const extras = useQuery(extrasQuery).data?.on ?? [];
+  const isOwner = Boolean(me.data?.roles.includes('owner'));
+  const seesTeams = Boolean(abilities?.manageGroups || abilities?.seeSetup);
+  const seesTags = Boolean(abilities?.manageHostProfiles || abilities?.seeSetup);
+  const tabs: {value: UsersTab; label: string}[] = [{value: 'users', label: 'Users'}];
+  if (abilities?.manageRoles) tabs.push({value: 'invites', label: 'Invitations'});
+  if (extras.includes('teams') && (seesTeams || seesTags)) tabs.push({value: 'teams', label: seesTeams ? 'Teams' : 'Skills and languages'});
+  // A tab this person doesn't have: the first one.
+  const tab = tabs.some(item => item.value === asked) ? asked : 'users';
 
   return (
     <div className="app-page screen-users">
       <PageHeader
         title="Users"
-        description="Everyone with an account on this site, their roles and when they last signed in."
+        description="Everyone with an account here, and what they may do."
         actions={
-          canInvite && tab !== 'teams' && (
+          canInvite &&
+          tab !== 'teams' && (
             <Button icon="user-plus" onClick={() => setInviting(true)}>
               Invite user
             </Button>
@@ -392,43 +409,37 @@ export function Users() {
         }
       />
 
-      <Tabs
-        label="Users by status"
-        items={STATUS_TABS.filter(t => (t.value === 'invites' ? abilities?.manageRoles : t.value === 'teams' ? extras.includes('teams') && (abilities?.manageGroups || abilities?.manageHostProfiles || abilities?.seeSetup) : true))}
-        value={tab}
-        onChange={next => {
-          setTab(next);
-          if (next !== 'invites' && next !== 'teams')
-            setFilter(current => ({...current, status: next === 'all' ? '' : next}));
-        }}>
+      <Tabs label="People" items={tabs} value={tab} onChange={setTab}>
         {tab === 'teams' ? (
-          <>
-            {(abilities?.manageGroups || abilities?.seeSetup) && <Teams />}
-            {(abilities?.manageHostProfiles || abilities?.seeSetup) && <HostTags />}
-          </>
+          <div className="users-panel">
+            {seesTeams && <Teams />}
+            {seesTags && <HostTags />}
+          </div>
         ) : tab === 'invites' ? (
           <div className="users-panel">
             <Invitations canChange={canInvite} onInvite={canInvite ? () => setInviting(true) : undefined} />
           </div>
         ) : (
         <div className="users-panel">
-          <div className="toolbar admin-toolbar">
-            <form className="users-search" role="search" onSubmit={search} noValidate>
-              <SearchInput
-                label="Find a user by their exact email"
-                placeholder="Exact email, then Enter"
-                value={email}
+          <Toolbar filtered={filtered} onClear={() => setFilter({email: '', status: ''})}>
+            {isOwner && (
+              <SearchBox
+                manual
+                label="Find a user by their full email address. Press Enter to search."
+                placeholder="Full email, then Enter"
+                value={filter.email}
                 maxLength={254}
-                autoComplete="off"
-                onChange={event => {
-                  setEmail(event.target.value);
-                  // The box's clear button: show everyone again.
-                  if (!event.target.value && filter.email)
-                    setFilter(current => ({...current, email: ''}));
-                }}
+                onSearch={email => setFilter(current => ({...current, email}))}
               />
-            </form>
-          </div>
+            )}
+            <FilterSelect
+              label="Status"
+              icon="users"
+              value={filter.status}
+              options={STATUSES}
+              onChange={status => setFilter(current => ({...current, status: status as StatusFilter}))}
+            />
+          </Toolbar>
 
           <Card flush>
             <DataTable
@@ -447,15 +458,12 @@ export function Users() {
                     action={
                       <Button
                         variant="secondary"
-                        onClick={() => {
-                          setEmail('');
-                          setFilter({email: '', status: ''});
-                        }}>
+                        onClick={() => setFilter({email: '', status: ''})}>
                         Show everyone
                       </Button>
                     }>
                     {filter.email
-                      ? 'Check the spelling: the search needs the whole address.'
+                      ? `Check the spelling: the search needs the whole address.${filter.status ? ' It also looks at the chosen status only.' : ''}`
                       : filter.status === 'suspended'
                         ? 'No account is suspended right now.'
                         : 'No account matches this status.'}
@@ -471,7 +479,7 @@ export function Users() {
                         </Button>
                       )
                     }>
-                    People show here once they sign up, or invite them with a role.
+                    People show here once they sign up. To give somebody a role, invite them.
                   </EmptyState>
                 )
               }
@@ -495,6 +503,7 @@ export function Users() {
             toast.success(`Roles saved for ${editing.name}.`);
             setEditing(null);
             void refresh();
+            void queryClient.invalidateQueries({queryKey: ['roles']});
             if (editing.id === viewerId)
               void queryClient.invalidateQueries({queryKey: ['me']});
           }}
@@ -517,6 +526,9 @@ function RoleEditor({
   onSaved: () => void;
 }) {
   const roles = useQuery(rolesQuery);
+  const mayGive = useMayGive();
+  // The owner's role comes from "View as admin" alone, so it is no choice here.
+  const choices = (roles.data?.roles ?? []).filter(role => role.slug !== 'owner');
   const [picked, setPicked] = useState<string[]>(user.roles);
   const save = useMutation({
     mutationFn: () =>
@@ -565,14 +577,14 @@ function RoleEditor({
           <LoadingBlock rows={3} />
         ) : (
           <fieldset className="checkbox-group">
-            <legend>Roles</legend>
-            {roles.data?.roles.map(role => (
+            <legend className="visually-hidden">Roles</legend>
+            {choices.map(role => (
               <Checkbox
                 key={role.slug}
                 label={role.name}
-                description={role.description ?? undefined}
+                description={mayGive(role.permissions) ? roleText(role) || undefined : 'It allows more than you may do yourself, so you can’t give or remove it.'}
                 checked={picked.includes(role.slug)}
-                disabled={save.isPending}
+                disabled={save.isPending || !mayGive(role.permissions)}
                 onChange={checked =>
                   setPicked(current =>
                     checked

@@ -1,7 +1,7 @@
 import type {RoutingChoices} from '../../lib/routing';
 import {Button, Field, IconButton, Select} from '../ui';
 import {optionsOf, type Question} from './appointment-form';
-import {type EditRule, emptyRule} from './routing-rule';
+import {type EditRule, emptyRule, serviceLabel} from './routing-rule';
 
 /**
  * A form as most people need it: one question, and for each answer the service it leads to. It is saved as any other form
@@ -62,7 +62,7 @@ export function fromSimple({label, rows}: Simple, was: Question | undefined, nex
 export function SimpleForm({value, choices, error, max, nextKey, onChange}: {value: Simple; choices: RoutingChoices; error?: string; max: number; nextKey: () => number; onChange: (next: Simple) => void}) {
   const {rows} = value;
   const set = (key: number, patch: Partial<SimpleRow>) => onChange({...value, rows: rows.map(r => (r.key === key ? {...r, ...patch} : r))});
-  const services = [{value: '', label: 'Otherwise (see below)'}, ...choices.services.map(s => ({value: String(s.id), label: s.live ? s.title : `${s.title} (draft)`}))];
+  const services = [{value: '', label: 'Otherwise (see below)'}, ...choices.services.map(s => ({value: String(s.id), label: serviceLabel(s)}))];
   return (
     <fieldset className="form-section">
       <legend>Your question</legend>
@@ -71,11 +71,11 @@ export function SimpleForm({value, choices, error, max, nextKey, onChange}: {val
           <input id="f-simple-question" value={value.label} maxLength={200} placeholder="What do you need help with?" onChange={event => onChange({...value, label: event.target.value})} />
         </Field>
         <table className="routing-simple">
-          <caption className="visually-hidden">Each answer and the service it leads to</caption>
+          <caption className="visually-hidden">Each answer and the appointment it leads to</caption>
           <thead>
             <tr>
               <th scope="col">Answer</th>
-              <th scope="col">Service</th>
+              <th scope="col">Appointment</th>
               <th scope="col">
                 <span className="visually-hidden">Remove</span>
               </th>
@@ -88,7 +88,7 @@ export function SimpleForm({value, choices, error, max, nextKey, onChange}: {val
                   <input aria-label={`Answer ${i + 1}`} value={r.answer} maxLength={100} onChange={event => set(r.key, {answer: event.target.value})} />
                 </td>
                 <td>
-                  <Select aria-label={`Service for answer ${i + 1}`} value={r.service} onChange={event => set(r.key, {service: event.target.value})} options={services} />
+                  <Select aria-label={`Appointment for answer ${i + 1}`} value={r.service} onChange={event => set(r.key, {service: event.target.value})} options={services} />
                 </td>
                 <td>
                   <IconButton icon="trash" size="sm" label={`Remove answer ${i + 1}`} disabled={rows.length <= 2} onClick={() => onChange({...value, rows: rows.filter(x => x.key !== r.key)})} />

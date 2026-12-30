@@ -1,4 +1,4 @@
-import {useMutation, useQueryClient} from '@tanstack/react-query';
+import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {useEffect, useState} from 'react';
 
 import {
@@ -24,17 +24,21 @@ import {
   VARIABLES,
 } from '../../lib/automations';
 import {type BuiltInSwitch, secondEmail} from '../../lib/built-in-emails';
-import type {OwnTexts} from '../../lib/own-texts';
+import {type Lang, languageOf, offered} from '../../lib/i18n/languages';
+import {englishName, type OwnTexts} from '../../lib/own-texts';
 import {ApiError} from '../api';
-import {type AutomationPayload, bookingApi, type ContactAutomationPayload} from '../booking-api';
+import {type AutomationDraft, type AutomationPayload, bookingApi, type ContactAutomationPayload} from '../booking-api';
+import {bookingSettingsQuery} from '../queries';
 import {type Choices, namesFrom, OnlyIf} from './automation-conditions';
 import {ContactActionFields, draftOf, readDraft} from './automation-contact';
+import {ItemForm} from './contact-setup';
 import {InsertTag, useInsertTag} from './insert-tag';
 import {AddressPicker} from './notice-addresses';
 import {OtherLanguages} from './other-languages';
+import {PreviewAndTest} from './preview-and-test';
 import {Button, Drawer, ErrorNote, Field, Notice, RadioCards, ReadOnlyBadge, ReadOnlyFields, rules, Select, Switch, useForm, useToast} from '../ui';
 
-const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The client', host: 'The host (every host of a group meeting)', address: 'A fixed address (the front desk)'};
+const RECIPIENT_LABELS: Record<Recipient, string> = {guest: 'The client', host: 'The host (every host of a group meeting)', address: 'A shared address, like the front desk'};
 
 /** `offsetMin` is typed in the unit beside it (`unit`: its minutes). */
 type Values = {trigger: string; offsetMin: string; unit: string; recipient: string; subject: string; body: string; answerFallback: string};
@@ -50,6 +54,9 @@ const OURS = 'Empty: our own words, already in their language.';
 
 // Answers are checked against the service's questions on saving (`questionProblem`).
 const tags = (value: string) => templateProblem(value, new Set(answersIn(value)));
+
+/** An email that is saved, for "Send me a test" of the list. */
+export const savedDraft = ({subject, body, recipient, answerFallback, askAttending, askRating, conditions, texts}: AutomationRule): AutomationDraft => ({subject, body, recipient, answerFallback, askAttending, askRating, conditions, ...(texts ? {texts} : {})});
 
 /** What a new email starts from: nothing, or the reminder it follows up. */
 export type Start = Pick<AutomationRule, 'trigger' | 'offsetMin' | 'recipient' | 'conditions'> | null;
@@ -113,6 +120,10 @@ export function RuleDrawer({
   const [addressId, setAddressId] = useState<number | null>(null);
   const [acts, setActs] = useState(false);
   const [draft, setDraft] = useState(() => draftOf());
+  const [addingList, setAddingList] = useState(false);
+  // Which of the languages clients read is previewed and tested: their first until another is picked.
+  const langs = offered(useQuery(bookingSettingsQuery).data?.settings);
+  const [language, setLanguage] = useState<Lang | null>(null);
   const v = form.values;
   const trigger = v.trigger as Trigger;
 
@@ -120,8 +131,8 @@ export function RuleDrawer({
     if (!open) return;
     setTried(false);
     save.reset();
-    preview.reset();
-    test.reset();
+    setAddingList(false);
+    setLanguage(null);
     forget();
     setActs(Boolean(editing?.action));
     setDraft(draftOf(editing?.action));
@@ -182,12 +193,18 @@ export function RuleDrawer({
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
-  const typed = () => ({subject: v.subject.trim(), body: v.body.trim(), recipient, answerFallback: v.answerFallback.trim()});
-  const preview = useMutation({mutationFn: () => bookingApi.previewAutomation(typed())});
-  const test = useMutation({
-    mutationFn: () => bookingApi.testAutomation(typed()),
-    onSuccess: sent => toast.success(sent.test ? 'This copy of the site emails nobody. On the live site, the test goes to you.' : `Sent to ${sent.to}.`),
-  });
+  const asks = (canAsk && ask) || Boolean(editing?.askRating);
+  const typed: AutomationDraft = {
+    subject: v.subject.trim(),
+    body: v.body.trim(),
+    recipient,
+    answerFallback: v.answerFallback.trim(),
+    askAttending: canAsk && ask,
+    askRating: Boolean(editing?.askRating),
+    conditions,
+    ...(texts ? {texts} : {}),
+    ...(recipient === 'guest' && language && langs.includes(language) ? {language} : {}),
+  };
 
   const submit = form.submit(values => {
     setTried(true);
@@ -221,6 +238,7 @@ export function RuleDrawer({
   const offsetLabel = OFFSET_LABELS[trigger];
 
   return (
+    <>
     <Drawer
       open={open}
       onClose={close}
@@ -277,7 +295,7 @@ export function RuleDrawer({
               ]}
             />
           )}
-          <Field id="f-trigger" label="When" hint={editing ? `Fixed once made: add a new ${one} for another moment.` : undefined}>
+          <Field id="f-trigger" label="When" hint={[trigger === 'approved' && 'Where the client pays after your yes, this runs once they have paid.', editing && `Fixed once made: add a new ${one} for another moment.`].filter(Boolean).join(' ') || undefined}>
             <Select
               {...form.field('trigger')}
               onChange={event => pick({trigger: event.target.value as Trigger})}
@@ -286,7 +304,7 @@ export function RuleDrawer({
             />
           </Field>
           {offsetLabel && (
-            <Field id="f-offsetMin" label={offsetLabel} error={offsetMessage} hint={trigger === 'before_start' ? undefined : '0: right away.'}>
+            <Field id="f-offsetMin" label={offsetLabel} error={offsetMessage} hint={trigger === 'before_start' ? undefined : 'Write 0 for right away.'}>
               <span className="input-with-unit">
                 <input {...form.field('offsetMin')} inputMode="numeric" autoComplete="off" maxLength={5} />
                 <Select {...form.field('unit')} aria-label="Minutes, hours or days" options={OFFSET_UNITS.map(u => ({value: String(u.minutes), label: u.label}))} />
@@ -296,7 +314,7 @@ export function RuleDrawer({
           {acts ? (
             <>
               <OnlyIf acts value={conditions} onChange={setConditions} choices={choices} error={conditionError} />
-              <ContactActionFields value={draft} onChange={setDraft} errors={changeErrors} />
+              <ContactActionFields value={draft} onChange={setDraft} errors={changeErrors} onNewList={() => setAddingList(true)} />
               <Switch label="On" description="Off: it changes nothing more, for bookings it was waiting for too." checked={active} onChange={setActive} />
             </>
           ) : (
@@ -322,7 +340,7 @@ export function RuleDrawer({
           <OnlyIf value={conditions} onChange={setConditions} choices={choices} error={conditionError} />
           {bringsBack({recipient: v.recipient, conditions}) && (
             <Notice tone="info" title="Only to clients who said yes to your news">
-              An email that brings people back counts as news. Turn on the question for it in the News tab.
+              An email that brings people back counts as news. Clients say yes on the booking form: see Emails › News.
             </Notice>
           )}
           {!readOnly && <InsertTag tags={[...VARIABLES, ...choices.questions.map(q => ({name: answerTag(q.id), label: `Answer: ${q.label}`}))]} onInsert={insert} />}
@@ -365,21 +383,26 @@ export function RuleDrawer({
           )}
           <Switch label="On" description="Off: nothing more is sent for it, and emails it had planned are cancelled." checked={active} onChange={setActive} />
           {!readOnly && (
-            <div className="form-actions">
-              <Button variant="secondary" icon="eye" pending={preview.isPending} pendingLabel="Previewing…" onClick={() => preview.mutate()}>
-                Preview with sample values
-              </Button>
-              <Button variant="secondary" icon="mail" pending={test.isPending} pendingLabel="Sending…" onClick={() => test.mutate()}>
-                Send me a test
-              </Button>
-            </div>
-          )}
-          {preview.error && <ErrorNote error={preview.error} title="No preview" />}
-          {test.error && <ErrorNote error={test.error} title="No test sent" />}
-          {preview.data && (
-            <Notice tone="info" title={preview.data.preview.subject}>
-              <span className="automation-preview">{preview.data.preview.text}</span>
-            </Notice>
+            <>
+              {recipient === 'guest' && langs.length > 1 && (
+                <Field id="f-test-language" label="Language of the preview and the test" hint="Each client reads it in their own.">
+                  <Select
+                    id="f-test-language"
+                    aria-describedby="f-test-language-hint"
+                    value={language && langs.includes(language) ? language : langs[0]}
+                    onChange={event => setLanguage(event.target.value as Lang)}
+                    options={langs.map(l => ({value: l, label: `${englishName(l)} (${languageOf(l).name})`}))}
+                  />
+                </Field>
+              )}
+              <PreviewAndTest
+                draft={typed}
+                onPreview={bookingApi.previewAutomation}
+                onTest={bookingApi.testAutomation}
+                label="Preview with sample values"
+                note={asks ? 'Its button opens your site’s home page: a test has no booking to answer about.' : undefined}
+              />
+            </>
           )}
             </>
           )}
@@ -387,5 +410,8 @@ export function RuleDrawer({
         </div>
       </ReadOnlyFields>
     </Drawer>
+    {/* Beside the drawer, not in its form: saving a list never saves the automation. */}
+    {addingList && <ItemForm part="lists" item={null} onAdded={id => setDraft(now => ({...now, listId: String(id)}))} onClose={() => setAddingList(false)} />}
+    </>
   );
 }

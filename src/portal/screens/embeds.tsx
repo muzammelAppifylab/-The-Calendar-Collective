@@ -115,7 +115,7 @@ function EmbedCode({service}: {service: AppointmentSummary}) {
             <Icon name="code" size={16} />
             HTML · {mode === 'inline' ? 'In the page' : 'Floating button'}
           </span>
-          <Button size="sm" variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} disabled={!snippet} onClick={() => void copy()}>
+          <Button size="sm" variant={copied ? 'secondary' : 'primary'} icon={copied ? 'check' : 'copy'} disabled={!snippet || (mode === 'pill' && settings.isPending)} onClick={() => void copy()}>
             {copied ? 'Copied' : 'Copy code'}
           </Button>
         </div>

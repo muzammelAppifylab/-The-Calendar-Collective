@@ -1,5 +1,5 @@
 import {existsSync, readdirSync, readFileSync} from 'node:fs';
-import {dirname, join} from 'node:path';
+import {dirname, join} from 'node:path/posix';
 
 import {describe, expect, it, vi} from 'vitest';
 

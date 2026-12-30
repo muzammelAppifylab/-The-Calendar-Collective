@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'Incluído na sua assinatura.',
 
   'mail.where': 'Onde: {place}',
+  'mail.map': 'Abrir no mapa: {link}',
   'mail.whereAsk': 'Onde: presencial (vamos informar o local).',
   'mail.callHost': 'Telefone: ligue para {number}.',
   'mail.hostCallsOn': 'Telefone: ligamos para o seu número com final {digits}.',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Confirmado: {title}',
   'mail.confirmed': 'Seu agendamento está confirmado.',
+  'mail.confirmed.list': 'Escolhemos este horário para você porque você estava na lista de espera.',
   'mail.calendar': 'Adicionar ao seu calendário (Apple, Outlook)',
   'mail.change.both': 'Precisa cancelar ou remarcar? Use o link deste e-mail ({window}).',
   'mail.change.cancel': 'Precisa cancelar? Use o link deste e-mail ({window}).',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'Pedido enviado: {title}',
   'mail.requested': 'Recebemos o seu pedido. Ainda não está agendado: você receberá um e-mail assim que houver uma resposta.',
+  'mail.requestedPay': 'Se o pedido for aceito, você recebe um link para pagar. O agendamento fica feito assim que você pagar.',
   'mail.offered': 'Horários que você sugeriu:',
   'mail.takeBack': 'Mudou de ideia? Retire o pedido pelo link deste e-mail.',
   'mail.notBooked.subject': 'Não agendado: {title}',
@@ -53,6 +56,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'Aprovado: pague para confirmar {title}',
   'mail.toPay': 'Boa notícia: o seu pedido foi aceito. O agendamento fica feito assim que você pagar. Pague pelo link deste e-mail.',
   'mail.payBy': 'Pague até {when}. Depois disso, o horário volta a ficar livre para outras pessoas.',
+  'mail.payPrice': 'A pagar: {amount}',
+  'mail.payRemind.subject': 'Falta pagar: {title}',
+  'mail.payRemind': 'O seu pedido foi aceito, mas ainda não foi pago, por isso não está agendado. Pague pelo link deste e-mail.',
   'mail.notPaid': 'O seu pedido de {title} para {when} foi aceito, mas não foi pago a tempo.',
 
   'mail.cancelled.subject': 'Cancelado: {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'Seu agendamento: {title}',
   'mail.linkAgain': 'Aqui está de novo o link do seu agendamento.',
+  'mail.recording.subject': 'A gravação de {title} está pronta',
+  'mail.recording': 'A gravação da sua reunião {title} em {when} está pronta para assistir.',
   'mail.find.subject': {one: 'O link do seu agendamento', many: 'Os links dos seus agendamentos', other: 'Os links dos seus agendamentos'},
   'mail.find': {
     one: 'Você pediu o link do seu agendamento. Abra-o para ver e alterar o agendamento.',

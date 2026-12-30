@@ -7,6 +7,7 @@
 import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
+import ContactLine from '../../../components/booking/ContactLine.astro';
 import WatchRecording from '../../../components/booking/WatchRecording';
 import Base from '../../../layouts/Base.astro';
 import type {BookingSettings, BookingView} from '../../../lib/booking';
@@ -30,8 +31,10 @@ const [{site, viewer}, settings, answer] = await Promise.all([
 const booking = answer?.ok ? (await read<{booking: BookingView}>(Promise.resolve(answer))).booking : null;
 const language = pageLanguage(Astro.request, settings?.settings, booking?.language, []);
 const {t} = language;
-const missing = !valid || answer?.status === 404 || Boolean(booking && !booking.canWatch);
-if (booking?.canWatch) await allowVideo(Astro.csp, Astro.url);
+// Not ready yet and gone are said by the player's own words; anything else is not theirs to watch.
+const watchable = Boolean(booking?.watch);
+const missing = !valid || answer?.status === 404 || Boolean(booking && !watchable);
+if (watchable) await allowVideo(Astro.csp, Astro.url);
 else {
   Astro.response.status = missing ? 404 : 503;
   if (!missing) Astro.response.headers.set('Retry-After', '60');
@@ -47,23 +50,28 @@ const labels = {
 };
 ---
 
-<Base site={site} viewer={viewer} title={t('record.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
+<Base site={site} viewer={viewer} title={t('record.title')} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
-      <p class="t-label">{booking?.canWatch ? t('record.title') : t('manage.title')}</p>
-      <h1 class="t-display-m">{booking?.canWatch ? booking.appointment.title : t(missing ? 'join.broken' : 'page.unavailable')}</h1>
-      {booking?.canWatch ? (
+      <p class="t-label">{watchable ? t('record.title') : t('manage.title')}</p>
+      <h1 class="t-display-m">{booking && watchable ? booking.appointment.title : t(missing ? 'join.broken' : 'page.unavailable')}</h1>
+      {watchable ? (
         <WatchRecording client:only="react" path={`/site-api/recordings/by-token/${token}`} labels={labels} locale={language.lang}>
           <p slot="fallback">{labels.opening}</p>
         </WatchRecording>
       ) : (
-        !missing && <p class="lede">{t('page.ourSide')}</p>
+        !booking && <p class="lede">{t(missing ? 'manage.old' : 'page.ourSide')}</p>
       )}
-      {booking && (
-        <p>
+      <p>
+        {booking ? (
           <a class="button button-secondary" href={`/book/manage/${token}/`}>{t('manage.title')}</a>
-        </p>
-      )}
+        ) : missing ? (
+          <a class="button" href="/book/manage/">{t('manage.find')}</a>
+        ) : (
+          <a class="button" href={Astro.url.pathname} data-astro-reload>{t('tryAgain')}</a>
+        )}
+      </p>
+      <ContactLine contact={settings?.settings} t={t} />
     </div>
   </main>
 </Base>

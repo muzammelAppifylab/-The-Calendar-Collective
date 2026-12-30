@@ -5,17 +5,15 @@ import {rules} from '../../lib/rules';
 import type {RoleRow} from '../../lib/types';
 import {api, ApiError, read} from '../api';
 import {usersQuery} from '../queries';
-import {roleInvitesQuery, roleMembersQuery, type RoleMember} from '../role-queries';
+import {inviteDate, roleInvitesQuery, roleMembersQuery, type RoleMember} from '../role-queries';
+import {useMe} from '../shared';
+import {InviteLink} from './invite-user';
 import {
   Button,
-  Card,
   Drawer,
-  EmptyState,
   ErrorNote,
   Field,
-  Icon,
   LoadingBlock,
-  Notice,
   Person,
   Select,
   StatusBadge,
@@ -25,7 +23,6 @@ import {
 } from '../ui';
 
 const EMAIL_RULES = {email: [rules.required('Enter an email address.'), rules.maxLength(254)]};
-const dateOf = (iso: string) => new Date(iso).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
 
 /**
  * One role's people: who has it (add / remove), and invitations (create, copy the one-time link,
@@ -41,115 +38,85 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
   const [revoking, setRevoking] = useState<number | null>(null);
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['roles']});
+  // Every account has it from the start: nobody is invited to it.
+  const everyone = role.slug === 'member';
   const people = members.data?.pages.flatMap(page => page.members) ?? [];
 
   const remove = async (person: RoleMember) => {
     const done = await confirm({
       title: `Remove ${person.self ? 'yourself' : person.name} from “${role.name}”?`,
-      body: 'They lose what this role allowed on their next request. You can add them again later.',
+      body: person.self
+        ? 'You lose what this role allows at once, and somebody else has to give it back to you.'
+        : 'They lose what this role allows at once. You can add them again later.',
       confirmLabel: 'Remove',
       pendingLabel: 'Removing…',
       action: async () => {
         setRemoving(person.id);
         try {
           await read(api['role-access'][':slug'].members[':userId'].$delete({param: {slug: role.slug, userId: String(person.id)}}));
-          await Promise.all([refresh(), queryClient.invalidateQueries({queryKey: ['users']})]);
+          await Promise.all([refresh(), queryClient.invalidateQueries({queryKey: ['users']}), ...(person.self ? [queryClient.invalidateQueries({queryKey: ['me']})] : [])]);
         } finally {
           setRemoving(null);
         }
       },
     });
-    if (done) toast.success(`${person.name} no longer has the “${role.name}” role.`);
+    if (done) toast.success(person.self ? `You no longer have the “${role.name}” role.` : `${person.name} no longer has the “${role.name}” role.`);
   };
 
-  const revoke = async (id: number) => {
-    setRevoking(id);
-    try {
-      await read(api['role-access'].invites[':id'].$delete({param: {id: String(id)}}));
-      await refresh();
-      toast.success('The invitation is revoked.');
-    } catch (err) {
-      toast.danger(err instanceof Error ? err.message : 'Could not revoke the invitation.');
-    } finally {
-      setRevoking(null);
-    }
+  const revoke = async (id: number, email: string) => {
+    const done = await confirm({
+      title: `Revoke the invitation for ${email}?`,
+      body: 'The link you sent stops working. You can invite them again.',
+      confirmLabel: 'Revoke invitation',
+      pendingLabel: 'Revoking…',
+      action: async () => {
+        setRevoking(id);
+        try {
+          await read(api['role-access'].invites[':id'].$delete({param: {id: String(id)}}));
+          await refresh();
+        } finally {
+          setRevoking(null);
+        }
+      },
+    });
+    if (done) toast.success('The invitation is revoked.');
   };
 
   return (
     <Drawer
       open
       onClose={onClose}
-      title={`${role.name} · People`}
-      description="Who has this role, and who is invited to it."
+      title={`People with the ${role.name} role`}
+      description={everyone ? 'Everybody with an account has this role from the start.' : undefined}
       footer={
         <Button variant="secondary" onClick={onClose}>
           Done
         </Button>
       }>
       <div className="form-stack role-people">
-        {canChange && <InviteForm role={role} onCreated={refresh} />}
-        {canChange && <AddPerson role={role} memberIds={new Set(people.map(p => p.id))} />}
-
-        <section aria-labelledby="rp-invites">
-          <h3 id="rp-invites" className="role-people-heading">
-            Open invitations
-          </h3>
-          {invites.error ? (
-            <ErrorNote error={invites.error} />
-          ) : invites.isPending ? (
-            <LoadingBlock rows={1} />
-          ) : invites.data.invites.length === 0 ? (
-            <p className="muted">No open invitations.</p>
-          ) : (
-            <ul className="role-people-list">
-              {invites.data.invites.map(invite => (
-                <li key={invite.id} aria-busy={revoking === invite.id || undefined}>
-                  <Person name={invite.email} detail={`Expires ${dateOf(invite.expiresAt)}`} />
-                  {canChange && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      pending={revoking === invite.id}
-                      pendingLabel="Revoking…"
-                      disabled={revoking !== null}
-                      onClick={() => void revoke(invite.id)}>
-                      Revoke
-                    </Button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-
         <section aria-labelledby="rp-members">
           <h3 id="rp-members" className="role-people-heading">
-            People with this role
+            Who has it
           </h3>
           {members.error ? (
             <ErrorNote error={members.error} />
           ) : members.isPending ? (
             <LoadingBlock rows={3} />
           ) : people.length === 0 ? (
-            <Card>
-              <EmptyState icon="users" title="Nobody yet">
-                Add someone above, or invite them by email.
-              </EmptyState>
-            </Card>
+            <p className="muted">Nobody yet.</p>
           ) : (
             <ul className="role-people-list">
               {people.map(person => (
                 <li key={person.id} aria-busy={removing === person.id || undefined}>
                   <Person
                     name={person.name}
-                    detail={person.self ? `You · since ${dateOf(person.since)}` : `Since ${dateOf(person.since)}`}
+                    detail={person.self ? `You · since ${inviteDate(person.since)}` : `Since ${inviteDate(person.since)}`}
                   />
-                  {person.suspended && <StatusBadge tone="warning">Suspended</StatusBadge>}
+                  {person.suspended && <StatusBadge tone="danger">Suspended</StatusBadge>}
                   {canChange && !person.platformOwner && (
                     <Button
                       variant="ghost"
                       size="sm"
-                      icon="trash"
                       pending={removing === person.id}
                       pendingLabel="Removing…"
                       disabled={removing !== null}
@@ -173,6 +140,38 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
             </Button>
           )}
         </section>
+
+        {canChange && <AddPerson role={role} memberIds={new Set(people.map(p => p.id))} />}
+        {canChange && !everyone && <InviteForm role={role} onCreated={refresh} />}
+
+        {invites.error ? (
+          <ErrorNote error={invites.error} />
+        ) : invites.data?.invites.length ? (
+          <section aria-labelledby="rp-invites">
+            <h3 id="rp-invites" className="role-people-heading">
+              Open invitations
+            </h3>
+            <ul className="role-people-list">
+              {invites.data.invites.map(invite => (
+                <li key={invite.id} aria-busy={revoking === invite.id || undefined}>
+                  <Person name={invite.email} detail={`Expires ${inviteDate(invite.expiresAt)}`} />
+                  {canChange && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      pending={revoking === invite.id}
+                      pendingLabel="Revoking…"
+                      disabled={revoking !== null}
+                      aria-label={`Revoke the invitation for ${invite.email}`}
+                      onClick={() => void revoke(invite.id, invite.email)}>
+                      Revoke
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
       </div>
     </Drawer>
   );
@@ -182,7 +181,6 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
 function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}) {
   const form = useForm({email: ''}, EMAIL_RULES);
   const [link, setLink] = useState<{url: string; to: string} | null>(null);
-  const [copied, setCopied] = useState(false);
   const create = useMutation({
     mutationFn: (values: {email: string}) =>
       read<{invite: {email: string}; path: string}>(
@@ -190,23 +188,12 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
       ),
     onSuccess: async data => {
       setLink({url: `${window.location.origin}${data.path}`, to: data.invite.email});
-      setCopied(false);
       form.reset();
       await onCreated();
     },
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
   const fieldFailed = create.error instanceof ApiError && Object.keys(create.error.fields).length > 0;
-
-  const copy = async () => {
-    if (!link) return;
-    try {
-      await navigator.clipboard.writeText(link.url);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
-  };
 
   return (
     <section aria-labelledby="rp-invite">
@@ -218,7 +205,7 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
           id="rp-email"
           label="Email address"
           error={form.error('email')}
-          hint="They must sign in or sign up with this address to accept.">
+          hint="They sign up or sign in with this address to accept.">
           <input {...form.field('email')} type="email" autoComplete="off" maxLength={254} placeholder="maya@example.com" />
         </Field>
         <Button type="submit" icon="user-plus" pending={create.isPending} pendingLabel="Creating…">
@@ -226,17 +213,7 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
         </Button>
       </form>
       {create.error && !fieldFailed && <ErrorNote error={create.error} />}
-      {link && (
-        <Notice tone="success" title={`Invitation for ${link.to}`}>
-          <p>Send them this link. It works once, for 7 days, and is not shown again.</p>
-          <div className="role-people-link">
-            <input readOnly value={link.url} aria-label="Invitation link" onFocus={e => e.currentTarget.select()} />
-            <Button variant="secondary" icon={copied ? 'check-circle' : 'copy'} onClick={() => void copy()}>
-              {copied ? 'Copied' : 'Copy link'}
-            </Button>
-          </div>
-        </Notice>
-      )}
+      {link && <InviteLink key={link.url} title={`Invitation for ${link.to}`} url={link.url} />}
     </section>
   );
 }
@@ -245,10 +222,12 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
 function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
   const queryClient = useQueryClient();
   const toast = useToast();
+  const viewerId = useMe().data?.viewer.id;
   const users = useInfiniteQuery(usersQuery({email: '', status: 'active'}));
   const [picked, setPicked] = useState('');
   const candidates = (users.data?.pages.flatMap(page => page.users) ?? []).filter(
-    u => !memberIds.has(u.id) && !u.platformOwner && !u.roles.includes(role.slug)
+    // Nobody gives themselves a role.
+    u => u.id !== viewerId && !memberIds.has(u.id) && !u.platformOwner && !u.roles.includes(role.slug)
   );
   const add = useMutation({
     mutationFn: (userId: number) => read(api['role-access'][':slug'].members.$post({param: {slug: role.slug}, json: {userId}})),
@@ -278,7 +257,7 @@ function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
               disabled={users.isPending || add.isPending}
               onChange={e => setPicked(e.target.value)}
               options={[
-                {value: '', label: users.isPending ? 'Loading…' : candidates.length ? 'Choose a person' : 'Everyone already has it'},
+                {value: '', label: users.isPending ? 'Loading…' : candidates.length ? 'Choose a person' : users.hasNextPage ? 'Nobody here yet: show more people' : 'Everyone else has it already'},
                 ...candidates.map(u => ({value: String(u.id), label: u.email ? `${u.name} (${u.email})` : u.name})),
               ]}
             />
@@ -289,14 +268,11 @@ function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
         </div>
       )}
       {users.hasNextPage && (
-        <Button variant="link" onClick={() => void users.fetchNextPage()}>
+        <Button variant="link" pending={users.isFetchingNextPage} pendingLabel="Loading…" onClick={() => void users.fetchNextPage()}>
           Show more people
         </Button>
       )}
       {add.error && <ErrorNote error={add.error} />}
-      <p className="muted">
-        <Icon name="lock" size={14} /> You can only give a role whose permissions you hold, and never to yourself.
-      </p>
     </section>
   );
 }

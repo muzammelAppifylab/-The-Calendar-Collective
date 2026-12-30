@@ -187,14 +187,15 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
 
   return {
     show(nextStart, timeZone, nextDuration) {
-      const same = start === nextStart && zone === timeZone && duration === nextDuration;
+      const same = start === nextStart && duration === nextDuration;
+      const rezoned = zone !== timeZone;
       start = nextStart;
       zone = timeZone;
       duration = nextDuration;
       if (on() && !same) {
         lines = [];
         void read(null);
-      }
+      } else if (rezoned && lines.length) draw(); // The same dates, said in the new zone; what is left out stays out.
     },
     body: () => (on() && kept().length > 1 ? {repeat: {every: isEvery(everySelect.value) ? everySelect.value : null, starts: kept().map(line => line.start)}} : {}),
     problem() {

@@ -38,7 +38,8 @@ const {site, viewer} = await staticContext(Astro.request);
     const token = takeToken();
     const form = document.querySelector<HTMLFormElement>('#confirm-form')!;
     if (!token) {
-      replaceWithMessage(form, 'This link is not complete. Open it again from the email, or ask for a new one in your account.');
+      replaceWithMessage(form, 'This link is not complete. Open it again from the email, or ask for a new one in your account.', {href: '/dashboard/account', text: 'Open your account'});
+      return;
     }
 
     bindForm(form, {

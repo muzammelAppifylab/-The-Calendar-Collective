@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react';
 
 import {type Lang, languageOf} from '../../lib/i18n/languages';
 import {englishName, otherLanguages, type OwnTexts, ownText} from '../../lib/own-texts';
+import {plainText} from '../../lib/rich-text';
 import {bookingSettingsQuery} from '../queries';
 import {Field, FormattedTextarea, FormGroup, ReadOnlyFields, Select} from '../ui';
 
@@ -79,7 +80,7 @@ export function OtherLanguages({parts, errors, readOnly = false, alone = false}:
                 lang,
                 dir: 'auto',
                 value: ownText(part.texts, field.field, lang),
-                placeholder: field.typed.trim() || field.empty,
+                placeholder: (field.formatted ? plainText(field.typed.trim()) : field.typed.trim()) || field.empty,
                 maxLength: field.max,
                 disabled: field.locked,
                 'aria-invalid': error ? true : undefined,

@@ -46,7 +46,7 @@ export const cancelBookings = (db: PrismaClient, ids: readonly number[], reason:
     ${releaseHosts(Prisma.sql`c`)},
     -- Nothing was booked yet: a single-use link and a coupon get their use back.
     ${linkUsesBack(Prisma.sql`(SELECT "id" FROM c WHERE "cancel_reason" = 'declined')`)},
-    ${visitsBack(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`, true)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     ${answer(ids, Prisma.sql`c`, scope)}`;
 
@@ -58,19 +58,19 @@ export const cancelRefusal = (status: string): string =>
       ? 'This is a request. Decline it instead.'
       : 'Only a confirmed booking can be cancelled.';
 
-/** The host says no to a request: its time is free again, and a single-use link gets its use back. */
-export const declineBookings = (db: PrismaClient, ids: readonly number[], reason: string | null, scope: Prisma.Sql): Promise<ActionRow[]> =>
+/** The host says no to a request: its time is free again, and a single-use link gets its use back. The client is told unless `emailClient` is false. */
+export const declineBookings = (db: PrismaClient, ids: readonly number[], reason: string | null, scope: Prisma.Sql, emailClient: boolean | null = null): Promise<ActionRow[]> =>
   db.$queryRaw<ActionRow[]>`
     WITH ${targets(ids, Prisma.sql`b."status" = 'PENDING_APPROVAL'`, scope)},
     c AS (
-      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'declined', "cancel_note" = ${reason}, "cancelled_at" = now(),
+      UPDATE "bookings" b SET "status" = 'CANCELLED', "cancel_reason" = 'declined', "cancel_note" = ${reason}, "cancel_tell_client" = ${emailClient}::boolean, "cancelled_at" = now(),
         "hold_expires_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
       FROM t WHERE b."id" = t."id" AND b."status" = 'PENDING_APPROVAL'
       RETURNING b."id", b."version"
     ),
     ${releaseHosts(Prisma.sql`c`)},
     ${linkUsesBack(Prisma.sql`c`)},
-    ${visitsBack(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`, true)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})
     ${answer(ids, Prisma.sql`c`, scope)}`;
 

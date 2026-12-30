@@ -29,6 +29,10 @@ export interface ServiceListItem {
   /** Lengths with a price of their own. */
   lengthPrices: LengthPrice[];
   free: boolean;
+  /** Listed, but takes no bookings now. */
+  paused: boolean;
+  /** Only members can book it. */
+  membersOnly: boolean;
 }
 
 /**

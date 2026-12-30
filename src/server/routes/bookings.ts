@@ -54,10 +54,10 @@ import {ezypayGateways, inCurrentMode} from '../../platform/payment-providers';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {bookingIcs} from '../../domain/ics';
-import {isRequestEnd, joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, newManageToken, requestToken, resendLink, sendClientMessage, sendMyLinks} from '../booking-notices';
+import {isRequestEnd, joinPath, keptLink, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, newManageToken, resendLink, sendClientMessage, sendMyLinks} from '../booking-notices';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, clientLocationSelect, forInvitee, isPlatformMeeting, locationsOf, type StoredLocation, withPin} from '../locations';
 import {enqueueFrom, kickEffects} from '../effects';
-import {EMAIL_CLIENT_WRONG, emailClientOf} from '../cancel-quietly';
+import {cancelledQuietly, EMAIL_CLIENT_WRONG, emailClientOf} from '../cancel-quietly';
 import {cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
 import {freshenBusy} from '../calendar-sync';
 import {keepTags, matchAnswer, matchOption, narrow, narrowMove} from '../match';
@@ -71,7 +71,9 @@ import {hostNameFor, joinNames} from '../owner-address';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {payAmountOf, payApproved} from '../approve-pay';
-import {payDeadline, TO_BE_PAID, toBePaid} from '../to-be-paid';
+import {keptBack} from '../claims';
+import {confirmUnpaid, giveMoreTime} from '../unpaid';
+import {payDeadline, paysAfterYes, TO_BE_PAID, toBePaid} from '../to-be-paid';
 import {comingBooking} from '../attending';
 import {isBlocked} from '../blocked';
 import {claimCookie, claimedBooking} from '../claims';
@@ -79,14 +81,15 @@ import {answerIn, answerWith, bookingLanguage, english, localeOf} from '../clien
 import {sayYes} from '../consents';
 import {keepNewsTick} from '../news-link';
 import {needsApproval} from '../../lib/approval';
-import {formatMoney} from '../../lib/format';
+import {formatDate, formatMoney} from '../../lib/format';
 import {isLang, languageOf, offered, offeredOne, SOURCE} from '../../lib/i18n/languages';
 import type {Say} from '../../lib/i18n/translate';
-import {isPriced, type PaidHow, pricesOf} from '../../lib/prices';
+import {isPriced, PAID_HOW, type PaidHow, pricesOf} from '../../lib/prices';
 import {type Due, dueOf, dueText, refundOwed} from '../booking-money';
 import {addDays, bookingSpan, daysBetween, dateIn, freeHostsAt, freeRotatingAt, groupByDate, hasLimit, hasMinuteLimit, isCalendarDate, isStart, isTimeZone, periodsOf, rankHosts, zonedToUtc} from '../slots';
 import {linkUsesBack} from '../link-uses';
-import {type Member, memberFrom, membershipFor, takeMemberVisit, visitsLeft} from '../member-booking';
+import {mineSql, mineWhere} from '../my-bookings';
+import {endsBefore, joinTo, lastsUntil, type Member, memberFrom, memberLasts, membershipFor, takeMemberVisit, visitBackUntil, visitsLeft} from '../member-booking';
 import {packageProblem, takeVisit, visitsBack} from '../packages';
 import {openCoupon, takeCoupon} from '../coupons';
 import {textsOn} from '../texts';
@@ -97,13 +100,14 @@ import {withChosen, withOwnHosts, withStaffChoice} from '../choose-hosts';
 import {parseHostKeys} from '../../lib/choose-hosts';
 import {parseExtras} from '../../lib/combos';
 import {slotsQuery} from '../slots-query';
+import {isPaused, pausedSql} from '../paused';
 import {releaseHosts} from '../pool';
 import {bookSet, parseRepeat, planSet, setProblem, setView} from '../booking-sets';
-import {CHAIN_GONE, type Chain, chainMoveSlots, chainOf, chainSpan, chainStart, moveChain, seatsOf} from '../chain-moves';
+import {CHAIN_GONE, type Chain, chainMoveSlots, chainOf, chainSpan, chainStart, keptByChain, moveChain, seatsOf} from '../chain-moves';
 import {chainFits, chainProblems, chainSet, chosenExtras, linksOf, visitsAt, wholeOf} from '../chains';
 import {placeAfter, placeWith} from '../pool-places';
 import {CLIENT_LOCK, lockAll, lockArgs} from '../host-locks';
-import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, answersExcerpt, staffScopeSql, adminBookingsWhere, afterBooking} from '../booking-queries';
+import {maskEmail, parseAdminFilter, adminSelect, type AdminSelectRow, userEmails, storedAnswers, maskedAnswers, answersExcerpt, staffScopeSql, adminBookingsWhere, afterBooking} from '../booking-queries';
 import {
   calendarKeysOf,
   cutoffMinOf,
@@ -130,9 +134,14 @@ import {
 } from './appointments';
 import {handleOf} from '../contact-queries';
 import {contactScope, detailsOf, followAddress, lockContacts} from '../contact-store';
-import {bookingSql, bookingsOfWho, handsOver, peopleOf, reachesBooking, reachesHost, reachOf, servicesOfWho} from '../reach';
+import type {KeptState} from '../../lib/recordings';
+import {toSaveSql} from '../recordings';
+import {bookingSql, bookingsOfWho, handsOver, peopleOf, reachesBooking, reachesHost, reachOf, serviceSql, servicesOfWho, type Who} from '../reach';
 import {amongHosts, forStaff, hostChoices, moveTarget, onlyHost, outsideHours, staffReach, staffServices} from '../staff-bookings';
-import {bookOffList, waitingPerson} from '../waitlist';
+import {FROM_LIST} from '../booking-notices';
+import {bookOffList, keptAmong, type KeptFor, releaseKept, type TakenTime, tellTaken, waitingPerson} from '../waitlist';
+import {ratePath} from '../ratings';
+import {rateState} from '../../lib/ratings';
 import {loadBookingSettings} from './booking-settings';
 import {type LinkProblem, linkProblem} from './one-off-links';
 
@@ -563,7 +572,7 @@ function seatChecks(a: LiveAppointment, keys: readonly number[], start: Date, en
           AND (ap."host_id" IS NULL OR EXISTS (SELECT 1 FROM "users" u WHERE u."id" = ap."host_id" AND u."status" = 'active')))`;
   const ctes = Prisma.sql`
     ap AS (SELECT "capacity", "max_per_day", "max_per_week", "max_per_month", "max_per_year",
-      "max_minutes_per_day", "max_minutes_per_week", "max_minutes_per_month", "cancel_cutoff_min", "host_id", "allow_repeat", "max_upcoming", "allow_move", "move_past_days", "members_only", "paused" FROM "appointments" WHERE "id" = ${a.id}),
+      "max_minutes_per_day", "max_minutes_per_week", "max_minutes_per_month", "cancel_cutoff_min", "host_id", "allow_repeat", "max_upcoming", "allow_move", "move_past_days", "members_only", ${pausedSql()} AS "paused" FROM "appointments" WHERE "id" = ${a.id}),
     s AS (
       SELECT k."host", ap."capacity",
         (SELECT count(*) FROM "booking_hosts" h WHERE ${live} AND h."seat_key" = ${seat} AND ${near})::int AS taken,
@@ -826,6 +835,13 @@ async function roundRobinOrder(db: Db, a: LiveAppointment, start: Date, end: Dat
   return ranked;
 }
 
+/** The hosts nobody has a time kept with then, before the others; each part in its order. */
+async function unheldFirst(db: Db, order: readonly number[], {lo, hi}: {lo: Date; hi: Date}): Promise<number[]> {
+  const rows = await db.slotHold.findMany({where: {hostId: {in: [...order]}, expiresAt: {gt: new Date()}, blockedFrom: {lt: hi}, blockedTo: {gt: lo}}, select: {hostId: true}, distinct: ['hostId']});
+  const held = new Set(rows.map(r => r.hostId));
+  return [...order.filter(k => !held.has(k)), ...order.filter(k => held.has(k))];
+}
+
 /**
  * Inserts the booking and its interval(s) if the seat is still free and no limit is reached; its id,
  * else `Refused`. One host: its lock. Collective: every pool host's lock (ascending) and ONE statement
@@ -861,7 +877,7 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
         }
       : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`, id: Prisma.sql`NULL::int`};
     const visit = b.packageId && b.userId ? takeVisit(b.packageId, b.userId, a.id, b.start, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
-    const member = b.membership ? takeMemberVisit(b.membership.id, b.membership.who, a.id, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
+    const member = b.membership ? takeMemberVisit(b.membership.id, b.membership.who, a.id, lastOf(b.start, b.offers), Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const coupon = b.couponId ? takeCoupon(b.couponId, a.id, b.priceKey, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const sql = Prisma.sql`
       WITH ${ctes},
@@ -931,7 +947,9 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
 
   if (isRotating(a.assignment)) {
     // Inside the caller's transaction when there is one: a replayed key never reaches here.
-    const order = await roundRobinOrder(db, a, b.start, b.end, new Date());
+    const ranked = await roundRobinOrder(db, a, b.start, b.end, new Date());
+    // Staff may book over a time kept for a client: a host without one goes first.
+    const order = b.staff && ranked.length > 1 ? await unheldFirst(db, ranked, spanOf(a, b.start, b.end)) : ranked;
     const fixed = fixedKeysOf(a);
     return firstFree(db, a, order, spanOf(a, b.start, b.end), who, key => insert([...fixed, key], key, true).sql, b.linkHash !== null, spentBy(b), fixed);
   }
@@ -1010,10 +1028,12 @@ export async function moveIfFree(
               : past
                 ? // Over, for no longer than the appointment allows; never one that was paid for, or that they replaced since.
                   Prisma.sql`"ends_at" <= now() AND "ends_at" > now() - make_interval(days => (SELECT "move_past_days" FROM ap)) AND (SELECT "allow_move" AND NOT "members_only" AND NOT "paused" FROM ap)
-                    AND "price_key" IS NULL AND "checkout_id" IS NULL AND "client_package_id" IS NULL AND "membership_use_id" IS NULL AND ("released_at" IS NULL OR (SELECT "allow_repeat" FROM ap))`
+                    AND "price_key" IS NULL AND "checkout_id" IS NULL AND "client_package_id" IS NULL AND "membership_use_id" IS NULL AND ("released_at" IS NULL OR (SELECT "allow_repeat" FROM ap))
+                    AND NOT EXISTS (SELECT 1 FROM "booking_syncs" rs WHERE rs."booking_id" = ${booking.id} AND rs."target" = ${PLATFORM_MEETING} AND rs."status" = 'active'
+                      AND rs."recording_for" IS NOT NULL AND COALESCE(rs."recording_state", '') NOT IN ('none', 'gone'))`
                 : // The invitee's cutoff, read fresh from the appointment (null = 240 minutes); asked by the host, until it ends.
                   Prisma.sql`(("move_asked_at" IS NOT NULL AND "ends_at" > now())
-                    OR ((SELECT "allow_move" FROM ap) AND "starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))))`
+                    OR (${memberLasts(start)} AND (SELECT "allow_move" FROM ap) AND "starts_at" > now() + make_interval(mins => COALESCE((SELECT "cancel_cutoff_min" FROM ap), ${L.changeCutoffMin}))))`
           }
           AND (SELECT chk.has_seat AND NOT chk.clash AND NOT chk.over_limit AND NOT chk.dup AND NOT chk.many FROM chk)
         RETURNING "id", "version"
@@ -1237,7 +1257,7 @@ export const cancelBody = validator('json', (value, c) => {
   return {reason: reason || null};
 });
 
-/** Staff cancelling: `{reason?, emailClient?}`. Without `emailClient` the service's own setting decides. */
+/** Staff cancelling or declining: `{reason?, emailClient?}`. Without `emailClient` the service's own setting decides (a request declined: told). */
 export const staffCancelBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' && !Array.isArray(value) ? value : {}) as Record<string, unknown>;
   const reason = typeof v.reason === 'string' ? v.reason.trim() : '';
@@ -1457,6 +1477,8 @@ const staffBookBody = validator('json', (value, c) => {
     note: note || null,
     outside: v.outside === true,
     ...(waiting ? {waiting} : {}),
+    /** They were asked: the time is kept for somebody on a waiting list. */
+    ...(v.takeKept === true ? {takeKept: true as const} : {}),
     /** Who joins, where whoever books chooses. */
     hostIds: idList(v.hostIds),
   };
@@ -1483,17 +1505,18 @@ const moveBody = validator('json', (value, c) => {
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   // The new host's own link or number, when it isn't the one the client has (checked against the booking's kind).
   const place = typeof v.place === 'string' && v.place.trim() ? v.place.trim() : null;
-  return {start, hostId: hostId ?? null, place, outside: v.outside === true};
+  return {start, hostId: hostId ?? null, place, outside: v.outside === true, takeKept: v.takeKept === true};
 });
 
-/** `{start?, free?}`: which of the times the client offered; `free`: nothing is charged, it is booked at once. */
+/** `{start?, free?, takeKept?}`: which of the times the client offered; `free`: nothing is charged, it is booked at once. */
 const approveBody = validator('json', (value, c) => {
-  const {start: raw, free: unpaid} = (value ?? {}) as {start?: unknown; free?: unknown};
+  const {start: raw, free: unpaid, takeKept: take} = (value ?? {}) as {start?: unknown; free?: unknown; takeKept?: unknown};
   if (unpaid !== undefined && typeof unpaid !== 'boolean') return c.json(invalid({free: 'Choose yes or no.'}), 422);
   const free = unpaid === true;
-  if (raw === undefined || raw === null) return {start: null, free};
+  const takeKept = take === true;
+  if (raw === undefined || raw === null) return {start: null, free, takeKept};
   const start = typeof raw === 'string' && raw.length <= 40 ? new Date(raw) : new Date(NaN);
-  return Number.isNaN(start.getTime()) ? c.json(invalid({start: 'Choose one of the times the client offered.'}), 422) : {start, free};
+  return Number.isNaN(start.getTime()) ? c.json(invalid({start: 'Choose one of the times the client offered.'}), 422) : {start, free, takeKept};
 });
 
 /** The kinds of place whose value is the host's (an address, a number, a link), so staff may change it on a booking. */
@@ -1561,9 +1584,9 @@ export const viewSelect = {
   holdExpiresAt: true,
   locationKind: true,
   locationValue: true,
-  appointment: {select: {slug: true, title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, membersOnly: true, paused: true, allowRepeat: true, allowGuests: true, oneOff: true, capacity: true, policyText: true, calendarTitle: true, calendarText: true, ...clientLocationSelect}},
+  appointment: {select: {slug: true, title: true, texts: true, cancelCutoffMin: true, allowCancel: true, allowMove: true, movePastDays: true, membersOnly: true, paused: true, pausedUntil: true, allowRepeat: true, allowGuests: true, oneOff: true, capacity: true, policyText: true, calendarTitle: true, calendarText: true, ...clientLocationSelect}},
   // Its platform meeting, when one is set up (joined through `/b/<token>/join`, never a stored link).
-  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true}, take: 1},
+  syncs: {where: {target: PLATFORM_MEETING, status: 'active'}, select: {id: true, recordingFor: true, recordingState: true}, take: 1},
   guests: {select: {email: true}, orderBy: {position: 'asc'}, take: L.guests},
 } as const;
 
@@ -1575,8 +1598,8 @@ const changesCloseAt = (row: {startsAt: Date}, cutoffMin: number | null) => new 
 const changeable = (row: {status: string; startsAt: Date}, cutoffMin: number | null) =>
   ACTIVE_STATUSES.includes(row.status) && changesCloseAt(row, cutoffMin).getTime() > Date.now();
 
-type Changing = {status: string; startsAt: Date; endsAt: Date; moveAskedAt: Date | null; payAskedAt?: Date | null; priceKey: string | null; checkoutId: string | null; clientPackageId: number | null; membershipUseId: number | null; releasedAt: Date | null};
-type ChangeRules = {cancelCutoffMin: number | null; allowCancel: boolean; allowMove: boolean; movePastDays: number; membersOnly: boolean; paused: boolean; allowRepeat: boolean; allowGuests: boolean; capacity: number};
+type Changing = {status: string; startsAt: Date; endsAt: Date; moveAskedAt: Date | null; payAskedAt?: Date | null; priceKey: string | null; checkoutId: string | null; clientPackageId: number | null; membershipUseId: number | null; releasedAt: Date | null; syncs?: {recordingFor: string | null; recordingState: string | null}[]};
+type ChangeRules = {cancelCutoffMin: number | null; allowCancel: boolean; allowMove: boolean; movePastDays: number; membersOnly: boolean; paused: boolean; pausedUntil?: Date | string | null; allowRepeat: boolean; allowGuests: boolean; capacity: number};
 
 /** The host asked them to choose a new time: until it ends, whatever the cutoff and the service say. */
 const askedToMove = (row: Changing) => row.status === 'CONFIRMED' && row.moveAskedAt !== null && row.endsAt.getTime() > Date.now();
@@ -1584,8 +1607,10 @@ const askedToMove = (row: Changing) => row.status === 'CONFIRMED' && row.moveAsk
 /** A visit that is over and may still be moved (`move_past_days`): the statement that moves it checks the same again.
  * It is a new visit, so not while the service is paused, nor on one for members (their membership may have ended). */
 const pastMovable = (row: Changing, a: ChangeRules) =>
-  row.status === 'CONFIRMED' && a.allowMove && !a.membersOnly && !a.paused && row.endsAt.getTime() <= Date.now() && row.endsAt.getTime() > Date.now() - a.movePastDays * 1440 * MINUTE &&
-  !row.priceKey && !row.checkoutId && !row.clientPackageId && !row.membershipUseId && (row.releasedAt === null || a.allowRepeat);
+  row.status === 'CONFIRMED' && a.allowMove && !a.membersOnly && !isPaused(a) && row.endsAt.getTime() <= Date.now() && row.endsAt.getTime() > Date.now() - a.movePastDays * 1440 * MINUTE &&
+  !row.priceKey && !row.checkoutId && !row.clientPackageId && !row.membershipUseId && (row.releasedAt === null || a.allowRepeat) &&
+  // Its room was recorded (or nobody knows yet): moving it would make another room, and lose the way to the recording.
+  !(row.syncs?.[0]?.recordingFor && !['none', 'gone'].includes(row.syncs[0].recordingState ?? ''));
 
 /** What the invitee may do to their booking themselves right now. Pure, but for the clock. */
 export function changesOf(row: Changing, a: ChangeRules) {
@@ -1618,6 +1643,20 @@ const tagOf = (locale: string | null) => languageOf(isLang(locale) ? locale : SO
 /** A booking's own length in minutes (the duration it was booked for). */
 export const minutesOf = (row: {startsAt: Date; endsAt: Date}) => Math.round((row.endsAt.getTime() - row.startsAt.getTime()) / MINUTE);
 
+/** What a client reads about their recording: whether staff still have to save it is not their business. */
+function watchOf(sync: {recordingFor: string | null; recordingState: string | null}, endsAt: Date): Pick<BookingView, 'canWatch' | 'watch'> {
+  const {recordingFor, recordingState: state} = sync;
+  const watch = recordingFor !== 'CLIENT' || endsAt.getTime() > Date.now() || state === 'none' ? null : state === 'saved' ? 'ready' : state === 'gone' ? 'gone' : 'later';
+  return {canWatch: watch === 'ready', watch};
+}
+
+/** For its manage page: how it ended, and what became of (or would become of) the money paid for it. */
+function endOf(row: ViewRow & {cancelReason: string | null; needsRefund: boolean; refundedAt: Date | null}): Pick<BookingView, 'paid' | 'ended' | 'refund'> {
+  if (row.status !== 'CANCELLED') return row.status === 'CONFIRMED' && (row.checkoutId || row.duePaidAt) && !row.refundedAt ? {paid: true} : {};
+  const ended = isRequestEnd(row.cancelReason) ? row.cancelReason : row.cancelReason === 'payment_timeout' && row.payAskedAt ? 'not_paid' : null;
+  return {...(ended ? {ended} : {}), ...(row.refundedAt ? {refund: 'sent'} : row.needsRefund ? {refund: 'owed'} : {})};
+}
+
 function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale)): BookingView {
   const a = row.appointment;
   return {
@@ -1633,10 +1672,11 @@ function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale
     ...changesOf(row, a),
     guests: row.guests.map(g => g.email),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
-    ...(row.status === 'CONFIRMED' && row.syncs[0]?.recordingFor ? {recorded: true, canWatch: row.syncs[0].recordingFor === 'CLIENT' && row.endsAt.getTime() <= Date.now()} : {}),
+    ...(row.status === 'CONFIRMED' && row.syncs[0]?.recordingFor ? {recorded: true, ...watchOf(row.syncs[0], row.endsAt)} : {}),
     host: host || null,
     toPay: row.status === 'CONFIRMED' && !row.duePaidAt ? dueText(row, tag) : null,
     ...(toBePaid(row) && row.holdExpiresAt ? {payUntil: row.holdExpiresAt.toISOString()} : {}),
+    ...(paysAfterYes(row) ? {paysAfter: true} : {}),
     fromPackage: row.clientPackageId !== null,
     fromMembership: row.membershipUseId !== null,
     policyText: a.policyText,
@@ -1649,7 +1689,7 @@ function toView(row: ViewRow, host: string | null = null, tag = tagOf(row.locale
 /** A booking's view, read in raw SQL after a cancel (the columns of `viewSelect`). */
 const VIEW_COLUMNS = Prisma.sql`b."id", b."version", b."status", b."starts_at", b."ends_at", b."timezone", b."locale", b."first_name", b."appointment_id", b."host_id", b."user_id", b."email", b."price_key", b."checkout_id", b."due_minor", b."due_currency", b."due_paid_at", b."client_package_id", b."membership_use_id", b."released_at", b."pay_asked_at", b."hold_expires_at",
   b."location_kind" AS "booking_location_kind", b."location_value",
-  a."slug", a."title", a."texts", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min", a."allow_cancel", a."allow_move", a."move_past_days", a."members_only", a."paused", a."allow_repeat", a."allow_guests", a."one_off",
+  a."slug", a."title", a."texts", a."location_kind", a."location_text", a."meeting_url", a."cancel_cutoff_min", a."allow_cancel", a."allow_move", a."move_past_days", a."members_only", ${pausedSql(Prisma.sql`a`)} AS "paused", a."allow_repeat", a."allow_guests", a."one_off",
   a."capacity", a."policy_text", a."calendar_title", a."calendar_text", a."hide_address",
   ARRAY(SELECT g."email" FROM "booking_guests" g WHERE g."booking_id" = b."id" ORDER BY g."position") AS "guests",
   (SELECT l."kind" FROM "appointment_locations" l WHERE l."appointment_id" = a."id" ORDER BY l."position" LIMIT 1) AS "first_kind",
@@ -1744,6 +1784,7 @@ const viewRowOf = (r: ViewSqlRow): ViewRow => ({
     movePastDays: Number(r.move_past_days),
     membersOnly: r.members_only,
     paused: r.paused,
+    pausedUntil: null,
     allowRepeat: r.allow_repeat,
     allowGuests: r.allow_guests,
     oneOff: r.one_off,
@@ -1861,12 +1902,16 @@ function toAdminRow(
     createdAt: row.createdAt.toISOString(),
     platformMeeting: row.status === 'CONFIRMED' && row.syncs.length > 0,
     recordingFor: row.erasedAt ? null : ((row.syncs[0]?.recordingFor ?? null) as RecordingFor | null),
+    recordingState: row.erasedAt ? null : ((row.syncs[0]?.recordingState ?? null) as KeptState | null),
+    recordingDeletesAt: (row.erasedAt ? null : row.syncs[0]?.recordingDeletesAt?.toISOString()) ?? null,
     hosts: row.hosts.map(h => ({id: h.hostId, name: hostNamesOf.get(h.hostId) ?? `User ${h.hostId}`})),
     staffMade: row.createdById !== null,
     erased: row.erasedAt !== null,
     attending: row.attendingAt !== null,
     moveAsked: askedToMove(row),
+    toPay: toBePaid(row),
     set: row.seriesId ? {id: row.seriesId, position: (row.seriesPosition ?? 0) + 1} : null,
+    payUntil: toBePaid(row) ? (row.holdExpiresAt?.toISOString() ?? null) : null,
   };
 }
 
@@ -1876,12 +1921,27 @@ export async function staffWhere(c: Context, codename: string, id: number): Prom
 }
 
 /** The free times of `a` in the asked days (`GET …/slots` for staff): one read of the calendars, then in memory. */
-export async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0, chain: Chain | null = null): Promise<SlotsAnswer> {
+export async function staffSlots(db: PrismaClient, a: LiveAppointment, q: {from: string; to: string; tz: string}, durationMin: number, except = 0, chain: Chain | null = null, kept: {who: Who; own?: number | null} | null = null): Promise<SlotsAnswer> {
   const now = new Date();
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
   const slots = range.end.getTime() <= now.getTime() ? [] : chain ? await chainMoveSlots(db, chain, range, now, false) : slotsOf(a, await loadIntervals(db, a, range, except), range, now, durationMin);
-  return {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
+  // Marked: those kept by email for somebody on a waiting list. Staff may take them, once asked.
+  const starts = slots.map(s => new Date(s.start));
+  const taken = kept && (await (chain ? keptByChain(db, chain, starts, kept.who, now) : keptAmong(db, a, starts, durationMin, kept.who, now, {own: kept.own, except})));
+  return {
+    tag: a.tag ?? null,
+    timezone: q.tz,
+    from: q.from,
+    to: q.to,
+    days: groupByDate(slots, q.tz),
+    ...(taken?.size ? {kept: [...taken].map(([at, k]) => ({start: new Date(at).toISOString(), name: k.name, until: k.until.toISOString()}))} : {}),
+    ...(chain ? {together: chain.parts.length} : {}),
+  };
 }
+
+/** 409: the time is kept for somebody on a waiting list; the same request with `takeKept` takes it. */
+const timeKept = (c: Context, k: KeptFor) =>
+  c.json({...problem('time_kept', `This time is kept for ${k.name ?? 'somebody'} from a waiting list. Choose another, or take it anyway.`), fields: {kept: k.name ?? 'somebody else', keptUntil: k.until.toISOString()}}, 409);
 
 /** Each service of a chain as staff may move it; only the booking they opened (`id`) goes to the host they name. */
 const staffTarget = (db: PrismaClient, id: number, hostId: number | null) => async (live: LiveAppointment, part: ViewRow) => {
@@ -1917,6 +1977,11 @@ export const noMove = (c: Context, row: ViewRow, t: Say) =>
   c.json(row.status === 'CONFIRMED' && !row.appointment.allowMove ? turnedOff('moved', t) : tooLate('changed', row.appointment.cancelCutoffMin, t), 409);
 
 /** The invitee moves their own booking (through its link, or signed in), until the appointment's cutoff. */
+/** The latest of the times asked for: a membership has to run until then. */
+const lastOf = (start: Date, ...more: (readonly Date[] | null | undefined)[]) => new Date(Math.max(start.getTime(), ...more.flatMap(list => (list ?? []).map(d => d.getTime()))));
+/** Their membership is over before the visit would start. */
+const memberEnded = (ends: Date, a: Pick<LiveAppointment, 'members'>, t: Say) => problem('membership_ends', t(a.members?.only ? 'err.member.endsOnly' : 'err.member.ends', {date: formatDate(ends.toISOString(), t.tag)}));
+
 async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date, timezone: string | null) {
   const t = await answerWith(c, () => loadBookingSettings(db));
   if (!changesOf(row, row.appointment).canMove) return noMove(c, row, t);
@@ -1930,6 +1995,12 @@ async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date,
   if (chain === 'gone') return c.json(problem('not_bookable', t('err.chainGone')), 409);
   const late = askedToMove(row) ? undefined : chain?.parts.find(p => !changesOf(p, p.appointment).canMove);
   if (late) return noMove(c, late, t);
+  // Taken from a membership that ends: moved within it, unless the host asked for another time.
+  const ends = askedToMove(row) ? null : await endsBefore(db, row.membershipUseId, start);
+  if (ends) return c.json(problem('membership_ends', t('err.member.endsMove', {date: formatDate(ends.toISOString(), t.tag)})), 409);
+  // Only for members: a booking isn't moved to where they couldn't make one.
+  const over = askedToMove(row) || row.membershipUseId || !own.members?.only ? null : await lastsUntil(db, own.id, row.userId, start);
+  if (over) return c.json(memberEnded(over, own, t), 409);
   const a = await narrowMove(db, own, row.id, row.hostId);
   // The same length as booked (and the same location: the move leaves both alone).
   const durationMin = minutesOf(row);
@@ -2070,8 +2141,10 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   const included = paid && !packageId && input.member && a.members?.free === true;
   if (included && !signedIn) return c.json(problem('sign_in_required', t('err.member.use')), 401);
   if (paid && !packageId && input.member && !included) return c.json(problem('membership_unavailable', t('err.member.notIncluded')), 409);
-  const membership = included || a.members?.only ? await membershipFor(db, viewer, a.id) : null;
-  if (!membership && (included || a.members?.only)) return c.json(problem('members_only', t(a.members!.only ? 'err.member.only' : 'err.member.none')), 403);
+  const latest = lastOf(input.start, input.offers, input.repeat?.starts);
+  const membership = included || a.members?.only ? await membershipFor(db, viewer, a.id, latest) : null;
+  if (!membership && (included || a.members?.only)) return c.json({...problem('members_only', t(a.members!.only ? 'err.member.only' : 'err.member.none')), join: joinTo(a)}, 403);
+  if (membership?.ends) return c.json(memberEnded(membership.ends, a, t), 409);
   const covered = packageId !== null || included;
 
   const fields: Fields = {};
@@ -2291,7 +2364,8 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         return why ? c.json(problem('package_unavailable', why), 409) : input.link ? linkProblem(c, 'link_used') : c.json(problem('package_unavailable', t('err.package')), 409);
       }
       if (error.reason === 'member') {
-        const now = await membershipFor(db, viewer, a.id);
+        const now = await membershipFor(db, viewer, a.id, latest);
+        if (now?.ends) return c.json(memberEnded(now.ends, a, t), 409);
         const why = !now ? 'err.member.none' : visitsLeft(a.members!, now.used) === 0 ? 'err.member.used' : null;
         // Nothing is wrong with it: the single-use link was used in the same moment.
         return !why && input.link ? linkProblem(c, 'link_used') : c.json(problem('membership_unavailable', t(why ?? 'err.member.used')), 409);
@@ -2342,6 +2416,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     platformMeeting: false,
     host,
     toPay: due ? formatMoney(due.minor, due.currency, t.tag) : null,
+    ...(first && paid && !covered && draft.status === 'PENDING_APPROVAL' ? {paysAfter: true} : {}),
     fromPackage: packageId !== null,
     fromMembership: included,
     policyText: said.policyText,
@@ -2547,7 +2622,12 @@ export async function keepTime(c: Context, db: PrismaClient, input: HoldInput, v
   if (live.members?.only) {
     if (viewer.state === 'returning') return c.json(problem('token_expired', 'Your session needs refreshing.'), 401);
     if (viewer.state !== 'user') return c.json(problem('sign_in_required', t('err.member.signIn')), 401);
-    if (!(await membershipFor(db, viewer, live.id))) return c.json(problem('members_only', t('err.member.only')), 403);
+    const mine = await membershipFor(db, viewer, live.id, input.start);
+    if (!mine) return c.json({...problem('members_only', t('err.member.only')), join: joinTo(live)}, 403);
+    if (mine.ends) {
+      await letGo();
+      return c.json(memberEnded(mine.ends, live, t), 409);
+    }
   }
   const found = withChosen(live, input.hosts, t);
   if ('error' in found) return c.json(invalid({hosts: found.error}), 422);
@@ -2607,7 +2687,8 @@ export async function approveRequest(
   db: PrismaClient,
   id: number,
   asked: Date | null,
-  free = false
+  free = false,
+  takeKept = false
 ): Promise<{refused: Response} | {changed: boolean; startsAt: string; endsAt: string; payUntil: string | null}> {
   const row = await db.booking.findFirst({
     where: await staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id),
@@ -2636,14 +2717,18 @@ export async function approveRequest(
   }
   const end = new Date(start.getTime() + minutesOf(row) * MINUTE);
   // What it cost is written on the request (its price; a visit from a package or a membership is paid for), not read from the service as it is now.
-  const payBy = !free && row.priceKey && row.dueMinor === null && !row.clientPackageId && !row.membershipUseId ? payDeadline(start, live.payWithinHours) : null;
+  const payBy = !free && paysAfterYes(row) ? payDeadline(start, live.payWithinHours) : null;
   // Its price may have gone since it was asked for: nobody could pay, and the time would be kept for nothing.
   if (payBy && !(await dueOf(db, c.req.url, row.priceKey!))) {
     return {refused: c.json(problem('price_unavailable', 'This can’t be paid online right now: its price may no longer be on sale. Approve it without payment, or decline it.'), 409)};
   }
+  // One of several offered times: none was kept for them, so it may be kept for somebody on a waiting list by now.
+  const kept = (await keptAmong(db, target.a, [start], minutesOf(row), await reachOf(c, PERMISSIONS.BOOKING_MANAGE), new Date(), {except: id})).get(start.getTime());
+  if (kept && !takeKept) return {refused: timeKept(c, kept)};
   try {
     await checkCalendars(db, target.a, start, end);
     await moveIfFree(db, target.a, row, start, end, null, {covering: target.covering, approve: true, payBy, free});
+    if (kept) background(c, tellTaken(db, await releaseKept(db, id, kept.ids)));
   } catch (error) {
     if (isUniqueViolation(error)) return {refused: c.json(problem('already_booked', 'This client has another upcoming booking for this service by now. Decline this request, or cancel that booking first.'), 409)};
     if (!(error instanceof Refused)) throw error;
@@ -2655,6 +2740,17 @@ export async function approveRequest(
 }
 
 /* -------------------------------- routes -------------------------------- */
+
+/** `{hours}`: how long from now a client may still pay for an approved booking. */
+/** `{paid?}`: how they paid outside the site; left out or null = they don't pay. */
+const confirmUnpaidBody = validator('json', (value, c) => {
+  const paid = (value as {paid?: unknown} | null)?.paid ?? null;
+  return paid === null || (PAID_HOW as readonly unknown[]).includes(paid) ? {paid: paid as PaidHow | null} : c.json(invalid({paid: 'Say how they paid.'}), 422);
+});
+const moreTimeBody = validator('json', (value, c) => {
+  const hours = (value as {hours?: unknown} | null)?.hours;
+  return (L.payWithinHours as readonly unknown[]).includes(hours) ? {hours: hours as number} : c.json(invalid({hours: `Choose one of ${L.payWithinHours.join(', ')} hours.`}), 422);
+});
 
 /** `{gateway?}`: the way to pay for an approved booking, when there are several. */
 const payBody = validator('json', value => {
@@ -2693,13 +2789,13 @@ export const bookingRoutes = new Hono()
     const hash = await sha256Hex(c.req.valid('param').token);
     const row = await c.var.db.booking.findUnique({
       where: {manageTokenHash: hash},
-      select: {...viewSelect, seriesId: true, offers: {select: {startsAt: true}, orderBy: {position: 'asc'}, take: L.offerTimes.max}},
+      select: {...viewSelect, seriesId: true, cancelReason: true, needsRefund: true, refundedAt: true, offers: {select: {startsAt: true}, orderBy: {position: 'asc'}, take: L.offerTimes.max}},
     });
     c.header('Cache-Control', 'private, no-store');
     if (!row) return c.json(problem('not_found', answerIn(c)('err.linkDead')), 404);
     const offers = row.status === 'PENDING_APPROVAL' && row.offers.length ? {offers: row.offers.map(o => o.startsAt.toISOString())} : {};
     const [hosts, settings] = await Promise.all([hostsOfBookings(c.var.db, [row.id]), loadBookingSettings(c.var.db)]);
-    const booking: BookingView = {...toView(row, hosts.get(row.id), bookingLanguage(row.locale, settings).t.tag), ...offers, ...(row.seriesId ? {inSet: true} : {}), ...(await payAmountOf(c.var.db, c.req.url, row, bookingLanguage(row.locale, settings).t.tag))};
+    const booking: BookingView = {...toView(row, hosts.get(row.id), bookingLanguage(row.locale, settings).t.tag), ...endOf(row), ...offers, ...(row.seriesId ? {inSet: true} : {}), ...(await payAmountOf(c.var.db, c.req.url, row, bookingLanguage(row.locale, settings).t.tag)), ...(row.membershipUseId ? {visitBackUntil: await visitBackUntil(c.var.db, row.membershipUseId)} : {})};
     // The service it moves within, for the calendar: read here, since a one-off meeting's own page answers nobody without its link.
     const a = booking.canMove ? await loadBookableAppointment(c.var.db, row.appointment.slug) : null;
     const service = a && a.id === row.appointmentId ? publicAppointment(a, await loadBookingSettings(c.var.db)) : null;
@@ -2764,7 +2860,18 @@ export const bookingRoutes = new Hono()
     const db = c.var.db;
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
-    return payApproved(c, db, await sha256Hex(c.req.valid('param').token), c.var.viewer, c.req.valid('json').gateway);
+    const {token} = c.req.valid('param');
+    return payApproved(c, db, token, await sha256Hex(token), c.var.viewer, c.req.valid('json').gateway);
+  })
+
+  // Back from the payment of an approved booking, without paying: to its own page, by the link this browser kept (claims.ts).
+  // Another browser gets no answer about it: "Find my booking" sends the link to the client's own address.
+  .get('/pay-back/:id', c => {
+    const id = idOf(c.req.param('id'));
+    const token = id ? keptBack(c, id) : null;
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Referrer-Policy', 'no-referrer');
+    return c.redirect(token ? managePath(token) : '/book/manage/', 303);
   })
 
   .post('/by-token/:token/reschedule', tokenParam, rescheduleBody, withDb, async c => {
@@ -2849,7 +2956,7 @@ export const bookingRoutes = new Hono()
     return joinAnswer(c, found.booking, found.guest);
   })
 
-  // ---- signed in: my own bookings ----
+  // ---- signed in: my own bookings (whose they are: my-bookings.ts) ----
   // `when=upcoming`: what is still to come, the next one first. `when=past`: the rest (over or cancelled), newest first.
   // Neither: all of them, newest first. `from`, `to`, `tz`: the ones that start on those days, whatever their status, in one answer.
   .get('/mine', mineQuery, withViewer, requireAuth, withDb, async c => {
@@ -2858,25 +2965,34 @@ export const bookingRoutes = new Hono()
     const order = range || when === 'upcoming' ? 'asc' : 'desc';
     const size = range ? L.myCalendarMax : PAGE_SIZE;
     const rows = await c.var.db.booking.findMany({
-      where: range ? {userId: c.var.viewer.id!, startsAt: {gte: zonedToUtc(range.from, 0, range.tz), lt: zonedToUtc(addDays(range.to, 1), 0, range.tz)}} : {AND: [{userId: c.var.viewer.id!}, when === 'upcoming' ? upcoming : when === 'past' ? {NOT: upcoming} : {}, cursor ? afterBooking(order, cursor.at, cursor.id) : {}]},
-      select: {...viewSelect, manageTokenHash: true},
+      where: range ? {...mineWhere(c.var.viewer), startsAt: {gte: zonedToUtc(range.from, 0, range.tz), lt: zonedToUtc(addDays(range.to, 1), 0, range.tz)}} : {AND: [mineWhere(c.var.viewer), when === 'upcoming' ? upcoming : when === 'past' ? {NOT: upcoming} : {}, cursor ? afterBooking(order, cursor.at, cursor.id) : {}]},
+      select: {...viewSelect, manageTokenHash: true, erasedAt: true, rating: {select: {stars: true, createdAt: true}}, offers: {select: {startsAt: true}, orderBy: {position: 'asc'}, take: L.offerTimes.max}},
       orderBy: [{startsAt: order}, {id: order}],
       take: size + 1,
     });
     const page = rows.slice(0, size);
     const last = page.at(-1);
-    const hosts = await hostsOfBookings(c.var.db, page.map(r => r.id));
+    const [hosts, settings] = await Promise.all([hostsOfBookings(c.var.db, page.map(r => r.id)), loadBookingSettings(c.var.db)]);
+    // Over, and it can still be rated: the page the email after it links to (routes/ratings.ts asks the same again).
+    const rateAt = new Map(
+      await Promise.all(
+        page
+          .filter(row => settings.ratingsEnabled && row.status === 'CONFIRMED' && !row.erasedAt && rateState({endsAt: row.endsAt, ratedAt: row.rating?.createdAt ?? null}) === 'open')
+          .map(async row => [row.id, await ratePath(row.id)] as const)
+      )
+    );
     // Approved and to be paid: on the booking's own page, the one its email links to.
     const payAt = new Map(
       await Promise.all(
         page.filter(toBePaid).map(async row => {
-          const {token, hash} = await requestToken(row.id);
-          return [row.id, hash === row.manageTokenHash ? managePath(token) : null] as const;
+          const kept = await keptLink(row);
+          return [row.id, kept && managePath(kept.token)] as const;
         })
       )
     );
     const items: MyBooking[] = page.map(row => {
       const view = toView(row, hosts.get(row.id));
+      const rate = rateAt.get(row.id);
       return {
         id: row.id,
         status: view.status,
@@ -2894,9 +3010,16 @@ export const bookingRoutes = new Hono()
         allowMove: view.allowMove,
         guests: view.guests,
         platformMeeting: view.platformMeeting,
-        ...(view.recorded ? {recorded: true, canWatch: view.canWatch} : {}),
+        ...(view.recorded ? {recorded: true, canWatch: view.canWatch, watch: view.watch} : {}),
         host: view.host,
+        ...(row.status === 'PENDING_APPROVAL' && row.offers.length ? {offers: row.offers.map(o => o.startsAt.toISOString())} : {}),
+        fromMembership: view.fromMembership,
+        fromPackage: view.fromPackage,
+        ...(row.status === 'CONFIRMED' && (row.checkoutId || row.duePaidAt) ? {paid: true as const} : {}),
+        ...(view.toPay ? {toPay: view.toPay} : {}),
         ...(view.payUntil ? {payUntil: view.payUntil, payPath: payAt.get(row.id) ?? null} : {}),
+        ...(row.status === 'CONFIRMED' && row.endsAt.getTime() > Date.now() ? {calendar: view.calendar} : {}),
+        ...(rate ? {rate: {path: rate, stars: row.rating?.stars ?? null}} : {}),
       };
     });
     c.header('Cache-Control', 'private, no-store');
@@ -2909,7 +3032,7 @@ export const bookingRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     if (await overLimit(c, db, {kind: 'manage', account: c.var.viewer.id!})) return tooMany(c);
     const id = idOf(c.req.param('id'));
-    const row = id ? await db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: joinSelect}) : null;
+    const row = id ? await db.booking.findFirst({where: {id, ...mineWhere(c.var.viewer)}, select: joinSelect}) : null;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     return joinAnswer(c, row, null);
   })
@@ -2917,7 +3040,7 @@ export const bookingRoutes = new Hono()
   .post('/mine/:id/cancel', withViewer, requireAuth, refuseDemo, cancelBody, withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const me = c.var.viewer.id!;
+    const mine = mineSql(c.var.viewer);
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const {reason} = c.req.valid('json');
     // ONE statement. Walking away from an unpaid hold is the same as the hold running out: the checkout may still be
@@ -2931,7 +3054,7 @@ export const bookingRoutes = new Hono()
           "needs_refund" = b."needs_refund" OR (b."status" = 'CONFIRMED' AND ${refundOwed}),
           "cancelled_at" = now(), "hold_expires_at" = NULL, "move_asked_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
         FROM "appointments" ap
-        WHERE b."id" = ${id} AND b."user_id" = ${me} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL') AND ap."id" = b."appointment_id"
+        WHERE b."id" = ${id} AND ${mine} AND b."status" IN ('CONFIRMED', 'PENDING_PAYMENT', 'PENDING_APPROVAL') AND ap."id" = b."appointment_id"
           -- The cutoff is for a confirmed one: a hold nobody paid for, and a request, can be let go at any time.
           AND (b."status" <> 'CONFIRMED' OR (ap."allow_cancel" AND b."starts_at" > now() + make_interval(mins => COALESCE(ap."cancel_cutoff_min", ${L.changeCutoffMin}))))
         RETURNING b."id", b."version", b."cancel_reason"
@@ -2943,7 +3066,7 @@ export const bookingRoutes = new Hono()
       fx AS (${enqueueFrom(Prisma.sql`(SELECT "id", "version" FROM c)`)})
       SELECT ${VIEW_COLUMNS}, EXISTS (SELECT 1 FROM c) AS changed
       FROM "bookings" b JOIN "appointments" a ON a."id" = b."appointment_id"
-      WHERE b."id" = ${id} AND b."user_id" = ${me}`;
+      WHERE b."id" = ${id} AND ${mine}`;
     if (!found) return c.json(problem('not_found', 'No such booking.'), 404);
     const row = viewRowOf(found);
     if (!found.changed) {
@@ -2954,13 +3077,13 @@ export const bookingRoutes = new Hono()
     return c.json({booking: toView(row)});
   })
 
-  // The same as moving it through the emailed link, for the account that booked it.
+  // The same as moving it through the emailed link, for the person whose it is.
   .post('/mine/:id/reschedule', withViewer, requireAuth, refuseDemo, rescheduleBody, withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     if (await overLimit(c, db, {kind: 'manage', account: c.var.viewer.id!})) return tooMany(c);
     const {start, timezone} = c.req.valid('json');
-    const row = id ? await db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: viewSelect}) : null;
+    const row = id ? await db.booking.findFirst({where: {id, ...mineWhere(c.var.viewer)}, select: viewSelect}) : null;
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     return moveMine(c, db, row, start, timezone);
   })
@@ -3035,7 +3158,7 @@ export const bookingRoutes = new Hono()
   .get('/admin', adminQuery, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
     const q = c.req.valid('query');
     const db = c.var.db;
-    const [reach, fullEmails] = await Promise.all([reachOf(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS)]);
+    const [reach, fullEmails, manage] = await Promise.all([reachOf(c, PERMISSIONS.BOOKING_READ), can(c, PERMISSIONS.BOOKING_EMAILS), reachOf(c, PERMISSIONS.BOOKING_MANAGE)]);
     const {where, order} = await adminBookingsWhere(db, q, {all: reach.all, me: reach, fullEmails, now: new Date()});
 
     let cursorWhere: Prisma.BookingWhereInput | undefined;
@@ -3051,12 +3174,14 @@ export const bookingRoutes = new Hono()
       take: PAGE_SIZE + 1,
     });
     const page = rows.slice(0, PAGE_SIZE);
-    // Bookers and hosts in ONE read (a host's email is never sent: only their name).
-    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], fullEmails);
+    // Bookers and hosts in ONE read (a host's email is never sent: only their name). A client's is always read: masked for
+    // staff who may not see it in full, never missing, or the dashboard says they can't be emailed.
+    const users = await userEmails(db, [...page.map(r => r.userId), ...page.flatMap(r => r.hosts.map(h => h.hostId))], true);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
     const last = page.at(-1);
     const answer: BookingsPage = {
-      items: page.map(r => toAdminRow(r, users, fullEmails, names)),
+      // `reach`: somebody may see everybody's bookings and act on their own only.
+      items: page.map(r => ({...toAdminRow(r, users, fullEmails, names), reach: reachesBooking(manage, r.appointment, r.hosts.map(h => h.hostId))})),
       nextCursor: rows.length > PAGE_SIZE && last ? `${last.startsAt.getTime()}.${last.id}` : null,
     };
     return c.json(answer);
@@ -3078,14 +3203,15 @@ export const bookingRoutes = new Hono()
     const durationMin = q.duration ?? a.durationMin;
     if (!a.durationOptions.includes(durationMin)) return c.json(invalid({duration: 'Choose one of the durations offered.'}), 422);
     c.header('Cache-Control', 'private, no-store');
-    return c.json(await staffSlots(c.var.db, a, q, durationMin));
+    return c.json(await staffSlots(c.var.db, a, q, durationMin, 0, null, {who: await reachOf(c, PERMISSIONS.BOOKING_MANAGE), own: idOf(c.req.query('waiting')) ?? null}));
   })
 
   // What waits for staff, each counted to 100 at most: ONE statement, the refunds on their partial index.
   .get('/admin/attention', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_READ, {orOwn: true}), withDb, async c => {
-    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_READ);
-    const [row] = await c.var.db.$queryRaw<{refunds: number; hostless: number; requests: number}[]>`
+    const [scope, reach] = await Promise.all([staffScopeSql(c, PERMISSIONS.BOOKING_READ), reachOf(c, PERMISSIONS.BOOKING_READ)]);
+    const [row] = await c.var.db.$queryRaw<{refunds: number; hostless: number; requests: number; recordings: number; waiting: number}[]>`
       SELECT
+        ${toSaveSql(scope)} AS recordings,
         (SELECT count(*) FROM (SELECT 1 FROM "bookings" b WHERE b."needs_refund" AND ${scope} LIMIT 100) x)::int AS refunds,
         (SELECT count(*) FROM (
           SELECT 1 FROM "bookings" b
@@ -3097,9 +3223,12 @@ export const bookingRoutes = new Hono()
             AND NOT EXISTS (SELECT 1 FROM "users" u WHERE u."id" = b."host_id" AND u."status" = 'active')
           LIMIT 100) x)::int AS hostless,
         (SELECT count(*) FROM (
-          SELECT 1 FROM "bookings" b WHERE b."status" = 'PENDING_APPROVAL' AND b."hold_expires_at" > now() AND ${scope} LIMIT 100) x)::int AS requests`;
+          SELECT 1 FROM "bookings" b WHERE b."status" = 'PENDING_APPROVAL' AND b."hold_expires_at" > now() AND ${scope} LIMIT 100) x)::int AS requests,
+        (SELECT count(*) FROM (
+          SELECT 1 FROM "waitlist_entries" w JOIN "appointments" a ON a."id" = w."appointment_id"
+          WHERE w."until_date" >= current_date AND ${serviceSql(reach, 'a')} LIMIT 100) x)::int AS waiting`;
     c.header('Cache-Control', 'private, no-store');
-    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0, requests: row?.requests ?? 0} satisfies BookingAttention);
+    return c.json({refunds: row?.refunds ?? 0, hostless: row?.hostless ?? 0, requests: row?.requests ?? 0, recordings: row?.recordings ?? 0, waiting: row?.waiting ?? 0} satisfies BookingAttention);
   })
 
   // Before somebody's account is suspended: the bookings and services they leave behind.
@@ -3166,10 +3295,13 @@ export const bookingRoutes = new Hono()
     // Paid at the location: staff see and mark it like one a client booked. A price nobody can read stays "what they owe".
     const due = priceKey && a.payWhere !== 'ONLINE' ? await dueOf(db, c.req.url, priceKey) : null;
     const now = new Date();
-    const waiting = input.waiting ? await waitingPerson(db, {id: input.waiting, appointmentId: a.id, appointment: servicesOfWho(await reachOf(c, PERMISSIONS.BOOKING_MANAGE))}) : null;
+    const reach = await reachOf(c, PERMISSIONS.BOOKING_MANAGE);
+    const waiting = input.waiting ? await waitingPerson(db, {id: input.waiting, appointmentId: a.id, appointment: servicesOfWho(reach)}) : null;
     // No longer on the list: pressed twice, the key below answers with the booking already made; anything else is a 404.
     const gone = Boolean(input.waiting && !waiting);
     if (!gone && !(await isOffered(db, a, [input.start], now, durationMin))) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    const kept = gone ? undefined : (await keptAmong(db, a, [input.start], durationMin, reach, now, {own: waiting?.id})).get(input.start.getTime());
+    if (kept && !input.takeKept) return timeKept(c, kept);
 
     const [waitingFirst, ...waitingLast] = (waiting?.name ?? '').split(' ');
     const location = (where as {location: StoredLocation}).location;
@@ -3196,13 +3328,19 @@ export const bookingRoutes = new Hono()
     };
     if (!gone) await checkCalendars(db, a, draft.start, draft.end);
     let done: {value: {id: number}; replayed: boolean};
+    let taken: TakenTime[] = [];
     try {
       done = await idempotent(
         db,
         {scope: `staff-booking:${me}`, key, request: {...input, ...(input.outside ? {} : {outside: undefined}), start: input.start.toISOString(), durationMin, priceKey}},
         async tx => {
-          if (!input.waiting) return {id: await insertIfFree(tx, a, draft)};
-          const id = waiting && (await bookOffList(tx, waiting.id, () => insertIfFree(tx, a, draft)));
+          const book = async () => {
+            const id = await insertIfFree(tx, a, draft);
+            if (kept) taken = await releaseKept(tx, id, kept.ids);
+            return id;
+          };
+          if (!input.waiting) return {id: await book()};
+          const id = waiting && (await bookOffList(tx, waiting.id, book));
           if (!id) throw new Refused('gone');
           return {id};
         }
@@ -3220,7 +3358,8 @@ export const bookingRoutes = new Hono()
       if (isUniqueViolation(error)) return already();
       throw error;
     }
-    if (!done.replayed) await audit(db, {actorUserId: me, action: 'booking_made', target: ['booking', done.value.id]});
+    if (!done.replayed) await audit(db, {actorUserId: me, action: 'booking_made', target: ['booking', done.value.id], ...(input.waiting ? {meta: FROM_LIST} : {})});
+    background(c, tellTaken(db, taken));
     background(c, kickEffects(c.req.url));
     return c.json({id: done.value.id, startsAt: draft.start.toISOString(), endsAt: draft.end.toISOString()}, 201);
   })
@@ -3270,7 +3409,7 @@ export const bookingRoutes = new Hono()
     c.header('Cache-Control', 'private, no-store');
     const chain = row.status === 'CONFIRMED' ? await chainOf(db, row.id, staffTarget(db, row.id, hostId), true) : null;
     if (chain === 'gone') return c.json(problem('not_bookable', CHAIN_GONE), 409);
-    return c.json(await staffSlots(db, target.a, c.req.valid('query'), minutesOf(row), row.id, chain));
+    return c.json(await staffSlots(db, target.a, c.req.valid('query'), minutesOf(row), row.id, chain, {who: reach}));
   })
 
   .post('/admin/:id/move', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), moveBody, withDb, async c => {
@@ -3309,11 +3448,14 @@ export const bookingRoutes = new Hono()
     // The same time stays allowed whatever the hours are now.
     const offered = !moves || (chain && whole ? await chainFits(db, chain.links, whole.start, new Date(), seatsOf(chain)) : await isOffered(db, target.a, [start], new Date(), durationMin, id));
     if (!offered) return c.json(problem('slot_unavailable', 'That time is not available. Choose another.'), 409);
+    const kept = (await (chain ? keptByChain(db, chain, [start], reach, new Date()) : keptAmong(db, target.a, [start], durationMin, reach, new Date(), {except: id}))).get(start.getTime());
+    if (kept && !input.takeKept) return timeKept(c, kept);
     const end = new Date(start.getTime() + durationMin * MINUTE);
     try {
       await checkCalendars(db, target.a, whole?.start ?? start, whole?.end ?? end);
       if (chain && whole) await moveChain(db, chain, whole.start, null, () => true);
       else await moveIfFree(db, target.a, row, start, end, null, {covering: target.covering});
+      if (kept) for (const part of chain?.parts ?? [{id}]) background(c, tellTaken(db, await releaseKept(db, part.id, kept.ids)));
     } catch (error) {
       if (!(error instanceof Refused)) throw error;
       if (error.reason === 'busy') return busy(c);
@@ -3345,8 +3487,8 @@ export const bookingRoutes = new Hono()
   .post('/admin/:id/approve', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), approveBody, withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
-    const {start, free} = c.req.valid('json');
-    const done = await approveRequest(c, c.var.db, id, start, free);
+    const {start, free, takeKept} = c.req.valid('json');
+    const done = await approveRequest(c, c.var.db, id, start, free, takeKept);
     if ('refused' in done) return done.refused;
     if (done.changed) {
       await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'booking_approved', target: ['booking', id], ...(free ? {meta: {free: true}} : {})});
@@ -3355,18 +3497,57 @@ export const bookingRoutes = new Hono()
     return c.json({ok: true, startsAt: done.startsAt, endsAt: done.endsAt, payUntil: done.payUntil});
   })
 
-  // No: its time is free again, a single-use link gets its use back, and the client is told (with the reason, if any).
-  .post('/admin/:id/decline', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), cancelBody, withDb, async c => {
+  // Approved, and not paid here: booked without it (they paid in cash or by bank transfer), or given longer (unpaid.ts).
+  .post('/admin/:id/confirm-unpaid', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), confirmUnpaidBody, withDb, async c => {
     const id = idOf(c.req.param('id'));
     if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
     const db = c.var.db;
-    const {reason} = c.req.valid('json');
+    const {paid} = c.req.valid('json');
     const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
-    const [row] = await declineBookings(db, [id], reason, scope);
+    // Paid outside the site: what it costs is written on the booking, like a payment at the location.
+    const [asked] = paid ? await db.$queryRaw<{price_key: string | null}[]>`SELECT b."price_key" FROM "bookings" b WHERE b."id" = ${id} AND b."status" = 'PENDING_PAYMENT' AND ${scope}` : [];
+    const due = asked?.price_key ? await dueOf(db, c.req.url, asked.price_key) : null;
+    if (asked && !due) return c.json(problem('price_unavailable', 'The price can’t be read right now, so the payment can’t be written down. Try again in a moment.'), 409);
+    const row = await confirmUnpaid(db, id, scope, paid && due ? {...due, how: paid, by: c.var.viewer.id!} : null);
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    // Pressed twice, or their payment came in at the same moment: it is booked either way.
+    if (!row.changed && row.status !== 'CONFIRMED') return c.json(problem('not_allowed', 'This booking isn’t waiting for payment any more.'), 409);
+    if (row.changed) {
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_confirmed_unpaid', target: ['booking', id], ...(paid ? {meta: {how: paid}} : {})});
+      background(c, kickEffects(c.req.url));
+    }
+    return c.json({ok: true, changed: row.changed});
+  })
+  .post('/admin/:id/more-time', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), moreTimeBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {hours} = c.req.valid('json');
+    const [over, scope] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE)]);
+    if (over) return tooMany(c);
+    const row = await giveMoreTime(db, id, hours, scope);
+    if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
+    if (!row.changed) {
+      const waits = row.status === 'PENDING_PAYMENT' && row.until !== null && row.until.getTime() > Date.now();
+      return waits ? c.json(invalid({hours: 'They already have at least that long.'}), 422) : c.json(problem('not_allowed', 'This booking isn’t waiting for payment any more.'), 409);
+    }
+    await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_pay_extended', target: ['booking', id], meta: {hours}});
+    background(c, kickEffects(c.req.url));
+    return c.json({ok: true, payUntil: row.until!.toISOString()});
+  })
+
+  // No: its time is free again, a single-use link gets its use back, and the client is told (with the reason, if any).
+  .post('/admin/:id/decline', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), staffCancelBody, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    if (!id) return c.json(problem('not_found', 'No such booking.'), 404);
+    const db = c.var.db;
+    const {reason, emailClient} = c.req.valid('json');
+    const scope = await staffScopeSql(c, PERMISSIONS.BOOKING_MANAGE);
+    const [row] = await declineBookings(db, [id], reason, scope, emailClient);
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     if (!row.changed && !(row.status === 'CANCELLED' && row.cancel_reason === 'declined')) return c.json(problem('not_allowed', declineRefusal), 409);
     if (row.changed) {
-      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_declined', target: ['booking', id]});
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_declined', target: ['booking', id], ...(emailClient === null ? {} : {meta: {emailClient}})});
       background(c, kickEffects(c.req.url));
     }
     return c.json({ok: true, status: 'CANCELLED' as const});
@@ -3390,14 +3571,17 @@ export const bookingRoutes = new Hono()
         const before = await tx.booking.findUnique({where: {id}, select: {email: true}});
         const [done] = await tx.$queryRaw<NonNullable<typeof row>[]>`
         WITH e AS (
-          UPDATE "bookings" b SET "email" = ${email}, "manage_token_hash" = NULL, "confirmation_sent_at" = NULL, "version" = b."version" + 1, "updated_at" = now()
+          UPDATE "bookings" b SET "email" = ${email}, "manage_token_hash" = NULL, "confirmation_sent_at" = NULL,
+            -- Approved, and to be paid: the right address is asked to pay, with a new link.
+            "last_notice" = CASE WHEN ${TO_BE_PAID} THEN 'requested:again' ELSE b."last_notice" END, "pay_asked_at" = CASE WHEN ${TO_BE_PAID} THEN now() ELSE b."pay_asked_at" END, "pay_reminded_at" = NULL,
+            "version" = b."version" + 1, "updated_at" = now()
           -- Booked with others in one go: all of those still to come.
           WHERE (b."id" = ${id} OR b."series_id" = (SELECT o."series_id" FROM "bookings" o WHERE o."id" = ${id}))
-            AND b."status" = 'CONFIRMED' AND b."ends_at" > now() AND b."user_id" IS NULL AND b."email" IS DISTINCT FROM ${email} AND ${scope}
+            AND ((b."status" = 'CONFIRMED' AND b."ends_at" > now()) OR (${TO_BE_PAID} AND b."hold_expires_at" > now())) AND b."user_id" IS NULL AND b."email" IS DISTINCT FROM ${email} AND ${scope}
           RETURNING b."id", b."version"
         ),
         fx AS (${enqueueFrom(Prisma.sql`e`)})
-        SELECT b."status", b."user_id", b."ends_at" <= now() AS over, EXISTS (SELECT 1 FROM e) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
+        SELECT b."status", b."user_id", CASE WHEN ${TO_BE_PAID} THEN b."hold_expires_at" <= now() ELSE b."status" <> 'CONFIRMED' OR b."ends_at" <= now() END AS over, EXISTS (SELECT 1 FROM e) AS changed FROM "bookings" b WHERE b."id" = ${id} AND ${scope}`;
         if (done?.changed && before?.email) await followAddress(tx, before.email, email);
         return done;
       });
@@ -3407,7 +3591,7 @@ export const bookingRoutes = new Hono()
     }
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     if (row.user_id !== null) return c.json(problem('account_email', 'This client booked with their account, so they change the address there.'), 409);
-    if (row.status !== 'CONFIRMED' || row.over) return c.json(problem('not_allowed', 'Only a confirmed booking still to come can get a new address.'), 409);
+    if (row.over) return c.json(problem('not_allowed', 'Only a confirmed booking still to come, or one you approved that waits for payment, can get a new address.'), 409);
     if (!row.changed) return c.json(invalid({email: 'That is the address it has now. Use “Send the link again” instead.'}), 422);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'booking_email_changed', target: ['booking', id]});
     background(c, kickEffects(c.req.url));
@@ -3420,9 +3604,10 @@ export const bookingRoutes = new Hono()
     const db = c.var.db;
     const [over, where] = await Promise.all([overLimit(c, db, {kind: 'staffBook', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
     if (over) return tooMany(c);
-    const row = await db.booking.findFirst({where, select: {id: true, status: true, endsAt: true}});
+    const row = await db.booking.findFirst({where, select: {id: true, status: true, endsAt: true, payAskedAt: true, holdExpiresAt: true}});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    if (row.status !== 'CONFIRMED' || row.endsAt.getTime() <= Date.now()) return c.json(problem('not_allowed', 'Only a confirmed booking still to come has a link to send.'), 409);
+    const until = toBePaid(row) ? row.holdExpiresAt : row.status === 'CONFIRMED' ? row.endsAt : null;
+    if (!until || until.getTime() <= Date.now()) return c.json(problem('not_allowed', 'Only a confirmed booking still to come, or one you approved that waits for payment, has a link to send.'), 409);
     const outcome = await resendLink(db, id);
     if (outcome === 'no_email') return c.json(problem('no_email', 'There is no email address on this booking. Add one first.'), 409);
     if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
@@ -3439,10 +3624,10 @@ export const bookingRoutes = new Hono()
     const {message} = c.req.valid('json');
     const [over, where] = await Promise.all([overLimit(c, db, {kind: 'message', account: c.var.viewer.id!}), staffWhere(c, PERMISSIONS.BOOKING_MANAGE, id)]);
     if (over) return tooMany(c);
-    const row = await db.booking.findFirst({where, select: {id: true, status: true}});
+    const row = await db.booking.findFirst({where, select: {id: true, status: true, payAskedAt: true}});
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
-    // A hold nobody paid for was never confirmed to anyone.
-    if (row.status === 'PENDING_PAYMENT') return c.json(problem('not_allowed', 'This booking is waiting for payment. You can write to the client once it is paid.'), 409);
+    // A hold nobody paid for was never confirmed to anyone (one its host approved was).
+    if (row.status === 'PENDING_PAYMENT' && !toBePaid(row)) return c.json(problem('not_allowed', 'This booking is waiting for payment. You can write to the client once it is paid.'), 409);
     const outcome = await sendClientMessage(db, id, c.var.viewer.name, message);
     if (outcome === 'no_email') return c.json(problem('no_email', 'There is no email address on this booking.'), 409);
     if (outcome === 'not_sent') return c.json(problem('email_not_sent', 'The email could not be sent right now. Try again in a few minutes.'), 503);
@@ -3507,30 +3692,31 @@ export const bookingRoutes = new Hono()
       where,
       select: {
         ...adminSelect,
-        appointment: {select: {...adminSelect.appointment.select, hostId: true, groupId: true, allowGuests: true}},
+        appointment: {select: {...adminSelect.appointment.select, allowGuests: true}},
         guests: {select: {position: true, email: true, noShowAt: true}, orderBy: {position: 'asc'}, take: L.guests},
         answers: true,
         checkoutId: true,
         duePaidById: true,
         cancelledAt: true,
+        cancelTellClient: true,
         noShowAt: true,
         hostNoShowAt: true,
         rating: {select: {stars: true, comment: true, updatedAt: true}},
         hostNote: true,
         utm: true,
-        holdExpiresAt: true,
-        payAskedAt: true,
         offers: {select: {startsAt: true}, orderBy: {position: 'asc'}, take: L.offerTimes.max},
       },
     });
     if (!row) return c.json(problem('not_found', 'No such booking.'), 404);
     const me = c.var.viewer.id!;
-    const users = await userEmails(db, [row.userId, row.createdById, row.duePaidById, ...row.hosts.map(h => h.hostId)], fullEmails);
+    const users = await userEmails(db, [row.userId, row.createdById, row.duePaidById, ...row.hosts.map(h => h.hostId)], true);
     const names = new Map([...users].map(([id, u]) => [id, u.name]));
-    // An email answer is as private as the invitee's address: masked unless the viewer may see emails.
-    const answers = storedAnswers(row.answers).map(a =>
-      !fullEmails && a.kind === 'email' ? {...a, value: maskEmail(a.value), values: undefined} : a,
-    );
+    // An address or a number in the answers is as private as the invitee's own: masked unless the viewer may see emails.
+    // A host who has to call this client keeps the number.
+    const given = storedAnswers(row.answers);
+    const calls = row.locationKind === 'PHONE_INVITEE' && row.hosts.some(h => h.hostId === me);
+    const masked = fullEmails ? given : maskedAnswers(given);
+    const answers = calls ? masked.map((a, i) => (a.kind === 'phone' ? given[i]! : a)) : masked;
     const booking: BookingAdminDetail = {
       ...toAdminRow(row, users, fullEmails, names),
       // As private as the invitee's own address.
@@ -3544,17 +3730,18 @@ export const bookingRoutes = new Hono()
       answers,
       checkoutId: row.checkoutId,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
+      keptQuiet: cancelledQuietly(row),
       noShowAt: row.noShowAt?.toISOString() ?? null,
       hostNote: row.hostNote,
       // The same rule as the note's save: staff who manage every booking, or their team's, or a host of this one.
+      reach: reachesBooking(manages, row.appointment, row.hosts.map(h => h.hostId)),
       canEditNote: reachesBooking(manages, row.appointment, row.hosts.map(h => h.hostId)),
       canHandOver: handsOver(manages),
       bookedBy: row.createdById ? (names.get(row.createdById) ?? 'Staff') : null,
       utm: cleanUtm(row.utm),
       offers: row.status !== 'PENDING_APPROVAL' ? [] : row.offers.length ? row.offers.map(o => o.startsAt.toISOString()) : [row.startsAt.toISOString()],
       answerBy: row.status === 'PENDING_APPROVAL' ? (row.holdExpiresAt?.toISOString() ?? null) : null,
-      payUntil: toBePaid(row) ? (row.holdExpiresAt?.toISOString() ?? null) : null,
-      asksToPay: row.status === 'PENDING_APPROVAL' && row.priceKey !== null && row.dueMinor === null && row.clientPackageId === null,
+      asksToPay: paysAfterYes(row),
     };
     return c.json({booking});
   })
@@ -3666,7 +3853,7 @@ export const bookingRoutes = new Hono()
       ${releaseHosts(Prisma.sql`c`)},
       held AS (SELECT "id" FROM t WHERE "status" <> 'CONFIRMED'),
       ${linkUsesBack(Prisma.sql`held`)},
-      ${visitsBack(Prisma.sql`c`)},
+      ${visitsBack(Prisma.sql`c`, true)},
       fx AS (${enqueueFrom(Prisma.sql`c`)})
       SELECT EXISTS (SELECT 1 FROM one) AS found, (SELECT count(*) FROM c)::int AS cancelled`;
     if (!row?.found) return c.json(problem('not_found', 'No such group session.'), 404);

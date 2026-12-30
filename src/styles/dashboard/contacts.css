@@ -1,5 +1,5 @@
 /* =================================================== contacts screen ==
- * /dashboard/contacts beyond the list (bookings.css has its search): the tabs, a person's card, the deals board.
+ * /dashboard/contacts beyond the list: the tabs, a person's card, the deals board.
  */
 
 .contacts-tab {
@@ -8,35 +8,28 @@
   min-width: 0;
 }
 
-.screen-contacts .contacts-tab .toolbar {
-  margin-block-end: 0;
+/* Only "People" so far: nothing to choose between. */
+.screen-contacts .tab-list:not(:has(> .tab + .tab)) {
+  display: none;
 }
 
-.screen-contacts .contacts-tab .contacts-search {
-  flex-basis: 22rem;
-}
-
-.screen-contacts .contacts-tab .export-csv {
-  margin-inline-start: auto;
-}
-
-/* The person stays readable beside the dates: on a middling screen the phone number is only in their details. */
+/* Counted from the end: while people are ticked there is a column before them. The person stays readable beside the dates: on a middling screen the phone number is only in their details. */
 @media (min-width: 761px) {
-  .screen-contacts .data-table td:first-child {
+  .screen-contacts .data-table td:nth-last-child(6) {
     min-width: 12rem;
   }
 }
 
 @media (min-width: 761px) and (max-width: 1200px) {
-  .screen-contacts .data-table :is(th, td):nth-child(2) {
+  .screen-contacts .data-table :is(th, td):nth-last-child(5) {
     display: none;
   }
 }
 
-/* A phone's row has two buttons at its top right: a long name stops before them. */
+/* A phone's row has the star at its top right: a long name stops before it. */
 @media (max-width: 760px) {
-  .screen-contacts .data-table td:first-child {
-    padding-inline-end: 5.5rem;
+  .screen-contacts .data-table td:nth-last-child(6) {
+    padding-inline-end: 3.25rem;
   }
 }
 
@@ -158,6 +151,11 @@
 
 .contact-reminder .list-row-text {
   flex: 1 1 12rem;
+}
+
+.contact-reminder[data-done] .contact-reminder-text {
+  color: var(--muted);
+  text-decoration: line-through;
 }
 
 .contact-reminder-text {
@@ -296,13 +294,8 @@
   gap: var(--space-5);
 }
 
-.news-search,
 .news-picked {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
-}
-
-.news-search > :first-child {
-  flex: 1 1 200px;
 }

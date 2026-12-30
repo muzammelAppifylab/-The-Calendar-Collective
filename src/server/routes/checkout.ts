@@ -18,7 +18,9 @@ import {
   membershipOf,
   type PaymentEventInfo,
 } from '../../platform/payments';
+import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
+import {membershipOffers} from '../membership-offers';
 import {claimedBooking} from '../claims';
 import {paidBookingFor} from '../paid-booking';
 import {paymentHooks, recordMembership} from '../payments-hooks';
@@ -39,6 +41,7 @@ import {paymentHooks, recordMembership} from '../payments-hooks';
  *                                    address reads the payment's status; `booking` is the booking it
  *                                    paid for, for the buyer who made it only: signed in, or a guest
  *                                    in the browser that booked (claims.ts); else null.
+ *   GET  /site-api/memberships/plans PUBLIC: the memberships on sale, for `/memberships/` ({ready, items})
  *   GET  /site-api/memberships       the signed-in member's memberships
  *   POST /site-api/memberships/:id/cancel   {atPeriodEnd?} cancel one of them
  *
@@ -160,6 +163,11 @@ export const checkoutRoutes = new Hono()
       if (c.var.form) return c.redirect(redirectUrl, 303);
       return c.json({redirectUrl, ...extra}, status);
     };
+    // A membership they have already, and that renews: never sold twice.
+    const db = signedIn ? getDb() : null;
+    if (db && (await db.membership.findFirst({where: {AND: [{priceKey: input.price, status: {in: ['active', 'trialing', 'past_due']}, accessEndsAt: null}, ownedBy(viewer)]}, select: {id: true}}))) {
+      return c.var.form ? c.redirect('/memberships/', 303) : c.json(problem('already_member', answerIn(c)('err.member.have')), 409);
+    }
     // Several ways to pay this price and none chosen yet: the buyer chooses on the checkout page.
     let gateway = input.gateway;
     if (!gateway) {
@@ -274,6 +282,11 @@ const ownedBy = (viewer: Viewer) => ({
 const cancelBody = validator('json', value => ({atPeriodEnd: (value as {atPeriodEnd?: unknown})?.atPeriodEnd !== false}));
 
 export const membershipRoutes = new Hono()
+  .get('/plans', withDb, async c => {
+    const sold = await membershipOffers(c.var.db, c.req.url);
+    return sold ? c.json(sold) : c.json(problem('payments_unavailable', 'Memberships can’t be read right now.'), 503);
+  })
+
   .get('/', withViewer, requireAuth, withDb, async c => {
     const rows = await c.var.db.membership.findMany({where: ownedBy(c.var.viewer), select: memberSelect, orderBy: {id: 'desc'}, take: 20});
     c.header('Cache-Control', 'private, no-store');

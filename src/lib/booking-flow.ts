@@ -24,9 +24,10 @@ import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
 import {bindMatch, carriedBy, forgetStart, takeStart} from './booking-ask';
+import {bindSteps, forgetStep, keptStep} from './booking-step';
 import {offerReminder, openAgain} from './booking-unfinished';
 import {couponCode} from './coupons';
-import type {MyMembership} from './members';
+import {joinPath, type MyMembership} from './members';
 import {bindForm, postJson, type SubmitResult} from './form';
 import {attemptKey, forgetAttempt} from './idempotency';
 import {type HeldTime, forgetHeld, takeHeld} from './held-time';
@@ -62,6 +63,18 @@ export async function me(): Promise<{name: string | null; email: string | null; 
 }
 
 /**
+ * BROWSER: a page that shows no calendar yet (for members, and they aren't one): what its address carries is kept for this tab,
+ * so it is still there when they come back.
+ */
+export function keepForLater(root: HTMLElement): void {
+  const slug = root.dataset.slug ?? '';
+  if (root.dataset.link === '1') takeLinkToken(slug);
+  takeHeld(slug);
+  takeStart(slug);
+  takeLinkValues(slug);
+}
+
+/**
  * BROWSER: booking a service, start to finish: choose a time, fill in the details (or sign in), done. The booking page and
  * the embed share it; the markup is `src/components/booking/{PickNotes,BookingForm,BookingDone}.astro` in `root` (or beside
  * it) and `root`'s `data-…` (`bookingData`).
@@ -89,6 +102,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const form = $<HTMLFormElement>('[data-book-form]', root);
   /** None in a frame: nobody signs in there. */
   const signin = root.querySelector<HTMLElement>('[data-signin]');
+  /** Only for members, in place of the form for whoever isn't one; not in a frame. */
+  const join = root.querySelector<HTMLElement>('[data-join]');
   const submit = $<HTMLButtonElement>('button[type="submit"]', form);
   const pickStatus = $('[data-pick-status]', pick);
   const when = $('[data-when]', root);
@@ -107,10 +122,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   // The time kept for this browser: its token, and the line that says until when.
   const holdMin = Number(root.dataset.hold) || 0;
   const holdNote = $('[data-hold-note]', root);
+  // Reloaded, or come back to, at the details step: what was chosen (`booking-step.ts`).
+  const kept = new URLSearchParams(framed ? '' : (keptStep() ?? ''));
   // From the waiting list: a time kept for this person already (its email's link). It outlives this page.
-  const held: HeldTime | null = framed ? null : takeHeld(slug);
+  const held: HeldTime | null = framed ? null : takeHeld(slug, kept.get('start'));
   let hold: string | null = held?.token ?? null;
   let holdTimer = 0;
+  /** Until when, while it is said on the page. */
+  let keptUntil: string | null = null;
+  /** The time zone was changed at the details step: the calendar is read again on the way back. */
+  let rezoned = false;
   let holding: Promise<void> = Promise.resolve();
   let gatewaysShown = false;
   // A booking paid at the owner's own provider (Payments screen): its started checkout, kept so pressing
@@ -148,6 +169,10 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
   // `?start=` (and `?duration=`) after signing in: bring the chosen time back, then drop them from the address.
   const params = new URLSearchParams(window.location.search);
+  if (!framed) forgetStep();
+  if (kept.has('start') && !params.has('start') && !params.has('time')) {
+    for (const [key, value] of kept) if (key !== 'link') params.set(key, value);
+  }
   // `?time=`: a time copied into an email. Free, it goes straight to the details; gone, the calendar says so.
   const emailed = params.get('time');
   const initialStart = isoTime(params.get('start') ?? emailed);
@@ -403,24 +428,39 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   const setLinks = () => {
     for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-signin-link]')) a.href = `/account/login/?next=${encodeURIComponent(returnPath())}`;
     for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-register-link]')) a.href = `/account/register/?next=${encodeURIComponent(returnPath())}`;
+    for (const a of root.querySelectorAll<HTMLAnchorElement>('[data-join-link]')) a.href = joinPath((root.dataset.plans ?? '').split(',').filter(Boolean), returnPath());
   };
 
   const showStep = (step: HTMLElement) => {
     for (const s of [pick, details]) s.hidden = s !== step;
-    if (step === details) pickStatus.hidden = true;
+    if (step === details) {
+      pickStatus.hidden = true;
+      steps?.enter(new URL(returnPath(), window.location.href).search);
+    } else steps?.leave();
+  };
+
+  const showWhen = (slot: Slot) => {
+    $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, zone);
+    $('[data-when-tz]', when).textContent = zone.replaceAll('_', ' ');
   };
 
   function onSelect(slot: Slot | null, tz: string) {
     zone = tz;
+    // The time zone was changed beside the form: the time stays theirs, and everything says it in the new one.
+    if (!details.hidden && chosen) {
+      rezoned = true;
+      showWhen(chosen);
+      showOffers();
+      if (keptUntil) holdNote.textContent = t('hold.until', {time: timeOf(keptUntil, zone)});
+      repeat.show(chosen.start, zone, durationInputs.length ? chosenDuration() : null);
+      return;
+    }
     if (slot) pickStatus.hidden = true;
     // Another time to offer: the one chosen first stays.
     if (adding) return;
     chosen = slot;
     when.hidden = !slot;
-    if (slot) {
-      $('[data-when-text]', when).textContent = whenText(slot.start, slot.end, tz);
-      $('[data-when-tz]', when).textContent = tz.replaceAll('_', ' ');
-    }
+    if (slot) showWhen(slot);
     setLinks();
   }
 
@@ -465,6 +505,19 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     },
   });
   if (picker) zone = picker.timezone();
+  // Inside another website the history is that page's.
+  const steps = framed
+    ? null
+    : bindSteps({
+        inDetails: () => !details.hidden && !root.hidden,
+        toCalendar,
+        toDetails() {
+          if (!chosen || root.hidden) return false;
+          setAdding(false);
+          void openDetails();
+          return true;
+        },
+      });
   // Their kept time isn't in the calendar (it is taken, by them): straight to the details.
   if (held && initialStart) {
     onSelect({start: initialStart, end: new Date(Date.parse(initialStart) + (Number(initialDuration) || Number(root.dataset.minutes)) * 60_000).toISOString()} as Slot, zone);
@@ -561,7 +614,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (held && slot.start === held.start && Date.now() < held.until) {
       hold = held.token;
       window.clearTimeout(holdTimer);
-      holdNote.textContent = t('hold.until', {time: timeOf(new Date(held.until).toISOString(), zone)});
+      keptUntil = new Date(held.until).toISOString();
+      holdNote.textContent = t('hold.until', {time: timeOf(keptUntil, zone)});
       holdNote.hidden = false;
       return;
     }
@@ -570,26 +624,29 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (!holdMin || !mode) return;
     void queueHold(async () => {
       const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, match: picking.place(), ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {}), ...(startToken ? {started: startToken} : {})});
-      if (data?.error === 'slot_unavailable' || data?.error === 'no_match') {
+      if (data?.error === 'slot_unavailable' || data?.error === 'no_match' || data?.error === 'membership_ends') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
-        if (chosen === slot && !details.hidden) timeGone(data.error === 'no_match' ? String(data.message) : t('time.taken'));
+        if (chosen === slot && !details.hidden) timeGone(data.error === 'slot_unavailable' ? t('time.taken') : String(data.message));
         return;
       }
       if (typeof data?.hold !== 'string' || typeof data.until !== 'string') return;
       hold = data.hold;
       const until = data.until;
+      keptUntil = until;
       window.clearTimeout(holdTimer);
       holdNote.textContent = t('hold.until', {time: timeOf(until, zone)});
       holdNote.hidden = false;
       // `hold` stays: this clock may be ahead of the server's, which ignores a hold that ran out.
       holdTimer = window.setTimeout(() => {
+        keptUntil = null;
         holdNote.textContent = t('hold.over');
       }, Math.max(0, new Date(until).getTime() - Date.now()));
     });
   }
   function letGo() {
     window.clearTimeout(holdTimer);
+    keptUntil = null;
     holdNote.hidden = true;
     if (!holdMin) return;
     void queueHold(async () => {
@@ -629,6 +686,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     pickStatus.hidden = false;
   }
 
+  /** Signed in with no membership for a service only members book; asked again until they are one. Not known: the server says so when they book. */
+  let isMember = false;
+  async function isOutside(): Promise<boolean> {
+    if (!join || mode !== 'user' || isMember) return false;
+    const res = await siteFetch(`/site-api/member-booking/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
+    const mine = res?.ok ? ((await res.json().catch(() => null)) as MyMembership | null) : null;
+    isMember = mine?.member === true;
+    return mine?.member === false;
+  }
+
   async function openDetails() {
     if (!mode) {
       const viewer = framed ? null : ((await me()) ?? (root.dataset.signedIn === '1' ? {name: null, email: null} : null));
@@ -638,9 +705,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         $('[data-user-name]', root).textContent = viewer.name || t('form.yourAccount');
       } else if (guestAllowed) mode = 'guest';
     }
+    const outside = await isOutside();
     showStep(details);
-    form.hidden = !mode;
+    form.hidden = !mode || outside;
+    if (join) join.hidden = !outside;
     if (signin) signin.hidden = Boolean(mode);
+    if (outside) {
+      setLinks();
+      $('#details-title', root).focus();
+      return;
+    }
     if (mode && !bound) bind(mode);
     showOffers();
     showLabel();
@@ -653,11 +727,16 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     $('#details-title', root).focus();
   }
 
-  $('[data-back]', root).addEventListener('click', () => {
+  function toCalendar() {
     letGo();
     showStep(pick);
     picker?.focusSelected();
-  });
+    if (!rezoned) return;
+    // Once their own time is let go, so it is in the list.
+    rezoned = false;
+    void holding.then(() => picker?.refresh());
+  }
+  $('[data-back]', root).addEventListener('click', toCalendar);
 
   function checkboxRule(input: HTMLInputElement, required: boolean): Rule {
     return () => (required && !input.checked ? t('form.tick') : null);
@@ -738,7 +817,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
 
     bindForm(form, {
       rules: fieldRules,
-      pendingLabel: () => (t(payAt() === 'ONLINE' ? 'book.opening' : 'book.sending')),
+      pendingLabel: () => (t(payAt() === 'ONLINE' && approval !== 'ALWAYS' ? 'book.opening' : approval === 'ALWAYS' ? 'find.sending' : 'book.sending')),
       // The button says the price as it is after the try (a code may have changed it).
       submit: () => book(as).finally(() => window.setTimeout(showPay)),
     });
@@ -829,7 +908,8 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     // A final answer (anything but "no answer" or a server error) ends this attempt.
     if (res && res.status < 500) forgetAttempt(attempt);
     if (res?.status === 201 && data) {
-      // The time is theirs now: nothing is kept beside it.
+      // The time is theirs now: nothing is kept beside it, here or for a reload.
+      forgetStep();
       hold = null;
       window.clearTimeout(holdTimer);
       holdNote.hidden = true;
@@ -895,6 +975,21 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (refused === 'slot_unavailable' || refused === 'set_unavailable') {
       timeGone(result.ok ? '' : (result.message ?? t('time.taken')));
       return {ok: false};
+    }
+    if (refused === 'members_only') {
+      // Their membership ended meanwhile: the way to join in place of the form, or the normal price.
+      if (join) {
+        isMember = false;
+        setLinks();
+        letGo();
+        form.hidden = true;
+        join.hidden = false;
+        $('#details-title', root).focus();
+      } else {
+        included = null;
+        showPackages();
+      }
+      return result;
     }
     if (refused === 'sign_in_required') {
       mode = null;
@@ -975,7 +1070,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     gatewaysShown = true;
   }
 
-  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; fromPackage?: boolean; fromMembership?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
+  type ConfirmedBooking = {status: BookingStatus; toPay?: string | null; paysAfter?: boolean; fromPackage?: boolean; fromMembership?: boolean; host?: string | null; startsAt: string; endsAt: string; appointment: {durationMin: number}; location: BookingLocation; calendar?: CalendarWords; set?: BookedSet};
 
   function confirmed(booking: ConfirmedBooking, email: string, redirect: string | null) {
     // The ticket stands beside the panel on the booking page, in it in an embed.
@@ -994,7 +1089,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     }
     // In full: a typing mistake is seen here, while the page is still open.
     lede.textContent = request
-      ? sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')
+      ? `${sayWithValue(t(others.length ? 'done.requestPick' : 'done.requestLede', {at: SLOT}), email ? t('done.at', {email}) : '')}${booking.paysAfter ? ` ${t('done.requestPay')}` : ''}`
       : email ? t('done.sentTo', {email}) : t('done.sent');
     if (booking.fromPackage) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('package.paid');
     if (booking.fromMembership) for (const el of done.querySelectorAll('[data-price-text]')) el.textContent = t('member.included');

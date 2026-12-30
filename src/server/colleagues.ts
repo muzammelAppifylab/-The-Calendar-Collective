@@ -2,6 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {type AwayNotice, BOOKING_LIMITS as L, type Colleagues} from '../lib/booking';
 import type {PrismaClient} from '../platform/db';
 import {hostNameFor} from './owner-address';
+import {notPaused} from './paused';
 import {isPooled, type LiveAppointment, type LoadedIntervals, loadIntervals, loadLiveAppointment, slotsOf} from './routes/appointments';
 import {dateIn} from './slots';
 
@@ -67,7 +68,7 @@ export async function awayNotice(db: PrismaClient, a: LiveAppointment, loaded: L
   const [user, services, profile] = await Promise.all([
     db.user.findFirst({where: {id: block.by, status: 'active'}, select: {name: true}}),
     db.appointment.findMany({
-      where: {hostId: block.by, status: 'LIVE', paused: false, visibility: 'PUBLIC', assignment: 'SINGLE'},
+      where: {hostId: block.by, status: 'LIVE', ...notPaused(), visibility: 'PUBLIC', assignment: 'SINGLE'},
       select: {id: true, slug: true, title: true},
       orderBy: [{position: 'asc'}, {id: 'asc'}],
       take: L.hostPageAppointments,

@@ -60,6 +60,8 @@ export interface StaffVisits {
   every: Every | null;
   visits: {id: number; title: string; startsAt: string; status: BookingStatus}[];
   left: number;
+  /** Cancelling all that are left emails the client, unless staff choose otherwise: one service that does so is enough. */
+  notifies: boolean;
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');

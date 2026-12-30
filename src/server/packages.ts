@@ -36,9 +36,9 @@ export const takeVisit = (id: number, userId: number, appointmentId: number, sta
 /**
  * CTEs `pkb` and `pku` for a statement that cancels the bookings in `source` (a CTE or subquery with "id"): each visit taken
  * from a package goes back to it, once. Not for a no-show, and not into a package whose payment went back. `mub`: the same for
- * a visit a membership included.
+ * a visit a membership included; `byHost`: it wasn't the client who cancelled.
  */
-export const visitsBack = (source: Prisma.Sql): Prisma.Sql => Prisma.sql`
+export const visitsBack = (source: Prisma.Sql, byHost = false): Prisma.Sql => Prisma.sql`
     pkb AS (
       INSERT INTO "package_entries" ("client_package_id", "kind", "delta", "booking_id")
       SELECT cp."id", 'BACK', 1, b."id" FROM "bookings" b JOIN "client_packages" cp ON cp."id" = b."client_package_id" AND cp."refunded_at" IS NULL
@@ -51,7 +51,7 @@ export const visitsBack = (source: Prisma.Sql): Prisma.Sql => Prisma.sql`
       FROM (SELECT "client_package_id" AS "id", count(*)::int AS "n" FROM pkb GROUP BY 1) g
       WHERE p."id" = g."id"
       RETURNING p."id"
-    ),${memberVisitsBack(source)}`;
+    ),${memberVisitsBack(source, byHost)}`;
 
 export interface MyVisits {
   id: number;

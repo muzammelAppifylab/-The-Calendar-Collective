@@ -208,10 +208,10 @@
   margin-top: var(--space-1);
 }
 
-/* ---- The work: Upcoming (or activity) beside the checklist, equal height. ---- */
+/* ---- The work: Upcoming (or activity) beside recent activity, each as tall as what it holds. ---- */
 .screen-overview .overview-main {
   gap: var(--space-5);
-  align-items: stretch;
+  align-items: start;
 }
 
 /* Panels read like Zapier's "Unfinished Zaps": a bold title inside, the action at the right. */
@@ -222,6 +222,17 @@
 .screen-overview .card-head {
   align-items: center;
   padding: var(--space-5) var(--space-5) 0;
+}
+
+/* A quiet action ("View all"): level with the title, its words ending where the rows end. */
+.screen-overview .card-head:has(> .card-actions > .button-ghost) {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.screen-overview .card-actions:has(> .button-ghost) {
+  margin-block: -0.2rem;
+  margin-inline-end: -12px;
 }
 
 .screen-overview .card-head h3 {
@@ -238,7 +249,7 @@
   padding: var(--space-3) var(--space-5);
 }
 
-.screen-overview .card-body {
+.screen-overview .card-body:not(.card-flush) {
   padding-inline: var(--space-5);
 }
 
@@ -262,14 +273,44 @@
   margin-top: var(--space-1);
 }
 
-/* Activity rows: the time stays on one line at the end. */
+/* One card alone takes the whole row; none, no gap. */
+.screen-overview .overview-main:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.screen-overview .overview-main:empty {
+  display: none;
+}
+
+.screen-overview .overview-steps-back {
+  margin: 0;
+}
+
+/* Activity rows: the time stays on one line at the end; in a narrow card, under the words. */
+.screen-overview .activity-card .card-flush {
+  container-type: inline-size;
+}
+
+@container (max-width: 480px) {
+  .screen-overview .activity-card .list-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 0.75rem;
+    align-items: start;
+  }
+
+  .screen-overview .activity-card .list-row-icon {
+    grid-row: span 2;
+  }
+
+  .screen-overview .activity-card .list-row-end {
+    grid-column: 2;
+  }
+}
+
 .screen-overview .activity-card .list-row-end {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
-}
-
-.screen-overview .account-card .card-body {
-  padding-top: var(--space-3);
 }
 
 /* Empty states inside cards: lighter, so an empty dashboard still feels calm. */
@@ -325,7 +366,7 @@
   }
 
   .screen-overview .card-head,
-  .screen-overview .card-body {
+  .screen-overview .card-body:not(.card-flush) {
     padding-inline: var(--space-4);
   }
 

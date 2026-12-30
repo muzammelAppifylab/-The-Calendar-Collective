@@ -164,16 +164,47 @@ describe.skipIf(!DATABASE_URL)('automations that change the contact (integration
     expect(await deals()).toEqual([{id: old.id, stageId: won.id}, {id: expect.any(Number), stageId: stages[0]!.id}]);
   });
 
-  it('nothing, without failing: a deleted list, a guest nobody saved, an erased client, a condition that is not met', async () => {
-    const add = await made({kind: 'list_add', listId: vip});
-    await made({kind: 'list_add', listId: vip}, {conditions: [{kind: 'price', is: 'paid'}]});
+  it('a first-time guest is saved in Contacts, as staff would, for a list, a reminder and a deal; coming off a list saves nobody', async () => {
+    const off = await made({kind: 'list_remove', listId: vip});
+    const first = await book('first@example.test');
+    await run();
+    expect([(await noticeOf(first, off)).status, await db.contact.count()]).toEqual(['skipped', 0]);
+    await db.notificationRule.deleteMany({});
+    const stages = ((await owner.request('PUT', '/site-api/contacts/setup/deals', {on: true})).json as {deals: {stages: {id: number}[]}}).deals.stages;
+    // Three at once, one person: one row.
+    const rules = [await made({kind: 'list_add', listId: vip}), await made({kind: 'reminder', days: 0, text: 'Call', byEmail: true}), await made({kind: 'deal', stageId: stages[0]!.id})];
     const guest = await book('guest@example.test');
-    expect(await run()).toMatchObject({sent: 0, retrying: 0});
-    expect((await noticeOf(guest, add)).status).toBe('skipped');
-    expect(await db.contact.count()).toBe(0);
+    await run();
+    for (const rule of rules) expect((await noticeOf(guest, rule)).status).toBe('sent');
+    const hostId = await userId('host@example.test');
+    const [contact, ...more] = await db.contact.findMany();
+    expect(more).toEqual([]);
+    expect(contact).toMatchObject({email: 'guest@example.test', userId: null, source: 'booking', createdById: hostId});
+    expect(await onList()).toEqual([contact!.id]);
+    expect(await db.contactReminder.findMany()).toMatchObject([{contactId: contact!.id, userId: hostId, byEmail: true}]);
+    expect(await db.deal.findMany()).toMatchObject([{contactId: contact!.id, stageId: stages[0]!.id}]);
+    expect(await db.emailConsent.count()).toBe(0);
+    // The list says what became of the runs.
+    const runs = async () => ((await owner.get('/site-api/automations')).json.items as {runs: unknown}[]).map(r => r.runs);
+    expect(await runs()).toEqual(rules.map(() => ({lastAt: expect.any(String), of: 1, skipped: 0})));
+    // Erased before it ran: nobody to save.
+    await db.notificationRule.deleteMany({});
+    const later = await made({kind: 'list_add', listId: vip}, {trigger: 'before_start', offsetMin: 60});
+    const gone = await book('gone@example.test');
+    await db.booking.update({where: {id: gone}, data: {erasedAt: new Date(), email: null}});
+    await run();
+    expect([(await noticeOf(gone, later)).status, await db.contact.count()]).toEqual(['skipped', 1]);
+    expect(await runs()).toEqual([{lastAt: null, of: 1, skipped: 1}]);
+  });
 
+  it('nothing, without failing: a deleted list, an erased client, a condition that is not met', async () => {
+    const add = await made({kind: 'list_add', listId: vip});
+    const paid = await made({kind: 'list_add', listId: vip}, {conditions: [{kind: 'price', is: 'paid'}]});
     await known('maria@example.test');
     const erased = await book('maria@example.test');
+    await run();
+    expect((await noticeOf(erased, paid)).status).toBe('skipped');
+    await db.bookingNotice.updateMany({where: {bookingId: erased}, data: {actedAt: null}});
     await db.booking.update({where: {id: erased}, data: {startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000)}});
     expect((await owner.post(`/site-api/contacts/g${erased}/erase`, {})).status).toBe(200);
     await again(erased, add);
@@ -198,6 +229,47 @@ describe.skipIf(!DATABASE_URL)('automations that change the contact (integration
     expect(contact).toMatchObject({userId: client, email: null, source: 'booking'});
     expect(await onList()).toEqual([contact!.id]);
     expect((await noticeOf(b.id, add)).status).toBe('sent');
+  });
+
+  it('a closed stage is known by its own flag: renamed, its deals stay; the owner sets it on any stage', async () => {
+    type Stage = {id: number; name: string; closed: string | null};
+    const setup = async () => ((await owner.get('/site-api/contacts/setup')).json as {deals: {stages: Stage[]}}).deals.stages;
+    await owner.request('PUT', '/site-api/contacts/setup/deals', {on: true});
+    expect((await setup()).map(s => s.closed)).toEqual([null, null, null, 'won', 'lost']);
+    const [fresh, , , won] = await setup();
+    const stage = (id: number, body: object) => owner.request('PATCH', `/site-api/contacts/setup/stages/${id}`, body);
+    expect((await stage(won!.id, {name: 'Signed'})).status).toBe(200);
+    expect((await stage(won!.id, {closed: 'maybe'})).status).toBe(422);
+    const added = await owner.post('/site-api/contacts/setup/stages', {name: 'Archive', closed: 'lost'});
+    expect(added.status).toBe(201);
+    expect((await setup()).slice(3).map(s => [s.name, s.closed])).toEqual([['Signed', 'won'], ['Lost', 'lost'], ['Archive', 'lost']]);
+    const sam = await known('sam@example.test');
+    const old = await db.deal.create({data: {contactId: sam, stageId: won!.id, title: 'Website', createdById: 1}});
+    await made({kind: 'deal', stageId: fresh!.id});
+    await book('sam@example.test');
+    await run();
+    expect((await db.deal.findUniqueOrThrow({where: {id: old.id}})).stageId).toBe(won!.id);
+    expect(await db.deal.count()).toBe(2);
+    // Open again: it moves.
+    await stage(won!.id, {closed: null});
+    expect((await setup()).find(s => s.id === won!.id)!.closed).toBeNull();
+  });
+
+  it('a removed stage takes its automations to where its deals go; no other rule changes', async () => {
+    const stages = ((await owner.request('PUT', '/site-api/contacts/setup/deals', {on: true})).json as {deals: {stages: {id: number}[]}}).deals.stages;
+    const [a, b, c] = stages.map(s => s.id) as [number, number, number];
+    const rules = [await made({kind: 'deal', stageId: a}), await made({kind: 'deal', stageId: c}), await made({kind: 'list_add', listId: vip})];
+    expect((await owner.request('DELETE', `/site-api/contacts/setup/stages/${a}?moveTo=${b}`)).status).toBe(200);
+    const now = await db.notificationRule.findMany({where: {id: {in: rules}}, orderBy: {id: 'asc'}, select: {action: true}});
+    expect(now.map(r => r.action)).toEqual([{kind: 'deal', stageId: b}, {kind: 'deal', stageId: c}, {kind: 'list_add', listId: vip}]);
+  });
+
+  it('the activity says it changes contacts', async () => {
+    const id = await made({kind: 'list_add', listId: vip});
+    await owner.request('PATCH', `/site-api/automations/${id}`, {active: false});
+    await owner.request('DELETE', `/site-api/automations/${id}`);
+    const events = await db.auditEvent.findMany({where: {targetId: String(id), action: {startsWith: 'automation_'}}, orderBy: {id: 'asc'}, select: {action: true, meta: true}});
+    expect(events).toMatchObject(['automation_created', 'automation_off', 'automation_deleted'].map(action => ({action, meta: {action: 'list_add'}})));
   });
 
   it('checks what is sent; a message and a change never become each other; messages are as they were', async () => {

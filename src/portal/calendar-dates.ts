@@ -30,9 +30,12 @@ export function visibleRange(mode: CalendarMode, anchor: Date, weekStartsOn = 1)
   return {from: localDateKey(days[0]!), to: localDateKey(days.at(-1)!)};
 }
 
-/** The next / previous month, week or day. */
-export function stepAnchor(mode: CalendarMode, anchor: Date, by: 1 | -1): Date {
-  if (mode === 'month') return new Date(anchor.getFullYear(), anchor.getMonth() + by, 1);
+/** The next / previous month, week or day. A month opens on today when it holds it, else on its first day. */
+export function stepAnchor(mode: CalendarMode, anchor: Date, by: 1 | -1, today = startOfDay(new Date())): Date {
+  if (mode === 'month') {
+    const first = new Date(anchor.getFullYear(), anchor.getMonth() + by, 1);
+    return first.getMonth() === today.getMonth() && first.getFullYear() === today.getFullYear() ? today : first;
+  }
   return addDays(anchor, mode === 'week' ? 7 * by : by);
 }
 
@@ -46,15 +49,16 @@ const dayTitle = new Intl.DateTimeFormat(undefined, {
   month: 'long',
   year: 'numeric',
 });
-const shortDay = new Intl.DateTimeFormat(undefined, {
+const weekTitle = new Intl.DateTimeFormat(undefined, {
   day: 'numeric',
   month: 'short',
+  year: 'numeric',
 });
 
-/** "November 2026", "16 – 22 Nov 2026", "Thursday, 19 November 2026". */
+/** "November 2026", "Nov 16 – 22, 2026", "Thursday, November 19, 2026", as the reader's language writes them. */
 export function calendarTitle(mode: CalendarMode, anchor: Date, weekStartsOn = 1): string {
   if (mode === 'month') return monthTitle.format(anchor);
   if (mode === 'day') return dayTitle.format(anchor);
   const days = visibleDays('week', anchor, weekStartsOn);
-  return `${shortDay.format(days[0]!)} – ${shortDay.format(days[6]!)} ${days[6]!.getFullYear()}`;
+  return weekTitle.formatRange(days[0]!, days[6]!);
 }

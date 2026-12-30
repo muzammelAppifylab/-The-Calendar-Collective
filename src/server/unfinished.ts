@@ -1,3 +1,4 @@
+import {Prisma} from '../generated/prisma/client';
 import {LANG_PARAM, SOURCE} from '../lib/i18n/languages';
 import {SiteKeyMissing} from '../platform/api';
 import type {PrismaClient} from '../platform/db';
@@ -6,6 +7,7 @@ import {baseUrl, noticeHtml, RETRY, siteLink} from './booking-notices';
 import {bookingLanguage, type ClientLanguage} from './client-language';
 import {sayYes, stopYes} from './consents';
 import {filled} from './email-values';
+import {pausedSql} from './paused';
 import {loadBookingSettings} from './routes/booking-settings';
 import {refHolds, refId, signedRef} from './signed-ref';
 import {titleIn} from '../lib/own-texts';
@@ -49,7 +51,7 @@ export async function noteUnfinished(db: PrismaClient, input: UnfinishedInput): 
     INSERT INTO "unfinished_bookings" AS u ("appointment_id", "email", "first_name", "last_name", "due_at", "locale")
     SELECT a."id", ${email}, ${input.firstName}, ${input.lastName}, now() + make_interval(hours => p."unfinished_hours"::int), ${input.locale ?? null}
     FROM "appointments" a JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
-    WHERE a."slug" = ${input.slug} AND a."status" = 'LIVE' AND NOT a."paused" AND NOT a."one_off"
+    WHERE a."slug" = ${input.slug} AND a."status" = 'LIVE' AND NOT ${pausedSql(Prisma.sql`a`)} AND NOT a."one_off"
     ON CONFLICT ("appointment_id", "email") DO UPDATE SET "first_name" = excluded."first_name", "last_name" = excluded."last_name", "due_at" = excluded."due_at", "locale" = excluded."locale"
     WHERE u."sent_at" IS NULL
     RETURNING u."id"`;
@@ -69,7 +71,7 @@ export async function sendUnfinished(db: PrismaClient): Promise<number> {
   // Off again, or the service is closed or paused: nothing is sent. The email's key is the row's, so a second run sends nothing new.
   const due = await db.$queryRaw<Due[]>`
     SELECT u."id", u."email", u."first_name", u."locale", a."slug", a."title", a."texts" FROM "unfinished_bookings" u
-    JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE' AND NOT a."paused"
+    JOIN "appointments" a ON a."id" = u."appointment_id" AND a."status" = 'LIVE' AND NOT ${pausedSql(Prisma.sql`a`)}
     JOIN "platform_settings" p ON p."id" = 1 AND p."unfinished_enabled"
     WHERE u."sent_at" IS NULL AND u."due_at" <= now() AND u."due_at" > now() - interval '20 hours'
       AND EXISTS (SELECT 1 FROM "email_consents" y WHERE y."email" = u."email" AND y."kind" = 'unfinished' AND y."stopped_at" IS NULL)

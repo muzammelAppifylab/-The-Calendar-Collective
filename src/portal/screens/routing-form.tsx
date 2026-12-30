@@ -130,7 +130,7 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
       onClose={onClose}
       dismissible={!save.isPending}
       title={id === 'new' ? 'New form' : (saved?.title ?? 'Form')}
-      description={simple ? 'One question, and each answer leads to a service.' : 'A few questions, then the right service, host or page.'}
+      description={simple ? 'One question, and each answer leads to an appointment.' : 'A few questions, then the right appointment, host or page.'}
       onSubmit={
         readOnly
           ? undefined
@@ -169,12 +169,11 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
               <>
                 <SimpleForm value={simple} choices={choices.data} error={questionError || Object.entries(errors).find(([at]) => at.startsWith('rules'))?.[1]} max={L.rules} nextKey={nextKey} onChange={setSimple} />
                 <RuleEditor rule={last} index={null} count={0} questions={questions} choices={choices.data} error={errors.last} nextKey={nextKey} onChange={patch => setLast(current => ({...current, ...patch}))} />
-                <Checkbox label="Live" description="Anybody with the link can answer it. Off: only you see it." checked={live} onChange={setLive} />
                 <div>
                   <Button variant="secondary" size="sm" onClick={showAll}>
-                    More rules
+                    More questions and rules
                   </Button>
-                  <p className="muted">For more questions, hosts’ pages, other websites, and rules that look at several answers.</p>
+                  <p className="muted">Also for hosts’ pages, other websites, a text at the top and the form’s own address.</p>
                 </div>
               </>
             )}
@@ -183,10 +182,9 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
             <Field id="f-routing-intro" label="A few words" optional error={errors.intro}>
               <textarea id="f-routing-intro" rows={2} value={intro} maxLength={L.intro} onChange={event => setIntro(event.target.value)} />
             </Field>
-            <Field id="f-routing-slug" label="Address" optional hint={`/start/${slug.trim() || 'made-from-the-title'}/`} error={errors.slug}>
+            <Field id="f-routing-slug" label="Address" optional hint={`/start/${slug.trim() || saved?.slug || 'made-from-the-title'}/${saved?.live && slug.trim() && slug.trim() !== saved.slug ? ' The link you shared before stops working.' : ''}`} error={errors.slug}>
               <input id="f-routing-slug" value={slug} maxLength={L.slug.max} autoCapitalize="none" spellCheck={false} aria-invalid={errors.slug ? true : undefined} aria-describedby={errors.slug ? 'f-routing-slug-error' : 'f-routing-slug-hint'} onChange={event => setSlug(event.target.value)} />
             </Field>
-            <Checkbox label="Live" description="Anybody with the link can answer it. Off: only you see it." checked={live} onChange={setLive} />
 
             <fieldset className="form-section">
               <legend>Questions</legend>
@@ -269,6 +267,7 @@ export function RoutingDrawer({id, readOnly, onClose}: {id: number | 'new' | nul
             </fieldset>
             </>
             )}
+            <Checkbox label="Live" description="Anybody with the link can answer it. Off: a draft, only your team sees it." checked={live} onChange={setLive} />
             {save.error && !questionError && <ErrorNote error={save.error} title="Not saved" />}
           </div>
         </ReadOnlyFields>

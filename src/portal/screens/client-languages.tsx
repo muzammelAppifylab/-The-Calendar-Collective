@@ -1,10 +1,10 @@
 import {useMutation, useQueryClient} from '@tanstack/react-query';
 
 import type {BookingSettings} from '../../lib/booking';
-import {type Lang, languageOf, LANGS, offered} from '../../lib/i18n/languages';
+import {type Lang, languageOf, LANGS, offered, SOURCE} from '../../lib/i18n/languages';
 import {bookingApi} from '../booking-api';
 import {bookingSettingsQuery} from '../queries';
-import {ErrorNote, Field, FormGroup, Select, Switch, useToast} from '../ui';
+import {Card, ErrorNote, Field, Select, Switch, useToast} from '../ui';
 import {CorrectText} from './correct-text';
 import {TextsToWriteGroup} from './texts-to-write';
 
@@ -33,41 +33,47 @@ export function ClientLanguages({settings, readOnly}: {settings: BookingSettings
   });
   const shown = save.isPending ? [save.variables.clientLanguage, ...save.variables.clientLanguages] : [main, ...others];
   const locked = readOnly || save.isPending;
+  const now = [main, ...others];
   return (
-    <div className="form-groups">
-      <FormGroup title="Languages for clients" summary={shown.map(nameOf).join(', ')}>
-        <div className="form-stack">
-          <p className="muted">
-            Your booking pages and booking emails, in the language each client chooses. What you write yourself (services, questions, emails) you
-            write in each language too, below; until then clients read it as you typed it. These pages stay in English: your dashboard, and a client’s “Your bookings” and account pages. These translations are made by a computer: ask somebody who speaks the
-            language to read them, and correct a text below.
-          </p>
-          <Field id="client-language" label="Default language" hint="For a client whose browser asks for none of the languages you offer.">
-            <Select
-              id="client-language"
-              aria-describedby="client-language-hint"
-              value={shown[0]}
-              disabled={locked}
-              // The language that was the default stays on offer, unless it was the only one.
-              onChange={event => save.mutate({clientLanguage: event.target.value as Lang, clientLanguages: others.length ? [main, ...others].filter(l => l !== event.target.value) : []})}
-              options={LANGS.map(lang => ({value: lang, label: nameOf(lang)}))}
-            />
-          </Field>
-          {LANGS.filter(lang => lang !== shown[0]).map(lang => (
-            <Switch
-              key={lang}
-              label={`Also offer ${nameOf(lang)}`}
-              checked={shown.includes(lang)}
-              pending={save.isPending}
-              disabled={locked}
-              onChange={on => save.mutate({clientLanguage: main, clientLanguages: on ? [...others, lang] : others.filter(l => l !== lang)})}
-            />
-          ))}
-          {save.error && <ErrorNote error={save.error} title="Not saved" />}
+    <Card title="Languages for clients" description="Your booking pages and booking emails, in the language each client chooses. Your dashboard and the clients’ account pages stay in English.">
+      <div className="form-stack">
+        <Field id="client-language" label="Default language" hint="For a client whose browser asks for none of the languages you offer.">
+          <Select
+            id="client-language"
+            aria-describedby="client-language-hint"
+            value={shown[0]}
+            disabled={locked}
+            // The language that was the default stays on offer, unless it was the only one.
+            onChange={event => save.mutate({clientLanguage: event.target.value as Lang, clientLanguages: others.length ? now.filter(l => l !== event.target.value) : []})}
+            options={LANGS.map(lang => ({value: lang, label: nameOf(lang)}))}
+          />
+        </Field>
+        <fieldset className="radio-cards">
+          <legend>Also offer</legend>
+          <div className="bs-rows">
+            {LANGS.filter(lang => lang !== shown[0]).map(lang => (
+              <div className="bs-row" key={lang}>
+                <Switch
+                  label={nameOf(lang)}
+                  checked={shown.includes(lang)}
+                  // Only the one that was pressed.
+                  pending={save.isPending && shown.includes(lang) !== now.includes(lang)}
+                  disabled={locked}
+                  onChange={on => save.mutate({clientLanguage: main, clientLanguages: on ? [...others, lang] : others.filter(l => l !== lang)})}
+                />
+              </div>
+            ))}
+          </div>
+        </fieldset>
+        {save.error && <ErrorNote error={save.error} title="Not saved" />}
+        {shown.some(lang => lang !== SOURCE) && (
+          <p className="muted">Our translations are made by a computer: ask somebody who speaks the language to read your pages, and correct a text below.{shown.length > 1 && ' Your own texts are shown as you typed them until you write them in each language.'}</p>
+        )}
+        <div className="form-groups">
+          <TextsToWriteGroup settings={settings} readOnly={readOnly} />
+          <CorrectText settings={settings} readOnly={readOnly} />
         </div>
-      </FormGroup>
-      <TextsToWriteGroup settings={settings} readOnly={readOnly} />
-      <CorrectText settings={settings} readOnly={readOnly} />
-    </div>
+      </div>
+    </Card>
   );
 }

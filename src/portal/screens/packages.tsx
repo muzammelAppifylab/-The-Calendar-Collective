@@ -7,9 +7,8 @@ import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
 import {formatWhen, localDateKey} from '../booking-shared';
 import {boughtPackageQuery, packageBuyersQuery, packageServicesQuery, packagesQuery} from '../queries';
-import {when} from '../shared';
-import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, LoadMore, Notice, Select, Switch, useForm, useToast} from '../ui';
-import {moneyText, PriceSelect, SalePayments} from './pay-links';
+import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FormattedTextarea, FormGroup, LoadingBlock, LoadMore, Menu, Notice, Select, Switch, useForm, useToast} from '../ui';
+import {dayText, moneyText, PriceSelect, SalePayments} from './pay-links';
 
 /**
  * Packages (the "Packages" tab of Payments, `/site-api/packages/admin`): visits clients pay for in advance, who bought them,
@@ -52,6 +51,12 @@ function PackageDrawer({open, editing, onClose}: {open: boolean; editing: Packag
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, editing?.id]);
   const locked = editing?.locked === true;
+  const body = (v: Values): PackageInput => ({name: v.name.trim(), description: v.description.trim(), visits: Number(v.visits), priceKey: v.priceKey, validFor: Number(v.validFor), validUnit: v.validUnit as ValidUnit, serviceIds: [...ids].sort((a, b) => a - b), onSale});
+  const stored = editing && {name: editing.name, description: editing.description, visits: editing.visits, priceKey: editing.priceKey, validFor: editing.validFor, validUnit: editing.validUnit, serviceIds: [...editing.serviceIds].sort((a, b) => a - b), onSale: editing.onSale};
+  const same = stored !== null && JSON.stringify(body(form.values)) === JSON.stringify(stored);
+  // One it covers that isn't among those to choose from any more (deleted): still listed, so it can be unticked.
+  const listed = services.data?.items ?? [];
+  const covered = [...listed, ...(editing?.services ?? []).filter(s => !listed.some(l => l.id === s.id))];
   const close = () => {
     if (!save.isPending) onClose();
   };
@@ -63,14 +68,14 @@ function PackageDrawer({open, editing, onClose}: {open: boolean; editing: Packag
       dismissible={!save.isPending}
       title={editing ? 'Edit package' : 'New package'}
       description="Several visits a client pays for at once, then books one by one."
-      onSubmit={form.submit(v => save.mutate({name: v.name.trim(), description: v.description.trim(), visits: Number(v.visits), priceKey: v.priceKey, validFor: Number(v.validFor), validUnit: v.validUnit as ValidUnit, serviceIds: ids, onSale}))}
+      onSubmit={form.submit(v => save.mutate(body(v)))}
       footer={
         <>
           <Button variant="secondary" onClick={close} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-            Save
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={same}>
+            {editing ? 'Save' : 'Make package'}
           </Button>
         </>
       }>
@@ -80,12 +85,12 @@ function PackageDrawer({open, editing, onClose}: {open: boolean; editing: Packag
           <input {...form.field('name')} maxLength={L.title} />
         </Field>
         <Field id="f-description" label="About it" optional error={form.error('description')}>
-          <textarea {...form.field('description')} rows={2} maxLength={L.description} />
+          <FormattedTextarea {...form.field('description')} rows={3} maxLength={L.description} />
         </Field>
         <Field id="f-visits" label="Visits" error={form.error('visits')}>
           <input {...form.field('visits')} inputMode="numeric" maxLength={3} disabled={locked} />
         </Field>
-        <Field id="f-priceKey" label="Price of the whole package" hint="One of the prices on the Set up tab." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price of the whole package" hint="Prices are made on the Set up tab." error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <div className="form-grid">
@@ -102,8 +107,8 @@ function PackageDrawer({open, editing, onClose}: {open: boolean; editing: Packag
             <ErrorNote error={services.error} />
           ) : !services.data ? (
             <LoadingBlock rows={2} />
-          ) : services.data.items.length ? (
-            services.data.items.map(s => (
+          ) : covered.length ? (
+            covered.map(s => (
               <Checkbox key={s.id} label={s.title} checked={ids.includes(s.id)} disabled={locked} onChange={on => setIds(now => (on ? [...now, s.id] : now.filter(id => id !== s.id)))} />
             ))
           ) : (
@@ -164,9 +169,9 @@ function BoughtDrawer({id, canManage, onClose}: {id: number | null; canManage: b
           <Card title="Details">
             <DefinitionList
               items={[
-                {label: 'State', value: <Badge tone={TONES[b.state]}>{PACKAGE_WORDS[b.state]}</Badge>},
+                {label: 'Status', value: <Badge tone={TONES[b.state]}>{PACKAGE_WORDS[b.state]}</Badge>},
                 {label: 'Visits left', value: `${b.left} of ${b.visits}`},
-                {label: 'Good until', value: when(b.expiresAt)},
+                {label: 'Good until', value: dayText(b.expiresAt)},
                 ...(b.client.email ? [{label: 'Email', value: b.client.email}] : []),
               ]}
             />
@@ -176,7 +181,7 @@ function BoughtDrawer({id, canManage, onClose}: {id: number | null; canManage: b
               {data.entries.map(e => (
                 <li key={e.id} className="list-row">
                   <span className="list-row-text">
-                    <span className="list-row-title">{`${ENTRY_WORDS[e.kind]}${e.bookingId ? ` (booking #${e.bookingId})` : ''}`}</span>
+                    <span className="list-row-title">{ENTRY_WORDS[e.kind]}</span>
                     <span className="list-row-sub">{[formatWhen(e.at), e.by, e.note].filter(Boolean).join(' · ')}</span>
                   </span>
                   <span className="num">{e.delta > 0 ? `+${e.delta}` : e.delta}</span>
@@ -214,26 +219,31 @@ function BoughtDrawer({id, canManage, onClose}: {id: number | null; canManage: b
   );
 }
 
-function Buyers({pack, onOpen}: {pack: PackageAdmin; onOpen: (id: number) => void}) {
+function Buyers({pack, onOpen, onClose}: {pack: PackageAdmin; onOpen: (id: number) => void; onClose: () => void}) {
   const query = useInfiniteQuery(packageBuyersQuery(pack.id));
   const columns: Column<BoughtPackage>[] = [
-    {key: 'client', header: 'Client', cell: b => b.client.name},
-    {key: 'left', header: 'Visits left', width: 'shrink', cell: b => <span className="num">{`${b.left} of ${b.visits}`}</span>},
-    {key: 'state', header: 'State', width: 'shrink', cell: b => <Badge tone={TONES[b.state]}>{PACKAGE_WORDS[b.state]}</Badge>},
-    {key: 'until', header: 'Good until', width: 'shrink', hideOnMobile: true, cell: b => when(b.expiresAt)},
     {
-      key: 'actions',
-      header: '',
-      actions: true,
+      key: 'client',
+      header: 'Client',
       cell: b => (
-        <Button size="sm" variant="secondary" onClick={() => onOpen(b.id)}>
-          Open
-        </Button>
+        <button type="button" className="link-button cell-title" onClick={() => onOpen(b.id)}>
+          {b.client.name}
+        </button>
       ),
     },
+    {key: 'left', header: 'Visits left', width: 'shrink', cell: b => <span className="num">{`${b.left} of ${b.visits}`}</span>},
+    {key: 'state', header: 'Status', width: 'shrink', cell: b => <Badge tone={TONES[b.state]}>{PACKAGE_WORDS[b.state]}</Badge>},
+    {key: 'until', header: 'Good until', width: 'shrink', hideOnMobile: true, cell: b => dayText(b.expiresAt)},
   ];
   return (
-    <Card title={`Who bought “${pack.name}”`} flush>
+    <Card
+      title={`Who bought “${pack.name}”`}
+      actions={
+        <Button size="sm" variant="secondary" onClick={onClose} autoFocus>
+          Close
+        </Button>
+      }
+      flush>
       <DataTable
         caption="Clients with this package"
         columns={columns}
@@ -252,63 +262,58 @@ function Buyers({pack, onOpen}: {pack: PackageAdmin; onOpen: (id: number) => voi
   );
 }
 
-export function PackagesPanel({canManage}: {canManage: boolean}) {
+/** Why nobody can buy one that is on sale, in a few words; null = they can. */
+const hidden = (p: PackageAdmin): string | null => (!p.onSale ? null : p.closed ? 'No service in it takes bookings' : p.price ? null : 'Its price isn’t for sale');
+
+/** `making`: the header's "New package" was pressed. */
+export function PackagesPanel({canManage, making, onMade}: {canManage: boolean; making: boolean; onMade: () => void}) {
   const query = useQuery(packagesQuery);
   const [editing, setEditing] = useState<PackageAdmin | null>(null);
-  const [form, setForm] = useState(false);
   const [buyers, setBuyers] = useState<number | null>(null);
   const [bought, setBought] = useState<number | null>(null);
   const items = query.data?.items;
   const shown = items?.find(p => p.id === buyers);
   const columns: Column<PackageAdmin>[] = [
-    {key: 'name', header: 'Package', cell: p => p.name},
+    {
+      key: 'name',
+      header: 'Package',
+      cell: p =>
+        canManage ? (
+          <button type="button" className="link-button cell-title" onClick={() => setEditing(p)}>
+            {p.name}
+          </button>
+        ) : (
+          <span className="cell-title">{p.name}</span>
+        ),
+    },
     {key: 'visits', header: 'Holds', cell: p => `${visitsText(p.visits)}, good for ${validText(p.validFor, p.validUnit)}`},
     {key: 'price', header: 'Price', width: 'shrink', cell: p => <span className="num">{moneyText(p.price)}</span>},
-    {key: 'state', header: 'State', width: 'shrink', cell: p => <Badge tone={p.onSale ? 'success' : 'neutral'}>{p.onSale ? 'On sale' : 'Not on sale'}</Badge>},
+    {
+      key: 'state',
+      header: 'Status',
+      cell: p => (
+        <>
+          <Badge tone={!p.onSale ? 'neutral' : hidden(p) ? 'warning' : 'success'}>{!p.onSale ? 'Not on sale' : hidden(p) ? 'Hidden for now' : 'On sale'}</Badge>
+          {hidden(p) && <span className="cell-sub">{hidden(p)}</span>}
+        </>
+      ),
+    },
     {key: 'sold', header: 'Bought', width: 'shrink', hideOnMobile: true, cell: p => <span className="num">{p.sold}</span>},
     {
       key: 'actions',
       header: '',
       actions: true,
       cell: p => (
-        <>
-          <Button size="sm" variant="secondary" onClick={() => setBuyers(now => (now === p.id ? null : p.id))}>
-            Who bought it
-          </Button>
-          {canManage && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => {
-                setEditing(p);
-                setForm(true);
-              }}>
-              Edit
-            </Button>
-          )}
-        </>
+        <Menu
+          label={`Actions for “${p.name}”`}
+          items={[...(canManage ? [{label: 'Edit', icon: 'pencil', onSelect: () => setEditing(p)} as const] : []), {label: 'Who bought it', icon: 'users', onSelect: () => setBuyers(p.id)}]}
+        />
       ),
     },
   ];
   return (
-    <>
-      <Card
-        title="Packages"
-        description="Clients pay for several visits at once, then book each one without paying again."
-        actions={
-          canManage ? (
-            <Button
-              size="sm"
-              icon="plus"
-              onClick={() => {
-                setEditing(null);
-                setForm(true);
-              }}>
-              New package
-            </Button>
-          ) : undefined
-        }
-        flush>
+    <div className="tab-stack">
+      <Card flush>
         <DataTable
           caption="Packages"
           columns={columns}
@@ -323,9 +328,18 @@ export function PackagesPanel({canManage}: {canManage: boolean}) {
           }
         />
       </Card>
-      {shown && <Buyers pack={shown} onOpen={setBought} />}
-      {canManage && <PackageDrawer open={form} editing={editing} onClose={() => setForm(false)} />}
+      {shown && <Buyers key={shown.id} pack={shown} onOpen={setBought} onClose={() => setBuyers(null)} />}
+      {canManage && (
+        <PackageDrawer
+          open={making || editing !== null}
+          editing={editing}
+          onClose={() => {
+            setEditing(null);
+            onMade();
+          }}
+        />
+      )}
       <BoughtDrawer id={bought} canManage={canManage} onClose={() => setBought(null)} />
-    </>
+    </div>
   );
 }

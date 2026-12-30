@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'Incluida en tu membresía.',
 
   'mail.where': 'Dónde: {place}',
+  'mail.map': 'Abrir en mapas: {link}',
   'mail.whereAsk': 'Dónde: en persona (tu {@host} te dirá el lugar).',
   'mail.callHost': 'Teléfono: llama a tu {@host} al {number}.',
   'mail.hostCallsOn': 'Teléfono: tu {@host} te llama al número que termina en {digits}.',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Confirmada: {title}',
   'mail.confirmed': 'Tu reserva está confirmada.',
+  'mail.confirmed.list': 'Elegimos esta hora para ti porque estabas en la lista de espera.',
   'mail.calendar': 'Añadir a tu calendario (Apple, Outlook)',
   'mail.change.both': '¿Necesitas cancelar o cambiar la hora? Usa el enlace de este correo ({window}).',
   'mail.change.cancel': '¿Necesitas cancelar? Usa el enlace de este correo ({window}).',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'Solicitud enviada: {title}',
   'mail.requested': 'Tu {@host} ya tiene tu solicitud. Todavía no está reservada: recibirás un correo en cuanto responda.',
+  'mail.requestedPay': 'Si acepta, recibirás un enlace para pagar. La reserva queda hecha cuando pagues.',
   'mail.offered': 'Horas que propusiste:',
   'mail.takeBack': '¿Has cambiado de idea? Retira la solicitud con el enlace de este correo.',
   'mail.notBooked.subject': 'Sin reservar: {title}',
@@ -50,9 +53,12 @@ export const emails: Same<typeof source> = {
   'mail.reason': 'Motivo: {reason}',
   'mail.notBooked': 'No está reservada.',
   'mail.notBookedAgain': 'No está reservada. Si quieres, puedes elegir otra hora.',
-  'mail.toPay.subject': 'Aprobada: paga para confirmar {title}',
+  'mail.toPay.subject': 'Aceptada: paga para confirmar {title}',
   'mail.toPay': 'Buenas noticias: tu {@host} ha aceptado tu solicitud. La reserva queda hecha cuando pagues. Paga con el enlace de este correo.',
   'mail.payBy': 'Paga antes de esta hora: {when}. Después, el horario vuelve a quedar libre para otras personas.',
+  'mail.payPrice': 'Importe a pagar: {amount}',
+  'mail.payRemind.subject': 'Falta el pago: {title}',
+  'mail.payRemind': 'Tu solicitud ha sido aceptada, pero aún no se ha pagado, así que no está reservada. Paga con el enlace de este correo.',
   'mail.notPaid': 'Tu {@host} aceptó tu solicitud de {title} ({when}), pero no se pagó a tiempo.',
 
   'mail.cancelled.subject': 'Cancelada: {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'Tu reserva: {title}',
   'mail.linkAgain': 'Aquí tienes otra vez el enlace de tu reserva.',
+  'mail.recording.subject': 'La grabación de {title} está lista',
+  'mail.recording': 'La grabación de tu reunión {title} del {when} está lista para ver.',
   'mail.find.subject': {one: 'El enlace de tu reserva', many: 'Los enlaces de tus reservas', other: 'Los enlaces de tus reservas'},
   'mail.find': {
     one: 'Pediste el enlace de tu reserva. Ábrelo para verla y cambiarla.',

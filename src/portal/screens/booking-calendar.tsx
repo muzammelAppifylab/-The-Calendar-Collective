@@ -20,6 +20,8 @@ const STEP_LABELS: Record<CalendarMode, string> = {
 };
 /** Chips a month cell shows before "+N more". */
 const MONTH_CHIPS = 3;
+/** More hours than this scroll inside the grid (its height in bookings-calendar.css). */
+const GRID_HOURS = 12;
 /** Shorter than this: a one-line chip in the time grid. */
 const COMPACT_MIN = 45;
 /** The least a booking takes in the time grid, so its one line can be read; what starts within it goes beside it. */
@@ -87,6 +89,13 @@ export function BookingCalendar({tz, onOpen}: {tz: string; onOpen: (id: number) 
     setAnchor(day);
     setMode('day');
   };
+  const has = (status: string) => items.some(b => BOOKING_STATUS[b.status]?.data === status);
+  const hints = [
+    `Times in ${tz.replaceAll('_', ' ')}.`,
+    has('pending') && 'Dashed: not confirmed yet.',
+    has('no-show') && 'Crossed out: no-show.',
+    mode !== 'month' && items.some(b => b.canMove) && 'Drag a booking to move it (on a touch screen, hold it first), or open it and choose Move.',
+  ].filter(Boolean);
   const inView = items.filter(b => mode !== 'month' || new Date(b.startsAt).getMonth() === anchor.getMonth()).length;
 
   return (
@@ -121,7 +130,7 @@ export function BookingCalendar({tz, onOpen}: {tz: string; onOpen: (id: number) 
 
       {query.data?.truncated && (
         <Notice tone="warning" title="Too many bookings to show at once">
-          Only the first 500 are on the calendar. Switch to Week or Day, or use the list.
+          Only the first 500 are on the calendar. {mode === 'month' ? 'Switch to Week or Day, or use the list.' : 'The list has them all.'}
         </Notice>
       )}
 
@@ -132,11 +141,9 @@ export function BookingCalendar({tz, onOpen}: {tz: string; onOpen: (id: number) 
       ) : mode === 'month' ? (
         <MonthGrid days={days} anchor={anchor} todayKey={todayKey} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} />
       ) : (
-        <>
-          <TimeGrid days={days} todayKey={todayKey} now={now} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} single={mode === 'day'} range={{...range, tz}} />
-          {items.some(b => b.canMove) && <p className="cal-hint">Drag a booking to move it (on a touch screen, hold it first), or open it and choose Move.</p>}
-        </>
+        <TimeGrid days={days} todayKey={todayKey} now={now} byDay={byDay} onOpen={onOpen} onOpenDay={openDay} single={mode === 'day'} range={{...range, tz}} />
       )}
+      {query.data && <p className="cal-hint">{hints.join(' ')}</p>}
       {query.error && query.data && <ErrorNote error={query.error} />}
     </section>
   );
@@ -321,7 +328,7 @@ function TimeGrid({
   const {dragged, onPointerDown} = useBookingDrag({body, startHour, endHour, range});
 
   return (
-    <div className="cal-time" data-days={days.length}>
+    <div className="cal-time" data-days={days.length} data-scrolls={hours.length > GRID_HOURS || undefined}>
       <div className="cal-time-head">
         <span className="cal-gutter-head" aria-hidden="true" />
         {days.map(day => {

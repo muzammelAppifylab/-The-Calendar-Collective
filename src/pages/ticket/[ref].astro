@@ -20,6 +20,7 @@ import {codeText, eventHour, eventWhen, type LostReason, placeText, type TicketP
 import {formatMoney} from '../../lib/format';
 import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
+import {mapsLink} from '../../lib/map-pin';
 import type {Money} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
@@ -106,7 +107,7 @@ const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
             <h2 class="ev-ticket-title">{event!.title}</h2>
             <dl class="ev-ticket-facts">
               <div><dt>{t('word.when')}</dt><dd>{t('when.zone', {when: eventWhen(event!.startsAt, event!.endsAt, event!.timezone, t), zone: zoneText(event!.timezone, t)})}</dd></div>
-              <div><dt>{t('word.where')}</dt><dd><bdi>{placeText(event!.place, t)}</bdi></dd></div>
+              <div><dt>{t('word.where')}</dt><dd><bdi>{placeText(event!.place, t)}</bdi>{event!.place.kind === 'ADDRESS' && event!.place.text && !lost && <> <a class="ev-map" href={mapsLink(event!.place.text)} target="_blank" rel="noopener noreferrer">{t('map.open')}</a></>}</dd></div>
               <div><dt>{t('ticket.label')}</dt><dd>{ticket.quantity} × {ticket.ticket}</dd></div>
               <div><dt>{t('ticket.name')}</dt><dd>{ticket.name}</dd></div>
             </dl>

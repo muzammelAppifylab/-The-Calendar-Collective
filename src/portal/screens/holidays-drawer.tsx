@@ -53,7 +53,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
     onSuccess: ({added}) => {
       const days = added === 1 ? '1 day' : `${added} days`;
       if (everywhere) {
-        toast.success(added ? `${days} off added to all your schedules.` : 'Those days were already in your schedules.');
+        toast.success(added ? `${days} off added to all schedules.` : 'Those days were already in the schedules.');
         onClose();
         return;
       }
@@ -105,7 +105,7 @@ export function HolidaysDrawer({open, schedules, onClose}: {open: boolean; sched
       onClose={close}
       dismissible={!save.isPending}
       title="Add public holidays"
-      description="The days you tick become days off in your schedules. You can change or remove each of them there later. Services with their own custom hours are not changed."
+      description="The days you tick become days off in the schedules, where you can change them later. Appointments with their own custom hours are not changed."
       onSubmit={event => {
         event.preventDefault();
         if (chosen.length && !tooMany) save.mutate(chosen);

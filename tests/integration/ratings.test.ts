@@ -52,6 +52,23 @@ describe.skipIf(!DATABASE_URL)('ratings (integration, real Postgres)', () => {
   const lowMails = () => emails.filter(e => e.subject?.startsWith('A low rating'));
   const rule = () => db.notificationRule.findFirst({where: {askRating: true}, select: {id: true, active: true, trigger: true, offsetMin: true, recipient: true}});
 
+  it('is offered in "Your bookings" once the visit is over, only while ratings are on', async () => {
+    const maria = await signedIn(app, 'maria10@example.test', undefined, '203.0.113.9');
+    const mine = async (when: string) => ((await maria.get(`/site-api/bookings/mine?when=${when}`)).json.items as {id: number; rate?: unknown; calendar?: unknown}[])[0];
+    const id = await book(10);
+    expect((await set({ratingsEnabled: true})).status).toBe(200);
+    const ahead = await mine('upcoming');
+    expect(ahead).toMatchObject({id, calendar: {title: expect.any(String)}});
+    expect(ahead).not.toHaveProperty('rate');
+    await ended(id);
+    expect(await mine('past')).toMatchObject({id, rate: {path: await ratePath(id), stars: null}});
+    expect(await mine('past')).not.toHaveProperty('calendar');
+    expect((await rate(id, 4)).status).toBe(200);
+    expect(await mine('past')).toMatchObject({rate: {stars: 4}});
+    expect((await set({ratingsEnabled: false})).status).toBe(200);
+    expect(await mine('past')).not.toHaveProperty('rate');
+  });
+
   it('off: no email, no page, nothing on the booking page; only who may change settings turns it on', async () => {
     const id = await visited();
     expect((await guest().get(await api(id))).status).toBe(404);
@@ -250,7 +267,7 @@ describe.skipIf(!DATABASE_URL)('ratings (integration, real Postgres)', () => {
     expect(all).toMatchObject({average: 3.5, count: 2, low: 1});
     expect([all.services.length, all.hosts.length]).toEqual([2, 2]);
     const hostId = await userId('host@example.test');
-    expect((await host.get('/site-api/analytics/ratings')).json.ratings).toMatchObject({average: 2, count: 1, services: [{name: 'Massage', average: 2, count: 1}], hosts: [{id: hostId, average: 2, count: 1}]});
+    expect((await host.get('/site-api/analytics/ratings')).json.ratings).toMatchObject({average: 2, count: 1, services: [{name: 'Massage', average: 2, count: 1}], hosts: [{id: hostId, average: 2, count: 1}], said: [{id: mine, stars: 2, comment: 'Too cold', service: 'Massage'}]});
     expect((await host.get(`/site-api/analytics/ratings?hostId=${hostId + 100}`)).status).toBe(404);
     expect((await owner.get(`/site-api/analytics/ratings?hostId=${hostId}`)).json.ratings).toMatchObject({count: 1});
     const member = await signedIn(app, 'member@example.test', undefined, '203.0.113.9');

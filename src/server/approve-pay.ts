@@ -7,7 +7,7 @@ import {ezypayGateways, inCurrentMode} from '../platform/payment-providers';
 import {createCheckout, getCheckout, listGateways} from '../platform/payments';
 import type {Viewer} from '../platform/types';
 import {dueOf} from './booking-money';
-import {claimCookie} from './claims';
+import {backCookie, backPath, claimCookie} from './claims';
 import {answerIn} from './client-language';
 import {confirmPaidBooking} from './payments-hooks';
 import {bookingCheckoutId, checkoutSelect, confirmProviderCheckout, type ProviderPriceRow, startProviderCheckout} from './payments/provider-checkout';
@@ -50,9 +50,9 @@ const priceOf = {id: true, provider: true, mode: true, providerPriceId: true, am
 
 /**
  * The checkout of an approved booking: the one that is open, or a new one for the price written on it. `hash`: of
- * the link in the client's emails. `paid`: there is nothing left to pay.
+ * `token`, the link in the client's emails. `paid`: there is nothing left to pay.
  */
-export async function payApproved(c: Context, db: PrismaClient, hash: string, viewer: Viewer, asked: string | null): Promise<Response> {
+export async function payApproved(c: Context, db: PrismaClient, token: string, hash: string, viewer: Viewer, asked: string | null): Promise<Response> {
   const t = answerIn(c);
   const read = () => db.booking.findUnique({where: {manageTokenHash: hash}, select: paySelect});
   let row = await read();
@@ -68,13 +68,15 @@ export async function payApproved(c: Context, db: PrismaClient, hash: string, vi
   }
   const {id, priceKey, userId, appointment} = row as typeof row & {priceKey: string};
   const {origin} = new URL(c.req.url);
-  const cancelPath = `/book/${appointment.slug}/`;
+  // Leaving the payment leads back to this request. Its link is never told to the provider: this browser keeps it (claims.ts).
+  const cancelPath = backPath(id);
   const failed = (status: number) => c.json(problem('checkout_failed', t('err.checkout')), status === 422 ? 422 : status === 0 ? 503 : 502);
 
   const claim = async () => {
     // A guest is known by a claim on the page after paying, as when they book.
     const cookie = userId === null ? await claimCookie(c.req.url, id) : null;
     if (cookie) c.header('Set-Cookie', cookie, {append: true});
+    c.header('Set-Cookie', backCookie(c.req.url, id, token), {append: true});
   };
   const atProvider = async (price: ProviderPriceRow, gateway: string | null) => {
     const started = await startProviderCheckout(db, {bookingId: id, userId, price, origin, cancelPath, gateway});

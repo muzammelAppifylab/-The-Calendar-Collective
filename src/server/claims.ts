@@ -21,6 +21,20 @@ export async function claimCookie(requestUrl: string, bookingId: number): Promis
   return `${NAME}=${bookingId}.${token}; Path=/; Max-Age=${2 * HOUR}; HttpOnly; SameSite=Lax${secure}`;
 }
 
+/**
+ * The way back from the payment of an approved booking (approve-pay.ts). Its page's address is a secret, so a provider is
+ * given `backPath`, and the browser that pressed Pay on that page keeps the link itself, in an http-only cookie sent there only.
+ */
+const BACK = 'bk_back';
+export const backPath = (bookingId: number) => `/site-api/bookings/pay-back/${bookingId}`;
+export const backCookie = (requestUrl: string, bookingId: number, token: string) =>
+  `${BACK}=${bookingId}.${token}; Path=/site-api/bookings/pay-back; Max-Age=${4 * HOUR}; HttpOnly; SameSite=Lax${new URL(requestUrl).protocol === 'https:' ? '; Secure' : ''}`;
+/** The link this browser kept for that booking, or null. */
+export function keptBack(c: Context, bookingId: number): string | null {
+  const match = new RegExp(`(?:^|;\\s*)${BACK}=(\\d{1,10})\\.([A-Za-z0-9_-]{43})(?:;|$)`).exec(c.req.header('cookie') ?? '');
+  return match && Number(match[1]) === bookingId ? match[2]! : null;
+}
+
 /** The booking this browser may claim, or null. */
 export async function claimedBooking(c: Context): Promise<number | null> {
   if (!config.jwtSecret) return null;

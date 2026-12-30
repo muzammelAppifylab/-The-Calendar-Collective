@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'আপনার মেম্বারশিপে অন্তর্ভুক্ত।',
 
   'mail.where': 'কোথায়: {place}',
+  'mail.map': 'ম্যাপে খুলুন: {link}',
   'mail.whereAsk': 'কোথায়: সরাসরি (জায়গাটি আপনার {@host} জানাবেন)।',
   'mail.callHost': 'ফোন: আপনার {@host}কে {number} নম্বরে কল করুন।',
   'mail.hostCallsOn': 'ফোন: আপনার {@host} আপনার {digits} দিয়ে শেষ হওয়া নম্বরে কল করবেন।',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'নিশ্চিত হয়েছে: {title}',
   'mail.confirmed': 'আপনার বুকিং নিশ্চিত হয়েছে।',
+  'mail.confirmed.list': 'আপনি অপেক্ষমাণ তালিকায় ছিলেন, তাই আমরা আপনার জন্য এই সময়টি বেছে দিয়েছি।',
   'mail.calendar': 'আপনার ক্যালেন্ডারে যোগ করুন (Apple, Outlook)',
   'mail.change.both': 'বাতিল করতে বা সময় বদলাতে চান? এই ইমেইলের লিংক ব্যবহার করুন ({window})।',
   'mail.change.cancel': 'বাতিল করতে চান? এই ইমেইলের লিংক ব্যবহার করুন ({window})।',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'অনুরোধ পাঠানো হয়েছে: {title}',
   'mail.requested': 'আপনার অনুরোধ আপনার {@host}-এর কাছে পৌঁছেছে। এখনো বুকিং হয়নি: তিনি উত্তর দিলেই ইমেইল পাবেন।',
+  'mail.requestedPay': 'রাজি হলে টাকা দেওয়ার লিংক পাবেন। টাকা দিলেই বুকিং হয়ে যাবে।',
   'mail.offered': 'আপনার দেওয়া সময়গুলো:',
   'mail.takeBack': 'মত বদলেছেন? এই ইমেইলের লিংক দিয়ে অনুরোধটি ফিরিয়ে নিন।',
   'mail.notBooked.subject': 'বুকিং হয়নি: {title}',
@@ -53,6 +56,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'অনুমোদিত: {title} নিশ্চিত করতে টাকা দিন',
   'mail.toPay': 'সুখবর: আপনার {@host} অনুরোধটি মেনে নিয়েছেন। টাকা দিলেই বুকিং হয়ে যাবে। এই ইমেইলের লিংক দিয়ে টাকা দিন।',
   'mail.payBy': 'এই সময়ের মধ্যে টাকা দিন: {when}। এরপর সময়টি আবার অন্যদের জন্য খোলা হবে।',
+  'mail.payPrice': 'দিতে হবে: {amount}',
+  'mail.payRemind.subject': 'টাকা দেওয়া বাকি: {title}',
+  'mail.payRemind': 'আপনার অনুরোধ অনুমোদিত হয়েছে, কিন্তু এখনো টাকা দেওয়া হয়নি, তাই বুকিং হয়নি। এই ইমেইলের লিংক দিয়ে টাকা দিন।',
   'mail.notPaid': 'আপনার {@host} অনুরোধটি মেনে নিয়েছিলেন, কিন্তু সময়মতো টাকা দেওয়া হয়নি: {title}, {when}।',
 
   'mail.cancelled.subject': 'বাতিল হয়েছে: {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'আপনার বুকিং: {title}',
   'mail.linkAgain': 'আপনার বুকিংয়ের লিংকটি আবার দেওয়া হলো।',
+  'mail.recording.subject': 'রেকর্ডিং তৈরি: {title}',
+  'mail.recording': '{when} তারিখের আপনার মিটিং {title}-এর রেকর্ডিং এখন দেখা যাবে।',
   'mail.find.subject': {one: 'আপনার বুকিংয়ের লিংক', other: 'আপনার বুকিংগুলোর লিংক'},
   'mail.find': {one: 'আপনি আপনার বুকিংয়ের লিংক চেয়েছিলেন। বুকিং দেখতে ও বদলাতে লিংকটি খুলুন।', other: 'আপনি আপনার বুকিংগুলোর লিংক চেয়েছিলেন। কোনো বুকিং দেখতে ও বদলাতে তার লিংকটি খুলুন।'},
   'mail.ignore': 'আপনি এটি না চেয়ে থাকলে এই ইমেইল উপেক্ষা করতে পারেন।',

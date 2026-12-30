@@ -20,7 +20,7 @@ export function CorrectEmail({booking: b, onClose}: {booking: BookingAdminRow; o
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['bookings']});
       void queryClient.invalidateQueries({queryKey: ['contacts']});
-      toast.success(`Saved. The confirmation is on its way to ${email.trim()}.`);
+      toast.success(`Saved. The ${b.payUntil ? 'link to pay' : 'confirmation'} is on its way to ${email.trim()}.`);
       onClose();
     },
     onError: failure => setError(failure instanceof ApiError ? failure.fields.email : undefined),
@@ -54,7 +54,7 @@ export function CorrectEmail({booking: b, onClose}: {booking: BookingAdminRow; o
           id="correct-email"
           label="Client’s email"
           error={error}
-          hint={b.invitee.email ? 'The confirmation is sent again here. The link in the first email stops working.' : 'The confirmation is sent here, with the link to change the booking.'}>
+          hint={b.payUntil ? `The link to pay is sent here.${b.invitee.email ? ' The link in the first email stops working.' : ''}` : b.invitee.email ? 'The confirmation is sent again here. The link in the first email stops working.' : 'The confirmation is sent here, with the link to change the booking.'}>
           <input
             id="correct-email"
             type="email"

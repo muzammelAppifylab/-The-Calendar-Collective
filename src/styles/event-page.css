@@ -2,6 +2,15 @@
  * The pages of events: `/events/`, `/events/<slug>/`, `/ticket/<ref>/`. Import AFTER booking.css, book-page.css and
  * host-page.css, on those pages only. Tokens only, no hex.
  */
+/* The list of events: plain cards, the same border all round. */
+.ev-list .host-link {
+  border-inline-start: 1px solid var(--line);
+}
+
+.ev-list .host-link:hover {
+  border-inline-start-color: var(--line-strong);
+}
+
 .ev-thumb {
   display: block;
   width: 100%;
@@ -34,6 +43,12 @@
   flex: none;
   margin-top: 0.2em;
   color: var(--muted);
+}
+
+/* "Open in maps", after the address. */
+.ev-map {
+  font-size: 0.875rem;
+  white-space: nowrap;
 }
 
 .ev-facts .ev-local {
@@ -116,7 +131,6 @@
 .ev-text {
   margin: var(--space-3) 0 0;
   max-width: 65ch;
-  white-space: pre-line;
   overflow-wrap: anywhere;
 }
 
@@ -135,7 +149,7 @@
 
 .ev-programme li {
   display: grid;
-  grid-template-columns: 4rem minmax(0, 1fr);
+  grid-template-columns: 5rem minmax(0, 1fr);
   gap: var(--space-3);
   padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
@@ -146,6 +160,7 @@
 }
 
 .ev-programme time {
+  white-space: nowrap;
   color: var(--muted);
 }
 

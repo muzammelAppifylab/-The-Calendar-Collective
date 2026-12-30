@@ -18,6 +18,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'Comprise dans votre abonnement.',
 
   'mail.where': 'Où : {place}',
+  'mail.map': 'Ouvrir dans une carte : {link}',
   'mail.whereAsk': 'Où : en personne (votre {@host} vous indiquera le lieu).',
   'mail.callHost': 'Téléphone : appelez votre {@host} au {number}.',
   'mail.hostCallsOn': 'Téléphone : votre {@host} vous appelle à votre numéro se terminant par {digits}.',
@@ -29,6 +30,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'Confirmée : {title}',
   'mail.confirmed': 'Votre réservation est confirmée.',
+  'mail.confirmed.list': 'Nous avons choisi ce créneau pour vous, car vous étiez sur la liste d’attente.',
   'mail.calendar': 'Ajouter à votre calendrier (Apple, Outlook)',
   'mail.change.both': 'Besoin d’annuler ou de changer d’horaire ? Utilisez le lien de cet e-mail ({window}).',
   'mail.change.cancel': 'Besoin d’annuler ? Utilisez le lien de cet e-mail ({window}).',
@@ -40,6 +42,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'Demande envoyée : {title}',
   'mail.requested': 'Votre {@host} a reçu votre demande. Ce n’est pas encore réservé : vous recevrez un e-mail dès sa réponse.',
+  'mail.requestedPay': 'Si la réponse est oui, vous recevrez un lien pour payer. La réservation sera faite dès votre paiement.',
   'mail.offered': 'Créneaux que vous avez proposés :',
   'mail.takeBack': 'Vous avez changé d’avis ? Retirez la demande avec le lien de cet e-mail.',
   'mail.notBooked.subject': 'Non réservé : {title}',
@@ -53,6 +56,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'Acceptée : payez pour confirmer {title}',
   'mail.toPay': 'Bonne nouvelle : votre {@host} a accepté votre demande. La réservation sera faite dès votre paiement. Payez avec le lien de cet e-mail.',
   'mail.payBy': 'Payez avant cette heure : {when}. Ensuite, le créneau sera de nouveau libre pour les autres.',
+  'mail.payPrice': 'À payer : {amount}',
+  'mail.payRemind.subject': 'Reste à payer : {title}',
+  'mail.payRemind': 'Votre demande est acceptée, mais pas encore payée : ce n’est donc pas réservé. Payez avec le lien de cet e-mail.',
   'mail.notPaid': 'Votre {@host} a accepté votre demande pour {title} le {when}, mais elle n’a pas été payée à temps.',
 
   'mail.cancelled.subject': 'Annulée : {title}',
@@ -103,6 +109,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'Votre réservation : {title}',
   'mail.linkAgain': 'Voici à nouveau le lien vers votre réservation.',
+  'mail.recording.subject': 'L’enregistrement de {title} est prêt',
+  'mail.recording': 'L’enregistrement de votre réunion {title} du {when} est prêt à être visionné.',
   'mail.find.subject': {one: 'Le lien vers votre réservation', many: 'Les liens vers vos réservations', other: 'Les liens vers vos réservations'},
   'mail.find': {
     one: 'Vous avez demandé le lien vers votre réservation. Ouvrez-le pour la voir et la modifier.',

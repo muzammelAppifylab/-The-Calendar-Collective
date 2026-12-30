@@ -1,0 +1,246 @@
+---
+/**
+ * `/memberships/`: the memberships on sale (the monthly and yearly prices of the site's built-in payments) and the signed-in
+ * client's own, with Cancel. A 404 with the way to book when none is on sale and they have none. Joining needs an account, so the membership has an
+ * owner; the button is the site's own checkout (`POST /site-api/checkout`), and only what the payments say is "joined"
+ * (`GET /site-api/checkout/:id`, which records it too).
+ *
+ * `?plans=key,key`: only these. `?next=/book/…`: the page of this site to go on to after joining (`joinPath`, src/lib/members.ts).
+ */
+import '../../styles/booking.css';
+import '../../styles/book-page.css';
+import '../../styles/host-page.css';
+
+import ContactLine from '../../components/booking/ContactLine.astro';
+import BuyButton from '../../components/payments/BuyButton.astro';
+import Base from '../../layouts/Base.astro';
+import type {BookingSettings} from '../../lib/booking';
+import {themeAttr} from '../../lib/booking-page';
+import {formatDate, formatMoney} from '../../lib/format';
+import {dateTag} from '../../lib/i18n/dates';
+import {cut, SLOT} from '../../lib/i18n/translate';
+import {joinPath, type MembershipOffer, type MembershipService, membershipState, type OwnMembership, pageAfter, shownMemberships} from '../../lib/members';
+import {titleIn} from '../../lib/own-texts';
+import {validText} from '../../lib/sales';
+import {backend, read} from '../../server/backend';
+import {pageLanguage} from '../../server/client-language';
+import {pageContext} from '../../server/page';
+
+export const prerender = false;
+
+type Payment = {checkout: {status: 'open' | 'paid' | 'failed' | 'expired'; price: string; amountCents: number; currency: string}; booking: unknown};
+
+const q = Astro.url.searchParams;
+const checkout = q.get('checkout') ?? '';
+const next = pageAfter(q.get('next'));
+const wanted = (q.get('plans') ?? '').split(',').filter(Boolean).slice(0, 10);
+const api = backend(Astro.request);
+const {site, viewer} = await pageContext(Astro.request, Astro.response);
+const signedIn = viewer.state === 'user';
+// The payment first: a membership paid for just now is in "yours" below.
+const asked = checkout ? await read<Payment>(api.checkout[':id'].$get({param: {id: checkout}})).catch(() => null) : null;
+const payment = asked && !asked.booking ? asked.checkout : null;
+const [offers, own, settings] = await Promise.all([
+  read<{ready: boolean; items: MembershipOffer[]}>(api.memberships.plans.$get()).catch(() => null),
+  signedIn ? read<{memberships: OwnMembership[]}>(api.memberships.$get()).catch(() => null) : Promise.resolve(null),
+  read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
+]);
+const contact = settings?.settings;
+const mine = shownMemberships(own?.memberships ?? []);
+const all = offers?.items ?? [];
+const items = wanted.length ? all.filter(p => wanted.includes(p.key)) : all;
+/** The ones asked for aren't sold (any more). */
+const gone = wanted.length > 0 && !items.length;
+const missing = Boolean(offers) && !all.length && !mine.length && !payment;
+const down = !offers && !mine.length && !payment;
+if (missing || down) {
+  Astro.response.status = missing ? 404 : 503;
+  if (down) Astro.response.headers.set('Retry-After', '60');
+}
+const language = pageLanguage(Astro.request, contact, null, ['form', 'checkout']);
+const {t} = language;
+const money = (p: {amountCents: number; currency: string}) => formatMoney(p.amountCents, p.currency, dateTag(t));
+const day = (at: string | null) => formatDate(at, dateTag(t));
+const every = (p: MembershipOffer) =>
+  p.intervalCount > 1 ? t('members.every', {amount: money(p), length: validText(p.interval === 'year' ? p.intervalCount * 12 : p.intervalCount, 'MONTHS', t)}) : t(p.interval === 'year' ? 'members.year' : 'members.month', {amount: money(p)});
+const nameOf = (key: string) => all.find(p => p.key === key)?.name ?? t('members.one');
+/** One that renews already is not sold to them again. */
+const holds = (key: string) => mine.some(m => m.priceKey === key && ['active', 'trial', 'late'].includes(membershipState(m)));
+const joined = payment?.status === 'paid' && mine.some(m => m.priceKey === payment.price && membershipState(m) !== 'ended');
+const STATE = {active: t('members.state.active'), trial: t('members.state.trial'), late: t('members.state.late'), ending: t('members.state.ending'), ended: t('members.state.ended')};
+const about = (m: OwnMembership): string => {
+  const state = membershipState(m);
+  const until = day(m.accessEndsAt ?? m.currentPeriodEnd);
+  if (state === 'late') return t('members.late');
+  if (!until) return '';
+  return state === 'active' ? t('outcome.renews', {date: until}) : state === 'trial' ? t('members.trialEnds', {date: until}) : t(state === 'ending' ? 'members.ends' : 'members.ended', {date: until});
+};
+const lines = (p: MembershipOffer): {parts: string[]; services: MembershipService[]}[] =>
+  [
+    {parts: cut(t('members.includes', {services: SLOT})), services: p.includes},
+    {parts: cut(t('members.opens', {services: SLOT})), services: p.opens},
+  ].filter(l => l.services.length);
+const here = joinPath(wanted, next);
+const back = joinPath([], next);
+const loginHref = `/account/login/?next=${encodeURIComponent(here)}`;
+const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
+---
+
+<Base
+  site={site}
+  viewer={viewer}
+  title={missing ? t('members.none') : t('members.title')}
+  description={t('members.text')}
+  noindex={!items.length || Boolean(checkout) || Boolean(next) || wanted.length > 0}
+  privacyUrl={contact?.privacyUrl}
+  bare={!language.plain}
+  language={language}
+  theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent}>
+  <main id="main" tabindex="-1" class="book-page host-page">
+    <div class="wrap">
+      <div class="book-panel host-panel">
+        <header>
+          <h1 class="host-name">{missing ? t('members.none') : down ? t('page.unavailable') : t('members.title')}</h1>
+          <p class="host-zone">
+            {missing ? t('packs.noneText') : down ? t('page.ourSide') : t('members.text')}
+          </p>
+        </header>
+        {(missing || down) && (
+          <p>
+            <a class="button" href="/services/">
+              {t('services.title')}
+            </a>
+          </p>
+        )}
+
+        {payment?.status === 'paid' && (
+          <div class="notice" role="status">
+            {joined ? t('members.joined') : t('outcome.paid', {amount: money(payment)})}
+            {!signedIn && <> {t('member.freeSignIn')} <a href={loginHref}>{t('form.signIn')}</a></>}
+          </div>
+        )}
+        {payment?.status === 'open' && (
+          <p class="notice" role="status" data-member-waiting={checkout}>
+            {t('sale.wait')}
+          </p>
+        )}
+        {(payment?.status === 'failed' || payment?.status === 'expired') && (
+          <p class="notice notice-error" role="alert">
+            {t('sale.again')}
+          </p>
+        )}
+        {next && signedIn && (joined || mine.some(m => membershipState(m) !== 'ended' && (!wanted.length || wanted.includes(m.priceKey)))) && (
+          <p>
+            <a class="button button-lg" href={next}>
+              {t('members.next')}
+            </a>
+          </p>
+        )}
+
+        {mine.length > 0 && (
+          <section aria-labelledby="mine-title">
+            <h2 id="mine-title" class="bk-step-title">
+              {t('members.yours')}
+            </h2>
+            <ul class="host-list">
+              {mine.map(m => (
+                <li class="host-item">
+                  <div class="host-link">
+                    <span class="host-item-head">
+                      <span class="host-item-title">{nameOf(m.priceKey)}</span>
+                      <span class="type-chip">{STATE[membershipState(m)]}</span>
+                    </span>
+                    {about(m) && <span class="host-item-desc">{about(m)}</span>}
+                    {['active', 'trial', 'late'].includes(membershipState(m)) && (
+                      <details>
+                        <summary>{t('members.cancel')}</summary>
+                        <form data-cancel-membership={`/site-api/memberships/${encodeURIComponent(m.subscriptionId)}/cancel`} data-pending={t('members.cancelling')} data-back={here} novalidate>
+                          <p>{t('members.cancelText')}</p>
+                          <p class="notice notice-error" data-form-status role="alert" hidden></p>
+                          <button class="button button-danger" type="submit">
+                            {t('members.cancelYes')}
+                          </button>
+                        </form>
+                      </details>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        {gone && !missing && !down && <p class="notice">{t('members.gone')}</p>}
+        {items.length > 0 && (
+          <section aria-labelledby="offers-title">
+            <h2 id="offers-title" class:list={[mine.length ? 'bk-step-title' : 'visually-hidden']}>
+              {t('packs.onSale')}
+            </h2>
+            {!offers!.ready && <p class="notice">{t('members.notReady')}</p>}
+            {offers!.ready && !signedIn && (
+              <p class="host-item-desc">
+                {t('members.account')} <a href={registerHref}>{t('form.createAccount')}</a>
+              </p>
+            )}
+            <ul class="host-list">
+              {items.map(p => (
+                <li class="host-item">
+                  <div class="host-link">
+                    <span class="host-item-head">
+                      <span class="host-item-title">{p.name}</span>
+                      <span class="type-chip num">{every(p)}</span>
+                    </span>
+                    {p.trialDays > 0 && (
+                      <span class="host-item-facts">
+                        <span>{t('members.trial', {length: validText(p.trialDays, 'DAYS', t)})}</span>
+                      </span>
+                    )}
+                    {p.description && <span class="host-item-desc">{p.description}</span>}
+                    {lines(p).map(l => (
+                      <p class="host-item-desc">
+                        {l.parts[0]}
+                        {l.services.map((s, i) => (
+                          <>
+                            {i > 0 && t('comma')}
+                            <a href={`/book/${encodeURIComponent(s.slug)}/`}>{titleIn(s, language.lang)}</a>
+                          </>
+                        ))}
+                        {l.parts[1]}
+                      </p>
+                    ))}
+                    {holds(p.key) ? (
+                      <p class="host-item-desc">{t('err.member.have')}</p>
+                    ) : !offers!.ready ? null : signedIn ? (
+                      <BuyButton price={p.key} label={t('members.join', {name: p.name})} pendingLabel={t('book.opening')} successPath={back} cancelPath={here} />
+                    ) : (
+                      <a class="button" href={loginHref}>
+                        {t('members.signIn')}
+                      </a>
+                    )}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {!offers && !down && <p class="notice">{t('members.notReady')}</p>}
+        {wanted.length > 0 && items.length < all.length && (
+          <p>
+            <a href={back}>{t('members.all')}</a>
+          </p>
+        )}
+        <ContactLine contact={contact} t={t} />
+      </div>
+    </div>
+  </main>
+</Base>
+
+<script>
+  import {awaitMembership, bindMembershipCancel} from '../../lib/membership-flow';
+
+  document.addEventListener('astro:page-load', () => {
+    bindMembershipCancel();
+    const waiting = document.querySelector<HTMLElement>('[data-member-waiting]');
+    if (waiting) awaitMembership(waiting.dataset.memberWaiting!);
+  });
+</script>

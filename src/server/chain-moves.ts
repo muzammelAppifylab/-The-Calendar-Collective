@@ -7,6 +7,8 @@ import {english} from './client-language';
 import {hostKeyOf, isPooled, type LiveAppointment, loadBookableAppointment} from './routes/appointments';
 import {minutesOf, moveIfFree, Refused, viewSelect, type ViewRow} from './routes/bookings';
 import type {ComputedSlot} from './slots';
+import type {Who} from './reach';
+import {keptAmong, type KeptFor} from './waitlist';
 
 /**
  * Services booked back to back move together: a new time for one is a new time for all that are still to come, the same
@@ -75,6 +77,24 @@ export async function chainMoveSlots(db: PrismaClient, chain: Chain, range: {sta
     const start = new Date(s.start.getTime() + offsetMin * MINUTE);
     return {start, end: new Date(start.getTime() + durationMin * MINUTE), remaining: 1};
   });
+}
+
+/** Which of `starts` (times of the booking somebody is moving) would take a time kept for somebody on a waiting list, whichever of the services needs it. */
+export async function keptByChain(db: PrismaClient, chain: Chain, starts: readonly Date[], who: Who, now: Date): Promise<Map<number, KeptFor>> {
+  const from = chain.links[chain.at]!.offsetMin;
+  const each = await Promise.all(
+    chain.links.map(async (l, i) => {
+      const shift = (l.offsetMin - from) * MINUTE;
+      const kept = await keptAmong(db, l.a, starts.map(s => new Date(s.getTime() + shift)), l.durationMin, who, now, {except: chain.parts[i]!.id});
+      return [...kept].map(([at, k]) => [at - shift, k] as const);
+    })
+  );
+  const out = new Map<number, KeptFor>();
+  for (const [at, k] of each.flat()) {
+    const was = out.get(at);
+    out.set(at, was ? {...was, ids: [...new Set([...was.ids, ...k.ids])]} : k);
+  }
+  return out;
 }
 
 /**

@@ -8,7 +8,8 @@ export type ContactAction =
   | {kind: 'list_add'; listId: number}
   | {kind: 'list_remove'; listId: number}
   /** Under the host's own "To do", `days` after the automation runs. */
-  | {kind: 'reminder'; days: number; text: string}
+  /** `byEmail`: when it is due, also to the host's own address. */
+  | {kind: 'reminder'; days: number; text: string; byEmail?: true}
   | {kind: 'deal'; stageId: number};
 export type ContactActionKind = ContactAction['kind'];
 
@@ -41,7 +42,8 @@ export function parseContactAction(raw: unknown): {action: ContactAction} | {fie
       else if (text.length > CONTACT_LIMITS.reminder) fields.text = `Keep it to ${CONTACT_LIMITS.reminder} characters.`;
       const days = typeof v.days === 'number' && Number.isSafeInteger(v.days) && v.days >= 0 && v.days <= ACTION_DAYS_MAX ? v.days : null;
       if (days === null) fields.days = `Give 0 to ${ACTION_DAYS_MAX} days.`;
-      return days === null || fields.text ? {fields} : {action: {kind: 'reminder', days, text}};
+      if (v.byEmail !== undefined && typeof v.byEmail !== 'boolean') fields.byEmail = 'Choose on or off.';
+      return days === null || Object.keys(fields).length ? {fields} : {action: {kind: 'reminder', days, text, ...(v.byEmail ? {byEmail: true as const} : {})}};
     }
     case 'deal': {
       const stageId = idOf(v.stageId);
@@ -50,6 +52,14 @@ export function parseContactAction(raw: unknown): {action: ContactAction} | {fie
     default:
       return {fields: {action: 'Choose what to change.'}};
   }
+}
+
+/** Why it does nothing now, or null: it works, or it isn't known here (`setup` left out). */
+export function whyNothing(action: ContactAction, setup: {lists: readonly NamedItem[]; deals: {on: boolean; stages: readonly NamedItem[]}} | undefined): string | null {
+  if (!setup || action.kind === 'reminder') return null;
+  if (action.kind !== 'deal') return setup.lists.some(l => l.id === action.listId) ? null : 'the list is gone';
+  if (!setup.deals.on) return 'deals are off';
+  return setup.deals.stages.some(s => s.id === action.stageId) ? null : 'the stage is gone';
 }
 
 /** `Add to the list “VIP”`. Null `lists` or `stages`: not known here (still loading, or not for this viewer). */
@@ -64,7 +74,7 @@ export function describeContactAction(action: ContactAction, names: {lists: read
     case 'list_remove':
       return `Take off ${named(names.lists, action.listId, 'list')}`;
     case 'reminder':
-      return `Remind the host ${action.days ? `${action.days} day${action.days === 1 ? '' : 's'} later` : 'right away'}: ${action.text}`;
+      return `Remind the host ${action.days ? `${action.days} day${action.days === 1 ? '' : 's'} later` : 'right away'}${action.byEmail ? ', by email too' : ''}: ${action.text}`;
     case 'deal':
       return `Move their deal to ${named(names.stages, action.stageId, 'stage')}`;
   }

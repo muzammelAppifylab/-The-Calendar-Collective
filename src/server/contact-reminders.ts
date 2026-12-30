@@ -33,7 +33,7 @@ export async function sendContactReminders(db: PrismaClient): Promise<number> {
             to: r.email,
             key: `contact-reminder-${r.id}`,
             subject: 'Your reminder',
-            text: 'You asked to be reminded:\n\n{{reminder}}\n\nIt is under “To do” in your contacts.',
+            text: 'Here is your reminder:\n\n{{reminder}}\n\nIt is under “To do” in your contacts.',
             path: '/dashboard/contacts?tab=todo',
             template: {ref: 'contact-reminder', variables: {reminder: r.body}},
           });

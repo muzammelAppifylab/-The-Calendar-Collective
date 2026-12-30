@@ -8,7 +8,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.chosen': 'Ya se ha elegido una hora.',
   'err.poll.over': 'Esta encuesta ya no admite respuestas.',
   'err.poll.changed': 'Las horas han cambiado. Recarga la página y elige de nuevo.',
-  'err.poll.other': 'Alguien ya respondió con esta dirección. Para cambiar esa respuesta, usa el navegador desde el que se envió.',
+  'err.poll.other': 'Alguien ya respondió con esta dirección. Para cambiar esa respuesta, usa su propio enlace o el navegador desde el que se envió.',
   'err.poll.full': 'Esta encuesta ya tiene {max} respuestas, el máximo que admite.',
   'err.poll.one': 'Elige solo una hora.',
   'err.poll.again': 'Recarga la página y responde de nuevo.',
@@ -29,6 +29,7 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Este bono no está a la venta.',
   'err.sale.none': 'No existe ese pago.',
   'err.sale.bought': 'Acabas de comprar este bono. Recarga la página para verlo.',
+  'err.sale.members': 'Este bono es solo para miembros. Hazte miembro primero y luego cómpralo.',
 
   'err.talk.gone': 'Esta página ya no funciona. Vuelve a pedirlo desde la página de reserva.',
   'err.wait.gone': 'Ya no estás en esta lista de espera.',

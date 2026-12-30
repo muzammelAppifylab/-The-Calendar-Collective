@@ -123,6 +123,8 @@ describe.skipIf(!DATABASE_URL)('forms that send people to the right place (integ
       const group = await admin.post('/site-api/groups', {name: 'Sales', slug: 'sales', pageOn: true, members: [{userId: id.sara, isAdmin: false}]});
       const groupId = (group.json.group as {id: number}).id;
       await db.hostProfile.create({data: {userId: id.sara, slug: 'sara'}, select: {userId: true}});
+      const hosts = (await admin.get('/site-api/routing/choices')).json.hosts as {id: number; pageOn: boolean}[];
+      expect([id.sara, id.bob].map(who => hosts.find(h => h.id === who)?.pageOn)).toEqual([true, false]);
       const rule = (over: Record<string, unknown>) => to({conditions: [{question: 0, op: 'is', values: ['Tax']}], toText: '', ...over});
       expect((await put({rules: [rule({to: 'HOST', toId: id.sara}), to({conditions: [{question: 0, op: 'is', values: ['Law']}], to: 'GROUP', toId: groupId, toText: ''})]})).status).toBe(200);
       expect(await sent({Topic: 'Tax'})).toEqual({to: 'PAGE', path: '/u/sara/'});

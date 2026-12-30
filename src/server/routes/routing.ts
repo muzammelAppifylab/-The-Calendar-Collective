@@ -15,6 +15,7 @@ import {can} from '../can';
 import {CSV_BOM, csvRow} from '../csv';
 import {refuseDemo} from '../demo-guard';
 import {hostPeople} from '../host-people';
+import {isPaused} from '../paused';
 import {PERMISSIONS} from '../permissions';
 import {requireReadOr} from '../read-access';
 import {BOOKED, detailOf, formSelect, shownAnswer, toForm, tryForm} from '../routing';
@@ -86,7 +87,7 @@ export function parseRule(raw: unknown, questions: readonly RoutingQuestion[], l
   if (!to) return 'Choose where each rule leads.';
   const place = to === 'SERVICE' || to === 'HOST' || to === 'GROUP';
   const toId = place && typeof v.toId === 'number' ? (idOf(v.toId) ?? null) : null;
-  if (place && !toId) return to === 'SERVICE' ? 'Choose a service.' : to === 'HOST' ? 'Choose a host.' : 'Choose a team.';
+  if (place && !toId) return to === 'SERVICE' ? 'Choose an appointment.' : to === 'HOST' ? 'Choose a host.' : 'Choose a team.';
   let toText = place || typeof v.toText !== 'string' ? '' : v.toText.trim();
   if (to === 'LINK') {
     const url = toText.length <= L.url ? safeHttpsUrl(toText) : null;
@@ -262,16 +263,18 @@ export const routingRoutes = new Hono()
 
   .get('/choices', ...read, async c => {
     const db = c.var.db;
-    const [services, hosts, teams, tags] = await Promise.all([
-      db.appointment.findMany({where: {isTemplate: false, oneOff: false}, select: {id: true, title: true, status: true, assignment: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 500}),
+    const [services, hosts, pages, teams, tags] = await Promise.all([
+      db.appointment.findMany({where: {isTemplate: false, oneOff: false}, select: {id: true, title: true, status: true, assignment: true, paused: true, pausedUntil: true}, orderBy: [{title: 'asc'}, {id: 'asc'}], take: 500}),
       hostPeople(db),
+      db.hostProfile.findMany({where: {pageOn: true, slug: {not: null}}, select: {userId: true}, take: 1000}),
       db.hostGroup.findMany({select: {id: true, name: true, pageOn: true}, orderBy: {name: 'asc'}, take: 50}),
       db.hostTag.findMany({select: {id: true, kind: true, name: true}, orderBy: [{kind: 'asc'}, {name: 'asc'}], take: 200}),
     ]);
+    const open = new Set(pages.map(p => p.userId));
     c.header('Cache-Control', 'private, no-store');
     return c.json({
-      services: services.map(s => ({id: s.id, title: s.title, live: s.status === 'LIVE', roundRobin: isRotating(s.assignment)})),
-      hosts: hosts.map(h => ({id: h.id, name: h.name})),
+      services: services.map(s => ({id: s.id, title: s.title, live: s.status === 'LIVE', paused: isPaused(s), roundRobin: isRotating(s.assignment)})),
+      hosts: hosts.map(h => ({id: h.id, name: h.name, pageOn: open.has(h.id)})),
       teams,
       tags,
     } satisfies RoutingChoices);

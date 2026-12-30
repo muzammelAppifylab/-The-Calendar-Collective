@@ -11,7 +11,7 @@ import '../../styles/book-page.css';
 
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {titleIn} from '../../lib/own-texts';
-import {type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
+import {heldTime, type PaidBooking, paidWhen, paidWhere, paymentState} from '../../lib/paid-booking';
 import type {PageLanguage} from '../../server/client-language';
 import Icon from '../home/Icon.astro';
 import PlaceMap from './PlaceMap.astro';
@@ -26,10 +26,12 @@ interface Props {
   renewsOn?: string;
   /** Set when signing in could show a payment that was not found. */
   signInHref?: string;
+  /** The payment couldn't be asked about just now: said, and looked at again. */
+  down?: boolean;
   language: PageLanguage;
 }
 
-const {checkout, booking, amount, renewsOn = '', signInHref, language} = Astro.props;
+const {checkout, booking, amount, renewsOn = '', signInHref, down = false, language} = Astro.props;
 const {t, say} = language;
 const state = paymentState(checkout, booking);
 /** A one-off meeting is opened with its link, which this browser still has (`?link`). */
@@ -41,6 +43,9 @@ const refund = booking?.needsRefund ? ` ${say(t('outcome.refund'))}` : '';
 
 // Paid once it had begun: it isn't booked, and nobody else has to have taken it.
 const begun = Boolean(booking && new Date(booking.startsAt).getTime() <= Date.now());
+
+/** Approved by its host first: a payment that failed changes nothing, it can be paid again from its own page. */
+const kept = state === 'failed' && booking?.backPath && booking.heldUntil ? {back: booking.backPath, until: heldTime(new Date(booking.heldUntil), booking.timezone, t)} : null;
 
 const words: Record<typeof state, {title: string; lede: string}> = {
   booked: {title: t('done.booked'), lede: `${t('outcome.paid', {amount})} ${t('done.sent')}`},
@@ -54,14 +59,14 @@ const words: Record<typeof state, {title: string; lede: string}> = {
   refunded: {title: t('outcome.refundedTitle'), lede: t('outcome.refunded')},
   failed: {
     title: t('outcome.failedTitle'),
-    lede: t(booking ? 'outcome.failedBooking' : 'outcome.failed'),
+    lede: kept ? t('outcome.failedKept', {when: kept.until}) : t(booking ? 'outcome.failedBooking' : 'outcome.failed'),
   },
   missing: {
     title: t('outcome.missingTitle'),
     lede: t(signInHref ? 'outcome.missingSignIn' : 'outcome.missing'),
   },
 };
-const {title, lede} = words[state];
+const {title, lede} = state === 'missing' && down ? {title: t('page.unavailable'), lede: t('page.ourSide')} : words[state];
 const good = state === 'booked';
 const waiting = state === 'waiting';
 const change = cut(t('outcome.change', {link: SLOT}));
@@ -131,6 +136,8 @@ const reload = Astro.url.pathname + Astro.url.search;
                   {booking.appointment.changes && change[1]}
                 </p>
               </>
+            ) : kept ? (
+              <a class="button" href={kept.back} data-astro-reload>{t('outcome.toRequest')}</a>
             ) : (
               <a class="button" href={again}>{t('outcome.another')}</a>
             )}
@@ -145,7 +152,7 @@ const reload = Astro.url.pathname + Astro.url.search;
       <h1>{title}</h1>
       <p class="lede">{lede}</p>
       <p>
-        {waiting ? (
+        {waiting || (state === 'missing' && down) ? (
           <a class="button button-secondary" href={reload} data-thanks-retry>{t('outcome.check')}</a>
         ) : state === 'missing' && signInHref ? (
           <a class="button" href={signInHref}>{t('form.signIn')}</a>

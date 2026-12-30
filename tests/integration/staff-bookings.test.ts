@@ -105,7 +105,7 @@ describe.skipIf(!DATABASE_URL)('staff bookings (integration, real Postgres)', ()
       expect(mailTo('sara@example.test', 'New booking')[0]!.text).toContain('was booked for Maria Lopez by your team');
       await booked(admin, id, {start: slot(10, 40), email: 'later@example.test'});
       const detail = (await admin.get(`/site-api/bookings/admin/${made}`)).json.booking as Record<string, unknown>;
-      expect(detail).toMatchObject({staffMade: true, answers: [{label: 'Phone', kind: 'phone', value: '+442079460000'}]});
+      expect(detail).toMatchObject({staffMade: true, answers: [{label: 'Phone', kind: 'phone', value: '•••• 0000'}]});
       expect(await db.auditEvent.count({where: {action: 'booking_made', targetId: String(made)}})).toBe(1);
     });
 

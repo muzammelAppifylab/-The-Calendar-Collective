@@ -8,6 +8,7 @@ import {audit} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
 import {requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {managedProblems, managedSelect} from '../managed';
+import {pausedSql} from '../paused';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, servicesOfWho} from '../reach';
 import {clearAddresses, HAS_BOOKINGS, poolProblems, undeletable} from './appointments';
@@ -29,7 +30,7 @@ const bulkBody = validator('json', (value, c) => {
   return {ids: ids.sort((a, b) => a - b), action: v.action as ServiceAction};
 });
 
-const CHANGE = {publish: {status: 'LIVE'}, draft: {status: 'DRAFT'}, pause: {paused: true}, resume: {paused: false}} as const;
+const CHANGE = {publish: {status: 'LIVE'}, draft: {status: 'DRAFT'}, pause: {paused: true}, resume: {paused: false, pausedUntil: null}} as const;
 
 const rowSelect = {
   id: true,
@@ -76,7 +77,12 @@ export const bulkServiceRoutes = new Hono().post('/', withViewer, requireAuth, r
     }
     if (done.length) {
       if (action === 'delete') await tx.appointment.deleteMany({where: {id: {in: done}}});
-      else await tx.appointment.updateMany({where: {id: {in: done}}, data: CHANGE[action]});
+      // Nobody sees the words saved from an earlier pause here, so clients don't read them again. One that is paused already keeps its own.
+      else if (action === 'pause') {
+        await tx.$executeRaw`
+          UPDATE "appointments" SET "paused" = true, "paused_until" = NULL, "paused_text" = '', "texts" = "texts" - 'pausedText', "updated_at" = now()
+          WHERE "id" = ANY(${done}::int[]) AND NOT ${pausedSql()}`;
+      } else await tx.appointment.updateMany({where: {id: {in: done}}, data: CHANGE[action]});
     }
     return {rows: rows.filter(r => done.includes(r.id)), done, skipped};
   });

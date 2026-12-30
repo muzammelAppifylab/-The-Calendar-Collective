@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest';
 
-import {type ConditionFacts, conditionsMet, DEFAULT_TEXTS, describeConditions, describeWhen, offsetUnit, parseConditions, READY_TEXTS, templateProblem, TRIGGERS} from '../src/lib/automations';
+import {type ConditionFacts, conditionsMet, DEFAULT_TEXTS, describeConditions, describeWhen, offsetUnit, parseConditions, readableTags, READY_TEXTS, templateProblem, TRIGGERS} from '../src/lib/automations';
 import {BUILT_IN_EMAILS, EMAIL_GROUPS, secondEmail} from '../src/lib/built-in-emails';
 import {LANGS} from '../src/lib/i18n/languages';
 import {noticePlan, noticeVerdict, ruleText} from '../src/server/automations';
@@ -153,6 +153,13 @@ describe('describeWhen', () => {
     expect(describeWhen({trigger: 'before_start', offsetMin: 2880})).toBe('2 days before it starts');
     expect(describeWhen({trigger: 'ended', offsetMin: 0})).toBe('When it ends');
     expect(describeWhen({trigger: 'booked', offsetMin: 0})).toBe('When it is booked');
+    expect(describeWhen({trigger: 'booked', offsetMin: 1440})).toBe('1 day after it is booked');
+    expect(describeWhen({trigger: 'requested', offsetMin: 120})).toBe('2 hours after a request comes in');
+  });
+
+  it('a subject reads without its tags', () => {
+    expect(readableTags('Reminder: {{event}}')).toBe('Reminder: [appointment]');
+    expect(readableTags('{{ answer_4 }} and {{answer_5}} {{nope}}', id => (id === 4 ? 'Topic' : undefined))).toBe('[Topic] and [their answer] {{nope}}');
   });
 });
 

@@ -3,6 +3,7 @@ import type {APIRoute} from 'astro';
 import type {EventCard} from '../lib/events';
 import {postHref, publishedPosts} from '../lib/posts';
 import {absoluteUrl, xmlEscape as escape} from '../lib/seo';
+import type {SiteMenu} from '../lib/site-menu';
 import {backend, read} from '../server/backend';
 
 /**
@@ -18,7 +19,7 @@ import {backend, read} from '../server/backend';
  */
 export const prerender = false;
 
-const EXCLUDE = new Set(['/404/', '/500/', '/checkout/', '/thanks/', '/thanks-provider/', '/book/manage/', '/events/']);
+const EXCLUDE = new Set(['/404/', '/500/', '/checkout/', '/thanks/', '/thanks-provider/', '/book/manage/', '/events/', '/packages/', '/memberships/', '/blog/', '/privacy/']);
 const PRIVATE = /^\/(account|portal|site-api)(\/|$)/;
 
 /** `./about.astro` → `/about/`, `./blog/index.astro` → `/blog/` (every page URL ends with `/`, like the canonical). */
@@ -29,10 +30,11 @@ const pagePaths = Object.keys(import.meta.glob('./**/*.astro'))
   .sort();
 
 export const GET: APIRoute = async ({request}) => {
-  const [posts, booking, events] = await Promise.all([
+  const [posts, booking, events, menu] = await Promise.all([
     publishedPosts(),
     read<{appointments: {slug: string; updatedAt: string}[]; hosts: {slug: string; updatedAt: string}[]; teams: {slug: string; updatedAt: string}[]}>(backend(request).appointments.sitemap.$get()),
     read<{events: EventCard[]}>(backend(request).events.$get()).catch(() => null),
+    read<SiteMenu>(backend(request).site.menu.$get()).catch(() => null),
   ]);
   const entries: {path: string; lastmod?: string}[] = [
     ...pagePaths.map(path => ({path})),
@@ -40,7 +42,10 @@ export const GET: APIRoute = async ({request}) => {
     ...(booking?.appointments ?? []).map(a => ({path: `/book/${encodeURIComponent(a.slug)}/`, lastmod: a.updatedAt})),
     ...(booking?.hosts ?? []).map(h => ({path: `/u/${encodeURIComponent(h.slug)}/`, lastmod: h.updatedAt})),
     ...(booking?.teams ?? []).map(t => ({path: `/team/${encodeURIComponent(t.slug)}/`, lastmod: t.updatedAt})),
-    // Only while there is one (src/pages/events/).
+    // Only while there is something on them.
+    ...(posts.length ? [{path: '/blog/'}] : []),
+    ...(menu?.packages ? [{path: '/packages/'}] : []),
+    ...(menu?.memberships ? [{path: '/memberships/'}] : []),
     ...(events?.events.length ? [{path: '/events/'}] : []),
     ...(events?.events ?? []).map(e => ({path: `/events/${encodeURIComponent(e.slug)}/`})),
   ];

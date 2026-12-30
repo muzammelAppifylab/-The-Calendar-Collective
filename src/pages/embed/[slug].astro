@@ -29,7 +29,9 @@ import '../../styles/book-page.css';
 import ClientTexts from '../../components/booking/ClientTexts.astro';
 import BookingDone from '../../components/booking/BookingDone.astro';
 import BookingForm from '../../components/booking/BookingForm.astro';
+import FormattedText from '../../components/booking/FormattedText.astro';
 import LanguageSelect from '../../components/booking/LanguageSelect.astro';
+import MemberNote from '../../components/booking/MemberNote.astro';
 import PausedNote from '../../components/booking/PausedNote.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
 import {SITE} from '../../content/site';
@@ -38,6 +40,7 @@ import {accentClass, bookingData} from '../../lib/booking-page';
 import {initials} from '../../lib/format';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {allowMap} from '../../lib/map-pin';
+import {parseRich} from '../../lib/rich-text';
 import {absoluteUrl} from '../../lib/seo';
 import {ownText, serviceIn} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
@@ -66,6 +69,7 @@ const found = answer?.ok ? await read<{appointment: PublicAppointment}>(Promise.
 const appointment = found ? serviceIn(found.appointment, language.lang) : null;
 /** Booked here from start to finish; else the calendar only, and the booking page in a new tab. */
 const here = Boolean(appointment?.free && appointment.guestBookingAllowed && !appointment.paused);
+const about = parseRich(appointment?.description ?? '');
 const missing = !appointment && answer?.status === 404;
 if (!appointment) Astro.response.status = missing ? 404 : 503;
 // The same for everyone (no visitor is read): a short cache keeps it cheap. An UNLISTED one is reached by
@@ -152,8 +156,15 @@ const bookedWith = cut(t('embed.bookedWith', {name: SLOT}));
                     </button>
                   )}
                 </div>
-                {appointment.paused ? <PausedNote text={appointment.pausedText} t={t} /> : (
+                {about.length > 0 && (
+                  <details class="ms-embed-about">
+                    <summary>{t('embed.about')}</summary>
+                    <div class="book-description rich-text"><FormattedText blocks={about} /></div>
+                  </details>
+                )}
+                {appointment.paused ? <PausedNote text={appointment.pausedText} until={appointment.pausedUntil} t={t} /> : (
                 <section class="booking-step" data-step="pick" aria-label={t('pick.title')}>
+                  {appointment.members && <MemberNote members={appointment.members} t={t} />}
                   <PickNotes appointment={appointment} t={t} />
                   <div class="ms-embed-body">
                     <div data-cal>

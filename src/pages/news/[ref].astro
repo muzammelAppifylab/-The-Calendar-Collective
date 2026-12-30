@@ -58,6 +58,16 @@ const title = !state ? (missing ? t('address.broken') : t('page.unavailable')) :
           </div>
         )
       }
+      {state && !state.done && <p class="lede" data-news-stop hidden>{t('news.stop')}</p>}
+      {!state && (
+        <p>
+          {missing ? (
+            <a class="button" href="/">{t('page.home')}</a>
+          ) : (
+            <a class="button" href={Astro.url.pathname} data-astro-reload>{t('tryAgain')}</a>
+          )}
+        </p>
+      )}
     </div>
   </main>
 </Base>
@@ -76,16 +86,23 @@ const title = !state ? (missing ? t('address.broken') : t('page.unavailable')) :
       error.hidden = true;
       yes.disabled = true;
       yes.setAttribute('aria-busy', 'true');
+      const spinner = document.createElement('span');
+      spinner.className = 'spinner';
+      spinner.setAttribute('aria-hidden', 'true');
+      yes.prepend(spinner);
       const {res, result} = await postJson(siteFetch, `/site-api/news/${encodeURIComponent(box.dataset.ref ?? '')}`, {}, languageHeader());
       if (res?.ok) {
         const title = document.querySelector<HTMLElement>('[data-news-title]');
         box.remove();
+        const stop = document.querySelector<HTMLElement>('[data-news-stop]');
+        if (stop) stop.hidden = false;
         if (title) {
           title.textContent = t('news.done');
           title.focus();
         }
         return;
       }
+      spinner.remove();
       yes.disabled = false;
       yes.removeAttribute('aria-busy');
       error.textContent = (!result.ok && result.message) || t('form.failed');

@@ -15,3 +15,4 @@ export * from './nav';
 export * from './overlay';
 export * from './rich-text';
 export * from './table';
+export * from './toolbar';

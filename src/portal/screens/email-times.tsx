@@ -2,12 +2,12 @@ import {useQuery} from '@tanstack/react-query';
 import {useState} from 'react';
 
 import {type AppointmentSummary, BOOKING_LIMITS as L, durationText} from '../../lib/booking';
-import {emailTimes, timeLabel} from '../../lib/email-times';
+import {clockLabel, emailTimes} from '../../lib/email-times';
 import {copyText, localDateKey} from '../booking-shared';
 import {addDays} from '../calendar-dates';
 import {timeZones} from '../hours-editor';
 import {browserTimeZone, publicSlotsQuery} from '../queries';
-import {Button, Drawer, ErrorNote, Field, LoadingBlock, Select, useToast} from '../ui';
+import {Button, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useToast} from '../ui';
 
 /** How far one read of the times looks. */
 const LOOK_AHEAD_DAYS = 14;
@@ -75,12 +75,16 @@ export function EmailTimes({service, token = null}: {service: Service; token?: s
           <ErrorNote error={slots.error} />
         ) : slots.isPending ? (
           <LoadingBlock rows={2} />
+        ) : slots.data.paused ? (
+          <Notice tone="warning" title="Bookings are paused">
+            Clients can’t book it now, so there are no times to copy. Resume bookings first.
+          </Notice>
         ) : free.length ? (
           <div className="staff-times-grid">
             {free.map(slot => (
               <label key={slot.start} className="staff-time">
                 <input type="checkbox" checked={chosen.includes(slot.start)} disabled={full && !chosen.includes(slot.start)} onChange={() => toggle(slot.start)} />
-                <span className="num">{timeLabel(slot.start, timezone).split(', ')[1]}</span>
+                <span className="num">{clockLabel(slot.start, timezone)}</span>
               </label>
             ))}
           </div>

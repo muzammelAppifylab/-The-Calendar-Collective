@@ -35,7 +35,7 @@
 
 /* ---------------------------------------------------------------- users -- */
 
-/* Underline tabs (All users · Active · Suspended), then the search row, then the table. */
+/* Underline tabs (Users · Invitations · Teams), then the filters, then the table. */
 .screen-users .tabs {
   gap: 1rem;
 }
@@ -46,13 +46,10 @@
   gap: 1rem;
 }
 
-.screen-users .admin-toolbar {
-  flex-wrap: nowrap;
-}
-
-.screen-users .users-search {
-  flex: 0 1 360px;
-  min-width: 0;
+.screen-users .users-note {
+  margin: 0;
+  margin-inline-end: auto;
+  font-size: 0.875rem;
 }
 
 .screen-users .users-person {
@@ -82,15 +79,7 @@
 }
 
 @media (max-width: 720px) {
-  .screen-users .admin-toolbar {
-    flex-wrap: wrap;
-  }
-
-  .screen-users .users-search {
-    flex-basis: 100%;
-  }
-
-  /* The person cell: name and email first, the "Unconfirmed" badge under them. */
+  /* The person cell: name and email first, the "Email not confirmed" badge under them. */
   .screen-users .users-person {
     flex-wrap: wrap;
   }
@@ -98,8 +87,8 @@
 
 /* ---------------------------------------------------------------- roles -- */
 
-/* Settings cards (Zapier's settings, Kit's calm panels): name + badge, its id, what it
-   allows as soft chips; the member count in a quiet foot. Cards in a row share one height. */
+/* Settings cards (Zapier's settings, Kit's calm panels): name + badge, what it is
+   for, what it allows by subject; the member count in a quiet foot. Cards in a row share one height. */
 .screen-roles .roles-grid {
   align-items: stretch;
   gap: 1rem;
@@ -127,11 +116,6 @@
   gap: 0.5rem;
 }
 
-.screen-roles .roles-card .card-head p code {
-  font-size: 0.8em;
-  color: var(--subtle);
-}
-
 .screen-roles .roles-card > .card-body {
   flex: 1;
 }
@@ -142,23 +126,35 @@
   gap: 0.875rem;
 }
 
-.screen-roles .roles-description {
+/* What a role allows: the subject, then what may be done with it. */
+.screen-roles .roles-allows {
+  display: grid;
+  gap: 0.5rem;
   margin: 0;
-  color: var(--ink);
-  font-size: 0.925rem;
-  line-height: 1.55;
+  font-size: 0.875rem;
+  line-height: 1.5;
 }
 
-.screen-roles .roles-permissions .badge {
-  min-height: 26px;
-  padding-inline: 0.625rem;
-  border-radius: var(--radius-pill);
-  background: var(--surface);
+.screen-roles .roles-allows > div {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.screen-roles .roles-allows dt {
+  color: var(--muted);
+}
+
+.screen-roles .roles-allows dd {
+  margin: 0;
   color: var(--ink);
-  font-weight: 500;
-  box-shadow: inset 0 0 0 1px var(--line);
-  white-space: normal;
-  line-height: 1.2;
+}
+
+@media (max-width: 420px) {
+  .screen-roles .roles-allows > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
 }
 
 .screen-roles .roles-card > .card-foot {
@@ -299,7 +295,7 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.5rem 0;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
 }
 
 .role-people-list > li > :first-child {

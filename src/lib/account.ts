@@ -15,6 +15,14 @@ export function nextPath(fallback = '/dashboard'): string {
   return value;
 }
 
+/** The links to the other sign-in pages (`data-keep-next`) carry on to the same place. */
+export function keepNext(): void {
+  const next = encodeURIComponent(nextPath());
+  document.querySelectorAll<HTMLAnchorElement>('[data-keep-next]').forEach(a => {
+    a.href = `${a.pathname}?next=${next}`;
+  });
+}
+
 /**
  * Reads a secret token from the URL ONCE and removes it from the address bar
  * (and so from history, bookmarks and the Referer of the next page).

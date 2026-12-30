@@ -3,6 +3,7 @@ import {type Assignment, BOOKING_LIMITS as L, isRotating, type StaffService} fro
 import type {PrismaClient} from '../platform/db';
 import {locationsOf, locationsSelect, legacySelect} from './locations';
 import {withOwnHosts} from './choose-hosts';
+import {isPaused} from './paused';
 import {asReach, reachesHost, reachesService, servicesOfWho, type Who} from './reach';
 import {durationsOf, fixedKeysOf, groupsOf, isPooled, limitSelect, limitsOf, type LiveAppointment, rotatingOf} from './routes/appointments';
 import {dateIn, timeIn, weekdayOf} from './slots';
@@ -96,6 +97,10 @@ export async function staffServices(db: PrismaClient, all: boolean, who: Who, id
       assignment: true,
       chooseMin: true,
       chooseMax: true,
+      paused: true,
+      pausedUntil: true,
+      membersOnly: true,
+      waitMin: true,
       ...legacySelect,
       locations: locationsSelect,
       pool: {where: {active: true}, select: {userId: true, fixed: true}, orderBy: {userId: 'asc'}, take: L.poolHosts},
@@ -129,6 +134,9 @@ export async function staffServices(db: PrismaClient, all: boolean, who: Who, id
       slug: r.slug,
       title: r.title,
       durations: durationsOf(r),
+      paused: isPaused(r),
+      membersOnly: r.membersOnly,
+      waitingList: r.waitMin > 0,
       locations: locationsOf(r).map((l, position) => ({position, kind: l.kind, value: l.value})),
       assignment: r.assignment as Assignment,
       choose: choose(r),

@@ -120,7 +120,11 @@ export function awaitPayment(statusUrl: string): void {
     if (!left--) return window.clearInterval(timer);
     const res = await siteFetch(statusUrl, {headers: {accept: 'application/json'}}).catch(() => null);
     const body = res?.ok ? ((await res.json().catch(() => null)) as {status?: unknown} | null) : null;
-    if (body?.status === 'paid') window.location.reload();
+    // Paid, failed or sent back: the page says which.
+    if (typeof body?.status === 'string' && body.status !== 'open') {
+      window.clearInterval(timer);
+      window.location.reload();
+    }
   }, 3000);
   document.addEventListener('astro:before-swap', () => window.clearInterval(timer), {once: true});
 }

@@ -2,8 +2,7 @@
 
 /* =====================================================================
  * Bookings, after Zapier's Zap history and Zap runs:
- * big title → one row of outlined filter fields (icon + label + value, "Clear all")
- * → an optional range bar → underline status tabs → day groups, each a bordered
+ * big title → underline status tabs → one toolbar line (ui/toolbar.tsx), an optional range bar → day groups, each a bordered
  * white list; every row like a Zap run: status icon + word | time + place |
  * title, guest, answers | price + actions.
  * ===================================================================== */
@@ -18,100 +17,20 @@
   gap: var(--space-3);
 }
 
-/* ---- Filter bar: outlined fields in one row, wrapping on narrow screens ---- */
-.screen-bookings .bk-filter-bar {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  min-width: 0;
+/* One line with everything on it: a shorter search box, and List / Calendar as icons (named for screen readers) until there is room. */
+.screen-bookings .list-search {
+  flex-basis: 14rem;
 }
 
-.screen-bookings .bk-filter-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2) var(--space-3);
-  min-width: 0;
-}
-
-.screen-bookings .bk-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  min-height: 40px;
-  padding-inline-start: 0.75rem;
-  border: 1px solid var(--field-border);
-  border-radius: var(--radius-sm);
-  background: var(--card);
-  transition: border-color var(--dur-fast) var(--ease-out);
-}
-
-.screen-bookings .bk-filter:hover {
-  border-color: var(--ink);
-}
-
-.screen-bookings .bk-filter:focus-within {
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring);
-}
-
-.screen-bookings .bk-filter-icon {
-  flex: none;
-  color: var(--subtle);
-}
-
-.screen-bookings .bk-filter-label {
-  flex: none;
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.screen-bookings .bk-filter .select {
-  min-width: 0;
-}
-
-/* The select sits borderless inside the outlined field; the field shows the focus ring. */
-.screen-bookings .bk-filter .select select {
-  width: 100%;
-  min-height: 38px;
-  padding: 0 2.25rem 0 0;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--ink);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.screen-bookings .bk-filter .select select:focus-visible {
-  outline: none;
-}
-
-.screen-bookings .bk-search {
-  display: flex;
-  flex: 1 1 18rem;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  max-width: 26rem;
-}
-
-.screen-bookings .bk-search .search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.screen-bookings .bk-clear {
-  padding: var(--space-2) var(--space-1);
-  color: var(--accent-text);
-  font-size: 0.875rem;
-  font-weight: 600;
-  white-space: nowrap;
+@media (min-width: 721px) and (max-width: 1439px) {
+  .screen-bookings .bk-layout-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 
 /* ---- Range: a quiet bar under the filters, visible From / To labels inline ---- */
@@ -252,10 +171,6 @@
   white-space: nowrap;
 }
 
-.screen-bookings .bk-status .booking-status-dot {
-  display: none;
-}
-
 .screen-bookings .bk-status .booking-status-icon {
   width: 16px;
   height: 16px;
@@ -332,26 +247,6 @@
 
 /* Phones: status, price and actions on top, then the time, then the booking. */
 @media (max-width: 760px) {
-  .screen-bookings .bk-filter {
-    flex: 1 1 10rem;
-  }
-
-  .screen-bookings .bk-filter .select {
-    flex: 1 1 auto;
-  }
-
-  /* Too narrow for two side by side: each filter gets a full row, so its value is never cut off. */
-  @media (max-width: 480px) {
-    .screen-bookings .bk-filter {
-      flex-basis: 100%;
-    }
-  }
-
-  .screen-bookings .bk-search {
-    flex: 1 1 100%;
-    max-width: none;
-  }
-
   .screen-bookings .bk-range-field {
     flex: 1 1 9rem;
   }
@@ -422,6 +317,17 @@
   padding: var(--space-5);
 }
 
+/* A tab's cards. Every tab stays there, so what was typed in one isn't lost. */
+.screen-booking-settings .bs-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+.screen-booking-settings .bs-panel[hidden] {
+  display: none;
+}
+
 .screen-booking-settings .bs-rows {
   display: grid;
   gap: var(--space-3);
@@ -481,25 +387,6 @@
   overflow-wrap: anywhere;
 }
 
-/* Contacts (step 2.8): the search box, as the bookings one. */
-.screen-contacts .contacts-search {
-  display: flex;
-  flex: 1 1 18rem;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-  max-width: 26rem;
-}
-
-.screen-contacts .contacts-search .search-input {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-.screen-contacts .toolbar {
-  margin-block-end: var(--space-3);
-}
-
 /* The host note on a booking (step 2.8): the words as typed, line breaks kept. */
 .host-note-text {
   white-space: pre-wrap;
@@ -525,12 +412,6 @@
 
 .export-csv-note.danger {
   color: var(--danger);
-}
-
-/* "New booking" beside the export: its own height, not stretched to the note under "Export CSV". */
-.screen-bookings .page-header-actions {
-  align-items: flex-start;
-  justify-content: flex-end;
 }
 
 /* Staff book for a client, or move a booking: the free times of a day, as outlined choices. */
@@ -593,6 +474,23 @@
 .staff-time:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+
+.staff-time.has-note {
+  grid-column: 1 / -1;
+  gap: 2px;
+  padding: var(--space-2);
+  text-align: center;
+}
+
+.staff-time-note {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+
+.staff-times > p {
+  margin: 0;
 }
 
 .staff-times-none {

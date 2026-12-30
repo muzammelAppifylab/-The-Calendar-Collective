@@ -41,7 +41,7 @@ const idOf = (value: unknown) => {
   return Number.isSafeInteger(n) && n > 0 && n < 2 ** 31 ? n : undefined;
 };
 const objectOf = (raw: unknown) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
-const noTag = (c: Context) => c.json(problem('not_found', 'No such tag.'), 404);
+const noTag = (c: Context) => c.json(problem('not_found', 'That skill or language is gone.'), 404);
 const noService = (c: Context) => c.json(problem('not_found', 'No such appointment.'), 404);
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 const TAKEN = {name: 'That one is on the list already.'};
@@ -248,7 +248,7 @@ export const hostTagRoutes = new Hono()
         if (!(await peopleOk(tx, input.people, []))) return 'people' as const;
         return tx.hostTag.create({data: {kind: await kindOf(tx, input.kind), name: input.name, people: {create: input.people.map(userId => ({userId}))}}, select: tagSelect});
       });
-      if (made === 'full') return c.json(problem('too_many_tags', `A site has at most ${L.tags} tags. Delete one first.`), 409);
+      if (made === 'full') return c.json(problem('too_many_tags', `You can have at most ${L.tags} skills and languages. Delete one first.`), 409);
       if (made === 'people') return c.json(invalid(NOT_PEOPLE), 422);
       await audit(db, {actorUserId: c.var.viewer.id, action: 'host_tag_created', target: ['host_tag', made.id], meta: {kind: made.kind, name: made.name, people: made.people.length}});
       return c.json({tag: toTag(made)}, 201);
@@ -296,7 +296,7 @@ export const hostTagRoutes = new Hono()
       if (!count) return noTag(c);
     } catch (error) {
       // P2003: a rule of a routing form asks for it (Restrict); without it, the rule would send everybody to anybody.
-      if ((error as {code?: unknown} | null)?.code === 'P2003') return c.json(problem('tag_in_use', 'A form asks for this tag. Take it out of the form’s rules first.'), 409);
+      if ((error as {code?: unknown} | null)?.code === 'P2003') return c.json(problem('tag_in_use', 'A form’s rules use this. Take it out of those rules first, then delete it.'), 409);
       throw error;
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'host_tag_deleted', target: ['host_tag', id]});

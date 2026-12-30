@@ -6,7 +6,7 @@ import {busiest, hoursOf, levelOf} from '../src/lib/popular-times';
 import {weekdayName, weekdaysFrom, weekStartOf} from '../src/lib/week';
 import {hoursOfWeek, moveTime, slotsAt} from '../src/lib/week-view';
 import {localDateKey} from '../src/portal/booking-shared';
-import {calendarTitle, visibleDays, visibleRange} from '../src/portal/calendar-dates';
+import {calendarTitle, stepAnchor, visibleDays, visibleRange} from '../src/portal/calendar-dates';
 import {dropTime} from '../src/portal/drag-time';
 import {filterWindow} from '../src/server/booking-queries';
 
@@ -46,6 +46,10 @@ describe('the first day of the week', () => {
     for (let first = 0; first < 7; first++) expect(visibleDays('month', day, first).slice(0, 7).map(localDateKey)).toContain('2026-12-01');
     expect(visibleRange('day', day, 0)).toEqual({from: '2026-12-23', to: '2026-12-23'});
     expect(calendarTitle('week', day, 0)).toContain('20');
+    // Another month opens on today when it holds it, else on its first day.
+    expect(localDateKey(stepAnchor('month', new Date(2027, 0, 1), -1, day))).toBe('2026-12-23');
+    expect(localDateKey(stepAnchor('month', day, 1, day))).toBe('2027-01-01');
+    expect(localDateKey(stepAnchor('week', day, 1, day))).toBe('2026-12-30');
   });
 
   it('reaches the booking pages with the layout; a page rendered without settings starts on Monday', () => {

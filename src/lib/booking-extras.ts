@@ -68,9 +68,12 @@ export function startExtras(root: HTMLElement): void {
       if (!mayAsk) window.location.assign(`/account/login/?next=${encodeURIComponent(window.location.pathname)}`);
       return mayAsk;
     });
-    const {window: ahead, weekdays} = root.dataset;
-    const last = day(weekdays ? weekdaySpan(todayIn(weekdays), Number(ahead)) : Number(ahead) || 60);
-    for (const [name, start] of [['from', day(0)], ['until', day(13) < last ? day(13) : last]] as const) Object.assign(value(form, name), {min: day(0), max: last, value: start});
+    const {window: ahead, weekdays, from: firstDay, until: lastDay} = root.dataset;
+    // Bookable between two dates: those days, never one that is over.
+    const first = firstDay && firstDay > day(0) ? firstDay : day(0);
+    const last = firstDay && lastDay ? (lastDay > first ? lastDay : first) : day(weekdays ? weekdaySpan(todayIn(weekdays), Number(ahead)) : Number(ahead) || 60);
+    const twoWeeks = new Date(Date.parse(first) + 13 * 86_400_000).toISOString().slice(0, 10);
+    for (const [name, start] of [['from', first], ['until', twoWeeks < last ? twoWeeks : last]] as const) Object.assign(value(form, name), {min: first, max: last, value: start});
     bindForm(form, {
       rules: {
         ...person,

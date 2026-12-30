@@ -261,7 +261,7 @@ describe.skipIf(!DATABASE_URL)('emails that need a yes (integration, real Postgr
       emails.length = 0;
       expect(((await admin.post(`${BASE}/emails/preview`, text)).json as Json).preview.subject).toBe('Try Maria');
       expect(emails).toHaveLength(0);
-      expect((await admin.post(`${BASE}/emails/test`, text)).json).toEqual({to: 'admin@example.test'});
+      expect((await admin.post(`${BASE}/emails/test`, text)).json).toEqual({to: 'admin@example.test', test: false});
       expect((await admin.post(`${BASE}/emails/test`, text)).status).toBe(200);
       expect(emails.map(e => [e.to, e.subject])).toEqual([['admin@example.test', 'Try admin']]);
     });

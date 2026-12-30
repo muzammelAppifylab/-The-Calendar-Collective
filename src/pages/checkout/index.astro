@@ -17,10 +17,9 @@ import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import Base from '../../layouts/Base.astro';
 import {themeAttr} from '../../lib/booking-page';
 import {formatMoney} from '../../lib/format';
-import {CLOCK, clockTag, dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {BookingSettings} from '../../lib/booking';
-import {paidWhen, type PaidBooking} from '../../lib/paid-booking';
+import {heldTime, paidWhen, type PaidBooking} from '../../lib/paid-booking';
 import {allowEmbeddedCheckout, type EmbeddedCheckout as Embedded, type PaymentGateway} from '../../platform/payments';
 import {backend, read} from '../../server/backend';
 import {titleIn} from '../../lib/own-texts';
@@ -48,12 +47,15 @@ const id = q.get('id') ?? '';
 const error = q.get('error');
 const askPrice = !id && /^[a-z0-9][a-z0-9-]{0,62}$/.test(q.get('price') ?? '') ? q.get('price')! : null;
 const api = backend(Astro.request);
-const [{site, viewer}, found, ways, settings] = await Promise.all([
+const [{site, viewer}, answer, ways, settings] = await Promise.all([
   pageContext(Astro.request, Astro.response),
-  id ? read<Answer>(api.checkout[':id'].$get({param: {id}})) : Promise.resolve(null),
+  id ? api.checkout[':id'].$get({param: {id}}).catch(() => null) : Promise.resolve(undefined),
   askPrice ? read<{gateways: PaymentGateway[]}>(api.checkout.gateways.$get({query: {price: askPrice}})) : Promise.resolve(null),
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
+const found = answer?.ok ? await read<Answer>(Promise.resolve(answer)) : null;
+/** The checkout is there, or may be: it just can't be read now. */
+const down = answer !== undefined && !found && (!answer || answer.ok || answer.status >= 500);
 const language = pageLanguage(Astro.request, settings?.settings, null, ['checkout']);
 const {t} = language;
 /** How money is written; English as before. */
@@ -65,7 +67,7 @@ const booking = found?.booking ?? null;
 const when = booking ? paidWhen(booking, t) : null;
 // Let go (they booked another time, or it ran out): paying for it would only be a refund. Never offered.
 const letGo = booking?.status === 'CANCELLED';
-const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? new Intl.DateTimeFormat(clockTag(t), {...CLOCK, timeZone: booking.timezone}).format(new Date(booking.heldUntil)) : null;
+const heldUntil = booking?.heldUntil && new Date(booking.heldUntil).getTime() > Date.now() ? heldTime(new Date(booking.heldUntil), booking.timezone, t) : null;
 const embedded = checkout?.status === 'open' && !letGo ? checkout.embedded : null;
 // The provider's hosts on THIS page only: its form (element) or its popup's script. A payment
 // window is another window, so it needs nothing here.
@@ -89,7 +91,8 @@ const choosing = !!ask && !ask.gateway && gateways.length > 1;
 const island = !!ask && !ask.trialUsed && !ask.gateway;
 // The island may open any of these ways to pay: their hosts on THIS page only.
 if (island) for (const g of gateways) allowEmbeddedCheckout(Astro.csp, g.slug);
-if (!embedded && !ask) Astro.response.status = error ? 422 : 404;
+if (!embedded && !ask) Astro.response.status = error ? 422 : down ? 503 : 404;
+if (down) Astro.response.headers.set('Retry-After', '60');
 
 const MESSAGES: Record<string, string> = {
   e_payments_not_ready: t('checkout.notReady'),
@@ -148,7 +151,7 @@ const words =
           )}
           <p class="lede">{t('checkout.total', {amount: total})}</p>
           {booking && heldUntil && (
-            <p class="notice">{beforeLink}<a href={`/book/${booking.appointment.slug}/`}>{t('outcome.another')}</a>{afterLink}</p>
+            <p class="notice">{beforeLink}{booking.backPath ? <a href={booking.backPath} data-astro-reload>{t('outcome.toRequest')}</a> : <a href={`/book/${booking.appointment.slug}/`}>{t('outcome.another')}</a>}{afterLink}</p>
           )}
           <EmbeddedCheckout
             client:only="react"
@@ -195,12 +198,20 @@ const words =
             <a class="button" href={`/book/${booking.appointment.slug}/`}>{t('checkout.choose')}</a> <a href="/dashboard/my-bookings">{t('checkout.bookings')}</a>
           </p>
         </>
+      ) : down ? (
+        <>
+          <h1>{t('page.unavailable')}</h1>
+          <p class="lede">{t('page.ourSide')}</p>
+          <p>
+            <a class="button button-secondary" href={Astro.url.pathname + Astro.url.search} data-astro-reload>{t('outcome.check')}</a>
+          </p>
+        </>
       ) : (
         <>
           <h1>{message ? t('checkout.notOpen') : t('checkout.ended')}</h1>
           <p class="lede">{message ?? t('checkout.endedText')}</p>
           <p>
-            <a class="button" href="/">{t('page.backHome')}</a>
+            {booking?.backPath ? <a class="button" href={booking.backPath} data-astro-reload>{t('outcome.toRequest')}</a> : <a class="button" href="/">{t('page.backHome')}</a>}
           </p>
         </>
       )

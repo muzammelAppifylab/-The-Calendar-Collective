@@ -8,7 +8,7 @@ import {formatDuration} from '../booking-shared';
 import {appointmentQuery} from '../queries';
 import {useMe} from '../shared';
 import {groupsQuery, teamApi, templateQuery, templatesQuery} from '../team-api';
-import {Badge, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, type MenuItem, Notice, ReadOnlyFields, Select, useConfirm, useToast} from '../ui';
+import {Badge, Blank, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, type MenuItem, Notice, ReadOnlyFields, Select, useConfirm, useToast} from '../ui';
 import {AppointmentDrawer} from './appointment-form';
 
 /**
@@ -67,7 +67,7 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
       open={id !== null}
       onClose={onClose}
       dismissible={!save.isPending}
-      title={saved ? `Hosts and locks of “${saved.title}”` : 'Hosts and locks'}
+      title={saved ? `Share “${saved.title}” with hosts` : 'Share with hosts'}
       description="Each host here gets their own copy, with their own page, hours and bookings."
       onSubmit={event => {
         event.preventDefault();
@@ -149,12 +149,18 @@ function ShareDrawer({id, readOnly, teams, onClose}: {id: number | null; readOnl
   );
 }
 
-export function Templates({readOnly, teams}: {readOnly: boolean; teams: MyGroups['items']}) {
+/** `creating`, `onCreating`: "New template" in the page's header opens the form; without them the button is here. */
+export function Templates({readOnly, teams, creating = false, onCreating}: {readOnly: boolean; teams: MyGroups['items']; creating?: boolean; onCreating?: (on: boolean) => void}) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const list = useQuery(templatesQuery);
-  const [form, setForm] = useState<'new' | number | null>(null);
+  const [chosen, setChosen] = useState<'new' | number | null>(null);
+  const form = creating ? 'new' : chosen;
+  const setForm = (next: 'new' | number | null) => {
+    if (onCreating) onCreating(next === 'new');
+    setChosen(onCreating && next === 'new' ? null : next);
+  };
   const [share, setShare] = useState<number | null>(null);
   const editingId = typeof form === 'number' ? form : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
@@ -188,20 +194,20 @@ export function Templates({readOnly, teams}: {readOnly: boolean; teams: MyGroups
       header: 'Who has it',
       cell: t => (
         <span className="badges">
-          <span>{t.copies ? `${t.copies} ${t.copies === 1 ? 'host' : 'hosts'}` : <span className="muted">Nobody yet</span>}</span>
+          <span>{t.copies ? `${t.copies} ${t.copies === 1 ? 'host' : 'hosts'}` : <Blank label="Nobody yet" />}</span>
           {t.group && <Badge tone="info">{t.forGroup ? `Everybody in ${t.group.name}` : t.group.name}</Badge>}
         </span>
       ),
     },
-    {key: 'locks', header: 'Locked', cell: t => (t.locks.length === MANAGED_PARTS.length ? 'Everything' : t.locks.length ? `${t.locks.length} of ${MANAGED_PARTS.length} parts` : <span className="muted">Nothing</span>)},
+    {key: 'locks', header: 'Same for everybody', cell: t => (t.locks.length === MANAGED_PARTS.length ? 'Everything' : t.locks.length ? `${t.locks.length} of ${MANAGED_PARTS.length} parts` : <Blank label="Nothing" />)},
     {
       key: 'actions',
       header: 'Actions',
       actions: true,
       cell: t => {
         const items: MenuItem[] = [
-          {label: 'Hosts and locks', icon: 'users', onSelect: () => setShare(t.id)},
           {label: readOnly ? 'View' : 'Edit', icon: readOnly ? 'eye' : 'pencil', onSelect: () => setForm(t.id)},
+          {label: readOnly ? 'Who has it' : 'Share with hosts', icon: 'users', onSelect: () => setShare(t.id)},
           ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => void askRemove(t)}] satisfies MenuItem[])),
         ];
         return <Menu label={`Actions for ${t.title}`} items={items} />;
@@ -215,7 +221,7 @@ export function Templates({readOnly, teams}: {readOnly: boolean; teams: MyGroups
   );
   return (
     <div className="users-panel">
-      {Boolean(list.data?.items.length) && add && <div className="toolbar admin-toolbar">{add}</div>}
+      {Boolean(list.data?.items.length) && add && !onCreating && <div className="toolbar admin-toolbar">{add}</div>}
       <Card flush>
         <DataTable
           caption="Templates"
@@ -226,7 +232,7 @@ export function Templates({readOnly, teams}: {readOnly: boolean; teams: MyGroups
           error={list.error}
           empty={
             <EmptyState icon="copy" title="No templates yet" action={add}>
-              Make a service once and give hosts a copy each. You choose which parts are the same for everybody.
+              Make an appointment once and give hosts a copy each. You choose which parts are the same for everybody.
             </EmptyState>
           }
         />

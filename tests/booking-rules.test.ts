@@ -2,7 +2,7 @@ import {describe, expect, it} from 'vitest';
 
 import {maskPhone, normalizePhone} from '../src/lib/booking';
 import {durationPlan, parseAppointment, parseLocations} from '../src/server/routes/appointments';
-import {answersExcerpt, filterWindow, maskEmail} from '../src/server/booking-queries';
+import {answersExcerpt, filterWindow, maskedAnswers, maskEmail, nameWhere, parseAdminFilter, timeWhere} from '../src/server/booking-queries';
 import {chooseLocation, parseAnswers} from '../src/server/routes/bookings';
 
 /** The booking platform's input rules and admin filters: pure parts, no database. */
@@ -161,6 +161,29 @@ describe('filterWindow', () => {
     expect(filterWindow('upcoming', 'UTC', now)).toEqual({start: now, order: 'asc'});
     expect(filterWindow('past', 'UTC', now)).toEqual({end: now, order: 'desc'});
     expect(filterWindow('month', 'UTC', new Date('2026-12-15T00:00:00Z')).end).toEqual(new Date('2027-01-01T00:00:00Z'));
+  });
+});
+
+describe('the staff list', () => {
+  const now = new Date('2026-11-04T15:00:00Z');
+  it('one going on now is still upcoming; past is what is over, or a no-show', () => {
+    expect(timeWhere('upcoming', now)).toMatchObject({endsAt: {gt: now}});
+    expect(timeWhere('past', now)).toEqual({startsAt: {lt: now}, OR: [{endsAt: {lte: now}}, {status: 'NO_SHOW'}]});
+    expect(parseAdminFilter({when: 'week', time: 'past'})).toMatchObject({when: 'week', time: 'past'});
+    expect(parseAdminFilter({when: 'week', time: 'soon'})).toHaveProperty('fields.time');
+  });
+  it('a full name is found: every word is in the first or the last name', () => {
+    expect((nameWhere('Jo  Example').AND as unknown[]).length).toBe(2);
+  });
+  it('addresses and phone numbers in the answers are masked, the rest is not', () => {
+    const answers = [
+      {questionId: 1, label: 'Phone', kind: 'phone' as const, value: '+442079460000'},
+      {questionId: 2, label: 'Email', kind: 'email' as const, value: 'maria@example.com'},
+      {questionId: 3, label: 'Topic', kind: 'text' as const, value: 'Prices'},
+    ];
+    expect(maskedAnswers(answers).map(a => a.value)).toEqual(['•••• 0000', 'm•••@example.com', 'Prices']);
+    expect(answersExcerpt(answers)).toBe('Topic: Prices');
+    expect(answersExcerpt(answers, true)).toBe('Phone: +442079460000');
   });
 });
 

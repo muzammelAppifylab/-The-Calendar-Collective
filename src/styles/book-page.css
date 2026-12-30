@@ -26,6 +26,17 @@ body[data-bare] .book-page {
   justify-content: center;
 }
 
+/* A panel starts near the top and stays there: no big gap above it, and no jump when a step is taller. */
+body[data-bare] .book-page:has(:is(.book-panel, .bk-manage)) {
+  justify-content: flex-start;
+}
+
+@media (min-width: 641px) {
+  body[data-bare] .book-page:has(:is(.book-panel, .bk-manage)) {
+    padding-top: clamp(var(--space-5), 8vh, var(--space-8));
+  }
+}
+
 .bare-footer {
   display: flex;
   flex-wrap: wrap;
@@ -121,16 +132,11 @@ body[data-bare] .book-page {
 }
 
 /* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
-:is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+:is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   unicode-bidi: plaintext;
 }
-[dir='rtl'] :is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text, .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+[dir='rtl'] :is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
   text-align: right;
-}
-
-/* No slanted letters in Arabic. */
-[lang='ar'] .fact-duration {
-  font-style: normal;
 }
 
 /* Letters that join up fall apart when they are spaced or capitalised. */
@@ -221,8 +227,33 @@ body:has(.book-page) {
   height: auto;
   max-height: none;
   align-content: start;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  /* The scrollbar has the column's own margin: the times stay as wide as the line above them. More below: it fades out. */
+  overflow-y: scroll;
+  margin-inline-end: calc(-1 * var(--space-4));
+  padding-inline-end: 4px;
+  padding-bottom: var(--space-5);
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--space-5)), transparent);
+}
+
+:is(.book-panel, .bk-reschedule) .slots.is-scroll::-webkit-scrollbar {
+  width: 12px;
+}
+
+:is(.book-panel, .bk-reschedule) .slots.is-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:is(.book-panel, .bk-reschedule) .slots.is-scroll::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: var(--radius-pill);
+  background: var(--line-strong) content-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :is(.book-panel, .bk-reschedule) .slots.is-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--line-strong) transparent;
+  }
 }
 
 .book-panel [data-step='details'] {
@@ -280,27 +311,66 @@ body:has(.book-page) {
   display: none !important;
 }
 
-/* Time zone: a globe row in the details column with an always-visible select. */
-.bk-tz-field.is-inline {
-  display: grid;
-  gap: 2px;
+/* The time zone select, with our own arrow. */
+.bk-tz-pick {
+  position: relative;
+  display: block;
 }
 
-.bk-tz-label {
+.bk-tz-pick select {
+  appearance: none;
+  cursor: pointer;
+}
+
+.bk-tz-field:not(.is-inline) .bk-tz-pick select {
+  padding-inline-end: 2.25rem;
+}
+
+.bk-tz-field:not(.is-inline) .bk-tz-pick {
+  max-width: 22rem;
+}
+
+.bk-tz-pick svg {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--muted);
-  font-size: 0.8125rem;
+  pointer-events: none;
+}
+
+/* In the details column it is a line like the others, beside its globe: the box shows when it is pointed at. */
+.bk-tz-field.is-inline {
+  margin: -8px;
+}
+
+.bk-tz-field.is-inline .bk-tz-pick {
+  width: fit-content;
+  max-width: 100%;
 }
 
 .bk-tz-select {
-  width: 100%;
-  min-height: 36px;
-  padding: 0 var(--space-2);
-  border: 1px solid var(--field-border);
+  field-sizing: content;
+  max-width: 100%;
+  min-height: 38px;
+  padding-block: 0;
+  padding-inline: var(--space-2) var(--space-6);
+  border: 1px solid transparent;
   border-radius: var(--radius-sm);
-  background: var(--card);
+  background: transparent;
   color: var(--ink);
   font: inherit;
-  font-size: 0.875rem;
+  text-overflow: ellipsis;
+}
+
+.bk-tz-select:hover {
+  border-color: var(--field-border);
+}
+
+/* The open list has the page's own colours, also in the dark. */
+.bk-tz-select option {
+  background: var(--card);
+  color: var(--ink);
 }
 
 .bk-tz-select:focus-visible {
@@ -393,10 +463,6 @@ body:has(.book-page) {
 .cal-tz .button.link {
   min-height: 0;
   font-size: inherit;
-}
-
-.bk-tz-field select {
-  max-width: 22rem;
 }
 
 /* Visible to screen readers only. */
@@ -514,8 +580,8 @@ body:has(.book-page) {
   margin-top: calc(-1 * var(--space-1));
 }
 
-.field .bk-choice input[type='radio'],
-.field .bk-choice input[type='checkbox'] {
+.bk-choice input[type='radio'],
+.bk-choice input[type='checkbox'] {
   flex: none;
   width: 18px;
   min-height: 0;
@@ -553,6 +619,16 @@ body:has(.book-page) {
 
 .bk-signin p {
   margin: 0;
+}
+
+/* For members, in place of the calendar. */
+.bk-members {
+  padding: var(--space-6) var(--space-5);
+}
+
+.bk-members h2 {
+  margin: 0;
+  font-size: 1.25rem;
 }
 
 .bk-actions {
@@ -684,6 +760,13 @@ body:has(.book-page) {
 .notice.bk-move-asked {
   margin: var(--space-3) 0 var(--space-4);
   background: var(--accent-soft);
+}
+
+/* Why it isn't on (cancelled, declined, not paid in time), first on the page. */
+.notice.bk-ended {
+  margin: var(--space-3) 0 var(--space-2);
+  border: 1px solid var(--line);
+  background: var(--card);
 }
 
 /* The host approved it: pay to confirm, first on the page. */
@@ -1150,6 +1233,20 @@ body:has(.book-page) {
   max-width: none;
 }
 
+/* The description, folded: the frame has a height of its own and scrolls. */
+.ms-embed-about > summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ms-embed-about > .book-description {
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+}
+
 .ms-embed-heading {
   flex: 1;
   min-width: 0;
@@ -1192,7 +1289,7 @@ body:has(.book-page) {
   }
 }
 
-/* Phone: everything stacks; the times keep their own short scroll. */
+/* Phone: everything stacks, and the page is the only thing that scrolls. */
 @media (max-width: 640px) {
   .book-page {
     padding-block: var(--space-4) var(--space-3);
@@ -1217,15 +1314,35 @@ body:has(.book-page) {
     border-spacing: 3px;
   }
 
-  /* Stacked: the times sit under the calendar, sized by their own list, with a short scroll. */
+  /* Stacked: the times sit under the calendar, two to a row, all of them. */
   :is(.book-panel, .bk-reschedule) .bk-col-times {
     display: block;
     contain: none;
   }
 
   :is(.book-panel, .bk-reschedule) .slots.is-scroll {
-    height: auto;
-    max-height: 20rem;
+    overflow: visible;
+    margin-inline-end: -4px;
+    padding-bottom: 4px;
+    mask-image: none;
+  }
+
+  /* A group session says its seats beside the time: one to a row. */
+  :is(.book-panel, .bk-reschedule) .slots.is-scroll:not(.is-group) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :is(.book-panel, .bk-reschedule) .slots.is-scroll .slot-row.is-selected {
+    grid-column: 1 / -1;
+  }
+
+  .bk-tz-select {
+    min-height: 40px;
+  }
+
+  .bk-seg-option {
+    min-height: 36px;
+    padding-inline: var(--space-3);
   }
 
   .book-panel [data-step='details'] {
@@ -1282,6 +1399,11 @@ body:has(.book-page) {
 
   .bk-guest-form {
     padding-inline: var(--space-4);
+  }
+
+  /* Room for a finger. */
+  .bk-manage .small-button:not(.link) {
+    min-height: 40px;
   }
 }
 
@@ -1791,6 +1913,21 @@ section + section > .bk-step-title {
   margin-top: var(--space-4);
 }
 
+.poll-time .num {
+  flex: none;
+}
+
+/* A time that has passed. */
+.poll-time:has(input:disabled) {
+  background: transparent;
+  color: var(--muted);
+  cursor: not-allowed;
+}
+
+.poll-form .poll-time input:disabled {
+  cursor: not-allowed;
+}
+
 .poll-count {
   margin-inline-start: auto;
   font-size: 0.8125rem;
@@ -1922,6 +2059,12 @@ section + section > .bk-step-title {
 .bk-visit-when {
   flex: 1 1 12rem;
   font-variant-numeric: tabular-nums;
+}
+
+.bk-manage .bk-visits a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
 }
 
 .bk-visit-state {

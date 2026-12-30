@@ -75,6 +75,13 @@ describe.skipIf(!DATABASE_URL)('services back to back (integration, real Postgre
     await combine();
     expect(((await admin.get(`/site-api/appointments/manage/${cut}`)).json.appointment as {combos: number[]}).combos).toEqual([colour, wash]);
     expect(await seen()).toEqual([{slug: 'colour', title: 'Colour', durationMin: 45}, {slug: 'wash', title: 'Wash', durationMin: 15}]);
+    // One that asks for a sign-in: only beside a service that asks for it too.
+    expect((await edit(wash, {requireAccount: true})).status).toBe(200);
+    expect((await seen()).map(x => (x as {slug: string}).slug)).toEqual(['colour']);
+    expect((await book(at(3), ['wash'])).status).toBe(422);
+    expect((await edit(cut, {requireAccount: true})).status).toBe(200);
+    expect((await seen()).map(x => (x as {slug: string}).slug)).toEqual(['colour', 'wash']);
+    for (const id of [cut, wash]) expect((await edit(id, {requireAccount: false})).status).toBe(200);
     // One that changed since is simply not there any more.
     expect((await edit(wash, {status: 'DRAFT'})).status).toBe(200);
     expect((await edit(colour, {approval: 'ALWAYS'})).status).toBe(200);

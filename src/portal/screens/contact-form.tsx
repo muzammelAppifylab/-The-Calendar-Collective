@@ -4,7 +4,7 @@ import {useState} from 'react';
 import {normalizePhone} from '../../lib/booking';
 import {cleanFieldValue, cleanLine, CONTACT_LIMITS as L, type ContactCard, type ContactFieldDef, type ContactRow} from '../../lib/contacts';
 import {ApiError} from '../api';
-import {type CardPatch, contactApi, contactSetupQuery} from '../contact-api';
+import {type CardPatch, contactApi, ContactExists, contactSetupQuery} from '../contact-api';
 import {ItemForm} from './contact-setup';
 import {Button, Drawer, ErrorNote, Field, rules, Select, useForm, useToast} from '../ui';
 
@@ -28,6 +28,8 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
     },
     onError: error => error instanceof ApiError && form.setServerErrors(error.fields),
   });
+  // Until another address is typed.
+  const there = add.error instanceof ContactExists && form.error('email') ? add.error.contact : null;
   return (
     <Drawer
       open
@@ -53,9 +55,16 @@ export function AddContact({onClose, onAdded}: {onClose: () => void; onAdded: (i
         <Field id="f-lastName" label="Last name" optional error={form.error('lastName')}>
           <input {...form.field('lastName')} type="text" autoComplete="off" maxLength={L.name} />
         </Field>
-        <Field id="f-email" label="Email" error={form.error('email')} hint="It ties their bookings to them. Adding them here doesn’t mean they agreed to marketing emails.">
+        <Field id="f-email" label="Email" error={form.error('email')} hint="Their bookings are matched by it. Adding them is not a yes to news emails.">
           <input {...form.field('email')} type="email" autoComplete="off" maxLength={254} />
         </Field>
+        {there && (
+          <div>
+            <Button variant="secondary" size="sm" icon="contact" onClick={() => onAdded(there)}>
+              Open their contact
+            </Button>
+          </div>
+        )}
         <Field id="f-phone" label="Phone" optional error={form.error('phone')} hint="With its country code, like +44 20 7946 0000.">
           <input {...form.field('phone')} type="tel" autoComplete="off" maxLength={32} />
         </Field>
@@ -119,14 +128,14 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
     },
     onError: error => error instanceof ApiError && form.setServerErrors(Object.fromEntries(Object.entries(error.fields).map(([key, words]) => [key.replace(/^values\./, 'own'), words]))),
   });
+  const changed = (key: string) => cleanLine(form.values[key] ?? '') !== cleanLine(initial[key] ?? '');
+  const dirty = ['firstName', 'lastName', 'phone', 'company', ...defs.map(d => own(d.id))].some(changed);
   const submit = form.submit(values => {
-    const changed = (key: string) => cleanLine(values[key] ?? '') !== cleanLine(initial[key] ?? '');
     const body: CardPatch = {};
     for (const key of ['firstName', 'lastName', 'phone', 'company'] as const) if (changed(key)) body[key] = values[key]!;
     const fields = defs.filter(d => changed(own(d.id)));
     if (fields.length) body.values = Object.fromEntries(fields.map(d => [String(d.id), values[own(d.id)]!]));
     if (Object.keys(body).length) save.mutate(body);
-    else onClose();
   });
   const booked = contact.bookings > 0;
   const [adding, setAdding] = useState(false);
@@ -144,7 +153,7 @@ export function EditContact({contact, card, hidden, canSetUp, onClose}: {contact
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
+          <Button type="submit" disabled={!dirty} pending={save.isPending} pendingLabel="Saving…">
             Save
           </Button>
         </>

@@ -25,6 +25,7 @@ export const emails: Same<typeof source> = {
   'mail.membership': 'مشمول في عضويتك.',
 
   'mail.where': 'المكان: {place}',
+  'mail.map': 'فتح في الخرائط: {link}',
   'mail.whereAsk': 'المكان: حضوريًا (سيخبرك {@host} بالمكان).',
   'mail.callHost': 'الهاتف: اتصل أنت على {number}.',
   'mail.hostCallsOn': 'الهاتف: سيتصل بك {@host} على رقمك المنتهي بـ {digits}.',
@@ -36,6 +37,7 @@ export const emails: Same<typeof source> = {
 
   'mail.confirmed.subject': 'تم التأكيد: {title}',
   'mail.confirmed': 'تم تأكيد حجزك.',
+  'mail.confirmed.list': 'اخترنا لك هذا الموعد لأنك كنت على قائمة الانتظار.',
   'mail.calendar': 'إضافة إلى تقويمك (Apple وOutlook)',
   'mail.change.both': 'تريد الإلغاء أو تغيير الموعد؟ استخدم الرابط في هذه الرسالة ({window}).',
   'mail.change.cancel': 'تريد الإلغاء؟ استخدم الرابط في هذه الرسالة ({window}).',
@@ -47,6 +49,7 @@ export const emails: Same<typeof source> = {
 
   'mail.requested.subject': 'تم إرسال الطلب: {title}',
   'mail.requested': 'وصل طلبك إلى {@host}. لم يتأكد الحجز بعد: ستصلك رسالة فور الرد.',
+  'mail.requestedPay': 'في حال الموافقة ستصلك رسالة فيها رابط الدفع، ويتأكد الحجز بعد الدفع.',
   'mail.offered': 'المواعيد التي اقترحتها:',
   'mail.takeBack': 'غيّرت رأيك؟ اسحب الطلب من الرابط في هذه الرسالة.',
   'mail.notBooked.subject': 'لم يتم الحجز: {title}',
@@ -60,6 +63,9 @@ export const emails: Same<typeof source> = {
   'mail.toPay.subject': 'تمت الموافقة: ادفع لتأكيد {title}',
   'mail.toPay': 'خبر سار: وافق {@host} على طلبك. يتأكد الحجز بعد الدفع. ادفع من الرابط في هذه الرسالة.',
   'mail.payBy': 'آخر موعد للدفع: {when}. بعد ذلك يصبح الموعد متاحًا للآخرين.',
+  'mail.payPrice': 'المبلغ المطلوب: {amount}',
+  'mail.payRemind.subject': 'بانتظار الدفع: {title}',
+  'mail.payRemind': 'تمت الموافقة على طلبك، لكن لم يتم الدفع بعد، لذلك لم يتأكد الحجز. ادفع من الرابط في هذه الرسالة.',
   'mail.notPaid': 'وافق {@host} على طلبك، لكن لم يتم الدفع في الوقت المحدد: {title} ({when}).',
 
   'mail.cancelled.subject': 'تم الإلغاء: {title}',
@@ -110,6 +116,8 @@ export const emails: Same<typeof source> = {
 
   'mail.again.subject': 'حجزك: {title}',
   'mail.linkAgain': 'إليك رابط حجزك مرة أخرى.',
+  'mail.recording.subject': 'تسجيل {title} جاهز',
+  'mail.recording': 'تسجيل اجتماعك {title} بتاريخ {when} جاهز للمشاهدة.',
   'mail.find.subject': {
     zero: 'روابط حجوزاتك',
     one: 'رابط حجزك',

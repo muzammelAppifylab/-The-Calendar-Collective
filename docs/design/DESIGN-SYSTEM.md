@@ -154,7 +154,7 @@ Scale 1.25 (major third), 16px base, `rem`. Utility classes live in `global.css`
 | `.t-flourish` | inherits | Fraunces italic | the ONE italic phrase per view |
 | `.num` / `<time>` / `.tabular` | — | `font-variant-numeric: tabular-nums` | every time, date, price, count, capacity |
 
-Rules: one italic phrase per view, max (the hero's "*your*", the summary's duration "*30 min*").
+Rules: one italic phrase per view, max (the hero's "*your*").
 Dashboard chrome (`PageHeader`, tables, forms) stays Inter; Fraunces appears in the dashboard only
 in date tickets, the booking summary and the embed preview. Never Fraunces in form fields or
 table cells. Times read "9:30" / "14:30" per locale.
@@ -250,9 +250,8 @@ Top to bottom, separated by `--line` hairlines:
    "with The Calendar Collective".
 2. `.summary-title` (display-m) + `.type-chip.tag-N`.
 3. `<dl class="facts">` of `.fact` rows: `dt` = 32px icon tile (`--surface`/`--muted`, icon with
-   visually-hidden label), `dd` = text (+ `.fact-hint`). Duration `.fact-duration` (Fraunces
-   italic "30 min", the view's flourish), location ("Google Meet, link after booking" / address),
-   price `.fact-price` ("Free" / "£45.00"), capacity ("Group · 8 seats"), timezone.
+   visually-hidden label), `dd` = text (+ `.fact-hint`). All in the same plain text: duration
+   ("30 min"), location ("Google Meet, link after booking" / address), price ("Free" / "£45.00"), capacity ("Group · 8 seats"), timezone.
 4. Once a time is picked: `.summary-when` on `--accent-soft`: "Thu 6 Nov, 10:30–11:00" +
    `<small>` timezone.
 Phone: card on top; secondary facts in `<details class="summary-more">`.

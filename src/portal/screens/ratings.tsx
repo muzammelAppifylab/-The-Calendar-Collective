@@ -2,12 +2,12 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import type {BookingAdminDetail, BookingSettings} from '../../lib/booking';
-import {averageText, RATING_LIMITS as L, type RatingRow, starsText} from '../../lib/ratings';
+import {averageText, RATING_LIMITS as L, type RatingRow, type RatingSaid, starsText} from '../../lib/ratings';
 import type {AnalyticsFilter} from '../booking-api';
 import {bookingApi} from '../booking-api';
-import {formatWhen} from '../booking-shared';
+import {formatDay, formatWhen} from '../booking-shared';
 import {bookingSettingsQuery, ratingsQuery} from '../queries';
-import {Card, type Column, DataTable, EmptyState, ErrorNote, LoadingBlock, Switch, useToast} from '../ui';
+import {Blank, Card, type Column, DataTable, EmptyState, ErrorNote, LoadingBlock, Switch, useToast} from '../ui';
 
 const number = new Intl.NumberFormat();
 const ratingsWord = (n: number) => `${number.format(n)} ${n === 1 ? 'rating' : 'ratings'}`;
@@ -16,7 +16,7 @@ const ratingsWord = (n: number) => `${number.format(n)} ${n === 1 ? 'rating' : '
 export function BookingRatingCard({booking: b}: {booking: BookingAdminDetail}) {
   if (!b.rating) return null;
   return (
-    <Card title="How it was" description={`From the client, ${formatWhen(b.rating.at)}. Only your team sees it.`}>
+    <Card title="Rating" description={`From the client, ${formatWhen(b.rating.at)}. Only your team sees it.`}>
       <div className="form-stack">
         <p>
           <strong>{starsText(b.rating.stars)}</strong>
@@ -33,6 +33,14 @@ const columns = (header: string, gone: string): Column<RatingRow>[] => [
   {key: 'count', header: 'Ratings', align: 'end', width: 'shrink', cell: r => <span className="num">{number.format(r.count)}</span>},
 ];
 
+const saidColumns: Column<RatingSaid>[] = [
+  {key: 'comment', header: 'What they wrote', cell: r => <span className="rating-comment">{r.comment}</span>},
+  {key: 'stars', header: 'Rating', width: 'shrink', cell: r => starsText(r.stars)},
+  {key: 'client', header: 'Client', width: 'shrink', cell: r => r.client || <Blank label="No name" />},
+  {key: 'service', header: 'Appointment', width: 'shrink', cell: r => r.service},
+  {key: 'visit', header: 'Visit', width: 'shrink', cell: r => formatDay(r.startsAt)},
+];
+
 /** Analytics, "Ratings": for the screen's days and filters. Not there while ratings are off and nobody rated in these days. */
 export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filtered: boolean}) {
   const query = useQuery(ratingsQuery(filter));
@@ -40,7 +48,7 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
   const data = query.data;
   if (!settings.data?.settings.ratingsEnabled && !data?.count) return null;
   return (
-    <Card title="Ratings" description="What clients gave the visits in these days, 1 to 5. Open a booking to read what they said.">
+    <Card title="Ratings" description="What clients gave the visits in these days, 1 to 5. Only your team sees what they wrote.">
       {query.error && !data ? (
         <ErrorNote error={query.error} />
       ) : !data ? (
@@ -55,10 +63,14 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
             <strong className="num">{averageText(data.average!)} of 5</strong> from {ratingsWord(data.count)}
             {data.low > 0 ? `, ${number.format(data.low)} of them low (${L.low} or less)` : ''}.
           </p>
-          <div className="analytics-tables">
-            <DataTable caption="Ratings by appointment" columns={columns('Appointment', 'Deleted appointment')} rows={data.services} rowKey={r => r.id} />
-            <DataTable caption="Ratings by host" columns={columns('Host', 'Deleted user')} rows={data.hosts} rowKey={r => r.id} />
-          </div>
+          {(!filter.appointmentId || data.hosts.length > 1) && <div className="analytics-tables">
+            {!filter.appointmentId && (
+              <DataTable caption="Ratings by appointment" columns={columns('Appointment', 'Deleted appointment')} rows={data.services} rowKey={r => r.id} />
+            )}
+            {/* One host's line would only say the average again. */}
+            {data.hosts.length > 1 && <DataTable caption="Ratings by host" columns={columns('Host', 'Deleted user')} rows={data.hosts} rowKey={r => r.id} />}
+          </div>}
+          {data.said.length > 0 && <DataTable caption="The newest visits a client wrote about" columns={saidColumns} rows={data.said} rowKey={r => r.id} />}
         </div>
       )}
     </Card>
@@ -66,7 +78,7 @@ export function RatingsCard({filter, filtered}: {filter: AnalyticsFilter; filter
 }
 
 /** Booking settings › Ratings. Off to begin with; each applies at once. */
-export function RatingSettings({settings, loading, readOnly}: {settings: BookingSettings | undefined; loading: boolean; readOnly: boolean}) {
+export function RatingSettings({settings, readOnly}: {settings: BookingSettings; readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const save = useMutation({
@@ -81,40 +93,36 @@ export function RatingSettings({settings, loading, readOnly}: {settings: Booking
   const now = {...settings, ...(save.isPending ? save.variables : {})};
   return (
     <Card title="Ratings" description="Ask clients how their visit was. You see it on the booking and in Analytics.">
-      {!settings ? (
-        loading ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>
-      ) : (
-        <div className="bs-rows">
-          <div className="bs-row">
-            <Switch
-              label="Ask clients to rate their visit"
-              description="One email after the visit: 1 to 5, and a comment if they like. For bookings made or changed from now on. The hosts get an email about a rating of 1 or 2, unless they turned that off."
-              checked={Boolean(now.ratingsEnabled)}
-              pending={save.isPending && save.variables.ratingsEnabled !== undefined}
-              disabled={readOnly || save.isPending}
-              onChange={ratingsEnabled => save.mutate({ratingsEnabled})}
-            />
-          </div>
-          {now.ratingsEnabled && (
-            <>
-              <div className="bs-row">
-                <Switch
-                  label="Show the average on the booking page"
-                  description={`Each service’s own, once ${L.publicFrom} different clients rated it. What they write is never shown.`}
-                  checked={Boolean(now.ratingsPublic)}
-                  pending={save.isPending && save.variables.ratingsPublic !== undefined}
-                  disabled={readOnly || save.isPending}
-                  onChange={ratingsPublic => save.mutate({ratingsPublic})}
-                />
-              </div>
-              <p className="muted">
-                Change the email’s words, or when it goes, in <Link to="/emails">Emails</Link>. A client who comes back is asked at most once in {L.askAgainDays} days.
-              </p>
-            </>
-          )}
-          {save.error && <ErrorNote error={save.error} title="Not saved" />}
+      <div className="bs-rows">
+        <div className="bs-row">
+          <Switch
+            label="Ask clients to rate their visit"
+            description="One email after the visit, for bookings made or changed from now on: 1 to 5 stars, and a comment if they like."
+            checked={Boolean(now.ratingsEnabled)}
+            pending={save.isPending && save.variables.ratingsEnabled !== undefined}
+            disabled={readOnly || save.isPending}
+            onChange={ratingsEnabled => save.mutate({ratingsEnabled})}
+          />
         </div>
-      )}
+        {now.ratingsEnabled && (
+          <>
+            <div className="bs-row">
+              <Switch
+                label="Show the average on the booking page"
+                description={`Each service’s own, once ${L.publicFrom} different clients rated it. What they write is never shown.`}
+                checked={Boolean(now.ratingsPublic)}
+                pending={save.isPending && save.variables.ratingsPublic !== undefined}
+                disabled={readOnly || save.isPending}
+                onChange={ratingsPublic => save.mutate({ratingsPublic})}
+              />
+            </div>
+            <p className="muted">
+              Change the email’s words, or when it goes, in <Link to="/emails">Emails</Link>. A client who comes back is asked at most once in {L.askAgainDays} days.
+            </p>
+          </>
+        )}
+        {save.error && <ErrorNote error={save.error} title="Not saved" />}
+      </div>
     </Card>
   );
 }

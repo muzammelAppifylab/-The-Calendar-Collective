@@ -7,6 +7,7 @@ import type {PrismaClient} from '../platform/db';
 import {MAX_EMAIL_BATCH, sendEmailBatch} from '../platform/email';
 import {baseUrl, noticeHtml} from './booking-notices';
 import type {Handle} from './contact-store';
+import {noteEmailSent} from './email-status';
 import {filled} from './email-values';
 import {type EventNews, eventNews} from './event-notices';
 
@@ -203,6 +204,8 @@ export async function runCampaign(db: PrismaClient, data: unknown): Promise<void
           WHERE "id" = ${id} AND "status" = 'sending'`;
         return;
       }
+      // The owner may have been told that news doesn't go out (email-status.ts): it does.
+      if (sent?.ok && !event) await noteEmailSent(true);
       await settle('sent', letter.rows);
     }
     await settle('left_out', people.filter(p => !p.yes));

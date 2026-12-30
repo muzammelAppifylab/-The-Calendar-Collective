@@ -578,6 +578,8 @@ model Appointment {
   /// LIVE, but clients can't book it for now: its page stays up and says so, with `pausedText` ('' = only our words). Staff may book it.
   paused                  Boolean   @default(false)
   pausedText              String    @default("") @map("paused_text") @db.VarChar(300)
+  /// Paused, with a day to resume: from this moment (that day's start, in its zone) it takes bookings again. Read by `src/server/paused.ts` only.
+  pausedUntil             DateTime? @map("paused_until") @db.Timestamptz(3)
   /// `PUBLIC` (listed on the host page `/u/<slug>/` and in `/sitemap.xml`) or `UNLISTED` (only people
   /// with its link: never listed, `noindex`; the link still books). CHECK in the migration.
   visibility              String    @default("PUBLIC") @db.VarChar(8)
@@ -989,6 +991,8 @@ model Booking {
   /// "Approve first, then pay": when its host said yes. With `PENDING_PAYMENT`, it waits for the client to pay until
   /// `holdExpiresAt`; `approvedAt` is written once it is paid.
   payAskedAt         DateTime? @map("pay_asked_at") @db.Timestamptz(3)
+  /// When the client was reminded to pay (once for each time they are asked); null = not yet.
+  payRemindedAt      DateTime? @map("pay_reminded_at") @db.Timestamptz(3)
   /// The way to pay its open checkout was made with, and how many checkouts ended unpaid (each has its own key).
   payGateway         String?   @map("pay_gateway") @db.VarChar(40)
   payTries           Int       @default(0) @map("pay_tries") @db.SmallInt
@@ -1139,6 +1143,17 @@ model BookingSync {
   conferenceId   String?  @map("conference_id") @db.VarChar(128)
   /// `platform_meeting`: its room is recorded, and who may watch it, as the service said when the room was made; null = not recorded.
   recordingFor   String?  @map("recording_for") @db.VarChar(6)
+  /// Staff set that on this booking: it stays when its room is made again.
+  recordingByHand    Boolean   @default(false) @map("recording_by_hand")
+  /// Where the recording stands (src/server/recordings.ts): `ready`, `saving`, `failed`, `saved`, `none` or `gone`; null = not known yet.
+  recordingState     String?   @map("recording_state") @db.VarChar(6)
+  recordingDeletesAt DateTime? @map("recording_deletes_at") @db.Timestamptz(3)
+  /// When the job asks the platform next; null = no more (partial index `booking_syncs_recording_check_idx`).
+  recordingCheckAt   DateTime? @map("recording_check_at") @db.Timestamptz(3)
+  /// The host was told it can be saved, and that it is deleted soon; the client that they can watch it. Once each.
+  recordingToldAt    DateTime? @map("recording_told_at") @db.Timestamptz(3)
+  recordingWarnedAt  DateTime? @map("recording_warned_at") @db.Timestamptz(3)
+  recordingSharedAt  DateTime? @map("recording_shared_at") @db.Timestamptz(3)
   /// The booking version this write matches.
   appliedVersion Int      @map("applied_version")
   /// `active`, `cancelled`, `skipped` (not set up on the platform) or `failed` (tried again by the drain).
@@ -2092,6 +2107,8 @@ model DealStage {
   id        Int      @id @default(autoincrement())
   name      String   @db.VarChar(40)
   position  Int
+  /// A deal here is over: `won` or `lost` (automations leave it where it is). Null: still going on.
+  closed    String?  @db.VarChar(4)
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   deals Deal[]
@@ -2191,12 +2208,13 @@ model Package {
 }
 
 /// How many visits to one service a membership (`memberships.id`, no foreign key) took in the billing period that ends on
-/// `periodEnd`. Changed only by the statement that books or cancels (src/server/member-booking.ts).
+/// `periodEnd`. Changed only by the statement that books or cancels, or a correction (src/server/member-booking.ts).
 model MembershipUse {
   id            Int      @id @default(autoincrement())
   membershipId  Int      @map("membership_id")
   appointmentId Int      @map("appointment_id")
   periodEnd     DateTime @map("period_end") @db.Date
+  /// Below zero: visits given on top (back from a period that is over, or by staff).
   used          Int
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -2348,6 +2366,8 @@ model MeetingPoll {
   autoBook      Boolean   @default(false) @map("auto_book")
   /// It couldn't be: its maker was told, and decides.
   autoToldAt    DateTime? @map("auto_told_at") @db.Timestamptz(3)
+  /// Without `auto_book`: its maker was told that voting ended or that it is full. Null again when it is given more time or room.
+  endedToldAt   DateTime? @map("ended_told_at") @db.Timestamptz(3)
   /// Staff closed it without a meeting.
   closedAt      DateTime? @map("closed_at") @db.Timestamptz(3)
   /// The meeting it became (`bookings.id`, no foreign key).

@@ -58,6 +58,7 @@ export interface BookingsExportFilter {
 /** `event`: whose list. */
 export interface EventExportFilter {
   eventId?: string;
+  tz?: string;
 }
 
 /** The Contacts list's filter, as `GET /site-api/contacts` takes it. */
@@ -66,4 +67,6 @@ export interface ContactsExportFilter {
   list?: string;
   company?: string;
   favourites?: string;
+  /** The zone the file's times are written in. */
+  tz?: string;
 }

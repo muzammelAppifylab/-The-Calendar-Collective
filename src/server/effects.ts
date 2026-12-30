@@ -8,6 +8,7 @@ import {baseUrl, loadForEmail, type Loaded, locationOf, minutesOf, PLATFORM_MEET
 import {calendarStep} from './calendar-sync';
 import {isPlatformMeeting} from './locations';
 import {tellVoters} from './polls';
+import {freshRecording} from './recordings';
 import {waitlistStep} from './waitlist';
 import {drainTexts, TEXT_BUDGET_MS, TEXT_TIMEOUT_MS, type TextDrainResult} from './texts';
 import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainResult, webhookStep} from './webhooks/deliver';
@@ -463,6 +464,7 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
         target: PLATFORM_MEETING,
         externalId: data.externalId ?? null,
         recordingFor: data.recordingFor ?? null,
+        ...freshRecording(data.status === 'active' && Boolean(data.recordingFor), b.endsAt),
         appliedVersion: data.appliedVersion,
         status: data.status,
         attempts: data.failed ? 1 : 0,
@@ -471,12 +473,14 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
       update: {
         ...(data.externalId !== undefined ? {externalId: data.externalId} : {}),
         ...(data.recordingFor !== undefined ? {recordingFor: data.recordingFor} : {}),
+        // Another room, or none any more: nothing to ask about the old one.
+        ...(data.externalId !== undefined || data.status !== 'active' ? freshRecording(data.status === 'active' && Boolean(data.recordingFor), b.endsAt) : {}),
         appliedVersion: data.appliedVersion,
         status: data.status,
         attempts: data.failed ? {increment: 1} : 0,
         lastError: data.lastError,
       },
-      select: {id: true, hostId: true, externalId: true, recordingFor: true, appliedVersion: true, status: true, attempts: true},
+      select: {id: true, hostId: true, externalId: true, recordingFor: true, recordingByHand: true, appliedVersion: true, status: true, attempts: true},
     });
     b.syncs = [row];
   };
@@ -523,15 +527,19 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   if (sync?.status === 'active' && sync.externalId && sync.appliedVersion === b.version) return;
   // Over already (a no-show that was undone): its meeting has been.
   if (b.endsAt.getTime() <= Date.now()) return;
+  // Staff set who may watch on this very booking: that holds for its new room too.
+  const byHand = sync?.recordingByHand ? sync.recordingFor : null;
   // Made for an earlier time (the booking moved): leave it, then take the one for this time.
   if (sync?.status === 'active' && sync.externalId && sync.externalId !== seat?.shared) await leave(sync.externalId, 'old meeting');
   // A group time whose room is already made: this booking joins it, no new meeting.
   if (group && seat?.shared) {
-    await record({status: 'active', appliedVersion: b.version, externalId: seat.shared, recordingFor: seat.shared_for, lastError: null});
+    await record({status: 'active', appliedVersion: b.version, externalId: seat.shared, recordingFor: seat.shared_for && (byHand ?? (seat.recording_for === 'CLIENT' ? seat.shared_for : 'STAFF')), lastError: null});
     return;
   }
   const a = b.appointment;
   const capacity = seat?.capacity ?? 1;
+  // Chosen in a meeting poll by more people than a booking holds guests: they join from the poll's page (polls.ts).
+  const more = a.oneOff ? await db.pollVote.count({where: {extra: true, poll: {bookingId: b.id}}}) : 0;
   // `sized: false` leaves the size to the platform (the package's own cap), after it refused ours.
   const create = (externalRef: string, sized = true) =>
     meetingCall(() =>
@@ -544,7 +552,7 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
         durationMinutes: Math.max(1, Math.min(minutesOf(b), MAX_MEETING_MINUTES)),
         // The hosts (every host of a collective booking), the invitee and their guests (step 2.5), with room
         // for a second device. A group room: every seat with a guest and a second device (the platform's 300 at most).
-        ...(sized ? {maxParticipants: seat?.people ? seat.people : group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25)} : {}),
+        ...(sized ? {maxParticipants: seat?.people ? seat.people : group ? Math.min(loaded.hosts.length + capacity * 3 + 1, 300) : Math.min(4 + Math.max(0, loaded.hosts.length - 1) + b.guests.length, 25) + more} : {}),
         ...(seat?.record ? {recording: true} : {}),
         externalRef,
       })
@@ -560,7 +568,7 @@ async function meetingStep(db: PrismaClient, url: string | URL, loaded: Loaded):
   if (group && created.ok && created.data.meeting.status === 'cancelled') created = await create(`seat-${b.appointmentId}-b${b.id}-v${b.version}`, sized);
   if (created.ok) {
     // As the platform says: a retried create may answer a room made before the setting changed.
-    const recordingFor = created.data.meeting.recording ? (seat?.recording_for ?? 'STAFF') : null;
+    const recordingFor = created.data.meeting.recording ? (byHand ?? seat?.recording_for ?? 'STAFF') : null;
     await record({status: 'active', appliedVersion: b.version, externalId: String(created.data.meeting.id), recordingFor, lastError: null});
     return;
   }

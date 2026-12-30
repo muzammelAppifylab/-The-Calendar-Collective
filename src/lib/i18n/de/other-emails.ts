@@ -10,7 +10,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.poll.cancelled': 'Wir mussten {title} am {when} leider absagen.',
   'mail.poll.online': 'Online. Den Teilnahmelink finden Sie auf der Seite unten.',
   'mail.poll.link': 'Online: {link}',
-  'mail.poll.later': 'Der Termin findet online statt. Den Teilnahmelink erhalten Sie noch.',
   'mail.poll.without': 'Sie haben angegeben, dass Ihnen diese Zeit nicht passt. Sie müssen also nicht dabei sein.',
   'mail.poll.calendar': 'Auf Ihrer Seite finden Sie auch eine Kalenderdatei zum Eintragen in Ihren Kalender.',
 
@@ -31,6 +30,9 @@ export const otherEmails: Same<typeof source> = {
   'mail.offer': 'Für {title} ist eine Zeit frei geworden: {when}.',
   'mail.offer.keep': 'Wir halten sie bis {until} für Sie frei, danach geht sie an die nächste Person. Öffnen Sie die Seite unten, um sie zu buchen oder die Warteliste zu verlassen.',
   'mail.offer.last': 'Das ist unser letztes Angebot: Danach nehmen wir Sie von der Warteliste. Auf der Buchungsseite können Sie sich wieder eintragen.',
+  'mail.taken.subject': 'Diese Zeit ist vergeben: {title}',
+  'mail.taken': 'Wir hatten {when} für {title} für Sie freigehalten, doch diese Zeit ist inzwischen vergeben. Das tut uns leid.',
+  'mail.taken.page': 'Sie stehen weiterhin auf der Warteliste. Öffnen Sie die Seite unten, um Ihren Eintrag anzusehen oder zu löschen.',
   'mail.unfinished.subject': 'Buchung abschließen: {title}',
   'mail.unfinished': 'Sie haben begonnen, {title} zu buchen, die Buchung aber nicht abgeschlossen. Ihre Angaben sind noch da: Wählen Sie eine Zeit, und der Termin ist gebucht.',
   'mail.unfinished.once': 'Dies ist die einzige E-Mail dazu.',

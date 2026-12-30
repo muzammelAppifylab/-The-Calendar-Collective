@@ -7,7 +7,7 @@ import {ApiError} from '../api';
 import {copyText, formatWhen, saveBlob} from '../booking-shared';
 import {type HistoryFilter, routingApi, routingFormQuery, routingFormsQuery, routingHistoryQuery, routingNumbersQuery, startEmbed, startUrl} from '../routing-api';
 import {useMe} from '../shared';
-import {Badge, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, Select, useConfirm, useToast} from '../ui';
+import {Badge, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, FilterSelect, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, Select, Toolbar, useConfirm, useToast} from '../ui';
 import {RoutingDrawer} from './routing-form';
 
 /**
@@ -176,6 +176,9 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
     onClose();
   };
   const ruleNames = (numbers.data?.rules ?? []).filter(r => r.ruleId !== null);
+  const filtered = Boolean(filter.rule || filter.booked);
+  /** Nobody answered yet: no table of noughts, nothing to filter. */
+  const some = Boolean(numbers.data?.rules.some(r => r.answered > 0));
   return (
     <Drawer
       open={form !== null}
@@ -189,7 +192,7 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
           </Button>
           {abilities?.exportBookings && (
             <Button variant="secondary" icon="download" pending={csv.isPending} pendingLabel="Making the file…" disabled={!rows?.length} onClick={() => csv.mutate()}>
-              Download CSV
+              Export CSV
             </Button>
           )}
         </>
@@ -197,7 +200,7 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
       <div className="form-stack routing-history">
         {numbers.error ? (
           <ErrorNote error={numbers.error} title="The numbers could not load" />
-        ) : (
+        ) : some && (
           <table className="match-table">
             <caption>By rule</caption>
             <thead>
@@ -218,23 +221,22 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
             </tbody>
           </table>
         )}
-        <div className="form-grid">
-          <Field id="f-history-rule" label="Rule">
-            <Select id="f-history-rule" value={filter.rule} onChange={event => setFilter(f => ({...f, rule: event.target.value}))} options={[{value: '', label: 'Every rule'}, ...ruleNames.map((r, i) => ({value: String(r.ruleId), label: r.name || `Rule ${i + 1}`}))]} />
-          </Field>
-          <Field id="f-history-booked" label="Booked">
-            <Select
-              id="f-history-booked"
+        {(some || filtered) && (
+          <Toolbar filtered={filtered} onClear={() => setFilter(NO_FILTER)}>
+            <FilterSelect label="Rule" icon="list" value={filter.rule} onChange={rule => setFilter(f => ({...f, rule}))} options={[{value: '', label: 'All'}, ...ruleNames.map((r, i) => ({value: String(r.ruleId), label: r.name || `Rule ${i + 1}`}))]} />
+            <FilterSelect
+              label="Booked"
+              icon="calendar-check"
               value={filter.booked}
-              onChange={event => setFilter(f => ({...f, booked: event.target.value as HistoryFilter['booked']}))}
+              onChange={booked => setFilter(f => ({...f, booked: booked as HistoryFilter['booked']}))}
               options={[
-                {value: '', label: 'Booked or not'},
-                {value: 'yes', label: 'Booked'},
-                {value: 'no', label: 'Not booked'},
+                {value: '', label: 'All'},
+                {value: 'yes', label: 'Yes'},
+                {value: 'no', label: 'No'},
               ]}
             />
-          </Field>
-        </div>
+          </Toolbar>
+        )}
         <DataTable
           caption="Answers"
           columns={columns}
@@ -243,8 +245,8 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
           loading={list.isPending}
           error={list.error}
           empty={
-            <EmptyState icon="inbox" title={filter.rule || filter.booked ? 'Nothing matches' : 'No answers yet'}>
-              {filter.rule || filter.booked ? 'Try another filter.' : 'Share the link, and whoever answers shows here.'}
+            <EmptyState icon="inbox" title={filtered ? 'Nothing matches' : 'No answers yet'}>
+              {filtered ? 'Try another filter.' : 'Share the link, and whoever answers shows here.'}
             </EmptyState>
           }
         />
@@ -254,13 +256,19 @@ function HistoryDrawer({form, onClose}: {form: RoutingSummary | null; onClose: (
   );
 }
 
-export function RoutingForms({readOnly}: {readOnly: boolean}) {
+/** `creating`, `onCreating`: "New form" in the page's header opens the form; without them the button is here. */
+export function RoutingForms({readOnly, creating = false, onCreating}: {readOnly: boolean; creating?: boolean; onCreating?: (on: boolean) => void}) {
   const abilities = useMe().data?.abilities;
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
   const list = useQuery(routingFormsQuery);
-  const [editing, setEditing] = useState<number | 'new' | null>(null);
+  const [chosen, setChosen] = useState<number | 'new' | null>(null);
+  const editing = creating ? 'new' : chosen;
+  const setEditing = (next: number | 'new' | null) => {
+    if (onCreating) onCreating(next === 'new');
+    setChosen(onCreating && next === 'new' ? null : next);
+  };
   const [trying, setTrying] = useState<number | null>(null);
   const [history, setHistory] = useState<RoutingSummary | null>(null);
   const seesAnswers = Boolean(!readOnly && abilities?.seeBookings);
@@ -299,11 +307,17 @@ export function RoutingForms({readOnly}: {readOnly: boolean}) {
       actions: true,
       cell: f => {
         const items: MenuItem[] = [
-          ...(readOnly ? [] : ([{label: 'Try it', icon: 'eye', onSelect: () => setTrying(f.id)}] satisfies MenuItem[])),
-          ...(seesAnswers ? ([{label: 'Answers', icon: 'inbox', onSelect: () => setHistory(f)}] satisfies MenuItem[]) : []),
-          {label: 'Copy link', icon: 'link', onSelect: () => void copy(startUrl(f.slug), 'Link')},
-          {label: 'Copy code for another website', icon: 'copy', onSelect: () => void copy(startEmbed(f.slug, f.title), 'Code')},
           {label: readOnly ? 'View' : 'Edit', icon: readOnly ? 'eye' : 'pencil', onSelect: () => setEditing(f.id)},
+          ...(readOnly ? [] : ([{label: 'Try it', icon: 'check-circle', onSelect: () => setTrying(f.id)}] satisfies MenuItem[])),
+          ...(seesAnswers ? ([{label: 'Answers', icon: 'inbox', onSelect: () => setHistory(f)}] satisfies MenuItem[]) : []),
+          // A draft has no page yet: nothing to share.
+          ...(f.live
+            ? ([
+                {label: 'Copy link', icon: 'link', onSelect: () => void copy(startUrl(f.slug), 'Link')},
+                {label: 'Copy embed code', icon: 'code', onSelect: () => void copy(startEmbed(f.slug, f.title), 'Embed code')},
+                {label: 'See its page', icon: 'external', onSelect: () => void window.open(startUrl(f.slug), '_blank', 'noopener,noreferrer')},
+              ] satisfies MenuItem[])
+            : []),
           ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => void askRemove(f)}] satisfies MenuItem[])),
         ];
         return <Menu label={`Actions for ${f.title}`} items={items} />;
@@ -317,7 +331,7 @@ export function RoutingForms({readOnly}: {readOnly: boolean}) {
   );
   return (
     <div className="users-panel">
-      {Boolean(list.data?.items.length) && add && <div className="toolbar admin-toolbar">{add}</div>}
+      {Boolean(list.data?.items.length) && add && !onCreating && <div className="toolbar admin-toolbar">{add}</div>}
       <Card flush>
         <DataTable
           caption="Forms"
@@ -328,7 +342,7 @@ export function RoutingForms({readOnly}: {readOnly: boolean}) {
           error={list.error}
           empty={
             <EmptyState icon="list" title="No forms yet" action={add}>
-              Ask a few questions, and send each person to the right service, host or page.
+              Ask a few questions, and send each person to the right appointment, host or page.
             </EmptyState>
           }
         />

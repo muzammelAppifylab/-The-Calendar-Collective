@@ -59,7 +59,8 @@ const lede = !page
   : page.state === 'refunded' ? t('paylink.returned', {title: page.title})
   : page.state === 'stopped' || page.state === 'expired' ? t('paylink.over')
   : page.price ? t('paylink.next') : t('paylink.later');
-const until = page?.validUntil && open ? new Intl.DateTimeFormat(dateTag(t), {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(page.validUntil)) : null;
+// It is the end of a day where the person who made the link is: ten hours before it is that same day in UTC, whichever zone that was.
+const until = page?.validUntil && open ? new Intl.DateTimeFormat(dateTag(t), {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}).format(new Date(new Date(page.validUntil).getTime() - 10 * 3_600_000)) : null;
 ---
 
 <Base site={site} viewer={viewer} title={title} noindex secretInUrl bare privacyUrl={contact?.privacyUrl} theme={themeAttr(contact?.bookingTheme)} accent={contact?.bookingAccent} language={language}>

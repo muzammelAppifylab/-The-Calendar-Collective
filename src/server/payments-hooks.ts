@@ -101,7 +101,7 @@ export const PAID_SLOT_TAKEN = 'paid_slot_taken';
  * metadata (the platform signs the event, and only our server writes the metadata), if it has no checkout
  * yet, is for this price and was made by this buyer (a guest's: by nobody signed in, as the checkout was). Another
  * checkout never takes over a booking's: one approved first may have had several, and `settleBookingPayment` owes the
- * money of any but its own back.
+ * money of any but its own back. One staff booked without this payment (unpaid.ts) has no price any more: its money is owed back too.
  */
 async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, checkout: Checkout) {
   const byCheckout = await db.booking.findUnique({where: {checkoutId: checkout.id}, select: {id: true, priceKey: true}});
@@ -110,7 +110,7 @@ async function bookingForCheckout(db: NonNullable<ReturnType<typeof getDb>>, che
   const buyer = userIdOf(checkout.customerRef);
   if (!id || (!buyer && checkout.customerRef)) return null;
   const named = await db.booking.findFirst({
-    where: {id, OR: [{checkoutId: null}, {payAskedAt: {not: null}}], priceKey: checkout.price, userId: buyer},
+    where: {id, userId: buyer, OR: [{checkoutId: null, priceKey: checkout.price}, {payAskedAt: {not: null}, priceKey: checkout.price}, {payAskedAt: {not: null}, priceKey: null}]},
     select: {id: true},
   });
   return named?.id ?? null;
@@ -160,10 +160,11 @@ export async function settleBookingPayment(db: NonNullable<ReturnType<typeof get
       UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkoutId}), "updated_at" = now()
       WHERE "id" = ${id} AND "status" = 'CANCELLED' AND NOT "needs_refund" AND "refunded_at" IS NULL AND ("checkout_id" IS NULL OR "checkout_id" = ${checkoutId})`;
     if (flagged) console.warn(`[bookings] paid booking ${id} was already cancelled; refund owed`);
-    // One approved first, paid through a checkout it had given up for another: never a second yes, the money is owed back.
+    // One approved first, paid through a checkout it had given up for another, or after staff booked it without payment: never
+    // a second yes, the money is owed back.
     const twice = await db.$executeRaw`
-      UPDATE "bookings" SET "needs_refund" = true, "updated_at" = now()
-      WHERE "id" = ${id} AND "pay_asked_at" IS NOT NULL AND "checkout_id" <> ${checkoutId} AND NOT "needs_refund" AND "refunded_at" IS NULL`;
+      UPDATE "bookings" SET "needs_refund" = true, "checkout_id" = COALESCE("checkout_id", ${checkoutId}), "updated_at" = now()
+      WHERE "id" = ${id} AND "pay_asked_at" IS NOT NULL AND "checkout_id" IS DISTINCT FROM ${checkoutId} AND NOT "needs_refund" AND "refunded_at" IS NULL`;
     if (twice) console.warn(`[bookings] booking ${id} was paid through another checkout (${checkoutId}); refund owed`);
     return false;
   }

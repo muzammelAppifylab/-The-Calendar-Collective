@@ -8,7 +8,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.chosen': 'Es wurde bereits eine Zeit gewählt.',
   'err.poll.over': 'Diese Umfrage kann nicht mehr beantwortet werden.',
   'err.poll.changed': 'Die Zeiten haben sich geändert. Laden Sie die Seite neu und wählen Sie erneut.',
-  'err.poll.other': 'Mit dieser Adresse wurde bereits geantwortet. Um die Antwort zu ändern, nutzen Sie den Browser, in dem sie abgegeben wurde.',
+  'err.poll.other': 'Mit dieser Adresse wurde bereits geantwortet. Um die Antwort zu ändern, nutzen Sie den eigenen Link dieser Antwort oder den Browser, in dem sie abgegeben wurde.',
   'err.poll.full': 'Diese Umfrage hat bereits {max} Antworten, mehr sind nicht möglich.',
   'err.poll.one': 'Bitte wählen Sie nur eine Zeit aus.',
   'err.poll.again': 'Laden Sie die Seite neu und antworten Sie erneut.',
@@ -29,6 +29,7 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Dieses Paket ist nicht erhältlich.',
   'err.sale.none': 'Diese Zahlung gibt es nicht.',
   'err.sale.bought': 'Sie haben dieses Paket gerade gekauft. Laden Sie die Seite neu, um es zu sehen.',
+  'err.sale.members': 'Dieses Paket ist nur für Mitglieder. Werden Sie zuerst Mitglied und kaufen Sie es dann.',
 
   'err.talk.gone': 'Diese Seite funktioniert nicht mehr. Bitte fragen Sie auf der Buchungsseite erneut an.',
   'err.wait.gone': 'Sie stehen nicht mehr auf dieser Warteliste.',

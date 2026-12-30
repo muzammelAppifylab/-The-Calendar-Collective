@@ -10,13 +10,13 @@ import {isBlocked} from '../blocked';
 import {can} from '../can';
 import {answerIn, localeOf} from '../client-language';
 import {refuseDemo} from '../demo-guard';
-import {membershipFor} from '../member-booking';
+import {joinTo, membershipFor} from '../member-booking';
 import {PERMISSIONS} from '../permissions';
 import {reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
 import {refHolds, refId} from '../signed-ref';
 import {dateIn, daysBetween, isCalendarDate, isTimeZone} from '../slots';
-import {joinList, leaveList, offerTimes, openTimes, tellJoined, waitingPage, waitingRows, waitMessage, waitPath} from '../waitlist';
+import {joinList, leaveList, listState, offerTimes, openTimes, tellJoined, waitingPage, waitingRows, waitingServices, waitMessage, waitPath} from '../waitlist';
 import {guestMayBook, loadBookableAppointment, waitOf} from './appointments';
 import {loadBookingSettings} from './booking-settings';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
@@ -31,6 +31,7 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
  *
  * Staff (`site:booking:read` or `_own` see, `site:booking:manage` or `_own` remove):
  *   GET    /site-api/waiting-list?appointmentId=
+ *   GET    /site-api/waiting-list/services          their services somebody waits for, with how many
  *   DELETE /site-api/waiting-list/:id
  */
 const joinBody = validator('json', (value, c) => {
@@ -69,7 +70,7 @@ export const waitlistRoutes = new Hono()
     if (!a || !waitOf(a)) return c.json(problem('not_found', t('err.noList')), 404);
     const signedIn = viewer.id !== null && viewer.id !== undefined;
     if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', t(a.members?.only ? 'err.member.signIn' : 'err.signInList')), 401);
-    if (a.members?.only && !(await membershipFor(db, viewer, a.id))) return c.json(problem('members_only', t('err.member.only')), 403);
+    if (a.members?.only && !(await membershipFor(db, viewer, a.id))) return c.json({...problem('members_only', t('err.member.only')), join: joinTo(a)}, 403);
     // An account's own address and name; a guest's as they type them.
     const email = signedIn ? normalizeEmail(viewer.email) : input.email;
     const name = (signedIn && !input.name ? (viewer.name ?? '') : input.name).slice(0, CONNECT_LIMITS.name);
@@ -106,13 +107,20 @@ export const waitlistRoutes = new Hono()
     return c.json({ok: true});
   })
 
+  .get('/services', withViewer, requireAuth, requireReadOr(PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ_OWN), withDb, async c => {
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: await waitingServices(c.var.db, await readReachOf(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ))});
+  })
+
   .get('/', withViewer, requireAuth, requireReadOr(PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ_OWN), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.query('appointmentId'));
-    const service = id ? await db.appointment.findFirst({where: {AND: [{id}, servicesOfWho(await readReachOf(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ))]}, select: {id: true}}) : null;
+    const service = id ? await db.appointment.findFirst({where: {AND: [{id}, servicesOfWho(await readReachOf(c, PERMISSIONS.BOOKING_READ, PERMISSIONS.BOOKING_READ))]}, select: {id: true, slug: true, status: true, paused: true, pausedUntil: true, waitMin: true, timezone: true, schedule: {select: {timezone: true}}}}) : null;
     if (!service) return c.json(problem('not_found', 'No such appointment.'), 404);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({items: await waitingRows(db, service.id, await can(c, PERMISSIONS.BOOKING_EMAILS))});
+    const [items, state] = await Promise.all([waitingRows(db, service.id, await can(c, PERMISSIONS.BOOKING_EMAILS)), listState(db, service)]);
+    // `timezone`: the days people asked for are days there.
+    return c.json({items, state, timezone: service.schedule?.timezone ?? service.timezone});
   })
 
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {

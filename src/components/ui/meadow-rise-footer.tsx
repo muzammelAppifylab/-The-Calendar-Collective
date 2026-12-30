@@ -42,6 +42,8 @@ export type MeadowPreset = "auto" | MeadowTheme
 export interface MeadowLink {
   label: string
   href?: string
+  /** Shown only to a `guest` or a signed-in `user`, or while that page has something on it (`data-viewer`, `data-offers` on the body). */
+  only?: string
 }
 
 export interface MeadowColumn {
@@ -840,6 +842,11 @@ function Arrow({ className }: { className?: string }) {
   )
 }
 
+function aboutPage(): string {
+  const { viewer, offers } = document.body.dataset
+  return (viewer === "user" ? "user" : "guest") + " " + (offers ?? "")
+}
+
 export default function MeadowRiseFooter({
   name = "Serenica",
   brandHref = "#",
@@ -880,6 +887,16 @@ export default function MeadowRiseFooter({
   const revealAt = React.useRef(null as number | null)
   const [inView, setInView] = React.useState(false)
   const [dark, setDark] = React.useState(false)
+  // Who is here and what is on offer: the page's own scripts write both on the body, often after this has mounted.
+  const [about, setAbout] = React.useState(aboutPage)
+  React.useEffect(() => {
+    const read = () => setAbout(aboutPage())
+    read()
+    const watch = new MutationObserver(read)
+    watch.observe(document.body, { attributes: true, attributeFilter: ["data-viewer", "data-offers"] })
+    return () => watch.disconnect()
+  }, [])
+  const shown = (l: MeadowLink) => !l.only || about.split(" ").includes(l.only)
   // The sky follows the visitor's clock (re-read every few minutes). ?sky=day|golden|night previews one.
   const [sky, setSky] = React.useState(() => {
     const forced = typeof location !== "undefined" ? new URLSearchParams(location.search).get("sky") : null
@@ -1359,7 +1376,7 @@ export default function MeadowRiseFooter({
       <div className="mrf-edge" aria-hidden="true" />
 
       <div ref={heroRef} className="mrf-hero">
-        <h2 className="mrf-h">
+        {heading === "" ? null : <h2 className="mrf-h">
           {lines.map((words, li) => (
             <span className="mrf-line" key={li}>
               {words.map((w, wi) => {
@@ -1377,7 +1394,7 @@ export default function MeadowRiseFooter({
               })}
             </span>
           ))}
-        </h2>
+        </h2>}
         {subheading ? (
           <p className="mrf-sub mrf-r" style={{ "--d": 1150 } as React.CSSProperties}>
             {subheading}
@@ -1474,7 +1491,7 @@ export default function MeadowRiseFooter({
                     {col.title}
                   </h3>
                   <ul>
-                    {col.links.map((l, li) => (
+                    {col.links.filter(shown).map((l, li) => (
                       <li key={l.label + li} className="mrf-r" style={{ "--d": 1380 + ci * 90 + li * 55 } as React.CSSProperties}>
                         <a className="mrf-link" href={l.href || "#"}>
                           {l.label}

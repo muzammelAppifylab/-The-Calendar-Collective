@@ -22,14 +22,15 @@ import {
   DataTable,
   EmptyState,
   ErrorNote,
+  FilterSelect,
   Icon,
   type IconName,
   Notice,
   PageHeader,
   SegmentedControl,
-  Select,
   Sparkline,
   Stat,
+  Toolbar,
 } from '../ui';
 import {CampaignsCard} from './campaigns-card';
 import {PopularTimesCard} from './popular-times';
@@ -40,7 +41,7 @@ import {RatingsCard} from './ratings';
  * four totals with their trend, one chart, and the numbers by appointment and by host. ONE read per range
  * and filter (`GET /site-api/analytics`); the range and the filters live in the URL. Days are in the
  * analytics zone (`STATS_TIMEZONE`), the same for everyone, so two people see the same numbers.
- * Holders of `_own` see their own bookings only: the server decides, the screen only hides the host filter.
+ * `own` hides what would only repeat itself. Holders of `_own` see their own bookings only: the server decides, the screen only hides the host filter.
  */
 
 type Preset = '7' | '30' | '90' | 'custom';
@@ -62,6 +63,9 @@ const longDate = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeZo
 const fmtDay = (day: string) => shortDate.format(new Date(`${day}T00:00:00Z`));
 const fmtLong = (day: string) => longDate.format(new Date(`${day}T00:00:00Z`));
 const number = new Intl.NumberFormat();
+const dayRange = (from: string, to: string) => (from === to ? fmtLong(from) : `${fmtLong(from)} to ${fmtLong(to)}`);
+/** The chart of a number that stayed at zero, in words. */
+const NONE: Record<Metric, string> = {created: 'No bookings made in these days', cancelled: 'Nothing cancelled in these days', rescheduled: 'Nothing moved in these days', noShow: 'No no-shows in these days'};
 
 /** The days in at most 14 bars (the chart's limit): one day each, or runs of days from the first. */
 function buckets(series: AnalyticsDay[]): {label: string; counts: StatCounts}[] {
@@ -98,7 +102,8 @@ export function Analytics() {
   const report = useQuery(analyticsQuery(filter));
   const unfiltered = useQuery(analyticsQuery({...filter, appointmentId: null, hostId: null}));
   const data = report.data;
-  const own = (data ?? unfiltered.data)?.scope === 'own';
+  const scope = (data ?? unfiltered.data)?.scope;
+  const own = scope === 'own';
 
   const go = (next: AnalyticsSearch) => void navigate({to: '/analytics', search: next, replace: true});
   const pickPreset = (value: Preset) => {
@@ -112,8 +117,14 @@ export function Analytics() {
     const to = statsToday();
     go({...search, from: addDays(to, -(Number(value) - 1)), to});
   };
+  const changeDraft = (part: Partial<typeof draft>) => {
+    setRangeError(null);
+    setDraft(r => ({...r, ...part}));
+  };
+  const sameRange = draft.from === filter.from && draft.to === filter.to;
   const applyRange = (event: FormEvent) => {
     event.preventDefault();
+    if (sameRange) return;
     const today = statsToday();
     const problem = !isDate(draft.from)
       ? 'Choose a start date.'
@@ -134,17 +145,20 @@ export function Analytics() {
     go({...search, from: draft.from, to: draft.to});
   };
 
-  // The filters' choices: what the unfiltered range has, plus the one chosen if it isn't there.
+  // The filters' choices: what the unfiltered range has, by name, plus the one chosen if it isn't there.
   const base = unfiltered.data;
   const appointmentOptions = [
     {value: '', label: 'All appointments'},
-    ...(base?.appointments.items ?? []).map(a => ({value: String(a.id), label: a.title ?? `Deleted appointment #${a.id}`})),
+    ...(base?.appointments.items ?? []).map(a => ({value: String(a.id), label: a.title ?? 'Deleted appointment'})).sort((a, b) => a.label.localeCompare(b.label)),
   ];
   if (filter.appointmentId && !appointmentOptions.some(o => o.value === String(filter.appointmentId))) {
-    appointmentOptions.push({value: String(filter.appointmentId), label: `Appointment #${filter.appointmentId}`});
+    appointmentOptions.push({value: String(filter.appointmentId), label: 'This appointment'});
   }
-  const hostOptions = [{value: '', label: 'All hosts'}, ...(base?.hosts.items ?? []).map(h => ({value: String(h.id), label: h.name ?? `Deleted user #${h.id}`}))];
-  if (filter.hostId && !hostOptions.some(o => o.value === String(filter.hostId))) hostOptions.push({value: String(filter.hostId), label: `Host #${filter.hostId}`});
+  const hostOptions = [
+    {value: '', label: 'All hosts'},
+    ...(base?.hosts.items ?? []).map(h => ({value: String(h.id), label: h.name ?? 'Deleted user'})).sort((a, b) => a.label.localeCompare(b.label)),
+  ];
+  if (filter.hostId && !hostOptions.some(o => o.value === String(filter.hostId))) hostOptions.push({value: String(filter.hostId), label: 'This host'});
   const filtered = filter.appointmentId !== null || filter.hostId !== null;
 
   const bars = data ? buckets(data.series) : [];
@@ -160,41 +174,18 @@ export function Analytics() {
       ),
     },
     ...countColumns<AnalyticsAppointmentRow>(),
-    {
-      key: 'only',
-      header: 'Show only',
-      actions: true,
-      cell: a =>
-        filter.appointmentId === a.id ? null : (
-          <Button variant="ghost" size="sm" onClick={() => go({...search, appointment: a.id})}>
-            Only this
-          </Button>
-        ),
-    },
   ];
   const hostColumns: Column<AnalyticsHostRow>[] = [
     {key: 'name', header: 'Host', cell: h => <span className="cell-title">{h.name ?? <span className="muted">Deleted user</span>}</span>},
     ...countColumns<AnalyticsHostRow>(),
-    ...(own
-      ? []
-      : [
-          {
-            key: 'only',
-            header: 'Show only',
-            actions: true,
-            cell: (h: AnalyticsHostRow) =>
-              filter.hostId === h.id ? null : (
-                <Button variant="ghost" size="sm" onClick={() => go({...search, host: h.id})}>
-                  Only this
-                </Button>
-              ),
-          },
-        ]),
   ];
   const nothing = data && STAT_KEYS.every(key => data.summary[key] === 0);
+  // A host's own line that only says the totals again.
+  const mine = data?.hosts.items[0];
+  const onlyMe = own && (!data || !mine || STAT_KEYS.every(key => mine[key] === data.summary[key]));
   const empty = (
     <EmptyState icon="calendar" title="Nothing in these days">
-      {filtered ? 'Nothing matches the filters in these days. Clear them or choose other days.' : 'Bookings, cancellations, moves and no-shows show here as they happen.'}
+      {filtered ? 'Nothing matches the filters in these days. Clear them or choose other days.' : 'New bookings, cancellations, moves and no-shows show here as they happen.'}
     </EmptyState>
   );
 
@@ -202,37 +193,30 @@ export function Analytics() {
     <div className="app-page screen-analytics">
       <PageHeader
         title="Analytics"
-        description={`${own ? 'Your bookings' : 'Every booking'}: made, cancelled, moved and missed, on the day each happened (days in ${STATS_TIMEZONE}). Today counts as it happens.`}
+        description={`${own ? 'Your bookings' : scope === 'group' ? 'Your bookings and your team’s' : 'Every booking'}: made, cancelled, moved and missed.`}
       />
 
-      <div className="analytics-toolbar">
+      <Toolbar filtered={filtered} onClear={() => go({from: search.from, to: search.to})}>
         <SegmentedControl label="Days" value={custom ? 'custom' : preset} onChange={pickPreset} options={PRESETS} />
-        <div className="analytics-filter">
-          <label htmlFor="analytics-appointment">Appointment</label>
-          <Select
-            id="analytics-appointment"
+        {(appointmentOptions.length > 2 || filter.appointmentId !== null) && (
+          <FilterSelect
+            label="Appointment"
+            icon="calendar"
             value={filter.appointmentId ? String(filter.appointmentId) : ''}
-            onChange={event => go({...search, appointment: event.target.value ? Number(event.target.value) : undefined})}
+            onChange={value => go({...search, appointment: value ? Number(value) : undefined})}
             options={appointmentOptions}
           />
-        </div>
-        {!own && (
-          <div className="analytics-filter">
-            <label htmlFor="analytics-host">Host</label>
-            <Select
-              id="analytics-host"
-              value={filter.hostId ? String(filter.hostId) : ''}
-              onChange={event => go({...search, host: event.target.value ? Number(event.target.value) : undefined})}
-              options={hostOptions}
-            />
-          </div>
         )}
-        {filtered && (
-          <button type="button" className="link-button" onClick={() => go({from: search.from, to: search.to})}>
-            Clear filters
-          </button>
+        {!own && (hostOptions.length > 2 || filter.hostId !== null) && (
+          <FilterSelect
+            label="Host"
+            icon="user"
+            value={filter.hostId ? String(filter.hostId) : ''}
+            onChange={value => go({...search, host: value ? Number(value) : undefined})}
+            options={hostOptions}
+          />
         )}
-      </div>
+      </Toolbar>
 
       {custom && (
         <form className="analytics-range" onSubmit={applyRange} noValidate aria-label="Custom days">
@@ -244,7 +228,7 @@ export function Analytics() {
                 type="date"
                 value={draft.from}
                 max={statsToday()}
-                onChange={e => setDraft(r => ({...r, from: e.target.value}))}
+                onChange={e => changeDraft({from: e.target.value})}
                 aria-invalid={rangeError ? true : undefined}
                 aria-describedby={rangeError ? 'analytics-range-error' : undefined}
               />
@@ -256,12 +240,12 @@ export function Analytics() {
                 type="date"
                 value={draft.to}
                 max={statsToday()}
-                onChange={e => setDraft(r => ({...r, to: e.target.value}))}
+                onChange={e => changeDraft({to: e.target.value})}
                 aria-invalid={rangeError ? true : undefined}
                 aria-describedby={rangeError ? 'analytics-range-error' : undefined}
               />
             </div>
-            <Button type="submit" variant="secondary" pending={report.isFetching && !report.data} pendingLabel="Loading…">
+            <Button type="submit" variant="secondary" disabled={sameRange} pending={report.isFetching && !report.data} pendingLabel="Loading…">
               Show
             </Button>
           </div>
@@ -276,12 +260,11 @@ export function Analytics() {
       {report.error && <ErrorNote error={report.error} />}
       {data?.gap && (
         <Notice tone="warning" title="Some days aren’t counted yet">
-          {fmtLong(data.gap.from)} to {fmtLong(data.gap.to)} are counted by the nightly job, which hasn’t reached them yet. They show here once it
-          runs (the Jobs tab shows its runs).
+          {dayRange(data.gap.from, data.gap.to)}: bookings from these days are missing below. They are added overnight.
         </Notice>
       )}
       {data?.countsFrom && data.countsFrom > data.from && (
-        <Notice tone="info">Analytics counts from {fmtLong(data.countsFrom)}: earlier days show as zero.</Notice>
+        <Notice tone="info">Counting started on {fmtLong(data.countsFrom)}. Days before it show 0.</Notice>
       )}
 
       <div className="stat-grid">
@@ -299,7 +282,7 @@ export function Analytics() {
 
       <Card
         title="Over time"
-        description={data ? `${fmtLong(data.from)} – ${fmtLong(data.to)}${bars.length < (data.series.length || 1) ? `, ${Math.ceil(data.series.length / bars.length)} days a bar` : ', a bar a day'}` : undefined}
+        description={data ? `${fmtLong(data.from)} – ${fmtLong(data.to)}${bars.length < (data.series.length || 1) ? `, one bar is ${Math.ceil(data.series.length / 14)} days` : ', one bar a day'}` : undefined}
         actions={
           <SegmentedControl
             label="Show on the chart"
@@ -312,51 +295,57 @@ export function Analytics() {
           report.error ? null : <div className="analytics-chart-loading" aria-hidden="true" />
         ) : nothing ? (
           empty
+        ) : data.summary[metric] === 0 ? (
+          <EmptyState icon={ICONS[metric]} title={NONE[metric]} />
         ) : (
           <BarChart data={bars.map(b => ({label: b.label, value: b.counts[metric]}))} label={`${STAT_LABELS[metric].label} over time`} format={v => number.format(v)} />
         )}
       </Card>
 
+      {!nothing && (
+        <div className="analytics-tables">
+          <Card title="By appointment" description="Most booked first." flush>
+            <DataTable
+              caption="Bookings by appointment"
+              columns={appointmentColumns}
+              rows={data?.appointments.items}
+              rowKey={a => a.id}
+              loading={report.isPending}
+              error={report.error}
+              empty={empty}
+            />
+            {data?.appointments.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
+          </Card>
+          {!onlyMe && (
+            <Card
+              title={own ? 'You as a host' : 'By host'}
+              description={own ? 'The bookings you are a host of.' : 'A booking with several hosts counts for each of them.'}
+              flush>
+              <DataTable
+                caption="Bookings by host"
+                columns={hostColumns}
+                rows={data?.hosts.items}
+                rowKey={h => h.id}
+                loading={report.isPending}
+                error={report.error}
+                empty={
+                  <EmptyState icon="users" title="No hosts in these days">
+                    Bookings with a host show here.
+                  </EmptyState>
+                }
+              />
+              {data?.hosts.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
+            </Card>
+          )}
+        </div>
+      )}
+      <p className="muted analytics-foot">
+        <Icon name="info" size={14} /> Each number counts on the day it happened, not the day of the visit. Days run midnight to midnight {STATS_TIMEZONE}; today is still counting.
+      </p>
+
       <PopularTimesCard filter={filter} filtered={filtered} />
       <RatingsCard filter={filter} filtered={filtered} />
       <CampaignsCard filter={filter} />
-
-      <div className="analytics-tables">
-        <Card title="By appointment" description="Most booked first." flush>
-          <DataTable
-            caption="Bookings by appointment"
-            columns={appointmentColumns}
-            rows={data?.appointments.items}
-            rowKey={a => a.id}
-            loading={report.isPending}
-            error={report.error}
-            empty={empty}
-          />
-          {data?.appointments.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
-        </Card>
-        <Card
-          title={own ? 'You as a host' : 'By host'}
-          description={own ? 'Bookings you were booked with.' : 'Bookings each host was booked with: a collective booking counts for each of its hosts.'}
-          flush>
-          <DataTable
-            caption="Bookings by host"
-            columns={hostColumns}
-            rows={data?.hosts.items}
-            rowKey={h => h.id}
-            loading={report.isPending}
-            error={report.error}
-            empty={
-              <EmptyState icon="users" title="No hosts in these days">
-                Bookings with a host show here.
-              </EmptyState>
-            }
-          />
-          {data?.hosts.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
-        </Card>
-      </div>
-      <p className="muted analytics-foot">
-        <Icon name="info" size={14} /> Booked counts bookings on the day they were made; a booking moved twice in one day counts once.
-      </p>
     </div>
   );
 }

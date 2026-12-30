@@ -16,6 +16,7 @@ import type {MemberRules, PublicMemberRules} from './members';
 import type {BookedSet} from './series';
 import type {ManagedCopy} from './managed';
 import type {Pin} from './map-pin';
+import type {KeptState} from './recordings';
 
 export const APPOINTMENT_STATUSES = ['DRAFT', 'LIVE'] as const;
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
@@ -178,7 +179,7 @@ export const BOOKING_FILTERS = ['upcoming', 'today', 'week', 'month', 'range', '
 export type BookingFilter = (typeof BOOKING_FILTERS)[number];
 
 /** What staff still have to do about a booking (`?needs=`): send a payment back, give it to a host who is still here, answer a request, or take a payment at the location. */
-export const BOOKING_NEEDS = ['refund', 'host', 'answer', 'payment'] as const;
+export const BOOKING_NEEDS = ['refund', 'host', 'answer', 'recording', 'payment'] as const;
 export type BookingNeed = (typeof BOOKING_NEEDS)[number];
 
 /** Which email addresses may book: any, only those at the domains listed, or any but those. */
@@ -317,6 +318,8 @@ export const BOOKING_LIMITS = {
 /** Who may watch a recorded meeting: the staff who see the booking, or its client too. */
 export const RECORDING_FOR = ['STAFF', 'CLIENT'] as const;
 export type RecordingFor = (typeof RECORDING_FOR)[number];
+/** A client's recording: `later` (over, not saved yet), `ready` to watch, or `gone`; null = theirs is not to watch, or nothing was recorded. */
+export type WatchState = 'later' | 'ready' | 'gone';
 
 /** For how many days after a visit ended a client may still move it (`movePastDays`); 0 = not at all. */
 export const MOVE_PAST_DAYS = [0, 1, 3, 7, 14, 30] as const;
@@ -500,6 +503,8 @@ export interface PublicAppointment {
   /** Not taking bookings for now: no times, and nothing books it; `pausedText`: the owner's own words, '' = none. */
   paused: boolean;
   pausedText: string;
+  /** The day it takes bookings again (`YYYY-MM-DD`, in `timezone`); null = not said. */
+  pausedUntil: string | null;
   /** The picture above the page; null = none. */
   bannerUrl: string | null;
   /** When a booking waits for its host's yes; `OFF` for a paid service, `ALWAYS` when it is approved first and paid then. */
@@ -547,6 +552,10 @@ export interface SlotsAnswer {
   days: SlotDay[];
   /** Nobody has what the client asked for (their answer, or a form's rule): the owner's words, and no times. */
   nobody?: string;
+  /** Staff only: the times kept by email for somebody on a waiting list (`name` null: of a service that isn't theirs). */
+  kept?: {start: string; name: string | null; until: string}[];
+  /** Staff only, moving a booking: how many booked back to back move with it (itself too). */
+  together?: number;
   /** Its bookings are paused: no times. */
   paused?: true;
   /** Its host is away in these days and named a colleague who can be booked then. */
@@ -606,9 +615,10 @@ export interface BookingView {
   guests: string[];
   /** The booking has a platform meeting: joined through `/b/<token>/join` (a fresh link per click). */
   platformMeeting: boolean;
-  /** That meeting is recorded; `canWatch`: it is over, and its client may watch it (`/b/<token>/watch`). */
+  /** That meeting is recorded; `canWatch`: it is over and saved, and its client may watch it (`/b/<token>/watch`). `watch`: how that stands. */
   recorded?: boolean;
   canWatch?: boolean;
+  watch?: WatchState | null;
   /** Who it is with ("Ana and Ben"); null when nobody is named. */
   host: string | null;
   /** What they still pay at the location ("£45.00"); null = nothing. */
@@ -616,10 +626,19 @@ export interface BookingView {
   /** The host approved it: until when it can be paid (`POST …/pay`), and what it costs, when that could be read. */
   payUntil?: string;
   payAmount?: string;
+  /** A request: when the host says yes, it is to be paid before it is booked. */
+  paysAfter?: boolean;
+  /** On its manage page: it is paid, so cancelling it owes the money back. */
+  paid?: boolean;
+  /** On its manage page, once cancelled: how a request ended (`not_paid`: approved, and never paid), and whether the money is owed back or was sent. */
+  ended?: 'declined' | 'withdrawn' | 'not_answered' | 'not_paid';
+  refund?: 'owed' | 'sent';
   /** A visit of a package they bought paid for it. */
   fromPackage: boolean;
   /** Their membership includes it: nothing is paid. */
   fromMembership: boolean;
+  /** On its manage page: until which day a cancel gives them the visit back to use; null = that billing period is over. */
+  visitBackUntil?: string | null;
   /** The owner's own cancellation policy, as it is now; '' = none. */
   policyText: string;
   /** The policy in other languages; the service's title and the calendar entry have theirs. Read them all with `bookingIn`. */
@@ -651,8 +670,9 @@ export interface AppointmentSummary {
   title: string;
   status: AppointmentStatus;
   visibility: AppointmentVisibility;
-  /** Clients can't book it for now. */
+  /** Clients can't book it for now; `pausedUntil`: the day that ends by itself (in its zone), null = when it is resumed. */
   paused: boolean;
+  pausedUntil: string | null;
   /** Its place on the host page, lowest first. */
   position: number;
   durationMin: number;
@@ -667,6 +687,10 @@ export interface AppointmentSummary {
   updatedAt: string;
   /** It has a waiting list (minutes a time is kept; 0 = none). */
   waitMin: number;
+  /** Only members of some of the site's memberships can book it. */
+  membersOnly: boolean;
+  /** When a booking waits for its host's yes. */
+  approval: ApprovalRule;
   /** Made for one meeting, with its single-use link: never listed, and booked only through the link. */
   oneOff: boolean;
   /** Payment plans (catalogue price keys); [] = free, but for the lengths below. */
@@ -840,6 +864,10 @@ export interface HostPageAppointment {
   locationKinds: LocationKind[];
   capacity: number;
   free: boolean;
+  /** Listed, but takes no bookings now. */
+  paused: boolean;
+  /** Only members can book it. */
+  membersOnly: boolean;
 }
 
 /** How a host's page looks; each first one is the default. */
@@ -904,12 +932,24 @@ export interface AppointmentsPage {
   nextBefore: number | null;
 }
 
+/** Somebody with a service in the staff's list (`GET /site-api/appointments/manage/hosts`); `active` false = suspended. */
+export interface ServiceHost {
+  id: number;
+  name: string;
+  active: boolean;
+}
+
+/** What the original has and its copy doesn't. */
+export const NOT_COPIED = ['picture', 'coupons', 'packages', 'emails', 'calendars', 'limits'] as const;
+export type NotCopied = (typeof NOT_COPIED)[number];
+
 /** The draft copy of a service. `emailsLeftOut`: automations the viewer may not set up (to a fixed address, or that change contacts). */
 export interface DuplicatedAppointment {
   id: number;
   slug: string;
   title: string;
   emailsLeftOut: number;
+  notCopied: NotCopied[];
 }
 
 export interface BookingAdminRow {
@@ -962,6 +1002,9 @@ export interface BookingAdminRow {
   platformMeeting: boolean;
   /** Its room is recorded; null = no. Who may watch: `STAFF`, or its client too. */
   recordingFor: RecordingFor | null;
+  /** Where its recording stands, as last seen; null = not known yet, or not recorded. `recordingDeletesAt`: unless somebody saves it. */
+  recordingState: KeptState | null;
+  recordingDeletesAt: string | null;
   /** Who it is booked with: the host, the round-robin host it was given to, or every collective host. */
   hosts: {id: number; name: string}[];
   /** Staff booked it for the client: nothing was paid online (`priceKey` is what they owe). */
@@ -974,6 +1017,12 @@ export interface BookingAdminRow {
   set?: {id: number; position: number} | null;
   /** The client was asked to choose a new time, and hasn't yet. */
   moveAsked: boolean;
+  /** Approved, and the client has until then to pay; null = it isn't waiting for that. */
+  payUntil: string | null;
+  /** Approved, and the client has yet to pay: staff may still cancel it. */
+  toPay: boolean;
+  /** It is one the viewer looks after (theirs, or their team's), so they may act on it if they manage bookings at all. */
+  reach?: boolean;
 }
 
 /** A service staff may book for a client (`GET /site-api/bookings/admin/services`). */
@@ -981,6 +1030,12 @@ export interface StaffService {
   id: number;
   slug: string;
   title: string;
+  /** Clients can't book it now; staff can. */
+  paused: boolean;
+  /** Only members can book it by themselves; staff can book anybody. */
+  membersOnly: boolean;
+  /** Clients can join a waiting list when it is full. */
+  waitingList: boolean;
   /** The default first. */
   durations: number[];
   /** Every value whole: staff see the host's link and number. */
@@ -1022,6 +1077,8 @@ export interface BookingAdminDetail extends BookingAdminRow {
   answers: BookingAnswer[];
   checkoutId: string | null;
   cancelledAt: string | null;
+  /** Staff cancelled or declined it and chose not to tell the client. */
+  keptQuiet: boolean;
   noShowAt: string | null;
   /** The hosts' and staff's own note (step 2.8; ≤ 2,000, plain text): never shown to the invitee or their guests. */
   hostNote: string | null;
@@ -1037,8 +1094,6 @@ export interface BookingAdminDetail extends BookingAdminRow {
   offers: string[];
   /** A request: it is refused by itself when nobody answers by then; null = not a request. */
   answerBy: string | null;
-  /** Approved, and the client has until then to pay; null = it isn't waiting for that. */
-  payUntil: string | null;
   /** A request: approving it asks the client to pay first (unless approved without payment). */
   asksToPay: boolean;
 }
@@ -1078,7 +1133,8 @@ export interface MyBooking {
   startsAt: string;
   endsAt: string;
   timezone: string;
-  appointment: {slug: string; title: string; durationMin: number};
+  /** `bookAgain`: its page takes another booking. */
+  appointment: {slug: string; title: string; durationMin: number; bookAgain: boolean};
   location: BookingLocation;
   /** Moving and cancelling it online are still open. */
   canChange: boolean;
@@ -1093,11 +1149,26 @@ export interface MyBooking {
   platformMeeting: boolean;
   recorded?: boolean;
   canWatch?: boolean;
+  watch?: WatchState | null;
   host: string | null;
+  /** A request that offers several times: every start, `startsAt` first. */
+  offers?: string[];
+  /** A visit of their membership: nothing is paid, and cancelling gives the visit back. */
+  fromMembership: boolean;
+  /** A visit of a package they bought: cancelling gives it back. */
+  fromPackage: boolean;
+  /** Paid: cancelling it owes the money back. */
+  paid?: true;
+  /** Still to pay at the location, as money ("€20.00"). */
+  toPay?: string;
   /** Approved: until when it can be paid; absent = nothing to pay. */
   payUntil?: string;
   /** Where to pay it: its own page; null = not ready yet. */
   payPath?: string | null;
+  /** Confirmed and not over: what their own calendar calls it. */
+  calendar?: CalendarWords;
+  /** Over, and ratings are on: its rating page, and the stars given so far. */
+  rate?: {path: string; stars: number | null};
 }
 
 /** A one-time price of the payments catalogue an appointment can be paid with (`GET /site-api/appointments/prices`). */
@@ -1429,6 +1500,10 @@ export interface BookingAttention {
   hostless: number;
   /** Requests that wait for a host's yes or no. */
   requests: number;
+  /** Recordings nobody saved yet (a group's counts once): the platform deletes them. */
+  recordings: number;
+  /** People on the waiting lists of their services. */
+  waiting: number;
 }
 
 /** What a host still has here, before their account is suspended (`GET /site-api/bookings/admin/leaving/:userId`). */

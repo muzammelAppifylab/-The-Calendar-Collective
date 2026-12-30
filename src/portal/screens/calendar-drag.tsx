@@ -7,6 +7,7 @@ import {formatWhen} from '../booking-shared';
 import {type DropTime, dropTime} from '../drag-time';
 import {staffSlotsQuery} from '../queries';
 import {useConfirm, useToast} from '../ui';
+import {keptQuestion} from './take-kept';
 
 /** A mouse drags after this many pixels; a finger after holding still this long (before that, it scrolls the page). */
 const MOUSE_PX = 5;
@@ -54,27 +55,33 @@ export function useBookingDrag({body, startHour, endHour, range}: {body: RefObje
     async (booking: CalendarBooking, at: DropTime) => {
       const when = formatWhen(at.start);
       const again = () => queryClient.invalidateQueries({queryKey: ['bookings']});
+      /** Its new time is kept for somebody on a waiting list: a second question. */
+      let kept: ReturnType<typeof keptQuestion> = null;
+      const move = async (take: boolean) => {
+        try {
+          await bookingApi.moveBooking(booking.id, {start: at.start, ...(take ? {takeKept: true as const} : {})});
+        } catch (error) {
+          kept = take ? null : keptQuestion(error);
+          if (kept) return;
+          // Refused: back where it was, the reason in the dialog, and the calendar as it is now.
+          setDragged(null);
+          void again();
+          throw error;
+        }
+        void queryClient.invalidateQueries({queryKey: ['contacts']});
+        // The booking stays at its new place until the calendar says so too.
+        await again().catch(() => undefined);
+      };
       try {
-        const moved = await confirm({
+        let moved = await confirm({
           title: `Move ${booking.appointment.title} with ${booking.invitee.name} to ${when}?`,
           body: booking.emailed ? 'They are emailed.' : 'They have no email address here, so tell them yourself.',
           confirmLabel: 'Move booking',
           pendingLabel: 'Moving…',
           tone: 'primary',
-          action: async () => {
-            try {
-              await bookingApi.moveBooking(booking.id, {start: at.start});
-            } catch (error) {
-              // Refused: back where it was, the reason in the dialog, and the calendar as it is now.
-              setDragged(null);
-              void again();
-              throw error;
-            }
-            void queryClient.invalidateQueries({queryKey: ['contacts']});
-            // The booking stays at its new place until the calendar says so too.
-            await again().catch(() => undefined);
-          },
+          action: () => move(false),
         });
+        if (moved && kept) moved = await confirm({...(kept as NonNullable<ReturnType<typeof keptQuestion>>), cancelLabel: 'Leave it where it was', pendingLabel: 'Moving…', action: () => move(true)});
         if (moved) toast.success(`Moved ${booking.invitee.name}'s booking to ${when}.`);
       } finally {
         dropped.current = false;

@@ -24,6 +24,7 @@ import {hostPeople} from '../host-people';
 import {PERMISSIONS} from '../permissions';
 import {readScope, requireReadOr} from '../read-access';
 import {ABOUT, ABOUT_LENGTH} from '../listed-services';
+import {pausedSql} from '../paused';
 import {isTimeZone} from '../slots';
 import {background} from '../../platform/auth/kit';
 import {BANNER_ID_RE} from '../../lib/banner';
@@ -61,12 +62,14 @@ const idOf = (value: unknown) => {
 
 /**
  * A host page address made from a name, as the migration `host_profiles_and_visibility` makes them:
- * `Maria López` → `maria-l-pez`; too short, reserved or ending in `-<digits>` → `<base>-<user id>`.
+ * `Maria López` → `maria-lopez` (it dropped the letter); too short, reserved or ending in `-<digits>` → `<base>-<user id>`.
  * Only a suggestion: saving it may still answer 409.
  */
 export function suggestSlug(name: string, userId: number): string {
   const base =
     name
+      .normalize('NFD')
+      .replace(/\p{M}/gu, '')
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '')
@@ -75,7 +78,7 @@ export function suggestSlug(name: string, userId: number): string {
   return base.length >= L.hostSlug.min && !RESERVED_HOST_SLUGS.has(base) && !/-\d+$/.test(base) ? base : `${base}-${userId}`;
 }
 
-type ProfileInput = HostProfileBody & {bio: string; timezone: string};
+type ProfileInput = HostProfileBody & {bio: string};
 
 const BOOLEANS = ['pageOn', 'inSearch', 'showDetails', 'showPrice'] as const;
 /** Services one page can leave off. */
@@ -85,7 +88,7 @@ const HIDDEN_MAX = 200;
 export function parseProfile(raw: unknown): {input: ProfileInput; fields: Fields} {
   const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const fields: Fields = {};
-  const input: ProfileInput = {slug: '', bio: '', timezone: 'UTC'};
+  const input: ProfileInput = {slug: '', bio: ''};
   if (v.hostId !== undefined && v.hostId !== null) {
     if (typeof v.hostId !== 'number' || !Number.isSafeInteger(v.hostId) || v.hostId < 1) fields.hostId = 'Choose a host.';
     else input.hostId = v.hostId;
@@ -97,10 +100,12 @@ export function parseProfile(raw: unknown): {input: ProfileInput; fields: Fields
   const bio = v.bio === undefined || v.bio === null ? '' : v.bio;
   if (typeof bio !== 'string' || bio.trim().length > L.bio) fields.bio = `A bio needs at most ${L.bio} characters.`;
   else input.bio = bio.trim();
-  const tz = v.timezone ?? 'UTC';
-  if (!isTimeZone(tz)) fields.timezone = 'Choose a time zone, like Europe/London.';
-  else input.timezone = tz;
   // The rest: one left out stays as it is.
+  const tz = v.timezone;
+  if (tz !== undefined && tz !== null) {
+    if (isTimeZone(tz)) input.timezone = tz;
+    else fields.timezone = 'Choose a time zone, like Europe/London.';
+  }
   for (const name of BOOLEANS) {
     if (v[name] === undefined) continue;
     if (typeof v[name] === 'boolean') input[name] = v[name];
@@ -170,7 +175,7 @@ const listed = (who: Prisma.Sql, only: Prisma.Sql = Prisma.empty) => Prisma.sql`
           SELECT json_agg(x ORDER BY x."position", x."id")
           FROM (
             SELECT a."id", a."position", a."slug", a."title", a."texts", a."tag", ${ABOUT} AS "description",
-              a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity",
+              a."duration_min" AS "durationMin", a."duration_options" AS "durationOptions", a."capacity", ${pausedSql(Prisma.sql`a`)} AS "paused", a."members_only" AS "membersOnly",
               (SELECT array_agg(l."kind" ORDER BY l."position") FROM "appointment_locations" l WHERE l."appointment_id" = a."id") AS "locationKinds",
               a."location_kind" AS "legacyKind", a."meeting_url" AS "legacyUrl",
               (EXISTS (SELECT 1 FROM "appointment_prices" p WHERE p."appointment_id" = a."id")
@@ -199,6 +204,8 @@ const serviceOf = (a: ListedRow): HostPageAppointment => ({
   locationKinds: a.locationKinds?.length ? a.locationKinds.filter(isLocationKind) : [legacyLocation({locationKind: a.legacyKind, locationText: null, meetingUrl: a.legacyUrl}).kind],
   capacity: a.capacity,
   free: !a.paid,
+  paused: a.paused,
+  membersOnly: a.membersOnly,
 });
 
 /** Everything a host's page could list, hidden or not. */
@@ -291,11 +298,15 @@ export const hostRoutes = new Hono()
     const db = c.var.db;
     const host = await profileHost(c, db, asked);
     if (!host) return c.json(problem('not_found', 'No such host.'), 404);
-    const [before, services] = await Promise.all([db.hostProfile.findUnique({where: {userId: host.id}, select: {avatarFileId: true}}), servicesOf(db, host.id)]);
+    const [before, services] = await Promise.all([db.hostProfile.findUnique({where: {userId: host.id}, select: {avatarFileId: true, hiddenServices: true}}), servicesOf(db, host.id)]);
     // A new photo: only one the person saving uploaded, that nothing else has.
     const photo = await bannerFor(db, photoFileId, c.var.viewer.id!, before?.avatarFileId ?? null);
     if (!photo) return c.json(invalid({photoFileId: BANNER_GONE}), 422);
-    const data = {...rest, ...(photo.bannerFileId === undefined ? {} : {avatarFileId: photo.bannerFileId})};
+    // One left off the page that isn't live or public now: the form can't show it, and it stays off when it is back.
+    const shown = new Set(services.map(s => s.id));
+    const kept = (Array.isArray(before?.hiddenServices) ? (before.hiddenServices as number[]) : []).filter(id => !shown.has(id));
+    const hidden = rest.hiddenServices && {hiddenServices: [...new Set([...rest.hiddenServices, ...kept])].slice(0, HIDDEN_MAX)};
+    const data = {...rest, ...hidden, ...(photo.bannerFileId === undefined ? {} : {avatarFileId: photo.bannerFileId})};
     let row;
     try {
       // One statement: the row is made on the first save (a host with only meeting limits has one already).

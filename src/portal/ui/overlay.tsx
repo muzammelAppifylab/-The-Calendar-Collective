@@ -47,9 +47,20 @@ function useDialog(open: boolean, onClose: () => void, dismissible: boolean) {
     dialog.addEventListener('cancel', cancel);
     return () => dialog.removeEventListener('cancel', cancel);
   }, [onClose, dismissible]);
+  // Where the press began: text selected in a field and let go outside is no click on the backdrop.
+  const pressed = useRef(false);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const down = (event: PointerEvent) => {
+      pressed.current = event.target === dialog;
+    };
+    dialog.addEventListener('pointerdown', down);
+    return () => dialog.removeEventListener('pointerdown', down);
+  }, []);
   // A click on the backdrop (the dialog box itself, outside its content) closes it.
   const onClick = (event: React.MouseEvent<HTMLDialogElement>) => {
-    if (dismissible && event.target === event.currentTarget) onClose();
+    if (dismissible && pressed.current && event.target === event.currentTarget) onClose();
   };
   return {ref, onClick};
 }
@@ -216,7 +227,7 @@ export function ConfirmProvider({children}: {children: ReactNode}) {
         footer={
           <>
             <Button variant="secondary" onClick={() => close(false)} disabled={pending}>
-              {request?.cancelLabel ?? 'Cancel'}
+              {request?.cancelLabel ?? (request?.confirmLabel?.startsWith('Cancel') ? 'Go back' : 'Cancel')}
             </Button>
             <Button variant={request?.tone ?? 'danger'} pending={pending} pendingLabel={request?.pendingLabel} onClick={() => void run()}>
               {request?.confirmLabel}
@@ -262,11 +273,19 @@ export function ToastProvider({children}: {children: ReactNode}) {
     };
     return {success: push('success'), info: push('info'), danger: push('danger')};
   }, [dismiss]);
+  // In the top layer, over an open drawer or dialog: each new message comes to the front.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = box.current;
+    if (!node || typeof node.showPopover !== 'function') return;
+    if (node.matches(':popover-open')) node.hidePopover();
+    if (items.length) node.showPopover();
+  }, [items]);
   const icons: Record<ToastTone, IconName> = {success: 'check-circle', info: 'info', danger: 'alert'};
   return (
     <ToastContext.Provider value={toaster}>
       {children}
-      <div className="toasts" role="status" aria-live="polite">
+      <div ref={box} className="toasts" popover="manual" role="status" aria-live="polite">
         {items.map(item => (
           <div key={item.id} className={`toast toast-${item.tone}`}>
             <Icon name={icons[item.tone]} size={18} />

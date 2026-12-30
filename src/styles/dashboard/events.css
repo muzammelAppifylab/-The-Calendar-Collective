@@ -110,19 +110,7 @@
 }
 
 .ev-people-tools {
-  display: grid;
-  gap: var(--space-3);
   padding: var(--space-3) 1.25rem;
-}
-
-.ev-people-tools form {
-  display: flex;
-  gap: var(--space-2);
-}
-
-.ev-people-tools form > :first-child {
-  flex: 1;
-  min-width: 0;
 }
 
 .ev-export {

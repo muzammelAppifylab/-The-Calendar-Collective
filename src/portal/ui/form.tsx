@@ -257,14 +257,14 @@ export function Select({
   options,
   ...props
 }: SelectHTMLAttributes<HTMLSelectElement> & {
-  options: {value: string; label: string}[];
+  options: {value: string; label: string; disabled?: boolean}[];
   ref?: (node: HTMLElement | null) => void;
 }) {
   return (
     <span className="select">
       <select {...props}>
         {options.map(option => (
-          <option key={option.value} value={option.value}>
+          <option key={option.value} value={option.value} disabled={option.disabled}>
             {option.label}
           </option>
         ))}

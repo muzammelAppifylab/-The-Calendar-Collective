@@ -43,8 +43,7 @@ if (!host) {
 const bio = host?.bio
   .split(/\n\s*\n/)
   .map(p => p.trim())
-  .filter(Boolean)
-  .slice(0, 6) ?? [];
+  .filter(Boolean) ?? [];
 // No script of this page says anything.
 const language = pageLanguage(Astro.request, contact?.settings, null, []);
 const {t} = language;
@@ -68,9 +67,11 @@ const description = host
               <div>
                 <h1 class="host-name">{host.name}</h1>
                 {host.headline && <p class="host-headline">{host.headline}</p>}
-                <p class="host-zone">
-                  <Icon name="globe" size={14} /> {t('host.zone')}
-                </p>
+                {host.appointments.length > 0 && (
+                  <p class="host-zone">
+                    <Icon name="globe" size={14} /> {t('host.zone')}
+                  </p>
+                )}
               </div>
             </header>
             {bio.length > 0 && (

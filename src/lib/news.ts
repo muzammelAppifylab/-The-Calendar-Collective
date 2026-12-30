@@ -21,6 +21,9 @@ export const UNFINISHED_WORDING = 'Email me once if I don’t finish booking.';
 
 export const FIRST_NAME_TAG = '{{first_name}}';
 
+/** A subject or text for reading in a list: `Hi [first name]`. */
+export const readableNews = (text: string): string => text.replace(/\{\{\s*first_name\s*\}\}/g, '[first name]');
+
 /** What is wrong with the tags of a subject or text, or null: the first name is the only one. */
 export function newsTextProblem(text: string): string | null {
   const rest = text.replace(/\{\{\s*first_name\s*\}\}/g, '');

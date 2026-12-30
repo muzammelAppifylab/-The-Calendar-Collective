@@ -5,12 +5,12 @@ import {type ContactCard, CONTACT_LIMITS as L, type Deal, dealMoney, type NamedI
 import {toDecimal} from '../../platform/payment-providers/money';
 import {ApiError} from '../api';
 import {contactApi, contactSetupQuery, dealBoardQuery, dealChoicesQuery, type DealPayload} from '../contact-api';
-import {Button, Card, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, SegmentedControl, Select, useConfirm, useForm, useToast} from '../ui';
+import {Button, Card, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, SegmentedControl, Select, Toolbar, useConfirm, useForm, useToast} from '../ui';
 
 /** A day without a time: the same day whatever the time zone. */
-const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
+export const dayText = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC'});
 
-const dealFacts = (d: Deal) => [d.amountMinor !== null && d.currency ? dealMoney(d.amountMinor, d.currency) : null, d.expectedOn ? dayText(d.expectedOn) : null, d.owner ? (d.owner.name ?? 'Somebody who left') : null].filter(Boolean).join(' · ');
+const dealFacts = (d: Deal) => [d.amountMinor !== null && d.currency ? dealMoney(d.amountMinor, d.currency) : null, d.expectedOn ? `expected ${dayText(d.expectedOn)}` : null, d.owner ? (d.owner.name ?? 'Somebody who left') : null].filter(Boolean).join(' · ');
 
 /** Add a deal to a contact, or change one. */
 export function DealForm({contactId, deal, stages, onClose}: {contactId: string; deal: Deal | null; stages: NamedItem[]; onClose: () => void}) {
@@ -62,7 +62,7 @@ export function DealForm({contactId, deal, stages, onClose}: {contactId: string;
       open
       onClose={onClose}
       dismissible={!save.isPending}
-      title={deal ? 'Change deal' : 'New deal'}
+      title={deal ? 'Edit deal' : 'New deal'}
       onSubmit={submit}
       footer={
         <>
@@ -104,15 +104,16 @@ export function DealForm({contactId, deal, stages, onClose}: {contactId: string;
 
 /** A deal's menu: change it, move it, delete it. */
 function DealMenu({deal, stages, onEdit}: {deal: Deal; stages: NamedItem[]; onEdit: () => void}) {
+  const others = stages.filter(s => s.id !== deal.stageId);
   const {move, remove, moving} = useDealActions();
   return (
     <Menu
       label={`Actions for ${deal.title}`}
       disabled={moving}
       items={[
-        {label: 'Change', icon: 'pencil', onSelect: onEdit},
-        'separator',
-        ...stages.filter(s => s.id !== deal.stageId).map(s => ({label: `Move to ${s.name}`, icon: 'arrow-right' as const, onSelect: () => move(deal, s.id)})),
+        {label: 'Edit', icon: 'pencil', onSelect: onEdit},
+        ...(others.length ? ['separator' as const] : []),
+        ...others.map(s => ({label: `Move to ${s.name}`, icon: 'arrow-right' as const, onSelect: () => move(deal, s.id)})),
         'separator',
         {label: 'Delete', icon: 'trash', danger: true, onSelect: () => remove(deal)},
       ]}
@@ -134,7 +135,7 @@ function useDealActions() {
   return {
     moving: put.isPending,
     move: (deal: Deal, stageId: number) => put.mutate({deal, stageId}),
-    remove: (deal: Deal) => void confirm({title: `Delete ${deal.title}?`, confirmLabel: 'Delete deal', pendingLabel: 'Deleting…', action: () => contactApi.deleteDeal(deal.id).then(saved)}),
+    remove: (deal: Deal) => void confirm({title: `Delete ${deal.title}?`, body: 'This can’t be undone.', confirmLabel: 'Delete deal', pendingLabel: 'Deleting…', action: () => contactApi.deleteDeal(deal.id).then(saved)}),
   };
 }
 
@@ -269,17 +270,19 @@ export function DealsBoard({onOpen}: {onOpen: (id: string) => void}) {
   const stages = board.data?.stages;
   return (
     <>
-      <div className="toolbar">
-        <SegmentedControl
-          label="Whose deals"
-          value={mine ? 'mine' : 'all'}
-          onChange={value => setMine(value === 'mine')}
-          options={[
-            {value: 'all', label: 'All deals'},
-            {value: 'mine', label: 'Mine'},
-          ]}
-        />
-      </div>
+      {(mine || stages?.some(s => s.count)) && (
+        <Toolbar>
+          <SegmentedControl
+            label="Whose deals"
+            value={mine ? 'mine' : 'all'}
+            onChange={value => setMine(value === 'mine')}
+            options={[
+              {value: 'all', label: 'All deals'},
+              {value: 'mine', label: 'Mine'},
+            ]}
+          />
+        </Toolbar>
+      )}
       {board.error && !stages ? (
         <ErrorNote error={board.error} />
       ) : !stages ? (
@@ -287,7 +290,7 @@ export function DealsBoard({onOpen}: {onOpen: (id: string) => void}) {
       ) : stages.every(s => !s.count) ? (
         <Card>
           <EmptyState icon="briefcase" title={mine ? 'You look after no deals' : 'No deals yet'}>
-            {mine ? 'Choose who looks after a deal when you change it.' : 'Open a person under People and choose “New deal”.'}
+            {mine ? 'Edit a deal to choose who looks after it.' : 'Open a person under People and choose “New deal”.'}
           </EmptyState>
         </Card>
       ) : (

@@ -512,8 +512,7 @@ hr {
 
 /* ---------- header / footer ---------- */
 
-/* In the page's flow, not sticky: it scrolls away with the top of the page, so it never sits
-   over the content. Transparent around the bar, so the page's own background shows behind it. */
+/* Sticky, and out of the way while scrolling down. Transparent around the bar, so the page's own background shows behind it. */
 .site-header {
   position: sticky;
   top: 0;
@@ -669,337 +668,6 @@ hr {
 .site-header .button.link:hover {
   background: var(--hover);
   text-decoration: none;
-}
-
-/* The footer: a dark rounded panel over a faint calendar grid. Left the brand, tagline and
-   actions; right the site's pages as a day of time slots (each in an appointment colour);
-   at the bottom the site's name, huge and cropped (Cosmos, BAGGU on Mobbin). Its own
-   colours in both themes. */
-.site-footer {
-  --footer-bg: #0d0f1c;
-  --footer-card: #151829;
-  --footer-ink: #f3f4f8;
-  --footer-muted: #a7acbd;
-  --footer-line: #262a3d;
-  margin-top: auto;
-  padding-top: var(--space-7);
-  font-size: 14px;
-}
-
-:root[data-theme='dark'] .site-footer {
-  --footer-bg: #101219;
-  --footer-card: #161923;
-  --footer-line: #242733;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme='light']) .site-footer {
-    --footer-bg: #101219;
-    --footer-card: #161923;
-    --footer-line: #242733;
-  }
-}
-
-.site-footer-panel {
-  position: relative;
-  isolation: isolate;
-  overflow: hidden;
-  /* Edge to edge; the content keeps the page's width inside (.wrap). */
-  padding: clamp(28px, 5vw, 56px) 0 20px;
-  border-top: 1px solid var(--footer-line);
-  background:
-    radial-gradient(60% 70% at 85% 0%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 70%),
-    var(--footer-bg);
-  color: var(--footer-muted);
-}
-
-/* A week's grid of hairlines, fading out toward the bottom: the calendar the footer sits on. */
-.footer-grid-bg {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background-image:
-    linear-gradient(to right, var(--footer-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--footer-line) 1px, transparent 1px);
-  background-size: calc(100% / 7) 72px;
-  opacity: 0.55;
-  -webkit-mask-image: linear-gradient(to bottom, #000 0%, transparent 75%);
-  mask-image: linear-gradient(to bottom, #000 0%, transparent 75%);
-}
-
-.site-footer-inner {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
-  align-items: start;
-  gap: 40px 64px;
-}
-
-.footer-brand-link {
-  display: flex;
-  width: fit-content;
-  color: var(--footer-ink);
-}
-
-.footer-tagline {
-  margin: 28px 0 0;
-  max-width: 13ch;
-  color: var(--footer-ink);
-  font-size: clamp(2rem, 4.2vw, 3.25rem);
-  font-weight: 700;
-  line-height: 1.04;
-  letter-spacing: -0.045em;
-  text-wrap: balance;
-}
-
-.footer-about {
-  margin: 16px 0 0;
-  max-width: 38ch;
-  font-size: 15px;
-}
-
-.footer-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 28px;
-}
-
-.button.footer-cta {
-  background: var(--footer-ink);
-  color: var(--footer-bg);
-  border-radius: 12px;
-}
-
-.button.footer-cta:hover {
-  background: #ffffff;
-}
-
-.button.footer-ghost {
-  background: transparent;
-  color: var(--footer-ink);
-  border-color: var(--footer-line);
-  border-radius: 12px;
-  box-shadow: none;
-}
-
-.button.footer-ghost:hover {
-  background: var(--footer-card);
-}
-
-/* The day of time slots. */
-.footer-day {
-  padding: 18px;
-  border: 1px solid var(--footer-line);
-  border-radius: 20px;
-  background: color-mix(in srgb, var(--footer-card) 85%, transparent);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-}
-
-.footer-day-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 4px 14px;
-}
-
-.footer-title {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--footer-ink);
-}
-
-.footer-day-chip {
-  padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
-  color: #c9c5ff;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.footer-slots {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-/* Each slot wears an appointment colour (the dark-mode tag hues read on this panel). */
-.ftag-1 { --slot: #e0b04f; }
-.ftag-2 { --slot: #92c06e; }
-.ftag-3 { --slot: #5fbfc6; }
-.ftag-4 { --slot: #8eaee8; }
-.ftag-5 { --slot: #c09ad8; }
-.ftag-6 { --slot: #ec8fb0; }
-
-.site-footer a.footer-slot {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 14px;
-  padding: 12px 14px;
-  border: 1px solid var(--footer-line);
-  border-radius: 14px;
-  background: var(--footer-bg);
-  color: var(--footer-ink);
-  text-decoration: none;
-  transition:
-    border-color var(--dur-fast) var(--ease-out),
-    background-color var(--dur-fast) var(--ease-out),
-    transform var(--dur) var(--ease-out);
-}
-
-.site-footer a.footer-slot:hover {
-  border-color: color-mix(in srgb, var(--slot) 60%, var(--footer-line));
-  background: color-mix(in srgb, var(--slot) 10%, var(--footer-bg));
-  color: var(--footer-ink);
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .site-footer a.footer-slot:hover {
-    transform: translateX(4px);
-  }
-}
-
-.footer-slot-time {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--footer-muted);
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.footer-slot-time::before {
-  content: '';
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--slot);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--slot) 22%, transparent);
-}
-
-.footer-slot-text {
-  display: grid;
-  min-width: 0;
-  line-height: 1.3;
-}
-
-.footer-slot-label {
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.footer-slot-note {
-  overflow: hidden;
-  color: var(--footer-muted);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.footer-slot-arrow {
-  color: var(--footer-muted);
-  transition: color var(--dur-fast) var(--ease-out);
-}
-
-.footer-slot:hover .footer-slot-arrow {
-  color: var(--slot);
-}
-
-.footer-account {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 18px;
-  margin: 14px 4px 0;
-  font-size: 13px;
-}
-
-.site-footer a:not(.button):not(.footer-slot) {
-  color: var(--footer-muted);
-  text-decoration: none;
-  border-radius: 4px;
-  transition: color 0.15s ease;
-}
-
-.site-footer a:not(.button):not(.footer-slot):hover {
-  color: var(--footer-ink);
-}
-
-.site-footer a:focus-visible {
-  outline: 2px solid var(--footer-ink);
-  outline-offset: 2px;
-}
-
-/* The site's name, huge, filled with a fade, its feet cropped by the panel's edge. */
-.footer-wordmark {
-  margin: clamp(32px, 6vw, 72px) 0 0;
-  overflow: hidden;
-  white-space: nowrap;
-  background: linear-gradient(180deg, color-mix(in srgb, var(--footer-ink) 92%, transparent) 10%, color-mix(in srgb, var(--accent) 45%, transparent) 70%, transparent 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  font-weight: 800;
-  line-height: 0.8;
-  letter-spacing: -0.06em;
-  text-align: center;
-  user-select: none;
-}
-
-.footer-wordmark.is-short {
-  font-size: clamp(4.5rem, 19vw, 15rem);
-}
-
-.footer-wordmark.is-mid {
-  font-size: clamp(3rem, 11vw, 9rem);
-}
-
-.footer-wordmark.is-long {
-  font-size: clamp(2.25rem, 6.6vw, 5.75rem);
-}
-
-.site-footer-bottom {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 12px 24px;
-  padding-top: 18px;
-  border-top: 1px solid var(--footer-line);
-  font-size: 13px;
-}
-
-.footer-bottom-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-}
-
-@media (max-width: 860px) {
-  .site-footer-inner {
-    grid-template-columns: 1fr;
-  }
-
-  .footer-grid-bg {
-    background-size: calc(100% / 4) 64px;
-  }
-}
-
-@media (max-width: 480px) {
-  .site-footer a.footer-slot {
-    grid-template-columns: 48px minmax(0, 1fr);
-  }
-
-  .footer-slot-arrow {
-    display: none;
-  }
 }
 
 /* ---------- buttons ---------- */
@@ -1562,8 +1230,26 @@ hr {
   }
 
   .site-nav a {
-    padding: 6px 10px;
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    padding: 0 10px;
     font-size: 14px;
+  }
+
+  .site-header .session .button {
+    min-height: 40px;
+  }
+}
+
+/* A phone with events, packages or memberships to show: those first. The logo goes home, the footer has the rest. */
+@media (max-width: 520px) {
+  .site-nav:has([data-offer]:not([hidden])) a:is([href='/'], [href='/#how']) {
+    display: none;
+  }
+
+  .site-nav:has([data-offer]:not([hidden])) a {
+    padding-inline: 8px;
   }
 }
 
@@ -2049,6 +1735,20 @@ hr {
 }
 
 /* A text with bold, italic, lists and links (src/lib/rich-text.ts): the booking page and its preview in the dashboard. */
+.rich-text {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.rich-text p {
+  margin: 0;
+}
+
+/* A line break that was typed is one. */
+.rich-text :is(p, li) {
+  white-space: pre-line;
+}
+
 .rich-text :is(ul, ol) {
   display: grid;
   gap: 0.25rem;
@@ -2093,6 +1793,15 @@ hr {
   font: inherit;
   font-size: 0.95rem;
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+/* Smaller than 16px and an iPhone zooms the page in when the field is pressed. */
+@media (pointer: coarse) {
+  .field input,
+  .field select,
+  .field textarea {
+    font-size: 1rem;
+  }
 }
 
 .field input:hover,

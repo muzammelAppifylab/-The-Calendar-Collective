@@ -59,8 +59,8 @@ describe('the code of a ticket', () => {
 
 describe('when it is', () => {
   it('reads on the event’s own clock, with both days when it ends on another one', () => {
-    expect(eventWhen('2026-07-02T09:00:00Z', '2026-07-02T11:30:00Z', 'Europe/London')).toBe('Thursday 2 July 2026, 10:00 to 12:30');
-    expect(eventWhen('2026-07-02T21:00:00Z', '2026-07-03T01:00:00Z', 'Europe/London')).toBe('Thursday 2 July 2026, 22:00 to Friday 3 July 2026, 02:00');
+    expect(eventWhen('2026-07-02T09:00:00Z', '2026-07-02T11:30:00Z', 'Europe/London')).toBe('Thursday 2 July 2026, 10:00 AM to 12:30 PM');
+    expect(eventWhen('2026-07-02T21:00:00Z', '2026-07-03T01:00:00Z', 'Europe/London')).toBe('Thursday 2 July 2026, 10:00 PM to Friday 3 July 2026, 2:00 AM');
     expect(zoneText('America/New_York')).toBe('New York time');
   });
 });

@@ -183,7 +183,7 @@ describe.skipIf(!DATABASE_URL)('guests, cancel reason, cutoff (integration, real
     for (const subject of ['Rescheduled: Intro call', 'Cancelled: Intro call']) {
       const mail = emails.filter(e => e.to === 'maria@example.test' && e.subject === subject);
       expect(mail).toHaveLength(1);
-      expect(mail[0]!.text).toContain("We don't email your guests: please let them know.");
+      expect(mail[0]!.text).toContain('We don’t email your guests: please let them know.');
     }
     // The guest's calendar file now cancels the entry.
     expect(String((await browser().get(`/site-api/bookings/by-token/${ana}/invite.ics`)).json.text)).toContain('METHOD:CANCEL');

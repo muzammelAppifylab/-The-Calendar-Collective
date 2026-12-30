@@ -16,7 +16,7 @@ const {site, viewer} = await staticContext(Astro.request);
   <main id="main" tabindex="-1" class="wrap auth-wrap section">
     <div class="card auth-card">
       <h1>Reset your password</h1>
-      <p class="muted">Enter your email and we will send you a link to choose a new password.</p>
+      <p class="muted" data-lead>Enter your email and we will send you a link to choose a new password.</p>
       <form id="forgot-form" class="auth-form" novalidate>
         <div class="field">
           <label for="forgot-email">Email</label>
@@ -25,13 +25,13 @@ const {site, viewer} = await staticContext(Astro.request);
         <p class="notice" data-form-status hidden></p>
         <button class="button" type="submit">Send the link</button>
       </form>
-      <p class="auth-links"><a href="/account/login/">Back to sign in</a></p>
+      <p class="auth-links"><a href="/account/login/" data-keep-next>Back to sign in</a></p>
     </div>
   </main>
 </Base>
 
 <script>
-  import {replaceWithMessage} from '../../lib/account';
+  import {keepNext, replaceWithMessage} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {AUTH_RULES} from '../../lib/rules';
   import {siteFetch} from '../../platform/browser';
@@ -40,13 +40,17 @@ const {site, viewer} = await staticContext(Astro.request);
   // every `astro:page-load` (the first load, each navigation, back/forward) while it is this page.
   document.addEventListener('astro:page-load', () => {
     if (!document.querySelector('#forgot-form')) return;
+    keepNext();
     const form = document.querySelector<HTMLFormElement>('#forgot-form')!;
     bindForm(form, {
       rules: {email: AUTH_RULES.email},
       pendingLabel: 'Sending…',
       async submit(values) {
         const {result} = await postJson(siteFetch, '/site-api/auth/forgot-password', values);
-        if (result.ok) replaceWithMessage(form, result.message ?? 'Check your inbox.');
+        if (result.ok) {
+          document.querySelector<HTMLElement>('[data-lead]')!.hidden = true;
+          replaceWithMessage(form, result.message ?? 'Check your inbox.');
+        }
         return result;
       },
     });

@@ -6,11 +6,14 @@ import {
   answersIn,
   AUTOMATION_LIMITS as L,
   type AutomationRule,
+  bringsBack,
   type Condition,
   parseConditions,
   RECIPIENTS,
   type Recipient,
+  type RuleRuns,
   templateProblem,
+  TIMED_TRIGGERS,
   TRIGGERS,
   type Trigger,
 } from '../../lib/automations';
@@ -20,17 +23,19 @@ import type {Prisma} from '../../generated/prisma/client';
 import type {Lang} from '../../lib/i18n/languages';
 import {bytesOf, englishName, mergeTexts, OWN_TEXTS_BYTES, type OwnTexts, parseTexts, RULE_TEXTS, textsOf, TOO_MUCH} from '../../lib/own-texts';
 import {audit} from '../../platform/auth';
+import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
 import {previewEmail} from '../../platform/email';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {can} from '../can';
 import {refuseDemo} from '../demo-guard';
+import {kickEffects} from '../effects';
 import {myAddress} from '../owner-address';
 import {actionProblem, mayChangeContacts} from '../contact-actions';
 import {PERMISSIONS} from '../permissions';
 import {type Reach, reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
-import {sampleEmail, sendTestEmail} from '../test-email';
+import {type DraftEmail, NO_ADDRESS, noKey, NOT_CONNECTED, sampleEmail, sendTestEmail} from '../test-email';
 import {loadBookingSettings} from './booking-settings';
 import {overLimit, tooMany} from './bookings';
 
@@ -48,7 +53,8 @@ import {overLimit, tooMany} from './bookings';
  *   PATCH  /site-api/automations/:id               any of {offsetMin, recipient, subject, body, active}
  *   DELETE /site-api/automations/:id
  *   PUT    /site-api/automations/order             {appointmentId, ids}: the scope's rules in their new order
- *   POST   /site-api/automations/preview           {subject, body, recipient}: as a reader gets it, sample values
+ *   POST   /site-api/automations/preview           {subject, body, recipient, texts?, language?, askAttending?, askRating?, conditions?}:
+ *                                                  as a reader gets it, sample values
  *   POST   /site-api/automations/test              the same body: that email to my own address, marked [Test]
  *   GET    /site-api/automations/built-in          for how many services the two built-in emails with a switch are on
  *   PUT    /site-api/automations/built-in          {cancelled?, noShow?}: on or off for every service (`manage` only)
@@ -58,7 +64,7 @@ import {overLimit, tooMany} from './bookings';
  * (src/lib/contact-actions.ts). Making, changing or deleting one also needs the right to change those contacts
  * (`site:booking:manage`, or `_own` for a service they host): 403 without it.
  * A rule's trigger and appointment are fixed once made (make another instead): its pending notices are
- * timed from them. A new offset moves its pending notices; switching it off cancels them.
+ * timed from them. A new offset moves its pending notices; switching it off cancels them, and on again brings back the timed ones still to come.
  */
 
 type Fields = Record<string, string>;
@@ -140,7 +146,7 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
   if (has('conditions')) input.conditions = v.conditions;
   if (has('answerFallback')) {
     const text = typeof v.answerFallback === 'string' ? v.answerFallback.trim().replace(/\s+/g, ' ') : null;
-    if (text === null || text.length > L.answerFallback || /\{\{|\}\}/.test(text)) fields.answerFallback = `At most ${L.answerFallback} characters, without variables.`;
+    if (text === null || text.length > L.answerFallback || /\{\{|\}\}/.test(text)) fields.answerFallback = `At most ${L.answerFallback} characters, without {{ or }}.`;
     else input.answerFallback = text;
   }
   for (const [key, max, empty] of [
@@ -162,7 +168,7 @@ export function parseRule(raw: unknown, partial: boolean): {input: RuleInput; fi
   if (has('texts')) {
     // Their variables as those of the subject and the body: a service's questions once it is known.
     const check = (text: string) => templateProblem(text, new Set(answersIn(text)));
-    const parsed = parseTexts(v.texts, {subject: {max: L.subject, check}, body: {max: L.body, long: true, check}, answerFallback: {max: L.answerFallback, check: text => (/\{\{|\}\}/.test(text) ? 'Leave out variables.' : null)}});
+    const parsed = parseTexts(v.texts, {subject: {max: L.subject, check}, body: {max: L.body, long: true, check}, answerFallback: {max: L.answerFallback, check: text => (/\{\{|\}\}/.test(text) ? 'Leave out {{ and }}.' : null)}});
     if ('error' in parsed) fields[textField(parsed)] = parsed.error;
     else if (bytesOf(parsed.texts) > OWN_TEXTS_BYTES) fields.texts = TOO_MUCH;
     else input.texts = parsed.texts;
@@ -217,12 +223,12 @@ async function contentProblem(
     const wrong = templateProblem(x.text, known);
     if (wrong) return {[textField(x)]: `${englishName(x.lang)}: ${wrong}`};
   }
-  if (rule.conditions.some(x => x.kind === 'answer' && !known.has(x.questionId))) return {conditions: 'Choose a question of this service.'};
-  if (services !== serviceIds.length) return {conditions: 'One of the services is gone. Choose again.'};
+  if (rule.conditions.some(x => x.kind === 'answer' && !known.has(x.questionId))) return {conditions: 'Choose a question of this appointment.'};
+  if (services !== serviceIds.length) return {conditions: 'One of the appointments is gone. Choose again.'};
   if (hosts !== hostIds.length) return {conditions: 'One of the hosts is gone. Choose again.'};
   if (rule.recipient === 'address') {
     // Clients' details leave the site for somebody without an account: whoever manages every service decides that.
-    if (!scope.all) return {recipient: 'Only somebody who manages every service can send to a fixed address.'};
+    if (!scope.all) return {recipient: 'Only somebody who manages every appointment can send to a shared address.'};
     if (!address) return {addressId: 'Choose an address.'};
     if (!address.confirmedAt) return {addressId: 'This address has not confirmed yet.'};
   }
@@ -295,8 +301,22 @@ async function scopeAllowed(db: PrismaClient, appointmentId: number | null, scop
   return Boolean(found);
 }
 
+const NO_RUNS: RuleRuns = {lastAt: null, of: 0, skipped: 0};
+/** What became of the newest runs of the rules that change contacts (kept 30 days). ONE statement, 100 runs a rule at most. */
+async function runsOf(db: Pick<PrismaClient, '$queryRaw'>, ids: number[]): Promise<Map<number, RuleRuns>> {
+  if (!ids.length) return new Map();
+  const rows = await db.$queryRaw<{id: number; last_at: Date | null; of: number; skipped: number}[]>`
+    SELECT r."id", n.last_at, n."of", n.skipped FROM unnest(${ids}::int[]) AS r("id") CROSS JOIN LATERAL (
+      SELECT max(x."acted_at") AS last_at, count(*)::int AS "of", (count(*) FILTER (WHERE x."status" <> 'sent'))::int AS skipped
+      FROM (SELECT "acted_at", "status" FROM "booking_notices" WHERE "rule_id" = r."id" AND "status" IN ('sent', 'skipped', 'failed') ORDER BY "due_at" DESC LIMIT 100) x
+    ) n`;
+  return new Map(rows.map(r => [r.id, {lastAt: r.last_at?.toISOString() ?? null, of: r.of, skipped: r.skipped}]));
+}
+
 const capOf = (appointmentId: number | null) => (appointmentId === null ? L.globalRules : L.perAppointment);
 const notFound = (c: Context) => c.json(problem('not_found', 'No such email.'), 404);
+/** For the activity: that it changes contacts, not sends. */
+const changes = (action: Prisma.JsonValue | undefined) => (action ? {meta: {action: (action as unknown as ContactAction).kind}} : {});
 const noContacts = (c: Context) => c.json(problem('forbidden', 'You can’t change these contacts, so not the automations that do.'), 403);
 
 const scopeQuery = validator('query', (value, c) => {
@@ -339,9 +359,21 @@ const previewBody = validator('json', (value, c) => {
   // Seen only, so the address needn't be chosen yet.
   const {input, fields} = parseRule({...(value as object), trigger: 'booked', addressId: 1}, false);
   const wanted: Fields = {};
-  for (const key of ['subject', 'body', 'recipient'] as const) if (fields[key]) wanted[key] = fields[key];
+  for (const key of Object.keys(fields)) if (['subject', 'body', 'recipient'].includes(key) || key.startsWith('texts')) wanted[key] = fields[key]!;
   if (Object.keys(wanted).length) return c.json(invalid(wanted), 422);
-  return {subject: input.subject!, body: input.body!, recipient: input.recipient!, answerFallback: input.answerFallback ?? ''};
+  const v = value as Record<string, unknown>;
+  const kinds = (Array.isArray(v.conditions) ? v.conditions.slice(0, L.conditions) : []).map(x => ({kind: String((x as {kind?: unknown} | null)?.kind)}));
+  return {
+    subject: input.subject!,
+    body: input.body!,
+    recipient: input.recipient!,
+    answerFallback: input.answerFallback ?? '',
+    texts: input.texts,
+    language: typeof v.language === 'string' ? v.language : undefined,
+    askAttending: v.askAttending === true,
+    askRating: v.askRating === true,
+    news: bringsBack({recipient: input.recipient!, conditions: kinds}),
+  } satisfies DraftEmail;
 });
 
 export const automationRoutes = new Hono()
@@ -357,7 +389,8 @@ export const automationRoutes = new Hono()
       take: capOf(appointmentId),
     });
     c.header('Cache-Control', 'private, no-store');
-    return c.json({items: rows.map(toRule)});
+    const runs = await runsOf(c.var.db, rows.filter(r => r.action).map(r => r.id));
+    return c.json({items: rows.map(r => ({...toRule(r), ...(r.action ? {runs: runs.get(r.id) ?? NO_RUNS} : {})}))});
   })
 
   .get('/built-in', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE), withDb, async c => {
@@ -378,12 +411,13 @@ export const automationRoutes = new Hono()
     return c.json(await builtInOf(db));
   })
 
-  .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), async c => {
-    const answer = await previewEmail(c.req.url, sampleEmail(c.req.valid('json'), 'automation-preview'));
+  .post('/preview', previewBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const answer = await previewEmail(c.req.url, sampleEmail(c.req.valid('json'), 'automation-preview', await loadBookingSettings(c.var.db))).catch(noKey);
+    if (!answer) return c.json(problem('not_connected', NOT_CONNECTED), 503);
     if (!answer.ok) {
       // The platform's own words never reach the screen; the field rules above caught what we can.
       const busy = answer.problem === 'try_later';
-      return c.json(problem(busy ? 'try_later' : 'preview_failed', busy ? 'The preview is busy. Try again in a minute.' : 'This email can’t be previewed. Check its variables.'), busy ? 503 : 422);
+      return c.json(problem(busy ? 'try_later' : 'preview_failed', busy ? 'The preview is busy. Try again in a minute.' : 'This email can’t be previewed. Check its text.'), busy ? 503 : 422);
     }
     return c.json({preview: {subject: answer.preview.subject, text: answer.preview.text}});
   })
@@ -392,10 +426,10 @@ export const automationRoutes = new Hono()
   .post('/test', previewBody, withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const me = c.var.viewer.id!;
     const to = await myAddress(c.var.db, c.var.viewer);
-    if (!to) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
+    if (!to) return c.json(problem('no_address', NO_ADDRESS), 409);
     // A key of its own: tests never use up what this account may write to clients.
     if (await overLimit(c, c.var.db, {kind: 'message', key: `test:${me}`})) return tooMany(c);
-    const sent = await sendTestEmail(me, to, c.req.valid('json'));
+    const sent = await sendTestEmail(me, to, c.req.valid('json'), await loadBookingSettings(c.var.db));
     c.header('Cache-Control', 'private, no-store');
     return sent.ok ? c.json({to, test: sent.test}) : c.json(problem('not_sent', sent.message), sent.status);
   })
@@ -532,14 +566,29 @@ export const automationRoutes = new Hono()
     // offset, moved by the difference (earlier for "before it starts", later for the rest).
     if (off) {
       await db.$executeRaw`UPDATE "booking_notices" SET "status" = 'cancelled', "claimed_at" = NULL WHERE "rule_id" = ${found.id} AND "status" = 'pending'`;
+    } else if (input.active && !found.active && TIMED_TRIGGERS.has(trigger)) {
+      // On again: what was planned from the visit's own time comes back, unless that moment is over.
+      await db.$executeRaw`
+        UPDATE "booking_notices" n SET "status" = 'pending', "due_at" = d."due", "attempts" = 0, "claimed_at" = NULL
+        FROM (
+          SELECT b."id", b."starts_at", CASE ${trigger}::text
+            WHEN 'before_start' THEN b."starts_at" - make_interval(mins => ${row.offsetMin}::int)
+            WHEN 'ended' THEN b."ends_at" + make_interval(mins => ${row.offsetMin}::int)
+            ELSE b."starts_at" END AS "due"
+          FROM "booking_notices" x JOIN "bookings" b ON b."id" = x."booking_id" WHERE x."rule_id" = ${found.id} AND x."status" = 'cancelled' AND b."status" = 'CONFIRMED'
+        ) d
+        WHERE n."rule_id" = ${found.id} AND n."booking_id" = d."id" AND n."status" = 'cancelled' AND n."armed_for" = d."starts_at" AND d."due" > now() + interval '1 minute'`;
+      background(c, kickEffects(c.req.url));
     } else if (shift && row.active) {
       const minutes = trigger === 'before_start' ? -shift : shift;
       await db.$executeRaw`
         UPDATE "booking_notices" SET "due_at" = "due_at" + make_interval(mins => ${minutes}::int)
         WHERE "rule_id" = ${found.id} AND "status" = 'pending'`;
+      // Some may be due sooner than the next run.
+      background(c, kickEffects(c.req.url));
     }
     if (input.active !== undefined && input.active !== found.active) {
-      await audit(db, {actorUserId: scope.me, action: input.active ? 'automation_on' : 'automation_off', target: ['automation', found.id]});
+      await audit(db, {actorUserId: scope.me, action: input.active ? 'automation_on' : 'automation_off', target: ['automation', found.id], ...changes(found.action)});
     }
     return c.json({rule: toRule(row)});
   })
@@ -554,6 +603,6 @@ export const automationRoutes = new Hono()
     // Its notices go with it (cascade, index on rule_id): nothing more is sent for it.
     const {count} = id ? await db.notificationRule.deleteMany({where: ruleWhere(id, scope)}) : {count: 0};
     if (!count) return notFound(c);
-    await audit(db, {actorUserId: scope.me, action: 'automation_deleted', target: ['automation', id!]});
+    await audit(db, {actorUserId: scope.me, action: 'automation_deleted', target: ['automation', id!], ...changes(found?.action)});
     return c.json({ok: true});
   });

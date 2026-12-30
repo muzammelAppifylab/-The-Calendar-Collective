@@ -23,6 +23,7 @@ import {
 } from '../exports';
 import {PERMISSIONS} from '../permissions';
 import {groupReach, reachKey} from '../reach';
+import {isTimeZone} from '../slots';
 import {overLimit, tooMany} from './bookings';
 import {parseAdminFilter} from '../booking-queries';
 import {parseContactFilter} from '../contact-queries';
@@ -72,14 +73,16 @@ const startBody = validator('json', (value, c) => {
   const kind = typeof v.kind === 'string' && (EXPORT_KINDS as readonly string[]).includes(v.kind) ? (v.kind as ExportKind) : null;
   if (!kind) return c.json(invalid({kind: 'Choose bookings, contacts or an event.'}), 422);
   const raw = asStrings(v.filter);
+  // The zone the file's times are written in (a booking list's filter has its own).
+  const zone: Record<string, string> = isTimeZone(raw.tz) ? {tz: raw.tz} : {};
   if (kind === 'event') {
-    const filter: Record<string, string> = {eventId: String(idOf(raw.eventId ?? ''))};
+    const filter: Record<string, string> = {eventId: String(idOf(raw.eventId ?? '')), ...zone};
     return {kind, filter};
   }
   if (kind === 'contacts') {
     const f = parseContactFilter(raw);
     if ('fields' in f) return c.json(invalid(f.fields), 422);
-    const filter: Record<string, string> = {...(f.search ? {search: f.search} : {}), ...(f.listId ? {list: String(f.listId)} : {}), ...(f.company ? {company: f.company} : {}), ...(f.favourites ? {favourites: '1'} : {})};
+    const filter: Record<string, string> = {...(f.search ? {search: f.search} : {}), ...(f.listId ? {list: String(f.listId)} : {}), ...(f.company ? {company: f.company} : {}), ...(f.favourites ? {favourites: '1'} : {}), ...zone};
     return {kind, filter};
   }
   const parsed = parseAdminFilter(raw);
@@ -91,6 +94,7 @@ const startBody = validator('json', (value, c) => {
   if (parsed.appointmentId) filter.appointmentId = String(parsed.appointmentId);
   if (parsed.hostId) filter.hostId = String(parsed.hostId);
   if (parsed.needs) filter.needs = parsed.needs;
+  if (parsed.time) filter.time = parsed.time;
   if (parsed.search) filter.search = parsed.search;
   return {kind, filter};
 });

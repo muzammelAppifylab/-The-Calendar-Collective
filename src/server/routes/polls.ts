@@ -8,6 +8,7 @@ import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
 import {background} from '../../platform/auth/kit';
 import type {PrismaClient} from '../../platform/db';
+import {meetingLink} from '../../platform/meetings';
 import {forbidden, permissionScope, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
 import type {Viewer} from '../../platform/types';
@@ -18,7 +19,7 @@ import {refuseDemo} from '../demo-guard';
 import {kickEffects} from '../effects';
 import {PERMISSIONS} from '../permissions';
 import {bookPoll, findPoll, NO_POLL, planPoll, Stop} from '../poll-booking';
-import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, stateOf, voteMessage} from '../polls';
+import {bookedOf, holdName, hostHours, letGo, pollDetail, pollList, pollMessage, pollPage, roomFor, stateOf, voteMessage} from '../polls';
 import {type Reach, reachesHost, reachOf, readReachOf, servicesOfWho} from '../reach';
 import {requireReadOr} from '../read-access';
 import {refHolds, refId, signedRef} from '../signed-ref';
@@ -33,6 +34,7 @@ import {holdSeat, idOf, invalid, overLimit, Refused, staffSlots, tooMany} from '
  * With the poll's link (`/poll/<ref>/`), nobody signs in:
  *   GET  /site-api/polls/by-link/:ref            what is asked, and how many can come at each time
  *   POST /site-api/polls/by-link/:ref/mine       {vote}: the same, with the answer this person's own link is for
+ *   POST /site-api/polls/by-link/:ref/join       {vote}: {url}, a fresh link into its online meeting, for who comes beyond the booking's guests
  *   POST /site-api/polls/by-link/:ref/votes      {name, email, timezone, timeIds, vote?} + Idempotency-Key → {vote, page}
  *
  * Staff (`site:appointment:manage`, `_own` for their own; `site:setup:read` reads):
@@ -41,7 +43,8 @@ import {holdSeat, idOf, invalid, overLimit, Refused, staffSlots, tooMany} from '
  *   GET    /site-api/polls/:id
  *   POST   /site-api/polls                       {title, durationMin, location, hostId?, timezone, times, closesOn?, showNames, keepFree, oneEach?, maxAnswers?, autoBook?} + Idempotency-Key
  *   POST   /site-api/polls/:id/choose            {timeId}: books it (`site:booking:manage`, or `_own`)
- *   POST   /site-api/polls/:id/close             {closed}
+ *   PATCH  /site-api/polls/:id                   {title?, closesOn?, maxAnswers?, oneEach?, autoBook?}: while it isn't booked, as far as the answers given allow
+ *   POST   /site-api/polls/:id/close             {closed, closesOn?}; opened again after its last day: a new one (or null) is asked for
  *   DELETE /site-api/polls/:id                   while it isn't booked
  *   DELETE /site-api/polls/:id/votes/:voteId     one person's answer
  */
@@ -89,10 +92,36 @@ const freeQuery = validator('query', (value, c) => {
   return {from: from!, to: to!, tz: tz!, durationMin, hostId: idOf(value.hostId)};
 });
 
+const NO_DAY = 'Choose a day from today on.';
+/** The last day to answer, sent as the instant it ends where the person who chose it is. Null: none; undefined: not said; false: not a day to choose. */
+function closesOf(value: unknown): Date | null | undefined | false {
+  if (value === undefined) return undefined;
+  if (value === null || value === '') return null;
+  const at = typeof value === 'string' && value.length <= 40 ? new Date(value).getTime() : NaN;
+  return at > Date.now() && at < Date.now() + L.bookingWindowDays.max * DAY ? new Date(at) : false;
+}
 const closeBody = validator('json', (value, c) => {
-  const {closed} = bodyOf(value);
-  return typeof closed === 'boolean' ? {closed} : c.json(invalid({closed: 'Say whether it is closed.'}), 422);
+  const v = bodyOf(value);
+  const closesAt = closesOf(v.closesOn);
+  if (typeof v.closed !== 'boolean') return c.json(invalid({closed: 'Say whether it is closed.'}), 422);
+  return closesAt === false ? c.json(invalid({closesOn: NO_DAY}), 422) : {closed: v.closed, closesAt};
 });
+const changeBody = validator('json', (value, c) => {
+  const v = bodyOf(value);
+  const fields: Record<string, string> = {};
+  const closesAt = closesOf(v.closesOn);
+  if (closesAt === false) fields.closesOn = NO_DAY;
+  if (!(v.maxAnswers === undefined || v.maxAnswers === null || (typeof v.maxAnswers === 'number' && Number.isInteger(v.maxAnswers) && v.maxAnswers >= P.fewest && v.maxAnswers <= P.voters))) fields.maxAnswers = `Choose ${P.fewest} to ${P.voters} people.`;
+  for (const name of ['oneEach', 'autoBook'] as const) if (v[name] !== undefined && typeof v[name] !== 'boolean') fields[name] = 'Say yes or no.';
+  const title = typeof v.title === 'string' ? v.title.trim() : v.title;
+  if (title !== undefined && (typeof title !== 'string' || !title || title.length > L.title)) fields.title = `Say what it is about, in at most ${L.title} characters.`;
+  if (Object.keys(fields).length) return c.json(invalid(fields), 422);
+  return {title: title as string | undefined, closesAt: closesAt as Date | null | undefined, maxAnswers: v.maxAnswers as number | null | undefined, oneEach: v.oneEach as boolean | undefined, autoBook: v.autoBook as boolean | undefined};
+});
+const PASSED = 'Every time this poll offers has passed. Make a new poll.';
+const AUTO_DAY = 'Choose the last day to answer: the best time is booked after it.';
+const AUTO_LATE = 'Choose a last day before the last time you offer, or there is nothing left to book.';
+const ended = (closesAt: Date | null) => closesAt !== null && closesAt.getTime() <= Date.now();
 const chooseBody = validator('json', (value, c) => {
   const {timeId} = bodyOf(value);
   return typeof timeId === 'number' && Number.isSafeInteger(timeId) && timeId > 0 ? {timeId} : c.json(invalid({timeId: 'Choose one of the times.'}), 422);
@@ -109,6 +138,9 @@ const answerOf = async (c: Context, db: PrismaClient, id: number) => {
   return row && {poll: await pollDetail(db, row, full)};
 };
 
+/** A poll that books by itself later: only for who may book it by hand. */
+const mayBookFor = async (c: Context, hostId: number) => (await permissionScope(c, PERMISSIONS.BOOKING_MANAGE)) !== 'none' && reachesHost(await reachOf(c, PERMISSIONS.BOOKING_MANAGE), hostId);
+
 const stopped = (c: Context, error: Stop) => c.json(problem(error.code, error.message), error.status);
 
 export const pollRoutes = new Hono()
@@ -124,6 +156,22 @@ export const pollRoutes = new Hono()
     const [id, voteId] = await Promise.all([pollIdOf(c.req.param('ref')), voteIdOf(c.req.valid('json').vote)]);
     const page = id && (await pollPage(c.var.db, id, voteId));
     return page ? c.json(page) : c.json(problem('not_found', answerIn(c)('err.poll.gone')), 404);
+  })
+
+  .post('/by-link/:ref/join', mineBody, withDb, async c => {
+    const db = c.var.db;
+    c.header('Cache-Control', 'private, no-store');
+    if (await overLimit(c, db, {kind: 'manage'})) return tooMany(c);
+    const t = answerIn(c);
+    const [id, voteId] = await Promise.all([pollIdOf(c.req.param('ref')), voteIdOf(c.req.valid('json').vote)]);
+    const room = id && voteId ? await roomFor(db, id, voteId) : null;
+    if (!room) return c.json(problem('not_found', t('join.none')), 404);
+    // "Guest", as the booking's own guests are: the others don't learn their name here.
+    const link = await meetingLink(c.req.url, room, {id: `poll-vote-${voteId}`, name: 'Guest'}, 'attendee').catch(() => null);
+    if (link?.ok) return c.json({url: link.data.url});
+    if (link?.code === 'E_MEETING_NOT_LIVE') return c.json(problem('not_live', t('join.back')), 409);
+    if (link?.code === 'E_MEETING_OVER') return c.json(problem('meeting_over', t('join.over')), 410);
+    return c.json(problem('meetings_unavailable', t('err.room.down')), 503);
   })
 
   .post('/by-link/:ref/votes', voteBody, withViewer, refuseDemo, withDb, async c => {
@@ -223,15 +271,14 @@ export const pollRoutes = new Hono()
     const maxAnswers = v.maxAnswers === undefined || v.maxAnswers === null ? null : v.maxAnswers;
     if (maxAnswers !== null && !(typeof maxAnswers === 'number' && Number.isInteger(maxAnswers) && maxAnswers >= P.fewest && maxAnswers <= P.voters)) fields.maxAnswers = `Choose ${P.fewest} to ${P.voters} people.`;
     if (autoBook && !fields.closesOn) {
-      if (!closesAt) fields.closesOn = 'Choose the last day to answer: the best time is booked after it.';
-      else if (!fields.times && closesAt.getTime() >= times.at(-1)!) fields.closesOn = 'Choose a last day before the last time you offer, or there is nothing left to book.';
+      if (!closesAt) fields.closesOn = AUTO_DAY;
+      else if (!fields.times && closesAt.getTime() >= times.at(-1)!) fields.closesOn = AUTO_LATE;
     }
     if (Object.keys(fields).length) return c.json(invalid(fields), 422);
 
     const hostId = input.hostId ?? me;
     if (!reachesHost(await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE), hostId)) return forbidden(c);
-    // It books by itself later: only for who may book it by hand.
-    if (autoBook && ((await permissionScope(c, PERMISSIONS.BOOKING_MANAGE)) === 'none' || !reachesHost(await reachOf(c, PERMISSIONS.BOOKING_MANAGE), hostId))) return forbidden(c);
+    if (autoBook && !(await mayBookFor(c, hostId))) return forbidden(c);
     const [hours, schedule] = await Promise.all([
       hostHours(db, hostId, input.durationMin!, input.timezone!),
       db.availabilitySchedule.findFirst({where: {ownerId: hostId, isDefault: true}, select: {id: true}}),
@@ -308,19 +355,80 @@ export const pollRoutes = new Hono()
     return c.json((await answerOf(c, db, found.id))!);
   })
 
+  .patch('/:id', changeBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
+    const db = c.var.db;
+    const id = idOf(c.req.param('id'));
+    const input = c.req.valid('json');
+    const row = id ? await findPoll(db, await manageable(c, id)) : null;
+    if (!row) return c.json(problem('not_found', NO_POLL), 404);
+    if (input.autoBook && !row.autoBook && !(await mayBookFor(c, row.appointment.hostId!))) return forbidden(c);
+    try {
+      const {fields, plan} = await db.$transaction(async tx => {
+        // Under the lock an answer and a booking take too: what is allowed depends on both.
+        await tx.$queryRaw`SELECT "id" FROM "meeting_polls" WHERE "id" = ${row.id} FOR UPDATE`;
+        const poll = await findPoll(tx, {id: row.id});
+        if (!poll) throw new Stop('not_found', NO_POLL, 410);
+        if (poll.bookingId !== null) throw new Stop('not_allowed', 'This poll became a meeting, so it can’t be changed.');
+        if (ended(poll.times.at(-1)?.startsAt ?? null)) throw new Stop('not_allowed', PASSED);
+        const wrong: Record<string, string> = {};
+        const closesAt = input.closesAt === undefined ? poll.closesAt : input.closesAt;
+        const maxAnswers = input.maxAnswers === undefined ? poll.maxAnswers : input.maxAnswers;
+        const oneEach = input.oneEach ?? poll.oneEach;
+        const autoBook = input.autoBook ?? poll.autoBook;
+        if (ended(closesAt)) wrong.closesOn = 'The last day to answer has passed. Choose a new one.';
+        else if (autoBook && !closesAt) wrong.closesOn = AUTO_DAY;
+        else if (autoBook && closesAt! >= poll.times.at(-1)!.startsAt) wrong.closesOn = AUTO_LATE;
+        if (maxAnswers !== null && maxAnswers < poll.votes.length) wrong.maxAnswers = `${poll.votes.length} people answered already. Choose at least ${poll.votes.length}.`;
+        if (oneEach && !poll.oneEach && poll.votes.some(v => v.times.length > 1)) wrong.oneEach = 'Somebody chose more than one time already.';
+        if (Object.keys(wrong).length) return {fields: wrong, plan: null};
+        if (input.title !== undefined && input.title !== poll.appointment.title) await tx.appointment.update({where: {id: poll.appointmentId}, data: {title: input.title}, select: {id: true}});
+        const moved = closesAt?.getTime() !== poll.closesAt?.getTime();
+        await tx.meetingPoll.update({
+          where: {id: poll.id},
+          data: {
+            closesAt,
+            maxAnswers,
+            oneEach,
+            autoBook,
+            // More time or room: its end is news again. Made full by this change: whoever did it knows.
+            ...(moved || autoBook !== poll.autoBook ? {autoToldAt: null} : {}),
+            ...(moved || maxAnswers !== poll.maxAnswers ? {endedToldAt: maxAnswers !== null && poll.votes.length >= maxAnswers ? (poll.endedToldAt ?? new Date()) : null} : {}),
+          },
+          select: {id: true},
+        });
+        return {fields: null, plan: autoBook && (moved || !poll.autoBook) ? closesAt : null};
+      });
+      if (fields) return c.json(invalid(fields), 422);
+      await audit(db, {actorUserId: c.var.viewer.id, action: 'poll_changed', target: ['meeting_poll', row.id]});
+      if (plan) background(c, planPoll(row.id, plan));
+    } catch (error) {
+      if (error instanceof Stop) return stopped(c, error);
+      throw error;
+    }
+    return c.json((await answerOf(c, db, row.id))!);
+  })
+
   .post('/:id/close', closeBody, withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
-    const {closed} = c.req.valid('json');
+    const {closed, closesAt: day} = c.req.valid('json');
     const row = id ? await findPoll(db, await manageable(c, id)) : null;
     if (!row) return c.json(problem('not_found', NO_POLL), 404);
+    const closesAt = closed || day === undefined ? row.closesAt : day;
+    const moved = closesAt?.getTime() !== row.closesAt?.getTime();
+    if (!closed && row.closedAt && !row.bookingId) {
+      // Opened again so that people can answer: with its old last day nobody could.
+      if (ended(row.times.at(-1)?.startsAt ?? null)) return c.json(problem('not_allowed', PASSED), 409);
+      if (ended(closesAt)) return c.json(invalid({closesOn: 'The last day to answer has passed. Choose a new one.'}), 422);
+      if (row.autoBook && !closesAt) return c.json(invalid({closesOn: AUTO_DAY}), 422);
+      if (row.autoBook && closesAt! >= row.times.at(-1)!.startsAt) return c.json(invalid({closesOn: AUTO_LATE}), 422);
+    }
     const again = !closed && row.keepFree && !row.bookingId ? await hostHours(db, row.appointment.hostId!, row.durationMin, row.appointment.timezone) : null;
     const taken: string[] = [];
     const done = await db.$transaction(async tx => {
       const changed = await tx.meetingPoll.updateMany({where: {id: row.id, closedAt: closed ? null : {not: null}}, data: {
         closedAt: closed ? new Date() : null,
-        // Opened again after its last day: nobody can answer, so it must not book itself a moment later. Staff choose.
-        ...(!closed && row.closesAt && row.closesAt.getTime() <= Date.now() ? {autoBook: false} : {}),
+        ...(moved ? {closesAt, autoToldAt: null, endedToldAt: null} : {}),
       }});
       if (!changed.count) return changed;
       if (closed) await letGo(tx, row.appointmentId);
@@ -334,6 +442,7 @@ export const pollRoutes = new Hono()
       return changed;
     });
     if (done.count) {
+      if (moved && row.autoBook) background(c, planPoll(row.id, closesAt!));
       await audit(db, {actorUserId: c.var.viewer.id, action: closed ? 'poll_closed' : 'poll_opened', target: ['meeting_poll', row.id]});
     }
     return c.json({...(await answerOf(c, db, row.id))!, ...(taken.length ? {taken} : {})});

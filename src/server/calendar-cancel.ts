@@ -93,7 +93,7 @@ async function cancelOf(db: PrismaClient, cal: Ref, eventId: string, readAt: Dat
       RETURNING b."id", b."version"
     ),
     ${releaseHosts(Prisma.sql`c`)},
-    ${visitsBack(Prisma.sql`c`)},
+    ${visitsBack(Prisma.sql`c`, true)},
     held AS (SELECT "id" FROM t WHERE "status" <> 'CONFIRMED'),
     ${linkUsesBack(Prisma.sql`held`)},
     fx AS (${enqueueFrom(Prisma.sql`c`)})

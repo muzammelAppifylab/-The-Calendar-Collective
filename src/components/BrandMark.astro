@@ -2,10 +2,9 @@
 /**
  * The site's mark: logo when it has one, monogram fallback otherwise.
  * `initial-data` carries no description and no brand colour, so name + logo is
- * the whole brand.
+ * the whole brand. Decoration (`alt=""`): the name is always written beside or under it.
  */
 import type {Site} from '../lib/types';
-import {SITE} from '../content/site';
 
 interface Props {
   site: Site | null;
@@ -17,7 +16,6 @@ interface Props {
 }
 
 const {site, size = 32} = Astro.props;
-const name = site?.name ?? SITE.name;
 ---
 
-<img class:list={['brand-logo', `brand-size-${size}`]} src={site?.logo || '/logo.svg'} alt={name} height={size} decoding="async" />
+<img class:list={['brand-logo', `brand-size-${size}`]} src={site?.logo || '/logo.svg'} alt="" height={size} decoding="async" />

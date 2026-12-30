@@ -2,7 +2,7 @@
 
 /* ================================================== Appointments list ==
  * Zapier's Zaps list: the big title with the primary action, ONE toolbar row
- * (segments + select on the left, search on the right), then a plain list with
+ * (the kit's `Toolbar`), then a plain list with
  * column heads: Name | Booking page | Status | actions. Calm, airy white card
  * (Kit). Columns collapse to stacked rows on small screens.
  */
@@ -15,27 +15,28 @@
   gap: var(--space-2);
 }
 
-/* Toolbar: filters on the left, the search grows on the right. */
-.screen-appointments .appt-toolbar {
-  justify-content: space-between;
-  gap: var(--space-3);
+/* A long host name never pushes the toolbar onto a second line. */
+@media (min-width: 721px) {
+  .screen-appointments .list-bar-start > .list-filter .select select {
+    max-width: 9rem;
+  }
 }
 
-.screen-appointments .appt-filters {
-  flex: 0 1 auto;
+/* The rarer filters, on a line of their own once opened. */
+.screen-appointments .appt-folded {
+  order: 1;
+  display: flex;
+  flex: 1 1 100%;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 
-.screen-appointments .appt-search {
-  flex: 0 1 24rem;
-  flex-wrap: nowrap;
-  min-width: 0;
-  margin-left: auto;
+.more-filters .icon {
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
-.screen-appointments .appt-search .search-input {
-  flex: 1;
-  min-width: 0;
-  max-width: none;
+.more-filters[aria-expanded='true'] .icon {
+  transform: rotate(180deg);
 }
 
 /* Column heads: plain, small, on white (the kit's data-table heads). */
@@ -98,6 +99,7 @@
   background: none;
   color: var(--muted);
   font-size: 0.8rem;
+  white-space: normal;
 }
 
 /* Booking page: link icon + path + copy (Zapier Interfaces' "Published page"). */
@@ -122,7 +124,9 @@
   flex: none;
 }
 
+/* It takes the room there is, so every copy button is in the same place. */
 .screen-appointments .appt-link .appt-slug {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--muted);
@@ -134,6 +138,12 @@
 
 .screen-appointments .appt-copy {
   flex: none;
+}
+
+/* A one-off meeting has no page to copy or open. */
+.screen-appointments .appt-own-link {
+  color: var(--muted);
+  font-size: 0.8rem;
 }
 
 /* Status: the toggle first, then its word (Zapier's On / Off column). */
@@ -205,9 +215,9 @@
 }
 
 @media (max-width: 820px) {
-  .screen-appointments .appt-search {
-    flex-basis: 100%;
-    margin-left: 0;
+  .screen-appointments .appt-row .icon-button {
+    min-width: 40px;
+    min-height: 40px;
   }
 
   .screen-appointments .appt-head {
@@ -608,9 +618,40 @@
   display: block;
 }
 
-/* The same moment and state under one another in every group. */
-.booking-emails .data-table th:first-child {
-  width: 38%;
+/* The same moment and state under one another in every group. Each is a few lines that say what they are: the names of the
+   columns are for screen readers only. */
+@media (min-width: 721px) {
+  .booking-emails .table-wrap {
+    position: relative;
+  }
+
+  .booking-emails .data-table {
+    table-layout: fixed;
+  }
+
+  .booking-emails .data-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .booking-emails .data-table tbody tr:first-child td {
+    border-top: 1px solid var(--line);
+  }
+
+  .booking-emails .data-table td:first-child {
+    width: 36%;
+  }
+
+  .booking-emails .data-table td:nth-child(3) {
+    width: 11rem;
+  }
+
+  .booking-emails .data-table td:nth-child(4) {
+    width: 5rem;
+  }
 }
 
 .insert-tag {
@@ -802,33 +843,10 @@
   gap: var(--space-5);
 }
 
-.analytics-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3) var(--space-4);
-}
-
-.analytics-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
-}
-
-.analytics-filter label {
-  color: var(--muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.analytics-filter .select {
-  min-width: 12rem;
-}
-
-.analytics-filter .select select {
-  width: 100%;
+/* The four small charts stand on one line, however long the words above them are. */
+.screen-analytics .stat {
+  grid-template-rows: auto auto 1fr auto;
+  align-content: stretch;
 }
 
 .analytics-range {
@@ -860,7 +878,7 @@
 
 .analytics-tables {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr));
   gap: var(--space-5);
   align-items: start;
 }
@@ -901,9 +919,18 @@
   gap: var(--space-2);
 }
 
-.payments-secrets code,
-#f-webhook-url {
+.payments-secrets code {
   overflow-wrap: anywhere;
+}
+
+/* Under the choice of a provider, in the same card. */
+.payments-setup {
+  margin-top: var(--space-4);
+}
+
+.payments-setup .payments-secrets,
+.payments-setup p {
+  margin: 0;
 }
 
 /* Google Calendar on Availability (src/portal/screens/google-calendar.tsx). */
@@ -952,7 +979,6 @@
   display: grid;
   grid-template-columns: max-content repeat(7, minmax(0, 1fr));
   gap: 3px;
-  max-width: 44rem;
   font-size: 0.8rem;
 }
 
@@ -1079,4 +1105,16 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2);
+}
+
+/* On a phone each cell is a row, its name on the left: what it does stays one block of text, at the start. */
+.automation-what {
+  min-width: 0;
+}
+
+@media (max-width: 720px) {
+  .automation-what {
+    flex: 1;
+    text-align: start;
+  }
 }

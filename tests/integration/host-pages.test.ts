@@ -249,6 +249,12 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
     expect((saved.json.profile as {services: {title: string; hidden: boolean}[]}).services.map(s => [s.title, s.hidden])).toEqual([['One', true], ['Two', false]]);
     expect(await listedOn('maria-lopez')).toEqual(['two']);
     expect((await sitemap()).appointments.map(a => a.slug).sort()).toEqual(['one', 'two']);
+    // Not live for a while: a save in between, which can't name it, doesn't bring it back.
+    const status = (to: string) => host.request('PATCH', `/site-api/appointments/manage/${one.id}`, {status: to});
+    expect((await status('DRAFT')).status).toBe(200);
+    expect((await put({hiddenServices: []})).status).toBe(200);
+    expect((await status('LIVE')).status).toBe(200);
+    expect(await listedOn('maria-lopez')).toEqual(['two']);
     expect((await put({hiddenServices: [], showDetails: false})).status).toBe(200);
     expect(await listedOn('maria-lopez')).toEqual(['one', 'two']);
     expect(JSON.stringify((await pageOf('maria-lopez')).json)).not.toContain('Quiet words');
@@ -288,7 +294,7 @@ describe.skipIf(!DATABASE_URL)('host pages and unlisted appointments (integratio
 
 describe('suggested host addresses', () => {
   it('follow the migration: the name as a slug, else with the user id', () => {
-    expect(suggestSlug('Maria López', 7)).toBe('maria-l-pez');
+    expect(suggestSlug('Maria López', 7)).toBe('maria-lopez');
     expect(suggestSlug('Al', 7)).toBe('al-7');
     expect(suggestSlug('John 5', 7)).toBe('john-5-7');
     expect(suggestSlug('Admin', 7)).toBe('admin-7');

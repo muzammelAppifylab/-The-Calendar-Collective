@@ -1,10 +1,10 @@
 import {useQuery} from '@tanstack/react-query';
 
 import {CONTACT_LIMITS} from '../../lib/contacts';
-import {ACTION_DAYS_MAX, CONTACT_ACTION_KINDS, CONTACT_ACTION_LABELS, type ContactAction, type ContactActionKind, describeContactAction, parseContactAction} from '../../lib/contact-actions';
+import {ACTION_DAYS_MAX, CONTACT_ACTION_KINDS, CONTACT_ACTION_LABELS, type ContactAction, type ContactActionKind, describeContactAction, parseContactAction, whyNothing} from '../../lib/contact-actions';
 import {contactSetupQuery} from '../contact-api';
 import {useMe} from '../shared';
-import {ErrorNote, Field, LoadingBlock, Select} from '../ui';
+import {Button, Checkbox, ErrorNote, Field, LoadingBlock, Select} from '../ui';
 
 /** What an automation changes about the client's contact, instead of an email (src/lib/contact-actions.ts). */
 
@@ -15,6 +15,7 @@ export interface ActionDraft {
   stageId: string;
   days: string;
   text: string;
+  byEmail: boolean;
 }
 
 export const draftOf = (a?: ContactAction): ActionDraft => ({
@@ -23,39 +24,44 @@ export const draftOf = (a?: ContactAction): ActionDraft => ({
   stageId: a?.kind === 'deal' ? String(a.stageId) : '',
   days: a?.kind === 'reminder' ? String(a.days) : '1',
   text: a?.kind === 'reminder' ? a.text : '',
+  byEmail: a?.kind === 'reminder' && a.byEmail === true,
 });
 
 /** The draft as the server checks it. */
 export const readDraft = (d: ActionDraft) =>
-  parseContactAction({kind: d.kind, listId: Number(d.listId), stageId: Number(d.stageId), days: /^\d+$/.test(d.days.trim()) ? Number(d.days) : null, text: d.text});
+  parseContactAction({kind: d.kind, listId: Number(d.listId), stageId: Number(d.stageId), days: /^\d+$/.test(d.days.trim()) ? Number(d.days) : null, text: d.text, byEmail: d.byEmail});
 
 /** The owner's lists and stages, for whoever may see contacts. */
 function useContactSetup(enabled = true) {
   const abilities = useMe().data?.abilities;
-  return useQuery({...contactSetupQuery, enabled: enabled && Boolean(abilities?.seeBookings || abilities?.seeOwnBookings)});
+  // Deals may be turned on in another tab meanwhile.
+  return useQuery({...contactSetupQuery, refetchOnWindowFocus: 'always', enabled: enabled && Boolean(abilities?.seeBookings || abilities?.seeOwnBookings)});
 }
 
-/** One line for the list of automations. `any`: one of them changes a contact, so names are needed. */
-export function useActionWords(any: boolean): (action: ContactAction) => string {
+/** For the list of automations: one line each, and why one does nothing now. `any`: one of them changes a contact, so names are needed. */
+export function useActionWords(any: boolean): {words: (action: ContactAction) => string; nothing: (action: ContactAction) => string | null} {
   const setup = useContactSetup(any).data;
   // While deals are off their stages aren't told: not known, not gone.
   const names = {lists: setup?.lists ?? null, stages: setup?.deals.on ? setup.deals.stages : null};
-  return action => describeContactAction(action, names);
+  return {words: action => describeContactAction(action, names), nothing: action => whyNothing(action, setup)};
 }
 
 const HINTS: Record<ContactActionKind, string> = {
   list_add: 'Being on a list is not a yes to your news: those emails still go only to who agreed.',
   list_remove: 'Nothing happens for somebody who is not on it.',
   reminder: 'Under “To do” in the host’s contacts. Only the host sees it.',
-  deal: 'Their newest deal that isn’t Won or Lost moves. Without one, a deal named after the service is made there.',
+  deal: 'Their newest deal that is still going on moves; one in a closed stage stays. Without one, a deal named after the appointment is made there.',
 };
 
-export function ContactActionFields({value: d, onChange, errors}: {value: ActionDraft; onChange: (d: ActionDraft) => void; errors: Record<string, string>}) {
+/** `onNewList`: asks for a new list's name; the caller puts it in `value`. */
+export function ContactActionFields({value: d, onChange, errors, onNewList}: {value: ActionDraft; onChange: (d: ActionDraft) => void; errors: Record<string, string>; onNewList: () => void}) {
+  const maySetUp = Boolean(useMe().data?.abilities.manageBookingSettings);
   const setup = useContactSetup();
   if (setup.error && !setup.data) return <ErrorNote error={setup.error} title="Your lists could not load" />;
   if (setup.isLoading) return <LoadingBlock rows={2} />;
   const {lists = [], deals = {on: false, stages: []}} = setup.data ?? {};
-  const kinds = CONTACT_ACTION_KINDS.filter(k => k === d.kind || k !== 'deal' || deals.on);
+  // Only once it is known: somebody who sees no contacts isn't told.
+  const dealsOff = Boolean(setup.data && !deals.on);
   const pick = (id: 'listId' | 'stageId', label: string, items: {id: number; name: string}[], empty: string) => {
     // Deleted since: nothing is chosen, so it can't be saved again by mistake.
     const known = items.some(x => String(x.id) === d[id]);
@@ -83,14 +89,37 @@ export function ContactActionFields({value: d, onChange, errors}: {value: Action
           onChange={event => onChange({...d, kind: event.target.value as ContactActionKind})}
           aria-invalid={errors.action ? true : undefined}
           aria-describedby={errors.action ? 'f-action-error' : 'f-action-hint'}
-          options={kinds.map(k => ({value: k, label: CONTACT_ACTION_LABELS[k]}))}
+          options={CONTACT_ACTION_KINDS.map(k => (k === 'deal' && dealsOff ? {value: k, label: `${CONTACT_ACTION_LABELS[k]} (deals are off)`, disabled: true} : {value: k, label: CONTACT_ACTION_LABELS[k]}))}
         />
       </Field>
-      {(d.kind === 'list_add' || d.kind === 'list_remove') && pick('listId', 'List', lists, 'No lists yet. Make one in Contacts first.')}
-      {d.kind === 'deal' && pick('stageId', 'Stage', deals.stages, 'Deals are off. Turn them on in Contacts first.')}
+      {dealsOff && (
+        <p className="field-hint">
+          Deals are off, so none can be moved.{' '}
+          {maySetUp ? (
+            <a href="/dashboard/contacts?setup=1" target="_blank" rel="noopener noreferrer">
+              Turn on deals in Contacts (opens in a new tab)
+            </a>
+          ) : (
+            'Ask somebody who may change booking settings to turn them on.'
+          )}
+        </p>
+      )}
+      {(d.kind === 'list_add' || d.kind === 'list_remove') && (
+        <>
+          {pick('listId', 'List', lists, maySetUp ? 'No lists yet. Make the first one here.' : 'No lists yet. Ask somebody who may change booking settings to make one.')}
+          {maySetUp && setup.data && lists.length < CONTACT_LIMITS.lists && (
+            <div>
+              <Button variant="secondary" size="sm" icon="plus" onClick={onNewList}>
+                New list
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+      {d.kind === 'deal' && pick('stageId', 'Stage', deals.stages, 'There is nothing to choose while deals are off.')}
       {d.kind === 'reminder' && (
         <>
-          <Field id="f-days" label="Due in days" error={errors.days} hint="Counted from when this runs. 0: right away.">
+          <Field id="f-days" label="Due in days" error={errors.days} hint="Counted from when this runs. Write 0 for right away.">
             <input
               id="f-days"
               value={d.days}
@@ -114,9 +143,12 @@ export function ContactActionFields({value: d, onChange, errors}: {value: Action
               aria-describedby={errors.text ? 'f-text-error' : undefined}
             />
           </Field>
+          <Checkbox label="By email too" description="To the host’s own address, when it is due." checked={d.byEmail} onChange={byEmail => onChange({...d, byEmail})} />
         </>
       )}
-      <p className="field-hint">Once per booking. A guest without an account whom nothing is saved about in Contacts is left alone.</p>
+      <p className="field-hint">
+        Once per booking.{d.kind === 'list_remove' ? '' : ' A client nothing is saved about yet is saved in Contacts.'} Somebody you erased since is left alone.
+      </p>
     </>
   );
 }

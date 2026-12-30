@@ -39,6 +39,7 @@ const {site, viewer} = await staticContext(Astro.request);
         <p class="notice" data-form-status hidden></p>
         <button class="button" type="submit">Save the new password</button>
       </form>
+      <p class="auth-links" data-new-link hidden><a href="/account/forgot/">Ask for a new link</a></p>
     </div>
   </main>
 </Base>
@@ -75,10 +76,12 @@ const {site, viewer} = await staticContext(Astro.request);
       },
       pendingLabel: 'Saving…',
       async submit(values) {
-        const {result} = await postJson(siteFetch, '/site-api/auth/reset-password', {token, password: values.password});
+        const {result, res} = await postJson(siteFetch, '/site-api/auth/reset-password', {token, password: values.password});
         if (result.ok) {
           replaceWithMessage(form, result.message ?? 'Your password is changed.', {href: '/account/login/', text: 'Sign in'});
         }
+        // The link is used up or too old: a new one is the way on.
+        else if (res?.status === 400) document.querySelector<HTMLElement>('[data-new-link]')!.hidden = false;
         return result;
       },
     });

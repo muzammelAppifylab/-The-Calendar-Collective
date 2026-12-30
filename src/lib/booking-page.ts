@@ -224,6 +224,14 @@ export const themeAttr = (theme: BookingTheme | undefined): 'light' | 'dark' | n
 /** The class that gives a page the owner's main colour (booking.css); none = the site's own. */
 export const accentClass = (accent: number | null | undefined): string | undefined => (accent && accent >= 1 && accent <= 6 ? `ms-accent-tag-${accent}` : undefined);
 
+/** `?start=…&duration=…` of a booking page's address, to come back with after joining or signing in; '' = no time in it. */
+export function chosenQuery(at: URLSearchParams, viaLink = false): string {
+  const start = new Date(at.get('start') ?? at.get('time') ?? '');
+  const duration = at.get('duration') ?? '';
+  const parts = [viaLink ? 'link' : '', Number.isNaN(start.getTime()) ? '' : `start=${start.toISOString()}`, /^\d{1,4}$/.test(duration) ? `duration=${duration}` : ''].filter(Boolean);
+  return parts.length ? `?${parts.join('&')}` : '';
+}
+
 /* ------------------------------ what the page's script reads ------------------------------ */
 
 /** The `data-…` of a booking page or embed, read by `booking-flow.ts`. Public facts about the service only. */
@@ -245,6 +253,8 @@ export function bookingData(a: PublicAppointment, own: (OwnWords & Partial<Pick<
     'data-guest': a.guestBookingAllowed ? '1' : '0',
     'data-paid': a.free ? '0' : '1',
     'data-member-free': a.members?.free ? '1' : undefined,
+    'data-members-only': a.members?.only ? '1' : undefined,
+    'data-plans': a.members?.keys.join() || undefined,
     'data-approval': a.approval,
     'data-approval-notice': a.approvalNoticeMin,
     'data-offer-times': a.offerTimes,

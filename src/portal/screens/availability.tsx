@@ -4,6 +4,7 @@ import {useEffect, useMemo, useRef, useState} from 'react';
 import {BOOKING_LIMITS as L, type Colleagues, type ScheduleDetail, type ScheduleSummary, type TimeOff} from '../../lib/booking';
 import {ApiError} from '../api';
 import {bookingApi, type SchedulePayload, type TimeOffPayload} from '../booking-api';
+import {formatTime, formatWhen} from '../booking-shared';
 import {
   checkOverrides,
   checkWeek,
@@ -27,14 +28,17 @@ import {useMe} from '../shared';
 import {useHostChoices} from '../team-api';
 import {
   Badge,
+  Blank,
   Button,
   Card,
+  Checkbox,
   type Column,
   DataTable,
   Drawer,
   EmptyState,
   ErrorNote,
   Field,
+  FilterSelect,
   LoadingBlock,
   LoadMore,
   Notice,
@@ -45,7 +49,7 @@ import {
   ReadOnlyFields,
   rules,
   Select,
-  Switch,
+  Toolbar,
   useConfirm,
   useForm,
   useToast,
@@ -72,6 +76,7 @@ function ScheduleDrawer({
   open,
   editingId,
   ownerId,
+  first,
   onClose,
   readOnly,
 }: {
@@ -80,6 +85,8 @@ function ScheduleDrawer({
   editingId: number | null;
   /** Whose (null = the viewer's): only for a new one. */
   ownerId: number | null;
+  /** The host has none yet: this one becomes the default whatever is ticked. */
+  first: boolean;
   onClose: () => void;
   /** Shown, never saved (`seeSetup` only). */
   readOnly: boolean;
@@ -95,6 +102,12 @@ function ScheduleDrawer({
   const [makeDefault, setMakeDefault] = useState(false);
   const [tried, setTried] = useState(false);
   const [server, setServer] = useState<Record<string, string>>({});
+  // A refused save: the first message in the hours comes into view, the drawer is long.
+  const body = useRef<HTMLDivElement>(null);
+  const [refused, setRefused] = useState(0);
+  useEffect(() => {
+    if (refused) body.current?.querySelector<HTMLElement>('.editor-error')?.focus();
+  }, [refused]);
 
   // Fill it once per opening: defaults for a new one, the saved hours for an edit.
   const filledFor = useRef<number | 'new' | null>(null);
@@ -121,7 +134,7 @@ function ScheduleDrawer({
       setWeek(DEFAULT_WEEK());
       setOverrides([]);
       setTrips([]);
-      setMakeDefault(false);
+      setMakeDefault(first);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, isNew, editing]);
@@ -149,12 +162,16 @@ function ScheduleDrawer({
       const {weeklyHours, dateOverrides, trips: wrongTrips, ...rest} = error.fields;
       setServer({...(weeklyHours ? {weeklyHours} : {}), ...(dateOverrides ? {dateOverrides} : {}), ...(wrongTrips ? {trips: wrongTrips} : {})});
       form.setServerErrors(rest);
+      if (weeklyHours || dateOverrides || wrongTrips) setRefused(n => n + 1);
     },
   });
 
   const submit = form.submit(values => {
     setTried(true);
-    if (checkWeek(week) || checkOverrides(overrides) || checkTrips(trips, form.values.timezone)) return;
+    if (checkWeek(week) || checkOverrides(overrides) || checkTrips(trips, form.values.timezone)) {
+      setRefused(n => n + 1);
+      return;
+    }
     save.mutate({
       ...(isNew && ownerId ? {ownerId} : {}),
       name: values.name.trim(),
@@ -218,19 +235,19 @@ function ScheduleDrawer({
       ) : (
         // `appt-form`: the hours editor's styles, the same as in the appointment form.
         <ReadOnlyFields readOnly={readOnly}>
-          <div className="appt-form form-stack">
+          <div ref={body} className="appt-form form-stack">
             <Field id="f-name" label="Name" error={form.error('name')}>
               <input {...form.field('name')} autoComplete="off" placeholder="Working hours" />
             </Field>
             <Field id="f-timezone" label="Time zone" error={form.error('timezone')} info="The hours below are in this zone; clients see times in their own.">
               <Select {...form.field('timezone')} options={timeZones.map(tz => ({value: tz, label: tz.replaceAll('_', ' ')}))} />
             </Field>
-            <Switch
+            <Checkbox
               label="Default schedule"
-              description={editing?.isDefault ? 'New appointments start on it. To change that, make another schedule the default.' : 'New appointments start on it.'}
+              description={editing?.isDefault ? 'New appointments start on it. To change that, make another schedule the default.' : isNew && first ? 'New appointments start on it. The first schedule is always the default.' : 'New appointments start on it.'}
               checked={makeDefault}
               onChange={setMakeDefault}
-              disabled={Boolean(editing?.isDefault)}
+              disabled={Boolean(editing?.isDefault) || (isNew && first)}
             />
             <HoursEditor week={week} setWeek={setWeek} overrides={overrides} setOverrides={setOverrides} weekError={weekError} overridesError={overridesError} />
             <TripsEditor trips={trips} setTrips={setTrips} error={tripsError} />
@@ -251,14 +268,14 @@ export function coverResult({items, services}: Colleagues, id: number): {tone: '
   const {name, same, page} = colleague;
   const rest = services.filter(title => !same.includes(title));
   const list = (titles: string[]) => `${titles.slice(0, 3).map(title => `“${title}”`).join(', ')}${titles.length > 3 ? ` and ${titles.length - 3} more` : ''}`;
-  if (!services.length) return {tone: 'warning', title: 'Clients will see no link', text: 'Only live services with one host send clients to a colleague. There are none here now.'};
+  if (!services.length) return {tone: 'warning', title: 'Clients will see no link', text: 'Only live appointments with one host send clients to a colleague. There are none here now.'};
   if (page || !rest.length)
     return {
       tone: 'info',
       title: `Clients see: Book with ${name}`,
-      text: [same.length ? `${list(same)}: the link opens the same service of ${name}.` : '', rest.length ? `${list(rest)}: the link opens ${name}’s page.` : ''].filter(Boolean).join(' '),
+      text: [same.length ? `${list(same)}: the link opens the same appointment of ${name}.` : '', rest.length ? `${list(rest)}: the link opens ${name}’s page.` : ''].filter(Boolean).join(' '),
     };
-  const why = `${name} has no service with the same name and no public page. Give both services the same name, or ask ${name} to make a page under “Your page”.`;
+  const why = `${name} has no appointment with the same name and no public page. Give both appointments the same name, or ask ${name} to make a page under “Your page”.`;
   return same.length ? {tone: 'warning', title: `Clients see “Book with ${name}” on ${list(same)} only`, text: `Not on ${list(rest)}: ${why}`} : {tone: 'warning', title: 'Clients will see no link', text: why};
 }
 
@@ -277,19 +294,20 @@ const midnight = (date: string, days = 0) => {
 };
 const isMidnight = (d: Date) => d.getHours() === 0 && d.getMinutes() === 0;
 
-/** "24 Dec 2026" or "24 Dec 2026, 09:00", in the browser's zone. */
-const dayFormat = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+/** "Thu, Dec 24" in the browser's zone, as Bookings writes a day; with its year when that isn't this one. */
+const dayText = (d: Date) =>
+  new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : {year: 'numeric'})}).format(d);
+const dayTimeText = (d: Date) => `${dayText(d)}, ${formatTime(d.toISOString())}`;
 
-/** How a block reads: whole days ("24 – 26 Dec 2026, all day") or from–to with times. */
+/** How a block reads: whole days ("Thu, Dec 24 – Sat, Dec 26, all day") or from–to with times. */
 function describeTimeOff(t: TimeOff): string {
   const start = new Date(t.startsAt);
   const end = new Date(t.endsAt);
   if (isMidnight(start) && isMidnight(end)) {
     const last = new Date(end.getFullYear(), end.getMonth(), end.getDate() - 1);
-    return localDate(start) === localDate(last) ? `${dayFormat.format(start)}, all day` : `${dayFormat.format(start)} – ${dayFormat.format(last)}, all day`;
+    return localDate(start) === localDate(last) ? `${dayText(start)}, all day` : `${dayText(start)} – ${dayText(last)}, all day`;
   }
-  return `${dateTimeFormat.format(start)} – ${dateTimeFormat.format(end)}`;
+  return `${dayTimeText(start)} – ${localDate(start) === localDate(end) ? formatTime(t.endsAt) : dayTimeText(end)}`;
 }
 
 function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing: TimeOff | null; hostId: number | null; onClose: () => void}) {
@@ -308,11 +326,12 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
       const end = new Date(editing.endsAt);
       const whole = isMidnight(start) && isMidnight(end);
       setAllDay(whole);
+      const lastDay = localDate(new Date(end.getFullYear(), end.getMonth(), end.getDate() - (whole ? 1 : 0)));
       form.reset({
         startDate: localDate(start),
-        endDate: localDate(new Date(end.getFullYear(), end.getMonth(), end.getDate() - (whole ? 1 : 0))),
-        startsAt: localDateTime(start),
-        endsAt: localDateTime(end),
+        endDate: lastDay,
+        startsAt: whole ? `${localDate(start)}T09:00` : localDateTime(start),
+        endsAt: whole ? `${lastDay}T17:00` : localDateTime(end),
         note: editing.note ?? '',
         cover: editing.cover ? String(editing.cover.id) : '',
       });
@@ -325,6 +344,29 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
   }, [open, editing]);
 
   const v = form.values;
+  /** The days chosen so far come along; only the times are new. */
+  const switchAllDay = (on: boolean) => {
+    setAllDay(on);
+    if (on) {
+      if (v.startsAt) form.set('startDate', v.startsAt.slice(0, 10));
+      // Until midnight: the day before is the last one off.
+      if (v.endsAt) form.set('endDate', v.endsAt.endsWith('T00:00') && v.endsAt > v.startsAt ? localDate(midnight(v.endsAt.slice(0, 10), -1)) : v.endsAt.slice(0, 10));
+      return;
+    }
+    const until = v.endsAt.slice(11, 16);
+    if (v.startDate) form.set('startsAt', `${v.startDate}T${v.startsAt.slice(11, 16) || '09:00'}`);
+    if (v.endDate) form.set('endsAt', `${v.endDate}T${until && until !== '00:00' ? until : '17:00'}`);
+  };
+  /** A first day after the last one takes the last one with it. */
+  const pickStart = (value: string) => {
+    if (allDay) {
+      form.set('startDate', value);
+      if (value && v.endDate < value) form.set('endDate', value);
+      return;
+    }
+    form.set('startsAt', value);
+    if (value && v.endsAt && v.endsAt.slice(0, 10) < value.slice(0, 10)) form.set('endsAt', `${value.slice(0, 10)}T${v.endsAt.slice(11, 16)}`);
+  };
   /** The block as instants, or the field that is wrong (the server checks the same). */
   const range = useMemo((): {startsAt: Date; endsAt: Date} | {field: keyof TimeOffValues; message: string} => {
     if (allDay) {
@@ -360,7 +402,7 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
     mutationFn: (body: TimeOffPayload) => (editing ? bookingApi.updateTimeOff(editing.id, body) : bookingApi.addTimeOff(body)),
     onSuccess: () => {
       void queryClient.invalidateQueries({queryKey: ['time-off']});
-      toast.success(editing ? 'Time off saved.' : inTheWay?.total ? 'Time off added. Now move or cancel what is already booked.' : 'Time off added. Nobody can book you then.');
+      toast.success(editing ? 'Time off saved.' : inTheWay?.total ? 'Time off added. Now move or cancel what is already booked.' : hostId ? 'Time off added. Nobody can book them then.' : 'Time off added. Nobody can book you then.');
       onClose();
     },
     onError: error => {
@@ -373,7 +415,10 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
 
   const submit = form.submit(values => {
     setTried(true);
-    if ('field' in range) return;
+    if ('field' in range) {
+      document.getElementById(`f-${range.field}`)?.focus();
+      return;
+    }
     save.mutate({
       ...(!editing && hostId ? {hostId} : {}),
       startsAt: range.startsAt.toISOString(),
@@ -398,7 +443,7 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
       onClose={close}
       dismissible={!save.isPending}
       title={editing ? 'Edit time off' : 'Add time off'}
-      description="Nobody can book any of the host’s appointments during it. What is already booked stays, until you move or cancel it."
+      description={`${hostId ? 'Nobody can book them' : 'Nobody can book you'} during it. What is already booked stays, until you move or cancel it.`}
       onSubmit={event => {
         event.preventDefault();
         setTried(true);
@@ -415,11 +460,11 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
         </>
       }>
       <div className="form-stack">
-        <Switch label="All day" description={`Whole days, in your time zone (${browserTimeZone().replaceAll('_', ' ')}).`} checked={allDay} onChange={setAllDay} />
+        <Checkbox label="All day" description={`Whole days, in your time zone (${browserTimeZone().replaceAll('_', ' ')}).`} checked={allDay} onChange={switchAllDay} />
         {allDay ? (
           <div className="form-grid">
             <Field id="f-startDate" label="First day" error={rangeError('startDate')}>
-              <input {...form.field('startDate')} {...described('startDate')} type="date" />
+              <input {...form.field('startDate')} {...described('startDate')} type="date" onChange={event => pickStart(event.target.value)} />
             </Field>
             <Field id="f-endDate" label="Last day" error={rangeError('endDate')}>
               <input {...form.field('endDate')} {...described('endDate')} type="date" />
@@ -428,7 +473,7 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
         ) : (
           <div className="form-grid">
             <Field id="f-startsAt" label="Starts" error={rangeError('startsAt')} hint={`In your time zone (${browserTimeZone().replaceAll('_', ' ')}).`}>
-              <input {...form.field('startsAt')} {...described('startsAt')} type="datetime-local" />
+              <input {...form.field('startsAt')} {...described('startsAt')} type="datetime-local" onChange={event => pickStart(event.target.value)} />
             </Field>
             <Field id="f-endsAt" label="Ends" error={rangeError('endsAt')}>
               <input {...form.field('endsAt')} {...described('endsAt')} type="datetime-local" />
@@ -439,11 +484,11 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
           <Notice tone="warning" title={`${inTheWay.total >= 100 ? '100 or more bookings are' : inTheWay.total === 1 ? '1 booking is' : `${inTheWay.total} bookings are`} already in this time`}>
             <ul>
               {inTheWay.items.map(b => (
-                <li key={b.id}>{[dateTimeFormat.format(new Date(b.startsAt)), b.title, b.name].filter(Boolean).join(', ')}</li>
+                <li key={b.id}>{[formatWhen(b.startsAt), b.title, b.name].filter(Boolean).join(', ')}</li>
               ))}
             </ul>
             {inTheWay.total > inTheWay.items.length && <p>{`And ${inTheWay.total - inTheWay.items.length} more.`}</p>}
-            <p>Adding time off doesn’t cancel them. Move, hand over or cancel each one in Bookings.</p>
+            <p>Time off doesn’t cancel them. Move, hand over or cancel each one in Bookings.</p>
           </Notice>
         )}
         {booked.error && <ErrorNote error={booked.error} title="Couldn’t check what is already booked" />}
@@ -531,10 +576,10 @@ export function Availability() {
     ...(s.isDefault ? [] : [{label: 'Make default', icon: 'check' as const, onSelect: () => makeDefault.mutate(s)}]),
     'separator',
     {
-      label: 'Delete',
+      // In use: the server refuses (409) too.
+      label: s.appointmentCount ? 'Delete (in use)' : 'Delete',
       icon: 'trash',
       danger: true,
-      // In use: the server refuses (409) too; the dialog says why before anyone tries.
       disabled: s.appointmentCount > 0,
       onSelect: () =>
         void confirm({
@@ -555,7 +600,10 @@ export function Availability() {
       header: 'Schedule',
       cell: s => (
         <span className="cell-title">
-          {s.name} {s.isDefault && <Badge tone="brand">Default</Badge>}
+          <button type="button" className="link-button" onClick={() => setScheduleDrawer(s.id)}>
+            {s.name}
+          </button>{' '}
+          {s.isDefault && <Badge tone="brand">Default</Badge>}
         </span>
       ),
     },
@@ -564,7 +612,7 @@ export function Availability() {
       key: 'used',
       header: 'Used by',
       width: 'shrink',
-      cell: s => (s.appointmentCount ? plural(s.appointmentCount, 'appointment', 'appointments') : <span className="muted">No appointments</span>),
+      cell: s => (s.appointmentCount ? plural(s.appointmentCount, 'appointment', 'appointments') : <Blank label="No appointments" />),
     },
     {key: 'actions', header: 'Actions', actions: true, cell: s => <Menu label={`Actions for ${s.name}`} items={scheduleMenu(s)} />},
   ];
@@ -587,7 +635,7 @@ export function Availability() {
             onSelect: () =>
               void confirm({
                 title: 'Delete this time off?',
-                body: `${describeTimeOff(t)} becomes bookable again during the host’s hours.`,
+                body: `${describeTimeOff(t)} becomes bookable again during ${hostId ? 'their' : 'your'} hours.`,
                 confirmLabel: 'Delete time off',
                 pendingLabel: 'Deleting…',
                 action: () => removeTimeOff.mutateAsync(t.id),
@@ -608,7 +656,7 @@ export function Availability() {
         </>
       ),
     },
-    {key: 'note', header: 'Note', hideOnMobile: true, cell: t => t.note ?? <span className="muted">—</span>},
+    {key: 'note', header: 'Note', hideOnMobile: true, cell: t => t.note ?? <Blank label="No note" />},
     ...(readOnly ? [] : [timeOffActions]),
   ];
 
@@ -619,7 +667,7 @@ export function Availability() {
     <div className="app-page screen-availability">
       <PageHeader
         title="Availability"
-        description="Reusable schedules and time off. An appointment that uses a schedule follows every change to it; time off blocks every appointment of the host."
+        description="Hours, time off and connected calendars: together they decide when people can book."
         actions={
           <>
             <Button variant="secondary" icon="search" onClick={() => setWhyOpen(true)}>
@@ -635,23 +683,16 @@ export function Availability() {
           </>
         }
       />
-      {canPickHost && (
-        <Card>
-          <Field id="f-availability-host" label="Host" hint={hosts.error ? 'The list of people could not load; these are yours.' : undefined}>
-            <Select
-              id="f-availability-host"
-              value={hostId ? String(hostId) : ''}
-              onChange={event => setHostId(event.target.value ? Number(event.target.value) : null)}
-              options={hostOptions}
-              disabled={hosts.isPending}
-            />
-          </Field>
-        </Card>
+      {canPickHost && hosts.error && <ErrorNote error={hosts.error} title="The other hosts could not load" />}
+      {canPickHost && hostOptions.length > 1 && (
+        <Toolbar label="Whose availability">
+          <FilterSelect label="Host" icon="user" value={hostId ? String(hostId) : ''} onChange={value => setHostId(value ? Number(value) : null)} options={hostOptions} />
+        </Toolbar>
       )}
       <Card
         flush
         title="Schedules"
-        description={full ? `A host keeps at most ${L.schedulesPerHost} schedules.` : holidaysMissing ? `The public holidays of ${nextYear} are not in your schedules yet.` : 'Pick one in an appointment’s Availability; the default is where new appointments start.'}
+        description={full ? `At most ${L.schedulesPerHost} schedules. Delete one to make another.` : holidaysMissing ? `The public holidays of ${nextYear} are not in your schedules yet.` : 'Pick one in an appointment’s Availability; the default is where new appointments start.'}
         actions={
           readOnly || !schedules.data?.items.length ? undefined : (
             <Button variant="secondary" icon="calendar" onClick={() => setHolidaysOpen(true)}>
@@ -686,7 +727,7 @@ export function Availability() {
       <Card
         flush
         title="Time off"
-        description="Still to come, soonest first."
+        description={hostId ? 'Nobody can book them then. Soonest first.' : 'Nobody can book you then. Soonest first.'}
         actions={
           readOnly ? undefined : (
             <Button variant="secondary" icon="plus" onClick={() => setTimeOffDrawer('new')}>
@@ -703,21 +744,25 @@ export function Availability() {
           error={timeOff.error}
           busyKey={removeTimeOff.isPending ? removeTimeOff.variables : null}
           empty={
-            <EmptyState icon="calendar" title="No time off coming up">
-              Add a holiday or a day away: none of the host’s appointments can be booked then.
-            </EmptyState>
+            <p className="card-empty">No time off coming up.</p>
           }
         />
       </Card>
       <LoadMore query={timeOff} />
       <HostCalendarsCard key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
-      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
+      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} first={schedules.data?.items.length === 0} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
       <WhyNotDrawer
         open={whyOpen}
         onClose={() => setWhyOpen(false)}
         onSchedule={id => {
           setWhyOpen(false);
           setScheduleDrawer(id);
+        }}
+        onHost={id => {
+          setWhyOpen(false);
+          // Their time off and calendars, when this viewer may choose them.
+          if (id === viewerId) setHostId(null);
+          else if (canPickHost && hostOptions.some(o => o.value === String(id))) setHostId(id);
         }}
       />
       {!readOnly && <HolidaysDrawer open={holidaysOpen} schedules={schedules.data?.items ?? []} onClose={() => setHolidaysOpen(false)} />}

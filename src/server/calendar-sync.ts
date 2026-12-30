@@ -2,7 +2,7 @@ import {Prisma} from '../generated/prisma/client';
 import {JobRejected, runsJobsLocally, sendJob} from '../platform/background';
 import {sha256Hex} from '../platform/auth/encoding';
 import type {PrismaClient} from '../platform/db';
-import {baseUrl, type Loaded, locationOf, siteLink, wordsOf} from './booking-notices';
+import {baseUrl, bookingPath, type Loaded, locationOf, siteLink, wordsOf} from './booking-notices';
 import {enqueueEffects, scheduleNextRun} from './effects';
 import {cancelDeleted} from './calendar-cancel';
 import {readLink} from './calendar-links';
@@ -386,7 +386,7 @@ export async function calendarStep(db: PrismaClient, loaded: Loaded): Promise<vo
     const where = locationOf(b);
     const put = await putEvent(to.calendar!, eventId, {
       summary: words.title,
-      description: `${words.text ? `${words.text}\n\n` : ''}Booked on your booking page. To move or cancel it, open ${siteLink('/dashboard/bookings')}: a change made here in Google Calendar doesn’t reach the client${await cancelsHere(db, to.ref!) ? ', except deleting this event, which cancels the booking' : ''}.`,
+      description: `${words.text ? `${words.text}\n\n` : ''}Booked on your booking page. To move or cancel it, open ${siteLink(bookingPath(b.id))}: a change made here in Google Calendar doesn’t reach the client${await cancelsHere(db, to.ref!) ? ', except deleting this event, which cancels the booking' : ''}.`,
       // The client's own number stays here, not in Google.
       location: where.kind === 'PHONE_INVITEE' ? 'Phone call: their number is on the booking' : calendarLocation(where, null),
       start: b.startsAt,

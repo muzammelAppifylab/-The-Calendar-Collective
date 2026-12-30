@@ -2,13 +2,13 @@ import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
 
 import {CONNECT_LIMITS} from '../lib/instant';
 import {connectRealtime} from '../platform/realtime-client';
-import type {ActivityKind, ActivityPeriod} from '../lib/activity';
+import type {ActivityKind, ActivityPeriod, ActivityRow} from '../lib/activity';
 import type {BookingNeed} from '../lib/booking';
 import type {ContactFilter} from '../lib/contacts';
 import type {ExportKind} from '../lib/exports';
 import type {Lang} from '../lib/i18n/languages';
 import {STATS_TIMEZONE} from '../lib/analytics';
-import type {AdminUser, AuditRow, PermissionRow, RoleRow} from '../lib/types';
+import type {AdminUser, PermissionRow, RoleRow} from '../lib/types';
 import {refreshSession, siteFetch} from '../platform/browser';
 import {api, read} from './api';
 import {type AnalyticsFilter, type AppointmentFilter, bookingApi, type BookingFilter} from './booking-api';
@@ -49,7 +49,7 @@ export const healthQuery = queryOptions({
 });
 
 export type UsersPage = {users: AdminUser[]; nextBefore: number | null};
-export type AuditPage = {events: AuditRow[]; nextBefore: string | null};
+export type AuditPage = {events: ActivityRow[]; nextBefore: string | null};
 
 /** The overview's tiles: the FIRST page of each list, under the lists' own key prefixes. */
 export const firstUsersQuery = queryOptions({
@@ -58,7 +58,7 @@ export const firstUsersQuery = queryOptions({
 });
 export const firstAuditQuery = queryOptions({
   queryKey: ['audit', 'first'],
-  queryFn: () => read<AuditPage>(api.admin.audit.$get({query: {before: ''}})),
+  queryFn: () => read<AuditPage>(api.activity.$get({query: {before: '', ...NO_ACTIVITY_FILTER}})),
 });
 
 /** `/dashboard/users`: every account, newest first, filtered by exact email and status. */
@@ -122,6 +122,9 @@ export const appointmentsQuery = (filter: AppointmentFilter) =>
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 
+/** Who has a service in that list, for its Host filter. Read again after any change to a service. */
+export const serviceHostsQuery = queryOptions({queryKey: ['appointments', 'hosts'], queryFn: () => bookingApi.serviceHosts(), staleTime: 60_000});
+
 export const NO_APPOINTMENT_FILTER: AppointmentFilter = {status: '', type: '', hostId: '', length: '', place: '', search: ''};
 
 /** One appointment with everything the edit drawer needs. */
@@ -183,6 +186,7 @@ export const defaultBookingFilter = (): BookingFilter => ({
   tz: browserTimeZone(),
   hostId: '',
   needs: '',
+  time: '',
 });
 
 /**
@@ -210,20 +214,22 @@ export const BOOKING_TABS: {value: BookingTab; label: string}[] = [
   {value: 'past', label: 'Past'},
   {value: 'cancelled', label: 'Cancelled'},
 ];
-const TAB_FILTER: Record<BookingTab, {when: BookingFilter['when']; status: BookingFilter['status']}> = {
-  upcoming: {when: 'upcoming', status: 'CONFIRMED'},
-  pending: {when: 'upcoming', status: 'PENDING_PAYMENT'},
-  past: {when: 'past', status: ''},
-  cancelled: {when: 'all', status: 'CANCELLED'},
+const TAB_FILTER: Record<BookingTab, Pick<BookingFilter, 'when' | 'status' | 'time'>> = {
+  upcoming: {when: 'upcoming', status: 'CONFIRMED', time: 'upcoming'},
+  pending: {when: 'upcoming', status: 'PENDING_PAYMENT', time: 'upcoming'},
+  past: {when: 'past', status: '', time: 'past'},
+  cancelled: {when: 'all', status: 'CANCELLED', time: ''},
 };
 export const defaultBookingView = (tab: BookingTab = 'upcoming', needs: BookingView['needs'] = ''): BookingView => ({tab, date: 'any', from: '', to: '', search: '', hostId: '', needs});
 export const bookingFilterOf = (view: BookingView): BookingFilter => {
   // A refund may be owed on a booking long past; a missing host only matters for one still to come.
-  const base = view.needs ? ({when: 'all', status: ''} as const) : TAB_FILTER[view.tab];
+  const base = view.needs ? ({when: 'all', status: '', time: ''} as const) : TAB_FILTER[view.tab];
   return {
     ...defaultBookingFilter(),
     status: base.status,
     when: view.date === 'any' ? base.when : view.date,
+    // "This week" on the Past tab: what is over of it, not what is still to come.
+    time: view.date === 'any' ? '' : base.time,
     from: view.date === 'range' ? view.from : '',
     to: view.date === 'range' ? view.to : '',
     search: view.search,
@@ -261,14 +267,14 @@ export const staffServiceQuery = (id: number) => queryOptions({queryKey: ['booki
 
 /** Free times: by staff's rules, for a new booking or for moving one; or (`mine`) the ones my own booking can move to. Always read again: others book meanwhile. */
 export const staffSlotsQuery = (
-  source: {kind: 'service'; id: number; hostId: number | null; hostIds?: number[]; duration: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; id: number},
+  source: {kind: 'service'; id: number; hostId: number | null; hostIds?: number[]; duration: number; /** The entry of a waiting list it is for. */ waiting?: number} | {kind: 'booking'; id: number; hostId: number | null} | {kind: 'mine'; id: number},
   days: {from: string; to: string; tz: string}
 ) =>
   queryOptions({
     queryKey: ['bookings', 'slots', source, days],
     queryFn: () =>
       source.kind === 'service'
-        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId, source.hostIds)
+        ? bookingApi.serviceSlots(source.id, days, source.duration, source.hostId, source.hostIds, source.waiting)
         : source.kind === 'booking'
           ? bookingApi.bookingSlots(source.id, days, source.hostId)
           : bookingApi.mySlots(source.id, days),
@@ -327,7 +333,20 @@ export const meetingsReadyQuery = queryOptions({
   staleTime: 60_000,
 });
 
-/** What waits for staff: refunds owed, bookings whose host has left. */
+/** Whether a recording could be saved now (`null`: nobody can tell). Asked only when a service records its meetings. */
+export const videoRoomQuery = queryOptions({
+  queryKey: ['booking-settings', 'video'],
+  queryFn: () => bookingApi.videoRoom(),
+  staleTime: 60_000,
+});
+
+/** How many of the viewer's services are paused now, for the overview. */
+export const pausedServicesQuery = queryOptions({
+  queryKey: ['appointments', 'paused'],
+  queryFn: () => bookingApi.pausedServices(),
+});
+
+/** What waits for staff: refunds owed, bookings whose host has left, requests, recordings, people on waiting lists. */
 export const attentionQuery = queryOptions({
   queryKey: ['bookings', 'attention'],
   queryFn: () => bookingApi.attention(),
@@ -363,6 +382,9 @@ export const pricesQuery = queryOptions({
   staleTime: 5 * 60_000,
   retry: false,
 });
+
+/** The signed-in person's own memberships, with the visits left (`my-membership.tsx`). */
+export const myMembershipsQuery = queryOptions({queryKey: ['my-memberships'], queryFn: () => bookingApi.myMemberships()});
 
 /** The memberships a service can be for (`members-field.tsx`). */
 export const memberPlansQuery = queryOptions({
@@ -461,6 +483,8 @@ export const connectQuery = queryOptions({
   refetchInterval: q => (q.state.data?.until ? (connectRealtime().status() === 'open' ? CONNECT_LIMITS.liveSec : CONNECT_LIMITS.askSec) * 1000 : false),
   refetchIntervalInBackground: true,
 });
+/** The services somebody waits for, with how many: the counts on the Appointments screen, and the list on Bookings. */
+export const waitingServicesQuery = queryOptions({queryKey: ['waiting', 'services'], queryFn: () => bookingApi.waitingServices()});
 export const waitingQuery = (appointmentId: number) => queryOptions({queryKey: ['waiting', appointmentId], queryFn: () => bookingApi.waiting(appointmentId), staleTime: 0});
 
 /** The Analytics screen's URL: `?from=&to=` (days in `STATS_TIMEZONE`), `?appointment=`, `?host=`. */

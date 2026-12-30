@@ -9,10 +9,11 @@
 import '../../../styles/booking.css';
 import '../../../styles/book-page.css';
 
+import ContactLine from '../../../components/booking/ContactLine.astro';
 import Base from '../../../layouts/Base.astro';
 import type {BookingSettings} from '../../../lib/booking';
 import {themeAttr} from '../../../lib/booking-page';
-import {dateTag} from '../../../lib/i18n/dates';
+import {momentIn} from '../../../lib/i18n/dates';
 import {backend, read} from '../../../server/backend';
 import {pageLanguage} from '../../../server/client-language';
 import {pageContext} from '../../../server/page';
@@ -48,8 +49,7 @@ const zone = typeof answer?.timezone === 'string' ? answer.timezone : 'UTC';
 const startsText = (() => {
   if (!startsAt) return null;
   try {
-    const text = new Intl.DateTimeFormat(dateTag(t), {weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', timeZone: zone}).format(new Date(startsAt));
-    return `${text} (${zone.replaceAll('_', ' ')})`;
+    return `${momentIn(t, startsAt, zone, true)} (${zone.replaceAll('_', ' ')})`;
   } catch {
     return startsAt;
   }
@@ -85,7 +85,7 @@ Astro.response.status = status === 404 ? 404 : status === 410 ? 410 : status ===
 if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60');
 ---
 
-<Base site={site} viewer={viewer} title={t('join.title')} noindex secretInUrl bare theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
+<Base site={site} viewer={viewer} title={t('join.title')} noindex secretInUrl bare privacyUrl={settings?.settings.privacyUrl} theme={themeAttr(settings?.settings.bookingTheme)} accent={settings?.settings.bookingAccent} language={language}>
   <main id="main" tabindex="-1" class="book-page">
     <div class="wrap narrow section center">
       <p class="t-label">{t('manage.title')}</p>
@@ -96,12 +96,17 @@ if (Astro.response.status === 503) Astro.response.headers.set('Retry-After', '60
           <a class="button" href={`/b/${token}/join`}>
             {t('tryAgain')}
           </a>
+        ) : status === 404 ? (
+          <a class="button" href="/book/manage/">
+            {t('manage.find')}
+          </a>
         ) : (
           <a class="button" href="/">
             {t('page.home')}
           </a>
         )}
       </p>
+      <ContactLine contact={settings?.settings} t={t} />
     </div>
   </main>
 </Base>

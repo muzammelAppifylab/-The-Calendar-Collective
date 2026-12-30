@@ -84,7 +84,7 @@ export async function bookPoll(db: PrismaClient, found: PollRow, timeId: number,
       staff: {createdById: by, note: null},
     });
     await tx.meetingPoll.update({where: {id: poll.id}, data: {bookingId}, select: {id: true}});
-    // More people than a booking has places for: they are told too, without a link of their own.
+    // More people than a booking has places for: they are told too, and join from their own page (`roomFor`, polls.ts).
     const extra = rest.length ? can.slice(L.guests).map(v => v.id) : [];
     await tx.pollVote.updateMany({where: {pollId: poll.id, extra: true, id: {notIn: extra}}, data: {extra: false}});
     if (extra.length) await tx.pollVote.updateMany({where: {id: {in: extra}}, data: {extra: true}});
@@ -99,10 +99,10 @@ export const POLL_LIST = 'poll-booking';
 const PER_RUN = 5;
 const GIVE_UP_DAYS = 2;
 
-/** Asks for the run just after the last day to answer (times are kept to the minute). A refused ask loses nothing: the cleanup looks too. */
+/** Asks for the run just after the last day to answer (times are kept to the minute); a changed day is a run of its own, and the old one finds nothing to do. A refused ask loses nothing: the cleanup looks too. */
 export async function planPoll(id: number, closesAt: Date): Promise<void> {
   try {
-    await sendJob(baseUrl(), POLL_LIST, {id}, {at: new Date(closesAt.getTime() + 60_000), key: `poll-${id}`, label: 'Book the best time of a meeting poll'});
+    await sendJob(baseUrl(), POLL_LIST, {id}, {at: new Date(closesAt.getTime() + 60_000), key: `poll-${id}-${closesAt.getTime()}`, label: 'Book the best time of a meeting poll'});
   } catch (error) {
     console.warn(`[polls] booking not planned: ${(error as Error).message}`.slice(0, 200));
   }
@@ -154,24 +154,71 @@ export async function bookBest(db: PrismaClient, id: number): Promise<void> {
   }
 }
 
-/** Nothing could be booked: whoever made the poll hears it once, and it is theirs to decide. */
-async function tellMaker(db: PrismaClient, poll: PollRow): Promise<void> {
+/** An email to whoever made the poll, that opens it. Anything thrown is worth another try. */
+async function writeMaker(db: PrismaClient, poll: PollRow, notice: {key: string; subject: string; text: string; ref: string}): Promise<void> {
   const maker = await db.user.findFirst({where: {id: poll.createdById, status: 'active'}, select: {email: true}});
   if (maker) {
     const [{email}] = (await withOwnerAddress(db, [maker])) as [{email: string}];
     try {
       await sendNotice({
         to: email,
-        key: `poll-undecided-${poll.id}`,
-        subject: 'No time was booked: {{title}}',
-        text: `Voting ended for your meeting poll “{{title}}”, and no time was booked: ${poll.votes.some(v => v.times.length) ? 'none of the times people chose can be booked any more' : 'nobody chose a time'}.\n\nIt is yours to decide, under Meeting polls in Appointments.`,
-        path: '/dashboard/appointments',
-        template: {ref: `poll-undecided${poll.votes.some(v => v.times.length) ? '' : '-nobody'}`, variables: {title: poll.appointment.title}},
+        // A poll given more time can end again: that is news too.
+        key: `${notice.key}-${poll.id}-${poll.closesAt?.getTime() ?? 'open'}`,
+        subject: notice.subject,
+        text: notice.text,
+        // Opens this poll, also where Meeting polls is switched off meanwhile.
+        path: `/dashboard/appointments?poll=${poll.id}`,
+        template: {ref: notice.ref, variables: {title: poll.appointment.title}},
       });
     } catch (error) {
       // Email isn't set up, or was refused: trying again won't help. Anything else: tried again.
       if (!(error instanceof DontRetry)) throw error;
     }
   }
-  await db.meetingPoll.updateMany({where: {id: poll.id, autoToldAt: null}, data: {autoToldAt: new Date()}});
+}
+
+/** Nothing could be booked: whoever made the poll hears it once, and it is theirs to decide. */
+async function tellMaker(db: PrismaClient, poll: PollRow): Promise<void> {
+  const chose = poll.votes.some(v => v.times.length);
+  await writeMaker(db, poll, {
+    key: 'poll-undecided',
+    subject: 'No time was booked: {{title}}',
+    text: `Voting ended for your meeting poll “{{title}}”, and no time was booked: ${chose ? 'none of the times people chose can be booked any more' : 'nobody chose a time'}.\n\nIt is yours to decide: open the poll to choose a time or to give people more days to answer.`,
+    ref: `poll-undecided${chose ? '' : '-nobody'}`,
+  });
+  // Given more time in this moment: it isn't over, and books itself later.
+  await db.meetingPoll.updateMany({where: {id: poll.id, autoToldAt: null, closesAt: poll.closesAt}, data: {autoToldAt: new Date()}});
+}
+
+/**
+ * From the cleanup: polls that don't book themselves, whose voting ended or that are full. Whoever made one hears it once: a
+ * time is theirs to choose. Not when every time has passed (nothing is left to choose), nor days later.
+ */
+export async function tellEndedPolls(db: PrismaClient): Promise<void> {
+  const due = await db.$queryRaw<{id: number}[]>`
+    SELECT p."id" FROM "meeting_polls" p
+    WHERE NOT p."auto_book" AND p."booking_id" IS NULL AND p."closed_at" IS NULL AND p."ended_told_at" IS NULL
+      AND EXISTS (SELECT 1 FROM "poll_times" t WHERE t."poll_id" = p."id" AND t."starts_at" > now())
+      AND CASE WHEN p."closes_at" <= now() THEN p."closes_at" > now() - make_interval(days => ${GIVE_UP_DAYS}::int)
+        ELSE p."max_answers" IS NOT NULL AND (SELECT count(*) FROM "poll_votes" v WHERE v."poll_id" = p."id") >= p."max_answers" END
+    ORDER BY p."id" LIMIT ${PER_RUN}`;
+  for (const {id} of due) await tellEnded(db, id).catch((error: Error) => console.warn(`[polls] poll ${id}: ${error.message}`.slice(0, 200)));
+}
+
+async function tellEnded(db: PrismaClient, id: number): Promise<void> {
+  const poll = await findPoll(db, {id});
+  if (!poll || poll.autoBook || poll.endedToldAt) return;
+  const state = stateOf(poll, await bookedOf(db, [poll]));
+  const full = state === 'open' && poll.maxAnswers !== null && poll.votes.length >= poll.maxAnswers;
+  if (state !== 'over' && !full) return;
+  const chose = poll.votes.some(v => v.times.length);
+  const what = full ? 'is full: as many people answered as you asked for' : chose ? 'has ended: the last day to answer has passed' : 'has ended, and nobody chose a time';
+  await writeMaker(db, poll, {
+    key: full ? `poll-full-${poll.maxAnswers}` : 'poll-ended',
+    subject: full ? 'Your poll is full, choose a time: {{title}}' : chose ? 'Voting ended, choose a time: {{title}}' : 'Voting ended, nobody chose a time: {{title}}',
+    text: `Your meeting poll “{{title}}” ${what}.\n\n${chose ? 'Open the poll to choose the time. Everybody who answered then gets an email.' : 'Open the poll to give people more days to answer, or to close it.'}`,
+    ref: `poll-${full ? 'full' : 'ended'}${chose ? '' : '-nobody'}`,
+  });
+  // Changed in this moment (more days, more people): it is told again when that ends.
+  await db.meetingPoll.updateMany({where: {id, endedToldAt: null, closesAt: poll.closesAt, maxAnswers: poll.maxAnswers}, data: {endedToldAt: new Date()}});
 }

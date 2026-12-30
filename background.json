@@ -12,7 +12,7 @@
     "event-emails": {"retries": 1, "concurrency": 2}
   },
   "schedules": {
-    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Every 15 minutes: free unpaid holds and seats, send again what was missed, clear old notices, links and exports, go on with emails to contacts, send the monthly summary"},
+    "booking-cleanup": {"cron": "*/15 * * * *", "label": "Every 15 minutes: free unpaid holds and seats, send again what was missed, clear old notices, links and exports, tell hosts and clients of recordings, go on with emails to contacts, send the monthly summary"},
     "stats-rollup": {"every": "day", "at": "04:00", "tz": "UTC", "label": "Analytics: count yesterday's bookings, cancellations, moves and no-shows"}
   }
 }

@@ -5,7 +5,7 @@ import type {Catalogue} from '../translate';
  */
 export const otherEmails = {
   // The answers of a poll (polls.ts).
-  'mail.dear': 'Hello {name},',
+  'mail.dear': 'Hi {name},',
   'mail.poll.set.subject': 'The time is set: {title}',
   'mail.poll.set': 'A time was chosen for {title}: {when}.',
   'mail.poll.moved.subject': 'New time: {title}',
@@ -13,7 +13,6 @@ export const otherEmails = {
   'mail.poll.cancelled': '{title}, on {when}, was cancelled.',
   'mail.poll.online': 'Online. The joining link is on your page below.',
   'mail.poll.link': 'Online: {link}',
-  'mail.poll.later': 'It is online. The host will send you the joining link.',
   'mail.poll.without': 'You said this time doesn’t suit you, so you are not expected.',
   'mail.poll.calendar': 'Your page has a calendar file to add it to your calendar.',
 
@@ -24,7 +23,7 @@ export const otherEmails = {
   'mail.rate.open': 'Rate your visit',
 
   // A payment link, when staff send it (pay-links.ts).
-  'mail.greet': 'Hello,',
+  'mail.greet': 'Hi,',
   'mail.paylink.subject': 'To pay: {title}',
   'mail.paylink': 'Here is the link to pay for {title}. The page shows the amount before you pay.',
 
@@ -37,6 +36,9 @@ export const otherEmails = {
   'mail.offer': 'A time opened for {title}: {when}.',
   'mail.offer.keep': 'We keep it for you until {until}. Open the page below to book it, or to leave the waiting list. After that it goes to the next person.',
   'mail.offer.last': 'This is our last offer: after this we take you off the list. You can join it again on the booking page.',
+  'mail.taken.subject': 'That time is taken: {title}',
+  'mail.taken': 'We kept {when} for you for {title}, but that time is taken now. We are sorry.',
+  'mail.taken.page': 'You are still on the waiting list. Open the page below to see your place or to leave the list.',
   'mail.unfinished.subject': 'Finish booking {title}?',
   'mail.unfinished': 'You started to book {title} but didn’t finish. Your details are still there: choose a time and it is booked.',
   'mail.unfinished.once': 'This is the only email about it.',

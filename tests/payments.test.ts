@@ -1,7 +1,7 @@
 import {createHmac} from 'node:crypto';
 
 import {env} from 'cloudflare:workers';
-import {afterEach, beforeEach, describe, expect, it} from 'vitest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 
 import {
   allowEmbeddedCheckout,
@@ -12,6 +12,8 @@ import {
   isSitePath,
   type PaymentEventInfo,
 } from '../src/platform/payments';
+import {membershipOffers} from '../src/server/membership-offers';
+import {sellingCatalogue} from '../src/server/payments/settings';
 
 const SECRET = 'jobs-secret-for-tests-0123456789abcdef';
 const URL_ = 'https://shop.example/site-api/_platform/payments';
@@ -44,6 +46,33 @@ const checkout = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const event = (type: string, data: unknown) => ({id: `pev_x${seq++}`, type, mode: 'test', createdAt: new Date().toISOString(), data});
+
+describe('what the selling pages offer', () => {
+  const vars = env as Record<string, string | undefined>;
+  // The owner picked no provider of their own: the site's built-in payments.
+  const db = {providerSettings: {findUnique: async () => null, findFirst: async () => null}} as never;
+  let key: string | undefined;
+  beforeEach(() => {
+    key = vars.SITE_KEY;
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    if (key === undefined) delete vars.SITE_KEY;
+    else vars.SITE_KEY = key;
+  });
+
+  it('a site with no payments sells nothing; one whose prices can’t be read is down', async () => {
+    delete vars.SITE_KEY;
+    expect(await sellingCatalogue(db, 'https://none.example/')).toMatchObject({ok: false, unset: true});
+    expect(await membershipOffers(db, 'https://none.example/')).toEqual({ready: false, items: []});
+    vars.SITE_KEY = 'sk_for_tests';
+    vi.stubGlobal('fetch', async () => new Response('{}', {status: 503}));
+    const down = await sellingCatalogue(db, 'https://down.example/');
+    expect(down.ok).toBe(false);
+    expect(down).not.toHaveProperty('unset');
+    expect(await membershipOffers(db, 'https://down.example/')).toBeNull();
+  });
+});
 
 describe('payments: events from the platform', () => {
   beforeEach(() => {

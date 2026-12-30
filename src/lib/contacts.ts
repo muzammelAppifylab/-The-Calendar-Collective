@@ -124,11 +124,18 @@ export interface NamedItem {
   name: string;
 }
 
+/** How a stage ends a deal; null: a deal there is still going on. */
+export const STAGE_ENDS = ['won', 'lost'] as const;
+export type StageEnd = (typeof STAGE_ENDS)[number];
+export interface DealStageItem extends NamedItem {
+  closed: StageEnd | null;
+}
+
 /** What the Contacts screen needs once: the owner's fields, lists and stages. */
 export interface ContactSetup {
   fields: ContactFieldDef[];
   lists: NamedItem[];
-  deals: {on: boolean; stages: NamedItem[]};
+  deals: {on: boolean; stages: DealStageItem[]};
   /** Is there anything to show: a company among the people the viewer may see, a reminder of their own? */
   has: {companies: boolean; reminders: boolean};
 }

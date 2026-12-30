@@ -147,7 +147,11 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     expect(meetingCalls.some(c => c.path === '/1001/cancel')).toBe(true);
     expect(meetingCalls.filter(c => c.method === 'POST' && c.path === '').map(c => c.body?.externalRef)).toEqual([`booking-${id}-v1`, `booking-${id}-v2`]);
     expect(await syncOf(id)).toMatchObject({externalId: '1002', appliedVersion: 2, status: 'active'});
-    expect(emails.filter(e => e.to === 'maria@example.test' && e.subject === 'Rescheduled: Intro call')).toHaveLength(1);
+    const told = emails.filter(e => e.to === 'maria@example.test' && e.subject === 'Rescheduled: Intro call');
+    expect(told).toHaveLength(1);
+    // It carries the link the client has already: nobody has to look for their confirmation.
+    expect(told[0]!.path).toBe(`/book/manage/${token}/`);
+    expect(told[0]!.text).toContain(`/b/${token}/join`);
 
     expect((await visitor.post(`/site-api/bookings/by-token/${token}/cancel`)).status).toBe(200);
     const cancelled = await ics();

@@ -5,7 +5,7 @@ import {type HostTag, TAG_LIMITS as L, type TagInput} from '../../lib/host-tags'
 import {ApiError} from '../api';
 import {useMe} from '../shared';
 import {tagApi, tagPeopleQuery, tagsQuery} from '../tag-api';
-import {Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, useConfirm, useForm, useToast} from '../ui';
+import {Blank, Button, Card, Checkbox, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Menu, useConfirm, useForm, useToast} from '../ui';
 
 /**
  * Under Users, Teams: what hosts speak or know ("Language: French", "Skill: Tax") and who has each. A round-robin service
@@ -48,13 +48,14 @@ export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; k
   // Whoever has it and has left stays until they are taken off, so nobody disappears unseen.
   const list = people.data?.items ?? [];
   const gone = chosen.filter(id => !list.some(p => p.id === id));
+  const changed = !old || form.values.kind.trim() !== old.kind || form.values.name.trim() !== old.name || [...chosen].sort().join() !== [...old.people].sort().join();
   const fields = save.error instanceof ApiError ? save.error.fields : {};
   return (
     <Drawer
       open={tag !== null}
       onClose={onClose}
       dismissible={!save.isPending}
-      title={old ? `${old.kind}: ${old.name}` : 'New skill or language'}
+      title={old ? `Edit ${old.name}` : 'New skill or language'}
       description="Clients can be matched to the hosts who have it."
       onSubmit={form.submit(v => save.mutate({kind: v.kind.trim(), name: v.name.trim(), people: chosen}))}
       footer={
@@ -62,7 +63,7 @@ export function TagDrawer({tag, kinds, onClose}: {tag: HostTag | 'new' | null; k
           <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
             Cancel
           </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={people.isPending}>
+          <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={people.isPending || !changed}>
             Save
           </Button>
         </>
@@ -142,7 +143,7 @@ export function HostTags() {
       header: 'Who has it',
       cell: t => {
         const names = t.people.map(nameOf).filter(Boolean);
-        if (!t.people.length) return <span className="muted">Nobody yet</span>;
+        if (!t.people.length) return <Blank label="Nobody yet" />;
         return names.length && names.length <= 4 ? names.join(', ') : `${t.people.length} people`;
       },
     },
@@ -161,17 +162,13 @@ export function HostTags() {
     });
   }
   const add = canChange && (
-    <Button variant="secondary" icon="plus" onClick={() => setOpen('new')}>
+    <Button icon="plus" onClick={() => setOpen('new')}>
       New skill or language
     </Button>
   );
   return (
-    <section className="users-panel" aria-labelledby="host-tags-title">
-      <h2 id="host-tags-title" className="panel-title">
-        Skills and languages
-      </h2>
-      {Boolean(tags.data?.items.length) && add && <div className="toolbar admin-toolbar">{add}</div>}
-      <Card flush>
+    <>
+      <Card flush title="Skills and languages" description="What your hosts speak or know, to give each client the right one." actions={Boolean(tags.data?.items.length) && add}>
         <DataTable
           caption="Skills and languages"
           columns={columns}
@@ -187,6 +184,6 @@ export function HostTags() {
         />
       </Card>
       <TagDrawer tag={open} kinds={[...new Set((tags.data?.items ?? []).map(t => t.kind))]} onClose={() => setOpen(null)} />
-    </section>
+    </>
   );
 }

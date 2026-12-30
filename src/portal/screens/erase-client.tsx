@@ -12,7 +12,7 @@ export function useEraseClient() {
   /** `ticket`: from their event ticket. `saved`: they never booked. `only`: this one booking (nothing ties a client without an address to their others). */
   return ({id, name, account = false, saved = false, only = false, ticket = false, onErased}: {id: string; name: string; account?: boolean; saved?: boolean; only?: boolean; ticket?: boolean; onErased?: () => void}) =>
     void confirm({
-      title: `Erase ${name}'s details?`,
+      title: `Erase ${name}’s details?`,
       body: saved ? (
         'For a person who asks to be forgotten. Their details, notes, reminders, lists and deals go, for every staff member. This can’t be undone.'
       ) : ticket ? (
@@ -20,12 +20,11 @@ export function useEraseClient() {
       ) : (
         <>
           For a client who asks to be forgotten. Their name, email, phone, answers, notes and guests leave {only ? 'this booking' : 'every booking, for every host'}.{' '}
-          {only ? 'The booking stays' : 'What staff saved about them (notes, reminders, lists, deals) goes too. The bookings stay'}, without a name. This can’t be undone.
-          {' What stays: emails already sent are in the email list in EzyStudio, and an address you blocked stays blocked.'}
-          {' A calendar a host has since disconnected keeps their first name until the host deletes it there.'}
+          {only ? 'The booking stays' : 'What staff saved about them (notes, reminders, lists, deals) goes too. The bookings stay'}, without a name.
           {!account && !only && ' If they also have an account here, the bookings made with it are cleared too.'}
           {account && ' Their account here stays: they can delete it themselves on their account page.'}
           {only && ' They gave no email address, so any other booking of theirs has to be erased on its own.'}
+          {' Not erased from here: emails already sent and saved recordings (both in EzyStudio), entries in a calendar a host has since disconnected, and an address you blocked. This can’t be undone.'}
         </>
       ),
       confirmLabel: 'Erase details',

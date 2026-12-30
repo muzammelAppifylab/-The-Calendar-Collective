@@ -6,7 +6,7 @@ import {
   maskPhone,
 } from '../lib/booking';
 import type {Say} from '../lib/i18n/translate';
-import type {Pin} from '../lib/map-pin';
+import {mapsLink, type Pin} from '../lib/map-pin';
 
 /**
  * Where a booking meets (docs/CALENDLY-PARITY-DESIGN.md §3.2, step 2.4). An appointment lists 1 to 5
@@ -99,7 +99,7 @@ export function forInvitee(location: StoredLocation, confirmed: boolean, hideAdd
 
 /**
  * The email line saying where, or how to join. `platform`: the booking has a platform meeting; `join`:
- * the absolute link to our join page (only the confirmation has the token for it). `forHost`: the hosts'
+ * the absolute link to our join page (made from the token in the client’s own link). `forHost`: the hosts'
  * own emails (the invitee's number in full). `say`: our sentences in the owner's words, for a client's email; `t`: in the
  * client's language instead (with those words, `ClientLanguage.own`).
  */
@@ -109,9 +109,9 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
     case 'IN_PERSON':
       return location.value ? `Where: ${location.value}` : say('Where: in person (the host will tell you where).');
     case 'PHONE_HOST':
-      return forHost ? `Phone: the guest calls you on ${location.value}.` : `${say('Phone: call the host on')} ${location.value}.`;
+      return forHost ? `Phone: the client calls you on ${location.value}.` : `${say('Phone: call the host on')} ${location.value}.`;
     case 'PHONE_INVITEE':
-      if (forHost) return location.value ? `Phone: call the guest on ${location.value}.` : 'Phone: call the guest.';
+      if (forHost) return location.value ? `Phone: call the client on ${location.value}.` : 'Phone: call the client.';
       return location.value ? `${say('Phone: the host calls you on your number ending')} ${location.value.slice(-4)}.` : say('Phone: the host calls you.');
     case 'LINK':
       return `Join: ${location.value}`;
@@ -121,10 +121,13 @@ export function whereLine(location: StoredLocation, meeting: {platform: boolean;
   }
 }
 
+/** Under a client's "Where:", when its address has a pin: the written address may not be enough to find it. */
+export const mapLine = (location: StoredLocation, t: Say): string[] => (location.kind === 'IN_PERSON' && location.value && location.pin ? [t('mail.map', {link: mapsLink(location.value, location.pin)})] : []);
+
 function whereIn(location: StoredLocation, meeting: {platform: boolean; join?: string; recorded?: boolean}, t: Say): string {
   switch (location.kind) {
     case 'IN_PERSON':
-      return location.value ? t('mail.where', {place: location.value}) : t('mail.whereAsk');
+      return location.value ? [t('mail.where', {place: location.value}), ...mapLine(location, t)].join('\n') : t('mail.whereAsk');
     case 'PHONE_HOST':
       return t('mail.callHost', {number: location.value ?? ''});
     case 'PHONE_INVITEE':

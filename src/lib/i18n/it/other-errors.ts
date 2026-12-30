@@ -8,7 +8,7 @@ export const otherErrors: Same<typeof source> = {
   'err.poll.chosen': 'È già stato scelto un orario.',
   'err.poll.over': 'Questo sondaggio non accetta più risposte.',
   'err.poll.changed': 'Gli orari sono cambiati. Ricarichi la pagina e scelga di nuovo.',
-  'err.poll.other': 'Con questo indirizzo è già stata inviata una risposta. Per modificarla, usi il browser da cui è stata inviata.',
+  'err.poll.other': 'Con questo indirizzo è già stata inviata una risposta. Per modificarla, usi il suo link personale o il browser da cui è stata inviata.',
   'err.poll.full': 'Questo sondaggio ha già {max} risposte, il massimo consentito.',
   'err.poll.one': 'Scelga un solo orario.',
   'err.poll.again': 'Ricarichi la pagina e risponda di nuovo.',
@@ -29,6 +29,7 @@ export const otherErrors: Same<typeof source> = {
   'err.sale.package': 'Questo pacchetto non è in vendita.',
   'err.sale.none': 'Pagamento non trovato.',
   'err.sale.bought': 'Ha appena acquistato questo pacchetto. Ricarichi la pagina per vederlo.',
+  'err.sale.members': 'Questo pacchetto è solo per gli abbonati. Si abboni prima, poi lo acquisti.',
 
   'err.talk.gone': 'Questa pagina non funziona più. Invii una nuova richiesta dalla pagina di prenotazione.',
   'err.wait.gone': 'Non è più in questa lista d’attesa.',

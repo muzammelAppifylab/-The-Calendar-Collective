@@ -28,12 +28,12 @@ same list as the routes, and a test compares it with what the API answers.
 
 | Address | Key | |
 | --- | --- | --- |
-| `GET /services`, `GET /services/{id}` | read | what the key's maker may book clients into |
+| `GET /services`, `GET /services/{id}` | read | what the key's maker may book clients into. `paused` (clients can't book it now), `membersOnly` (clients need a membership) and `waitingList` (they can wait for a place when it is full) say what clients meet: a key can still book it, and the waiting list itself is not in the API |
 | `GET /services/{id}/times?from&to&timezone&duration&hostId` | read | free times, at most 42 days at a time |
 | `GET /bookings?period&from&to&timezone&status&serviceId&hostId&search&cursor` | read | 25 a page; `nextCursor` for the next |
 | `GET /bookings/{id}` | read | with answers, guests and the hosts' note |
 | `POST /bookings` | book | `Idempotency-Key` needed; confirmed at once, nothing is charged |
-| `POST /bookings/{id}/move`, `/cancel`, `/no-show` | book | answers the booking as it is now |
+| `POST /bookings/{id}/move`, `/cancel`, `/no-show` | book | answers the booking as it is now; `/cancel` takes `{reason?, emailClient?}` (`emailClient`: `true` emails the client, `false` tells them nothing, left out = as the service is set) |
 | `GET /contacts?search&cursor`, `GET /contacts/{id}` | all | |
 | `DELETE /contacts/{id}`, `POST /contacts/erase` `{email}` | all | erase a client's details; no undo; refused while they have a booking to come or a refund owed |
 
@@ -57,7 +57,7 @@ assistants that still speak 2025-11-25 and 2025-06-18 (`initialize`, no session)
 
 Tools: `list_services`, `find_times`, `list_bookings`, `get_booking`, and with a key that can book `book`, `move_booking`,
 `cancel_booking`. Those three first answer with what they would do, and do it when called again with `confirm: true`. `book`
-needs an email address. The same booking asked for twice within ten minutes is one booking.
+needs an email address, and says so first when the service is paused or for members only. The same booking asked for twice within ten minutes is one booking.
 
 Connecting, from each product's own documentation (read 23 December 2026; not tried with a live site yet):
 

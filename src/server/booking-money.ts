@@ -20,6 +20,8 @@ export async function dueOf(db: Pick<PrismaClient, 'providerSettings' | 'provide
 }
 
 type DueRow = {dueMinor: number | null; dueCurrency: string | null};
+/** Its price key is gone (`confirmUnpaid`): paid to the host outside the site, not something to pay at the visit. */
+type PaidRow = DueRow & {duePaidAt: Date | null; priceKey: string | null};
 
 /** "£45.00": what is (or was) to pay at the location; null = it isn't paid there. `tag`: written as that language does. */
 export const dueText = (row: DueRow, tag = 'en-GB'): string | null => (row.dueMinor === null || !row.dueCurrency ? null : formatMoney(row.dueMinor, row.dueCurrency, tag));
@@ -29,7 +31,8 @@ export const dueText = (row: DueRow, tag = 'en-GB'): string | null => (row.dueMi
  * checkout at the owner's own provider), never worked out again from today's prices. The same words on every retry of an
  * email: its key is fixed, so its text must be too. Null for a free booking. Read once, said in any language.
  */
-export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null; membershipUseId: number | null} & DueRow): Promise<((t: Say) => string) | null> {
+export async function moneyLine(db: Pick<PrismaClient, 'order' | 'providerCheckout'>, booking: {checkoutId: string | null; clientPackageId: number | null; membershipUseId: number | null} & PaidRow): Promise<((t: Say) => string) | null> {
+  if (dueText(booking) && !booking.priceKey && booking.duePaidAt) return t => t('mail.paid', {amount: dueText(booking, t.tag)!});
   if (dueText(booking)) return t => t('pay.toPay', {amount: dueText(booking, t.tag)!});
   if (booking.clientPackageId) return t => t('mail.paidPackage');
   if (booking.membershipUseId) return t => t('mail.membership');

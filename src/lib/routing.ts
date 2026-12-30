@@ -97,8 +97,8 @@ export interface RoutingSummary {
 
 /** What a rule can send to. */
 export interface RoutingChoices {
-  services: {id: number; title: string; live: boolean; roundRobin: boolean}[];
-  hosts: {id: number; name: string}[];
+  services: {id: number; title: string; live: boolean; paused: boolean; roundRobin: boolean}[];
+  hosts: {id: number; name: string; pageOn: boolean}[];
   teams: {id: number; name: string; pageOn: boolean}[];
   tags: {id: number; kind: string; name: string}[];
 }

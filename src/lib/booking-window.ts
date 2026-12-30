@@ -15,3 +15,21 @@ export function weekdaySpan(today: string, count: number): number {
   const nth = Math.min(day, 4) + count;
   return Math.floor(nth / 5) * 7 + (nth % 5) - day;
 }
+
+/**
+ * Hours at the weekend only (`open`: 0 = Sunday … 6 = Saturday): how far ahead it must be bookable for a day to be in reach
+ * whatever day it is, or null when it is, or when a weekday is open too. Today isn't counted: its hours may be over.
+ */
+export function weekendNeeds(open: readonly number[], count: number, weekdays: boolean): number | null {
+  if (!open.length || open.some(d => d >= 1 && d <= 5)) return null;
+  const reaches = (n: number) =>
+    // 1 March 2026 is a Sunday.
+    Array.from({length: 7}, (_, d) => d).every(d => {
+      const span = weekdays ? weekdaySpan(`2026-03-0${d + 1}`, n) : n;
+      return open.some(o => ((o - d + 6) % 7) + 1 <= span);
+    });
+  if (reaches(count)) return null;
+  let need = count + 1;
+  while (!reaches(need)) need += 1;
+  return need;
+}

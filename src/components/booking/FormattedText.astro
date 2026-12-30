@@ -1,5 +1,5 @@
 ---
-/** A service's description with its bold, italic, lists and links (src/lib/rich-text.ts), as real elements: never HTML from the text. */
+/** The description of a service, an event or a package with its bold, italic, lists and links (src/lib/rich-text.ts), as real elements: never HTML from the text. */
 import type {Block} from '../../lib/rich-text';
 import FormattedInline from './FormattedInline.astro';
 
@@ -14,7 +14,7 @@ const {blocks} = Astro.props;
     b.type === 'text' ? (
       <p><FormattedInline nodes={b.children} /></p>
     ) : b.ordered ? (
-      <ol>{b.items.map(item => <li><FormattedInline nodes={item} /></li>)}</ol>
+      <ol start={b.start}>{b.items.map(item => <li><FormattedInline nodes={item} /></li>)}</ol>
     ) : (
       <ul>{b.items.map(item => <li><FormattedInline nodes={item} /></li>)}</ul>
     )

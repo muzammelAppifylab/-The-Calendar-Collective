@@ -5,6 +5,11 @@
  */
 export type RecordingState = 'play' | 'ready' | 'saving' | 'failed' | 'not_ready' | 'gone' | 'none';
 
+/** Where it stands as the job last saw it (`src/server/recordings.ts`); null = not known yet. `ready`, `failed`: staff still have to save it. */
+export type KeptState = 'ready' | 'saving' | 'failed' | 'saved' | 'none' | 'gone';
+/** Whether a recording could be saved among the site's videos now. */
+export type VideoRoom = 'ok' | 'full' | 'off';
+
 export interface RecordingAnswer {
   state: RecordingState;
   /** `ready`, `failed`: when the platform deletes it. */

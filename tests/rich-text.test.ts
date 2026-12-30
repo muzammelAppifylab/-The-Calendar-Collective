@@ -3,14 +3,14 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {describe, expect, it} from 'vitest';
 
 import {listTexts} from '../src/lib/own-texts';
-import {type Inline, linkAddress, parseRich, plainText, putLink, safeHref, SHOWN_PARAGRAPHS, toggleList, toggleMark} from '../src/lib/rich-text';
+import {dropLink, enterInList, type Inline, linkAddress, linkAt, linkProblem, parseRich, plainText, putLink, refusedLink, safeHref, toggleList, toggleMark} from '../src/lib/rich-text';
 import {FormattedText, FormattedTextarea} from '../src/portal/ui';
 
 /** A service's description: what its marks become, what stays as typed, and that nothing in it can do harm. */
 
-const html = (text: string) => renderToStaticMarkup(createElement(FormattedText, {text})).replace(/^<div class="rich-text">|<\/div>$/g, '');
+const html = (text: string) => renderToStaticMarkup(createElement(FormattedText, {text})).replace(/^<div class="rich-text" dir="auto">|<\/div>$/g, '');
 /** How a description was drawn before it could be formatted. */
-const before = (text: string) => text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).slice(0, 6);
+const before = (text: string) => text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean);
 const depth = (nodes: readonly Inline[]): number => Math.max(0, ...nodes.map(n => (typeof n === 'string' ? 0 : 1 + depth(n.children))));
 
 describe('a formatted text', () => {
@@ -27,9 +27,22 @@ describe('a formatted text', () => {
 
   it('without marks is drawn as it always was', () => {
     for (const text of ['Hello\nyou\n\nSecond\r\n\r\nThird  ', '', '  \n\n ', Array.from({length: 9}, (_, i) => `P${i}`).join('\n\n'), 'one\n \t\n\n\ntwo\n']) {
-      expect(parseRich(text, SHOWN_PARAGRAPHS)).toEqual(before(text).map(p => ({type: 'text', children: [p]})));
+      expect(parseRich(text)).toEqual(before(text).map(p => ({type: 'text', children: [p]})));
       expect(plainText(text)).toBe(text);
     }
+  });
+
+  it('is shown to its end, however many parts it has', () => {
+    const text = Array.from({length: 9}, (_, i) => `**Part ${i}**\n- one\n- two`).join('\n\n') + '\n\nHow to cancel';
+    expect(parseRich(text)).toHaveLength(19);
+    expect(html(text)).toContain('<p>How to cancel</p>');
+  });
+
+  it('a numbered list goes on after a line or a list in between, and pasted bullets are a list', () => {
+    expect(html('1. Warm up\nBring water\n2. Run\n- slow\n- fast\n3. Rest')).toBe('<ol><li>Warm up</li></ol><p>Bring water</p><ol start="2"><li>Run</li></ol><ul><li>slow</li><li>fast</li></ul><ol start="3"><li>Rest</li></ol>');
+    expect(plainText('1. Warm up\nBring water\n2. Run')).toBe('1. Warm up\nBring water\n2. Run');
+    expect(html('1. a\nWe are closed\n5. May too')).toBe('<ol><li>a</li></ol><p>We are closed\n5. May too</p>');
+    expect(html('• shoes\n* water')).toBe('<ul><li>shoes</li><li>water</li></ul>');
   });
 
   it('a mark that is not complete stays as typed', () => {
@@ -77,6 +90,14 @@ describe('as plain words', () => {
   });
 });
 
+it('the preview reads from the side of its language, and says when a link can’t work', () => {
+  const box = (value: string, lang?: string) => renderToStaticMarkup(createElement(FormattedTextarea, {id: 'd', value, lang, dir: 'auto', onChange: () => {}}));
+  expect(box('مرحبا', 'ar')).toContain('<div class="rich-text" lang="ar" dir="rtl">');
+  expect(box('Hola', 'es')).toContain('<div class="rich-text" lang="es" dir="ltr">');
+  expect(box('[a](http://x.test)')).toContain('starts with https://');
+  expect(box('[a](https://x.test)')).not.toContain('field-error');
+});
+
 it('the box has named buttons, one of them a Tab stop, and shows what clients see', () => {
   const box = renderToStaticMarkup(createElement(FormattedTextarea, {id: 'f-description', value: '**Hi**', onChange: () => {}}));
   for (const part of ['role="toolbar"', 'aria-label="Bold"', 'aria-label="Italic"', 'aria-label="List"', 'aria-label="Numbered list"', 'aria-label="Link"', '>**Hi**</textarea>', '<strong>Hi</strong>']) expect(box).toContain(part);
@@ -118,5 +139,41 @@ describe('the buttons above the box', () => {
     for (const bad of ['', 'hello', 'javascript:alert(1)', 'http://example.com', 'two words.com']) expect(linkAddress(bad), bad).toBeNull();
     expect(putLink(on('See our [page] now', 'our [page]'), 'https://x.test/').text).toBe('See [our page](https://x.test/) now');
     expect(putLink({text: '', start: 0, end: 0}, 'https://x.test/').text).toBe('[x.test](https://x.test/)');
+  });
+
+  it('a link already there gets the new address, or goes', () => {
+    const text = 'See [our page](https://old.test/) now';
+    for (const part of ['our page', 'page', '[our page](https://old.test/)', 'See [our']) expect(putLink(on(text, part), 'https://new.test/').text, part).toBe(part === 'See [our' ? '[See our page](https://new.test/) now' : 'See [our page](https://new.test/) now');
+    const cursor = {text, start: 8, end: 8};
+    expect(linkAt(cursor)).toEqual({address: 'https://old.test/'});
+    expect(putLink(cursor, 'https://new.test/').text).toBe('See [our page](https://new.test/) now');
+    expect(dropLink(cursor).text).toBe('See our page now');
+    for (const at of [0, 4, text.indexOf(' now')]) expect(linkAt({text, start: at, end: at}), String(at)).toBeNull();
+  });
+
+  it('says why an address is refused', () => {
+    expect(linkProblem('http://example.com')).toContain('https://');
+    expect(linkProblem('http://example.com')).toContain('secure');
+    for (const typed of ['tel:+441234', '/services/']) expect(linkProblem(typed)).toContain('web page or an email address only');
+    expect(linkProblem('hello')).toContain('Type a web address');
+    expect(refusedLink('a [b](https://x.test) [c](http://y.test)')).toBe('http://y.test');
+    expect(refusedLink('a [1](2) [b](mailto:me@x.test)')).toBeNull();
+  });
+
+  it('Enter goes on with a list, and ends it on an empty item', () => {
+    const enter = (typed: string) => {
+      const at = typed.indexOf('|');
+      const next = enterInList({text: typed.replace('|', ''), start: at, end: at});
+      return next && `${next.text.slice(0, next.start)}|${next.text.slice(next.start)}`;
+    };
+    expect(enter('Bring:\n- shoes|')).toBe('Bring:\n- shoes\n- |');
+    expect(enter('- shoes\n- |')).toBe('- shoes\n|');
+    expect(enter('- |')).toBe('|');
+    expect(enter('• a|\nb')).toBe('• a\n• |\nb');
+    expect(enter('- a| b')).toBe('- a\n- |b');
+    expect(enter('1. a|\n2. b\n3. c\nend')).toBe('1. a\n2. |\n3. b\n4. c\nend');
+    expect(enter('1. a\n2. |\n3. c')).toBe('1. a\n|\n2. c');
+    for (const other of ['a|', '3. May|', '|- a', '-| a', '\n|', '|\n- a', '-5|']) expect(enter(other), other).toBeNull();
+    expect(enterInList({text: '- abc', start: 2, end: 4})).toBeNull();
   });
 });

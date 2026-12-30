@@ -1,17 +1,27 @@
 ---
 /** In place of the calendar while a service's bookings are paused (`/book/<slug>/`, `/embed/<slug>/`): our line, and the owner's words. */
+import {dateTag} from '../../lib/i18n/dates';
 import type {Say} from '../../lib/i18n/translate';
 
 interface Props {
   /** The owner's own words; '' = none. */
   text: string;
+  /** The day it takes bookings again (`YYYY-MM-DD`); null = not said. */
+  until: string | null;
   t: Say;
 }
-const {text, t} = Astro.props;
+const {text, until, t} = Astro.props;
+// Words of the owner's that name the day already ("Back on 3 June") aren't followed by it again.
+const named = until !== null && new RegExp(`(?<!\\d)${Number(until.slice(8))}(?!\\d)`).test(text);
+const day =
+  until && !named
+    ? new Date(`${until}T00:00:00Z`).toLocaleDateString(dateTag(t), {weekday: 'long', day: 'numeric', month: 'long', ...(Number(until.slice(0, 4)) === new Date().getFullYear() ? {} : {year: 'numeric' as const}), timeZone: 'UTC'})
+    : null;
 ---
 
 <section class="bk-paused" aria-labelledby="paused-title">
   <h2 id="paused-title">{t('paused.title')}</h2>
   {text && <p class="bk-paused-own" dir="auto">{text}</p>}
+  {day && <p>{t('paused.until', {date: day})}</p>}
   <p class="muted">{t('paused.text')}</p>
 </section>

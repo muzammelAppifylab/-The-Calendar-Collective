@@ -3,8 +3,10 @@ import {Link} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useState} from 'react';
 
 import {durationText, type WhyNot, type WhyReason, type WhyThing} from '../../lib/booking';
+import {formatTime, formatWhen, localDateKey} from '../booking-shared';
 import {whyNotQuery, whyServicesQuery} from '../hours-api';
 import {browserTimeZone} from '../queries';
+import {useMe} from '../shared';
 import {Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Notice, Select} from '../ui';
 
 /**
@@ -12,25 +14,18 @@ import {Button, Drawer, EmptyState, ErrorNote, Field, LoadingBlock, Notice, Sele
  * reason in plain words with where to change it. The reasons come from the slot code itself.
  */
 
-const pad = (n: number) => String(n).padStart(2, '0');
-const localDay = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const when = new Intl.DateTimeFormat(undefined, {weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'});
-const clock = new Intl.DateTimeFormat(undefined, {hour: '2-digit', minute: '2-digit'});
-const span = (t: {startsAt: string; endsAt: string}) => {
-  const [from, to] = [new Date(t.startsAt), new Date(t.endsAt)];
-  return `${when.format(from)} – ${localDay(from) === localDay(to) ? clock.format(to) : when.format(to)}`;
-};
+const span = (t: {startsAt: string; endsAt: string}) => `${formatWhen(t.startsAt)} – ${localDateKey(t.startsAt) === localDateKey(t.endsAt) ? formatTime(t.endsAt) : formatWhen(t.endsAt)}`;
 
 const PERIOD = {day: 'that day', week: 'that week', month: 'that month', year: 'that year'} as const;
-const WHOSE = {service: 'this service', host: 'the host, over all their services', group: 'several services together'} as const;
+const WHOSE = {service: 'this appointment', host: 'the host, over all their appointments', group: 'several appointments together'} as const;
 
 const things = (list: WhyThing[]) =>
   list.map((t, i) => (
     <li key={i}>
       {t.kind === 'booking'
-        ? `${t.name ? `${t.name}, ` : 'A booking, '}${t.title ?? ''}`
+        ? [t.name ?? 'A booking', t.title].filter(Boolean).join(', ')
         : t.kind === 'held'
-          ? `Somebody is filling the form in for ${t.title ?? 'a service'} right now`
+          ? `Somebody is filling the form in for ${t.title ?? 'an appointment'} right now`
           : t.kind === 'time_off'
             ? `Time off${t.title ? `: ${t.title}` : ''}`
             : t.kind === 'event'
@@ -41,13 +36,18 @@ const things = (list: WhyThing[]) =>
   ));
 
 /** One reason: what it is, and where it is changed. */
-function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answer: WhyNot; onClose: () => void; onSchedule: (id: number) => void}) {
+function Reason({reason, answer, host, onHost, onSchedule}: {reason: WhyReason; answer: WhyNot; host: number | null; onHost: (id: number | null) => void; onSchedule: (id: number) => void}) {
   const {schedule, service} = answer;
-  const toService = (label: string) => (
-    <Link to="/appointments" search={{edit: service.id}}>
-      {label}
-    </Link>
-  );
+  const can = useMe().data?.abilities;
+  // Only to a screen this person can open.
+  const opensServices = Boolean(can?.manageAppointments || can?.manageOwnAppointments || can?.seeSetup);
+  const toService = (label: string) =>
+    opensServices ? (
+      <Link to="/appointments" search={{edit: service.id}}>
+        {label}
+      </Link>
+    ) : null;
+  const toBookings = can?.seeBookings || can?.seeOwnBookings ? <Link to="/bookings">See the bookings</Link> : null;
   const toHours = schedule?.open ? (
     <button type="button" className="link-button" onClick={() => onSchedule(schedule.id)}>
       Open “{schedule.name}”
@@ -55,17 +55,17 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
   ) : schedule ? null : (
     toService('Change its hours')
   );
-  const hoursOf = schedule ? `the hours of “${schedule.name}”` : 'this service’s own hours';
+  const hoursOf = schedule ? `the hours of “${schedule.name}”` : 'this appointment’s own hours';
   let text: ReactNode;
   let fix: ReactNode = null;
   switch (reason.kind) {
     case 'draft':
-      text = 'This service is a draft, so nobody can book it.';
-      fix = toService('Open the service');
+      text = 'This appointment is a draft, so nobody can book it.';
+      fix = toService('Open the appointment');
       break;
     case 'paused':
-      text = 'Bookings of this service are paused, so clients can’t book it. You still can.';
-      fix = toService('Open the service');
+      text = 'Bookings of this appointment are paused, so clients can’t book it. You still can.';
+      fix = toService('Open the appointment');
       break;
     case 'host_gone':
       text = 'Its host’s account is no longer active.';
@@ -73,17 +73,17 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
       break;
     case 'no_hosts':
       text = 'Nobody in its pool of hosts takes bookings.';
-      fix = toService('Open the service');
+      fix = toService('Open the appointment');
       break;
     case 'past':
       text = 'This time has passed.';
       break;
     case 'too_soon':
-      text = `It is too soon: people can book from ${when.format(new Date(reason.opens))} on.`;
+      text = `It is too soon: people can book from ${formatWhen(reason.opens)} on.`;
       fix = toService('Change the notice or the first day');
       break;
     case 'too_late':
-      text = `It is too far ahead: people can book until ${when.format(new Date(reason.closes))}.`;
+      text = `It is too far ahead: people can book until ${formatWhen(reason.closes)}.`;
       fix = toService('Change how far ahead people can book');
       break;
     case 'day_off':
@@ -96,13 +96,13 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
       break;
     case 'start_times':
       text = reason.fit
-        ? 'Something is booked that day, and this service then only offers times right next to it (“Close to other meetings”).'
-        : 'It is inside the hours, but not one of the start times this service offers.';
+        ? 'Something is booked that day, and this appointment then only offers times right next to it (“Close to other meetings”).'
+        : 'It is inside the hours, but not one of the start times this appointment offers.';
       fix = toService('Change the start times');
       break;
     case 'full':
       text = service.assignment === 'SINGLE' ? 'It is booked: every seat is taken.' : 'It is booked already.';
-      fix = <Link to="/bookings">See the bookings</Link>;
+      fix = toBookings;
       break;
     case 'clash':
       text = (
@@ -112,10 +112,10 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
         </>
       );
       fix = reason.things.some(t => t.kind === 'booking') ? (
-        <Link to="/bookings">See the bookings</Link>
+        toBookings
       ) : reason.things.some(t => t.kind !== 'held') ? (
-        <button type="button" className="link-button" onClick={onClose}>
-          Time off and calendars are on this page
+        <button type="button" className="link-button" onClick={() => onHost(host)}>
+          See the time off and calendars
         </button>
       ) : null;
       break;
@@ -131,9 +131,11 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
         </>
       );
       fix = reason.hits.some(h => h.who !== 'service') ? (
-        <Link to="/appointments" search={{limits: 1}}>
-          Change the host’s limits
-        </Link>
+        opensServices && (
+          <Link to="/appointments" search={{limits: 1}}>
+            Change the host’s limits
+          </Link>
+        )
       ) : (
         toService('Change its limits')
       );
@@ -153,11 +155,11 @@ function Reason({reason, answer, onClose, onSchedule}: {reason: WhyReason; answe
   );
 }
 
-function Answer({answer, onClose, onSchedule}: {answer: WhyNot; onClose: () => void; onSchedule: (id: number) => void}) {
-  const list = (reasons: WhyReason[]) => (
+function Answer({answer, onHost, onSchedule}: {answer: WhyNot; onHost: (id: number | null) => void; onSchedule: (id: number) => void}) {
+  const list = (reasons: WhyReason[], host: number | null = null) => (
     <ul className="why-list">
       {reasons.map((reason, i) => (
-        <Reason key={i} reason={reason} answer={answer} onClose={onClose} onSchedule={onSchedule} />
+        <Reason key={i} reason={reason} answer={answer} host={host} onHost={onHost} onSchedule={onSchedule} />
       ))}
     </ul>
   );
@@ -175,7 +177,7 @@ function Answer({answer, onClose, onSchedule}: {answer: WhyNot; onClose: () => v
             {blocked.map(h => (
               <div key={h.id}>
                 <p className="editor-title">{h.name}</p>
-                {list(h.reasons)}
+                {list(h.reasons, h.id)}
               </div>
             ))}
           </details>
@@ -192,7 +194,7 @@ function Answer({answer, onClose, onSchedule}: {answer: WhyNot; onClose: () => v
       {blocked.map(h => (
         <div key={h.id}>
           {team && <p className="editor-title">{h.name}</p>}
-          {list(h.reasons)}
+          {list(h.reasons, h.id)}
         </div>
       ))}
       {!answer.reasons.length && !blocked.length && <p>Another host of the team can’t take it.</p>}
@@ -200,7 +202,8 @@ function Answer({answer, onClose, onSchedule}: {answer: WhyNot; onClose: () => v
   );
 }
 
-export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClose: () => void; onSchedule: (id: number) => void}) {
+/** `onHost`: closes this and shows that host's time off and calendars. */
+export function WhyNotDrawer({open, onClose, onSchedule, onHost}: {open: boolean; onClose: () => void; onSchedule: (id: number) => void; onHost: (id: number | null) => void}) {
   const services = useQuery({...whyServicesQuery, enabled: open});
   const [service, setService] = useState(0);
   const [host, setHost] = useState(0);
@@ -214,12 +217,17 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
     if (!open) return;
     const tomorrow = new Date();
     tomorrow.setDate(tomorrow.getDate() + 1);
-    setDay(localDay(tomorrow));
+    setDay(localDateKey(tomorrow));
     setTime('10:00');
     setAsked(null);
   }, [open]);
   const items = services.data?.items ?? [];
   const chosen = items.find(s => s.id === service) ?? items[0];
+  /** Two hosts with an appointment of one name: whose it is, too. */
+  const nameOf = (s: (typeof items)[number]) => {
+    const twice = items.some(o => o.id !== s.id && o.title === s.title);
+    return `${s.title}${twice && s.hosts.length ? `, ${s.hosts[0]!.name}` : ''}${s.status === 'LIVE' ? '' : ' (draft)'}`;
+  };
   const start = day && time ? new Date(`${day}T${time}`) : null;
   const ready = Boolean(chosen && start && !Number.isNaN(start.getTime()));
   return (
@@ -227,7 +235,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
       open={open}
       onClose={onClose}
       title="Why is a time missing?"
-      description="Choose a service and a time: this checks it the way the booking page does, and says what is in the way."
+      description="Choose an appointment and a time to see what is in the way."
       onSubmit={event => {
         event.preventDefault();
         if (!ready) return;
@@ -247,16 +255,16 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
         </>
       }>
       {services.error ? (
-        <ErrorNote error={services.error} title="Your services could not load" />
+        <ErrorNote error={services.error} title="The appointments could not load" />
       ) : services.isPending ? (
         <LoadingBlock rows={4} />
       ) : !chosen ? (
-        <EmptyState icon="calendar" title="No services yet">
-          Make a service first, under Appointments.
+        <EmptyState icon="calendar" title="No appointments yet">
+          Make one first, under Appointments.
         </EmptyState>
       ) : (
         <div className="form-stack">
-          <Field id="f-why-service" label="Service">
+          <Field id="f-why-service" label="Appointment">
             <Select
               id="f-why-service"
               value={String(chosen.id)}
@@ -264,7 +272,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
                 setService(Number(event.target.value));
                 setHost(0);
               }}
-              options={items.map(s => ({value: String(s.id), label: s.status === 'LIVE' ? s.title : `${s.title} (draft)`}))}
+              options={items.map(s => ({value: String(s.id), label: nameOf(s)}))}
             />
           </Field>
           {chosen.hosts.length > 1 && (
@@ -287,7 +295,7 @@ export function WhyNotDrawer({open, onClose, onSchedule}: {open: boolean; onClos
           </div>
           <p className="field-hint why-zone" id="f-why-zone">{`In your time zone (${browserTimeZone().replaceAll('_', ' ')}).`}</p>
           <div aria-live="polite">
-            {answer.error ? <ErrorNote error={answer.error} title="This time could not be checked" /> : asked && answer.data ? <Answer answer={answer.data} onClose={onClose} onSchedule={onSchedule} /> : null}
+            {answer.error ? <ErrorNote error={answer.error} title="This time could not be checked" /> : asked && answer.data ? <Answer answer={answer.data} onHost={onHost} onSchedule={onSchedule} /> : null}
           </div>
         </div>
       )}

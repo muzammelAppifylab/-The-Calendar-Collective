@@ -3,7 +3,7 @@ import {useEffect, useMemo, useState} from 'react';
 
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {LimitInputs, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, type LimitValues, limitValuesOf} from '../hours-extras';
+import {LIMIT_KEYS, LimitInputs, LIMIT_RULES, LIMITS_EMPTY, limitsPayload, type LimitValues, limitValuesOf} from '../hours-extras';
 import {hostLimitsQuery} from '../queries';
 import {useHostChoices} from '../team-api';
 import {useMe} from '../shared';
@@ -56,6 +56,10 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
     return [{value: '', label: 'You'}, ...list];
   }, [hosts.data, viewerId]);
 
+  const saved = limits.data ? limitsPayload(limitValuesOf(limits.data.limits)) : null;
+  // Something typed that can't be saved counts too: Save says what is wrong with it.
+  const changed = saved !== null && LIMIT_KEYS.some(key => String(form.values[key]).trim() !== (saved[key] === null ? '' : String(saved[key])));
+
   const close = () => {
     if (save.isPending) return;
     save.reset();
@@ -84,14 +88,14 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
             <Button variant="secondary" onClick={close} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={limits.isPending || Boolean(limits.error)}>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={limits.isPending || Boolean(limits.error) || !changed}>
               Save limits
             </Button>
           </>
         )
       }>
       <div className="form-stack">
-        {canPickHost && (
+        {canPickHost && (hosts.isPending || hosts.error || hostOptions.length > 1) && (
           <Field id="f-limits-host" label="Host" hint={hosts.error ? 'The list of people could not load; these are your limits.' : undefined}>
             <Select
               id="f-limits-host"
@@ -108,7 +112,7 @@ export function HostLimitsDrawer({open, onClose, readOnly = false}: {open: boole
           <LoadingBlock rows={3} />
         ) : (
           <>
-            <p className="muted">Counted in each appointment's time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
+            <p className="muted">Counted in each appointment’s time zone; weeks run Monday to Sunday. A group slot counts as one meeting. Leave a field empty for no limit.</p>
             <ReadOnlyFields readOnly={readOnly}>
               <div className="form-stack">
                 <LimitInputs field={form.field} error={form.error} values={form.values} />

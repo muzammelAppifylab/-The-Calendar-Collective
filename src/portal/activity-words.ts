@@ -1,4 +1,4 @@
-import type {AuditRow} from '../lib/types';
+import type {ActivityRow} from '../lib/activity';
 import type {IconName} from './ui';
 
 type Tone = 'brand' | 'warning' | 'danger' | undefined;
@@ -14,22 +14,44 @@ type Line = {
 
 /**
  * The actions the server writes (`grep -rn "audit(" src`). An action not
- * listed here still shows, as its own words ("something happened").
+ * listed here still shows, as its own words ("something happened"). The names come from `/site-api/activity`: only
+ * those this reader may see. Without one (no permission, or it is gone), its number.
  */
-export function describe(event: AuditRow): Line {
+export function describe(event: ActivityRow): Line {
+  const line = words(event);
+  const detail = [event.targetNote, line.detail].filter(Boolean).join(' · ');
+  return {...line, detail: detail || undefined};
+}
+
+function words(event: ActivityRow): Line {
   const who = event.actor?.name ?? 'Someone';
   const [kind, id] = event.target ? splitTarget(event.target) : [null, null];
   const onSelf = kind === 'user' && event.actor !== null && String(event.actor.id) === id;
   const user =
     kind === 'user' && id ? (onSelf ? 'themselves' : (event.targetName ?? `user #${id}`)) : 'someone';
-  const role = kind === 'role' && id ? `the “${id}” role` : 'a role';
   const meta = event.meta ?? {};
+  // What was deleted keeps its name in `meta`.
+  const name = kind === 'user' ? null : (event.targetName ?? (typeof meta.name === 'string' && meta.name ? meta.name : null));
+  const role = kind === 'role' && id ? `the “${name ?? id}” role` : 'a role';
+  /** `poll “Team lunch”`, or `poll #3` */
+  const the = (noun: string) => (name ? `${noun} “${name}”` : id ? `${noun} #${id}` : `a ${noun}`);
+  /** A booking is known by its client; its service is the line under it. */
+  const booking = name ? `${name}’s booking` : `booking #${id}`;
+  const client = name ?? `the client of booking #${id}`;
+  const request = name ? `${name}’s request` : `request #${id}`;
+  const contact = name ?? `contact #${id}`;
+  const answered = {detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
   const many = `${typeof meta.bookings === 'number' ? meta.bookings : 'several'} booking${meta.bookings === 1 ? '' : 's'}`;
 
   const services = `${typeof meta.services === 'number' ? meta.services : 'several'} appointment${meta.services === 1 ? '' : 's'}`;
-  const named = typeof meta.name === 'string' ? `, “${meta.name}”` : '';
+  const named = name ? `, “${name}”` : '';
   const files = meta.kind === 'contacts' ? 'contacts' : meta.kind === 'tickets' ? 'tickets' : 'bookings';
   const rowsText = typeof meta.rows === 'number' ? `${meta.rows.toLocaleString()} ${meta.rows === 1 ? 'line' : 'lines'}` : undefined;
+
+  const key = typeof meta.key === 'string' ? meta.key : (name ?? `#${id}`);
+
+  // Staff unticked "Email the client".
+  const quiet = meta.emailClient === false ? {detail: 'The client wasn’t emailed: staff chose not to'} : {};
 
   switch (event.action) {
     case 'user_registered':
@@ -78,8 +100,8 @@ export function describe(event: AuditRow): Line {
       };
     case 'refresh_reuse_detected':
       return {
-        who: null,
-        what: `A reused sign-in token was refused, so ${user} was signed out`,
+        who: onSelf ? who : (event.targetName ?? 'Someone'),
+        what: 'was signed out to be safe: an old sign-in was used again',
         icon: 'alert',
         tone: 'warning',
       };
@@ -121,66 +143,71 @@ export function describe(event: AuditRow): Line {
         tone: 'danger',
       };
     case 'appointment_created':
-      return {who, what: `created appointment #${id}`, icon: 'calendar', tone: 'brand'};
+      return {who, what: `created ${the('appointment')}`, icon: 'calendar', tone: 'brand'};
     case 'appointment_type_changed':
-      return {who, what: `changed the type of appointment #${id}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
+      return {who, what: `changed the type of ${the('appointment')}`, icon: 'calendar', detail: meta.type === 'MAGIC_SLOT' ? 'Now a Magic Slot' : meta.type === 'STANDARD' ? 'Now a standard appointment' : undefined};
     case 'appointment_deleted':
-      return {who, what: `deleted appointment #${id}`, icon: 'trash', tone: 'danger'};
+      return {who, what: `deleted ${the('appointment')}`, icon: 'trash', tone: 'danger'};
     case 'appointment_paused':
-      return {who, what: `paused bookings of appointment #${id}`, icon: 'calendar'};
+      return {who, what: `paused bookings of ${the('appointment')}`, icon: 'clock'};
     case 'appointment_resumed':
-      return {who, what: `opened bookings of appointment #${id} again`, icon: 'calendar'};
+      return {who, what: `opened bookings of ${the('appointment')} again`, icon: 'check-circle'};
     case 'appointments_publish':
       return {who, what: `published ${services} at once`, icon: 'calendar'};
     case 'appointments_draft':
       return {who, what: `moved ${services} to drafts at once`, icon: 'calendar'};
     case 'appointments_pause':
-      return {who, what: `paused bookings of ${services} at once`, icon: 'calendar'};
+      return {who, what: `paused bookings of ${services} at once`, icon: 'clock'};
     case 'appointments_resume':
-      return {who, what: `opened bookings of ${services} again at once`, icon: 'calendar'};
+      return {who, what: `opened bookings of ${services} again at once`, icon: 'check-circle'};
     case 'appointments_delete':
       return {who, what: `deleted ${services} at once`, icon: 'trash', tone: 'danger'};
+    // One that changes contacts sends no email.
     case 'automation_created':
-      return {who, what: `added booking email #${id}`, icon: 'mail', tone: 'brand'};
+      if (meta.action) return {who, what: `added ${the('contact automation')}`, icon: 'contact', tone: 'brand'};
+      return {who, what: `added ${the('booking email')}`, icon: 'mail', tone: 'brand'};
     case 'automation_on':
-      return {who, what: `turned on booking email #${id}`, icon: 'mail'};
+      if (meta.action) return {who, what: `turned on ${the('contact automation')}`, icon: 'contact'};
+      return {who, what: `turned on ${the('booking email')}`, icon: 'mail'};
     case 'automation_off':
-      return {who, what: `turned off booking email #${id}`, icon: 'mail'};
+      if (meta.action) return {who, what: `turned off ${the('contact automation')}`, icon: 'contact'};
+      return {who, what: `turned off ${the('booking email')}`, icon: 'mail'};
     case 'built_in_email_on':
     case 'built_in_email_off':
-      return {who, what: `turned ${event.action === 'built_in_email_on' ? 'on' : 'off'} the client’s “${id === 'no_show' ? 'We missed you' : 'Cancelled'}” email for every service`, icon: 'mail'};
+      return {who, what: `turned ${event.action === 'built_in_email_on' ? 'on' : 'off'} the client’s “${id === 'no_show' ? 'We missed you' : 'Cancelled'}” email for every appointment`, icon: 'mail'};
     case 'notice_address_added':
-      return {who, what: 'added a fixed address for booking emails', icon: 'mail', tone: 'brand'};
+      return {who, what: `added a shared address for booking emails${typeof meta.label === 'string' ? `, “${meta.label}”` : ''}`, icon: 'mail', tone: 'brand'};
     case 'notice_address_removed':
-      return {who, what: 'removed a fixed address for booking emails', icon: 'mail'};
+      return {who, what: 'removed a shared address for booking emails', icon: 'mail'};
     case 'automation_deleted':
-      return {who, what: `deleted booking email #${id}`, icon: 'trash', tone: 'danger'};
+      if (meta.action) return {who, what: `deleted ${the('contact automation')}`, icon: 'trash', tone: 'danger'};
+      return {who, what: `deleted ${the('booking email')}`, icon: 'trash', tone: 'danger'};
     case 'one_off_link_created':
-      return {who, what: `made a link for one client for appointment #${typeof meta.appointmentId === 'number' ? meta.appointmentId : '?'}`, icon: 'link', tone: 'brand'};
+      return {who, what: `made a link for one client${name ? ` to book “${name}”` : ''}`, icon: 'link', tone: 'brand'};
     case 'one_off_link_revoked':
-      return {who, what: `revoked the link for one client #${id}`, icon: 'link', tone: 'warning'};
+      return {who, what: `removed a link for one client${name ? ` to book “${name}”` : ''}`, icon: 'link', tone: 'warning'};
     case 'webhook_created':
-      return {who, what: `added webhook #${id}`, icon: 'link', tone: 'brand', detail: meta.client === true ? 'With the clients’ details' : undefined};
+      return {who, what: `added ${the('webhook')}`, icon: 'link', tone: 'brand', detail: meta.client === true ? 'With the clients’ details' : undefined};
     case 'webhook_updated':
-      return {who, what: `changed webhook #${id}`, icon: 'link'};
+      return {who, what: `changed ${the('webhook')}`, icon: 'link'};
     case 'webhook_on':
-      return {who, what: `turned on webhook #${id}`, icon: 'link'};
+      return {who, what: `turned on ${the('webhook')}`, icon: 'link'};
     case 'webhook_off':
-      return {who, what: `turned off webhook #${id}`, icon: 'link', tone: 'warning'};
+      return {who, what: `turned off ${the('webhook')}`, icon: 'link', tone: 'warning'};
     case 'webhook_secret_rotated':
-      return {who, what: `made a new secret for webhook #${id}`, icon: 'key'};
+      return {who, what: `made a new secret for ${the('webhook')}`, icon: 'key'};
     case 'webhook_deleted':
-      return {who, what: `deleted webhook #${id}`, icon: 'trash', tone: 'danger'};
+      return {who, what: `deleted ${the('webhook')}`, icon: 'trash', tone: 'danger'};
     case 'webhook_tested':
-      return {who, what: `sent a test to webhook #${id}`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
+      return {who, what: `sent a test to ${the('webhook')}`, icon: 'code', ...answered};
     case 'webhook_sent_again':
-      return {who, what: `sent a message to webhook #${id} again`, icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
+      return {who, what: `sent a message to ${the('webhook')} again`, icon: 'code', ...answered};
     case 'slack_on':
       return {who, what: 'turned on the Slack messages', icon: 'link'};
     case 'slack_off':
       return {who, what: 'turned off the Slack messages', icon: 'link', tone: 'warning'};
     case 'slack_tested':
-      return {who, what: 'sent a test to Slack', icon: 'code', detail: meta.ok === true ? 'Delivered' : meta.ok === false ? 'Not delivered' : undefined};
+      return {who, what: 'sent a test to Slack', icon: 'code', ...answered};
     case 'texts_on':
       return {who, what: 'turned text reminders on', icon: 'check-circle'};
     case 'texts_off':
@@ -192,146 +219,158 @@ export function describe(event: AuditRow): Line {
     case 'calendar_disconnected':
       return {who, what: meta.kind === 'LINK' ? 'disconnected a calendar link' : 'disconnected a Google calendar', icon: 'calendar', tone: 'warning'};
     case 'calendar_changed':
-      return {who, what: 'changed how a calendar is used', icon: 'calendar'};
+      return {who, what: 'changed how a calendar is used', icon: 'settings'};
     case 'calendar_cancel_stopped':
       return {who, what: 'had many calendar entries disappear at once', icon: 'calendar', tone: 'warning', detail: `${Number(meta.missing ?? 0)} entries. No booking was cancelled.`};
     case 'schedule_holidays_added':
-      return {who, what: `added public holidays to schedule #${id}`, icon: 'calendar', detail: `${Number(meta.added ?? 0)} days off`};
+      return {who, what: `added public holidays to ${the('schedule')}`, icon: 'sun', detail: `${Number(meta.added ?? 0)} days off`};
     case 'limit_group_created':
     case 'limit_group_changed':
     case 'limit_group_deleted':
-      return {who, what: `${event.action === 'limit_group_created' ? 'added' : event.action === 'limit_group_changed' ? 'changed' : 'removed'} a limit over several services`, icon: 'clock'};
+      return {who, what: `${event.action === 'limit_group_created' ? 'added' : event.action === 'limit_group_changed' ? 'changed' : 'removed'} a limit over several appointments`, icon: 'clock'};
     case 'booking_made':
-      return {who, what: `booked #${id} for a client`, icon: 'calendar-check'};
+      return {who, what: name ? `made a booking for ${name}` : `booked #${id} for a client`, icon: 'calendar-check', ...(meta.waiting === true ? {detail: 'From the waiting list'} : {})};
     case 'booking_approved':
-      return {who, what: `approved request #${id}`, icon: 'check-circle'};
+      return {who, what: `approved ${request}`, icon: 'check-circle', ...(meta.free === true ? {detail: 'Nothing to pay'} : {})};
+    case 'booking_confirmed_unpaid':
+      return {who, what: `confirmed ${booking} without payment`, icon: 'check-circle'};
+    case 'booking_pay_extended':
+      return {who, what: `gave ${client} more time to pay`, icon: 'clock'};
     case 'booking_declined':
-      return {who, what: `declined request #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `declined ${request}`, icon: 'x', tone: 'warning', ...quiet};
     case 'client_blocked':
-      return {who, what: id ? `blocked the client of booking #${id}` : 'blocked somebody from booking', icon: 'ban', tone: 'warning'};
+      return {who, what: id ? `blocked ${client} from booking` : 'blocked somebody from booking', icon: 'ban', tone: 'warning'};
     case 'client_unblocked':
       return {who, what: 'let a blocked person book again', icon: 'check-circle'};
     case 'booking_moved':
-      return {who, what: `moved booking #${id} to another time`, icon: 'calendar'};
+      return {who, what: `moved ${booking} to another time`, icon: 'clock'};
     case 'booking_handed_over':
-      return {who, what: `handed booking #${id} to another host`, icon: 'users'};
+      return {who, what: `handed ${booking} to another host`, icon: 'users'};
     case 'booking_cancelled':
-      return {who, what: `cancelled booking #${id}`, icon: 'x', tone: 'warning'};
+      // Entries deleted in the host's own calendar.
+      if (meta.via === 'calendar') return {who, what: meta.bookings === 1 ? `cancelled ${booking}` : `cancelled ${many}`, icon: 'x', tone: 'warning', detail: 'Deleted in their calendar'};
+      return {who, what: `cancelled ${booking}`, icon: 'x', tone: 'warning', ...quiet};
     case 'booking_no_show':
-      return {who, what: `marked booking #${id} as a no-show`, icon: 'user-x', tone: 'warning'};
+      return {who, what: `marked ${booking} as a no-show`, icon: 'user-x', tone: 'warning'};
     case 'booking_note_saved':
-      return {who, what: meta.length === 0 ? `cleared the note on booking #${id}` : `wrote a note on booking #${id}`, icon: 'pencil'};
+      return {who, what: meta.length === 0 ? `cleared the note on ${booking}` : `wrote a note on ${booking}`, icon: 'pencil'};
     case 'booking_refunded':
-      return {who, what: `marked booking #${id} as refunded`, icon: 'credit-card'};
+      return {who, what: `marked ${booking} as refunded`, icon: 'credit-card'};
     case 'booking_paid':
-      return {who, what: `marked booking #${id} as paid at the location`, icon: 'credit-card'};
+      return {who, what: `marked ${booking} as paid at the location`, icon: 'credit-card'};
     case 'booking_not_paid':
-      return {who, what: `took back that booking #${id} was paid`, icon: 'credit-card'};
+      return {who, what: `took back that ${booking} was paid`, icon: 'credit-card'};
     case 'pay_link_created':
-      return {who, what: `made payment link #${id}`, icon: 'link'};
+      return {who, what: `made ${the('payment link')}`, icon: 'link'};
     case 'pay_link_stopped':
-      return {who, what: `stopped payment link #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `stopped ${the('payment link')}`, icon: 'x', tone: 'warning'};
     case 'pay_link_opened':
-      return {who, what: `turned payment link #${id} on again`, icon: 'link'};
+      return {who, what: `turned ${the('payment link')} on again`, icon: 'link'};
     case 'pay_link_sent':
-      return {who, what: `emailed payment link #${id} to its client`, icon: 'mail'};
+      return {who, what: `emailed ${the('payment link')} to its client`, icon: 'mail'};
     case 'package_created':
-      return {who, what: `made package #${id}`, icon: 'plus'};
+      return {who, what: `made ${the('package')}`, icon: 'plus'};
     case 'package_edited':
-      return {who, what: `changed package #${id}`, icon: 'pencil'};
+      return {who, what: `changed ${the('package')}`, icon: 'pencil'};
     case 'package_corrected':
-      return {who, what: `corrected the visits of a client’s package (#${id})`, icon: 'pencil'};
+      return {who, what: `corrected the visits of a client’s ${the('package')}`, icon: 'pencil'};
+    case 'membership_corrected':
+      return {who, what: 'corrected the included visits of a client’s membership', icon: 'pencil'};
     case 'coupon_created':
-      return {who, what: `made coupon #${id}`, icon: 'plus'};
+      return {who, what: `made ${the('coupon')}`, icon: 'plus'};
     case 'coupon_stopped':
-      return {who, what: `stopped coupon #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `stopped ${the('coupon')}`, icon: 'x', tone: 'warning'};
     case 'sale_refunded':
-      return {who, what: `marked payment #${id} as refunded`, icon: 'credit-card'};
+      return {who, what: `marked ${the('payment')} as refunded`, icon: 'credit-card'};
     case 'booking_email_changed':
-      return {who, what: `changed the client’s email on booking #${id}`, icon: 'mail'};
+      return {who, what: `changed the email address of ${client}`, icon: 'mail'};
     case 'booking_attended':
-      return {who, what: `undid the no-show on booking #${id}`, icon: 'check-circle'};
+      return {who, what: `undid the no-show on ${booking}`, icon: 'check-circle'};
     case 'booking_message_sent':
-      return {who, what: `emailed the client of booking #${id}`, icon: 'mail'};
+      return {who, what: `emailed ${client}`, icon: 'mail'};
     case 'booking_move_asked':
-      return {who, what: `asked the client of booking #${id} to choose a new time`, icon: 'calendar'};
+      return {who, what: `asked ${client} to choose a new time`, icon: 'clock'};
     case 'booking_guests_changed':
-      return {who, what: `changed the guests of booking #${id}`, icon: 'users'};
+      return {who, what: `changed the guests of ${booking}`, icon: 'users'};
     case 'booking_guest_no_show':
-      return {who, what: `marked that a guest of booking #${id} didn’t come`, icon: 'user-x'};
+      return {who, what: `marked that a guest of ${booking} didn’t come`, icon: 'user-x'};
     case 'booking_guest_came':
-      return {who, what: `took back that a guest of booking #${id} didn’t come`, icon: 'users'};
+      return {who, what: `took back that a guest of ${booking} didn’t come`, icon: 'users'};
     case 'booking_host_no_show':
-      return {who, what: `marked that the host of booking #${id} didn’t come`, icon: 'user-x'};
+      return {who, what: `marked that the host of ${booking} didn’t come`, icon: 'user-x'};
     case 'booking_host_came':
-      return {who, what: `took back that the host of booking #${id} didn’t come`, icon: 'users'};
+      return {who, what: `took back that the host of ${booking} didn’t come`, icon: 'users'};
     case 'bookings_cancel':
-      return {who, what: `cancelled ${many} at once`, icon: 'x'};
+      return {who, what: `cancelled ${many} at once`, icon: 'x', ...quiet};
     case 'bookings_no_show':
       return {who, what: `marked ${many} as no-shows at once`, icon: 'user-x'};
     case 'bookings_approve':
       return {who, what: `approved ${many} at once`, icon: 'check'};
     case 'bookings_decline':
-      return {who, what: `declined ${many} at once`, icon: 'x'};
+      return {who, what: `declined ${many} at once`, icon: 'x', ...quiet};
     case 'booking_place_changed':
-      return {who, what: `changed where booking #${id} meets`, icon: 'pencil'};
+      return {who, what: `changed where ${booking} meets`, icon: 'pencil'};
     case 'booking_places_changed':
-      return {who, what: `moved the bookings of service #${id} to its new address, number or link`, icon: 'pencil'};
+      return {who, what: `moved the bookings of ${the('appointment')} to its new address, number or link`, icon: 'pencil'};
     case 'booking_recording_saved':
-      return {who, what: `saved the recording of booking #${id}`, icon: 'video'};
+      return {who, what: `saved the recording of ${booking}`, icon: 'video'};
+    case 'booking_recording_shared':
+      return {who, what: `let ${client} watch the recording of their booking`, icon: 'video'};
+    case 'booking_recording_unshared':
+      return {who, what: `kept the recording of ${booking} for staff only`, icon: 'video'};
     case 'booking_session_cancelled':
-      return {who, what: `cancelled the whole group session of booking #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `cancelled the whole group session of ${booking}`, icon: 'x', tone: 'warning', ...quiet};
     case 'booking_set_cancelled':
-      return {who, what: `cancelled what was left of the bookings made with #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `cancelled what was left of the visits booked together with ${name ? `${name}’s` : `booking #${id}`}`, icon: 'x', tone: 'warning', ...quiet};
     case 'booking_link_resent':
-      return {who, what: `sent the client the link to booking #${id} again`, icon: 'mail'};
+      return {who, what: `sent ${client} the link to their booking again`, icon: 'mail'};
     case 'contact_erased':
       return {who, what: 'erased a client’s details', icon: 'trash', tone: 'warning', detail: typeof meta.bookings === 'number' ? `${meta.bookings} booking${meta.bookings === 1 ? '' : 's'}` : undefined};
     case 'contact_added':
-      return {who, what: `added contact #${id}`, icon: 'user-plus'};
+      return {who, what: `added ${contact} to the contacts`, icon: 'user-plus'};
     case 'contact_edited':
-      return {who, what: `edited contact #${id}`, icon: 'pencil'};
+      return {who, what: `edited the details of ${contact}`, icon: 'pencil'};
     case 'contact_listed':
-      if (typeof meta.people === 'number') return {who, what: `put ${meta.people === 1 ? '1 contact' : `${meta.people} contacts`} on a list`, icon: 'list'};
-      return {who, what: `${meta.on ? 'put' : 'took'} contact #${id} ${meta.on ? 'on' : 'off'} a list`, icon: 'list'};
+      if (typeof meta.people === 'number') return {who, what: `${meta.on === false ? 'took' : 'put'} ${meta.people === 1 ? '1 contact' : `${meta.people} contacts`} ${meta.on === false ? 'off' : 'on'} a list`, icon: 'list'};
+      return {who, what: `${meta.on ? 'put' : 'took'} ${contact} ${meta.on ? 'on' : 'off'} a list`, icon: 'list'};
     case 'contact_note_added':
-      return {who, what: `wrote a note about contact #${id}`, icon: 'pencil'};
+      return {who, what: `wrote a note about ${contact}`, icon: 'pencil'};
     case 'contact_note_deleted':
-      return {who, what: `deleted a note about contact #${id}`, icon: 'trash'};
+      return {who, what: `deleted a note about ${contact}`, icon: 'trash'};
     case 'contacts_imported':
       return {who, what: 'imported contacts', icon: 'download', detail: `${Number(meta.added ?? 0)} new, ${Number(meta.updated ?? 0)} updated`};
     case 'contact_setup_changed':
       return {who, what: meta.part === 'deals' ? `turned deals ${meta.on ? 'on' : 'off'}` : `changed the contact ${meta.part === 'fields' ? 'fields' : meta.part === 'lists' ? 'lists' : 'deal stages'}`, icon: 'settings'};
     case 'deal_added':
-      return {who, what: `added deal #${id}`, icon: 'briefcase'};
+      return {who, what: `added ${the('deal')}`, icon: 'briefcase'};
     case 'deal_edited':
-      return {who, what: `edited deal #${id}`, icon: 'pencil'};
+      return {who, what: `edited ${the('deal')}`, icon: 'pencil'};
     case 'deal_moved':
-      return {who, what: `moved deal #${id} to another stage`, icon: 'briefcase'};
+      return {who, what: `moved ${the('deal')} to another stage`, icon: 'briefcase'};
     case 'contacts_emailed':
       return {who, what: `emailed ${meta.people === 1 ? '1 contact' : `${Number(meta.people ?? 0).toLocaleString()} contacts`}`, icon: 'mail', tone: 'brand'};
     case 'contact_message_saved':
-      return {who, what: `saved automatic email #${id} to contacts`, icon: 'mail'};
+      return {who, what: `saved the automatic email ${name ? `“${name}”` : `#${id}`} to contacts`, icon: 'mail'};
     case 'contact_message_deleted':
-      return {who, what: `deleted automatic email #${id} to contacts`, icon: 'trash'};
+      return {who, what: `deleted the automatic email #${id} to contacts`, icon: 'trash'};
     case 'contact_news_stopped':
       return {who, what: 'stopped news emails to a contact who asked for it', icon: 'mail'};
     case 'deal_deleted':
-      return {who, what: `deleted deal #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('deal')}`, icon: 'trash'};
     case 'signed_in_with_password':
       return {who, what: 'signed in', icon: 'user'};
     case 'sign_in_failed':
       return {who: null, what: `A sign-in failed for ${user}`, icon: 'lock', tone: 'warning'};
     case 'email_change_cancelled':
-      return {who, what: 'cancelled the change of their email', icon: 'mail'};
+      return {who: null, what: `The change of ${user}’s email was cancelled`, icon: 'mail'};
     case 'host_profile_changed':
-      return {who, what: `changed the page of ${user}`, icon: 'user'};
+      return {who, what: onSelf ? 'changed their own page' : `changed the page of ${user}`, icon: 'user'};
     case 'group_created':
-      return {who, what: `made team #${id}`, icon: 'users'};
+      return {who, what: `made ${the('team')}`, icon: 'users'};
     case 'group_changed':
-      return {who, what: `changed team #${id}`, icon: 'users'};
+      return {who, what: `changed ${the('team')}`, icon: 'users'};
     case 'group_deleted':
-      return {who, what: `deleted team #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('team')}`, icon: 'trash'};
     case 'host_tag_created':
       return {who, what: `added a skill or language${named}`, icon: 'user'};
     case 'host_tag_changed':
@@ -339,85 +378,87 @@ export function describe(event: AuditRow): Line {
     case 'host_tag_deleted':
       return {who, what: 'deleted a skill or language', icon: 'trash'};
     case 'appointment_pool_changed':
-      return {who, what: `changed the hosts of appointment #${id}`, icon: 'users'};
+      return {who, what: `changed the hosts of ${the('appointment')}`, icon: 'users'};
     case 'appointment_match_changed':
-      return {who, what: `${meta.on ? 'turned on' : 'turned off'} matching clients to hosts for appointment #${id}`, icon: 'users'};
+      return {who, what: `${meta.on ? 'turned on' : 'turned off'} matching clients to hosts for ${the('appointment')}`, icon: 'users'};
     case 'template_shared':
-      return {who, what: `shared template #${id} with hosts`, icon: 'copy'};
+      return {who, what: `shared ${the('template')} with hosts`, icon: 'copy'};
     case 'template_changed':
-      return {who, what: `changed template #${id} and its copies`, icon: 'copy'};
+      return {who, what: `changed ${the('template')} and its copies`, icon: 'copy'};
     case 'template_deleted':
-      return {who, what: `deleted template #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('template')}`, icon: 'trash'};
     case 'schedule_created':
-      return {who, what: `made schedule #${id}`, icon: 'clock'};
+      return {who, what: `made ${the('schedule')}`, icon: 'clock'};
     case 'schedule_deleted':
-      return {who, what: `deleted schedule #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('schedule')}`, icon: 'trash'};
     case 'host_limits_changed':
-      return {who, what: `changed how much ${user} can be booked`, icon: 'clock'};
+      return {who, what: `changed how much ${onSelf ? 'they' : user} can be booked`, icon: 'clock'};
     case 'translation_changed':
-      return {who, what: `changed the ${typeof meta.language === 'string' ? `${meta.language} ` : ''}words clients read`, icon: 'pencil'};
+      return {who, what: `changed the ${typeof meta.language === 'string' ? `${languageName(meta.language)} ` : ''}words clients read`, icon: 'pencil'};
     case 'routing_form_created':
-      return {who, what: `made form #${id}`, icon: 'list'};
+      return {who, what: `made ${the('form')}`, icon: 'list'};
     case 'routing_form_changed':
-      return {who, what: `changed form #${id}`, icon: 'list'};
+      return {who, what: `changed ${the('form')}`, icon: 'list'};
     case 'routing_form_deleted':
-      return {who, what: `deleted form #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('form')}`, icon: 'trash'};
     case 'connect_answered':
-      return {who, what: `answered a client who wanted to talk now (booking #${id})`, icon: 'video'};
+      return {who, what: `answered a client who wanted to talk now${name ? `: ${name}` : ''}`, icon: 'video'};
     case 'waiting_removed':
-      return {who, what: `took somebody off the waiting list of appointment #${id}`, icon: 'x'};
+      return {who, what: `took somebody off the waiting list of ${the('appointment')}`, icon: 'x'};
     case 'room_started':
-      return {who, what: 'started a meeting room', icon: 'video'};
+      return {who, what: `started ${name ? `the meeting room “${name}”` : 'a meeting room'}`, icon: 'video'};
     case 'room_ended':
-      return {who, what: 'ended a meeting room', icon: 'video'};
+      return {who, what: `ended ${name ? `the meeting room “${name}”` : 'a meeting room'}`, icon: 'video'};
     case 'poll_created':
-      return {who, what: `made poll #${id}`, icon: 'calendar'};
+      return {who, what: `made ${the('poll')}`, icon: 'list'};
+    case 'poll_changed':
+      return {who, what: `changed ${the('poll')}`, icon: 'pencil'};
     case 'poll_closed':
-      return {who, what: `closed poll #${id}`, icon: 'calendar'};
+      return {who, what: `closed ${the('poll')}`, icon: 'lock'};
     case 'poll_opened':
-      return {who, what: `opened poll #${id} again`, icon: 'calendar'};
+      return {who, what: `opened ${the('poll')} again`, icon: 'list'};
     case 'poll_chosen':
-      return meta.auto === true ? {who: null, what: `The best time of poll #${id} was booked by itself`, icon: 'calendar-check'} : {who, what: `chose the time of poll #${id}`, icon: 'calendar-check'};
+      return meta.auto === true ? {who: null, what: `The best time of ${the('poll')} was booked by itself`, icon: 'calendar-check'} : {who, what: `chose the time of ${the('poll')}`, icon: 'calendar-check'};
     case 'poll_answer_removed':
-      return {who, what: `removed an answer from poll #${id}`, icon: 'x'};
+      return {who, what: `removed an answer from ${the('poll')}`, icon: 'x'};
     case 'poll_deleted':
-      return {who, what: `deleted poll #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('poll')}`, icon: 'trash'};
     case 'event_created':
-      return {who, what: `made event #${id}`, icon: 'calendar'};
+      return {who, what: `made ${the('event')}`, icon: 'calendar'};
     case 'event_changed':
-      return {who, what: `changed event #${id}`, icon: 'calendar'};
+      return {who, what: `changed ${the('event')}`, icon: 'pencil'};
     case 'event_cancelled':
-      return {who, what: `cancelled event #${id}`, icon: 'x', tone: 'warning'};
+      return {who, what: `cancelled ${the('event')}`, icon: 'x', tone: 'warning'};
     case 'event_deleted':
-      return {who, what: `deleted event #${id}`, icon: 'trash'};
+      return {who, what: `deleted ${the('event')}`, icon: 'trash'};
     case 'event_checked_in':
-      return {who, what: `checked in a ticket of event #${id}`, icon: 'check-circle'};
+      return {who, what: `checked in a ticket of ${the('event')}`, icon: 'check-circle'};
     case 'event_arrival_changed':
-      return {who, what: `${meta.arrived ? 'marked somebody as arrived' : 'took back that somebody arrived'} at event #${id}`, icon: 'check-circle'};
+      return {who, what: `${meta.arrived ? 'marked somebody as arrived' : 'took back that somebody arrived'} at ${the('event')}`, icon: 'check-circle'};
     case 'event_ticket_sent':
-      return {who, what: `sent a ticket of event #${id} again`, icon: 'mail'};
+      return {who, what: `sent a ticket of ${the('event')} again`, icon: 'mail'};
     case 'event_ticket_cancelled':
-      return {who, what: `cancelled a ticket of event #${id}`, icon: 'x'};
+      return {who, what: `cancelled a ticket of ${the('event')}`, icon: 'x'};
     case 'event_room_opened':
-      return {who, what: `opened the online room of event #${id}`, icon: 'video'};
+      return {who, what: `opened the online room of ${the('event')}`, icon: 'video'};
     case 'payments_provider_changed':
-      return {who, what: 'changed how the site is paid', icon: 'credit-card', tone: 'warning', detail: typeof meta.provider === 'string' ? `Now ${meta.provider}` : undefined};
+      return {who, what: 'changed how the site is paid', icon: 'credit-card', tone: 'warning', detail: typeof meta.provider === 'string' ? `Now ${PROVIDERS[meta.provider] ?? 'the built-in payments'}` : undefined};
     case 'payments_price_created':
-      return {who, what: `added price #${id}`, icon: 'credit-card'};
+      return {who, what: `added ${the('price')}`, icon: 'credit-card'};
     case 'payments_price_archived':
-      return {who, what: `stopped selling price #${id}`, icon: 'credit-card'};
+      return {who, what: `stopped selling ${the('price')}`, icon: 'credit-card'};
     case 'booking_export_made':
       return {who, what: `made a file of ${files}`, icon: 'download', tone: 'warning', detail: rowsText};
     case 'booking_export_downloaded':
       return {who, what: `downloaded a file of ${files}`, icon: 'download', tone: 'warning', detail: rowsText};
     case 'routing_history_exported':
-      return {who, what: `downloaded the answers of form #${id}`, icon: 'download', tone: 'warning', detail: rowsText};
+      return {who, what: `downloaded the answers of ${the('form')}`, icon: 'download', tone: 'warning', detail: rowsText};
     case 'api_key_created':
-      return {who, what: `made API key #${id}`, icon: 'key'};
+      return {who, what: `made API key “${key}”`, icon: 'key'};
     case 'api_key_deleted':
-      return {who, what: `deleted API key #${id}`, icon: 'key'};
+      return {who, what: `removed API key “${key}”`, icon: 'trash', tone: 'danger'};
     case 'api_key_used':
-      return {who, what: `used API key #${id}`, icon: 'key'};
+      return {who, what: `${KEY_DID[String(meta.did)] ?? 'made a change'} with API key “${key}”`, icon: 'key'};
     case 'role_invite_created':
       return {who, what: `invited someone to ${role}`, icon: 'mail'};
     case 'role_invite_accepted':
@@ -428,11 +469,18 @@ export function describe(event: AuditRow): Line {
       return {
         who,
         what:
-          event.action.replaceAll('_', ' ') + (event.target ? ` (${event.target})` : ''),
+          event.action.replaceAll('_', ' '),
         icon: 'activity',
       };
   }
 }
+
+/** What `api_key_used` keeps in `meta.did` (src/server/public-api/operations.ts). */
+const KEY_DID: Record<string, string> = {book: 'booked', move: 'moved a booking', cancel: 'cancelled a booking', no_show: 'marked a no-show', erase: 'erased a client’s details'};
+
+const PROVIDERS: Record<string, string> = {ezypay: 'Ezypay', stripe: 'Stripe', paypal: 'PayPal'};
+
+const languageName = (code: string) => new Intl.DisplayNames(['en'], {type: 'language'}).of(code) ?? code;
 
 const splitTarget = (target: string): [string, string] => {
   const at = target.indexOf(':');

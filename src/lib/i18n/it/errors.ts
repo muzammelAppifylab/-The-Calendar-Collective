@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'Il suo account non ha un abbonamento attivo per questo. Prenoti al prezzo normale.',
   'err.member.notIncluded': 'Il suo abbonamento non comprende questo. Prenoti al prezzo normale.',
   'err.member.used': 'Ha usato tutti gli appuntamenti compresi nel suo abbonamento fino al rinnovo. Prenoti al prezzo normale.',
+  'err.member.ends': 'Il suo abbonamento è valido fino al giorno {date}. Scelga un orario precedente o prenoti al prezzo normale.',
+  'err.member.endsOnly': 'È riservato agli abbonati, e il suo abbonamento è valido fino al giorno {date}. Scelga un orario precedente.',
+  'err.member.endsMove': 'Il suo abbonamento è valido fino al giorno {date} e questo appuntamento vi è compreso. Scelga un orario precedente.',
+  'err.member.have': 'Ha già questo abbonamento.',
   'err.signInList': 'Acceda o crei un account per entrare in lista d’attesa.',
 
   'err.notAvailable': 'Questo orario non è disponibile. Ne scelga un altro.',

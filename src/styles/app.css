@@ -248,7 +248,12 @@ main.app-gate {
   white-space: nowrap;
 }
 
-/* One flat list: no group headings or dividers. */
+/* Groups of screens: a little space between them, no headings or dividers. */
+.app-nav-groups {
+  display: grid;
+  gap: 0.875rem;
+}
+
 .app-nav {
   display: grid;
   gap: 2px;
@@ -291,73 +296,16 @@ main.app-gate {
   outline-offset: -2px;
 }
 
-.app-nav-badge {
-  margin-inline-start: auto;
-  padding: 0 6px;
-  border-radius: 999px;
-  background: var(--hover);
-  color: var(--muted);
-  font-size: 0.7rem;
-  font-weight: 600;
-}
-
 .app-sidebar-foot {
   margin-top: auto;
   display: grid;
   gap: 0.75rem;
 }
 
-/* "Your account", pinned above the website card, split from the main nav by a hairline. */
+/* The visitor's own things, pinned to the bottom, split from the main nav by a hairline. */
 .app-nav-foot {
   padding-top: 0.75rem;
   border-top: 1px solid var(--line);
-}
-
-/* A small card at the foot of the sidebar (Zapier's plan card): the way back to the website. */
-.app-site-card {
-  display: grid;
-  gap: 0.25rem;
-  padding: 0.875rem;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--surface);
-}
-
-.app-site-card-title {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
-.app-site-card-text {
-  margin: 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.app-site-card-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  justify-self: start;
-  margin-top: 0.25rem;
-  color: var(--accent-text);
-  font-size: 0.85rem;
-  font-weight: 600;
-  text-decoration: none;
-  border-radius: var(--radius-xs);
-}
-
-.app-site-card-link:hover {
-  text-decoration: underline;
-}
-
-.app-site-card-link:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
 }
 
 .app-main {
@@ -404,10 +352,6 @@ main.app-gate {
   max-width: 1320px;
   margin-inline: auto;
   padding: 2rem 2rem 3.5rem;
-}
-
-.app-content-wide {
-  max-width: none;
 }
 
 .app-scrim {
@@ -460,10 +404,11 @@ main.app-gate {
 
   .app-sidebar {
     position: fixed;
-    inset: 0 auto 0 0;
+    /* Under the top bar: the button that opened it stays in sight, and closes it. */
+    inset: var(--topbar-h) auto 0 0;
     z-index: 40;
     width: min(280px, 86vw);
-    height: 100vh;
+    height: auto;
     transform: translateX(-100%);
     visibility: hidden;
     transition:
@@ -475,12 +420,16 @@ main.app-gate {
   .app-shell[data-nav-open] .app-sidebar {
     transform: none;
     visibility: visible;
+    /* Visible at once, so focus can start in it. */
+    transition:
+      transform 0.2s ease,
+      visibility 0s;
   }
 
   .app-shell[data-nav-open] .app-scrim {
     display: block;
     position: fixed;
-    inset: 0;
+    inset: var(--topbar-h) 0 0;
     z-index: 30;
     background: var(--overlay);
     border: 0;
@@ -489,6 +438,10 @@ main.app-gate {
 
   .app-menu-button {
     display: inline-flex;
+  }
+
+  .app-nav-link {
+    min-height: 44px;
   }
 
   .app-viewer-name {
@@ -505,7 +458,8 @@ main.app-gate {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-sidebar {
+  .app-shell .app-sidebar,
+  .app-shell[data-nav-open] .app-sidebar {
     transition: none;
   }
 }
@@ -523,7 +477,9 @@ main.app-gate {
 .connect-bar {
   display: grid;
   gap: 0.75rem;
-  margin-bottom: 1.25rem;
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto 1.25rem;
 }
 
 .app-page {
@@ -533,24 +489,22 @@ main.app-gate {
   gap: 1.25rem;
   align-content: start;
   width: 100%;
+  /* The same width, so the same left and right edge, on every screen. */
+  max-width: 1240px;
   margin-inline: auto;
 }
 
-/* Narrower centered containers: settings and form screens (narrow), lists that read
-   better without very long rows (medium). The default width suits tables and the overview. */
-.app-page-narrow {
+/* A form screen: its cards are narrower, but start at the same left edge as every other screen. */
+.app-page-narrow > * {
+  width: 100%;
   max-width: 880px;
-}
-
-.app-page-medium {
-  max-width: 1160px;
 }
 
 .page-header {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 1rem;
+  gap: 0.75rem 1.5rem;
   flex-wrap: wrap;
   margin-bottom: 0.25rem;
 }
@@ -567,11 +521,18 @@ main.app-gate {
 .page-header p {
   margin: 0.35rem 0 0;
   color: var(--muted);
-  max-width: 62ch;
+  max-width: 78ch;
+}
+
+/* The text gives way first, so the buttons stay beside the title. */
+.page-header-text {
+  flex: 1 1 20rem;
+  min-width: 0;
 }
 
 .page-header-actions {
   display: flex;
+  align-items: center;
   gap: 0.5rem;
   flex-wrap: wrap;
 }
@@ -710,6 +671,11 @@ main.app-gate {
   padding: 1rem 1.25rem 0;
 }
 
+/* A card that is only its head. */
+.card-panel > .card-head:last-child {
+  padding-bottom: 1.25rem;
+}
+
 .card-head h3 {
   margin: 0;
   font-size: 1rem;
@@ -730,6 +696,11 @@ main.app-gate {
 
 @media (max-width: 560px) {
   .card-head {
+    flex-wrap: wrap;
+  }
+
+  .card-actions {
+    flex: 0 1 auto;
     flex-wrap: wrap;
   }
 }
@@ -1362,6 +1333,19 @@ main.app-gate {
   fill: var(--accent-hover);
 }
 
+.bar-chart-value {
+  fill: var(--ink);
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 560px) {
+  .bar-chart-value {
+    font-size: 0.65rem;
+  }
+}
+
 .bar-chart-labels {
   display: grid;
   grid-auto-columns: minmax(0, 1fr);
@@ -1734,8 +1718,7 @@ legend > .field-label-row {
 }
 
 /* A select outside a Field (a toolbar filter). */
-.toolbar .select select,
-.analytics-filter .select select {
+.toolbar .select select {
   min-height: 40px;
   padding: 0.5rem 2.25rem 0.5rem 0.75rem;
   border: 1px solid var(--field-border);
@@ -1773,8 +1756,7 @@ legend > .field-label-row {
 }
 
 .search-input input:focus-visible,
-.toolbar .select select:focus-visible,
-.analytics-filter .select select:focus-visible {
+.toolbar .select select:focus-visible {
   outline: none;
   border-color: var(--accent);
   box-shadow: var(--focus-ring);
@@ -2223,6 +2205,7 @@ legend > .field-label-row {
 
 .drawer {
   height: 100vh;
+  height: 100dvh;
   width: min(100%, 520px);
   margin: 0 0 0 auto;
 }
@@ -2279,12 +2262,23 @@ legend > .field-label-row {
 
 .toasts {
   position: fixed;
-  right: 1.25rem;
-  bottom: 1.25rem;
+  /* A popover (over an open drawer): none of the browser's own box. */
+  inset: auto 1.25rem 1.25rem auto;
   z-index: 60;
   display: grid;
   gap: 0.5rem;
   width: min(380px, calc(100vw - 2rem));
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  overflow: visible;
+}
+
+/* Clear of an open drawer's or dialog's buttons. */
+:root:has(dialog[open]) .toasts {
+  bottom: 5.25rem;
 }
 
 .toast {
@@ -2331,6 +2325,22 @@ legend > .field-label-row {
     left: 1rem;
     bottom: 1rem;
     width: auto;
+  }
+}
+
+/* On a phone every small button and menu row is easy to hit. */
+@media (max-width: 720px) {
+  .app-body .button.button-sm {
+    min-height: 40px;
+  }
+
+  .button-sm.icon-button {
+    min-width: 40px;
+  }
+
+  .menu .menu-item,
+  .segmented .segment {
+    min-height: 40px;
   }
 }
 
@@ -2761,15 +2771,6 @@ legend > .field-label-row {
 }
 
 /* screens: users, roles, activity */
-.screen-users .users-search {
-  flex: 1 1 320px;
-  max-width: 420px;
-}
-
-.screen-users .users-search .search-input {
-  min-width: 0;
-}
-
 .screen-users .users-person {
   display: inline-flex;
   align-items: center;
@@ -2793,20 +2794,11 @@ legend > .field-label-row {
   margin: 0;
 }
 
-.screen-roles .roles-description {
-  color: var(--ink);
-}
-
 .screen-activity .list-row-title strong {
   font-weight: 600;
 }
 
 @media (max-width: 720px) {
-  .screen-users .users-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
-
   .screen-activity .list-row {
     align-items: flex-start;
   }
@@ -2859,38 +2851,6 @@ legend > .field-label-row {
 }
 
 /* ---- Appointments list: one bordered list of rows (MOBBIN-REFERENCES §3) ---- */
-.screen-appointments .appt-search .search-input {
-  min-width: min(20rem, 100%);
-}
-
-.screen-appointments .appt-filters .select select {
-  max-width: 14rem;
-  text-overflow: ellipsis;
-}
-
-@media (max-width: 720px) {
-  /* Two filters a row, the status above them and the search below. */
-  .screen-appointments .appt-filters {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-
-  .screen-appointments .appt-filters .segmented {
-    grid-column: 1 / -1;
-    justify-self: start;
-  }
-
-  .screen-appointments .appt-filters .select select {
-    width: 100%;
-    max-width: none;
-  }
-
-  .screen-appointments .appt-search {
-    width: 100%;
-  }
-}
-
 .screen-appointments .appt-list {
   margin: 0;
   padding: 0;
@@ -3628,10 +3588,6 @@ legend > .field-label-row {
   font-variant-numeric: tabular-nums;
 }
 
-.screen-bookings .bk-paid.is-free {
-  color: var(--muted);
-}
-
 .screen-bookings .bk-actions {
   display: flex;
   align-items: center;
@@ -3788,6 +3744,13 @@ legend > .field-label-row {
   display: block;
 }
 
+/* An empty list in a card, in one line under the card's title. */
+.card-empty {
+  margin: 0;
+  padding: 0 1.25rem 1.25rem;
+  color: var(--muted);
+}
+
 /* ---- Why can't people book this time? ---- */
 .why-list {
   display: grid;
@@ -3889,12 +3852,6 @@ legend > .field-label-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
-}
-
-/* ---- Users: what hosts speak or know, under the teams ---- */
-.screen-users .panel-title {
-  margin: var(--space-6) 0 0;
-  font-size: 1.05rem;
 }
 
 /* ---- A round robin matched to its clients ---- */
@@ -4021,4 +3978,139 @@ legend > .field-label-row {
 
 .texts-to-write .field-hint {
   white-space: pre-line;
+}
+
+/* ---- The line above every list (ui/toolbar.tsx): search, filters | select, export, view ---- */
+.list-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-width: 0;
+}
+
+.list-bar-start,
+.list-bar-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.list-bar-start {
+  flex: 1 1 auto;
+}
+
+.list-bar-end {
+  flex: none;
+  justify-content: flex-end;
+}
+
+.list-search {
+  flex: 0 1 17rem;
+  min-width: 12rem;
+}
+
+.list-search .search-input {
+  min-width: 0;
+}
+
+.list-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 40px;
+  padding-inline-start: 0.75rem;
+  border: 1px solid var(--field-border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.list-filter:hover {
+  border-color: var(--ink);
+}
+
+.list-filter:focus-within {
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+
+.list-filter-icon {
+  flex: none;
+  color: var(--subtle);
+}
+
+.list-filter-label {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.list-filter .select {
+  min-width: 0;
+}
+
+.list-filter .select select {
+  width: 100%;
+  max-width: 13rem;
+  min-height: 38px;
+  padding: 0 2.25rem 0 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.list-filter .select select:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.list-bar-clear {
+  padding-inline: var(--space-2);
+  font-size: 0.875rem;
+}
+
+.cell-blank {
+  color: var(--subtle);
+}
+
+@media (max-width: 1100px) {
+  .list-bar {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 720px) {
+  .list-bar-start,
+  .list-bar-end,
+  .list-search {
+    flex: 1 1 100%;
+  }
+
+  .list-bar-end {
+    justify-content: space-between;
+  }
+
+  .list-filter {
+    flex: 1 1 100%;
+  }
+
+  .list-filter .select {
+    flex: 1 1 auto;
+  }
+
+  .list-filter .select select {
+    max-width: none;
+  }
 }

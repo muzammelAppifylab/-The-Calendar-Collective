@@ -3,20 +3,18 @@ import {validator} from 'hono/validator';
 
 import {type Audience, type AutoMessage, type CampaignItem, type CampaignStatus, MOMENTS, type Moment, NEWS_LIMITS as L, newsProblem, newsTextProblem} from '../../lib/news';
 import {audit} from '../../platform/auth';
-import {SiteKeyMissing} from '../../platform/api';
 import {background} from '../../platform/auth/kit';
-import {sha256Hex} from '../../platform/auth/encoding';
-import {previewEmail, sendEmail} from '../../platform/email';
+import {previewEmail} from '../../platform/email';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
-import {baseUrl} from '../booking-notices';
 import {type AudienceInput, countAudience, kickCampaign, newsContent, startCampaign} from '../campaigns';
-import {filled} from '../email-values';
 import {stopYes} from '../consents';
 import {handleOf} from '../contact-queries';
 import {contactScope, findPerson, type Handle} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
 import {myAddress} from '../owner-address';
 import {PERMISSIONS} from '../permissions';
+import {NO_ADDRESS, noKey, NOT_CONNECTED, sendTest} from '../test-email';
+import {overLimit, tooMany} from './bookings';
 
 /**
  * Emails › News (src/server/campaigns.ts): one email to many contacts, and the automatic ones. Only people with a saved
@@ -159,7 +157,8 @@ export const contactEmailRoutes = new Hono()
   .post('/emails/preview', textBody, withViewer, requireAuth, manage, emails, async c => {
     const {subject, body} = c.req.valid('json');
     const {stream: _, ...content} = newsContent(subject, body, 'contact-news-preview');
-    const answer = await previewEmail(c.req.url, {...content, variables: {first_name: 'Maria'}});
+    const answer = await previewEmail(c.req.url, {...content, variables: {first_name: 'Maria'}}).catch(noKey);
+    if (!answer) return c.json(problem('not_connected', NOT_CONNECTED), 503);
     if (!answer.ok) {
       const busy = answer.problem === 'try_later';
       return c.json(problem(busy ? 'try_later' : 'preview_failed', busy ? 'The preview is busy. Try again in a minute.' : 'This email can’t be previewed. Check its text.'), busy ? 503 : 422);
@@ -172,22 +171,12 @@ export const contactEmailRoutes = new Hono()
     const {subject, body} = c.req.valid('json');
     const me = c.var.viewer;
     const mine = await myAddress(c.var.db, me);
-    if (!mine) return c.json(problem('no_address', 'Add the owner’s email in Booking settings first: your account has none here.'), 409);
-    try {
-      const sent = await sendEmail(baseUrl(), {
-        ...newsContent(subject, body, 'contact-news-test'),
-        to: mine,
-        variables: filled({first_name: (me.name ?? '').split(' ')[0] ?? ''}),
-        // The same text asked for twice is one email.
-        idempotencyKey: `news-test-${me.id}-${(await sha256Hex(`${subject}\n${body}`)).slice(0, 24)}`,
-      });
-      if (!sent.ok) return c.json(problem('not_sent', newsProblem(sent.problem)!), sent.problem === 'try_later' ? 503 : 409);
-      if (sent.messages.some(m => m.status === 'suppressed')) return c.json(problem('not_sent', 'Your own address unsubscribed from these emails, or can’t be reached.'), 409);
-    } catch (error) {
-      if (error instanceof SiteKeyMissing) return c.json(problem('not_sent', 'Email isn’t connected here.'), 503);
-      throw error;
-    }
-    return c.json({to: mine});
+    if (!mine) return c.json(problem('no_address', NO_ADDRESS), 409);
+    // The same count as a test of a booking's email.
+    if (await overLimit(c, c.var.db, {kind: 'message', key: `test:${me.id}`})) return tooMany(c);
+    const sent = await sendTest('news-test', me.id!, mine, {...newsContent(subject, body, 'contact-news-test'), variables: {first_name: (me.name ?? '').split(' ')[0] ?? ''}}, true);
+    c.header('Cache-Control', 'private, no-store');
+    return sent.ok ? c.json({to: mine, test: sent.test}) : c.json(problem('not_sent', sent.message), sent.status);
   })
 
   .post('/emails', sendBody, withViewer, requireAuth, refuseDemo, manage, emails, withDb, async c => {

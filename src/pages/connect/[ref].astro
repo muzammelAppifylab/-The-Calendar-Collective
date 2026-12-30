@@ -60,6 +60,15 @@ const lede = page ? t('talk.keepOpen') : missing ? t('talk.askAgain') : t('page.
           </>
         )
       }
+      {!page && (
+        <p>
+          {missing ? (
+            <a class="button" href="/">{t('page.home')}</a>
+          ) : (
+            <a class="button" href={Astro.url.pathname} data-astro-reload>{t('tryAgain')}</a>
+          )}
+        </p>
+      )}
       <ContactLine contact={contact} t={t} />
     </div>
   </main>

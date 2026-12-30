@@ -1,4 +1,5 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 import {useEffect, useRef, useState} from 'react';
 
 import {type AgendaInput, EVENT_LIMITS as L, type EventDetail, type EventInput, type KindInput, movedAlong, type PlaceKind, seatsText} from '../../lib/events';
@@ -12,7 +13,7 @@ import {nextKey, timeZones} from '../hours-editor';
 import {browserTimeZone, pricesQuery} from '../queries';
 import {useMe} from '../shared';
 import {useHostChoices} from '../team-api';
-import {Button, Checkbox, Drawer, ErrorNote, Field, FormGroup, IconButton, LoadingBlock, Select, useConfirm, useForm, useToast} from '../ui';
+import {Button, Checkbox, Drawer, ErrorNote, Field, FormattedTextarea, FormGroup, IconButton, LoadingBlock, Select, useConfirm, useForm, useToast} from '../ui';
 
 /** A new event, or changing one (the "Events" tab of Appointments). Every time is on the clock of the event's own zone. */
 const PLACES: Record<PlaceKind, {choice: string; label: string; hint: string; type: 'text' | 'url'} | {choice: string}> = {
@@ -97,7 +98,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
   const saved = (answer: {event: EventDetail}) => {
     queryClient.setQueryData(eventQuery(answer.event.id).queryKey, answer);
     void queryClient.invalidateQueries({queryKey: ['events', 'list']});
-    toast.success(id !== null ? 'Saved.' : answer.event.status === 'LIVE' ? 'Your event is public. Copy its link and share it.' : 'Saved as a draft. Nobody sees it yet.');
+    toast.success(id !== null ? 'Saved.' : answer.event.status === 'LIVE' ? 'Your event is live. Copy its link and share it.' : 'Saved as a draft. Nobody sees it yet.');
     onSaved(answer.event.id);
   };
   const save = useMutation({
@@ -189,7 +190,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
       open={open}
       onClose={onClose}
       dismissible={!save.isPending}
-      title={id === null ? 'New event' : 'Change event'}
+      title={id === null ? 'New event' : 'Edit event'}
       description="A page of its own, where people get their tickets."
       onSubmit={submit}
       footer={
@@ -198,7 +199,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
             Cancel
           </Button>
           <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={uploading || loading}>
-            {live ? (event?.status === 'LIVE' ? 'Save' : 'Make it public') : 'Save draft'}
+            {live ? (event?.status === 'LIVE' ? 'Save' : 'Save and go live') : 'Save draft'}
           </Button>
         </>
       }>
@@ -251,10 +252,10 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
               <input {...form.field('place')} type={place.type} autoComplete="off" maxLength={L.place} placeholder={place.type === 'url' ? 'https://' : undefined} />
             </Field>
           ) : (
-            <p className="muted">{`People join from their ticket. You open the room here, ${L.roomEarlyMin} minutes before the start at the earliest. It uses your meeting minutes, lasts ${L.roomMin / 60} hours at most (opening early counts) and holds ${L.roomPeople} people, you included. A smaller meetings package holds fewer: you are told when you save.`}</p>
+            <p className="muted">{`You open the room here, up to ${L.roomEarlyMin} minutes before the start, and people join from their ticket. It uses your meeting minutes, for up to ${L.roomMin / 60} hours and ${L.roomPeople} people, or fewer with a smaller meetings package.`}</p>
           )}
 
-          <Field id="ev-host" label="Who hosts it" error={wrong.hostId} hint={hostId ? 'Once it is public, clients can’t book this person at that time.' : 'Nobody’s time is kept free.'}>
+          <Field id="ev-host" label="Who hosts it" error={wrong.hostId} hint={hostId ? 'Once it is live, clients can’t book this person at that time.' : 'Nobody’s time is kept free.'}>
             <Select
               id="ev-host"
               value={hostId}
@@ -275,11 +276,13 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
                   </Field>
                   {kinds.length > 1 && !k.locked && <IconButton icon="trash" size="sm" label={`Remove “${k.name || `ticket ${i + 1}`}”`} onClick={() => setKinds(all => all.filter(x => x.key !== k.key))} />}
                 </div>
-                <Field id={`kind-price-${k.key}`} label="Price" hint={k.locked ? 'People have this one already, so its price stays.' : undefined}>
-                  <Select id={`kind-price-${k.key}`} value={k.priceKey} disabled={k.locked} aria-describedby={k.locked ? `kind-price-${k.key}-hint` : undefined} onChange={e => setKind(k.key, {priceKey: e.target.value})} options={priceOptions(k.priceKey)} />
-                </Field>
+                {priceOptions(k.priceKey).length > 1 && (
+                  <Field id={`kind-price-${k.key}`} label="Price" hint={k.locked ? 'People have this one already, so its price stays.' : undefined}>
+                    <Select id={`kind-price-${k.key}`} value={k.priceKey} disabled={k.locked} aria-describedby={k.locked ? `kind-price-${k.key}-hint` : undefined} onChange={e => setKind(k.key, {priceKey: e.target.value})} options={priceOptions(k.priceKey)} />
+                  </Field>
+                )}
                 <div className="ev-pair">
-                  <Field id={`kind-seats-${k.key}`} label="How many" hint="Empty: no limit. 0: not sold any more.">
+                  <Field id={`kind-seats-${k.key}`} label="How many" hint={k.id === null ? 'Empty: no limit.' : 'Empty: no limit. 0: not sold any more.'}>
                     <input id={`kind-seats-${k.key}`} type="number" inputMode="numeric" min={0} max={L.seats} aria-describedby={`kind-seats-${k.key}-hint`} value={k.seats} onChange={e => setKind(k.key, {seats: e.target.value})} />
                   </Field>
                   <Field id={`kind-each-${k.key}`} label="Most for one person">
@@ -298,6 +301,18 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
                 {wrong.kinds}
               </p>
             )}
+            {prices.data && !catalogue.length && (
+              <p className="field-hint">
+                Free. To charge for a ticket, add a one-time price first
+                {me.data?.abilities.managePayments ? (
+                  <>
+                    : see <Link to="/payments">Payments</Link>.
+                  </>
+                ) : (
+                  '. The site owner does that.'
+                )}
+              </p>
+            )}
             {prices.error && <p className="muted">The prices could not load, so only free tickets can be chosen now.</p>}
             {kinds.length < L.kinds && (
               <div>
@@ -311,7 +326,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
           <div className="form-groups">
             <FormGroup title="About it" summary={[values.description && 'text', banner && 'picture'].filter(Boolean).map((x, i) => (i ? x : upper(String(x)))).join(' and ') || 'No text or picture yet'} invalid={Boolean(form.error('description') || wrong.banner)}>
               <Field id="f-description" label="What it is about" optional error={form.error('description')}>
-                <textarea {...form.field('description')} rows={6} maxLength={L.description} />
+                <FormattedTextarea {...form.field('description')} rows={6} maxLength={L.description} />
               </Field>
               <BannerPicker value={banner} onChange={setBanner} onBusy={setUploading} error={wrong.banner} />
             </FormGroup>
@@ -353,7 +368,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
               <Field id="f-seats" label="Seats in all" optional error={form.error('seats')} hint="All tickets together. Seats are never sold twice.">
                 <input {...form.field('seats')} type="text" inputMode="numeric" autoComplete="off" />
               </Field>
-              <Field id="f-opensAt" label="Opens" optional error={form.error('opensAt')} hint="Empty: as soon as it is public.">
+              <Field id="f-opensAt" label="Opens" optional error={form.error('opensAt')} hint="Empty: as soon as it is live.">
                 <input {...form.field('opensAt')} type="datetime-local" />
               </Field>
               <Field id="f-closesAt" label="Closes" optional error={form.error('closesAt')} hint="Empty: when it starts.">
@@ -362,7 +377,7 @@ export function EventForm({open, id, onClose, onSaved}: {open: boolean; /** null
             </FormGroup>
           </div>
           <Checkbox label="Remind people" description="One email the day before, to everybody with a ticket." checked={remind} onChange={setRemind} />
-          <Checkbox label="Public" description="People see it on your site and can get tickets. Left off, only your team sees it." checked={live} onChange={setLive} />
+          <Checkbox label="Live" description="People see it on your site and can get tickets. Off: a draft, only your team sees it." checked={live} onChange={setLive} />
           {unshown && <ErrorNote error={unshown} title="Not saved" />}
         </div>
       )}

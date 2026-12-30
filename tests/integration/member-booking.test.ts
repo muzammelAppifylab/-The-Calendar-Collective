@@ -73,7 +73,7 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     try {
       const plans = await owner.get('/site-api/member-booking/plans');
       expect(plans.status).toBe(200);
-      expect(plans.json).toMatchObject({plans: [], unavailable: expect.stringContaining('can’t be read'), ownProvider: false});
+      expect(plans.json).toMatchObject({plans: [], unavailable: expect.stringContaining('aren’t set up'), ownProvider: false});
       const kept = await edit(id, {members: {plans: ['club-old'], only: true, free: false, visits: null}});
       expect(kept.status, JSON.stringify(kept.json)).toBe(200);
       expect(kept.json.appointment).toMatchObject({members: {plans: [{key: 'club-old', name: 'Old club'}], only: true}});
@@ -178,6 +178,19 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect((await db.waitlistEntry.findMany({orderBy: {id: 'asc'}, select: {offers: true}})).map(e => e.offers)).toEqual([0, 1]);
   });
 
+  it('members only: a visit isn’t moved past the end of the membership, unless another one still runs then', async () => {
+    await service('Yoga', {members: ONLY});
+    const {id: owned} = await join();
+    expect((await book()).status).toBe(201);
+    const {id: booking} = await last();
+    const move = (start: string) => member.post(`/site-api/bookings/mine/${booking}/reschedule`, {start, timezone: 'UTC'});
+    await db.membership.update({where: {id: owned}, data: {accessEndsAt: new Date(slot(0, 5))}});
+    expect(said(await move(slot(10, 6)))).toEqual([409, 'membership_ends']);
+    expect((await move(slot(10, 4))).status).toBe(200);
+    await join();
+    expect((await move(slot(10, 6))).status).toBe(200);
+  });
+
   it('members only and paid: a stranger never gets to a checkout, a member pays the price', async () => {
     await service('Yoga', {members: ONLY, priceKeys: ['short-20']});
     expect(said(await book({}, other))).toEqual([403, 'members_only']);
@@ -244,7 +257,7 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect(all.map(r => r.status).sort(), JSON.stringify(all.map(r => r.json.error))).toEqual([201, ...Array<number>(9).fill(409)]);
     expect(new Set(all.filter(r => r.status === 409).map(r => r.json.error))).toEqual(new Set(['membership_unavailable']));
     expect([await used(), await db.booking.count({where: {membershipUseId: {not: null}}})]).toEqual([[2], 2]);
-    expect(await mine()).toEqual({member: true, included: {left: 0}});
+    expect(await mine()).toEqual({member: true, included: {left: 0}, until: expect.any(String)});
     // Used up: the normal price.
     await db.$executeRaw`DELETE FROM "booking_attempts"`;
     expect((await book({start: slot(20)})).json.checkout).toMatchObject({id: expect.any(String)});
@@ -279,12 +292,12 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
 
     // It renewed: a new count. What is cancelled now goes back to the period it came from.
     await db.membership.update({where: {id: owned}, data: {currentPeriodEnd: new Date(Date.now() + 50 * DAY)}});
-    expect(await mine()).toEqual({member: true, included: {left: 1}});
+    expect(await mine()).toEqual({member: true, included: {left: 1}, until: expect.any(String)});
     expect((await book({member: true, start: slot(13)})).status).toBe(201);
     expect(await used()).toEqual([1, 1]);
     expect((await member.post(`/site-api/bookings/mine/${second.id}/cancel`, {})).status).toBe(200);
     expect(await used()).toEqual([0, 1]);
-    expect(await mine()).toEqual({member: true, included: {left: 0}});
+    expect(await mine()).toEqual({member: true, included: {left: 0}, until: expect.any(String)});
 
     // Too late to cancel, and then they don't come: used.
     const missed = await db.booking.findFirstOrThrow({where: {status: 'CONFIRMED'}, select: {id: true}});

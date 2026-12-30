@@ -1,34 +1,32 @@
 /**
- * The little formatting a service's description can have. It is stored as it is typed: `**bold**`, `*italic*`, lines that start
- * with "- " or "1. ", and `[words](https://…)`. `parseRich` reads it into a small tree that FormattedText.astro (public pages)
+ * The little formatting the description of a service, an event or a package can have. It is stored as it is typed: `**bold**`, `*italic*`, lines that start
+ * with "- " (or a pasted "• " or "* ") or "1. ", and `[words](https://…)`. `parseRich` reads it into a small tree that FormattedText.astro (public pages)
  * and `FormattedText` (the dashboard) turn into real elements: nothing here makes HTML. What isn't complete stays as typed.
  *
  * Browser-safe, pure, and linear in the length of the text. `plainText` is the same text as plain words.
  */
 
 export type Inline = string | {type: 'bold' | 'italic'; children: Inline[]} | {type: 'link'; href: string; children: Inline[]};
-export type Block = {type: 'text'; children: Inline[]} | {type: 'list'; ordered: boolean; items: Inline[][]};
-
-/** A booking page shows this many paragraphs. */
-export const SHOWN_PARAGRAPHS = 6;
+export type Block = {type: 'text'; children: Inline[]} | {type: 'list'; ordered: boolean; /** Its first number, when that isn't 1: it goes on after something in between. */ start?: number; items: Inline[][]};
 
 /** Every link in an owner's text: it opens beside the booking, says nothing about where it came from, and isn't followed by search engines. */
 export const LINK_ATTRS = {target: '_blank', rel: 'noopener noreferrer nofollow'} as const;
 
-const BULLET = /^ *-[ \t]+(?=\S)/;
+const BULLET = /^ *[-•*][ \t]+(?=\S)/;
 const NUMBER = /^ *(\d{1,3})\.[ \t]+(?=\S)/;
 
-/** Its paragraphs (a blank line between them) and lists, in order. `paragraphs`: what comes after that many is left out. */
-export function parseRich(text: string, paragraphs = Infinity): Block[] {
+/** Its paragraphs (a blank line between them) and lists, in order. */
+export function parseRich(text: string): Block[] {
   const blocks: Block[] = [];
   let lines: string[] = [];
-  let count = 0;
+  /** The last number of the numbered list, which goes on after a line or a list in between. */
+  let last = 0;
   /** The list the next item goes in: blank lines between items don't end it, another line does. */
   let list = null as Extract<Block, {type: 'list'}> | null;
   const endParagraph = () => {
     const words = lines.join('\n').trim();
     lines = [];
-    if (words && ++count <= paragraphs) blocks.push({type: 'text', children: parseInline(words)});
+    if (words) blocks.push({type: 'text', children: parseInline(words)});
   };
   for (const line of text.split('\n')) {
     if (!line.trim()) {
@@ -37,7 +35,7 @@ export function parseRich(text: string, paragraphs = Infinity): Block[] {
     }
     const number = NUMBER.exec(line);
     // "1. " starts one; after that "1. " again or the next number. "3. May" in a sentence is a date.
-    const ordered: boolean = Boolean(number && (Number(number[1]) === 1 || (list?.ordered && Number(number[1]) === list.items.length + 1)));
+    const ordered: boolean = Boolean(number && (Number(number[1]) === 1 || (last && Number(number[1]) === last + 1)));
     const marker = ordered ? number : BULLET.exec(line);
     if (!marker) {
       list = null;
@@ -45,8 +43,12 @@ export function parseRich(text: string, paragraphs = Infinity): Block[] {
       continue;
     }
     endParagraph();
-    if (count > paragraphs) break;
-    if (!list || list.ordered !== ordered) blocks.push((list = {type: 'list', ordered, items: []}));
+    if (!list || list.ordered !== ordered) {
+      const start = ordered ? Number(number![1]) : 1;
+      if (ordered) last = start - 1;
+      blocks.push((list = {type: 'list', ordered, ...(start > 1 ? {start} : {}), items: []}));
+    }
+    if (ordered) last++;
     list.items.push(parseInline(line.slice(marker[0].length).trim()));
   }
   endParagraph();
@@ -172,7 +174,7 @@ export function plainText(text: string, max = Infinity): string {
   const blocks = /[*[]|^ *(?:-|1\.)[ \t]/m.test(text) ? parseRich(text) : [];
   const plain = blocks.every(isPlain)
     ? text
-    : blocks.map(b => (b.type === 'text' ? words(b.children) : b.items.map((item, i) => `${b.ordered ? `${i + 1}.` : '•'} ${words(item)}`).join('\n'))).join('\n');
+    : blocks.map(b => (b.type === 'text' ? words(b.children) : b.items.map((item, i) => `${b.ordered ? `${(b.start ?? 1) + i}.` : '•'} ${words(item)}`).join('\n'))).join('\n');
   if (plain.length <= max) return plain;
   // By whole characters, as Postgres' left() does: never half an emoji.
   return [...plain.slice(0, max * 2)].slice(0, max).join('');
@@ -188,7 +190,7 @@ export interface Edited {
 }
 
 const splice = ({text, start, end}: Edited, by: string): Edited => ({text: text.slice(0, start) + by + text.slice(end), start, end: start + by.length});
-const MARKER = /^ *(?:-|\d{1,3}\.)[ \t]+/;
+const MARKER = /^ *(?:[-•*]|\d{1,3}\.)[ \t]+/;
 
 /** The marks at both ends of it: `**x**` has bold, `***x***` both. */
 const hasMark = (stars: number, mark: Mark) => stars === 3 || stars === STARS[mark].length;
@@ -230,7 +232,7 @@ export function toggleList(edited: Edited, ordered: boolean): Edited {
   const end = stop < 0 ? text.length : stop;
   const lines = text.slice(edited.start === 0 ? 0 : start, end).split('\n');
   const typed = lines.filter(l => l.trim());
-  const kind = ordered ? /^ *\d{1,3}\.[ \t]+/ : /^ *-[ \t]+/;
+  const kind = ordered ? /^ *\d{1,3}\.[ \t]+/ : /^ *[-•*][ \t]+/;
   const off = typed.length > 0 && typed.every(l => kind.test(l));
   let n = 0;
   const next = lines.map(line => {
@@ -243,6 +245,36 @@ export function toggleList(edited: Edited, ordered: boolean): Edited {
   return edited.start === edited.end ? {...done, start: done.end} : done;
 }
 
+/** The numbers of the list lines at the start of `rest`, counted on from `n`. */
+const renumbered = (rest: string, n: number): string => {
+  const lines = rest.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const marker = /^( *)\d{1,3}(\.[ \t].*)$/.exec(lines[i]!);
+    if (!marker) break;
+    lines[i] = `${marker[1]}${n++}${marker[2]}`;
+  }
+  return lines.join('\n');
+};
+
+/** Enter in a list: the next item, or out of the list from an empty one. Null: an Enter like any other. */
+export function enterInList({text, start, end}: Edited): Edited | null {
+  if (start !== end) return null;
+  const from = text.lastIndexOf('\n', start - 1) + 1;
+  const stop = text.indexOf('\n', start);
+  const line = text.slice(start === 0 ? 0 : from, stop < 0 ? text.length : stop);
+  const [marker, indent, sign, number, space] = /^( *)(?:([-•*])|(\d{1,3})\.)([ \t]+)/.exec(line) ?? [];
+  if (marker === undefined || start < from + marker.length) return null;
+  const n = Number(number);
+  // "3. May" is a date, unless a second item is above it.
+  if (number && n !== 1 && !new RegExp(`^ *${n - 1}\\.[ \\t]`, 'm').test(text.slice(0, from))) return null;
+  const rest = stop < 0 ? '' : text.slice(stop + 1);
+  const below = (next: number) => (stop < 0 ? '' : `\n${number ? renumbered(rest, next) : rest}`);
+  if (line.length === marker.length) return {text: text.slice(0, from) + below(n), start: from, end: from};
+  const next = `\n${indent}${sign ?? `${n + 1}.`}${space}`;
+  const at = start + next.length;
+  return {text: text.slice(0, start) + next + text.slice(start, from + line.length).trimStart() + below(n + 2), start: at, end: at};
+}
+
 /** What somebody types as an address: "example.com" and "me@example.com" work too. Null when it can't be a link. */
 export function linkAddress(typed: string): string | null {
   const text = typed.trim();
@@ -251,9 +283,47 @@ export function linkAddress(typed: string): string | null {
   return href && href.replaceAll('(', '%28').replaceAll(')', '%29');
 }
 
-/** The selection as a link; nothing selected: the address is what it says. */
-export function putLink(edited: Edited, href: string): Edited {
-  const label = edited.text.slice(edited.start, edited.end).replace(/\s*[[\]\n]\s*/g, ' ').trim() || href.replace(/^(?:https:\/\/|mailto:)/, '').replace(/\/$/, '');
+/** Why `linkAddress` refuses it, and what to do. */
+export const linkProblem = (typed: string): string =>
+  /^\s*http:\/\//i.test(typed)
+    ? 'Links that start with http:// aren’t secure, so they can’t be used. Use an address that starts with https://.'
+    : /^\s*(?:[a-z][a-z\d+.-]*:(?!\d)|\/)/i.test(typed) && !/^\s*(?:https|mailto):/i.test(typed)
+      ? 'A link can go to a web page or an email address only. Type the full address, starting with https://.'
+      : 'Type a web address, like https://example.com, or an email address.';
+
+/** The first address written as a link in the text that can't be one: clients see it as it is typed. */
+export function refusedLink(text: string): string | null {
+  for (const [, label, address] of text.matchAll(TOKENS)) if (label?.trim() && /^(?:[a-z][a-z\d+.-]*:|\/|www\.)/i.test(address!) && !safeHref(address!)) return address!;
+  return null;
+}
+
+/** The links the selection, or the cursor, is in or touches. */
+const linksAt = ({text, start, end}: Edited) =>
+  [...text.matchAll(TOKENS)].flatMap(m => (m[1] !== undefined && m.index < end + Number(start === end) && start < m.index + m[0].length && end > m.index ? [{start: m.index, end: m.index + m[0].length, label: m[1], address: m[2]!}] : []));
+
+/** The link the selection is in: its address is there to be changed. */
+export const linkAt = (edited: Edited): {address: string} | null => {
+  const links = linksAt(edited);
+  return links.length === 1 ? {address: links[0]!.address} : null;
+};
+
+/** The selection with all of the links it touches, and its words without them. */
+const unlinked = (edited: Edited): {whole: Edited; words: string} => {
+  const links = linksAt(edited);
+  const whole = {text: edited.text, start: Math.min(edited.start, ...links.map(l => l.start)), end: Math.max(edited.end, ...links.map(l => l.end))};
+  return {whole, words: edited.text.slice(whole.start, whole.end).replace(TOKENS, (raw: string, label?: string) => label ?? raw)};
+};
+
+/** Its words stay, the link goes. */
+export function dropLink(edited: Edited): Edited {
+  const {whole, words} = unlinked(edited);
+  return splice(whole, words);
+}
+
+/** The selection as a link; nothing selected: the address is what it says. In a link already: that one gets the address. */
+export function putLink(selected: Edited, href: string): Edited {
+  const {whole: edited, words} = unlinked(selected);
+  const label = words.replace(/\s*[[\]\n]\s*/g, ' ').trim() || href.replace(/^(?:https:\/\/|mailto:)/, '').replace(/\/$/, '');
   const done = splice(edited, `[${label}](${href})`);
   return {...done, start: done.end};
 }

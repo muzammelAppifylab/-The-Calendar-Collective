@@ -1,4 +1,4 @@
-import {dateTag} from './i18n/dates';
+import {CLOCK, clockTag, dateTag} from './i18n/dates';
 import {SOURCE} from './i18n/languages';
 import type {BrowserSay, Say} from './i18n/translate';
 import type {Money, SaleStatus} from './sales';
@@ -287,7 +287,6 @@ const format = (options: Intl.DateTimeFormatOptions, timeZone: string, tag = dat
   }
 };
 const DAY = {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'} as const;
-const HOUR = {hour: '2-digit', minute: '2-digit'} as const;
 
 /** `Monday 2 November 2026`: put together here, as browsers disagree on the comma. `t`, here and below: in a client's language. */
 export function eventDay(at: string, timeZone: string, t?: BrowserSay): string {
@@ -295,9 +294,10 @@ export function eventDay(at: string, timeZone: string, t?: BrowserSay): string {
   const parts = format(DAY, timeZone).formatToParts(new Date(at));
   return (['weekday', 'day', 'month', 'year'] as const).map(type => parts.find(p => p.type === type)?.value ?? '').join(' ');
 }
-export const eventHour = (at: string, timeZone: string, t?: BrowserSay) => format(HOUR, timeZone, dateTag(t)).format(new Date(at));
+/** `10:00 AM`, as the booking pages and emails write it. */
+export const eventHour = (at: string, timeZone: string, t?: BrowserSay) => format(CLOCK, timeZone, clockTag(t)).format(new Date(at));
 
-/** `Monday 2 November 2026, 10:00 to 12:00`, or with both days when it ends on another one. Pure. */
+/** `Monday 2 November 2026, 10:00 AM to 12:00 PM`, or with both days when it ends on another one. Pure. */
 export function eventWhen(startsAt: string, endsAt: string, timeZone: string, t?: BrowserSay): string {
   const [from, to] = [eventDay(startsAt, timeZone, t), eventDay(endsAt, timeZone, t)];
   const [start, end] = [eventHour(startsAt, timeZone, t), eventHour(endsAt, timeZone, t)];
@@ -314,7 +314,6 @@ export function zoneText(timeZone: string, t?: Say): string {
 
 export const placeText = (place: EventPlace, t: Say) => place.text ?? t('where.online');
 export const seatsText = (n: number) => `${n} ${n === 1 ? 'seat' : 'seats'}`;
-export const ticketsText = (n: number) => `${n} ${n === 1 ? 'ticket' : 'tickets'}`;
 
 /** A time on the event's clock (`2026-11-02T10:00`), moved by as much as the start went `from` → `to`. Pure. */
 export function movedAlong(at: string, from: string, to: string): string {

@@ -1,14 +1,14 @@
-import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, type ReactNode, useEffect, useRef, useState} from 'react';
+import {type ReactNode, useEffect, useRef, useState} from 'react';
 
-import {type AppointmentAdmin, type AppointmentSummary, isRotating} from '../../lib/booking';
+import {type AppointmentAdmin, type AppointmentSummary, isRotating, type NotCopied} from '../../lib/booking';
 import {EXTRAS} from '../../lib/extras';
 import {allPrices, isPriced} from '../../lib/prices';
 import {LENGTH_RANGES, PLACE_FILTERS} from '../../lib/service-filters';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
-import {appointmentQuery, appointmentsQuery, extrasQuery, pricesQuery} from '../queries';
+import {appointmentQuery, appointmentsQuery, extrasQuery, pricesQuery, serviceHostsQuery, waitingServicesQuery} from '../queries';
 import {filterOfSearch, readServiceSearch, type ServiceSearch} from '../service-list-filters';
 import {useMe} from '../shared';
 import {
@@ -17,20 +17,21 @@ import {
   Card,
   EmptyState,
   ErrorNote,
+  FilterSelect,
   Icon,
   type IconName,
   IconButton,
   LoadMore,
   Menu,
   type MenuItem,
+  Notice,
   PageHeader,
   ReadOnlyBadge,
-  SearchInput,
-  SegmentedControl,
-  Select,
+  SearchBox,
   Skeleton,
   Switch,
   Tabs,
+  Toolbar,
   useConfirm,
   useToast,
 } from '../ui';
@@ -44,16 +45,27 @@ import {EmbedDrawer} from './embeds';
 import {Events} from './events';
 import {OneOffLinksDrawer} from './one-off-links';
 import {OneOffMeetingDrawer} from './one-off-meeting';
+import {PauseDialog, pausedWords} from './pause-dialog';
 import {PollsDrawer} from './polls';
 import {WaitingListDrawer} from './waiting-list';
 import {RoutingForms} from './routing';
 import {Templates} from './templates';
-import {myGroupsQuery, useHostChoices} from '../team-api';
+import {myGroupsQuery} from '../team-api';
 
 type Row = AppointmentSummary;
 
-const LENGTH_OPTIONS = [{value: '', label: 'Any length'}, ...Object.entries(LENGTH_RANGES).map(([value, {label}]) => ({value, label}))];
-const PLACE_OPTIONS = [{value: '', label: 'Any place'}, ...Object.entries(PLACE_FILTERS).map(([value, {label}]) => ({value, label}))];
+const LENGTH_OPTIONS = [{value: '', label: 'Any'}, ...Object.entries(LENGTH_RANGES).map(([value, {label}]) => ({value, label}))];
+const PLACE_OPTIONS = [{value: '', label: 'Any'}, ...Object.entries(PLACE_FILTERS).map(([value, {label}]) => ({value, label}))];
+
+/** What a copy doesn't have, in the owner's words, and where to add it. */
+const NOT_COPIED: Record<NotCopied, string> = {
+  picture: 'The picture. Add one below.',
+  coupons: 'Its coupons. They work for the original only.',
+  packages: 'Its place in packages. Add the copy to a package yourself; one somebody already bought can’t change.',
+  emails: 'Automations for chosen appointments only. The original is one of those, the copy is not: add it in Emails.',
+  calendars: 'Calendars the original ignores. They block times of the copy until you change that under Calendars in Availability.',
+  limits: 'Meeting limits it shares with other appointments. Add the copy under Meeting limits, in the ⋯ menu at the top.',
+};
 
 /** One meta item: icon + words (never an icon alone). */
 function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
@@ -68,8 +80,8 @@ function Chip({icon, children}: {icon: IconName; children: ReactNode}) {
 /**
  * `/dashboard/appointments`: the bookable types (holders of `manageAppointments`,
  * or `manageOwnAppointments` for the ones they host), laid out like Zapier's Zaps
- * list: a big title with the primary action, ONE toolbar row (status segments and
- * type on the left, search on the right), then a plain list with column heads:
+ * list: a big title with the primary action, ONE toolbar row (search, status, host;
+ * the rarer filters behind "More filters"), then a plain list with column heads:
  * Name (colour tile, title, meta), Booking page (path + copy), Status (the Live
  * switch) and the row's open / ⋯ actions. Create and edit in the wizard drawer;
  * `?new=1` (the sidebar's "+ Create" menu) opens the create drawer once. A viewer with only `seeSetup`
@@ -101,24 +113,28 @@ export function Appointments() {
   const filter = filterOfSearch(params);
   const [kept, setKept] = useState<ServiceSearch>({});
   const setFilter = (next: Partial<AppointmentFilter>) => void navigate({to: '/appointments', search: readServiceSearch({...filter, ...next}), replace: true});
-  const [search, setSearch] = useState(filter.search);
-  const [appliedSearch, setAppliedSearch] = useState(filter.search);
-  if (appliedSearch !== filter.search) {
-    // The address changed under us (Clear filters, the back button): the box follows it.
-    setAppliedSearch(filter.search);
-    setSearch(filter.search);
-  }
-  // Hosts to choose from: everybody, or the people of the viewer's teams. Whoever sees only their own has none.
-  const hosts = useHostChoices(Boolean((abilities?.manageAppointments || abilities?.seeSetup) && abilities.manageUsers), !eventsOnly);
-  const hostOptions = (hosts.data?.users ?? []).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}));
-  // A link may name a host who has left since: shown, so it can be changed.
+  /** The rarer filters, folded away; open from the start when the address uses one. */
+  const folded = [filter.type, filter.length, filter.place].filter(Boolean).length;
+  const [moreFilters, setMoreFilters] = useState(folded > 0);
+  // Hosts to choose from: whoever has a service in the viewer's list, somebody who left too. Whoever sees only their own finds themselves alone.
+  const hosts = useQuery({...serviceHostsQuery, enabled: !eventsOnly});
+  const hostOptions = (hosts.data?.items ?? []).map(u => ({value: String(u.id), label: `${u.name || `User ${u.id}`}${u.active ? '' : ' (suspended)'}`}));
+  const manyHosts = hostOptions.length > 1;
+  // A link may name a host with no service now: shown, so it can be changed.
   if (filter.hostId && !hostOptions.some(o => o.value === filter.hostId)) hostOptions.push({value: filter.hostId, label: `User ${filter.hostId}`});
-  const list = useInfiniteQuery({...appointmentsQuery(filter), enabled: !eventsOnly});
+  // The rows stay while the next ones load, so the list doesn't flash at every letter typed.
+  const list = useInfiniteQuery({...appointmentsQuery(filter), enabled: !eventsOnly, placeholderData: keepPreviousData});
   const rows = list.data?.pages.flatMap(page => page.items);
   const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(isPriced))});
 
   // The drawer: 'new', or the id being edited (its full record loads on open).
   const [drawer, setDrawer] = useState<'new' | number | null>(null);
+  // A copy just made: what it doesn't have, said in its drawer until that closes.
+  const [copied, setCopied] = useState<{of: string; lines: string[]} | null>(null);
+  const closeDrawer = () => {
+    setDrawer(null);
+    setCopied(null);
+  };
   const [limitsOpen, setLimitsOpen] = useState(false);
   // The appointment whose single-use links are open (its ⋯ menu).
   const [linksFor, setLinksFor] = useState<Row | null>(null);
@@ -127,13 +143,18 @@ export function Appointments() {
   const [matchFor, setMatchFor] = useState<Row | null>(null);
   const [oneOffOpen, setOneOffOpen] = useState(false);
   const [pollsOpen, setPollsOpen] = useState(false);
+  // The poll an email links to: shown whether or not the tool is switched on.
+  const [pollId, setPollId] = useState<number | null>(null);
   const onEvents = eventsOnly || params.tab === 'events';
   const [newEvent, setNewEvent] = useState(false);
+  const [newTemplate, setNewTemplate] = useState(false);
+  const [newForm, setNewForm] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
   // Always read again: the form fills once, and saving an older copy would undo what another drawer or screen changed.
   const openService = (id: number) => {
     queryClient.removeQueries({queryKey: appointmentQuery(id).queryKey});
+    setCopied(null);
     setDrawer(id);
   };
 
@@ -141,25 +162,30 @@ export function Appointments() {
   // button below is always shown). Open the drawer, then drop the param so a reload
   // or Back does not open it again.
   useEffect(() => {
-    if (params.new !== 1 && !params.edit && !params.limits) return;
+    if (params.new !== 1 && !params.edit && !params.limits && !params.poll) return;
     if (params.edit) openService(params.edit);
     else if (params.limits) setLimitsOpen(true);
-    else if (!readOnly) setDrawer('new');
+    else if (params.poll) {
+      setPollId(params.poll);
+      setPollsOpen(true);
+    } else if (!readOnly) setDrawer('new');
     void navigate({to: '/appointments', search: readServiceSearch({...params}), replace: true});
-  }, [params.new, params.edit, params.limits, navigate, readOnly]);
+  }, [params.new, params.edit, params.limits, params.poll, navigate, readOnly]);
 
   const refresh = () => queryClient.invalidateQueries({queryKey: ['appointments']});
   const setStatus = useMutation({
     mutationFn: ({id, status}: {id: number; status: 'LIVE' | 'DRAFT'; title: string}) => bookingApi.updateAppointment(id, {status}),
-    onSuccess: (_data, {status, title}) => {
-      toast.success(status === 'LIVE' ? `“${title}” is live.` : `“${title}” is a draft now: nobody can book it.`);
+    onSuccess: ({appointment}, {status, title}) => {
+      toast.success(status === 'LIVE' ? `“${title}” is live.${appointment.paused ? ' Its bookings are still paused.' : ''}` : `“${title}” is a draft now: nobody can book it.`);
       return refresh();
     },
   });
-  const setPaused = useMutation({
-    mutationFn: ({id, paused}: {id: number; paused: boolean; title: string}) => bookingApi.updateAppointment(id, {paused}),
-    onSuccess: (_data, {paused, title}) => {
-      toast.success(paused ? `Bookings of “${title}” are paused.` : `“${title}” takes bookings again.`);
+  // Being paused, in its dialog.
+  const [pauseFor, setPauseFor] = useState<Row | null>(null);
+  const resume = useMutation({
+    mutationFn: ({id}: {id: number; title: string}) => bookingApi.updateAppointment(id, {paused: false}),
+    onSuccess: (_data, {title}) => {
+      toast.success(`“${title}” takes bookings again.`);
       return refresh();
     },
   });
@@ -174,29 +200,44 @@ export function Appointments() {
       if (copyKey.current?.id !== a.id) copyKey.current = {id: a.id, key: crypto.randomUUID()};
       return bookingApi.duplicateAppointment(a.id, copyKey.current.key);
     },
-    onSuccess: made => {
+    onSuccess: (made, a) => {
       copyKey.current = null;
-      toast.success(`“${made.title}” is ready, as a draft.${made.emailsLeftOut ? ' Some of its automations were left out: only somebody with more rights can add those.' : ''}`);
+      toast.success(`“${made.title}” is ready, as a draft.`);
       openService(made.id);
+      const lines = [...made.notCopied.map(part => NOT_COPIED[part]), ...(made.emailsLeftOut ? ['Some of its automations: only somebody with more rights can add those.'] : [])];
+      setCopied(lines.length ? {of: a.title, lines} : null);
       return refresh();
     },
   });
   const [waitingFor, setWaitingFor] = useState<Row | null>(null);
+  // Who waits is part of the bookings: seen by whoever sees those.
+  const seesWaiting = Boolean(abilities?.seeBookings || abilities?.seeOwnBookings);
+  const waiting = useQuery({...waitingServicesQuery, enabled: seesWaiting && !eventsOnly});
+  const waitingAt = (id: number) => waiting.data?.items.find(s => s.id === id)?.people ?? 0;
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const bulk = useBulk(rows);
-  const act = useServiceAction();
+  const act = useServiceAction(() => forgetErrors());
 
-  const busyKey = (setStatus.isPending && setStatus.variables?.id) || (setPaused.isPending && setPaused.variables?.id) || (remove.isPending && remove.variables) || (duplicate.isPending && duplicate.variables.id) || null;
+  const busyKey = (setStatus.isPending && setStatus.variables?.id) || (resume.isPending && resume.variables?.id) || (remove.isPending && remove.variables) || (duplicate.isPending && duplicate.variables.id) || null;
 
   const copyLink = async (a: Row) => {
     const ok = await copyText(bookingUrl(a.slug));
     if (ok) {
       setCopiedId(a.id);
+      window.setTimeout(() => setCopiedId(now => (now === a.id ? null : now)), 2000);
       toast.success('Booking link copied.');
     } else toast.danger('Copy did not work. Open the booking page and copy its address.');
   };
 
-  const askDelete = (a: Row) =>
+  /** An action starts: what the last one said is over. */
+  const forgetErrors = () => {
+    setStatus.reset();
+    resume.reset();
+    duplicate.reset();
+  };
+
+  const askDelete = (a: Row) => {
+    forgetErrors();
     void confirm({
       title: `Delete “${a.title}”?`,
       body:
@@ -207,16 +248,16 @@ export function Appointments() {
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(a.id),
     }).then(ok => ok && toast.success(`Deleted “${a.title}”.`));
+  };
 
   const askDuplicate = (a: Row) => {
-    setStatus.reset();
+    forgetErrors();
     duplicate.mutate(a);
   };
 
   /** Live → Draft closes a public page: confirm first. Draft → Live applies at once. */
   const toggleLive = (a: Row, live: boolean) => {
-    setStatus.reset();
-    duplicate.reset();
+    forgetErrors();
     if (live) return setStatus.mutate({id: a.id, status: 'LIVE', title: a.title});
     void confirm({
       title: `Set “${a.title}” to Draft?`,
@@ -228,18 +269,13 @@ export function Appointments() {
     });
   };
 
-  /** Pausing closes the calendar of a public page: asked first. Resuming applies at once. */
+  /** Pausing closes the calendar of a public page: asked first, with what clients read. Resuming applies at once. */
   const togglePaused = (a: Row) => {
-    setPaused.reset();
-    if (a.paused) return setPaused.mutate({id: a.id, paused: false, title: a.title});
-    void confirm({
-      title: `Pause bookings of “${a.title}”?`,
-      body: 'Its page stays up and says you are not taking bookings right now. Bookings already made stay, and you can still book for a client. To add your own words, edit the appointment.',
-      confirmLabel: 'Pause bookings',
-      pendingLabel: 'Pausing…',
-      tone: 'primary',
-      action: () => setPaused.mutateAsync({id: a.id, paused: true, title: a.title}),
-    });
+    forgetErrors();
+    if (a.paused) return resume.mutate({id: a.id, title: a.title});
+    // Read again: the words it shows are the ones saved now.
+    queryClient.removeQueries({queryKey: appointmentQuery(a.id).queryKey});
+    setPauseFor(a);
   };
 
   const priceChip = (a: Row) => {
@@ -254,19 +290,24 @@ export function Appointments() {
     const busy = busyKey === a.id;
     const otherBusy = busyKey !== null && !busy;
     const live = a.status === 'LIVE';
+    const running: MenuItem[] = [
+      // Switched off, people may still be on it.
+      ...(seesWaiting && (a.waitMin > 0 || waitingAt(a.id) > 0) ? [{label: 'Waiting list', icon: 'clock', onSelect: () => setWaitingFor(a)} as MenuItem] : []),
+      ...(isRotating(a.assignment) ? [{label: 'Match clients to hosts', icon: 'users', onSelect: () => setMatchFor(a)} as MenuItem] : []),
+      ...(!readOnly && (live || a.paused) ? [{label: a.paused ? 'Resume bookings' : 'Pause bookings', icon: a.paused ? 'calendar-check' : 'ban', onSelect: () => togglePaused(a)} as MenuItem] : []),
+    ];
     const items: MenuItem[] = [
       readOnly
         ? {label: 'View', icon: 'eye', onSelect: () => openService(a.id)}
         : {label: 'Edit', icon: 'pencil', onSelect: () => openService(a.id)},
       // Made for one meeting: there is nothing to use again.
       ...(readOnly || a.oneOff ? [] : [{label: 'Duplicate', icon: 'copy', onSelect: () => askDuplicate(a)} as MenuItem]),
+      'separator',
       {label: 'Link for one client', icon: 'link', onSelect: () => setLinksFor(a)},
       // A one-off meeting's times open only through its link: they are copied where the link is made.
       ...(live && !a.oneOff ? [{label: 'Copy times for an email', icon: 'mail', onSelect: () => setTimesFor(a)} as MenuItem] : []),
-      ...(a.waitMin > 0 ? [{label: 'Waiting list', icon: 'clock', onSelect: () => setWaitingFor(a)} as MenuItem] : []),
-      ...(isRotating(a.assignment) ? [{label: 'Match clients to hosts', icon: 'users', onSelect: () => setMatchFor(a)} as MenuItem] : []),
       ...(live && !a.oneOff ? [{label: 'Embed code', icon: 'code', onSelect: () => setEmbedFor(a)} as MenuItem] : []),
-      ...(!readOnly && (live || a.paused) ? [{label: a.paused ? 'Resume bookings' : 'Pause bookings', icon: a.paused ? 'calendar-check' : 'ban', onSelect: () => togglePaused(a)} as MenuItem] : []),
+      ...(running.length ? ['separator' as const, ...running] : []),
       ...(readOnly ? [] : (['separator', {label: 'Delete', icon: 'trash', danger: true, onSelect: () => askDelete(a)}] satisfies MenuItem[])),
     ];
     return (
@@ -281,7 +322,17 @@ export function Appointments() {
               </button>
               {a.paused && (
                 <Badge tone="warning" icon="ban">
-                  Paused
+                  {pausedWords(a.pausedUntil)}
+                </Badge>
+              )}
+              {a.membersOnly && (
+                <Badge tone="neutral" icon="users">
+                  Members
+                </Badge>
+              )}
+              {a.approval !== 'OFF' && (
+                <Badge tone="neutral" icon="check">
+                  {a.approval === 'ALWAYS' ? 'Approve first' : 'Approve some first'}
                 </Badge>
               )}
               {a.oneOff && (
@@ -305,8 +356,14 @@ export function Appointments() {
               <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
               {priceChip(a)}
               {a.assignment !== 'SINGLE' && <Chip icon="users">{ASSIGNMENT_LABELS[a.assignment]}</Chip>}
-              {a.host && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
-              {a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
+              {a.host && (manyHosts || a.host.id !== me.data?.viewer.id) && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
+              {waitingAt(a.id) > 0 && (
+                <Chip icon="clock">
+                  <button type="button" className="link-button" onClick={() => setWaitingFor(a)}>
+                    {waitingAt(a.id)} waiting<span className="visually-hidden"> for “{a.title}”: open the waiting list</span>
+                  </button>
+                </Chip>
+              )}
             </ul>
           </div>
         </div>
@@ -315,19 +372,25 @@ export function Appointments() {
           <span className="appt-col-label" aria-hidden="true">
             Booking page
           </span>
-          <div className="appt-link">
-            <Icon name="link" size={14} />
-            <span className="appt-slug">/book/{a.slug}</span>
-            <IconButton
-              icon={copiedId === a.id ? 'check' : 'copy'}
-              size="sm"
-              variant="ghost"
-              className="appt-copy"
-              label={a.oneOff ? `“${a.title}” opens only with its link for one client: make one in the ⋯ menu` : live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
-              disabled={busyKey !== null || !live || a.oneOff}
-              onClick={() => void copyLink(a)}
-            />
-          </div>
+          {a.oneOff ? (
+            <span className="appt-own-link">Opens only with its own link</span>
+          ) : (
+            <div className="appt-link">
+              <Icon name="link" size={14} />
+              <span className="appt-slug" title={`/book/${a.slug}`}>
+                /book/{a.slug}
+              </span>
+              <IconButton
+                icon={copiedId === a.id ? 'check' : 'copy'}
+                size="sm"
+                variant="ghost"
+                className="appt-copy"
+                label={live ? (copiedId === a.id ? `Copied the booking link of “${a.title}”` : `Copy the booking link of “${a.title}”`) : 'Go live first: a draft has no public link'}
+                disabled={busyKey !== null || !live}
+                onClick={() => void copyLink(a)}
+              />
+            </div>
+          )}
         </div>
 
         <div className="appt-status">
@@ -351,14 +414,16 @@ export function Appointments() {
         </div>
 
         <div className="appt-actions">
-          <IconButton
-            icon="external"
-            size="sm"
-            variant="ghost"
-            label={a.oneOff ? `“${a.title}” opens only with its link for one client` : live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
-            disabled={busyKey !== null || !live || a.oneOff}
-            onClick={() => void window.open(bookingUrl(a.slug), '_blank', 'noopener,noreferrer')}
-          />
+          {!a.oneOff && (
+            <IconButton
+              icon="external"
+              size="sm"
+              variant="ghost"
+              label={live ? `Open the booking page of “${a.title}” in a new tab` : 'Go live first: a draft has no booking page'}
+              disabled={busyKey !== null || !live}
+              onClick={() => void window.open(bookingUrl(a.slug), '_blank', 'noopener,noreferrer')}
+            />
+          )}
           {busy && remove.isPending ? (
             <IconButton icon="more" label={`Deleting “${a.title}”`} size="sm" pending />
           ) : busy && duplicate.isPending ? (
@@ -372,15 +437,11 @@ export function Appointments() {
   };
 
   const filtered = Object.values(filter).some(Boolean);
-  const clearFilters = () => {
-    setSearch('');
-    void navigate({to: '/appointments', search: {}, replace: true});
-  };
-  const rowError = setStatus.error ?? setPaused.error ?? duplicate.error;
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setFilter({search: search.trim()});
-  };
+  const noun = (n: number) => `${filter.type === 'ONE_OFF' ? 'One-off meeting' : 'Appointment'}${n === 1 ? '' : 's'}`;
+  /** Only the kind is chosen, and there is none of it: nothing to clear, one to make. */
+  const noOneOffs = filter.type === 'ONE_OFF' && Object.values(filter).filter(Boolean).length === 1;
+  const clearFilters = () => void navigate({to: '/appointments', search: {}, replace: true});
+  const rowError = setStatus.error ?? resume.error ?? duplicate.error;
 
   const head = (
     <div className="appt-head" aria-hidden="true">
@@ -417,7 +478,20 @@ export function Appointments() {
       </ul>
     </>
   ) : !rows?.length ? (
-    filtered ? (
+    noOneOffs ? (
+      <EmptyState
+        icon="calendar"
+        title="No one-off meetings yet"
+        action={
+          readOnly ? undefined : (
+            <Button icon="plus" onClick={() => setOneOffOpen(true)}>
+              One-off meeting
+            </Button>
+          )
+        }>
+        A meeting for one person, booked through a link of its own.
+      </EmptyState>
+    ) : filtered ? (
       <EmptyState
         icon="search"
         title="No appointments match"
@@ -445,7 +519,7 @@ export function Appointments() {
   ) : (
     <>
       {head}
-      <ul className="appt-list" aria-label="Appointments">
+      <ul className="appt-list" aria-label={noun(2)} aria-busy={list.isPlaceholderData || undefined}>
         {rows.map(row)}
       </ul>
     </>
@@ -453,66 +527,88 @@ export function Appointments() {
 
   const services = (
     <>
-      <div className="toolbar appt-toolbar">
-        <div className="toolbar-group appt-filters">
-          <SegmentedControl
-            label="Status"
-            value={filter.status}
-            onChange={status => setFilter({status})}
-            options={[
-              {value: '', label: 'All'},
-              {value: 'LIVE', label: 'Live'},
-              {value: 'DRAFT', label: 'Draft'},
-            ]}
-          />
-          <Select
-            aria-label="Type"
-            value={filter.type}
-            onChange={event => setFilter({type: event.target.value as AppointmentFilter['type']})}
-            options={[
-              {value: '', label: 'Services'},
-              {value: 'ONE_OFF', label: 'One-off meetings'},
-            ]}
-          />
-          {hosts.canPick && (hostOptions.length > 1 || filter.hostId) && (
-            <Select aria-label="Host" value={filter.hostId} onChange={event => setFilter({hostId: event.target.value})} options={[{value: '', label: 'Any host'}, ...hostOptions]} />
-          )}
-          <Select aria-label="Length" value={filter.length} onChange={event => setFilter({length: event.target.value as AppointmentFilter['length']})} options={LENGTH_OPTIONS} />
-          <Select aria-label="Place" value={filter.place} onChange={event => setFilter({place: event.target.value as AppointmentFilter['place']})} options={PLACE_OPTIONS} />
-          {filtered && (
-            <button type="button" className="link-button" onClick={clearFilters}>
-              Clear filters
-            </button>
-          )}
-        </div>
-        {!readOnly && !bulk.on && Boolean(rows?.length) && (
-          <Button variant="ghost" onClick={bulk.start}>
-            Select
-          </Button>
+      <Toolbar
+        filtered={filtered}
+        onClear={clearFilters}
+        end={
+          !readOnly && !bulk.on && Boolean(rows?.length) ? (
+            <Button variant="ghost" onClick={bulk.start}>
+              Select
+            </Button>
+          ) : undefined
+        }>
+        <SearchBox label="Search appointments by title" placeholder="Search by title" value={filter.search} onSearch={words => setFilter({search: words})} />
+        <FilterSelect
+          label="Status"
+          value={filter.status}
+          onChange={status => setFilter({status: status as AppointmentFilter['status']})}
+          options={[
+            {value: '', label: 'All'},
+            {value: 'LIVE', label: 'Live'},
+            {value: 'DRAFT', label: 'Draft'},
+            {value: 'PAUSED', label: 'Paused'},
+          ]}
+        />
+        {(manyHosts || filter.hostId) && <FilterSelect label="Host" value={filter.hostId} onChange={hostId => setFilter({hostId})} options={[{value: '', label: 'All'}, ...hostOptions]} />}
+        <Button variant="ghost" iconEnd="chevron-down" className="more-filters" aria-expanded={moreFilters} onClick={() => setMoreFilters(open => !open)}>
+          {!moreFilters && folded ? `More filters (${folded})` : 'More filters'}
+        </Button>
+        {moreFilters && (
+          <div className="appt-folded">
+            <FilterSelect
+              label="Kind"
+              value={filter.type}
+              onChange={type => setFilter({type: type as AppointmentFilter['type']})}
+              options={[
+                {value: '', label: 'Appointments'},
+                {value: 'ONE_OFF', label: 'One-off meetings'},
+              ]}
+            />
+            <FilterSelect label="Length" value={filter.length} onChange={length => setFilter({length: length as AppointmentFilter['length']})} options={LENGTH_OPTIONS} />
+            <FilterSelect label="Place" value={filter.place} onChange={place => setFilter({place: place as AppointmentFilter['place']})} options={PLACE_OPTIONS} />
+          </div>
         )}
-        <form className="toolbar-group appt-search" role="search" onSubmit={onSearch} noValidate>
-          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-        </form>
-      </div>
+      </Toolbar>
 
       {rowError && <ErrorNote error={rowError} />}
 
       {bulk.on && <ServicesBar bulk={bulk} act={act} />}
-      <ServicesLeft left={act.left} />
+      <ServicesLeft left={act.left} onDismiss={act.forget} />
       <Card flush>{body}</Card>
       <div className="appt-foot">
         {rows && rows.length > 0 && (
           <p className="appt-count num">
             {rows.length}
-            {list.hasNextPage ? '+' : ''} {rows.length === 1 && !list.hasNextPage ? 'appointment' : 'appointments'}
+            {list.hasNextPage ? '+' : ''} {noun(list.hasNextPage ? 2 : rows.length).toLowerCase()}
           </p>
         )}
         <LoadMore query={list} />
       </div>
     </>
+  );
+
+  // One tab is no choice: then its screen shows alone.
+  const tabs = [
+    ...(eventsOnly ? [] : [{value: 'services', label: 'Appointments'} as const]),
+    ...(onEvents || extras.includes('events') ? [{value: 'events', label: 'Events'} as const] : []),
+    ...(!eventsOnly && seesTemplates && (view === 'templates' || extras.includes('templates')) ? [{value: 'templates', label: 'Templates'} as const] : []),
+    ...(!eventsOnly && seesForms && (view === 'forms' || extras.includes('routing')) ? [{value: 'forms', label: 'Forms'} as const] : []),
+  ];
+  const panel = onEvents ? (
+    <Events
+      readOnly={readOnly}
+      eventId={params.event ?? null}
+      code={params.code ?? ''}
+      creating={newEvent}
+      onCreating={setNewEvent}
+      onOpen={event => void navigate({to: '/appointments', search: {tab: 'events', ...(event ? {event} : {})}})}
+    />
+  ) : view === 'templates' ? (
+    <Templates readOnly={readOnly} teams={mine.data?.items ?? []} creating={newTemplate} onCreating={setNewTemplate} />
+  ) : view === 'forms' ? (
+    <RoutingForms readOnly={readOnly} creating={newForm} onCreating={setNewForm} />
+  ) : (
+    services
   );
 
   return (
@@ -532,60 +628,51 @@ export function Appointments() {
           ) : (
             <>
               {readOnly && <ReadOnlyBadge />}
-              <Menu
-                label="More"
-                items={[
-                  ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
-                  {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
-                  ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
-                    ? ['separator', {label: 'More tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/booking-settings', hash: 'more-tools'})}] as MenuItem[]
-                    : []),
-                ]}
-              />
+              {view === 'services' && (
+                <Menu
+                  label="More"
+                  items={[
+                    ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
+                    {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
+                    ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
+                      ? (['separator', {label: 'More tools', icon: 'plus', onSelect: () => void navigate({to: '/booking-settings', hash: 'more-tools'})}] as MenuItem[])
+                      : []),
+                  ]}
+                />
+              )}
               {view === 'services' && extras.includes('polls') && (
-                <Button variant="secondary" icon="calendar-check" onClick={() => setPollsOpen(true)}>
+                <Button variant="secondary" icon="calendar-check" onClick={() => {
+                    setPollId(null);
+                    setPollsOpen(true);
+                  }}>
                   Meeting polls
                 </Button>
               )}
-              {!readOnly && view === 'services' && (
-                <Button icon="plus" onClick={() => setDrawer('new')}>
-                  New appointment
+              {!readOnly && (
+                <Button icon="plus" onClick={() => (view === 'templates' ? setNewTemplate(true) : view === 'forms' ? setNewForm(true) : setDrawer('new'))}>
+                  {view === 'templates' ? 'New template' : view === 'forms' ? 'New form' : 'New appointment'}
                 </Button>
               )}
             </>
           )
         }
       />
-      <Tabs
-        label="What to see"
-        value={onEvents ? 'events' : view}
-        onChange={tab => {
-          if (!onEvents && view === 'services') setKept(readServiceSearch({...params}));
-          void navigate({to: '/appointments', search: tab === 'services' ? kept : {tab}});
-        }}
-        items={[
-          ...(eventsOnly ? [] : [{value: 'services', label: 'Services'} as const]),
-          ...(onEvents || extras.includes('events') ? [{value: 'events', label: 'Events'} as const] : []),
-          ...(!eventsOnly && seesTemplates && (view === 'templates' || extras.includes('templates')) ? [{value: 'templates', label: 'Templates'} as const] : []),
-          ...(!eventsOnly && seesForms && (view === 'forms' || extras.includes('routing')) ? [{value: 'forms', label: 'Forms'} as const] : []),
-        ]}>
-        {onEvents ? (
-          <Events
-            readOnly={readOnly}
-            eventId={params.event ?? null}
-            code={params.code ?? ''}
-            creating={newEvent}
-            onCreating={setNewEvent}
-            onOpen={event => void navigate({to: '/appointments', search: {tab: 'events', ...(event ? {event} : {})}})}
-          />
-        ) : view === 'templates' ? (
-          <Templates readOnly={readOnly} teams={mine.data?.items ?? []} />
-        ) : view === 'forms' ? (
-          <RoutingForms readOnly={readOnly} />
-        ) : (
-          services
-        )}
-      </Tabs>
+      {tabs.length > 1 ? (
+        <Tabs
+          label="What to see"
+          value={onEvents ? 'events' : view}
+          onChange={tab => {
+            // The open tab again: nothing to change, and its filters stay.
+            if (tab === (onEvents ? 'events' : view)) return;
+            if (!onEvents && view === 'services') setKept(readServiceSearch({...params}));
+            void navigate({to: '/appointments', search: tab === 'services' ? kept : {tab}});
+          }}
+          items={tabs}>
+          {panel}
+        </Tabs>
+      ) : (
+        <div className="tab-panel">{panel}</div>
+      )}
 
       <AppointmentDrawer
         open={drawer !== null}
@@ -594,16 +681,36 @@ export function Appointments() {
         editing={editingId !== null ? ((editing.data?.appointment as AppointmentAdmin | undefined) ?? null) : null}
         loading={editingId !== null && editing.isPending}
         loadError={editingId !== null ? editing.error : null}
-        onClose={() => setDrawer(null)}
-        onSaved={() => setDrawer(null)}
+        note={
+          copied && (
+            <Notice title={`Not copied from “${copied.of}”`}>
+              <ul className="bulk-left">
+                {copied.lines.map(line => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </Notice>
+          )
+        }
+        onClose={closeDrawer}
+        onSaved={closeDrawer}
       />
       <HostLimitsDrawer open={limitsOpen} onClose={() => setLimitsOpen(false)} readOnly={readOnly} />
       <OneOffLinksDrawer appointment={linksFor} onClose={() => setLinksFor(null)} readOnly={readOnly} />
       <MatchHostsDrawer service={matchFor} onClose={() => setMatchFor(null)} readOnly={readOnly} />
       <EmbedDrawer service={embedFor} onClose={() => setEmbedFor(null)} />
+      <PauseDialog
+        service={pauseFor}
+        onClose={() => setPauseFor(null)}
+        onPaused={title => {
+          setPauseFor(null);
+          toast.success(`Bookings of “${title}” are paused.`);
+          void refresh();
+        }}
+      />
       <EmailTimesDrawer service={timesFor} onClose={() => setTimesFor(null)} />
-      <WaitingListDrawer service={waitingFor} readOnly={readOnly} onClose={() => setWaitingFor(null)} />
-      <PollsDrawer open={pollsOpen} readOnly={readOnly} onClose={() => setPollsOpen(false)} />
+      <WaitingListDrawer service={waitingFor} onClose={() => setWaitingFor(null)} />
+      <PollsDrawer open={pollsOpen} pollId={pollId} readOnly={readOnly} onClose={() => setPollsOpen(false)} />
       {!readOnly && <OneOffMeetingDrawer open={oneOffOpen} onClose={() => setOneOffOpen(false)} />}
     </div>
   );

@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'Ihr Konto hat dafür keine aktive Mitgliedschaft. Buchen Sie zum normalen Preis.',
   'err.member.notIncluded': 'Ihre Mitgliedschaft enthält das nicht. Buchen Sie zum normalen Preis.',
   'err.member.used': 'Sie haben alle Termine genutzt, die Ihre Mitgliedschaft bis zur Verlängerung enthält. Buchen Sie zum normalen Preis.',
+  'err.member.ends': 'Ihre Mitgliedschaft läuft bis zum {date}. Wählen Sie eine frühere Zeit oder buchen Sie zum normalen Preis.',
+  'err.member.endsOnly': 'Das ist nur für Mitglieder, und Ihre Mitgliedschaft läuft bis zum {date}. Wählen Sie eine frühere Zeit.',
+  'err.member.endsMove': 'Ihre Mitgliedschaft läuft bis zum {date}, und dieser Termin ist darin enthalten. Wählen Sie eine frühere Zeit.',
+  'err.member.have': 'Sie haben diese Mitgliedschaft bereits.',
   'err.signInList': 'Melden Sie sich an oder erstellen Sie ein Konto, um sich auf die Warteliste zu setzen.',
 
   'err.notAvailable': 'Diese Zeit ist nicht verfügbar. Bitte wählen Sie eine andere.',

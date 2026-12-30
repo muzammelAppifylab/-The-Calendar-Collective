@@ -12,7 +12,7 @@ export interface Pin {
 export const PIN_TEXT_MAX = 2000;
 
 export const PIN_PROBLEMS = {
-  short: 'Short links don’t say where the place is. Open it in your browser, wait for the map, then copy the full link from the address bar.',
+  short: 'A short share link doesn’t say where the place is. Open it, then right-click the place (on a phone, press and hold it) and copy the two numbers, like 51.50335, -0.12764. Paste them here.',
   none: 'That link has no exact point in it. In Google Maps, right-click the place, click the two numbers to copy them, and paste them here.',
   range: 'Latitude goes from -90 to 90 and longitude from -180 to 180.',
   unknown: 'Paste a Google Maps or OpenStreetMap link, or the latitude and longitude, like 51.50335, -0.12764.',
@@ -23,7 +23,7 @@ const NUMBER = String.raw`[+-]?\d{1,3}(?:\.\d{1,20})?`;
 const PAIR = new RegExp(String.raw`^(${NUMBER})(?:\s*[,;]\s*|\s+)(${NUMBER})$`);
 const GOOGLE = /^(?:www\.|maps\.)?google\.(?:[a-z]{2,3}|com?\.[a-z]{2})$/;
 const OSM = /^(?:www\.)?(?:openstreetmap\.org|osm\.org)$/;
-const SHORT = /^(?:maps\.app\.goo\.gl|goo\.gl|g\.co)$/;
+const SHORT = /^(?:maps\.app\.goo\.gl|goo\.gl|g\.co|share\.google)$/;
 
 const round = (n: number) => Math.round(n * 1e6) / 1e6 + 0;
 const decoded = (text: string) => {
@@ -33,9 +33,24 @@ const decoded = (text: string) => {
     return text;
   }
 };
-const pairOf = (text: string | null | undefined): [string, string] | null => {
-  const m = PAIR.exec((text ?? '').trim());
-  return m ? [m[1]!, m[2]!] : null;
+/** `51°30'12.1"N`, as Google Maps shows a point; minutes and seconds may be left out. */
+const ANGLE = String.raw`(\d{1,3}(?:\.\d{1,20})?)\s*°\s*(?:(\d{1,2}(?:\.\d{1,20})?)\s*['′’]\s*(?:(\d{1,2}(?:\.\d{1,20})?)\s*(?:["″”]|''|′′|’’)\s*)?)?`;
+const DEGREES = new RegExp(String.raw`^${ANGLE}([NS])[\s,;]*${ANGLE}([EW])$`, 'i');
+const degreesOf = (text: string): [string, string] | null => {
+  const m = DEGREES.exec(text);
+  if (!m) return null;
+  const angle = (at: number) => {
+    const [minutes, seconds] = [Number(m[at + 1] ?? 0), Number(m[at + 2] ?? 0)];
+    const value = Number(m[at]) + minutes / 60 + seconds / 3600;
+    return minutes < 60 && seconds < 60 ? (/[sw]/i.test(m[at + 3]!) ? -value : value).toFixed(6) : null;
+  };
+  const [lat, lng] = [angle(1), angle(5)];
+  return lat && lng ? [lat, lng] : null;
+};
+const pairOf = (raw: string | null | undefined): [string, string] | null => {
+  const text = (raw ?? '').trim();
+  const m = PAIR.exec(text);
+  return m ? [m[1]!, m[2]!] : degreesOf(text);
 };
 
 /** Google: the place's own point first, then a point it was searched by, then the middle of the map. */
@@ -95,6 +110,12 @@ export const pinText = ({lat, lng}: Pin): string => {
   const plain = (n: number) => n.toFixed(6).replace(/(\.\d+?)0+$/, '$1');
   return `${plain(lat)}, ${plain(lng)}`;
 };
+
+const samePlace = (a: string, b: string) => a.trim().replace(/\s+/g, ' ').toLowerCase() === b.trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The address was changed and its pin wasn't: somebody has to say whether the pin stays. `pinFor`: the address the pin was given for, '' before there was one. */
+export const pinInDoubt = ({value, pin, pinFor}: {value: string; pin: string; pinFor: string}): boolean =>
+  Boolean(pin.trim() && pinFor.trim() && value.trim()) && !samePlace(value, pinFor);
 
 export const MAP_ORIGIN = 'https://www.openstreetmap.org';
 

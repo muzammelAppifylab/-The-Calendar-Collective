@@ -10,7 +10,7 @@ import {Button, Drawer, ErrorNote, useToast} from '../ui';
 import {TimePicker, today} from './time-picker';
 
 /** Somebody moves their own booking, signed in: the times the server says it can move to. */
-export function MoveMyBooking({booking: b, onClose}: {booking: MyBooking; onClose: () => void}) {
+export function MoveMyBooking({booking: b, onClose, onMoved}: {booking: MyBooking; onClose: () => void; onMoved?: (start: string) => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [date, setDate] = useState(() => (localDateKey(b.startsAt) > today() ? localDateKey(b.startsAt) : today()));
@@ -22,6 +22,7 @@ export function MoveMyBooking({booking: b, onClose}: {booking: MyBooking; onClos
       void queryClient.invalidateQueries({queryKey: ['my-bookings']});
       void queryClient.invalidateQueries({queryKey: ['bookings', 'slots']});
       toast.success(`Moved ${b.appointment.title} to ${formatWhen(start)}.`);
+      onMoved?.(start);
       onClose();
     },
     onError: failure => {

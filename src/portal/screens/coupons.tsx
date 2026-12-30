@@ -1,16 +1,15 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useEffect, useState} from 'react';
+import {useEffect} from 'react';
 
 import {durationText} from '../../lib/booking';
 import {COUPON_LIMITS as L, COUPON_RE, couponCode, type CouponInput, type CouponItem, type CouponService, couponState} from '../../lib/coupons';
 import {rules} from '../../lib/rules';
 import {ApiError} from '../api';
 import {bookingApi} from '../booking-api';
-import {formatMoney, localDateKey} from '../booking-shared';
+import {copyText, formatMoney, localDateKey} from '../booking-shared';
 import {couponsQuery} from '../queries';
-import {when} from '../shared';
-import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, Select, useConfirm, useForm, useToast} from '../ui';
-import {PriceSelect} from './pay-links';
+import {Badge, Blank, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, Menu, type MenuItem, Select, useConfirm, useForm, useToast} from '../ui';
+import {dayText, PriceSelect} from './pay-links';
 
 /** Coupons (the Payments screen's Coupons tab, `/site-api/coupons`): a code opens a cheaper price of one service. */
 const EMPTY = {code: '', service: '', minutes: '', priceKey: '', until: '', times: ''};
@@ -84,7 +83,7 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
             <Select {...form.field('minutes')} value={String(minutes)} options={lengths.map(n => ({value: String(n), label: durationText(n)}))} />
           </Field>
         )}
-        <Field id="f-priceKey" label="Price with the code" hint="Lower than the service’s own price. Make it first, on this page, if it isn’t here." error={form.error('priceKey')}>
+        <Field id="f-priceKey" label="Price with the code" hint="Lower than the service’s own price. Prices are made on the Set up tab." error={form.error('priceKey')}>
           <PriceSelect {...form.field('priceKey')} />
         </Field>
         <Field id="f-until" label="Last day" optional error={form.error('until')}>
@@ -101,12 +100,41 @@ function CouponDrawer({open, services, onClose}: {open: boolean; services: Coupo
 
 const STATES = {open: null, used: 'All used', ended: 'Ended'} as const;
 
-export function CouponsCard({canManage}: {canManage: boolean}) {
+/** `making`: the header's "New coupon" was pressed. */
+export function CouponsCard({canManage, making, onMade}: {canManage: boolean; making: boolean; onMade: () => void}) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
-  const [making, setMaking] = useState(false);
+  const toast = useToast();
   const query = useQuery(couponsQuery);
-  const stop = useMutation({mutationFn: (id: number) => bookingApi.stopCoupon(id), onSuccess: () => queryClient.invalidateQueries({queryKey: ['coupons']})});
+  const stop = useMutation({
+    mutationFn: (id: number) => bookingApi.stopCoupon(id),
+    onSuccess: () => {
+      toast.success('Code stopped.');
+      return queryClient.invalidateQueries({queryKey: ['coupons']});
+    },
+  });
+  const copy = async (code: string) => ((await copyText(code)) ? toast.success(`${code} copied.`) : toast.danger('Copy did not work. Select the code and copy it.'));
+  const actionsOf = (c: CouponItem): MenuItem[] => [
+    {label: 'Copy code', icon: 'copy', onSelect: () => void copy(c.code)},
+    ...(canManage
+      ? ([
+          'separator',
+          {
+            label: 'Stop code',
+            icon: 'ban',
+            danger: true,
+            onSelect: () =>
+              void confirm({
+                title: `Stop the code ${c.code}?`,
+                body: 'Nobody can book with it any more, and it leaves this list. Bookings already made with it keep their price.',
+                confirmLabel: 'Stop code',
+                pendingLabel: 'Stopping…',
+                action: () => stop.mutateAsync(c.id),
+              }),
+          },
+        ] as const)
+      : []),
+  ];
   const services = query.data?.services ?? [];
   const lengthsOf = (title: string) => services.find(s => s.title === title)?.lengths.length ?? 0;
   const columns: Column<CouponItem>[] = [
@@ -122,43 +150,17 @@ export function CouponsCard({canManage}: {canManage: boolean}) {
     {key: 'service', header: 'Service', cell: c => (lengthsOf(c.service) > 1 ? `${c.service}, ${durationText(c.minutes)}` : c.service)},
     {key: 'price', header: 'Price', width: 'shrink', cell: c => <span className="num">{c.price ? formatMoney(c.price.amountCents, c.price.currency) : 'Not for sale now'}</span>},
     {key: 'uses', header: 'Used', width: 'shrink', cell: c => <span className="num">{c.maxUses === null ? c.uses : `${c.uses} of ${c.maxUses}`}</span>},
-    {key: 'until', header: 'Last day', width: 'shrink', hideOnMobile: true, cell: c => (c.expiresAt ? when(c.expiresAt) : 'None')},
+    {key: 'until', header: 'Last day', width: 'shrink', hideOnMobile: true, cell: c => (c.expiresAt ? dayText(c.expiresAt) : <Blank />)},
     {
       key: 'actions',
       header: '',
       actions: true,
-      cell: c =>
-        canManage ? (
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() =>
-              void confirm({
-                title: `Stop the code ${c.code}?`,
-                body: 'Nobody can book with it any more. Bookings already made with it keep their price.',
-                confirmLabel: 'Stop code',
-                pendingLabel: 'Stopping…',
-                action: () => stop.mutateAsync(c.id),
-              })
-            }>
-            Stop
-          </Button>
-        ) : null,
+      cell: c => <Menu label={`Actions for ${c.code}`} items={actionsOf(c)} />,
     },
   ];
   return (
     <>
-      <Card
-        title="Coupons"
-        description="A code that gives a service for a lower price. The booking form asks for it only when the service has one."
-        actions={
-          canManage ? (
-            <Button size="sm" icon="plus" onClick={() => setMaking(true)} disabled={!services.length}>
-              New coupon
-            </Button>
-          ) : undefined
-        }
-        flush>
+      <Card flush>
         <DataTable
           caption="Coupons"
           columns={columns}
@@ -173,7 +175,7 @@ export function CouponsCard({canManage}: {canManage: boolean}) {
           }
         />
       </Card>
-      {canManage && <CouponDrawer open={making} services={services} onClose={() => setMaking(false)} />}
+      {canManage && <CouponDrawer open={making} services={services} onClose={onMade} />}
     </>
   );
 }

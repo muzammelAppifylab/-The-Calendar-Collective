@@ -6,11 +6,12 @@ import {readAnalytics, statsToday} from './analytics';
 import {sendNotice} from './booking-notices';
 import {withOwnerAddress} from './owner-address';
 import {PERMISSIONS} from './permissions';
+import {readReach} from './reach';
 import {addDays} from './slots';
 
 /**
  * Last month in one email, to staff who asked for it (Your account › Emails, off to begin with; FEATURE-LIST K46): what they
- * may see in Analytics, everybody's bookings or their own, beside the month before.
+ * may see in Analytics, everybody's bookings, their own or their team's too, beside the month before.
  *
  * Sent on the 1st (STATS_TIMEZONE) once the night's count is in; on the 2nd or 3rd when the 1st was missed. Claimed per
  * person before it goes (`monthly_sent`), so two runs send one.
@@ -59,7 +60,7 @@ export async function sendMonthly(db: PrismaClient): Promise<number> {
     // No longer staff, or nowhere to send it.
     if (scope === 'none' || !person.email) continue;
     try {
-      const ask = {today, appointmentId: null, hostId: null, scope: scope === 'all' ? ({all: true} as const) : ({all: false, me: person.id} as const)};
+      const ask = {today, appointmentId: null, hostId: null, scope: scope === 'all' ? ({all: true} as const) : ({all: false, me: await readReach(db, person.id)} as const)};
       const [month, before] = await Promise.all([readAnalytics(db, {...ask, from, to}), readAnalytics(db, {...ask, from: earlierFrom, to: earlierTo})]);
       // Days not counted yet: a number that is too low helps nobody.
       if (month.gap) throw new Error('last month is not counted yet');
@@ -67,7 +68,7 @@ export async function sendMonthly(db: PrismaClient): Promise<number> {
       const busiest = [...month.series].sort((x, y) => y.created - x.created)[0];
       const service = month.appointments.items[0];
       const lines = [
-        `${scope === 'all' ? 'All bookings' : 'Your bookings'} in ${monthName(from)}:`,
+        `${scope === 'all' ? 'All bookings' : month.scope === 'group' ? 'Your bookings and your team’s' : 'Your bookings'} in ${monthName(from)}:`,
         '',
         `Booked: ${s.created} (${compared(s.created, before.summary.created)})`,
         `Cancelled: ${s.cancelled} (${compared(s.cancelled, before.summary.cancelled)})`,

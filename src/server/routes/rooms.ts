@@ -5,7 +5,7 @@ import {ROOM_LIMITS as L, type QuickRoom, type RoomPage} from '../../lib/rooms';
 import {audit} from '../../platform/auth';
 import {problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
 import {IdempotencyConflict, idempotencyKeyOf, idempotent} from '../../platform/idempotency';
-import {createMeeting, endMeeting, meetingLink, type MeetingResult, startMeeting} from '../../platform/meetings';
+import {createMeeting, endMeeting, meetingLink, type MeetingResult, meetingUsage, startMeeting} from '../../platform/meetings';
 import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {hostNameFor} from '../owner-address';
@@ -16,7 +16,7 @@ import {idOf, invalid, overLimit, tooMany} from './bookings';
 /**
  * A room without a booking (docs/API.md, docs/agent/meetings.md): staff start a meeting now and share one link.
  *
- *   GET  /site-api/rooms                      mine, open now
+ *   GET  /site-api/rooms                      mine, open now; `ready`: online meetings work here (null: the platform didn't say)
  *   POST /site-api/rooms                      {title, durationMin} + Idempotency-Key: starts it
  *   POST /site-api/rooms/:id/open             the host's own fresh link
  *   POST /site-api/rooms/:id/end              ends it for everybody
@@ -103,9 +103,12 @@ export const roomRoutes = new Hono()
   })
 
   .get('/', withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), withDb, async c => {
-    const rows = await c.var.db.quickRoom.findMany({where: {hostId: c.var.viewer.id!, endsAt: {gt: new Date()}, ...live}, orderBy: {id: 'desc'}, take: L.open});
+    const [rows, usage] = await Promise.all([
+      c.var.db.quickRoom.findMany({where: {hostId: c.var.viewer.id!, endsAt: {gt: new Date()}, ...live}, orderBy: {id: 'desc'}, take: L.open}),
+      ask(() => meetingUsage(c.req.url)),
+    ]);
     c.header('Cache-Control', 'private, no-store');
-    return c.json({rooms: await Promise.all(rows.map(view))});
+    return c.json({rooms: await Promise.all(rows.map(view)), ready: usage.ok ? usage.data.available && !usage.data.blocked : null});
   })
 
   .post('/', withViewer, requireAuth, refuseDemo, requirePermission(PERMISSIONS.BOOKING_MANAGE, {orOwn: true}), roomBody, withDb, async c => {

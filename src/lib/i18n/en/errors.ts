@@ -51,6 +51,10 @@ export const errors = {
   'err.member.none': 'Your account has no active membership for this. Book at the normal price instead.',
   'err.member.notIncluded': 'Your membership doesn’t include this. Book at the normal price instead.',
   'err.member.used': 'You have used all the visits your membership includes until it renews. Book at the normal price instead.',
+  'err.member.ends': 'Your membership lasts until {date}. Choose an earlier time, or book at the normal price.',
+  'err.member.endsOnly': 'This is for members only, and your membership lasts until {date}. Choose an earlier time.',
+  'err.member.endsMove': 'Your membership lasts until {date}, and this visit is included in it. Choose an earlier time.',
+  'err.member.have': 'You already have this membership.',
   'err.signInList': 'Sign in or create an account to join the waiting list.',
 
   'err.notAvailable': 'That time is not available. Choose another.',

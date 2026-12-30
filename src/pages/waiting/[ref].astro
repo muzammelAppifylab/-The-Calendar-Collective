@@ -13,6 +13,7 @@ import {themeAttr} from '../../lib/booking-page';
 import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import type {WaitingPage} from '../../lib/instant';
+import {pollWhen} from '../../lib/polls';
 import {backend, read} from '../../server/backend';
 import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
@@ -40,13 +41,15 @@ Astro.response.headers.set('Cache-Control', 'private, no-store');
 const language = pageLanguage(Astro.request, contact, page?.language, ['form', 'waiting']);
 const {t} = language;
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`).toLocaleDateString(dateTag(t), {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'});
-const title = page ? (page.offer ? t('waiting.opened') : t('waiting.on')) : missing ? t('waiting.off') : t('page.unavailable');
+const title = page ? (page.offer ? t('waiting.opened') : page.closed ? t('waiting.closed') : t('waiting.on')) : missing ? t('waiting.off') : t('page.unavailable');
 const lede = page
   ? page.offer
     ? t('waiting.book')
-    : page.from === page.until
-      ? t('waiting.textDay', {day: day(page.from)})
-      : t('waiting.text', {from: day(page.from), until: day(page.until)})
+    : page.closed
+      ? t('waiting.closedText')
+      : page.from === page.until
+        ? t('waiting.textDay', {day: day(page.from)})
+        : t('waiting.text', {from: day(page.from), until: day(page.until)})
   : missing
     ? t('waiting.gone')
     : t('page.ourSide');
@@ -63,14 +66,15 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
         page?.offer && (
           <>
             <p class="notice">
-              <strong><time datetime={page.offer.start} data-when>{page.offer.start}</time></strong>
+              <strong><time datetime={page.offer.start} data-when>{pollWhen(page.offer.start, page.timezone, t)}</time></strong>
               <br />
-              {beforeKept}<time datetime={page.offer.until} data-until>{page.offer.until}</time>{afterKept}
+              {beforeKept}<time datetime={page.offer.until} data-until>{pollWhen(page.offer.until, page.timezone, t)}</time>{afterKept}
             </p>
             <p><a class="button button-lg" href={page.offer.path}>{t('waiting.bookThis')}</a></p>
           </>
         )
       }
+      {page && !page.offer && page.book && <p><a class="button" href={page.book}>{t('waiting.times')}</a></p>}
       {
         page && (
           <>
@@ -85,7 +89,6 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
 </Base>
 
 <script>
-  import {timeOf} from '../../lib/booking-picker';
   import {postJson} from '../../lib/form';
   import {languageHeader, t} from '../../lib/i18n/page';
   import {pollWhen} from '../../lib/polls';
@@ -95,10 +98,7 @@ const [beforeKept, afterKept] = cut(t('waiting.kept', {time: SLOT}));
     const root = document.querySelector<HTMLElement>('[data-waitlist]');
     if (!root) return;
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-    const when = root.querySelector<HTMLTimeElement>('[data-when]');
-    const until = root.querySelector<HTMLTimeElement>('[data-until]');
-    if (when) when.textContent = pollWhen(when.dateTime, zone, t);
-    if (until) until.textContent = timeOf(until.dateTime, zone);
+    for (const at of root.querySelectorAll<HTMLTimeElement>('[data-when], [data-until]')) at.textContent = pollWhen(at.dateTime, zone, t);
     const button = root.querySelector<HTMLButtonElement>('[data-leave]');
     button?.addEventListener('click', async () => {
       button.disabled = true;

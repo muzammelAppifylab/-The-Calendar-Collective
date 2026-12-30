@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'Votre compte n’a pas d’abonnement actif pour ceci. Réservez au prix normal.',
   'err.member.notIncluded': 'Votre abonnement ne comprend pas ceci. Réservez au prix normal.',
   'err.member.used': 'Vous avez utilisé toutes les séances comprises dans votre abonnement jusqu’à son renouvellement. Réservez au prix normal.',
+  'err.member.ends': 'Votre abonnement est valable jusqu’au {date}. Choisissez un créneau avant cette date ou réservez au prix normal.',
+  'err.member.endsOnly': 'Ceci est réservé aux membres, et votre abonnement est valable jusqu’au {date}. Choisissez un créneau avant cette date.',
+  'err.member.endsMove': 'Votre abonnement est valable jusqu’au {date} et cette séance y est comprise. Choisissez un créneau avant cette date.',
+  'err.member.have': 'Vous avez déjà cet abonnement.',
   'err.signInList': 'Connectez-vous ou créez un compte pour rejoindre la liste d’attente.',
 
   'err.notAvailable': 'Ce créneau n’est pas disponible. Choisissez-en un autre.',

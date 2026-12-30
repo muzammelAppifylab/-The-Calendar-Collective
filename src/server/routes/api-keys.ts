@@ -93,8 +93,8 @@ export const apiKeyRoutes = new Hono()
   .delete('/:id', withViewer, requireAuth, requirePermission(PERMISSIONS.API_KEY_MANAGE), withDb, async c => {
     const raw = c.req.param('id');
     const id = /^\d{1,9}$/.test(raw) ? Number(raw) : 0;
-    const {count} = id ? await c.var.db.apiKey.deleteMany({where: {id}}) : {count: 0};
-    if (!count) return c.json(problem('not_found', 'No such key.'), 404);
-    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'api_key_deleted', target: ['api_key', id]});
+    const [gone] = id ? await c.var.db.$queryRaw<{name: string}[]>`DELETE FROM "api_keys" WHERE "id" = ${id}::int RETURNING "name"` : [];
+    if (!gone) return c.json(problem('not_found', 'No such key.'), 404);
+    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'api_key_deleted', target: ['api_key', id], meta: {key: gone.name}});
     return c.json({ok: true});
   });

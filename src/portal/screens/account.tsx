@@ -7,13 +7,15 @@ import {AUTH_RULES, rules} from '../../lib/rules';
 import type {Viewer} from '../../lib/types';
 import {backendOnly} from '../../platform/backend-only';
 import {api, ApiError, read} from '../api';
-import {type DeviceSession, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
+import {type DeviceSession, myMembershipsQuery, noticeChoicesQuery, sessionsQuery, twoFactorQuery} from '../queries';
 import {ago, useMe} from '../shared';
 import {EmailChoices} from './account-emails';
+import {YourMembership} from './my-membership';
 import {
   Avatar,
   Badge,
   Button,
+  buttonClass,
   Card,
   ErrorNote,
   Field,
@@ -35,7 +37,7 @@ const TABS = [
   {value: 'security', label: 'Security'},
   {value: 'devices', label: 'Devices'},
   {value: 'emails', label: 'Emails'},
-  {value: 'danger', label: 'Danger zone'},
+  {value: 'danger', label: 'Delete account'},
 ] as const;
 type TabKey = (typeof TABS)[number]['value'];
 
@@ -75,8 +77,8 @@ export function Account() {
   const [codes, setCodes] = useState<string[] | null>(null);
 
   return (
-    <div className="app-page app-page-medium account-screen">
-      <PageHeader title="Your account" description="Your profile, how you sign in, and the devices signed in to this account." />
+    <div className="app-page account-screen">
+      <PageHeader title="Your account" description="Your name, how you sign in, and the emails you get." />
       {!viewer ? (
         me.error ? (
           <ErrorNote error={me.error} />
@@ -102,6 +104,7 @@ export function Account() {
               <>
                 <ProfileSection viewer={viewer} />
                 <EmailSection viewer={viewer} />
+                <YourMembership />
               </>
             )}
             {tab === 'security' && (
@@ -112,7 +115,7 @@ export function Account() {
             )}
             {tab === 'devices' && <DevicesSection />}
             {tab === 'emails' && <EmailChoices />}
-            {tab === 'danger' && <DeleteSection />}
+            {tab === 'danger' && <DeleteSection hosts={Boolean(me.data?.abilities.manageOwnAppointments || me.data?.abilities.manageAppointments)} onMembership={() => pick('profile')} />}
           </div>
         </Tabs>
         )
@@ -135,7 +138,7 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
   });
   const shownName = viewer.name || viewer.email || 'You';
   return (
-    <Card title="Profile" description="How your name shows to the people who run this site, and to clients you meet.">
+    <Card title="Profile" description="The name other people here see.">
       <div className="account-who">
         <Avatar name={shownName} size="lg" />
         <div className="account-who-text">
@@ -163,7 +166,7 @@ function ProfileSection({viewer}: {viewer: Viewer}) {
           <ErrorNote error={saveProfile.error} />
         )}
         <div className="form-actions account-actions">
-          <Button type="submit" pending={saveProfile.isPending} pendingLabel="Saving…">
+          <Button type="submit" pending={saveProfile.isPending} pendingLabel="Saving…" disabled={profile.values.name.trim() === (viewer.name ?? '')}>
             Save
           </Button>
         </div>
@@ -197,7 +200,7 @@ function EmailSection({viewer}: {viewer: Viewer}) {
   return (
     <Card
       title="Email address"
-      description={`You sign in with ${viewer.email ?? 'your email'}. We send a link to the new address; nothing changes until you open it.`}>
+      description={`You sign in with ${viewer.email ?? 'your email'}. We send a link to the new address, and nothing changes until you open it.`}>
       <form
         className="form-stack"
         noValidate
@@ -216,7 +219,7 @@ function EmailSection({viewer}: {viewer: Viewer}) {
         {formError(change.error)}
         {sent && <Notice tone="success">{sent}</Notice>}
         <div className="form-actions account-actions">
-          <Button type="submit" variant="secondary" icon="mail" pending={change.isPending} pendingLabel="Sending…">
+          <Button type="submit" variant="secondary" icon="mail" pending={change.isPending} pendingLabel="Sending…" disabled={!form.values.email.trim()}>
             Send the link
           </Button>
         </div>
@@ -226,6 +229,7 @@ function EmailSection({viewer}: {viewer: Viewer}) {
 }
 
 function PasswordSection({viewer}: {viewer: Viewer}) {
+  const hasPassword = usePasswordNeeded();
   const password = useForm(
     {currentPassword: '', newPassword: '', confirm: ''},
     {
@@ -246,8 +250,17 @@ function PasswordSection({viewer}: {viewer: Viewer}) {
     },
     onError: err => err instanceof ApiError && password.setServerErrors(err.fields),
   });
+  // An account made with an emailed code has none: the first one is set by email, as a forgotten one is.
+  if (!hasPassword)
+    return (
+      <Card title="Password" description="You sign in with a code we email you. You can have a password too.">
+        <a className={buttonClass({variant: 'secondary'})} href="/account/forgot/">
+          Set a password by email
+        </a>
+      </Card>
+    );
   return (
-    <Card title="Password" description="Use one you don't use anywhere else.">
+    <Card title="Password" description="Use one you don't use anywhere else. Your other devices are signed out when you change it.">
       <form
         className="form-stack"
         noValidate
@@ -300,7 +313,7 @@ function PasswordSection({viewer}: {viewer: Viewer}) {
         {formError(changePassword.error)}
         {passwordDone && <Notice tone="success">{passwordDone}</Notice>}
         <div className="form-actions account-actions">
-          <Button type="submit" pending={changePassword.isPending} pendingLabel="Changing…">
+          <Button type="submit" pending={changePassword.isPending} pendingLabel="Changing…" disabled={!Object.values(password.values).some(Boolean)}>
             Change password
           </Button>
         </div>
@@ -487,7 +500,6 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
           </form>
         ) : (
           <form className="form-stack" noValidate onSubmit={passwordForm.submit(values => start.mutate({password: values.password}))}>
-            <p className="muted">Turn it on and signing in also asks for a code from your phone.</p>
             {passwordField}
             {formError(start.error)}
             <div className="form-actions account-actions">
@@ -535,7 +547,7 @@ function DevicesSection() {
     <Card
       flush
       title="Signed-in devices"
-      description="Where your account is signed in now. Sign out any you don't know."
+      description="Where your account is signed in now. Sign out any you don’t know."
       actions={
         <Button
           variant="secondary"
@@ -546,7 +558,7 @@ function DevicesSection() {
           onClick={() =>
             void confirm({
               title: 'Sign out everywhere?',
-              body: 'Every device signs out, including this one. You sign in again with your password.',
+              body: 'Every device signs out, including this one. You can sign in again at any time.',
               confirmLabel: 'Sign out everywhere',
               pendingLabel: 'Signing out…',
               action: () => logoutAll.mutateAsync(),
@@ -597,13 +609,16 @@ function DevicesSection() {
   );
 }
 
-function DeleteSection() {
+/** Deleting is final: what stays behind is said before it, for a host and for a client. */
+function DeleteSection({hosts, onMembership}: {hosts: boolean; onMembership: () => void}) {
   const needsPassword = usePasswordNeeded();
+  const memberships = useQuery(myMembershipsQuery).data?.memberships ?? [];
+  const renewing = memberships.some(m => m.state === 'open' || m.state === 'past_due');
   const form = useForm(
     {password: '', confirm: ''},
     {
       password: needsPassword ? [rules.required('Enter your current password.')] : [],
-      confirm: [rules.required('Type DELETE to confirm.')],
+      confirm: [rules.required('Type DELETE to confirm.'), (value: string) => (value.trim() === 'DELETE' ? null : 'Type DELETE, in capitals.')],
     },
     {password: 'f-deletePassword', confirm: 'f-deleteConfirm'}
   );
@@ -614,11 +629,28 @@ function DeleteSection() {
     onError: err => err instanceof ApiError && form.setServerErrors(err.fields),
   });
   return (
-    <Card tone="danger" title="Delete your account" description="This removes your account and signs you out everywhere. It can't be undone.">
+    <Card tone="danger" title="Delete your account" description="This removes your account and signs you out everywhere. It can’t be undone.">
       <form
         className="form-stack"
         noValidate
         onSubmit={form.submit(values => remove.mutate({password: values.password, confirm: values.confirm.trim()}))}>
+        <p className="muted">
+          {hosts
+            ? 'Your services stop taking bookings. Bookings already made with you stay, so cancel them or hand them over first.'
+            : 'Bookings you have made stay booked. Cancel the ones you won’t come to first.'}
+        </p>
+        {renewing && (
+          <Notice
+            tone="warning"
+            title="You have a membership"
+            action={
+              <Button variant="secondary" size="sm" onClick={onMembership}>
+                See it
+              </Button>
+            }>
+            Deleting your account doesn’t cancel it. Cancel it first, or it goes on renewing.
+          </Notice>
+        )}
         {needsPassword && (
           <Field id="f-deletePassword" label="Current password" error={form.error('password')}>
             <PasswordInput {...form.field('password')} autoComplete="current-password" />
@@ -629,7 +661,7 @@ function DeleteSection() {
         </Field>
         {formError(remove.error)}
         <div className="form-actions account-actions">
-          <Button type="submit" variant="danger" icon="trash" pending={remove.isPending} pendingLabel="Deleting…">
+          <Button type="submit" variant="danger" icon="trash" pending={remove.isPending} pendingLabel="Deleting…" disabled={!form.values.confirm.trim()}>
             Delete my account
           </Button>
         </div>

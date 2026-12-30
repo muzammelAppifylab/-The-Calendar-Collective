@@ -57,6 +57,8 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
   const kinds = byKind(saved?.tags ?? []);
   const question = saved?.questions.find(q => String(q.id) === questionId);
   const tags = kinds.find(k => sameTag(k.kind, kind))?.tags ?? [];
+  const m = saved?.match ?? null;
+  const changed = on !== (m !== null) || (on && m !== null && (questionId !== String(m.questionId) || !sameTag(kind, m.kind) || nobody !== m.nobody || text.trim() !== (m.text ?? '')));
   const errors = save.error instanceof ApiError ? save.error.fields : {};
   const possible = Boolean(saved && saved.questions.length && saved.tags.length);
   /** A question of theirs that offers some of a kind already, but not all: asking a second time would be odd. */
@@ -115,7 +117,7 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
             <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!saved || (!possible && !saved.match)}>
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={!saved || (possible ? !changed : !saved.match)}>
               Save
             </Button>
           </>
@@ -160,7 +162,7 @@ export function MatchHostsDrawer({service, onClose, readOnly}: {service: Appoint
                   <thead>
                     <tr>
                       <th scope="col">Answer</th>
-                      <th scope="col">Hosts of this service</th>
+                      <th scope="col">Hosts of this appointment</th>
                     </tr>
                   </thead>
                   <tbody>

@@ -428,12 +428,20 @@ describe.skipIf(!DATABASE_URL)('CSV exports (integration, real Postgres)', () =>
     const [header, ...rows] = parseCsv(all.file!.csv.slice(1));
     expect([all.file!.csv.charCodeAt(0), header!.length, rows.length, all.file!.rows]).toEqual([0xfeff, rows[0]!.length, 5, 5]);
     expect(rows[0]![header!.indexOf('Email')]).toBe('a•••@example.test');
+    // Words and times people read: the status as the dashboard says it, the time in the zone asked for, named in the header.
+    const tokyo = parseCsv((await now(admin, {kind: 'bookings', filter: {when: 'past', tz: 'Asia/Tokyo'}})).file!.csv.slice(1));
+    const start = await db.booking.findUniqueOrThrow({where: {id: Number(tokyo[1]![0])}, select: {startsAt: true}});
+    expect([tokyo[0]!.slice(1, 3), tokyo[1]!.slice(1, 3)]).toEqual([
+      ['Status', 'Starts (Asia/Tokyo)'],
+      ['Confirmed', new Date(start.startsAt.getTime() + 9 * HOUR).toISOString().slice(0, 16).replace('T', ' ')],
+    ]);
+    expect(parseCsv((await now(admin, {kind: 'contacts', filter: {tz: 'Asia/Tokyo'}})).file!.csv.slice(1))[0]![5]).toBe('Last booking (Asia/Tokyo)');
     // A host's own only; nothing without the permission; nothing is stored either way.
     expect((await now(host)).file!.rows).toBe(3);
     expect((await now(reader)).status).toBe(403);
     expect((await now(new Browser(app, '203.0.113.40'))).status).toBe(401);
     expect([await db.bookingExport.count(), storedFiles.size]).toEqual([0, 0]);
-    expect(await db.auditEvent.count({where: {action: 'booking_export_downloaded'}})).toBe(2);
+    expect(await db.auditEvent.count({where: {action: 'booking_export_downloaded'}})).toBe(4);
     await manyBookings(mine, 2000, 'c', 100);
     expect(await now(admin)).toEqual({status: 200, file: null});
   }, 60_000);

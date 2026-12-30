@@ -6,6 +6,8 @@
  * up without a Publish. Use `{name}` in any string below for the site name.
  */
 
+import type {Offer} from '../lib/site-menu';
+
 /** Search and social basics. The NAME comes from the platform (above). */
 export const SITE = {
   /** The site's name when the platform has none to give (local dev, an outage): header, footer, titles. */
@@ -33,6 +35,8 @@ export interface NavItem {
    * item is prerendered and prefetched as soon as the nav is on screen.
    */
   prefetch?: false;
+  /** Only while that page has something on it: posts (known when the site is built), or what is on sale (`src/lib/site-menu.ts`). */
+  only?: 'posts' | Offer;
 }
 
 /**
@@ -42,22 +46,28 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   {label: 'Home', href: '/'},
   {label: 'Book', href: '/services/', prefetch: false},
+  {label: 'Events', href: '/events/', prefetch: false, only: 'events'},
+  {label: 'Packages', href: '/packages/', prefetch: false, only: 'packages'},
+  {label: 'Memberships', href: '/memberships/', prefetch: false, only: 'memberships'},
   {label: 'How it works', href: '/#how'},
+  {label: 'Blog', href: '/blog/', only: 'posts'},
 ];
 
-/**
- * The footer (src/layouts/Base.astro): a tagline, then the site's pages laid out as a day of
- * time slots (each a link, in one of the six appointment colours), the account links, and the
- * site name set huge at the bottom. The times are decoration, not data.
- */
+/** The footer (src/layouts/Base.astro). The home page's has the headline and the button; every other page's just the links. */
 export const FOOTER = {
-  tagline: 'Make room for the time that matters.',
+  /** Words in *asterisks* are the serif italic. */
+  heading: 'Make room for the *time that matters.*',
   body: 'Choose a service, pick a time that suits you, and it is yours.',
-  dayLabel: 'A day with {name}',
-  slots: [
-    {time: '09:00', label: 'Book an appointment', note: 'Every service, with its open times', href: '/services/', tag: 3},
-    {time: '10:30', label: 'How it works', note: 'Three steps to a booked time', href: '/#how', tag: 5},
-  ],
+  cta: {label: 'Book an appointment', href: '/services/'},
+  links: [
+    {label: 'Book an appointment', href: '/services/'},
+    {label: 'Events', href: '/events/', only: 'events'},
+    {label: 'Packages', href: '/packages/', only: 'packages'},
+    {label: 'Memberships', href: '/memberships/', only: 'memberships'},
+    {label: 'Find your booking', href: '/book/manage/'},
+    {label: 'How it works', href: '/#how'},
+    {label: 'Blog', href: '/blog/', only: 'posts'},
+  ] as {label: string; href: string; only?: NavItem['only']}[],
 };
 
 /**
@@ -94,15 +104,15 @@ export const HOME = {
     month: 'November',
     day: 'Thursday 12',
     slots: [
-      {time: '09:30', left: 0, selected: false},
-      {time: '11:00', left: 0, selected: true},
-      {time: '14:00', left: 2, selected: false},
-      {time: '16:30', left: 0, selected: false},
+      {time: '9:30 AM', left: 0, selected: false},
+      {time: '11:00 AM', left: 0, selected: true},
+      {time: '2:00 PM', left: 2, selected: false},
+      {time: '4:30 PM', left: 0, selected: false},
     ],
     /** A group class peeking out behind the booking panel. */
-    group: {title: 'Pottery class', when: 'Sat', date: '14', time: '10:00 – 12:00', seats: 8, taken: 5, price: '€35'},
+    group: {title: 'Pottery class', when: 'Sat', date: '14', time: '10:00 AM – 12:00 PM', seats: 8, taken: 5, price: '€35'},
     /** The note that lands after a booking. */
-    confirm: {title: 'You’re booked', body: 'Thu 12, 11:00', meta: 'Confirmation sent'},
+    confirm: {title: 'You’re booked', body: 'Thu 12, 11:00 AM', meta: 'Confirmation sent'},
   },
   proof: [
     {figure: 'Open', label: 'times only: one that is taken is never offered to you'},
@@ -123,7 +133,7 @@ export const HOME = {
       },
       {
         title: 'You’re booked',
-        body: 'Free sessions are confirmed at once; paid ones after checkout. The details come to your email.',
+        body: 'Most bookings are confirmed at once, paid ones after checkout. If the host confirms them first, we email you.',
       },
     ],
     /** The first step's picture: a few services (an illustration, not this site's list). */
@@ -132,9 +142,9 @@ export const HOME = {
       {tag: 3, title: 'Pottery class', facts: '2 h · €35'},
       {tag: 6, title: 'Consultation', facts: '30 min · €50'},
     ],
-    times: ['09:30', '11:00', '14:00', '16:30'],
+    times: ['9:30 AM', '11:00 AM', '2:00 PM', '4:30 PM'],
     notes: [
-      {icon: 'check', title: 'Booking confirmed', body: 'Coaching session, Thu 11:00'},
+      {icon: 'check', title: 'Booking confirmed', body: 'Coaching session, Thu 11:00 AM'},
       {icon: 'mail', title: 'Check your email', body: 'Your confirmation and calendar file'},
     ],
   },
@@ -145,10 +155,10 @@ export const HOME = {
     /** The day shown on each card's little booking widget. */
     day: 'Thu 12',
     items: [
-      {tag: 1, icon: 'user', title: 'One-to-one', body: 'The time you pick is yours alone: nobody else can book it.', meta: 'Just you', times: ['09:30', '11:00', '14:00'], seats: 0, taken: 0},
-      {tag: 3, icon: 'users', title: 'Group sessions', body: 'You book a place, and see how many are left at each time.', meta: 'Group', times: ['10:00', '18:30'], seats: 8, taken: 6},
-      {tag: 6, icon: 'card', title: 'Paid services', body: 'The price is shown first. You pay at checkout, and your time is held while you do.', meta: 'Paid', times: ['13:00', '15:30'], seats: 0, taken: 0},
-      {tag: 4, icon: 'map-pin', title: 'Where you meet', body: 'In person, by phone or online: it is on the page before you choose.', meta: 'In person or online', times: ['16:00', '16:15', '16:30'], seats: 0, taken: 0},
+      {tag: 1, icon: 'user', title: 'One-to-one', body: 'The time you pick is yours alone: nobody else can book it.', meta: 'Just you', times: ['9:30 AM', '11:00 AM', '2:00 PM'], seats: 0, taken: 0},
+      {tag: 3, icon: 'users', title: 'Group sessions', body: 'You book a place, and see how many are left at each time.', meta: 'Group', times: ['10:00 AM', '6:30 PM'], seats: 8, taken: 6},
+      {tag: 6, icon: 'card', title: 'Paid services', body: 'The price is shown first. You pay at checkout, and your time is held while you do.', meta: 'Paid', times: ['1:00 PM', '3:30 PM'], seats: 0, taken: 0},
+      {tag: 4, icon: 'map-pin', title: 'Where you meet', body: 'In person, by phone or online: it is on the page before you choose.', meta: 'In person or online', times: ['4:00 PM', '4:15 PM', '4:30 PM'], seats: 0, taken: 0},
     ],
   },
   print: {
@@ -157,7 +167,7 @@ export const HOME = {
     items: [
       {icon: 'mail', title: 'A confirmation by email', body: 'The time, the place or how to join, all in one message.'},
       {icon: 'calendar', title: 'In your calendar', body: 'Add the booking to Google Calendar, Outlook or Apple Calendar.'},
-      {icon: 'clock', title: 'Plans change', body: 'Your confirmation has a private link to cancel or pick another time.'},
+      {icon: 'clock', title: 'Plans change', body: 'Use the private link in your confirmation to cancel or pick another time.'},
       {icon: 'globe', title: 'Time zones, worked out', body: 'You see times in your own zone, found by your browser. You can change it.'},
       {icon: 'user', title: 'Your bookings in one place', body: 'Sign in to see the bookings made with your account.'},
       {icon: 'lock', title: 'Your time is held', body: 'While you pay, the time you picked is kept for you for a short while.'},
@@ -169,7 +179,7 @@ export const HOME = {
     items: [
       {
         q: 'Do I need an account to book?',
-        a: 'Free services can often be booked with just your name and email. Paid ones ask you to sign in or create an account first, so your payment and your booking stay together.',
+        a: 'Often not: your name and email are enough. When a service needs an account, its booking page asks you to sign in or create one.',
       },
       {
         q: 'Which time zone are the times in?',
@@ -177,11 +187,11 @@ export const HOME = {
       },
       {
         q: 'Can I cancel or move my booking?',
-        a: 'Yes, until a set time before it starts. The booking page says how long before, and your confirmation email has a private link to cancel or pick a new time.',
+        a: 'Usually, until a set time before it starts. The booking page says how long before, and your confirmation email has a private link to cancel or pick a new time.',
       },
       {
         q: 'How do I pay?',
-        a: 'When a service has a price, you pay at checkout while your time is held. Your booking is confirmed once the payment goes through.',
+        a: 'When a service has a price, you pay at checkout while your time is held. Your booking is confirmed once the payment goes through. Some services let you pay when you come: the booking page says so.',
       },
       {
         q: 'My confirmation has not arrived. What now?',

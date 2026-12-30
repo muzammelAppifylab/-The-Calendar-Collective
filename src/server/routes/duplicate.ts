@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 
 import {answerTag, AUTOMATION_LIMITS, type Condition} from '../../lib/automations';
-import {BOOKING_LIMITS as L, type DuplicatedAppointment} from '../../lib/booking';
+import {BOOKING_LIMITS as L, type DuplicatedAppointment, NOT_COPIED, type NotCopied} from '../../lib/booking';
 import {slugify} from '../../lib/slug';
 import type {Prisma} from '../../generated/prisma/client';
 import {audit} from '../../platform/auth';
@@ -16,11 +16,12 @@ import {isSlugTaken} from './appointments';
 /**
  * "Duplicate": a draft copy of a service, with everything that defines it.
  *
- *   POST /site-api/appointments/manage/:id/duplicate   + Idempotency-Key → 201 {id, slug, title, emailsLeftOut}
+ *   POST /site-api/appointments/manage/:id/duplicate   + Idempotency-Key → 201 {id, slug, title, emailsLeftOut, notCopied}
  *
  * Its columns are copied by leaving out what is the original's own (`omit` below), so a new setting is copied without a
  * change here. A new list (a table of its own) has to be added to `parts`. Never copied: bookings and what clients left,
- * links, coupons, polls, the picture (one service's only), whose turn it is, and the link to a template.
+ * links, coupons, polls, the picture (one service's only), whose turn it is, and the link to a template. Its title in other
+ * languages neither: that is the original's name. What the original has that the copy lacks is named (`notCopied`).
  *
  * Whoever may make a service like it may copy it: its host and the hosts of its pool have to be in the viewer's reach.
  */
@@ -87,6 +88,20 @@ interface Made {
   slug: string;
   title: string;
   emailsLeftOut: number;
+  notCopied: NotCopied[];
+}
+
+/** What points at the original and not at its copy: the owner is told, and adds what they want. */
+async function leftBehind(tx: Tx, id: number): Promise<NotCopied[]> {
+  const [has] = await tx.$queryRaw<Record<NotCopied, boolean>[]>`
+    SELECT EXISTS (SELECT 1 FROM "appointments" WHERE "id" = ${id} AND "banner_file_id" IS NOT NULL) AS "picture",
+      EXISTS (SELECT 1 FROM "coupons" WHERE "appointment_id" = ${id} AND "closed_at" IS NULL AND ("expires_at" IS NULL OR "expires_at" > now())) AS "coupons",
+      EXISTS (SELECT 1 FROM "package_services" WHERE "appointment_id" = ${id}) AS "packages",
+      EXISTS (SELECT 1 FROM "notification_rules" WHERE "appointment_id" IS NULL
+        AND "conditions" @> jsonb_build_array(jsonb_build_object('kind', 'service', 'ids', jsonb_build_array(${id}::int)))) AS "emails",
+      EXISTS (SELECT 1 FROM "calendar_skips" WHERE "appointment_id" = ${id}) AS "calendars",
+      EXISTS (SELECT 1 FROM "limit_group_services" WHERE "appointment_id" = ${id}) AS "limits"`;
+  return NOT_COPIED.filter(part => has?.[part]);
 }
 
 async function duplicate(tx: Tx, id: number, reach: Reach, seesContact: boolean, contacts: boolean, plainSlug: boolean): Promise<Made> {
@@ -95,7 +110,7 @@ async function duplicate(tx: Tx, id: number, reach: Reach, seesContact: boolean,
   await tx.$queryRaw`SELECT "id" FROM "appointments" WHERE "id" = ${id} FOR SHARE`;
   const found = await tx.appointment.findFirst({
     where,
-    omit: {slug: true, status: true, paused: true, bannerFileId: true, bannerUrl: true, createdBy: true, createdAt: true, updatedAt: true},
+    omit: {slug: true, status: true, paused: true, pausedText: true, pausedUntil: true, bannerFileId: true, bannerUrl: true, createdBy: true, createdAt: true, updatedAt: true},
     include: {...parts, poll: {select: {id: true}}},
   });
   if (!found) throw new Refused('not_found', 'No such appointment.', 404);
@@ -114,12 +129,15 @@ async function duplicate(tx: Tx, id: number, reach: Reach, seesContact: boolean,
   }
 
   const title = copyTitle(found.title);
+  // Not its own title in other languages, nor what was said while it was paused: the copy isn't.
+  const {title: _said, pausedText: _paused, ...texts} = (columns.texts ?? {}) as Prisma.JsonObject;
   const plain = slugify(title);
   const free = plainSlug && !(await tx.appointment.findUnique({where: {slug: plain}, select: {id: true}}));
   const made = await tx.appointment.create({
     data: {
       ...filled(columns),
       title,
+      texts,
       slug: free ? plain : `${plain}-${crypto.randomUUID().slice(0, 6)}`,
       status: 'DRAFT',
       // Only an admin of a team puts a service in it: without that, the copy is the host's own.
@@ -163,7 +181,7 @@ async function duplicate(tx: Tx, id: number, reach: Reach, seesContact: boolean,
     throw new Refused('too_long', 'One of its emails has no room left. Make that email a little shorter, then duplicate the service.', 409);
   }
   if (rules.length) await tx.notificationRule.createMany({data: rules});
-  return {...made, title, emailsLeftOut: automations.length - kept.length};
+  return {...made, title, emailsLeftOut: automations.length - kept.length, notCopied: await leftBehind(tx, from)};
 }
 
 export const duplicateRoutes = new Hono().post(

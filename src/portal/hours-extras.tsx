@@ -37,7 +37,7 @@ export function TripsEditor({trips, setTrips, error}: {trips: Trip[]; setTrips: 
             In another time zone
           </p>
           <InfoTip id="trips-hint" label="About trips">
-            For days you work from somewhere else. The hours above stay the same, read in that place’s time: 9 to 5 means 9 to 5 there. Services with their own custom hours are not changed.
+            For days you work from somewhere else. The hours above stay the same, read in that place’s time: 9 to 5 means 9 to 5 there. Appointments with their own custom hours are not changed.
           </InfoTip>
         </div>
         <Button variant="secondary" size="sm" icon="plus" disabled={trips.length >= L.trips} onClick={() => setTrips(current => [...current, {key: nextKey(), from: '', until: '', timezone: ''}])}>
@@ -93,7 +93,7 @@ export function ExtraHoursEditor({extras, setExtras, error}: {extras: Extra[]; s
       <div className="editor-head">
         <div className="field-label-row">
           <p className="editor-title" id="extras-title">
-            Extra times for this service
+            Extra times for this appointment
           </p>
           <InfoTip id="extras-hint" label="About extra times">
             On top of the hours above, for every host in the pool, like an open Saturday. Their bookings and time off still count.

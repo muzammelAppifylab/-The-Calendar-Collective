@@ -63,9 +63,11 @@ export function ConnectBar() {
   useEffect(() => {
     if (!requests.length) return;
     const before = document.title;
-    document.title = `(${requests.length}) Somebody wants to talk now`;
+    const asking = `(${requests.length}) Somebody wants to talk now`;
+    document.title = asking;
     return () => {
-      document.title = before;
+      // Another screen's title by now: leave it.
+      if (document.title === asking) document.title = before;
     };
   }, [requests.length]);
   if (!data?.until && !take.isPending && !take.error) return null;

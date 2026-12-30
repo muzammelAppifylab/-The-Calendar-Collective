@@ -1,15 +1,16 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, useState} from 'react';
+import {Link, useNavigate, useSearch} from '@tanstack/react-router';
+import {useState} from 'react';
 
 import {splitName} from '../../lib/contact-import';
 import {type ContactFilter, CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
-import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
+import {BookingStatusBadge, formatTimeRange} from '../booking-shared';
 import {companiesQuery, contactApi, contactCardQuery, contactSetupQuery} from '../contact-api';
 import {contactQuery, contactsQuery} from '../queries';
 import {useMe} from '../shared';
-import {ListsCard, NotesCard, RemindersCard, Todo} from './contact-card';
-import {DealsBoard, DealsCard} from './contact-deals';
+import {ListsCard, NotesCard, RemindersCard, Todo, whenText} from './contact-card';
+import {MembershipCard} from './contact-membership';
+import {dayText, DealsBoard, DealsCard} from './contact-deals';
 import {NewsYes} from './contact-emails';
 import {AddContact, EditContact} from './contact-form';
 import {ImportContacts} from './contact-import';
@@ -20,6 +21,7 @@ import {NewPayLink, PayLinkDrawer} from './pay-links';
 import {type BookFor, NewBooking} from './staff-booking';
 import {
   Badge,
+  Blank,
   Button,
   Card,
   type Column,
@@ -28,22 +30,23 @@ import {
   Drawer,
   EmptyState,
   ErrorNote,
+  FilterSelect,
   Icon,
   IconButton,
   LoadingBlock,
   LoadMore,
   Menu,
+  type MenuItem,
   PageHeader,
   Person,
-  SearchInput,
+  SearchBox,
   Select,
   Tabs,
+  Toolbar,
   useToast,
 } from '../ui';
 
-const dateOf = (iso: string | null) => (iso ? <span className="num">{formatWhen(iso)}</span> : <span className="muted">None</span>);
-
-const BOOKED_AS = {guest: 'No account', user: 'Signed-in account', saved: 'Not booked yet'} as const;
+const dateOf = (iso: string | null) => (iso ? <span className="num">{whenText(iso)}</span> : <Blank />);
 
 /** What the viewer may do on this screen; the server checks each again. */
 interface Rights {
@@ -94,21 +97,22 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
   const card = saved.data;
   const erase = useEraseClient();
+  // Their own bookings only: the count says so.
+  const seen = abilities?.seeBookings ? '' : ' you can see';
   const askErase = () => contact && erase({id, name: contact.name, account: contact.kind === 'user', saved: contact.kind === 'saved', onErased: onClose});
   const book = () => contact && onBook({id: contact.id, ...splitName(contact.name === 'Unknown' ? '' : contact.name), email: contact.email, phone: contact.phone, hidden: !rights.emails});
+  const more: MenuItem[] = [
+    ...(abilities?.managePayments && contact?.email ? [{label: 'Send a payment link', icon: 'credit-card' as const, onSelect: () => setPaying(true)}] : []),
+    ...(rights.manageAll && contact ? [...(abilities?.managePayments && contact.email ? ['separator' as const] : []), {label: 'Erase details', icon: 'trash' as const, danger: true, onSelect: askErase}] : []),
+  ];
   return (
     <Drawer
       open
       onClose={onClose}
       title={contact?.name ?? 'Contact'}
-      description={contact ? (contact.kind === 'saved' ? 'Hasn’t booked yet' : `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see`) : undefined}
+      description={contact ? (contact.kind === 'saved' ? 'Hasn’t booked yet' : `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'}${seen}`) : undefined}
       footer={
         <>
-          {rights.manageAll && contact && (
-            <Button variant="danger" icon="trash" onClick={askErase}>
-              Erase details
-            </Button>
-          )}
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
@@ -130,40 +134,45 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
             actions={
               <>
                 {!rights.demo && <Favourite contact={contact} size="sm" />}
-                {abilities?.managePayments && contact.email && (
-                  <Button variant="secondary" size="sm" icon="credit-card" onClick={() => setPaying(true)}>
-                    Payment link
-                  </Button>
-                )}
                 {card?.canEdit && (
                   <Button variant="secondary" size="sm" icon="pencil" disabled={!setup.data} onClick={() => setEditing(true)}>
                     Edit
                   </Button>
                 )}
+                {more.length > 0 && <Menu label={`More for ${contact.name}`} items={more} />}
               </>
             }>
             <DefinitionList
               items={[
-                {label: 'Name', value: contact.name},
                 // Whole only for holders of `site:booking:emails` (masked by the server otherwise).
                 ...(contact.email ? [{label: 'Email', value: contact.email}] : []),
                 ...(contact.phone ? [{label: 'Phone', value: <span className="num">{contact.phone}</span>}] : []),
                 ...(contact.company ? [{label: 'Company', value: contact.company}] : []),
-                ...(setup.data?.fields.flatMap(f => (card?.values[f.id] ? [{label: f.name, value: card.values[f.id]}] : [])) ?? []),
+                ...(setup.data?.fields.flatMap(f => (card?.values[f.id] ? [{label: f.name, value: f.kind === 'date' ? dayText(card.values[f.id]!) : card.values[f.id]}] : [])) ?? []),
+                ...(contact.kind === 'saved'
+                  ? []
+                  : [
+                      {label: 'Last booking', value: dateOf(contact.lastAt)},
+                      {label: 'Next booking', value: dateOf(contact.nextAt)},
+                      {label: 'Account', value: contact.kind === 'user' ? 'Has an account here' : 'Books without an account'},
+                    ]),
                 {label: 'News emails', value: <NewsYes id={id} canStop={Boolean(card?.canEdit)} />},
-                {label: 'Booked as', value: BOOKED_AS[contact.kind]},
-                ...(contact.kind === 'saved' ? [] : [{label: 'Last booking', value: dateOf(contact.lastAt)}, {label: 'Next booking', value: dateOf(contact.nextAt)}]),
               ]}
             />
           </Card>
+          <MembershipCard id={id} />
           <Card title="Bookings" flush>
             {bookings?.length ? (
               <ul className="list" aria-label={`${contact.name}'s bookings`}>
                 {bookings.map(b => (
                   <li key={b.id} className="list-row">
                     <span className="list-row-text">
-                      <span className="list-row-title">{b.appointment.title}</span>
-                      <span className="list-row-sub num">{`${formatDay(b.startsAt)}, ${formatTimeRange(b.startsAt, b.endsAt)}`}</span>
+                      <span className="list-row-title">
+                        <Link className="link-button" to="/bookings" search={{booking: b.id}}>
+                          {b.appointment.title}
+                        </Link>
+                      </span>
+                      <span className="list-row-sub num">{`${whenText(b.startsAt, false)}, ${formatTimeRange(b.startsAt, b.endsAt)}`}</span>
                     </span>
                     {b.hasNote && (
                       <span className="list-row-end" title="This booking has a host note">
@@ -176,7 +185,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
                 ))}
               </ul>
             ) : (
-              <p className="list-row muted">No bookings you can see.</p>
+              <p className="list-row muted">{`No bookings${seen || ' yet'}.`}</p>
             )}
           </Card>
           {detail.error && <ErrorNote error={detail.error} />}
@@ -242,19 +251,22 @@ function Companies({onPick}: {onPick: (company: string) => void}) {
   );
 }
 
-/** What happens to the ticked people: they go on a list, a new one too. */
-function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown: string[]; canSetUp: boolean; onTick: (ids: string[]) => void; onClose: () => void}) {
+/** What happens to the ticked people: they go on a list (a new one too), or off the one that is shown (`on`). */
+function TickBar({ids, shown, on, canSetUp, onTick, onClose}: {ids: string[]; shown: string[]; on: number | null; canSetUp: boolean; onTick: (ids: string[]) => void; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const setup = useQuery(contactSetupQuery);
-  const lists = setup.data?.lists ?? [];
+  const all = setup.data?.lists ?? [];
+  // Everybody shown is on that one already.
+  const lists = all.filter(l => l.id !== on);
   const [picked, setPicked] = useState('');
   const [adding, setAdding] = useState(false);
-  const list = picked || String(lists[0]?.id ?? '');
+  const list = lists.find(l => String(l.id) === picked) ?? lists[0];
   const put = useMutation({
-    mutationFn: (to: number) => contactApi.manyOnList(to, ids),
-    onSuccess: ({added}) => {
-      toast.success(added ? `Added ${added === 1 ? '1 person' : `${added} people`} to the list.` : 'They were on this list already.');
+    mutationFn: (to: {list: number; on: boolean}) => contactApi.manyOnList(to.list, ids, to.on),
+    onSuccess: ({changed}, to) => {
+      const who = changed === 1 ? '1 person' : `${changed} people`;
+      toast.success(to.on ? (changed ? `Added ${who} to the list.` : 'They were on this list already.') : changed ? `Took ${who} off the list.` : 'They were off this list already.');
       onTick([]);
       return queryClient.invalidateQueries({queryKey: ['contacts']});
     },
@@ -265,20 +277,25 @@ function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown:
       <p role="status">
         <span className="num">{ids.length}</span> chosen{ids.length >= L.tick ? ', the most at once' : ''}
       </p>
-      {shown.some(id => !ids.includes(id)) && (
+      {ids.length < L.tick && shown.some(id => !ids.includes(id)) && (
         <Button size="sm" variant="ghost" onClick={() => onTick([...new Set([...ids, ...shown])].slice(0, L.tick))}>
           Select all shown
         </Button>
       )}
-      {lists.length > 0 && (
+      {list && (
         <>
-          <Select aria-label="List" value={list} onChange={event => setPicked(event.target.value)} options={lists.map(l => ({value: String(l.id), label: l.name}))} />
-          <Button size="sm" disabled={!ids.length} pending={put.isPending} pendingLabel="Adding…" onClick={() => put.mutate(Number(list))}>
-            Add to list
+          {lists.length > 1 && <Select aria-label="List" value={String(list.id)} onChange={event => setPicked(event.target.value)} options={lists.map(l => ({value: String(l.id), label: l.name}))} />}
+          <Button size="sm" disabled={!ids.length || put.isPending} pending={put.isPending && put.variables.on} pendingLabel="Adding…" onClick={() => put.mutate({list: list.id, on: true})}>
+            {lists.length > 1 ? 'Add to list' : `Add to “${list.name}”`}
           </Button>
         </>
       )}
-      {canSetUp && setup.data && lists.length < L.lists && (
+      {on !== null && (
+        <Button size="sm" variant="secondary" disabled={!ids.length || put.isPending} pending={put.isPending && !put.variables.on} pendingLabel="Taking off…" onClick={() => put.mutate({list: on, on: false})}>
+          Take off this list
+        </Button>
+      )}
+      {canSetUp && setup.data && all.length < L.lists && (
         <Button size="sm" variant="secondary" icon="plus" disabled={put.isPending} onClick={() => setAdding(true)}>
           New list
         </Button>
@@ -286,7 +303,7 @@ function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown:
       <Button size="sm" variant="ghost" onClick={onClose}>
         Done
       </Button>
-      {adding && <ItemForm part="lists" item={null} onAdded={id => (ids.length ? put.mutate(id) : setPicked(String(id)))} onClose={() => setAdding(false)} />}
+      {adding && <ItemForm part="lists" item={null} onAdded={id => (ids.length ? put.mutate({list: id, on: true}) : setPicked(String(id)))} onClose={() => setAdding(false)} />}
     </div>
   );
 }
@@ -295,9 +312,8 @@ function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown:
 function People({rights, company, onCompany, onOpen}: {rights: Rights; company: string; onCompany: (company: string) => void; onOpen: (id: string) => void}) {
   const {emails} = rights;
   const setup = useQuery(contactSetupQuery);
-  const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
-  const [show, setShow] = useState('');
+  const [picked, setShow] = useState('');
   // Ticking people for a list; null while that is off.
   const [ticked, setTicked] = useState<ReadonlySet<string> | null>(null);
   const tick = (id: string) =>
@@ -306,21 +322,26 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       if (!next.delete(id)) next.add(id);
       return next;
     });
+  const lists = setup.data?.lists ?? [];
+  // A list that was removed meanwhile no longer narrows anything.
+  const show = picked === 'favourites' || lists.some(l => String(l.id) === picked) ? picked : '';
+  const listId = show && show !== 'favourites' ? Number(show) : null;
   const filter: ContactFilter = {...(search ? {search} : {}), ...(company ? {company} : {}), ...(show === 'favourites' ? {favourites: '1'} : show ? {list: show} : {})};
   const list = useInfiniteQuery(contactsQuery(filter));
   const rows = list.data?.pages.flatMap(page => page.items);
-  const lists = setup.data?.lists ?? [];
   const narrowed = Boolean(search || show || company);
   const everyone = () => {
-    setTyped('');
     setSearch('');
     setShow('');
     onCompany('');
   };
-
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setSearch(typed.trim().replace(/\s+/g, ' '));
+  const shows = [...(rights.demo ? [] : [{value: 'favourites', label: 'Your favourites'}]), ...lists.map(l => ({value: String(l.id), label: l.name}))];
+  const nobody = (): string => {
+    if (search && !emails && search.includes('@')) return 'Your role can’t search by email address. Search by name or company.';
+    if (search) return emails ? 'Search by the start of a first name, last name, company or email.' : 'Search by the start of a first name, last name or company.';
+    if (show === 'favourites') return 'Choose the star beside a person to keep them here.';
+    if (listId !== null) return rights.manage ? 'Open a person and tick this list to add them.' : 'Nobody you can see is on this list.';
+    return 'Nobody is saved with this company any more.';
   };
 
   const columns: Column<ContactRow>[] = [
@@ -341,11 +362,11 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       header: 'Person',
       cell: c => (
         <button type="button" className="link-button" onClick={() => onOpen(c.id)}>
-          <Person name={c.name} detail={[c.email ?? (c.kind === 'user' ? 'Signed-in account' : null), c.company].filter(Boolean).join(' · ')} />
+          <Person name={c.name} detail={[c.email ?? (c.kind === 'user' ? 'Has an account here' : null), c.company].filter(Boolean).join(' · ')} />
         </button>
       ),
     },
-    {key: 'phone', header: 'Phone', hideOnMobile: true, width: 'shrink', cell: c => (c.phone ? <span className="num">{c.phone}</span> : <span className="muted">None</span>)},
+    {key: 'phone', header: 'Phone', hideOnMobile: true, width: 'shrink', cell: c => (c.phone ? <span className="num">{c.phone}</span> : <Blank />)},
     {
       key: 'bookings',
       header: 'Bookings',
@@ -359,36 +380,34 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
       key: 'actions',
       header: '',
       actions: true,
-      cell: c => (
-        <>
-          {!rights.demo && <Favourite contact={c} size="sm" />}
-          <IconButton icon="eye" size="sm" label={`View ${c.name}`} onClick={() => onOpen(c.id)} />
-        </>
-      ),
+      cell: c => (rights.demo ? null : <Favourite contact={c} size="sm" />),
     },
   ];
 
   return (
     <>
-      <div className="toolbar">
-        <form className="contacts-search" role="search" onSubmit={onSearch} noValidate>
-          <SearchInput
+      {(narrowed || rows?.length !== 0) && (
+        <Toolbar
+          filtered={narrowed}
+          onClear={everyone}
+          end={
+            <>
+              {rights.manage && !rights.demo && !ticked && Boolean(rows?.length) && (lists.length > 0 || rights.setup) && (
+                <Button variant="ghost" onClick={() => setTicked(new Set())}>
+                  Select
+                </Button>
+              )}
+              <ExportCsv kind="contacts" filter={{...filter}} />
+            </>
+          }>
+          <SearchBox
             label={emails ? 'Search contacts by the start of a name, company or email' : 'Search contacts by the start of a name or company'}
             placeholder={emails ? 'Name, company or email' : 'Name or company'}
-            value={typed}
+            value={search}
             maxLength={L.search}
-            autoComplete="off"
-            onChange={event => {
-              setTyped(event.target.value);
-              // The box's clear button: everyone again.
-              if (!event.target.value && search) setSearch('');
-            }}
+            onSearch={words => setSearch(words.replace(/\s+/g, ' '))}
           />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
-        </form>
-        <div className="toolbar-group">
+          {shows.length > 0 && <FilterSelect label="List" icon="list" value={show} onChange={setShow} options={[{value: '', label: 'Everyone'}, ...shows]} />}
           {company && (
             <Badge tone="brand" icon="briefcase">
               {company}
@@ -397,21 +416,9 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
               </button>
             </Badge>
           )}
-          <Select
-            aria-label="Show"
-            value={show}
-            onChange={event => setShow(event.target.value)}
-            options={[{value: '', label: 'Everyone'}, {value: 'favourites', label: 'Your favourites'}, ...lists.map(l => ({value: String(l.id), label: `List: ${l.name}`}))]}
-          />
-        </div>
-        {rights.manage && !rights.demo && !ticked && Boolean(rows?.length) && (lists.length > 0 || rights.setup) && (
-          <Button variant="ghost" onClick={() => setTicked(new Set())}>
-            Select
-          </Button>
-        )}
-        <ExportCsv kind="contacts" filter={{...filter}} />
-      </div>
-      {ticked && <TickBar ids={[...ticked]} shown={(rows ?? []).slice(0, L.tick).map(c => c.id)} canSetUp={rights.setup} onTick={ids => setTicked(new Set(ids))} onClose={() => setTicked(null)} />}
+        </Toolbar>
+      )}
+      {ticked && <TickBar ids={[...ticked]} shown={(rows ?? []).slice(0, L.tick).map(c => c.id)} on={listId} canSetUp={rights.setup} onTick={ids => setTicked(new Set(ids))} onClose={() => setTicked(null)} />}
       <Card flush>
         <DataTable
           caption="Contacts"
@@ -427,10 +434,10 @@ function People({rights, company, onCompany, onOpen}: {rights: Rights; company: 
                 title="Nobody matches"
                 action={
                   <Button variant="secondary" onClick={everyone}>
-                    Show everyone
+                    Clear filters
                   </Button>
                 }>
-                {search ? (emails ? 'Search by the start of a first name, last name, company or email.' : 'Search by the start of a first name, last name or company.') : 'Open a person to add them here.'}
+                {nobody()}
               </EmptyState>
             ) : (
               <EmptyState icon="users" title="No contacts yet">
@@ -471,7 +478,7 @@ export function Contacts() {
   const pick = (next: Tab) => void navigate({to: '/contacts', search: next === 'people' ? {} : {tab: next}, replace: true});
   const [company, setCompany] = useState('');
   const [viewing, setViewing] = useState<string | null>(null);
-  const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(null);
+  const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(search.setup ? 'setup' : null);
   const [booking, setBooking] = useState<BookFor | null>(null);
   const more = [
     ...(rights.manageAll ? [{label: 'Import from a file', icon: 'file' as const, onSelect: () => setOpen('import')}] : []),
@@ -482,7 +489,7 @@ export function Contacts() {
     <div className="app-page screen-contacts">
       <PageHeader
         title="Contacts"
-        description={`Everyone who booked${rights.manageAll ? ' or was added' : ''}, with their bookings.${rights.emails ? '' : ' Email addresses and phone numbers are partly hidden for your role.'}`}
+        description={`Everyone who booked${rights.manageAll ? ' or was added' : ''}.${rights.emails ? '' : ' Your role sees only part of emails and phone numbers.'}`}
         actions={
           <>
             {more.length > 0 && <Menu label="More for contacts" items={more} />}
@@ -540,7 +547,7 @@ export function Contacts() {
         />
       )}
       {open === 'import' && <ImportContacts onClose={() => setOpen(null)} />}
-      {open === 'setup' && <ContactSetupDrawer readOnly={!rights.setup} onClose={() => setOpen(null)} />}
+      {open === 'setup' && <ContactSetupDrawer readOnly={!rights.setup} onClose={() => (setOpen(null), search.setup && pick(tab))} />}
       {booking && <NewBooking open person={booking} onClose={() => setBooking(null)} />}
     </div>
   );

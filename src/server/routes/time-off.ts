@@ -116,7 +116,7 @@ const toTimeOff = (r: Row): TimeOff => ({
 const columns = Prisma.sql`t."id", t."host_id", t."starts_at", t."ends_at", t."note", t."cover_host_id" AS "cover_id",
   (SELECT u."name" FROM "users" u WHERE u."id" = t."cover_host_id") AS "cover_name"`;
 
-const NOT_A_COLLEAGUE = {coverId: 'Choose a colleague who has a public service of their own.'};
+const NOT_A_COLLEAGUE = {coverId: 'Choose a colleague who has a public appointment of their own.'};
 
 /** `?cursor=<start ms>.<id>` (the last row of the previous page), or null. */
 function cursorOf(raw: string): {start: Date; id: bigint} | null {

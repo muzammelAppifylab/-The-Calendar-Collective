@@ -43,7 +43,7 @@ export function checkWeek(week: Range[][]): string | null {
     for (const r of day) {
       const s = timeToMinutes(r.start);
       const e = timeToMinutes(r.end);
-      if (s === null || e === null || s >= e || s >= 1440) return 'Each range needs a start before its end, like 09:00 to 17:00.';
+      if (s === null || e === null || s >= e || s >= 1440) return 'Each range needs a start before its end. For hours past midnight, end at midnight and add the rest to the next day.';
       mins.push([s, e]);
     }
     if (overlaps(mins)) return 'Ranges on the same day must not overlap.';
@@ -54,7 +54,7 @@ export function checkWeek(week: Range[][]): string | null {
 export function checkOverrides(list: Override[]): string | null {
   if (list.length > L.dateOverrides) return `Add at most ${L.dateOverrides} date changes.`;
   for (const o of list) {
-    if (!DATE_RE.test(o.date)) return 'Each date change needs a date like 2026-12-24.';
+    if (!DATE_RE.test(o.date)) return 'Choose a date for each date change.';
     if (o.closed) continue;
     const s = timeToMinutes(o.start);
     const e = timeToMinutes(o.end);
@@ -82,7 +82,8 @@ export const timeZones = (() => {
 /** `00:00` .. `24:00` in 15-minute steps: the hours dropdowns (starts drop 24:00, ends drop 00:00). */
 const QUARTERS = Array.from({length: 97}, (_, i) => `${String(Math.floor(i / 4)).padStart(2, '0')}:${String((i % 4) * 15).padStart(2, '0')}`);
 const clockFormat = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', timeZone: 'UTC'});
-const clockLabel = (value: string) => {
+/** `17:00` as this browser says it: 5:00 PM. */
+export const clockLabel = (value: string) => {
   const minutes = timeToMinutes(value);
   if (minutes === null) return value;
   return minutes === 1440 ? 'Midnight' : clockFormat.format(Date.UTC(2000, 0, 1, 0, minutes));

@@ -1,12 +1,13 @@
 import {useQuery} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
+import {type ReactNode, useState} from 'react';
 
 import type {BookingAdminRow} from '../../lib/booking';
 import {REFUND_HOW} from '../../lib/sales';
 import {backendOnly} from '../../platform/backend-only';
 import {describe} from '../activity-words';
 import {ConnectCard} from '../connect-now';
-import {BookingStatusBadge, formatTimeRange, tagClass} from '../booking-shared';
+import {BookingStatusBadge, formatDay, formatTimeRange, tagClass} from '../booking-shared';
 import {
   attentionQuery,
   emailProblemQuery,
@@ -15,16 +16,19 @@ import {
   firstUpcomingBookingsQuery,
   firstUsersQuery,
   healthQuery,
+  pausedServicesQuery,
   siteQuery,
   twoFactorQuery,
 } from '../queries';
+import {RecordingsToSave} from './recordings-to-save';
 import {type SetupStep, useBookingSetup} from '../setup-steps';
-import {ago, pageCount, useMe, when} from '../shared';
-import {buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat} from '../ui';
+import {WAITING_TEXT, waitingTitle} from '../waiting-words';
+import {ago, pageCount, useMe, useStartBooking, when} from '../shared';
+import {Button, buttonClass, Card, EmptyState, ErrorNote, Icon, type IconName, LoadingBlock, Notice, PageHeader, ProgressBar, Stat, useToast} from '../ui';
 
 /**
  * `/` of the dashboard: a greeting, what needs attention, stat tiles, then
- * Upcoming bookings beside the setup checklist, then recent activity. Every
+ * Upcoming bookings beside the setup checklist (until it is done or hidden), then recent activity. Every
  * number is cheap (a first page, never a count): docs/agent/performance.md.
  *
  * Make it YOURS: swap the tiles for the numbers your app is about (bookings
@@ -44,10 +48,52 @@ function firstNameOf(viewer: {name?: string | null; platformOwner?: boolean} | u
   return name.split(/\s+/)[0] ?? null;
 }
 
+const HIDDEN_KEY = 'site:setup-hidden';
+
+/** The steps left when this person hid the checklist, in this browser. A new step brings it back. */
+function useHiddenSteps(viewerId: number | null | undefined) {
+  const [picked, setPicked] = useState<string[] | null>(null);
+  const key = `${HIDDEN_KEY}:${viewerId ?? 0}`;
+  const read = (): string[] => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(key) ?? '[]');
+      return Array.isArray(saved) ? saved.map(String) : [];
+    } catch {
+      return [];
+    }
+  };
+  const save = (labels: string[]) => {
+    setPicked(labels);
+    try {
+      if (labels.length) localStorage.setItem(key, JSON.stringify(labels));
+      else localStorage.removeItem(key);
+    } catch {
+      // Storage blocked: hidden until the page is loaded again.
+    }
+  };
+  return [picked ?? read(), save] as const;
+}
+
+/** A step that has a screen: the whole row leads there. */
+function StepLink({step, children}: {step: SetupStep; children: ReactNode}) {
+  return step.tab ? (
+    <Link className="checklist-link" to="/account" search={{tab: step.tab}}>
+      {children}
+    </Link>
+  ) : (
+    <Link className="checklist-link" to={step.to ?? '/'}>
+      {children}
+    </Link>
+  );
+}
+
 export function Overview() {
   const me = useMe();
   const viewer = me.data?.viewer;
   const abilities = me.data?.abilities;
+  const toast = useToast();
+  const startBooking = useStartBooking();
+  const [hiddenSteps, setHiddenSteps] = useHiddenSteps(viewer?.id);
   // Backend only (`site-mode.json`): no website, so no "View the website".
   const hasWebsite = !backendOnly;
   const health = useQuery(healthQuery);
@@ -64,10 +110,11 @@ export function Overview() {
   const today = useQuery({...firstTodayBookingsQuery(), enabled: seesBookings});
   const upcoming = useQuery({...firstUpcomingBookingsQuery(), enabled: seesBookings});
   const attention = useQuery({...attentionQuery, enabled: Boolean(abilities?.manageBookings || abilities?.manageOwnBookings)});
-  const {refunds = 0, hostless = 0, requests = 0} = attention.data ?? {};
+  const {refunds = 0, hostless = 0, requests = 0, recordings = 0, waiting = 0} = attention.data ?? {};
+  const paused = useQuery({...pausedServicesQuery, enabled: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup)}).data?.services ?? 0;
   const active = (rows: BookingAdminRow[] | undefined) => rows?.filter(b => b.status === 'CONFIRMED' || b.status === 'PENDING_PAYMENT' || b.status === 'PENDING_APPROVAL');
   const next = active(upcoming.data?.items)?.slice(0, 5) ?? [];
-  const recent = activity.data?.events.slice(0, 6) ?? [];
+  const recent = activity.data?.events.slice(0, 5) ?? [];
   const firstName = firstNameOf(viewer);
 
   // The checklist: only steps this person can do, each done from real data; taking bookings first.
@@ -75,17 +122,12 @@ export function Overview() {
   const steps: SetupStep[] = [
     ...booking,
     {
-      label: 'Confirm your email',
-      detail: 'So you can always get back in.',
-      done: viewer?.emailVerified,
-      icon: 'mail',
-    },
-    {
       label: 'Turn on two-step sign-in',
       detail: 'A code from your phone, so a password alone is not enough.',
       done: twoFactor.data?.enabled,
       waiting: twoFactor.isPending,
       to: '/account',
+      tab: 'security',
       icon: 'lock',
     },
   ];
@@ -98,7 +140,7 @@ export function Overview() {
       to: '/users',
       icon: 'user-plus',
     });
-  // Quick start (Zapier's "Start from scratch"): small link cards, only screens this person can open.
+  // For who has no bookings to look after (a client): small link cards to what they can open. Staff have the sidebar and their bookings below.
   const shortcuts: {label: string; detail: string; to: string; icon: IconName; show: boolean}[] = [
     {
       label: 'Appointments',
@@ -107,24 +149,26 @@ export function Overview() {
       icon: 'calendar',
       show: Boolean(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup),
     },
-    {label: 'Bookings', detail: 'Who booked what, and when.', to: '/bookings', icon: 'calendar-check', show: seesBookings},
     {label: 'Booking settings', detail: 'How your booking pages behave.', to: '/booking-settings', icon: 'settings', show: Boolean(abilities?.manageBookingSettings || seesSetup)},
     {label: 'Users', detail: 'Accounts and their roles.', to: '/users', icon: 'users', show: Boolean(abilities?.manageUsers)},
+    {label: 'Your bookings', detail: 'See, move or cancel the times you booked.', to: '/my-bookings', icon: 'ticket', show: true},
     {label: 'Your account', detail: 'Name, email, password and devices.', to: '/account', icon: 'user', show: true},
   ];
   const quick = shortcuts.filter(item => item.show).slice(0, 4);
   const done = steps.filter(step => step.done).length;
-  const setupLeft = steps.some(step => step.done === false);
+  const left = steps.filter(step => step.done === false);
+  // Something that stopped working shows whatever was hidden.
+  const canHide = !left.some(step => step.problem);
+  const showSteps = left.some(step => step.problem || !hiddenSteps.includes(step.label));
   /** Clients can't book yet: that comes before anything else on this page. */
-  const firstThings = booking.some(step => step.done === false);
+  const firstThings = showSteps && booking.some(step => step.done === false);
   const known = steps.every(step => step.done !== undefined || !step.waiting);
 
-  // Recent activity (or, without the audit log, a way to the account). It sits beside the
-  // checklist when this person sees no bookings, else full width under Upcoming.
+  // Recent activity, for who may read it. It sits beside the checklist when this person sees no
+  // bookings, else full width under Upcoming.
   const activityCard = abilities?.readAudit ? (
     <Card
       title="Recent activity"
-      description="Sign-ups, sign-ins and changes, newest first."
       flush
       className="activity-card"
       actions={
@@ -175,22 +219,28 @@ export function Overview() {
         </EmptyState>
       )}
     </Card>
-  ) : (
-    <Card title="Your account" description="Your name, email, password and devices." className="account-card">
-      <Link className={buttonClass({variant: 'secondary'})} to="/account">
-        Open your account
-        <Icon name="arrow-right" size={16} />
-      </Link>
-    </Card>
-  );
+  ) : null;
 
-  // First on the page until clients can book; then beside the bookings, and gone once every step is done.
+  // First on the page until clients can book; then beside the bookings, and gone once every step is done or it is hidden.
   const checklist = (
     <Card
       title="Get started"
       description={`${done} of ${steps.length} done`}
       flush
-      className="checklist-card">
+      className="checklist-card"
+      actions={
+        canHide && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setHiddenSteps(left.map(step => step.label));
+              toast.info('Hidden. You can show these steps again at the bottom of this page.');
+            }}>
+            Hide
+          </Button>
+        )
+      }>
       <div className="card-body checklist-progress">
         <ProgressBar value={done} max={steps.length} label="Setup progress" />
       </div>
@@ -211,9 +261,7 @@ export function Overview() {
           return (
             <li key={step.label} className="list-row checklist-row" data-done={step.done ? '' : undefined}>
               {step.to && !step.done ? (
-                <Link className="checklist-link" to={step.to}>
-                  {body}
-                </Link>
+                <StepLink step={step}>{body}</StepLink>
               ) : (
                 body
               )}
@@ -225,23 +273,22 @@ export function Overview() {
   );
 
   return (
-    <div className="app-page app-page-medium screen-overview">
+    <div className="app-page screen-overview">
       <PageHeader
         title={firstName ? `Welcome back, ${firstName}` : 'Welcome back'}
         description={`Here is what is happening on ${site.data?.site?.name ?? (hasWebsite ? 'your site' : 'your app')}.`}
         actions={
           <>
             {hasWebsite && (
-              <a className={buttonClass({variant: 'ghost'})} href="/">
+              <a className={buttonClass({variant: 'secondary'})} href="/">
                 <Icon name="globe" size={18} />
                 View the website
               </a>
             )}
-            {(abilities?.manageAppointments || abilities?.manageOwnAppointments || seesSetup) && (
-              <Link className={buttonClass()} to="/appointments">
-                <Icon name="calendar" size={18} />
-                Appointments
-              </Link>
+            {(abilities?.manageBookings || abilities?.manageOwnBookings) && (
+              <Button icon="plus" onClick={startBooking}>
+                New booking
+              </Button>
             )}
           </>
         }
@@ -249,7 +296,7 @@ export function Overview() {
 
       {me.error && <ErrorNote error={me.error} />}
       {emailProblem.data?.problem && (
-        <Notice tone="warning" title="Booking emails can't be sent">
+        <Notice tone="warning" title={emailProblem.data.problem.code.startsWith('marketing') ? 'Some emails can’t be sent' : 'Booking emails can’t be sent'}>
           {emailProblem.data.problem.message}
         </Notice>
       )}
@@ -263,6 +310,18 @@ export function Overview() {
             </Link>
           }>
           They aren’t booked until you approve them.
+        </Notice>
+      )}
+      {waiting > 0 && (
+        <Notice
+          tone="info"
+          title={waitingTitle(waiting)}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/bookings" search={{waiting: 1}}>
+              See who
+            </Link>
+          }>
+          {WAITING_TEXT}
         </Notice>
       )}
       {hostless > 0 && (
@@ -289,6 +348,19 @@ export function Overview() {
           A paid booking was cancelled. {REFUND_HOW} Then mark it as refunded.
         </Notice>
       )}
+      <RecordingsToSave count={recordings} />
+      {paused > 0 && (
+        <Notice
+          tone="info"
+          title={paused >= 100 ? '100 or more services are paused' : paused === 1 ? '1 service is paused' : `${paused} services are paused`}
+          action={
+            <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/appointments" search={{status: 'PAUSED'}}>
+              See {paused === 1 ? 'it' : 'them'}
+            </Link>
+          }>
+          Clients can’t book {paused === 1 ? 'it' : 'them'} until you resume {paused === 1 ? 'it' : 'them'}, or the day you set comes.
+        </Notice>
+      )}
       {health.data && !health.data.siteKey && (
         <Notice tone="info" title="Emails are not sent here">
           This copy has no Site Key, so sign-in codes and password resets are not emailed. The live site has one.
@@ -299,7 +371,7 @@ export function Overview() {
 
       {firstThings && checklist}
 
-      {me.data && known && !firstThings && (
+      {me.data && known && !firstThings && !seesBookings && (
         <section className="overview-section" aria-labelledby="overview-quick-title">
           <h3 id="overview-quick-title" className="overview-section-title">
             Start here
@@ -323,35 +395,37 @@ export function Overview() {
         </section>
       )}
 
-      <div className="stat-grid">
-        {seesBookings && (
-          <>
+      {(seesBookings || abilities?.manageUsers) && (
+        <div className="stat-grid">
+          {seesBookings && (
+            <>
+              <Stat
+                label="Today’s bookings"
+                icon="calendar-check"
+                value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
+                hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
+                to="/bookings"
+              />
+              <Stat
+                label="Upcoming"
+                icon="calendar"
+                value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
+                hint={upcoming.error ? 'Could not load' : 'From now on'}
+                to="/bookings"
+              />
+            </>
+          )}
+          {abilities?.manageUsers && (
             <Stat
-              label="Today's bookings"
-              icon="calendar-check"
-              value={today.error ? '—' : pageCount(active(today.data?.items), Boolean(today.data?.nextCursor))}
-              hint={today.error ? 'Could not load' : 'Requests and unpaid ones too'}
-              to="/bookings"
+              label="Users"
+              icon="users"
+              value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
+              hint="Accounts on this site"
+              to="/users"
             />
-            <Stat
-              label="Upcoming"
-              icon="calendar"
-              value={upcoming.error ? '—' : pageCount(active(upcoming.data?.items), Boolean(upcoming.data?.nextCursor))}
-              hint={upcoming.error ? 'Could not load' : 'From now on'}
-              to="/bookings"
-            />
-          </>
-        )}
-        {abilities?.manageUsers && (
-          <Stat
-            label="Users"
-            icon="users"
-            value={pageCount(users.data?.users, Boolean(users.data?.nextBefore))}
-            hint="Accounts on this site"
-            to="/users"
-          />
-        )}
-      </div>
+          )}
+        </div>
+      )}
 
       <div className="grid-main-side overview-main">
         {seesBookings ? (
@@ -388,12 +462,14 @@ export function Overview() {
                         <p className="list-row-title">
                           <span className={`upcoming-appt ${tagClass(b.appointment)}`}>
                             <i className="type-dot" aria-hidden="true" />
-                            {b.appointment.title}
+                            <Link className="link-button" to="/bookings" search={{booking: b.id}}>
+                              {b.appointment.title}
+                            </Link>
                           </span>
                         </p>
                         <p className="list-row-sub">
                           <time className="num" dateTime={b.startsAt}>
-                            {start.toLocaleDateString(undefined, {weekday: 'long', day: 'numeric', month: 'short'})}, {formatTimeRange(b.startsAt, b.endsAt)}
+                            {formatDay(b.startsAt)}, {formatTimeRange(b.startsAt, b.endsAt)}
                           </time>{' '}
                           · {b.invitee.name}
                         </p>
@@ -415,10 +491,18 @@ export function Overview() {
           activityCard
         )}
 
-        {setupLeft && !firstThings ? checklist : seesBookings && activityCard}
+        {showSteps && !firstThings ? checklist : seesBookings && activityCard}
       </div>
 
-      {seesBookings && setupLeft && !firstThings && activityCard}
+      {seesBookings && showSteps && !firstThings && activityCard}
+
+      {left.length > 0 && !showSteps && (
+        <p className="overview-steps-back">
+          <button type="button" className="link-button" onClick={() => setHiddenSteps([])}>
+            Show the set-up steps ({left.length} left)
+          </button>
+        </p>
+      )}
     </div>
   );
 }

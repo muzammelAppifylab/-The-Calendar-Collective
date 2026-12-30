@@ -4,6 +4,7 @@ import {useState} from 'react';
 
 import {api, read} from '../api';
 import {INVITE_KEY} from '../../lib/invite';
+import {useMe} from '../shared';
 import {Button, buttonClass, Card, EmptyState, Notice} from '../ui';
 
 /**
@@ -37,6 +38,7 @@ function forgetInvite() {
  */
 export function Invite() {
   const queryClient = useQueryClient();
+  const viewer = useMe().data?.viewer;
   const [token] = useState(inviteToken);
   const accept = useMutation({
     mutationFn: () => read<{role: {slug: string; name: string}}>(api['role-access'].invites.accept.$post({json: {token}})),
@@ -60,7 +62,7 @@ export function Invite() {
                 Go to the overview
               </Link>
             }>
-            What it allows shows up in the menu on your next page.
+            What it lets you do is in the menu now.
           </EmptyState>
         ) : !token ? (
           <Notice title="Open your invitation link again">
@@ -68,7 +70,9 @@ export function Invite() {
           </Notice>
         ) : (
           <div className="form-stack">
-            <p>You have been invited to join the team on this site. Accept with the account you are signed in to: its email must be the one the invitation was made for.</p>
+            <p>
+              You have been invited to help run this site. {viewer?.email && `You are signed in as ${viewer.email}. `}It only works for the email address it was made for.
+            </p>
             {accept.error && (
               <Notice tone="danger" title="Could not accept">
                 {accept.error.message}

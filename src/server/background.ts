@@ -11,7 +11,8 @@ import {purgeContactLeftovers, sendContactReminders} from './contact-reminders';
 import {runEffectsJob, scheduleNextRun} from './effects';
 import {purgeExports, runExportJob} from './exports';
 import {sendMonthly} from './monthly';
-import {bookEndedPolls, runPollBooking} from './poll-booking';
+import {recordingNotices} from './recordings';
+import {bookEndedPolls, runPollBooking, tellEndedPolls} from './poll-booking';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
@@ -36,7 +37,7 @@ import {purgeRoutingEntries} from './started';
  *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, form answers after 90, the files
  *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due;
- *                      automatic emails to contacts, the one about an unfinished booking, the monthly summary
+ *                      recordings to save or to watch (src/server/recordings.ts); automatic emails to contacts, the one about an unfinished booking, the monthly summary
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
@@ -68,18 +69,21 @@ export const background = defineBackground({
   'booking-reminders': data => runRetiredReminder(database(), data),
   'booking-cleanup': async () => {
     const db = database();
-    await runBookingCleanup(db);
-    // CSV exports a day old: their files deleted (step 2.9).
-    await purgeExports(db);
-    // The backstop for a kick or a wake the platform refused: the outbox's next run is asked for again.
-    await scheduleNextRun(db, null);
-    await askForCalendarSync(db);
-    await sendContactReminders(db);
-    await purgeContactLeftovers(db);
+    // Each runs even when another failed, and the job is then tried again. `scheduleNextRun`: the backstop for a kick or a
+    // wake the platform refused. `purgeExports`: CSV files a day old (step 2.9).
+    const failed: unknown[] = [];
+    for (const step of [runBookingCleanup, purgeExports, () => scheduleNextRun(db, null), askForCalendarSync, sendContactReminders, purgeContactLeftovers]) {
+      try {
+        await step(db);
+      } catch (error) {
+        failed.push(error);
+      }
+    }
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, bookEndedPolls, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
+    for (const step of [recordingNotices, sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, bookEndedPolls, tellEndedPolls, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
+    if (failed.length) throw failed[0];
   },
   'stats-rollup': async data => {
     await runStatsRollupJob(database(), data);

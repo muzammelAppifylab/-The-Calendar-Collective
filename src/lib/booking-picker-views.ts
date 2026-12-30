@@ -13,15 +13,13 @@
  * PageUp/PageDown previous/next week, Enter/Space choose. In the narrow list every time is an ordinary button.
  */
 import type {BookingLayout, Slot, SlotDay} from './booking';
-import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, fmt, hour12, hourToggle, longDate, pad, type Picker, type PickerOptions, readingKey, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
+import {addDays, bookableDays, chevron, createPicker, dateIn, detectTimeZone, el, extraKey, findOpenDay, fmt, hour12, hourToggle, longDate, nextOpenButton, pad, type Picker, type PickerOptions, readingKey, readSlots, shortDate, slotButton, timeOf, toDate, whenText, zoneControls} from './booking-picker';
 import {t} from './i18n/page';
 import {weekStartOf} from './week';
 import {hoursOfWeek, moveTime, slotsAt} from './week-view';
 
 /** Seven columns need this much room (px). */
 const WIDE = 560;
-/** One read covers this many days (`BOOKING_LIMITS.slotRangeDays`). */
-const READ_DAYS = 42;
 
 /** The service's picker. `layout`, `weekStart`: `data-layout` and `data-week-start` of the page. */
 export function openPicker(options: PickerOptions & {layout?: string}): Picker | null {
@@ -134,18 +132,8 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     return found;
   }
 
-  /** The first day with an open time after this week; at most `reads` requests. Null: none, or it couldn't be read. */
-  async function nextOpenDay(reads: number, opening = false): Promise<string | null> {
-    let from = addDays(week, 7);
-    for (let i = 0; i < reads && from <= lastDay; i++) {
-      const to = addDays(from, READ_DAYS - 1) > lastDay ? lastDay : addDays(from, READ_DAYS - 1);
-      const found = await readSlots(options, {from, to, tz}, opening);
-      if (!found) return null;
-      if (found.length) return found[0]!.date;
-      from = addDays(to, 1);
-    }
-    return null;
-  }
+  /** The first day with an open time after this week. */
+  const nextOpenDay = (reads: number, opening = false) => findOpenDay(options, {from: addDays(week, 7), lastDay, tz}, reads, opening);
 
   /** `opening`: the page's own first look, not one the visitor asked for. */
   async function load(moveFocus = false, opening = false) {
@@ -305,23 +293,13 @@ function createWeekPicker(options: PickerOptions, layout: Exclude<BookingLayout,
     words.setAttribute('role', 'status');
     box.append(words);
     if (next.disabled) return box;
-    const go = el('button', 'button link', t('cal.nextOpen'));
-    go.type = 'button';
-    go.addEventListener('click', async () => {
-      if (go.disabled) return;
-      go.disabled = true;
-      const token = loadToken;
-      const open = await nextOpenDay(9);
-      if (token !== loadToken) return;
-      if (open) {
-        week = weekOf(open);
+    const token = loadToken;
+    box.append(
+      nextOpenButton(words, lastDay, () => nextOpenDay(9), () => token !== loadToken, day => {
+        week = weekOf(day);
         void load(true);
-        return;
-      }
-      go.remove();
-      words.textContent = t('cal.emptyUntil', {day: longDate(lastDay)});
-    });
-    box.append(go);
+      })
+    );
     return box;
   }
 

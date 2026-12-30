@@ -44,7 +44,7 @@ export const TRIGGER_LABELS: Record<Trigger, string> = {
   rescheduled: 'When it is rescheduled',
   ended: 'After it ends',
   cancelled: 'When it is cancelled',
-  no_show: 'When marked as a no-show',
+  no_show: 'When it is marked as a no-show',
   requested: 'When a request comes in',
   approved: 'When a request is approved',
   declined: 'When a request is declined',
@@ -106,7 +106,7 @@ export const AUTOMATION_LIMITS = {
 export const VARIABLES = [
   {name: 'invitee_name', label: 'Client’s full name', sample: 'Maria Lopez'},
   {name: 'invitee_first_name', label: 'Client’s first name', sample: 'Maria'},
-  {name: 'event', label: 'Service', sample: 'Intro call'},
+  {name: 'event', label: 'Appointment', sample: 'Intro call'},
   {name: 'when', label: 'Date and time', sample: 'Monday, November 2, 2026 at 9:30 AM (Europe/London)'},
   {name: 'duration', label: 'Length', sample: '30 minutes'},
   {name: 'location', label: 'Place, or how to join', sample: 'Join: use the Join link in your confirmation email.'},
@@ -135,11 +135,20 @@ export function templateProblem(text: string, questions: ReadonlySet<number> | n
   const known = (name: string) => VARIABLE_NAMES.has(name) || Boolean(questions?.has(Number(ANSWER_TAG.exec(name)?.[1])));
   const rest = text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, name: string) => (known(name) ? '' : whole));
   const unknown = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}/.exec(rest);
-  if (unknown && ANSWER_TAG.test(unknown[1]!)) return `{{${unknown[1]}}} is not a question of this service. Pick one from the list.`;
-  if (unknown) return `{{${unknown[1]}}} is not a variable. Use one from the list.`;
-  if (rest.includes('{{') || rest.includes('}}')) return 'Write a variable as {{name}}, from the list.';
+  if (unknown && ANSWER_TAG.test(unknown[1]!)) return `{{${unknown[1]}}} is not a question of this appointment. Use “Insert” to pick one.`;
+  if (unknown) return `{{${unknown[1]}}} can’t be filled in. Use “Insert” to pick what can.`;
+  if (rest.includes('{{') || rest.includes('}}')) return 'Take out {{ and }}, or use “Insert” to add a name or a time.';
   return null;
 }
+
+/** A subject or body for reading in a list: `Reminder: [appointment]`. `question`: a question's words, when known. */
+export const readableTags = (text: string, question?: (id: number) => string | undefined): string =>
+  text.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g, (whole, name: string) => {
+    const known = VARIABLES.find(v => v.name === name);
+    if (known) return `[${known.label.toLowerCase()}]`;
+    const id = Number(ANSWER_TAG.exec(name)?.[1]);
+    return id ? `[${question?.(id) ?? 'their answer'}]` : whole;
+  });
 
 /* ------------------------------ only if ------------------------------ */
 
@@ -163,7 +172,7 @@ export type ConditionKind = Condition['kind'];
 export const bringsBack = (rule: {recipient: string; conditions: readonly {kind: string}[]}): boolean => rule.recipient === 'guest' && rule.conditions.some(c => c.kind === 'not_rebooked');
 
 export const CONDITION_LABELS: Record<ConditionKind, string> = {
-  service: 'It is one of these services',
+  service: 'It is one of these appointments',
   host: 'It is with one of these hosts',
   length: 'It is this long',
   place: 'They meet here',
@@ -193,8 +202,8 @@ export function parseConditions(raw: unknown, one: boolean): {conditions: Condit
     switch (v.kind) {
       case 'service': {
         const list = ids(v.ids);
-        if (one) return {error: 'This email is for one service already.'};
-        if (!list) return {error: 'Choose at least one service.'};
+        if (one) return {error: 'This one is for one appointment already.'};
+        if (!list) return {error: 'Choose at least one appointment.'};
         made = {kind: 'service', ids: list};
         break;
       }
@@ -228,7 +237,7 @@ export function parseConditions(raw: unknown, one: boolean): {conditions: Condit
       case 'answer': {
         const id = ids([v.questionId]);
         const value = typeof v.value === 'string' ? v.value.trim() : '';
-        if (!one) return {error: 'Answers can be checked in an email of one service only.'};
+        if (!one) return {error: 'Answers can be checked for one appointment only.'};
         if (!id) return {error: 'Choose a question.'};
         if (!value || value.length > L.conditionText) return {error: `Write the answer to look for, at most ${L.conditionText} characters.`};
         made = {kind: 'answer', questionId: id[0]!, is: v.is !== false, value};
@@ -313,7 +322,7 @@ export function describeConditions(conditions: readonly Condition[], names: Cond
   const say = (c: Condition): string => {
     switch (c.kind) {
       case 'service':
-        return `it is ${orList(c.ids.map(id => names.service(id) ?? 'a chosen service'))}`;
+        return `it is ${orList(c.ids.map(id => names.service(id) ?? 'a chosen appointment'))}`;
       case 'host':
         return `it is with ${orList(c.ids.map(id => names.host(id) ?? 'a chosen host'))}`;
       case 'length':
@@ -420,8 +429,17 @@ export interface AutomationRule {
   texts?: OwnTexts;
   /** It changes the client's contact and sends nothing (src/lib/contact-actions.ts); left out for a message. */
   action?: ContactAction;
+  /** With `action`, in the list only. */
+  runs?: RuleRuns;
   position: number;
   updatedAt: string;
+}
+
+/** What became of the newest runs of a rule that changes contacts: the last change, and how many of `of` changed nothing. */
+export interface RuleRuns {
+  lastAt: string | null;
+  of: number;
+  skipped: number;
 }
 
 /** A fixed address emails may go to. */
@@ -436,7 +454,7 @@ export interface NoticeAddressItem {
   used: number;
 }
 
-/** `Before it starts · 60 minutes` */
+/** `1 hour before it starts`, `2 days after it is booked` */
 export function describeWhen(rule: Pick<AutomationRule, 'trigger' | 'offsetMin'>): string {
   const minutes = rule.offsetMin;
   const span =
@@ -453,6 +471,6 @@ export function describeWhen(rule: Pick<AutomationRule, 'trigger' | 'offsetMin'>
     case 'ended':
       return minutes ? `${span} after it ends` : 'When it ends';
     default:
-      return minutes ? `${span} after: ${TRIGGER_LABELS[rule.trigger].toLowerCase()}` : TRIGGER_LABELS[rule.trigger];
+      return minutes ? TRIGGER_LABELS[rule.trigger].replace(/^When/, `${span} after`) : TRIGGER_LABELS[rule.trigger];
   }
 }

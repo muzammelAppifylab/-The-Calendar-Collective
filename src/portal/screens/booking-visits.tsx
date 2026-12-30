@@ -16,9 +16,10 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
   const {data, error, isPending} = useQuery(bookingVisitsQuery(b.id));
   const [asking, setAsking] = useState(false);
   const [reason, setReason] = useState('');
-  // Left alone: as each service says.
+  // Left alone: the client hears of it when one of the services tells its clients (`notifies`).
   const [emailClient, setEmailClient] = useState<boolean>();
-  const emails = emailClient ?? b.appointment.notifyCancelled;
+  const chain = data?.kind === 'CHAIN';
+  const emails = emailClient ?? data?.notifies ?? b.appointment.notifyCancelled;
   const reachable = Boolean(b.invitee.email);
   const cancel = useMutation({
     mutationFn: () => bookingApi.cancelVisits(b.id, reason.trim(), reachable ? emailClient : undefined),
@@ -28,7 +29,6 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
       return queryClient.invalidateQueries({queryKey: ['bookings']});
     },
   });
-  const chain = data?.kind === 'CHAIN';
   return (
     <Card title={chain ? 'Booked together' : 'Repeats'}>
       {error ? (
@@ -60,7 +60,8 @@ export function BookingVisits({booking: b, canManage}: {booking: BookingAdminRow
               </Field>
               {reachable && (
                 <CancelEmail
-                  start={b.appointment.notifyCancelled}
+                  start={data.notifies}
+                  off={chain ? 'None of these appointments sends a cancellation email. Your own automations still go out.' : undefined}
                   hint="One email about all of them."
                   owed={chain || b.priceKey || b.due ? 'If they have paid, you will owe them a refund, and they won’t be told. Let them know yourself.' : null}
                   onChange={setEmailClient}

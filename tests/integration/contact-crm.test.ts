@@ -264,9 +264,16 @@ describe.skipIf(!DATABASE_URL)('contacts staff keep (integration, real Postgres)
     // Several at once: who the viewer may not change is left out, whoever is on it already isn't counted.
     const many = (who: Browser, ids: unknown, id = vip) => who.post(`/site-api/contacts/lists/${id}`, {ids});
     const saved = `c${(await db.contact.create({data: {email: 'nobody-booked@example.test', source: 'manual'}, select: {id: true}})).id}`;
-    expect((await many(other, [g, saved])).json).toEqual({added: 0});
-    expect((await many(host, [g, saved, g])).json).toEqual({added: 1});
-    expect((await many(admin, [g, saved])).json).toEqual({added: 1});
+    expect((await many(other, [g, saved])).json).toEqual({changed: 0});
+    expect((await many(host, [g, saved, g])).json).toEqual({changed: 1});
+    expect((await many(admin, [g, saved])).json).toEqual({changed: 1});
+    // And off it again, under the same rules.
+    const off = (who: Browser, ids: string[]) => who.post(`/site-api/contacts/lists/${vip}`, {ids, on: false});
+    expect((await off(other, [g, saved])).json).toEqual({changed: 0});
+    expect((await off(host, [g, saved])).json).toEqual({changed: 1});
+    expect((await off(reader, [g])).status).toBe(403);
+    expect((await list(admin, `?list=${vip}`)).map(c => c.id)).toEqual([saved]);
+    expect((await admin.post(`/site-api/contacts/lists/${vip}`, {ids: [g], on: 'no'})).status).toBe(422);
     expect((await many(reader, [g])).status).toBe(403);
     expect((await many(admin, [g], 999)).status).toBe(404);
     for (const wrong of [[], ['x1'], 'g1', Array.from({length: 51}, (_, i) => `c${i + 1}`)]) expect((await many(admin, wrong)).status, JSON.stringify(wrong)).toBe(422);

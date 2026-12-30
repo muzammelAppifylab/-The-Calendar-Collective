@@ -6,6 +6,7 @@
 import {ANSWER_LINE_MAX, BOOKING_LIMITS, changeKind, changeWindowText, locationIcon, type PublicAppointment, type QuestionKind} from '../../lib/booking';
 import {formatMoney} from '../../lib/format';
 import {cut, type Say, SLOT} from '../../lib/i18n/translate';
+import {joinPath} from '../../lib/members';
 import {choiceText} from '../../lib/own-texts';
 import {type LengthCost, payLabel, type ShownPrice} from '../../lib/prices';
 import {EVERY, SERIES_LIMITS} from '../../lib/series';
@@ -33,6 +34,9 @@ interface Props {
 
 const {appointment, prices: byKey = new Map(), costs = [], say, t, privacyUrl, loginHref, registerHref, news = null, unfinished = false} = Astro.props;
 const L = BOOKING_LIMITS;
+/** For members only: signing in alone doesn't book it. */
+const membersOnly = appointment.members?.only ? appointment.members : null;
+const joinHref = joinPath(appointment.members?.keys ?? [], `/book/${encodeURIComponent(appointment.slug)}/`);
 /** A choice may be written from the other side than the page. It is sent as it was typed, whatever it is shown as. */
 const auto = t.lang === 'en' ? undefined : 'auto';
 const asUser = cut(t('form.bookingAs', {name: SLOT}));
@@ -215,11 +219,17 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     }
 
     {
-      paid && loginHref && (
-        <fieldset class="bk-choices" data-packages hidden>
-          <legend data-package-title>{t('package.title')}</legend>
-          <div class="bk-choices" data-package-list></div>
-        </fieldset>
+      appointment.allowGuests && (
+        <div class="bk-guests" data-guests>
+          <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
+            {say(t('guests.add'))}
+          </button>
+          <div class="field" id="bk-guests-field" data-guests-field hidden>
+            <label for="bk-guests">{say(t('guests.emails'))}</label>
+            <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
+            <p class="field-hint" id="bk-guests-hint">{t('guests.hint', {max: L.guests})}</p>
+          </div>
+        </div>
       )
     }
     {
@@ -252,7 +262,27 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
         </fieldset>
       )
     }
+    {
+      appointment.offerTimes >= L.offerTimes.min && (
+        <div class="bk-offers" data-offers>
+          <p class="bk-offers-title">{t('offer.title')}</p>
+          <ul class="bk-offer-list" data-offer-list hidden />
+          <button class="button link bk-add-guests" type="button" data-offer-add>
+            {t('offer.add')}
+          </button>
+          <p class="field-hint">{say(t('offer.hint', {max: appointment.offerTimes}))}</p>
+        </div>
+      )
+    }
 
+    {
+      paid && loginHref && (
+        <fieldset class="bk-choices" data-packages hidden>
+          <legend data-package-title>{t('package.title')}</legend>
+          <div class="bk-choices" data-package-list></div>
+        </fieldset>
+      )
+    }
     {
       prices.length > 1 && (
         <fieldset class="bk-choices" data-price-choice hidden={first.keys.length < 2}>
@@ -313,33 +343,6 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
       <div class="bk-choices" data-gateway-list></div>
     </fieldset>
 
-    {
-      appointment.allowGuests && (
-        <div class="bk-guests" data-guests>
-          <button class="button link bk-add-guests" type="button" data-add-guests aria-expanded="false" aria-controls="bk-guests-field">
-            {say(t('guests.add'))}
-          </button>
-          <div class="field" id="bk-guests-field" data-guests-field hidden>
-            <label for="bk-guests">{say(t('guests.emails'))}</label>
-            <textarea id="bk-guests" name="guests" rows="2" autocomplete="off" spellcheck="false" placeholder="name@example.com, other@example.com" aria-describedby="bk-guests-hint"></textarea>
-            <p class="field-hint" id="bk-guests-hint">{t('guests.hint', {max: L.guests})}</p>
-          </div>
-        </div>
-      )
-    }
-
-    {
-      appointment.offerTimes >= L.offerTimes.min && (
-        <div class="bk-offers" data-offers>
-          <p class="bk-offers-title">{t('offer.title')}</p>
-          <ul class="bk-offer-list" data-offer-list hidden />
-          <button class="button link bk-add-guests" type="button" data-offer-add>
-            {t('offer.add')}
-          </button>
-          <p class="field-hint">{say(t('offer.hint', {max: appointment.offerTimes}))}</p>
-        </div>
-      )
-    }
     {appointment.recorded && (
       <div class="bk-policy" data-recorded>
         <p>{t('record.before')}</p>
@@ -378,14 +381,35 @@ const INPUT_ATTRS: Partial<Record<QuestionKind, Record<string, string | number>>
     loginHref && (
       <div class="bk-signin" data-signin hidden>
         <p>
-          {t(paid ? 'signIn.paid' : 'signIn.free')} {t('signIn.back')}
+          {membersOnly ? `${t('member.only', {plans: membersOnly.plans.join(t('comma'))})} ${t('member.signIn')} ${t('member.orJoin')}` : `${t(paid ? 'signIn.paid' : 'signIn.free')} ${t('signIn.back')}`}
         </p>
         <div class="bk-actions">
           <a class="button button-lg" href={loginHref} data-signin-link>
             {t('form.signIn')}
           </a>
-          <a class="button ghost button-lg" href={registerHref} data-register-link>
-            {t('form.createAccount')}
+          {membersOnly ? (
+            <a class="button ghost button-lg" href={joinHref} data-join-link>
+              {t('member.join')}
+            </a>
+          ) : (
+            <a class="button ghost button-lg" href={registerHref} data-register-link>
+              {t('form.createAccount')}
+            </a>
+          )}
+        </div>
+      </div>
+    )
+  }
+  {
+    // Signed in, and no member: in place of the form.
+    loginHref && membersOnly && (
+      <div class="bk-signin" data-join hidden>
+        <p>
+          {t('member.only', {plans: membersOnly.plans.join(t('comma'))})} {t('member.none')}
+        </p>
+        <div class="bk-actions">
+          <a class="button button-lg" href={joinHref} data-join-link>
+            {t('member.join')}
           </a>
         </div>
       </div>

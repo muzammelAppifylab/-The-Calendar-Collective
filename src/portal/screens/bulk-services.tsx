@@ -11,15 +11,15 @@ const many = (n: number) => `${n} ${n === 1 ? 'appointment' : 'appointments'}`;
 
 type Left = {names: Map<number, string>; skipped: ServicesDone['skipped']} | null;
 const BUTTONS: {action: ServiceAction; label: string; variant: 'secondary' | 'danger'}[] = [
-  {action: 'publish', label: 'Publish', variant: 'secondary'},
-  {action: 'draft', label: 'Move to drafts', variant: 'secondary'},
-  {action: 'pause', label: 'Pause', variant: 'secondary'},
-  {action: 'resume', label: 'Resume', variant: 'secondary'},
+  {action: 'publish', label: 'Set to Live', variant: 'secondary'},
+  {action: 'draft', label: 'Set to Draft', variant: 'secondary'},
+  {action: 'pause', label: 'Pause bookings', variant: 'secondary'},
+  {action: 'resume', label: 'Resume bookings', variant: 'secondary'},
   {action: 'delete', label: 'Delete', variant: 'danger'},
 ];
 
-/** One action on many services: asked first, done, and what the server left alone (`left`). */
-export function useServiceAction() {
+/** One action on many services: asked first, done, and what the server left alone (`left`). `onAsk`: an action starts. */
+export function useServiceAction(onAsk?: () => void) {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
   const toast = useToast();
@@ -29,13 +29,16 @@ export function useServiceAction() {
     onSettled: () => queryClient.invalidateQueries({queryKey: ['appointments']}),
   });
   const ask = (rows: AppointmentSummary[], action: ServiceAction, onDone?: () => void) => {
+    onAsk?.();
     const n = many(rows.length);
+    const paused = rows.filter(a => a.paused).length;
+    const still = !paused ? '' : paused === rows.length ? (paused === 1 ? ' It is paused, so it takes no bookings until you resume it.' : ' They are paused, so they take no bookings until you resume them.') : ` ${paused} of them ${paused === 1 ? 'is paused and stays' : 'are paused and stay'} so: resume ${paused === 1 ? 'it' : 'them'} to take bookings.`;
     const text: Record<ServiceAction, {title: string; body: string; label: string; done: string}> = {
-      publish: {title: `Publish ${n}?`, body: 'Their booking pages open at once.', label: 'Publish', done: 'Published'},
-      draft: {title: `Move ${n} to drafts?`, body: 'Their booking pages close and nobody can book them. Bookings already made stay as they are.', label: 'Move to drafts', done: 'Moved to drafts:'},
-      pause: {title: `Pause bookings of ${n}?`, body: 'Their pages stay up and say you are not taking bookings right now. Bookings already made stay, and you can still book for a client.', label: 'Pause bookings', done: 'Paused'},
-      resume: {title: `Resume bookings of ${n}?`, body: 'Clients can book them again at once.', label: 'Resume bookings', done: 'Resumed'},
-      delete: {title: `Delete ${n}?`, body: 'They are removed for good. One with bookings can’t be deleted: it is left as it is.', label: `Delete ${n}`, done: 'Deleted'},
+      publish: {title: `Set ${n} to Live?`, body: `${rows.length === 1 ? 'Its booking page opens' : 'Their booking pages open'} at once.${still}`, label: 'Set to Live', done: 'Set to Live:'},
+      draft: {title: `Set ${n} to Draft?`, body: `${rows.length === 1 ? 'Its booking page closes and nobody can book it' : 'Their booking pages close and nobody can book them'}. Bookings already made stay as they are.`, label: 'Set to Draft', done: 'Set to Draft:'},
+      pause: {title: `Pause bookings of ${n}?`, body: 'Clients see that you are not taking bookings right now, until you resume. Bookings already made stay, and you can still book for a client. To add your own words or a day to resume, pause one appointment at a time.', label: 'Pause bookings', done: 'Paused:'},
+      resume: {title: `Resume bookings of ${n}?`, body: `Clients can book ${rows.length === 1 ? 'it' : 'them'} again at once.`, label: 'Resume bookings', done: 'Resumed:'},
+      delete: {title: `Delete ${n}?`, body: `${rows.length === 1 ? 'It is' : 'They are'} removed for good. One with bookings can’t be deleted: it is left as it is.`, label: `Delete ${n}`, done: 'Deleted:'},
     };
     let answer: ServicesDone | null = null;
     void confirm({
@@ -93,10 +96,15 @@ export function ServicesBar({bulk, act}: {bulk: Bulk<AppointmentSummary>; act: S
 }
 
 /** What the last action left alone, and why. */
-export function ServicesLeft({left}: {left: Left}) {
+export function ServicesLeft({left, onDismiss}: {left: Left; onDismiss: () => void}) {
   if (!left) return null;
   return (
-    <Notice tone="warning" title={`${many(left.skipped.length)} left as ${left.skipped.length === 1 ? 'it was' : 'they were'}`}>
+    <Notice tone="warning" title={`${many(left.skipped.length)} left as ${left.skipped.length === 1 ? 'it was' : 'they were'}`}
+      action={
+        <Button size="sm" variant="ghost" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      }>
       <ul className="bulk-left">
         {left.skipped.map(s => (
           <li key={s.id}>

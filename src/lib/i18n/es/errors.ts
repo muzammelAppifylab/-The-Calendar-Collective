@@ -51,6 +51,10 @@ export const errors: Same<typeof source> = {
   'err.member.none': 'Tu cuenta no tiene una membresía activa para esto. Reserva al precio normal.',
   'err.member.notIncluded': 'Tu membresía no incluye esto. Reserva al precio normal.',
   'err.member.used': 'Ya has usado todas las visitas que incluye tu membresía hasta que se renueve. Reserva al precio normal.',
+  'err.member.ends': 'Tu membresía vale hasta el {date}. Elige una hora anterior o reserva al precio normal.',
+  'err.member.endsOnly': 'Esto es solo para miembros, y tu membresía vale hasta el {date}. Elige una hora anterior.',
+  'err.member.endsMove': 'Tu membresía vale hasta el {date} y esta visita está incluida en ella. Elige una hora anterior.',
+  'err.member.have': 'Ya tienes esta membresía.',
   'err.signInList': 'Inicia sesión o crea una cuenta para unirte a la lista de espera.',
 
   'err.notAvailable': 'Esa hora no está disponible. Elige otra.',

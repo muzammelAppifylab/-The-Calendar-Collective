@@ -24,7 +24,7 @@ const {site, viewer} = await staticContext(Astro.request);
     <div class="auth-pane">
       <div class="auth-head">
         <h1 id="login-title">Welcome back</h1>
-        <p id="login-lead">Sign in to see your bookings and manage your availability.</p>
+        <p id="login-lead">Sign in to see and manage your bookings.</p>
       </div>
       <p class="notice notice-error" id="login-notice" role="alert" hidden></p>
 
@@ -40,7 +40,7 @@ const {site, viewer} = await staticContext(Astro.request);
         <div class="field">
           <div class="auth-label-row">
             <label for="login-password">Password</label>
-            <a href="/account/forgot/">Forgot password?</a>
+            <a href="/account/forgot/" data-keep-next>Forgot password?</a>
           </div>
           <div class="pw-input">
             <input id="login-password" name="password" type="password" autocomplete="current-password" />
@@ -99,14 +99,14 @@ const {site, viewer} = await staticContext(Astro.request);
     </div>
 
     <AuthShowcase
-      title="Your calendar, calm and full."
-      points={['Publish your hours once', 'One-to-one or group sessions, free or paid', 'Bookings on your page or any website']}
+      title="Your bookings in one place."
+      points={['See what is coming up', 'Move or cancel a booking yourself', 'Every time in your own time zone']}
     />
   </main>
 </Base>
 
 <script>
-  import {nextPath, signedIn, rememberSignUpEmail} from '../../lib/account';
+  import {keepNext, nextPath, rememberSignUpEmail, signedIn} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {bindPasswordReveal} from '../../lib/password-checks';
   import {AUTH_RULES, rules} from '../../lib/rules';
@@ -118,7 +118,8 @@ const {site, viewer} = await staticContext(Astro.request);
     if (!document.querySelector('#email-form')) return;
     bindPasswordReveal(document);
     const NOTICES: Record<string, string> = {
-      'owner-link': 'That sign-in link has expired or was already used. Open the portal again from the dashboard, or sign in below.',
+      'owner-link': 'That sign-in link has expired or was already used. Press “View as admin” again, or sign in below.',
+      expired: 'That sign-in took too long. Sign in again.',
       suspended: 'This account is suspended. Contact the site owner.',
     };
 
@@ -131,9 +132,7 @@ const {site, viewer} = await staticContext(Astro.request);
       noticeBox.textContent = NOTICES[notice];
       noticeBox.hidden = false;
     }
-    document.querySelectorAll<HTMLAnchorElement>('[data-keep-next]').forEach(a => {
-      a.href = `${a.pathname}?next=${encodeURIComponent(next)}`;
-    });
+    keepNext();
 
     const emailForm = $<HTMLFormElement>('email-form');
     const emailCodeForm = $<HTMLFormElement>('email-code-form');
@@ -144,7 +143,7 @@ const {site, viewer} = await staticContext(Astro.request);
     let email = '';
 
     const LEADS = {
-      password: 'Sign in to see your bookings and manage your availability.',
+      password: 'Sign in to see and manage your bookings.',
       code: "Enter your email and we'll send you a 6-digit code. No password needed.",
       twoFactor: 'Open your authenticator app and enter the 6-digit code for this site. Lost your phone? Enter one of your recovery codes instead.',
     };
@@ -194,6 +193,9 @@ const {site, viewer} = await staticContext(Astro.request);
       async submit(values) {
         const result = await sendCode(String(values.email).trim());
         if (result.ok) {
+          // Another address, perhaps: no old code or message with it.
+          emailCodeForm.reset();
+          emailCodeForm.querySelector<HTMLElement>('[data-form-status]')!.hidden = true;
           show(emailCodeForm, 'Check your email', '', 'email-code');
           return {ok: true};
         }
@@ -214,9 +216,19 @@ const {site, viewer} = await staticContext(Astro.request);
       },
     });
 
-    $('code-resend').addEventListener('click', async () => {
+    $('code-resend').addEventListener('click', async event => {
+      const button = event.currentTarget as HTMLButtonElement;
+      const label = button.textContent;
+      button.disabled = true;
+      button.setAttribute('aria-busy', 'true');
+      button.textContent = 'Sending…';
       const result = await sendCode(email);
+      button.disabled = false;
+      button.removeAttribute('aria-busy');
+      button.textContent = label;
       const status = emailCodeForm.querySelector<HTMLElement>('[data-form-status]')!;
+      status.className = result.ok ? 'notice notice-ok' : 'notice notice-error';
+      status.setAttribute('role', result.ok ? 'status' : 'alert');
       status.textContent = result.ok ? 'We sent a new code. Only the newest one works.' : result.message ?? 'That did not work. Try again in a moment.';
       status.hidden = false;
     });
@@ -257,7 +269,7 @@ const {site, viewer} = await staticContext(Astro.request);
         const {result, data, res} = await postJson(siteFetch, '/site-api/auth/login/two-factor', {...values, challenge, next});
         if (res?.status === 401) {
           // The challenge expired (5 minutes) or the password changed: start again.
-          window.location.replace(`/account/login/?next=${encodeURIComponent(next)}`);
+          window.location.replace(`/account/login/?notice=expired&next=${encodeURIComponent(next)}`);
           return result;
         }
         return result.ok ? done(data) : result;

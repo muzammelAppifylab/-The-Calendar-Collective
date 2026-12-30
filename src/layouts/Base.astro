@@ -34,6 +34,7 @@ import {FOOTER, NAV, SITE, withName} from '../content/site';
 import type {Site, Viewer} from '../lib/types';
 import {accentClass} from '../lib/booking-page';
 import {initials} from '../lib/format';
+import {publishedPosts} from '../lib/posts';
 import {absoluteUrl, type JsonLd, jsonLdText, siteJsonLd} from '../lib/seo';
 import {backendOnly} from '../platform/backend-only';
 import {config} from '../platform/config';
@@ -111,7 +112,9 @@ const {
 const schedulingBy = language ? language.t('page.schedulingBy', {name: '{name}'}) : 'Scheduling by {name}';
 const name = site?.name ?? SITE.name;
 // Backend only: no public pages, so no menu of them, and "home" is the dashboard.
-const nav = backendOnly ? [] : NAV;
+// The blog's links are there once it has a post (the posts are built in: nothing is fetched).
+const hasPosts = backendOnly || bare ? false : (await publishedPosts().catch(() => [])).length > 0;
+const nav = backendOnly ? [] : NAV.filter(item => item.only !== 'posts' || hasPosts);
 const home = backendOnly ? '/dashboard' : '/';
 const fullTitle = title ? `${title} · ${name}` : name;
 const description = pageDescription ?? withName(SITE.description, name);
@@ -126,8 +129,8 @@ const active = (href: string) => (href === '/' ? path === '/' : withSlash(path).
 const back = encodeURIComponent(path.startsWith('/account') ? '/dashboard' : `${path}${isStatic ? '' : Astro.url.search}`);
 // The editor Preview's gateway drops cookies: the server never sees the session
 // there, so every page fills the visitor in in the browser, like a prerendered one.
-// The footer's giant wordmark: a size class by the name's length, so it fills the width without spilling.
-const wordmarkSize = name.length <= 9 ? 'is-short' : name.length <= 16 ? 'is-mid' : 'is-long';
+// The footer's tall landscape with its own call to book closes the home page only: elsewhere it is low, just the links.
+const landscape = path === '/';
 const hydrate = isStatic || (config.preview && viewer.state !== 'user');
 // The home page tells search engines the site's name; other pages bring their own.
 const indexable = !noindex && !secretInUrl;
@@ -164,7 +167,7 @@ const structured = indexable
     {/* The one font every page uses (src/styles/global.css @font-face). */}
     <link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
     {site?.favIcon ? <link rel="icon" href={site.favIcon} /> : <link rel="icon" href="/favicon.svg" type="image/svg+xml" />}
-    {!backendOnly && <link rel="alternate" type="application/rss+xml" title={`${name} blog`} href="/rss.xml" />}
+    {hasPosts && <link rel="alternate" type="application/rss+xml" title={`${name} blog`} href="/rss.xml" />}
     {!backendOnly && <link rel="sitemap" type="application/xml" href="/sitemap.xml" />}
     {structured.map(data => <script type="application/ld+json" set:html={jsonLdText(data)} />)}
     {/* Client navigation: a click swaps the next page in without a reload (prefetched on hover). The
@@ -186,6 +189,9 @@ const structured = indexable
             <a
               href={item.href}
               class:list={{active: active(item.href)}}
+              aria-current={active(item.href) ? 'page' : undefined}
+              data-offer={item.only === 'posts' ? undefined : item.only}
+              hidden={Boolean(item.only) && item.only !== 'posts' && !active(item.href)}
               data-astro-prefetch={item.prefetch === false ? undefined : 'viewport'}>
               {item.label}
             </a>
@@ -213,10 +219,12 @@ const structured = indexable
             <div class="user-menu-panel" id="user-menu-list" hidden data-user-menu-panel>
               <p class="user-menu-name" data-user-name>{viewer.state === 'user' ? viewer.name ?? '' : ''}</p>
               <a class="user-menu-item" href="/dashboard">Dashboard</a>
+              <a class="user-menu-item" href="/dashboard/my-bookings">Your bookings</a>
+              <a class="user-menu-item" href="/dashboard/account">Your account</a>
               <button class="user-menu-item is-danger" type="button" data-logout>Sign out</button>
             </div>
           </div>
-          <a class="button link small-button" href={`/account/login/?next=${back}`} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>
+          <a class="button link small-button" href={`/account/login/?next=${back}`} data-keep-next={path.startsWith('/account') ? '' : undefined} data-guest-only hidden={viewer.state === 'user'} data-astro-prefetch>
             Sign in
           </a>
           <a class="button small-button header-cta" href="/services/" data-guest-only hidden={viewer.state === 'user'}>
@@ -242,26 +250,32 @@ const structured = indexable
     <MeadowRiseFooter
       client:only="react"
       name={name}
-      brandHref="/"
+      brandHref={home}
       logoSrc={site?.logo || '/logo.svg'}
-      heading="Make room for the *time that matters.*"
-      subheading={FOOTER.body}
-      cta={viewer.state === 'user' ? {label: 'Open your dashboard', href: '/dashboard'} : {label: 'Book an appointment', href: '/services/'}}
+      heading={landscape ? FOOTER.heading : ''}
+      subheading={landscape ? FOOTER.body : ''}
+      cta={landscape ? FOOTER.cta : null}
       tagline=""
       newsletter={false}
       socials={[]}
       preset="auto"
-      height="900px"
+      height={landscape ? '900px' : '0px'}
+      heroHeight={landscape ? 'clamp(460px, 64svh, 680px)' : 'clamp(200px, 28svh, 260px)'}
+      className={landscape ? '' : 'mrf-low'}
       columns={[
-        {title: 'Explore', links: [...FOOTER.slots.map(slot => ({label: slot.label, href: slot.href})), {label: 'Find your booking', href: '/book/manage/'}]},
+        ...(backendOnly ? [] : [{title: 'Explore', links: FOOTER.links.filter(link => link.only !== 'posts' || hasPosts)}]),
         {
           title: 'Account',
-          links: viewer.state === 'user'
-            ? [{label: 'Dashboard', href: '/dashboard'}]
-            : [{label: 'Sign in', href: `/account/login/?next=${back}`}, {label: 'Create account', href: `/account/register/?next=${back}`}, {label: 'Forgot password', href: '/account/forgot/'}],
+          links: [
+            {label: 'Sign in', href: `/account/login/?next=${back}`, only: 'guest'},
+            {label: 'Create account', href: `/account/register/?next=${back}`, only: 'guest'},
+            {label: 'Your bookings', href: '/dashboard/my-bookings', only: 'user'},
+            {label: 'Your account', href: '/dashboard/account', only: 'user'},
+            {label: 'Dashboard', href: '/dashboard', only: 'user'},
+          ],
         },
       ]}
-      legal={[{label: 'Privacy', href: '/privacy/'}, {label: 'Sitemap', href: '/sitemap.xml'}, {label: 'RSS', href: '/rss.xml'}]}
+      legal={backendOnly ? [] : [{label: 'Privacy', href: '/privacy/'}, ...(hasPosts ? [{label: 'RSS', href: '/rss.xml'}] : [])]}
     />
     )}
 
@@ -272,6 +286,7 @@ const structured = indexable
       import {notifyPaymentOpener} from '../lib/checkout-session';
       import {installPageProgress} from '../lib/page-progress';
       import {loadMapPagesInFull} from '../lib/map-policy';
+      import {fillSiteMenu, showKeptMenu} from '../lib/site-menu';
 
       installPageProgress();
 
@@ -378,6 +393,10 @@ const structured = indexable
       }
 
       loadMapPagesInFull();
+      // While developing only: Astro first opens the next page in a hidden frame, which this site refuses, and waits for ever.
+      if (import.meta.env.DEV) document.addEventListener('astro:before-preparation', event => event.preventDefault());
+
+      document.addEventListener('astro:after-swap', showKeptMenu);
 
       // Each page, the first load and every client navigation (ClientRouter): the body is new.
       document.addEventListener('astro:page-load', () => {
@@ -385,6 +404,7 @@ const structured = indexable
         notifyPaymentOpener();
         if (document.body.dataset.static === '1') void hydrateStaticPage().then(fillUserMenu);
         bindUserMenu();
+        void fillSiteMenu();
 
         // The server saw an expired access token but a refresh cookie: refresh
         // ONCE in the browser (the server never rotates it), then re-render signed in.

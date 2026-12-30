@@ -22,6 +22,7 @@ import {useMe, when} from '../shared';
 import {ApiKeys} from './api-keys';
 import {
   Badge,
+  Blank,
   Button,
   Card,
   Checkbox,
@@ -58,12 +59,12 @@ import {
 const STATUS: Record<SubscriptionStatus, {label: string; tone: Tone}> = {
   active: {label: 'On', tone: 'success'},
   off: {label: 'Off', tone: 'neutral'},
-  gone: {label: 'Off: receiver gone (410)', tone: 'danger'},
-  failing: {label: 'Off: failing for 24 hours', tone: 'danger'},
+  gone: {label: 'Off: the receiver is gone', tone: 'danger'},
+  failing: {label: 'Off: failed for 24 hours', tone: 'danger'},
 };
 
 const DELIVERY: Record<DeliveryStatus, {label: string; tone: Tone}> = {
-  pending: {label: 'Waiting', tone: 'info'},
+  pending: {label: 'Trying', tone: 'info'},
   delivered: {label: 'Delivered', tone: 'success'},
   failed: {label: 'Failed', tone: 'danger'},
   cancelled: {label: 'Not sent (off)', tone: 'neutral'},
@@ -72,20 +73,26 @@ const DELIVERY: Record<DeliveryStatus, {label: string; tone: Tone}> = {
 const ERRORS: Record<string, string> = {
   timeout: 'No answer in 5 seconds',
   network: 'Could not connect',
-  redirect: 'Redirected (not followed)',
-  http: 'Error answer',
+  redirect: 'It sent us to another address',
+  http: 'It answered with an error',
   refused_url: 'Address not allowed',
   no_link: 'The Slack link is missing',
   no_secret: 'Its secret can’t be read. Make a new one',
 };
 
-/** The host only in lists: a hook address's path is often its own secret. */
+/** The host only: a hook address's path is often its own secret. */
 const hostOf = (url: string) => {
   try {
     return new URL(url).host;
   } catch {
     return url;
   }
+};
+
+/** In the list: enough to tell two at one host apart, never the whole of what can be a secret. */
+const shortUrl = (url: string) => {
+  const path = url.replace(/^https:\/\/[^/]*\/?/i, '');
+  return path ? `${hostOf(url)}/${path.length > 12 ? `…${path.slice(-6)}` : path}` : hostOf(url);
 };
 
 type Values = {url: string; notifyEmail: string};
@@ -182,14 +189,20 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
   };
   const otherError = save.error && !(save.error instanceof ApiError && Object.keys(save.error.fields).length);
   const done = Boolean(secret);
+  const same =
+    editing !== null &&
+    form.values.url.trim() === editing.url &&
+    form.values.notifyEmail.trim() === (editing.notifyEmail ?? '') &&
+    includeClient === editing.includeClient &&
+    events.join() === editing.events.join();
 
   return (
     <Drawer
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={editing ? 'Edit webhook' : 'New webhook'}
-      description="Booking events are sent to this address as signed JSON (the Standard Webhooks format), within a minute of the change."
+      title={done ? 'Your new webhook' : editing ? 'Edit webhook' : 'New webhook'}
+      description={done ? undefined : 'Each event you choose is sent to this address within a minute.'}
       onSubmit={event => {
         if (done) {
           event.preventDefault();
@@ -200,14 +213,16 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
       }}
       footer={
         done ? (
-          <Button type="submit">Done</Button>
+          <Button type="submit" variant="secondary">
+            Done
+          </Button>
         ) : (
           <>
             <Button variant="secondary" onClick={close} disabled={save.isPending}>
               Cancel
             </Button>
-            <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-              {editing ? 'Save webhook' : 'Add webhook'}
+            <Button type="submit" pending={save.isPending} pendingLabel="Saving…" disabled={same}>
+              {editing ? 'Save' : 'Add webhook'}
             </Button>
           </>
         )
@@ -255,10 +270,10 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
             />
             <Field
               id="f-notifyEmail"
-              label="Email me if it is turned off"
+              label="Who to email if it is turned off"
               optional
               error={form.error('notifyEmail')}
-              hint="If the receiver answers 410 or keeps failing for 24 hours, the site turns this webhook off and tells this address.">
+              hint="A webhook that fails for 24 hours, or whose receiver is gone, is turned off. Leave this empty to email whoever added it.">
               <input {...form.field('notifyEmail')} type="email" autoComplete="email" />
             </Field>
             {otherError && <ErrorNote error={save.error!} title="Not saved" />}
@@ -299,6 +314,11 @@ function SlackCard({slack, readOnly}: {slack: SlackNotices; readOnly: boolean}) 
             In Slack, add the app “Incoming Webhooks” and copy its link. It starts with https://hooks.slack.com/. Then open this app’s Secrets page in your EzyStudio dashboard and save the link as <code>{slack.secretName}</code>. Anybody with the link can write in your channel, so never paste it anywhere else.
           </Notice>
         )}
+        {on && slack.failingSince && (
+          <Notice tone="warning" title="Messages are not arriving">
+            Slack has not taken them since {when(slack.failingSince)}. We keep trying for 24 hours, then turn this off. Send a test to see why.
+          </Notice>
+        )}
         {(slack.status === 'failing' || slack.status === 'gone') && (
           <Notice tone="warning" title="Slack was turned off">
             The messages did not arrive. Make a new link in Slack, save it on the Secrets page, then turn Slack on again.
@@ -337,7 +357,7 @@ function DeliveriesDrawer({webhook, readOnly, onClose}: {webhook: WebhookSubscri
       header: 'Event',
       cell: d => (
         <span className="cell-title">
-          <code>{d.event}</code>
+          {d.event === 'webhook.test' ? 'Test' : EVENT_LABELS[d.event].label}
           {d.bookingId !== null && <span className="muted"> · booking #{d.bookingId}</span>}
         </span>
       ),
@@ -352,11 +372,11 @@ function DeliveriesDrawer({webhook, readOnly, onClose}: {webhook: WebhookSubscri
         ) : d.error ? (
           ERRORS[d.error] ?? d.error
         ) : (
-          '—'
+          <Blank />
         ),
     },
     {key: 'tries', header: 'Tries', width: 'shrink', hideOnMobile: true, cell: d => <span className="num">{d.attempts}</span>},
-    {key: 'when', header: 'Made', width: 'shrink', hideOnMobile: true, cell: d => (d.nextAt ? `${when(d.createdAt)} · next ${when(d.nextAt)}` : when(d.createdAt))},
+    {key: 'when', header: 'When', width: 'shrink', hideOnMobile: true, cell: d => (d.nextAt ? `${when(d.createdAt)} · next try ${when(d.nextAt)}` : when(d.createdAt))},
     ...(readOnly
       ? []
       : [
@@ -502,24 +522,13 @@ function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: 
       />
     );
 
-  const testColumn: Column<WebhookSubscription> = {
-    key: 'test',
-    header: 'Test',
-    width: 'shrink',
-    hideOnMobile: true,
-    cell: w => (
-      <Button size="sm" variant="secondary" icon="zap" pending={test.isPending && test.variables?.id === w.id} pendingLabel="Sending…" onClick={() => test.mutate(w)}>
-        Send a test
-      </Button>
-    ),
-  };
   const columns: Column<WebhookSubscription>[] = [
     {
       key: 'url',
       header: 'Receiver',
       cell: w => (
         <span className="cell-title webhook-url">
-          {w.url}
+          {shortUrl(w.url)}
           <span className="muted"> · secret …{w.secretHint}</span>
         </span>
       ),
@@ -536,14 +545,12 @@ function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: 
         </span>
       ),
     },
-    // A test sends a request: not for a read-only viewer.
-    ...(readOnly ? [] : [testColumn]),
     {key: 'actions', header: 'Actions', actions: true, cell: menu},
   ];
 
   const max = list.data?.max ?? L.subscriptions;
   const full = (items?.length ?? 0) >= max;
-  const busy = (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (rotate.isPending && rotate.variables?.id) || null;
+  const busy = (test.isPending && test.variables?.id) || (toggle.isPending && toggle.variables?.id) || (remove.isPending && remove.variables) || (rotate.isPending && rotate.variables?.id) || null;
 
   return (
     <>
@@ -567,11 +574,10 @@ function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: 
               <SecretBox secret={rotated.secret} />
             </Notice>
           )}
-          {rotate.error && <ErrorNote error={rotate.error} title="No new secret made" />}
           <Card
             flush
             title="Receivers"
-            description={full ? `At most ${max} webhooks. Delete one to add another.` : 'Each request carries webhook-id, webhook-timestamp and webhook-signature headers. docs/API.md shows how to check them.'}>
+            description={full ? `At most ${max} webhooks. Delete one to add another.` : 'Every message is signed the Standard Webhooks way, so a receiver can check that it came from this site.'}>
             <DataTable
               caption="Webhooks"
               columns={columns}

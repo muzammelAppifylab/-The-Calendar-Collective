@@ -204,6 +204,8 @@ export const app = new Hono()
     const db = getDb();
     if (c.req.method === 'POST' && c.res.ok && db && id) {
       // Their account is gone either way: this answer stays theirs.
+      // The services they hosted stop offering times at once, as for somebody suspended.
+      await clearHostCaches(db, id).catch((error: Error) => console.error(`[erase] pages of deleted account ${id}: ${error.message}`.slice(0, 200)));
       await forgetTickets(db, {id, email: emailVerified ? email : null}).catch((error: Error) => console.error(`[erase] event tickets of deleted account ${id}: ${error.message}`.slice(0, 200)));
     }
   })

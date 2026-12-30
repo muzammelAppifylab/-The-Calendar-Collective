@@ -66,7 +66,7 @@ export function Card({
           {actions && <div className="card-actions">{actions}</div>}
         </div>
       )}
-      {children !== undefined && <div className={flush ? 'card-body card-flush' : 'card-body'}>{children}</div>}
+      {children !== undefined && children !== null && children !== false && <div className={flush ? 'card-body card-flush' : 'card-body'}>{children}</div>}
       {footer && <div className="card-foot">{footer}</div>}
     </Tag>
   );
@@ -363,7 +363,8 @@ export function Sparkline({values, label}: {values: number[]; label: string}) {
 }
 
 /**
- * Bars for a few values over time or by category (up to ~14). The numbers
+ * Bars for a few values over time or by category (up to ~14), each with its
+ * number above it (none on an empty one). The numbers
  * are also in a visually hidden table, so the chart is never the only place
  * they are.
  */
@@ -372,10 +373,21 @@ export function BarChart({data, label, format = String}: {data: {label: string; 
   const barWidth = 100 / Math.max(1, data.length);
   return (
     <figure className="bar-chart">
-      <svg viewBox="0 0 100 50" preserveAspectRatio="none" aria-hidden="true">
+      {/* In percent, with no viewBox: the bars stretch, the numbers keep their shape. */}
+      <svg aria-hidden="true">
         {data.map((d, i) => {
-          const h = (d.value / max) * 48;
-          return <rect key={d.label} className="bar-chart-bar" x={i * barWidth + barWidth * 0.18} y={50 - h} width={barWidth * 0.64} height={h} rx="0.8" />;
+          // The top is kept free for the tallest bar's number.
+          const h = (d.value / max) * 88;
+          return (
+            <g key={d.label}>
+              <rect className="bar-chart-bar" x={`${i * barWidth + barWidth * 0.18}%`} y={`${100 - h}%`} width={`${barWidth * 0.64}%`} height={`${h}%`} rx="3" />
+              {d.value > 0 && (
+                <text className="bar-chart-value" x={`${(i + 0.5) * barWidth}%`} y={`${100 - h}%`} dy="-5" textAnchor="middle">
+                  {format(d.value)}
+                </text>
+              )}
+            </g>
+          );
         })}
       </svg>
       <div className="bar-chart-labels" aria-hidden="true">
@@ -404,15 +416,13 @@ export function ProgressBar({value, max = 100, label}: {value: number; max?: num
   return (
     <svg
       className="progress"
-      viewBox="0 0 100 6"
-      preserveAspectRatio="none"
       role="progressbar"
       aria-label={label}
       aria-valuemin={0}
       aria-valuemax={max}
       aria-valuenow={value}>
-      <rect className="progress-track" width="100" height="6" rx="3" />
-      <rect className="progress-fill" width={pct} height="6" rx="3" />
+      <rect className="progress-track" width="100%" height="6" rx="3" />
+      <rect className="progress-fill" width={`${pct}%`} height="6" rx="3" />
     </svg>
   );
 }
