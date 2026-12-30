@@ -19,9 +19,9 @@ import {themeAttr} from '../../lib/booking-page';
 import {formatDate, formatMoney} from '../../lib/format';
 import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
-import {joinPath, type MembershipOffer, type MembershipService, membershipState, type OwnMembership, pageAfter, shownMemberships} from '../../lib/members';
+import {joinPath, type MembershipCard, type MembershipOffer, type MembershipService, membershipState, type OwnMembership, pageAfter, shownMemberships} from '../../lib/members';
 import {titleIn} from '../../lib/own-texts';
-import {validText} from '../../lib/sales';
+import {monthsText} from '../../lib/sales';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
@@ -48,6 +48,8 @@ const [offers, own, settings] = await Promise.all([
 const contact = settings?.settings;
 const mine = shownMemberships(own?.memberships ?? []);
 const all = offers?.items ?? [];
+// One of theirs that isn't sold here (a package's, or no longer on sale) is read by its name.
+const cards = mine.some(m => !all.some(p => p.key === m.priceKey)) ? await read<{memberships: MembershipCard[]}>(api['member-booking'].memberships.$get()).catch(() => null) : null;
 const items = wanted.length ? all.filter(p => wanted.includes(p.key)) : all;
 /** The ones asked for aren't sold (any more). */
 const gone = wanted.length > 0 && !items.length;
@@ -62,8 +64,11 @@ const {t} = language;
 const money = (p: {amountCents: number; currency: string}) => formatMoney(p.amountCents, p.currency, dateTag(t));
 const day = (at: string | null) => formatDate(at, dateTag(t));
 const every = (p: MembershipOffer) =>
-  p.intervalCount > 1 ? t('members.every', {amount: money(p), length: validText(p.interval === 'year' ? p.intervalCount * 12 : p.intervalCount, 'MONTHS', t)}) : t(p.interval === 'year' ? 'members.year' : 'members.month', {amount: money(p)});
-const nameOf = (key: string) => all.find(p => p.key === key)?.name ?? t('members.one');
+  p.intervalCount > 1 ? t('members.every', {amount: money(p), length: monthsText(p.interval === 'year' ? p.intervalCount * 12 : p.intervalCount, t)}) : t(p.interval === 'year' ? 'members.year' : 'members.month', {amount: money(p)});
+const nameOf = (m: OwnMembership): string => {
+  const card = cards?.memberships.find(c => c.subscriptionId === m.subscriptionId);
+  return all.find(p => p.key === m.priceKey)?.name || card?.slots?.name || (card?.name !== 'Membership' && card?.name) || t('members.one');
+};
 /** One that renews already is not sold to them again. */
 const holds = (key: string) => mine.some(m => m.priceKey === key && ['active', 'trial', 'late'].includes(membershipState(m)));
 const joined = payment?.status === 'paid' && mine.some(m => m.priceKey === payment.price && membershipState(m) !== 'ended');
@@ -147,7 +152,7 @@ const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
                 <li class="host-item">
                   <div class="host-link">
                     <span class="host-item-head">
-                      <span class="host-item-title">{nameOf(m.priceKey)}</span>
+                      <span class="host-item-title">{nameOf(m)}</span>
                       <span class="type-chip">{STATE[membershipState(m)]}</span>
                     </span>
                     {about(m) && <span class="host-item-desc">{about(m)}</span>}
@@ -192,7 +197,7 @@ const registerHref = `/account/register/?next=${encodeURIComponent(here)}`;
                     </span>
                     {p.trialDays > 0 && (
                       <span class="host-item-facts">
-                        <span>{t('members.trial', {length: validText(p.trialDays, 'DAYS', t)})}</span>
+                        <span>{t('members.trial', {length: t('span.days', {count: p.trialDays})})}</span>
                       </span>
                     )}
                     {p.description && <span class="host-item-desc">{p.description}</span>}

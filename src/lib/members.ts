@@ -2,7 +2,7 @@
 
 import type {OwnTexts} from './own-texts';
 
-/** Memberships one service may name, and the visits one of them may include in a billing period. */
+/** Memberships one service may name, and the slots one of them may include a month. */
 export const MEMBER_LIMITS = {plans: 10, visits: 99} as const;
 
 /** A membership: a subscription price of the site's catalogue, with its name when it was chosen. */
@@ -18,7 +18,7 @@ export interface MemberRules {
   only: boolean;
   /** They book it without paying, while it has a price. */
   free: boolean;
-  /** So many times a billing period; null = every time. */
+  /** So many slots a month (also of a yearly membership); null = every time. */
   visits: number | null;
 }
 
@@ -103,7 +103,9 @@ export interface MembershipCard {
   endsAt: string | null;
   /** Theirs to book with. False (staff only): bought with their address, which no account has verified. */
   theirs: boolean;
-  /** What it gives now. `visits` null = every time; `used`, `left`: in this billing period. */
+  /** The slots of its package this month, which end `until`; null = it is no package's. */
+  slots: {id: number; name: string; visits: number; left: number; until: string} | null;
+  /** What it gives now. `visits` null = every time; `used`, `left`: this month. */
   services: {id: number; slug: string; title: string; only: boolean; free: boolean; visits: number | null; used: number; left: number | null}[];
 }
 

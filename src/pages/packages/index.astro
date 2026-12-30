@@ -1,7 +1,7 @@
 ---
 /**
- * `/packages/`: visits paid for in advance (src/server/routes/packages.ts), and the signed-in client's own. Only there when one
- * is on sale (or the visitor has one, or comes back from paying); a 404 with the way to book otherwise, a 503 when it can't be read. Buying needs an account, so the visits have
+ * `/packages/`: slots to book with, bought once or new each month with a subscription (src/server/routes/packages.ts), and the signed-in client's own. Only there when one
+ * is on sale (or the visitor has one, or comes back from paying); a 404 with the way to book otherwise, a 503 when it can't be read. Buying needs an account, so the slots have
  * an owner. What was paid is only ever what the payment provider says (`GET /site-api/packages/payment?checkout=…`).
  */
 import '../../styles/booking.css';
@@ -10,6 +10,7 @@ import '../../styles/host-page.css';
 
 import ContactLine from '../../components/booking/ContactLine.astro';
 import FormattedText from '../../components/booking/FormattedText.astro';
+import BuyButton from '../../components/payments/BuyButton.astro';
 import PayForm from '../../components/payments/PayForm.astro';
 import Base from '../../layouts/Base.astro';
 import type {BookingSettings} from '../../lib/booking';
@@ -18,8 +19,8 @@ import {formatDate, formatMoney} from '../../lib/format';
 import {dateTag} from '../../lib/i18n/dates';
 import {cut, SLOT} from '../../lib/i18n/translate';
 import {parseRich} from '../../lib/rich-text';
-import {type Money, type MyPackage, type PackageOffer, type SaleStatus, validText, visitsText} from '../../lib/sales';
-import {joinPath} from '../../lib/members';
+import {type Money, monthsText, type MyPackage, type PackageOffer, type SaleStatus, slotsText} from '../../lib/sales';
+import {joinPath, membershipState, type OwnMembership} from '../../lib/members';
 import {backend, read} from '../../server/backend';
 import {titleIn} from '../../lib/own-texts';
 import {pageLanguage} from '../../server/client-language';
@@ -27,35 +28,63 @@ import {pageContext} from '../../server/page';
 
 export const prerender = false;
 
+type Subscribed = {checkout: {status: 'open' | 'paid' | 'failed' | 'expired'; price: string; amountCents: number; currency: string}; booking: unknown};
+
 const checkout = Astro.url.searchParams.get('checkout') ?? '';
 const api = backend(Astro.request);
 const {site, viewer} = await pageContext(Astro.request, Astro.response);
 const signedIn = viewer.state === 'user';
-// The payment first: a visit bought just now is in "yours" below.
+// The payment first: slots bought just now are in "yours" below.
 const payment = signedIn && checkout ? await read<{status: SaleStatus; title: string; amount: Money}>(api.packages.payment.$get({query: {checkout}} as {})).catch(() => null) : null;
-const [offers, own, settings] = await Promise.all([
+// Not one of a package paid once: a subscription's, which asking records too (as `/memberships/` does).
+const asked = checkout && !payment ? await read<Subscribed>(api.checkout[':id'].$get({param: {id: checkout}})).catch(() => null) : null;
+const subscribed = asked && !asked.booking ? asked.checkout : null;
+const [offers, own, memberships, settings] = await Promise.all([
   read<{items: PackageOffer[]}>(api.packages.$get()).catch(() => null),
   signedIn ? read<{items: MyPackage[]; closed: number[]}>(api.packages.mine.$get()).catch(() => null) : Promise.resolve(null),
+  signedIn ? read<{memberships: OwnMembership[]}>(api.memberships.$get()).catch(() => null) : Promise.resolve(null),
   read<{settings: BookingSettings}>(api['booking-settings'].$get()).catch(() => null),
 ]);
 const contact = settings?.settings;
 const mine = own?.items ?? [];
-/** Everything in it is for members, and as far as we know they aren't one: joining comes first. */
-const shut = (p: PackageOffer) => (p.members && (!signedIn || own?.closed.includes(p.id)) ? p.members : null);
+/** Everything in it is for members, and as far as we know they aren't one: joining comes first (unless subscribing to it is joining). */
+const shut = (p: PackageOffer) => (p.members && !(p.renews && p.members.keys.includes(p.priceKey)) && (!signedIn || own?.closed.includes(p.id)) ? p.members : null);
 const items = offers?.items ?? [];
-const missing = Boolean(offers) && !items.length && !mine.length && !payment;
+const missing = Boolean(offers) && !items.length && !mine.length && !payment && !subscribed;
 /** Nothing at all can be shown; with the visitor's own there, only what is on sale is missing. */
-const down = !offers && !mine.length && !payment;
+const down = !offers && !mine.length && !payment && !subscribed;
 if (missing || down) {
   Astro.response.status = missing ? 404 : 503;
   if (down) Astro.response.headers.set('Retry-After', '60');
 }
 if (signedIn) Astro.response.headers.set('Cache-Control', 'private, no-store');
-const language = pageLanguage(Astro.request, contact, null, ['comma', 'form', 'book.opening', 'pay', 'sale']);
+const language = pageLanguage(Astro.request, contact, null, ['comma', 'form', 'book.opening', 'pay', 'sale', 'checkout']);
 const {t} = language;
 const money = (m: Money) => formatMoney(m.amountMinor, m.currency, dateTag(t));
 const day = (at: string) => formatDate(at, dateTag(t));
-const CLOSED = {used: t('packs.used'), expired: t('packs.expired'), refunded: t('packs.refunded')};
+const priceOf = (p: PackageOffer): string => {
+  const amount = money(p.price);
+  if (!p.renews) return amount;
+  const {every, count} = p.renews;
+  return count > 1 ? t('members.every', {amount, length: monthsText(every === 'year' ? count * 12 : count, t)}) : t(every === 'year' ? 'members.year' : 'members.month', {amount});
+};
+const held = memberships?.memberships ?? [];
+/** A subscription that renews already is not sold to them again; a cancelled one can be joined again. */
+const holds = (p: PackageOffer) => Boolean(p.renews) && held.some(m => m.priceKey === p.priceKey && ['active', 'trial', 'late'].includes(membershipState(m)));
+/** What the subscription paid for just now gives; none until its slots are here. */
+const joined =
+  subscribed?.status === 'paid' && held.some(m => m.priceKey === subscribed.price && membershipState(m) !== 'ended')
+    ? items.filter(p => p.renews && p.priceKey === subscribed.price && mine.some(m => m.monthly && m.name === p.name)).map(p => p.name)
+    : [];
+const CLOSED = {used: t('packs.used'), late: t('packs.late'), ended: t('packs.ended'), refunded: t('packs.refunded')};
+const about = (p: MyPackage): string => {
+  const next = p.nextAt ? t('packs.next', {date: day(p.nextAt)}) : '';
+  if (p.state === 'open') return next || (!p.expiresAt ? t('packs.noEnd') : p.cancelled || !p.monthly ? t('packs.until', {date: day(p.expiresAt)}) : t('packs.lateText'));
+  if (p.state === 'used') return [t('packs.empty'), next || (p.monthly && !p.cancelled && t('packs.lateText'))].filter(Boolean).join(' ');
+  if (p.state === 'late') return t('packs.lateText');
+  // Bought once, before slots stopped ending: it only says "Ended".
+  return p.state === 'refunded' ? t('packs.sentBack') : p.monthly ? t('packs.endedText') : '';
+};
 const [beforeServices, afterServices] = cut(t('packs.for', {services: SLOT}));
 const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
 ---
@@ -97,7 +126,18 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
             {t('sale.wait')}
           </p>
         )}
-        {payment?.status === 'failed' && (
+        {subscribed?.status === 'paid' && (
+          <div class="notice" role="status">
+            {joined.length ? t('packs.joined', {title: joined.join(t('comma'))}) : t('outcome.paid', {amount: money({amountMinor: subscribed.amountCents, currency: subscribed.currency})})}
+            {!signedIn && <> <a href={loginHref}>{t('form.signIn')}</a></>}
+          </div>
+        )}
+        {subscribed?.status === 'open' && (
+          <p class="notice" role="status" data-member-waiting={checkout}>
+            {t('sale.wait')}
+          </p>
+        )}
+        {(payment?.status === 'failed' || subscribed?.status === 'failed' || subscribed?.status === 'expired') && (
           <p class="notice notice-error" role="alert">
             {t('sale.again')}
           </p>
@@ -117,9 +157,12 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                       <span class="host-item-title">{p.name}</span>
                       <span class="type-chip">{p.state === 'open' ? t('packs.left', {left: p.left, visits: p.visits}) : CLOSED[p.state]}</span>
                     </span>
-                    <span class="host-item-desc">
-                      {p.state === 'open' ? t('packs.until', {date: day(p.expiresAt)}) : p.state === 'expired' ? t('packs.ranOut', {date: day(p.expiresAt)}) : p.state === 'refunded' ? t('packs.sentBack') : t('packs.empty')}
-                    </span>
+                    <span class="host-item-desc">{about(p)}</span>
+                    {p.monthly && p.state !== 'ended' && (
+                      <p class="host-item-desc">
+                        <a href="/memberships/">{t('packs.manage')}</a>
+                      </p>
+                    )}
                   </div>
                 </li>
               ))}
@@ -139,11 +182,12 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                     <span class="host-item-head">
                       <span class="host-item-title">{p.name}</span>
                       {p.members && <span class="type-chip">{t('packs.membersOnly')}</span>}
-                      <span class="type-chip num">{money(p.price)}</span>
+                      <span class="type-chip num">{priceOf(p)}</span>
                     </span>
                     <span class="host-item-facts">
-                      <span>{visitsText(p.visits, t)}</span>
-                      <span>{t('packs.good', {length: validText(p.validFor, p.validUnit, t)})}</span>
+                      <span>{slotsText(p.visits, Boolean(p.renews), t)}</span>
+                      {p.renews && <span>{t('packs.noCarry')}</span>}
+                      {p.trialDays > 0 && <span>{t('members.trial', {length: t('span.days', {count: p.trialDays})})}</span>}
                     </span>
                     {p.description && <div class="host-item-desc rich-text"><FormattedText blocks={parseRich(p.description)} /></div>}
                     <p class="host-item-desc">
@@ -157,12 +201,16 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
                       ))}
                       {afterServices}
                     </p>
-                    {shut(p) && (
+                    {!holds(p) && shut(p) && (
                       <p class="host-item-desc">
                         {t('member.only', {plans: shut(p)!.plans.join(t('comma'))})} {t(signedIn ? 'member.none' : 'member.orJoin')} <a href={joinPath(shut(p)!.keys, '/packages/')}>{t('member.join')}</a>
                       </p>
                     )}
-                    {signedIn && shut(p) ? null : signedIn ? (
+                    {holds(p) ? (
+                      <p class="host-item-desc">{t('packs.have')}</p>
+                    ) : signedIn && shut(p) ? null : signedIn && p.renews ? (
+                      <BuyButton price={p.priceKey} label={t('packs.subscribe')} pendingLabel={t('book.opening')} successPath="/packages/" cancelPath="/packages/" />
+                    ) : signedIn ? (
                       <PayForm action={`/site-api/packages/${p.id}/checkout`} status="/site-api/packages/payment/status" back="/packages/" label={t('packs.buy', {amount: money(p.price)})} t={t} />
                     ) : (
                       <a class="button" href={loginHref}>
@@ -183,11 +231,14 @@ const loginHref = `/account/login/?next=${encodeURIComponent('/packages/')}`;
 </Base>
 
 <script>
+  import {awaitMembership} from '../../lib/membership-flow';
   import {awaitPayment, bindPayForms} from '../../lib/sale-flow';
 
   document.addEventListener('astro:page-load', () => {
     bindPayForms();
     const waiting = document.querySelector<HTMLElement>('[data-pay-waiting]');
     if (waiting) awaitPayment(waiting.dataset.payWaiting!);
+    const subscribing = document.querySelector<HTMLElement>('[data-member-waiting]');
+    if (subscribing) awaitMembership(subscribing.dataset.memberWaiting!);
   });
 </script>

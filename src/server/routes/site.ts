@@ -10,8 +10,8 @@ import type {SiteMenu} from '../../lib/site-menu';
 import {publicEvents} from '../event-store';
 import {membershipOffers} from '../membership-offers';
 import {notPaused} from '../paused';
-import {sellingCatalogue} from '../payments/settings';
 import {SITE_MENU_KEY, SITE_MENU_TTL} from '../site-menu';
+import {packagePrices} from '../slots-monthly';
 
 /**
  * `GET /site-api/site` — the site's brand: name, logo, favicon, read from the
@@ -41,9 +41,9 @@ export const siteRoutes = new Hono().get('/', async c => {
       publicEvents(db),
       db.package.findMany({where: {onSale: true, services: {some: {appointment: {status: 'LIVE', ...notPaused()}}}}, select: {priceKey: true}, take: SALE_LIMITS.packages}),
       membershipOffers(db, c.req.url),
-      sellingCatalogue(db, c.req.url),
+      packagePrices(db, c.req.url),
     ]);
-    return {events: events.length > 0, packages: catalogue.ok && packages.some(p => catalogue.prices.some(price => price.key === p.priceKey)), memberships: Boolean(memberships?.items.length)};
+    return {events: events.length > 0, packages: catalogue.ok && packages.some(p => catalogue.prices.some(price => price.key === p.priceKey && (!price.renews || catalogue.subscriptions))), memberships: Boolean(memberships?.items.length)};
   });
   c.header('Cache-Control', 'public, max-age=60');
   return c.json(menu);

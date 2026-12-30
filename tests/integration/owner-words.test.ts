@@ -250,7 +250,7 @@ describe.skipIf(!DATABASE_URL)('the owner’s words in each language (integratio
       const plain = items.find(a => a.slug === 'plain');
       if (plain) expect(plain, path).not.toHaveProperty('texts');
     }
-    const pack = await owner.post('/site-api/packages/admin', {name: '3 calls', description: '', visits: 3, priceKey: 'long-50', validFor: 6, validUnit: 'MONTHS', serviceIds: [mine.id], onSale: true});
+    const pack = await owner.post('/site-api/packages/admin', {name: '3 calls', description: '', visits: 3, priceKey: 'long-50', serviceIds: [mine.id], onSale: true});
     expect(pack.status, JSON.stringify(pack.json)).toBe(201);
     expect(((await visitor().get('/site-api/packages')).json.items as any[])[0].services).toEqual([{title: 'Intro call', texts: {title: wanted.texts.title}, slug: 'intro-call', paused: false}]);
   });

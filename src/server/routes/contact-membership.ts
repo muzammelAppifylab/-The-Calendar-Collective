@@ -26,7 +26,7 @@ const idOf = (value: unknown): number => (/^[1-9]\d{0,8}$/.test(String(value)) ?
 const visitsBody = validator('json', (value, c) => {
   const v = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   const serviceId = typeof v.serviceId === 'number' ? idOf(v.serviceId) : 0;
-  if (!serviceId || (v.visits !== 1 && v.visits !== -1)) return c.json({...problem('invalid_input', 'Add or take one visit of one service.'), fields: {visits: 'Add or take one visit of one service.'}}, 422);
+  if (!serviceId || (v.visits !== 1 && v.visits !== -1)) return c.json({...problem('invalid_input', 'Add or take one slot of one service.'), fields: {visits: 'Add or take one slot of one service.'}}, 422);
   return {serviceId, visits: v.visits as 1 | -1};
 });
 
@@ -66,7 +66,7 @@ export const contactMembershipRoutes = new Hono()
     const person = await holderOf(c, db);
     if (!person) return c.json(problem('not_found', 'No such contact.'), 404);
     if (!membership || !person.who || !(await correctVisits(db, membership, person.who, serviceId, visits, person.services))) {
-      return c.json(problem('not_allowed', visits < 0 ? 'There is no visit left to take in this billing period.' : 'No visit could be added. Reload the page and look at the membership again.'), 409);
+      return c.json(problem('not_allowed', visits < 0 ? 'There is no slot left to take this month.' : 'No slot could be added. Reload the page and look at the membership again.'), 409);
     }
     await audit(db, {actorUserId: c.var.viewer.id, action: 'membership_corrected', target: ['membership', membership], meta: {visits, service: serviceId}});
     return c.json(await cardsOf(c, db, person));

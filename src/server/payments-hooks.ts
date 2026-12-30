@@ -7,6 +7,7 @@ import {linkUsesBack} from './link-uses';
 import {recountRevived, releaseHosts} from './pool';
 import {isOverlapError} from './routes/appointments';
 import {failSale, refundSale, settleSale} from './sales';
+import {giveSlots} from './slots-monthly';
 
 /**
  * What this site does when money moves (docs/agent/payments.md). YOURS to change.
@@ -63,8 +64,14 @@ export async function recordOrder(checkout: Checkout, status: 'paid' | 'failed')
   }
 }
 
-/** Keeps the site's copy of one membership in step. `created` is true the first time. */
+/** Keeps the site's copy of one membership in step, and gives its slots of this month. `created` is true the first time. */
 export async function recordMembership(membership: PlatformMembership, mode: string): Promise<{created: boolean}> {
+  const kept = await keepMembership(membership, mode);
+  await giveSlots(database(), {subscriptionId: membership.id});
+  return kept;
+}
+
+async function keepMembership(membership: PlatformMembership, mode: string): Promise<{created: boolean}> {
   const db = database();
   const data = {
     priceKey: membership.price,

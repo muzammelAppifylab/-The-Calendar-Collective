@@ -383,10 +383,10 @@ export const pricesQuery = queryOptions({
   retry: false,
 });
 
-/** The signed-in person's own memberships, with the visits left (`my-membership.tsx`). */
+/** The signed-in person's own memberships, with the slots left (`my-membership.tsx`). */
 export const myMembershipsQuery = queryOptions({queryKey: ['my-memberships'], queryFn: () => bookingApi.myMemberships()});
 
-/** The memberships a service can be for (`members-field.tsx`). */
+/** The memberships a service can be for (`members-field.tsx`), and the monthly and yearly prices of packages. */
 export const memberPlansQuery = queryOptions({
   queryKey: ['member-plans'],
   queryFn: () => bookingApi.memberPlans(),
@@ -568,13 +568,13 @@ export const latestExportQuery = (kind: ExportKind) =>
     refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false),
   });
 
-/** What a package can cost. */
+/** What a package paid once, or a coupon, can cost. */
 export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
 /** The switch of the text reminders, its keys and its last problem (the card under the booking emails). */
 export const textRemindersQuery = queryOptions({queryKey: ['text-reminders'], queryFn: () => bookingApi.textReminders()});
 /** Coupons that weren't stopped, and the services one can be for (the Payments screen). */
 export const couponsQuery = queryOptions({queryKey: ['coupons'], queryFn: () => bookingApi.coupons()});
-/** Packages of prepaid visits (the Payments screen), what one can cover, who bought it, and one that was bought. */
+/** Packages of slots (the Payments screen), what one can cover, who bought it, and one that was bought. */
 export const packagesQuery = queryOptions({queryKey: ['packages', 'list'], queryFn: () => bookingApi.packages()});
 export const packageServicesQuery = queryOptions({queryKey: ['packages', 'services'], queryFn: () => bookingApi.packageServices()});
 export const packageBuyersQuery = (id: number) =>

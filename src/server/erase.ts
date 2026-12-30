@@ -61,7 +61,7 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
       SELECT "id", "checkout_id", "needs_refund" FROM "sales" WHERE "user_id" = ANY(${accounts}::int[]) OR "email" = ANY(${emails}::text[]) ORDER BY "id" FOR UPDATE`;
     if (sales.some(s => s.needs_refund)) return {refused: 'refund_owed'};
     const bought = await tx.$queryRaw<{id: number; prepaid: boolean}[]>`
-      SELECT "id", ("visits_left" > 0 AND "expires_at" > now() AND "refunded_at" IS NULL) AS prepaid FROM "client_packages" WHERE "user_id" = ANY(${accounts}::int[]) ORDER BY "id" FOR UPDATE`;
+      SELECT "id", ("visits_left" > 0 AND ("expires_at" IS NULL OR "expires_at" > now()) AND "refunded_at" IS NULL) AS prepaid FROM "client_packages" WHERE "user_id" = ANY(${accounts}::int[]) ORDER BY "id" FOR UPDATE`;
     if (bought.some(p => p.prepaid)) return {refused: 'prepaid'};
     const saleIds = sales.map(s => s.id);
     const packages = bought.map(p => p.id);

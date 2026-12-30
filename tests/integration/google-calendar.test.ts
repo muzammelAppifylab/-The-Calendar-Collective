@@ -452,14 +452,14 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
       expect((await book(9)).status).toBe(201);
     });
 
-    it('a visit from a package goes back to it, and money taken at the location is owed back', async () => {
+    it('a slot from a package goes back to it, and money taken at the location is owed back', async () => {
       await setUp();
       await book(9);
       await book(12);
       const [first, second] = await db.booking.findMany({orderBy: {id: 'asc'}, select: {id: true, appointmentId: true}});
-      const pkg = await db.package.create({data: {name: 'Five visits', visits: 5, priceKey: 'five', validFor: 1, validUnit: 'MONTHS', createdById: 1}});
-      const sale = await db.sale.create({data: {kind: 'PACKAGE', packageId: pkg.id, title: 'Five visits', priceKey: 'five', amountMinor: 5000, currency: 'gbp', status: 'PAID'}});
-      const bought = await db.clientPackage.create({data: {packageId: pkg.id, saleId: sale.id, userId: 1, name: 'Five visits', appointmentIds: [first!.appointmentId], visits: 5, visitsLeft: 4, expiresAt: new Date(Date.now() + 30 * 86_400_000)}});
+      const pkg = await db.package.create({data: {name: 'Five slots', visits: 5, priceKey: 'five', createdById: 1}});
+      const sale = await db.sale.create({data: {kind: 'PACKAGE', packageId: pkg.id, title: 'Five slots', priceKey: 'five', amountMinor: 5000, currency: 'gbp', status: 'PAID'}});
+      const bought = await db.clientPackage.create({data: {packageId: pkg.id, saleId: sale.id, userId: 1, name: 'Five slots', appointmentIds: [first!.appointmentId], visits: 5, visitsLeft: 4}});
       await db.booking.update({where: {id: first!.id}, data: {clientPackageId: bought.id}});
       await db.booking.update({where: {id: second!.id}, data: {dueMinor: 4500, dueCurrency: 'gbp', duePaidAt: new Date(), duePaidHow: 'cash'}});
       inAna().forEach(gone);

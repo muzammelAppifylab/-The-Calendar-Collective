@@ -1,9 +1,11 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {Link} from '@tanstack/react-router';
 
 import {type ContactMemberships, membershipDate} from '../../lib/members';
 import {formatDay} from '../booking-shared';
 import {contactApi, contactMembershipsQuery} from '../contact-api';
-import {Badge, Button, Card, ErrorNote, useToast} from '../ui';
+import {Badge, Button, buttonClass, Card, ErrorNote, useToast} from '../ui';
+import {packageSlots, slotsLeft} from './my-membership';
 
 type Plan = ContactMemberships['memberships'][number];
 const STATES: Record<Plan['state'], {word: string; tone: 'success' | 'warning' | 'neutral'}> = {
@@ -13,11 +15,11 @@ const STATES: Record<Plan['state'], {word: string; tone: 'success' | 'warning' |
   over: {word: 'Ended', tone: 'neutral'},
 };
 
-/** "3 of 4 left, 1 used": in the billing period they are in. */
-const visitsText = (s: Plan['services'][number]): string =>
-  !s.free ? 'May book it' : s.left === null ? `Free every time, ${s.used} used this period` : `${s.left} left this period, ${s.used} used of ${s.visits}`;
+/** "3 of 4 slots left this month": of this service. */
+const givesText = (s: Plan['services'][number]): string =>
+  !s.free ? 'May book it' : s.left === null ? `Free every time, used ${s.used === 1 ? 'once' : `${s.used} times`} this month` : `${slotsLeft(s.left, s.visits!)} this month`;
 
-/** The memberships of the person on a contact card: what they give, and one visit more or less for whoever manages payments. */
+/** The memberships of the person on a contact card: what they give, and one slot more or less for whoever manages payments (a package's: on Payments, Packages). */
 export function MembershipCard({id}: {id: string}) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -27,7 +29,7 @@ export function MembershipCard({id}: {id: string}) {
     mutationFn: (v: {membership: number; service: number; visits: 1 | -1}) => contactApi.correctVisits(id, v.membership, v.service, v.visits),
     onSuccess: (answer, v) => {
       queryClient.setQueryData(query.queryKey, answer);
-      toast.success(v.visits > 0 ? 'One visit added.' : 'One visit taken.');
+      toast.success(v.visits > 0 ? 'One slot added.' : 'One slot taken.');
     },
     onError: problem => {
       toast.danger(problem.message);
@@ -53,6 +55,21 @@ export function MembershipCard({id}: {id: string}) {
               </span>
               <Badge tone={STATES[m.state].tone}>{STATES[m.state].word}</Badge>
             </li>,
+            ...(m.slots
+              ? [
+                  <li key={`${m.id}-slots`} className="list-row">
+                    <span className="list-row-text">
+                      <span>{m.slots.name}</span>
+                      <span className="list-row-sub num">{packageSlots(m, m.slots)}</span>
+                    </span>
+                    {data.canCorrect && (
+                      <Link className={buttonClass({variant: 'secondary', size: 'sm'})} to="/payments" search={{tab: 'packages'}} aria-label={`Change the slots of ${m.slots.name} under Payments, Packages`}>
+                        Change in Packages
+                      </Link>
+                    )}
+                  </li>,
+                ]
+              : []),
             ...m.services.map(s => {
               const busy = correct.isPending && correct.variables.membership === m.id && correct.variables.service === s.id;
               const change = (visits: 1 | -1) => () => correct.mutate({membership: m.id, service: s.id, visits});
@@ -60,14 +77,14 @@ export function MembershipCard({id}: {id: string}) {
                 <li key={`${m.id}-${s.id}`} className="list-row">
                   <span className="list-row-text">
                     <span>{s.title}</span>
-                    <span className="list-row-sub num">{visitsText(s)}</span>
+                    <span className="list-row-sub num">{givesText(s)}</span>
                   </span>
                   {data.canCorrect && m.theirs && s.left !== null && (
                     <>
-                      <Button variant="secondary" size="sm" pending={busy && correct.variables.visits < 0} pendingLabel="Taking…" disabled={correct.isPending || s.left === 0} onClick={change(-1)} aria-label={`Take one visit of ${s.title}`}>
+                      <Button variant="secondary" size="sm" pending={busy && correct.variables.visits < 0} pendingLabel="Taking…" disabled={correct.isPending || s.left === 0} onClick={change(-1)} aria-label={`Take one slot of ${s.title}`}>
                         Take 1
                       </Button>
-                      <Button variant="secondary" size="sm" pending={busy && correct.variables.visits > 0} pendingLabel="Adding…" disabled={correct.isPending} onClick={change(1)} aria-label={`Add one visit of ${s.title}`}>
+                      <Button variant="secondary" size="sm" pending={busy && correct.variables.visits > 0} pendingLabel="Adding…" disabled={correct.isPending} onClick={change(1)} aria-label={`Add one slot of ${s.title}`}>
                         Add 1
                       </Button>
                     </>

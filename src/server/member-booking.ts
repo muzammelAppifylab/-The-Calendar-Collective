@@ -19,12 +19,12 @@ export const memberSelect = {memberPlans: true, membersOnly: true, memberFree: t
 
 /** SQL: a membership `m` that opens things now. The same rule as `grantsAccess` (src/platform/payments.ts). */
 export const OPEN = Prisma.sql`(m."status" IN ('active', 'trialing', 'past_due') OR m."access_ends_at" > (now() AT TIME ZONE 'UTC'))`;
-/** SQL: the day the billing period `m` is in ends; one with no such day counts by calendar month. */
-export const PERIOD = Prisma.sql`COALESCE(m."current_period_end"::date, (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month')::date)`;
+/** SQL: the day the month `m` is in ends, counted from the day it renews (a yearly one has twelve); with no such day, the calendar month. */
+export const PERIOD = Prisma.sql`COALESCE(slot_month_end(m."current_period_end", now() AT TIME ZONE 'UTC')::date, m."current_period_end"::date, (date_trunc('month', now() AT TIME ZONE 'UTC') + interval '1 month')::date)`;
 /** SQL: `m` is one of the memberships the service `a` names. */
 export const NAMED = Prisma.sql`a."member_plans" @> jsonb_build_array(jsonb_build_object('key', m."price_key"))`;
 /** SQL: `m` still runs when a visit at `start` begins. */
-const LASTS = (start: Date) => Prisma.sql`(m."access_ends_at" IS NULL OR m."access_ends_at" > (${start}::timestamptz AT TIME ZONE 'UTC'))`;
+export const LASTS = (start: Date) => Prisma.sql`(m."access_ends_at" IS NULL OR m."access_ends_at" > (${start}::timestamptz AT TIME ZONE 'UTC'))`;
 /** SQL: `m` is this person's: bought signed in, or with their address once it is verified (anybody can type an address). */
 export const ownedBy = (who: Member) => Prisma.sql`(m."user_id" = ${who.id} OR (${who.email}::text IS NOT NULL AND m."email" = ${who.email}::text))`;
 
@@ -131,15 +131,17 @@ export async function visitBackUntil(db: Pick<PrismaClient, '$queryRaw'>, useId:
   return row?.day ?? null;
 }
 
-/** SQL: the booking being moved wasn't taken from a membership that is over by `start`. */
+/** SQL: the booking being moved wasn't taken from a membership or a subscription's slots that are over by `start`. */
 export const memberLasts = (start: Date) => Prisma.sql`NOT EXISTS (
-  SELECT 1 FROM "membership_uses" mv JOIN "memberships" m ON m."id" = mv."membership_id" WHERE mv."id" = "bookings"."membership_use_id" AND NOT ${LASTS(start)})`;
+  SELECT 1 FROM "membership_uses" mv JOIN "memberships" m ON m."id" = mv."membership_id" WHERE mv."id" = "bookings"."membership_use_id" AND NOT ${LASTS(start)})
+  AND NOT EXISTS (SELECT 1 FROM "client_packages" cv JOIN "memberships" m ON m."id" = cv."membership_id" WHERE cv."id" = "bookings"."client_package_id" AND NOT ${LASTS(start)})`;
 
-/** When the membership this visit was taken from is over by `start`: when it ends; else null. */
-export async function endsBefore(db: Pick<PrismaClient, '$queryRaw'>, useId: number | null, start: Date): Promise<Date | null> {
-  if (!useId) return null;
+/** When the membership this visit was taken from, or the subscription its slot is from, is over by `start`: when it ends; else null. */
+export async function endsBefore(db: Pick<PrismaClient, '$queryRaw'>, useId: number | null, start: Date, packageId: number | null = null): Promise<Date | null> {
+  if (!useId && !packageId) return null;
   const [row] = await db.$queryRaw<{ends: Date}[]>`
-    SELECT m."access_ends_at" AT TIME ZONE 'UTC' AS "ends" FROM "membership_uses" u JOIN "memberships" m ON m."id" = u."membership_id" WHERE u."id" = ${useId} AND NOT ${LASTS(start)}`;
+    SELECT m."access_ends_at" AT TIME ZONE 'UTC' AS "ends" FROM "memberships" m
+    WHERE m."id" IN (SELECT "membership_id" FROM "membership_uses" WHERE "id" = ${useId}::int UNION ALL SELECT "membership_id" FROM "client_packages" WHERE "id" = ${packageId}::int) AND NOT ${LASTS(start)} LIMIT 1`;
   return row?.ends ?? null;
 }
 
@@ -179,7 +181,7 @@ export function parseMembers(value: unknown): MemberRulesInput | null | {error: 
   if (plans.length > MEMBER_LIMITS.plans) return {error: `Choose at most ${MEMBER_LIMITS.plans} memberships.`};
   if (!plans.every((k): k is string => typeof k === 'string' && PRICE_KEY_RE.test(k))) return {error: 'Choose the memberships from the list.'};
   const visits = v.free === true && v.visits !== undefined && v.visits !== null ? v.visits : null;
-  if (visits !== null && !(Number.isInteger(visits) && (visits as number) >= 1 && (visits as number) <= MEMBER_LIMITS.visits)) return {error: `Members can book it free 1 to ${MEMBER_LIMITS.visits} times, or every time.`};
+  if (visits !== null && !(Number.isInteger(visits) && (visits as number) >= 1 && (visits as number) <= MEMBER_LIMITS.visits)) return {error: `Give members 1 to ${MEMBER_LIMITS.visits} slots a month, or let them book it free every time.`};
   return {plans, only: v.only === true, free: v.free === true, visits: visits as number | null};
 }
 

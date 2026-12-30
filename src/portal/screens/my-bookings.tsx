@@ -5,6 +5,7 @@ import {useState} from 'react';
 import {BOOKING_LIMITS as L, type LocationKind, type MyBooking} from '../../lib/booking';
 import {calendarLinks} from '../../lib/booking-calendar';
 import {mapsLink} from '../../lib/map-pin';
+import type {MyPackage} from '../../lib/sales';
 import WatchRecording from '../../components/booking/WatchRecording';
 import {bookingApi} from '../booking-api';
 import {BookingStatusBadge, formatDay, formatWhen} from '../booking-shared';
@@ -14,7 +15,7 @@ import {Badge, Button, buttonClass, Card, Drawer, EmptyState, ErrorNote, Icon, t
 import {MyGuests} from './booking-guests';
 import {MoveMyBooking} from './move-my-booking';
 import {MyBookingsCalendar, whenOf} from './my-bookings-calendar';
-import {MembershipNotice} from './my-membership';
+import {MembershipNotice, slotsLeft} from './my-membership';
 
 /** Where, in the booker's words (the dashboard's LOCATION_LABELS are the host's: "you call the guest"). */
 const WHERE: Record<LocationKind, string> = {
@@ -60,10 +61,10 @@ const closed = (b: MyBooking) => b.status === 'CONFIRMED' && !b.canCancel && !b.
 const finished = (b: MyBooking) => b.status === 'CANCELLED' || b.status === 'NO_SHOW' || new Date(b.endsAt).getTime() <= Date.now();
 
 /** What it costs them, when there is something to say. */
-const costOf = (b: MyBooking) => (b.status === 'CANCELLED' ? null : b.fromMembership ? 'Included in your membership' : b.fromPackage ? 'Included in your package' : b.toPay ? `${b.toPay} to pay at the location` : null);
+const costOf = (b: MyBooking) => (b.status === 'CANCELLED' ? null : b.fromMembership ? 'Included in your membership' : b.fromPackage ? 'Booked with 1 slot' : b.toPay ? `${b.toPay} to pay at the location` : null);
 
-/** What cancelling gives back. */
-const givenBack = (b: MyBooking) => (b.fromMembership ? ' The visit goes back to your membership.' : b.fromPackage ? ' The visit goes back to your package.' : b.paid ? ' Your payment will be refunded.' : '');
+/** What cancelling gives back. A slot of a month that is over can't be used again. */
+const givenBack = (b: MyBooking) => (b.fromMembership ? ' If it used a slot, that goes back to your membership, unless its month is over.' : b.fromPackage ? ' The slot goes back to your package, unless its month is over.' : b.paid ? ' Your payment will be refunded.' : '');
 
 /** Into their own calendar: a page of Google's or Outlook's, or a file for any other. */
 function calendarItems(b: MyBooking): MenuItem[] {
@@ -92,10 +93,14 @@ function calendarItems(b: MyBooking): MenuItem[] {
   ];
 }
 
-/** Prepaid visits they still have; nothing at all without any. */
+/** "Yoga: 2 of 4 slots left, new ones on 15 Feb". Bought once: no date, they don't end. */
+const packageLine = (p: MyPackage): string =>
+  `${p.name}: ${slotsLeft(p.left, p.visits)}${p.nextAt ? `, new ones on ${formatDay(p.nextAt)}` : p.expiresAt ? `, until ${formatDay(p.expiresAt)}` : ''}.`;
+
+/** The slots they have, or get soon; nothing at all without any. */
 function MyPackages() {
   const {data} = useQuery(myPackagesQuery);
-  const open = data?.items.filter(p => p.state === 'open') ?? [];
+  const open = data?.items.filter(p => p.state === 'open' || (p.state === 'used' && p.nextAt)) ?? [];
   if (!open.length) return null;
   return (
     <Notice
@@ -105,7 +110,8 @@ function MyPackages() {
           See them
         </a>
       }>
-      {open.map(p => `${p.name}: ${p.left} of ${p.visits} visits left, until ${formatDay(p.expiresAt)}`).join('. ')}. Choose it when you book.
+      {open.map(packageLine).join(' ')}
+      {open.some(p => p.left > 0) && ' Use one when you book.'}
     </Notice>
   );
 }

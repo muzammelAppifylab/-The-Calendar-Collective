@@ -18,7 +18,7 @@ export function MembershipsCard() {
       title="Memberships"
       description={
         <>
-          Monthly and yearly prices. Choose one on an appointment, under “Who can book”, and send clients the link to join. To add one: in EzyStudio, open Payments, Products, Add product, and choose Monthly or Yearly.
+          Monthly and yearly prices. Choose one on an appointment, under “Who can book”, and send clients the link to join. Used in a package, one also gives slots every month. To add one: in EzyStudio, open Payments, Products, Add product, and choose Monthly or Yearly.
           {data?.ownProvider && ' Memberships are always paid with the built-in payments, not through your own payment account.'}
         </>
       }

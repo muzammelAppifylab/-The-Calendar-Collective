@@ -3,6 +3,7 @@ import {type MembershipCard, plansOf} from '../lib/members';
 import type {PrismaClient} from '../platform/db';
 import {listPrices} from '../platform/payments';
 import {type Member, NAMED, OPEN, ownedBy, PERIOD} from './member-booking';
+import {giveSlots} from './slots-monthly';
 
 /**
  * The memberships a person has, with what each gives them now: for themselves (`GET /site-api/member-booking/memberships`) and on
@@ -25,6 +26,8 @@ interface Row {
 
 /** `who`: whose; `address`: also those bought with it by nobody known, which staff see as not theirs to use yet. `services` (SQL on `a`): the ones to tell about. */
 export async function membershipCards(db: PrismaClient, requestUrl: string, who: Member | null, address: string | null, services: Prisma.Sql): Promise<MembershipCard[]> {
+  // This month's slots, when it has just begun.
+  if (who) await giveSlots(db, {who});
   const theirs = who ? ownedBy(who) : Prisma.sql`false`;
   const rows = await db.$queryRaw<Row[]>`
     SELECT m."id", m."subscription_id", m."price_key", m."status", m."current_period_end" AT TIME ZONE 'UTC' AS "renews", m."access_ends_at" AT TIME ZONE 'UTC' AS "ends",
@@ -33,7 +36,7 @@ export async function membershipCards(db: PrismaClient, requestUrl: string, who:
     ORDER BY 7 DESC, m."id" DESC LIMIT ${CARDS}`;
   if (!rows.length) return [];
   const open = rows.filter(r => r.open).map(r => r.id);
-  const [gives, names] = await Promise.all([
+  const [gives, slots, names] = await Promise.all([
     open.length
       ? db.$queryRaw<{membership: number; id: number; slug: string; title: string; only: boolean; free: boolean; visits: number | null; used: number}[]>`
           SELECT m."id" AS "membership", a."id", a."slug", a."title", a."members_only" AS "only", a."member_free" AS "free", a."member_visits"::int AS "visits", COALESCE(u."used", 0)::int AS "used"
@@ -41,6 +44,9 @@ export async function membershipCards(db: PrismaClient, requestUrl: string, who:
           LEFT JOIN "membership_uses" u ON u."membership_id" = m."id" AND u."appointment_id" = a."id" AND u."period_end" = ${PERIOD}
           WHERE m."id" = ANY(${open}::int[]) AND a."status" = 'LIVE' AND NOT a."is_template" AND NOT a."one_off" AND ${services}
           ORDER BY a."position", a."id", m."id" LIMIT ${SERVICES}`
+      : [],
+    open.length
+      ? db.clientPackage.findMany({where: {membershipId: {in: open}, expiresAt: {gt: new Date()}}, orderBy: {id: 'desc'}, take: open.length * 5, select: {id: true, membershipId: true, name: true, visits: true, visitsLeft: true, expiresAt: true}})
       : [],
     planNames(db, requestUrl, [...new Set(rows.map(r => r.price_key))]),
   ]);
@@ -52,6 +58,7 @@ export async function membershipCards(db: PrismaClient, requestUrl: string, who:
     renewsAt: r.renews?.toISOString() ?? null,
     endsAt: r.ends?.toISOString() ?? null,
     theirs: r.theirs,
+    slots: slots.filter(s => s.membershipId === r.id).map(s => ({id: s.id, name: s.name, visits: s.visits, left: s.visitsLeft, until: s.expiresAt!.toISOString()}))[0] ?? null,
     services: gives
       .filter(g => g.membership === r.id)
       .map(g => ({id: g.id, slug: g.slug, title: g.title, only: g.only, free: g.free, visits: g.free ? g.visits : null, used: Math.max(0, g.used), left: g.free && g.visits !== null ? Math.max(0, g.visits - g.used) : null})),

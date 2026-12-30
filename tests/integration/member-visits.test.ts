@@ -7,14 +7,14 @@ import {offerTimes} from '../../src/server/waitlist';
 import {Browser, configureEnv, DATABASE_URL, db, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 import {money, resetMoney} from './support/money';
 
-/** Included visits as people see them: their own card, the contact card with its correction, a membership that ends, and a visit that comes back. */
+/** A membership’s included slots as people see them: their own card, the contact card with its correction, a membership that ends, and a slot that comes back. */
 const day = (days: number) => addDays(new Date().toISOString().slice(0, 10), days);
 const slot = (hour = 10, days = 2) => `${day(days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 const DAY = 86_400_000;
 const ONLY = {plans: ['club-month'], only: true, free: false, visits: null};
 const FOUR = {plans: ['club-month', 'club-year'], only: false, free: true, visits: 4};
 
-describe.skipIf(!DATABASE_URL)('member visits (integration, real Postgres)', () => {
+describe.skipIf(!DATABASE_URL)('member slots (integration, real Postgres)', () => {
   let owner: Browser;
   let host: Browser;
   let member: Browser;
@@ -52,11 +52,13 @@ describe.skipIf(!DATABASE_URL)('member visits (integration, real Postgres)', () 
     db.membership.create({data: {subscriptionId: `sub_${++n}`, priceKey: 'club-month', userId: me, status: 'active', currentPeriodEnd: new Date(Date.now() + 20 * DAY), ...over}, select: {id: true}});
   const book = (over: Record<string, unknown> = {}, by = member) => by.post('/site-api/bookings', {appointment: 'yoga', start: slot(), timezone: 'UTC', answers: {}, member: true, ...over});
   const last = async () => (await db.booking.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true}})).id;
+  /** Time goes by: the month these were counted in is over. */
+  const monthOver = (membership: number) => db.$executeRaw`UPDATE "membership_uses" SET "period_end" = "period_end" - interval '1 month' WHERE "membership_id" = ${membership}`;
   const used = async () => (await db.membershipUse.findMany({orderBy: {id: 'asc'}, select: {used: true}})).map(u => u.used);
   const said = (r: {status: number; json: Record<string, unknown>}) => [r.status, r.json.error];
   const card = async (by = owner, id = `u${me}`) => (await by.get(`/site-api/contacts/${id}/memberships`)).json as {memberships: {id: number; name: string; state: string; services: {id: number; left: number | null; used: number}[]}[]; offered: boolean; canCorrect: boolean};
 
-  it('the member sees their own: state, dates, visits left; nobody else’s', async () => {
+  it('the member sees their own: state, dates, slots left; nobody else’s', async () => {
     const id = await yoga();
     await service('Hidden', {members: ONLY, visibility: 'UNLISTED'});
     await join();
@@ -73,7 +75,7 @@ describe.skipIf(!DATABASE_URL)('member visits (integration, real Postgres)', () 
     expect((await new Browser(app, '198.51.100.9').get('/site-api/member-booking/memberships')).status).toBe(401);
   });
 
-  it('staff see it on the contact card and add or take a visit; hosts only their own services, and no correction', async () => {
+  it('staff see it on the contact card and add or take a slot; hosts only their own services, and no correction', async () => {
     const id = await yoga();
     const {id: owned} = await join();
     expect((await book()).status).toBe(201);
@@ -106,7 +108,7 @@ describe.skipIf(!DATABASE_URL)('member visits (integration, real Postgres)', () 
     expect((await new Browser(app, '198.51.100.9').get(`/site-api/contacts/u${me}/memberships`)).status).toBe(401);
   });
 
-  it('a membership that ends covers visits before its end: booking, keeping a time, moving, the waiting list', async () => {
+  it('a membership that ends covers bookings before its end: booking, keeping a time, moving, the waiting list', async () => {
     const id = await yoga({holdMin: 10, waitMin: 60});
     const ends = new Date(`${day(4)}T00:00:00Z`);
     const {id: owned} = await join({accessEndsAt: ends});
@@ -152,19 +154,38 @@ describe.skipIf(!DATABASE_URL)('member visits (integration, real Postgres)', () 
     expect(await offerTimes(db, id)).toBe(0);
   });
 
-  it('a host who cancels after the renewal gives the visit to the period of now; the client’s own cancel doesn’t, and isn’t told so', async () => {
+  it('a yearly membership with 4 a month: a fifth is refused, and next month there are 4 again', async () => {
+    await yoga({capacity: 20});
+    const {id: owned} = await join({priceKey: 'club-year', currentPeriodEnd: new Date(Date.now() + 300 * DAY)});
+    const left = async () => (await member.get('/site-api/member-booking/mine?appointment=yoga')).json as {included: {left: number}; until: string};
+    const four = async (from: number) => {
+      for (let i = 0; i < 4; i++) expect((await book({start: slot(from + i)})).status).toBe(201);
+      expect(said(await book({start: slot(from + 4)}))).toEqual([409, 'membership_unavailable']);
+      expect((await left()).included).toEqual({left: 0});
+    };
+    // Counted until the end of this month of it, not of the year.
+    const before = await left();
+    expect(before.included).toEqual({left: 4});
+    expect(before.until > day(0) && before.until <= day(31), before.until).toBe(true);
+    await four(1);
+    await monthOver(owned);
+    expect(await left()).toEqual(before);
+    await four(8);
+    expect(await used()).toEqual([4, 4]);
+  });
+
+  it('a host who cancels a month later gives the slot to the month of now; the client’s own cancel doesn’t, and isn’t told so', async () => {
     await yoga({capacity: 5});
     const {id: owned} = await join({currentPeriodEnd: new Date(Date.now() + 3 * DAY)});
     for (const hour of [10, 11, 12]) expect((await book({start: slot(hour, 6)})).status).toBe(201);
     const ids = (await db.booking.findMany({orderBy: {id: 'asc'}, select: {id: true}})).map(b => b.id);
-    const renewed = () => db.membership.update({where: {id: owned}, data: {currentPeriodEnd: new Date(Date.now() + 33 * DAY)}});
     const until = async (id: number) => {
       const {token, hash} = await requestToken(id);
       await db.booking.update({where: {id}, data: {manageTokenHash: hash}});
       return ((await member.get(`/site-api/bookings/by-token/${token}`)).json.booking as {visitBackUntil?: string | null}).visitBackUntil;
     };
     expect(await until(ids[0]!)).toBe(new Date(Date.now() + 3 * DAY).toISOString().slice(0, 10));
-    await renewed();
+    await monthOver(owned);
     expect(await until(ids[0]!)).toBeNull();
     expect((await owner.post(`/site-api/bookings/admin/${ids[0]}/cancel`, {})).status).toBe(200);
     expect(await used()).toEqual([3, -1]);

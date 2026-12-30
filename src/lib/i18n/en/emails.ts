@@ -17,7 +17,7 @@ export const emails = {
   'mail.aHost': 'your host',
   'mail.anotherHost': 'another host',
   'mail.paid': 'Paid: {amount}',
-  'mail.paidPackage': 'Paid with a visit from a package.',
+  'mail.paidPackage': 'Booked with 1 slot from your package.',
   'mail.membership': 'Included in your membership.',
 
   'mail.where': 'Where: {place}',

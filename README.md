@@ -56,7 +56,7 @@ One square is one feature.
 | --- | --- |
 | **Take bookings** | One-to-one, group, team and repeating bookings, events with tickets, polls and waiting lists |
 | **Give each host a page** | One link with their photo, words and services, in their own colours and borders |
-| **Get paid** | Paid bookings, coupons, packages of visits, or pay at the location |
+| **Get paid** | Paid bookings, coupons, packages of slots (once, or new ones every month), or pay at the location |
 | **Run a team** | Team pages, group admins, shared bookings, and hosts matched to each client by skill or language |
 | **Control time** | Holidays, time off, travel, booking limits, and several calendars per host |
 | **Keep clients** | Contacts, companies, deals, reminders by email and text, automatic messages and ratings |
@@ -97,7 +97,7 @@ Each one is off, or changes nothing, until somebody uses it.
 | 9 | Filters for services | In the dashboard: find services by host, length, place, or paused |
 | 10 | Bold, lists and links in descriptions | With a small toolbar, for services, events and packages |
 | 11 | Services for members only | Only people with a membership you choose can book. Others see how to join, at `/memberships/` |
-| 12 | Visits included in a membership | Every visit, or a number of visits each billing period |
+| 12 | Slots included in a membership | Every booking free, or a number of slots each month |
 | 13 | Approve first, then pay | The client pays only after the host says yes |
 | 14 | Record online meetings | Staff are told when a recording is ready to save. The client can watch it if you allow that |
 | 15 | Map for an address | The map loads only when the client presses "Show map" |
@@ -107,7 +107,7 @@ Each one is off, or changes nothing, until somebody uses it.
 Good to know:
 
 - A recording must be saved by staff within 30 days, and uses the EzyStudio plan's video hours.
-- Members-only services and included visits work with memberships sold through EzyStudio's own payments.
+- Members-only services, included slots and packages with a monthly or yearly price work with subscriptions sold through EzyStudio's own payments.
 - "Approve first, then pay" was tested with test payments only, not yet with PayPal or Ezypay.
 
 ## Where things are in the dashboard

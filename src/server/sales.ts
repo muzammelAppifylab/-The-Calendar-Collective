@@ -73,9 +73,8 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
     if (sale.kind === 'PACKAGE' && !nobody) {
       await tx.$executeRaw`
         WITH cp AS (
-          INSERT INTO "client_packages" ("package_id", "sale_id", "user_id", "name", "appointment_ids", "visits", "visits_left", "expires_at")
-          SELECT p."id", ${sale.id}, ${sale.user_id}::int, p."name", ARRAY(SELECT s."appointment_id" FROM "package_services" s WHERE s."package_id" = p."id" ORDER BY 1), p."visits", p."visits",
-            now() + CASE p."valid_unit" WHEN 'MONTHS' THEN make_interval(months => p."valid_for") ELSE make_interval(days => p."valid_for") END
+          INSERT INTO "client_packages" ("package_id", "sale_id", "user_id", "name", "appointment_ids", "visits", "visits_left")
+          SELECT p."id", ${sale.id}, ${sale.user_id}::int, p."name", ARRAY(SELECT s."appointment_id" FROM "package_services" s WHERE s."package_id" = p."id" ORDER BY 1), p."visits", p."visits"
           FROM "packages" p WHERE p."id" = ${sale.package_id}
           ON CONFLICT ("sale_id") DO NOTHING
           RETURNING "id", "visits"

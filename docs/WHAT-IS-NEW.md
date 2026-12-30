@@ -28,7 +28,7 @@ They are in the template's main version now. They are not on a live site yet: th
 - The owner can write their own texts in each language, and correct ours.
 
 **Get paid**
-- Sell packages of visits.
+- Sell packages of slots: a set paid once, or new slots every month with a monthly or yearly price.
 - Ask a different price for each length, or take payment at the location.
 - Let clients pay without making an account.
 

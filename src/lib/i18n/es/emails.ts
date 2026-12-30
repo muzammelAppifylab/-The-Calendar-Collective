@@ -14,7 +14,7 @@ export const emails: Same<typeof source> = {
   'mail.aHost': 'tu {@host}',
   'mail.anotherHost': 'otra persona',
   'mail.paid': 'Pagado: {amount}',
-  'mail.paidPackage': 'Pagada con una visita de un bono.',
+  'mail.paidPackage': 'Reservada con 1 crédito de tu bono.',
   'mail.membership': 'Incluida en tu membresía.',
 
   'mail.where': 'Dónde: {place}',
