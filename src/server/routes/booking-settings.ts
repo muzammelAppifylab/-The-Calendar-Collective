@@ -3,7 +3,6 @@ import {validator} from 'hono/validator';
 
 import {AUTOMATION_LIMITS} from '../../lib/automations';
 import {BOOKING_LIMITS as L, BOOKING_THEMES, type BookingSettings, type BookingTheme, normalizePhone, type OwnerSettings} from '../../lib/booking';
-import {type Extra, EXTRAS, isExtra} from '../../lib/extras';
 import {CORRECTION_LIMITS, correctionProblem, correctionsFor, correctionsOf, type Translations} from '../../lib/i18n/corrections';
 import {isLang, type Lang, LANGS, SOURCE} from '../../lib/i18n/languages';
 import type {Entry} from '../../lib/i18n/translate';
@@ -35,8 +34,6 @@ import {videoRoom} from '../recordings';
  *                                       whether they hear of visitors who find no free time (src/server/empty-searches.ts)
  *   GET /site-api/booking-settings/email   `site:booking:settings` or `site:setup:read`: {problem: {code, message, since} | null}
  *                                       why booking emails can't go out (src/server/email-status.ts)
- *   GET /site-api/booking-settings/extras   whoever is signed in: {on: ['events', …]}, the bigger tools the dashboard shows (src/lib/extras.ts)
- *   PUT /site-api/booking-settings/extras   `site:booking:settings`: {name, on}: one of them
  *   GET /site-api/booking-settings/meetings   the same readers: {available: boolean | null}, platform meetings
  *   GET /site-api/booking-settings/video      who edits a service: {room: 'ok' | 'full' | 'off' | null}, whether a recording could be saved
  *   GET /site-api/booking-settings/translations/:language   the same readers: our texts in it, and the owner's corrections
@@ -261,13 +258,6 @@ const correctionBody = validator('json', (value, c) => {
 });
 const tidy = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-const extrasOn = (row: {extras: string[]} | null | undefined): {on: Extra[]} => ({on: EXTRAS.filter(x => row?.extras.includes(x))});
-const extraBody = validator('json', (value, c) => {
-  const v = (value ?? {}) as Record<string, unknown>;
-  if (!isExtra(v.name) || typeof v.on !== 'boolean') return c.json(problem('invalid_input', 'Choose one of the tools, on or off.'), 422);
-  return {name: v.name, on: v.on};
-});
-
 export const bookingSettingsRoutes = new Hono()
   .get('/', withDb, async c => {
     const settings = await loadBookingSettings(c.var.db);
@@ -286,23 +276,6 @@ export const bookingSettingsRoutes = new Hono()
     const row = await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {ownerEmail: true, tellNoTimes: true}});
     c.header('Cache-Control', 'private, no-store');
     return c.json({ownerEmail: row?.ownerEmail ?? null, tellNoTimes: row?.tellNoTimes ?? true} satisfies OwnerSettings);
-  })
-
-  // Which screens to show: nothing private, but nothing a client needs either.
-  .get('/extras', withViewer, requireAuth, withDb, async c => {
-    c.header('Cache-Control', 'private, no-store');
-    return c.json(extrasOn(await c.var.db.platformSetting.findUnique({where: {id: 1}, select: {extras: true}})));
-  })
-
-  // One at a time, in one statement: two people turning on two of them at once lose neither.
-  .put('/extras', extraBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
-    const {name, on} = c.req.valid('json');
-    const [row] = await c.var.db.$queryRaw<{extras: string[]}[]>`
-      INSERT INTO "platform_settings" AS p ("id", "extras", "updated_at") VALUES (1, CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, now())
-      ON CONFLICT ("id") DO UPDATE SET "extras" = array_remove(p."extras", ${name}::text) || CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, "updated_at" = now()
-      RETURNING "extras"`;
-    await audit(c.var.db, {actorUserId: c.var.viewer.id, action: 'booking_settings_changed', target: ['booking_settings', '1'], meta: {changed: ['extras'], [name]: on}});
-    return c.json(extrasOn(row));
   })
 
   // Whether online meetings on the platform can start: asked by the setup guide once a live service uses them.

@@ -8,6 +8,7 @@ import {getDb} from '../platform/db';
 import {csrf, previewCookies, problem, sameOrigin} from '../platform/guards';
 import {syncPermissions} from '../platform/permission-sync';
 import {authSettings} from './auth-settings';
+import {refuseDemoAccountWrites} from './demo-guard';
 import {forgetTickets} from './erase';
 import {mobileRoutes} from './mobile';
 import {ownAnswers} from './own-answers';
@@ -207,6 +208,9 @@ export const app = new Hono()
       await forgetTickets(db, {id, email: emailVerified ? email : null}).catch((error: Error) => console.error(`[erase] event tickets of deleted account ${id}: ${error.message}`.slice(0, 200)));
     }
   })
+  // The store demo's account is everybody's: nobody changes its name, password, email, two-step sign-in or devices.
+  // Signing in and out stay open (platform routes, our guard).
+  .use('/auth/*', refuseDemoAccountWrites)
   .route('/auth', authRoutes(authSettings))
   // Suspended or back: the services they host stop or start taking bookings at once (platform route, our caches).
   .use('/admin/users/:id', async (c, next) => {

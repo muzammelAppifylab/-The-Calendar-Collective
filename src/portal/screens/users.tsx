@@ -10,7 +10,7 @@ import {useState} from 'react';
 import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
 import {api, read} from '../api';
-import {extrasQuery, leavingQuery, rolesQuery, usersQuery} from '../queries';
+import {leavingQuery, rolesQuery, usersQuery} from '../queries';
 import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, inviteDate, type OpenInviteRow, roleText, useMayGive} from '../role-queries';
 import {ago, useMe} from '../shared';
@@ -384,13 +384,12 @@ export function Users() {
   }
 
   const filtered = Boolean(filter.email || filter.status);
-  const extras = useQuery(extrasQuery).data?.on ?? [];
   const isOwner = Boolean(me.data?.roles.includes('owner'));
   const seesTeams = Boolean(abilities?.manageGroups || abilities?.seeSetup);
   const seesTags = Boolean(abilities?.manageHostProfiles || abilities?.seeSetup);
   const tabs: {value: UsersTab; label: string}[] = [{value: 'users', label: 'Users'}];
   if (abilities?.manageRoles) tabs.push({value: 'invites', label: 'Invitations'});
-  if (extras.includes('teams') && (seesTeams || seesTags)) tabs.push({value: 'teams', label: seesTeams ? 'Teams' : 'Skills and languages'});
+  if (seesTeams || seesTags) tabs.push({value: 'teams', label: seesTeams ? 'Teams' : 'Skills and languages'});
   // A tab this person doesn't have: the first one.
   const tab = tabs.some(item => item.value === asked) ? asked : 'users';
 

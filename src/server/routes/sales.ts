@@ -27,7 +27,7 @@ export const canSee = createMiddleware<{Variables: {viewer: Viewer}}>(async (c, 
 export const saleRoutes = new Hono()
   /** The picked catalogue's one-time prices. */
   .get('/prices', withViewer, requireAuth, canSee, withDb, async c => {
-    const catalogue = await sellingCatalogue(c.var.db, c.req.url);
+    const catalogue = await sellingCatalogue(c.var.db, c.req.url, {now: true});
     c.header('Cache-Control', 'private, no-store');
     return catalogue.ok ? c.json({prices: catalogue.prices}) : c.json(problem('payments_unavailable', catalogue.message), 503);
   })

@@ -137,7 +137,7 @@ export const otherPages: Same<typeof source> = {
   'checkout.goesOn': 'تتابع هذه الصفحة تلقائيًا بمجرد إتمام الدفع.',
   'checkout.reopen': 'إعادة فتح نافذة الدفع',
   'checkout.cancel': 'إلغاء',
-  'checkout.youClosed': 'أغلقت نافذة الدفع. لم يُخصم أي مبلغ.',
+  'checkout.youClosed': 'لم يتم الدفع بعد. اضغط الزر لفتح نافذة الدفع مرة أخرى. ما زلت تدفع هناك؟ ستتابع هذه الصفحة تلقائيًا.',
   'checkout.finishing': 'جارٍ الإتمام في نافذة الدفع…',
   'checkout.cantShow': 'لا يمكن عرض طريقة الدفع هذه في هذه الصفحة. ارجع وحاول لاحقًا.',
   'checkout.formFailed': 'لم يُحمَّل نموذج الدفع. أعد تحميل الصفحة للمحاولة مرة أخرى.',

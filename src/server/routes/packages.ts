@@ -15,7 +15,7 @@ import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
 import {closedPackages} from '../member-booking';
 import {packagesFor} from '../packages';
-import {sellingCatalogue} from '../payments/settings';
+import {type PriceRead, sellingCatalogue} from '../payments/settings';
 import {isPaused, notPaused} from '../paused';
 import {PERMISSIONS} from '../permissions';
 import {checkoutParam, confirmOpenSales, confirmSale, gatewayBody, openSale, takeSale, wayToPay} from '../sale-checkout';
@@ -46,7 +46,7 @@ const PAGE = 20;
 
 type Selling = Awaited<ReturnType<typeof sellingCatalogue>>;
 const pricesIn = (catalogue: Selling): Map<string, Money> => new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
-const pricesNow = async (c: Context, db: PrismaClient): Promise<Map<string, Money>> => pricesIn(await sellingCatalogue(db, c.req.url));
+const pricesNow = async (c: Context, db: PrismaClient, wanted: PriceRead = {now: true}): Promise<Map<string, Money>> => pricesIn(await sellingCatalogue(db, c.req.url, wanted));
 
 /** Bought, or perhaps being paid for right now: what the package holds stays as the buyer saw it. */
 const inUse = () => ({OR: [{status: {in: ['PAID', 'REFUNDED']}}, {createdAt: {gt: new Date(Date.now() - 2 * 86_400_000)}}]});
@@ -153,18 +153,16 @@ async function boughtOf(c: Context, db: PrismaClient, rows: BoughtRow[]): Promis
 export const packageRoutes = new Hono()
   .get('/', withDb, async c => {
     const db = c.var.db;
-    const [rows, catalogue] = await Promise.all([
-      db.package.findMany({
-        where: {onSale: true, services: {some: {appointment: {status: 'LIVE', ...notPaused()}}}},
-        orderBy: {id: 'asc'},
-        take: L.packages,
-        select: {
-          id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
-          services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true, membersOnly: true, memberPlans: true, paused: true, pausedUntil: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
-        },
-      }),
-      sellingCatalogue(db, c.req.url),
-    ]);
+    const rows = await db.package.findMany({
+      where: {onSale: true, services: {some: {appointment: {status: 'LIVE', ...notPaused()}}}},
+      orderBy: {id: 'asc'},
+      take: L.packages,
+      select: {
+        id: true, name: true, description: true, visits: true, priceKey: true, validFor: true, validUnit: true,
+        services: {where: {appointment: {status: 'LIVE'}}, select: {appointment: {select: {title: true, texts: true, slug: true, visibility: true, membersOnly: true, memberPlans: true, paused: true, pausedUntil: true}}}, orderBy: {appointmentId: 'asc'}, take: L.packageServices},
+      },
+    });
+    const catalogue = await sellingCatalogue(db, c.req.url, {need: rows.map(p => p.priceKey)});
     // Packages are on sale, but what they cost can't be read for a moment: never "there are none".
     if (rows.length && !catalogue.ok && !catalogue.unset) return c.json(problem('payments_unavailable', answerIn(c)('err.sale.cant')), 503);
     const prices = pricesIn(catalogue);

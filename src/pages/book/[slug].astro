@@ -12,7 +12,7 @@
  *     brings the chosen time back (`?start=`)
  * `POST /site-api/bookings` books it: free → "You're booked." (or the host's redirect URL);
  * paid → the platform checkout on this site (`/checkout/?id=…`, docs/agent/payments.md), or, when the owner
- * picked their own Ezypay, Stripe or PayPal (Payments screen), that provider's payment window, then
+ * picked their own Ezypay, Stripe or PayPal (Settings), that provider's payment window, then
  * `/thanks-provider/?ref=…` (docs/agent/payments-providers.md).
  * A service whose host approves bookings (or a client who offers several times) sends a request instead: "Request sent."
  * With "keep the time", the chosen time is kept while the form is filled in (`POST /site-api/bookings/hold`).
@@ -60,11 +60,11 @@ import {allowMap} from '../../lib/map-pin';
 import type {MyMembership} from '../../lib/members';
 import {LINK_HEADER, linkCookieOf} from '../../lib/one-off-link';
 import {ownText, serviceIn} from '../../lib/own-texts';
-import {lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
-import {listPrices} from '../../platform/payments';
+import {allPrices, lengthCosts, priceText as priceTextOf, type ShownPrice} from '../../lib/prices';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
+import {builtInPrices} from '../../server/payments/settings';
 import {SITE} from '../../content/site';
 
 export const prerender = false;
@@ -103,14 +103,15 @@ if (unlisted || viaLink) {
 if (viaLink) Astro.response.headers.set('Referrer-Policy', 'no-referrer');
 
 // Prices come from the payments catalogue by KEY (never an amount in code): the platform's, or the prices
-// at the owner's own provider when they picked one on the Payments screen (`GET /site-api/payments/selling`).
+// at the owner's own provider when they picked one on Settings (`GET /site-api/payments/selling`).
+const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
 const byKey = new Map<string, ShownPrice>();
 if (appointment && !appointment.free) {
   const selling = await read<{provider: string; prices: ShownPrice[]}>(backend(Astro.request).payments.selling.$get()).catch(() => null);
   const catalogue =
     selling && selling.provider !== 'platform'
       ? selling.prices
-      : await listPrices(Astro.url, {ttlSeconds: 60})
+      : await builtInPrices(Astro.url, {need: allPrices(appointment, durations)})
           .then(c => (c.ok ? c.data.prices : []))
           .catch(() => []);
   for (const p of catalogue) byKey.set(p.key, p);
@@ -124,7 +125,6 @@ const closed = Boolean(appointment?.members?.only && mine?.member === false);
 const nextPath = `${backPath}${chosenQuery(Astro.url.searchParams, viaLink)}`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
-const durations = appointment?.durationOptions?.length ? appointment.durationOptions : appointment ? [appointment.durationMin] : [];
 const priceText = appointment ? priceTextOf(appointment, durations, byKey, t) : '';
 const costs = appointment ? lengthCosts(appointment, durations, byKey, t) : [];
 const places = appointment?.locations ?? [];

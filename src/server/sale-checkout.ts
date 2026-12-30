@@ -57,7 +57,7 @@ export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, c
     own = row;
     price = {key: priceKey, name: row.name, amountCents: row.amountMinor, currency: row.currency, interval: 'one_time'};
   } else {
-    const catalogue = await sellingCatalogue(db, c.req.url);
+    const catalogue = await sellingCatalogue(db, c.req.url, {need: [priceKey]});
     price = catalogue.ok ? catalogue.prices.find(p => p.key === priceKey) : undefined;
     if (!price) return gone();
   }

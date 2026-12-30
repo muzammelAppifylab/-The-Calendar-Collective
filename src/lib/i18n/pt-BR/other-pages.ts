@@ -137,7 +137,7 @@ export const otherPages: Same<typeof source> = {
   'checkout.goesOn': 'Esta página continua sozinha assim que o pagamento for concluído.',
   'checkout.reopen': 'Abrir a janela de pagamento de novo',
   'checkout.cancel': 'Cancelar',
-  'checkout.youClosed': 'Você fechou a janela de pagamento. Nada foi cobrado.',
+  'checkout.youClosed': 'Ainda não foi pago. Clique no botão para abrir de novo a janela de pagamento. Ainda está pagando lá? Esta página continua sozinha.',
   'checkout.finishing': 'Concluindo na janela de pagamento…',
   'checkout.cantShow': 'Esta forma de pagamento não pode ser mostrada nesta página. Volte e tente de novo mais tarde.',
   'checkout.formFailed': 'O formulário de pagamento não carregou. Recarregue a página para tentar de novo.',

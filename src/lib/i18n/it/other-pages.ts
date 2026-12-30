@@ -137,7 +137,7 @@ export const otherPages: Same<typeof source> = {
   'checkout.goesOn': 'Questa pagina continuerà da sola appena il pagamento andrà a buon fine.',
   'checkout.reopen': 'Riapri la finestra di pagamento',
   'checkout.cancel': 'Annulla',
-  'checkout.youClosed': 'Ha chiuso la finestra di pagamento. Non è stato addebitato nulla.',
+  'checkout.youClosed': 'Non ancora pagato. Prema il pulsante per riaprire la finestra di pagamento. Sta ancora pagando lì? Questa pagina prosegue da sola.',
   'checkout.finishing': 'In corso nella finestra di pagamento…',
   'checkout.cantShow': 'Questo metodo di pagamento non può essere mostrato in questa pagina. Torni indietro e riprovi più tardi.',
   'checkout.formFailed': 'Non è stato possibile caricare il modulo di pagamento. Ricarichi la pagina per riprovare.',

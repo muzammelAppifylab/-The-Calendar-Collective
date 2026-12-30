@@ -123,10 +123,10 @@ Good to know:
 | **Availability** | Working hours, time off and connected calendars |
 | **Emails** | Every email a booking sends, in the order it happens. Turn some off, or add your own |
 | **Your page** | One public page for each host |
-| **Booking settings** | General, Look, Words and languages, and More tools |
+| **Booking settings** | General, Look, and Words and languages |
 | **Users, Roles, Activity** | Who can sign in, what they may do, and who did what |
 
-A tool you turn off under More tools disappears from the menus; nothing is deleted. The website's menu shows Events,
+Every tool is always in the menus. The website's menu shows Events,
 Packages and Memberships only when there is something on them.
 
 ## All 147 features

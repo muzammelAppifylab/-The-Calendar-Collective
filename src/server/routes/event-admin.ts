@@ -95,7 +95,7 @@ const arrivedBody = validator('json', (value, c) => {
 async function priceFields(c: Context, db: PrismaClient, event: ParsedEvent, had: Set<string>): Promise<Record<string, string>> {
   const wanted = event.kinds.filter(k => k.priceKey && !had.has(k.priceKey));
   if (!wanted.length) return {};
-  const catalogue = await sellingCatalogue(db, c.req.url);
+  const catalogue = await sellingCatalogue(db, c.req.url, {now: true});
   const known = new Set(catalogue.ok ? catalogue.prices.map(p => p.key) : []);
   return Object.fromEntries(event.kinds.flatMap((k, i) => (wanted.includes(k) && !known.has(k.priceKey!) ? [[`kinds.${i}`, 'This price isn’t for sale now. Choose another.']] : [])));
 }

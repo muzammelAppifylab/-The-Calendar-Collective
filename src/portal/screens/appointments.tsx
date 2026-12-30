@@ -3,12 +3,11 @@ import {Link, useNavigate, useSearch} from '@tanstack/react-router';
 import {type ReactNode, useEffect, useRef, useState} from 'react';
 
 import {type AppointmentAdmin, type AppointmentSummary, isRotating, type NotCopied} from '../../lib/booking';
-import {EXTRAS} from '../../lib/extras';
 import {allPrices, isPriced} from '../../lib/prices';
 import {LENGTH_RANGES, PLACE_FILTERS} from '../../lib/service-filters';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
-import {appointmentQuery, appointmentsQuery, extrasQuery, pricesQuery, serviceHostsQuery, waitingServicesQuery} from '../queries';
+import {appointmentQuery, appointmentsQuery, pricesQuery, serviceHostsQuery, waitingServicesQuery} from '../queries';
 import {filterOfSearch, readServiceSearch, type ServiceSearch} from '../service-list-filters';
 import {useMe} from '../shared';
 import {
@@ -103,8 +102,6 @@ export function Appointments() {
   const seesTemplates = Boolean(abilities?.manageAppointments || abilities?.seeSetup || mine.data?.items.length);
   // In the address, so a refresh or a link stays on the tab.
   const view = params.tab === 'templates' && seesTemplates ? 'templates' : 'services';
-  // The bigger tools show once the owner turned them on. A link to one opens it all the same (a ticket's code at the door).
-  const extras = useQuery(extrasQuery).data?.on ?? [];
 
   // The filters live in the address too. `kept`: the ones to come back to from another tab.
   const filter = filterOfSearch(params);
@@ -586,8 +583,8 @@ export function Appointments() {
   // One tab is no choice: then its screen shows alone.
   const tabs = [
     ...(eventsOnly ? [] : [{value: 'services', label: 'Appointments'} as const]),
-    ...(onEvents || extras.includes('events') ? [{value: 'events', label: 'Events'} as const] : []),
-    ...(!eventsOnly && seesTemplates && (view === 'templates' || extras.includes('templates')) ? [{value: 'templates', label: 'Templates'} as const] : []),
+    {value: 'events', label: 'Events'} as const,
+    ...(!eventsOnly && seesTemplates ? [{value: 'templates', label: 'Templates'} as const] : []),
   ];
   const panel = onEvents ? (
     <Events
@@ -627,13 +624,10 @@ export function Appointments() {
                   items={[
                     ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
                     {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
-                    ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
-                      ? (['separator', {label: 'More tools', icon: 'plus', onSelect: () => void navigate({to: '/booking-settings', hash: 'more-tools'})}] as MenuItem[])
-                      : []),
                   ]}
                 />
               )}
-              {view === 'services' && extras.includes('polls') && (
+              {view === 'services' && (
                 <Button variant="secondary" icon="calendar-check" onClick={() => {
                     setPollId(null);
                     setPollsOpen(true);

@@ -137,7 +137,7 @@ export const otherPages: Same<typeof source> = {
   'checkout.goesOn': 'Sobald Ihre Zahlung eingegangen ist, geht es auf dieser Seite von selbst weiter.',
   'checkout.reopen': 'Zahlungsfenster wieder öffnen',
   'checkout.cancel': 'Abbrechen',
-  'checkout.youClosed': 'Sie haben das Zahlungsfenster geschlossen. Es wurde nichts abgebucht.',
+  'checkout.youClosed': 'Noch nicht bezahlt. Klicken Sie auf die Schaltfläche, um das Zahlungsfenster wieder zu öffnen. Sie bezahlen dort gerade noch? Diese Seite geht von selbst weiter.',
   'checkout.finishing': 'Wird im Zahlungsfenster abgeschlossen…',
   'checkout.cantShow': 'Diese Zahlungsart kann auf dieser Seite nicht angezeigt werden. Gehen Sie zurück und versuchen Sie es später erneut.',
   'checkout.formFailed': 'Das Zahlungsformular konnte nicht geladen werden. Laden Sie die Seite neu, um es erneut zu versuchen.',

@@ -2003,7 +2003,7 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
 async function checkPrices(db: PrismaClient, requestUrl: string, sent: {priceKeys?: string[]; lengthPrices?: LengthPrice[]}): Promise<{fields?: Fields; unavailable?: string} | null> {
   const lengths = (sent.lengthPrices ?? []).map(p => p.priceKey);
   if (!sent.priceKeys?.length && !lengths.length) return null;
-  const catalogue = await sellingCatalogue(db, requestUrl);
+  const catalogue = await sellingCatalogue(db, requestUrl, {now: true});
   if (!catalogue.ok) return {unavailable: catalogue.message};
   const byKey = new Map(catalogue.prices.map(p => [p.key, p]));
   const unknown = (keys: readonly string[] = []) => keys.find(k => byKey.get(k)?.interval !== 'one_time');
@@ -2429,7 +2429,7 @@ export const appointmentRoutes = new Hono()
   // ---- staff (registered before `/:slug` so `manage` is never a slug) ----
   .get('/prices', withViewer, requireAuth, requireReadOr(PERMISSIONS.SETUP_READ, PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     // The catalogue the owner picked (built-in, or their own provider's); recurring prices left out: a booking is paid once.
-    const catalogue = await sellingCatalogue(c.var.db, c.req.url);
+    const catalogue = await sellingCatalogue(c.var.db, c.req.url, {now: true});
     if (!catalogue.ok) return c.json(problem('payments_unavailable', catalogue.message), 503);
     const prices: PriceOption[] = catalogue.prices;
     return c.json({prices, ready: catalogue.ready, mode: catalogue.mode, provider: catalogue.provider});

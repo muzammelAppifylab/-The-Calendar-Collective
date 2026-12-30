@@ -42,7 +42,7 @@ const ENGLISH = {
   reopen: 'Reopen the payment window',
   cancel: 'Cancel',
   failed: 'The payment did not go through. Nothing was charged. Try again.',
-  closed: 'You closed the payment window. Nothing was charged.',
+  closed: 'Not paid yet. Press the button to open the payment window again. Still paying there? This page goes on by itself.',
   noTrial: 'Continue without the trial',
   next: 'Continue',
   how: 'How do you want to pay?',

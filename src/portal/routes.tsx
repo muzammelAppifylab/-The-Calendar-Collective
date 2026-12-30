@@ -40,7 +40,6 @@ import {
   BOOKING_TABS,
   browserTimeZone,
   defaultBookingView,
-  extrasQuery,
   firstAuditQuery,
   myBookingsQuery,
   myCalendarQuery,
@@ -600,7 +599,7 @@ const appointmentsRoute = createRoute({
   },
   // The address is read here, not in `loaderDeps`: a changed filter then never holds the screen back.
   loader: ({context: {queryClient}, location}) =>
-    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(filterOfSearch(readServiceSearch(location.search)))), queryClient.ensureQueryData(extrasQuery), queryClient.ensureQueryData(meQuery)),
+    warm(queryClient.ensureInfiniteQueryData(appointmentsQuery(filterOfSearch(readServiceSearch(location.search)))), queryClient.ensureQueryData(meQuery)),
   component: lazyRouteComponent(() => import('./screens/appointments'), 'Appointments'),
 });
 const availabilityRoute = createRoute({

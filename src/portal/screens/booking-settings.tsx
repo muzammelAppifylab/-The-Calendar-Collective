@@ -13,7 +13,6 @@ import {useMe} from '../shared';
 import {BlockedPeople} from './blocked-people';
 import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
-import {MoreTools} from './more-tools';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
 import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, Tabs, useForm, useToast} from '../ui';
@@ -22,14 +21,13 @@ const TABS = [
   {value: 'general', label: 'General'},
   {value: 'look', label: 'Look'},
   {value: 'languages', label: 'Words and languages'},
-  {value: 'more-tools', label: 'More tools'},
 ] as const;
 type Tab = (typeof TABS)[number]['value'];
 
 /**
  * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
  * site-wide booking rules. A switch applies at once (PUT /site-api/booking-settings); fields have a Save in their card's foot.
- * The tab is in the address (`#more-tools`: the Appointments menu links to it). Every tab stays mounted, so words typed in
+ * The tab is in the address (`#look`). Every tab stays mounted, so words typed in
  * one are still there after a look at another.
  * A viewer with only `seeSetup` (the store demo) sees the settings, their switches off-limits.
  */
@@ -113,10 +111,6 @@ export function BookingSettings() {
           <div className="bs-panel" hidden={tab !== 'languages'}>
             <WordsForm settings={s} readOnly={readOnly} />
             <ClientLanguages settings={s} readOnly={readOnly} />
-          </div>
-
-          <div className="bs-panel" hidden={tab !== 'more-tools'}>
-            <MoreTools readOnly={readOnly} />
           </div>
         </Tabs>
       )}

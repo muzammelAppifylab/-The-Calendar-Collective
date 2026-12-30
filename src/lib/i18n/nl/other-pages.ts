@@ -137,7 +137,7 @@ export const otherPages: Same<typeof source> = {
   'checkout.goesOn': 'Deze pagina gaat vanzelf verder zodra uw betaling is gelukt.',
   'checkout.reopen': 'Betaalvenster opnieuw openen',
   'checkout.cancel': 'Annuleren',
-  'checkout.youClosed': 'U hebt het betaalvenster gesloten. Er is niets afgeschreven.',
+  'checkout.youClosed': 'Nog niet betaald. Klik op de knop om het betaalvenster opnieuw te openen. Bent u daar nog aan het betalen? Deze pagina gaat vanzelf verder.',
   'checkout.finishing': 'Wordt afgerond in het betaalvenster…',
   'checkout.cantShow': 'Deze betaalmethode kan niet op deze pagina worden getoond. Ga terug en probeer het later opnieuw.',
   'checkout.formFailed': 'Het betaalformulier is niet geladen. Laad de pagina opnieuw om het nog eens te proberen.',

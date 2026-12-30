@@ -318,9 +318,6 @@ export const translationsQuery = (language: Lang) =>
   });
 
 /** Where the site owner's own booking emails go: only for who may change the settings. */
-/** The bigger tools that are on (Booking settings › More tools). */
-export const extrasQuery = queryOptions({queryKey: ['booking-settings', 'extras'], queryFn: () => bookingApi.extras(), staleTime: 60_000});
-
 export const ownerSettingsQuery = queryOptions({
   queryKey: ['booking-settings', 'owner'],
   queryFn: () => bookingApi.ownerSettings(),
@@ -379,7 +376,7 @@ export const emailProblemQuery = queryOptions({
 export const pricesQuery = queryOptions({
   queryKey: ['prices'],
   queryFn: () => bookingApi.prices(),
-  staleTime: 5 * 60_000,
+  staleTime: 0,
   retry: false,
 });
 
@@ -569,7 +566,7 @@ export const latestExportQuery = (kind: ExportKind) =>
   });
 
 /** What a package can cost. */
-export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
+export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 0, retry: false});
 /** The switch of the text reminders, its keys and its last problem (the card under the booking emails). */
 export const textRemindersQuery = queryOptions({queryKey: ['text-reminders'], queryFn: () => bookingApi.textReminders()});
 /** Coupons that weren't stopped, and the services one can be for (the Payments screen). */

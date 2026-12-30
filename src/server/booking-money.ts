@@ -14,7 +14,7 @@ export interface Due {
 
 /** What a booking to be paid at the location costs, from the catalogue the owner sells from now; null = that price isn't for sale. */
 export async function dueOf(db: Pick<PrismaClient, 'providerSettings' | 'providerPrice'>, requestUrl: string, priceKey: string): Promise<Due | null> {
-  const catalogue = await sellingCatalogue(db, requestUrl);
+  const catalogue = await sellingCatalogue(db, requestUrl, {need: [priceKey]});
   const price = catalogue.ok ? catalogue.prices.find(p => p.key === priceKey) : undefined;
   return price ? {minor: price.amountCents, currency: price.currency} : null;
 }

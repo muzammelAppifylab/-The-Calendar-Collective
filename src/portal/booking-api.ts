@@ -63,7 +63,6 @@ import type {TextsToWrite} from '../lib/untranslated';
 import type {RatingReport} from '../lib/ratings';
 import type {ApprovalRule} from '../lib/approval';
 import type {ContactDetail, ContactFilter, ContactsPage} from '../lib/contacts';
-import type {Extra} from '../lib/extras';
 import type {BookingsExportFilter, ContactsExportFilter, DirectExport, ExportKind, ExportStatus} from '../lib/exports';
 import type {NoticeChoices, NoticeChoicesAnswer} from '../lib/notice-choices';
 import type {AutomationRule, Condition, NoticeAddressItem, Recipient, Trigger} from '../lib/automations';
@@ -689,8 +688,6 @@ export const bookingApi = {
   emailProblem: () => read<{problem: {code: string; message: string; since: string | null} | null}>(siteFetch(`${BASE}/booking-settings/email`)),
   videoRoom: () => read<{room: VideoRoom | null}>(siteFetch(`${BASE}/booking-settings/video`)),
   meetingsReady: () => read<{available: boolean | null}>(siteFetch(`${BASE}/booking-settings/meetings`)),
-  extras: () => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`)),
-  setExtra: (name: Extra, on: boolean) => read<{on: Extra[]}>(siteFetch(`${BASE}/booking-settings/extras`, json('PUT', {name, on}))),
   ownerSettings: () => read<OwnerSettings>(siteFetch(`${BASE}/booking-settings/owner`)),
   saveSettings: (settings: Partial<BookingSettings & OwnerSettings>) =>
     read<{settings: BookingSettings}>(siteFetch(`${BASE}/booking-settings`, json('PUT', settings))),

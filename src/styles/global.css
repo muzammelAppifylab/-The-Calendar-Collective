@@ -1771,6 +1771,8 @@ hr {
 
 .field {
   display: grid;
+  /* Next to a taller field in the same row: the label and its input stay together at the top. */
+  align-content: start;
   gap: 0.35rem;
 }
 

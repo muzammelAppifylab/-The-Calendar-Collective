@@ -1449,7 +1449,7 @@ model PlatformSetting {
   /// `{language: {key: text}}` (src/lib/i18n/corrections.ts).
   texts               Json      @default("{}") @db.JsonB
   corrections         Json      @default("{}") @db.JsonB
-  /// The bigger tools the dashboard shows (src/lib/extras.ts); none to begin with. CHECK in the migration. Staff only.
+  /// No longer read: which tools the dashboard showed, when they had a switch. Kept so the version before still runs. CHECK in the migration.
   extras              String[]  @default([])
   createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt           DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)

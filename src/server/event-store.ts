@@ -62,8 +62,8 @@ export async function publicEvents(db: PrismaClient): Promise<EventCard[]> {
 }
 
 type Prices = {of: (key: string) => Money | null; provider: string | null};
-async function pricesNow(db: PrismaClient, requestUrl: string, wanted: boolean): Promise<Prices> {
-  const catalogue = wanted ? await sellingCatalogue(db, requestUrl) : null;
+async function pricesNow(db: PrismaClient, requestUrl: string, need: string[]): Promise<Prices> {
+  const catalogue = need.length ? await sellingCatalogue(db, requestUrl, {need}) : null;
   const prices = new Map(catalogue?.ok ? catalogue.prices.map(p => [p.key, {amountMinor: p.amountCents, currency: p.currency}] as const) : []);
   return {of: key => prices.get(key) ?? null, provider: catalogue?.ok ? catalogue.provider : null};
 }
@@ -72,7 +72,7 @@ async function pricesNow(db: PrismaClient, requestUrl: string, wanted: boolean):
 export async function eventPage(db: PrismaClient, slug: string, requestUrl: string, guests: EventPage['guests'], emails: boolean): Promise<EventPage | null> {
   const e = await db.event.findFirst({where: {slug, status: {not: 'DRAFT'}}, include: {kinds: {orderBy: {position: 'asc'}}, agenda: {orderBy: {position: 'asc'}}}});
   if (!e) return null;
-  const [taken, prices] = await Promise.all([takenSeats(db, e.id), pricesNow(db, requestUrl, e.kinds.some(k => k.priceKey))]);
+  const [taken, prices] = await Promise.all([takenSeats(db, e.id), pricesNow(db, requestUrl, e.kinds.flatMap(k => k.priceKey ?? []))]);
   const kinds = e.kinds.map((k): TicketKind => {
     const left = seatsLeft({seats: e.seats, taken: taken.all}, {seats: k.seats, taken: taken.of(k.id)});
     const most = Math.min(k.maxPerPerson, k.priceKey ? maxPerSale(prices.provider) : L.perPerson);
@@ -118,7 +118,7 @@ export async function ticketPage(db: PrismaClient, t: Ticket, requestUrl: string
   const status = lapsed ? 'CANCELLED' : (t.status as SignUpStatus);
   const over = e.endsAt <= now;
   const theirs = status === 'CONFIRMED' && e.status === 'LIVE';
-  const price = status === 'HELD' && t.kind.priceKey ? (await pricesNow(db, requestUrl, true)).of(t.kind.priceKey) : null;
+  const price = status === 'HELD' && t.kind.priceKey ? (await pricesNow(db, requestUrl, [t.kind.priceKey])).of(t.kind.priceKey) : null;
   return {
     event: {title: e.title, slug: e.slug, ...datesOf(e), place: placeOf(e), cancelled: e.status === 'CANCELLED', over},
     status,

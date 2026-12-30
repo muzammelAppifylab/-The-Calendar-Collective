@@ -3,9 +3,8 @@ import {PRICE_KEY_RE} from '../lib/booking';
 import {joinPath, MEMBER_LIMITS, type MemberPlan, type MemberPlanChoices, type MemberRules, type MemberRulesInput} from '../lib/members';
 import type {PrismaClient} from '../platform/db';
 import {SiteKeyMissing} from '../platform/api';
-import {listPrices} from '../platform/payments';
 import type {Viewer} from '../platform/types';
-import {readPick} from './payments/settings';
+import {builtInPrices, readPick} from './payments/settings';
 
 /**
  * Services for members (docs/API.md "Members"): only holders of some memberships may book one (`only`), or their membership
@@ -161,7 +160,7 @@ export async function lastsUntil(db: Pick<PrismaClient, '$queryRaw'>, appointmen
  * payments for bookings only, so it has none. Never throws: without a Site Key (a developer's computer) it says so.
  */
 export async function memberPlanChoices(db: Pick<PrismaClient, 'providerSettings'>, requestUrl: string): Promise<MemberPlanChoices> {
-  const [pick, catalogue] = await Promise.all([readPick(db), listPrices(requestUrl, {ttlSeconds: 60}).catch(error => (error instanceof SiteKeyMissing ? 'unset' : null))]);
+  const [pick, catalogue] = await Promise.all([readPick(db), builtInPrices(requestUrl, {now: true}).catch(error => (error instanceof SiteKeyMissing ? 'unset' : null))]);
   const read = catalogue === 'unset' ? null : catalogue;
   const plans = !read?.ok
     ? []

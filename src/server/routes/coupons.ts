@@ -74,7 +74,7 @@ async function rowsOf(c: Context, db: PrismaClient, id?: number): Promise<Coupon
       take: L.open,
       select: {id: true, code: true, durationMin: true, priceKey: true, uses: true, maxUses: true, expiresAt: true, appointment: {select: {title: true}}},
     }),
-    sellingCatalogue(db, c.req.url),
+    sellingCatalogue(db, c.req.url, {now: true}),
   ]);
   const prices = new Map(catalogue.ok ? catalogue.prices.map(p => [p.key, p] as const) : []);
   return rows.map(({appointment, durationMin, expiresAt, ...r}) => {
@@ -85,7 +85,7 @@ async function rowsOf(c: Context, db: PrismaClient, id?: number): Promise<Coupon
 
 /** Refuses a price that isn't there, isn't in the same money, or isn't cheaper than what the service costs at that length. */
 async function wrongPrice(c: Context, db: PrismaClient, input: {appointmentId: number; minutes: number; priceKey: string}): Promise<Record<string, string> | Response | null> {
-  const [service, catalogue] = await Promise.all([db.appointment.findFirst({where: {id: input.appointmentId, ...FOR_SALE}, select: serviceSelect}), sellingCatalogue(db, c.req.url)]);
+  const [service, catalogue] = await Promise.all([db.appointment.findFirst({where: {id: input.appointmentId, ...FOR_SALE}, select: serviceSelect}), sellingCatalogue(db, c.req.url, {now: true})]);
   if (!catalogue.ok) return c.json(problem('payments_unavailable', catalogue.message), 503);
   if (!service) return {appointmentId: 'Choose a service that has a price.'};
   const own = durationsOf(service).includes(input.minutes) ? pricesOf(pricedOf(service), input.minutes) : null;
@@ -113,7 +113,7 @@ export const couponRoutes = new Hono()
     const found = pricesOf(a, minutes).length ? await openCoupon(db, a.id, minutes, code) : ({problem: 'err.coupon.none'} as const);
     if ('problem' in found) return c.json(invalid({coupon: t(found.problem)}), 422);
     if (found.full) return c.json(invalid({coupon: t('err.coupon.used')}), 422);
-    const catalogue = await sellingCatalogue(db, c.req.url);
+    const catalogue = await sellingCatalogue(db, c.req.url, {need: [found.priceKey]});
     const price = catalogue.ok ? catalogue.prices.find(p => p.key === found.priceKey) : undefined;
     if (!price) return c.json(problem('price_unavailable', t('err.priceGone')), 409);
     return c.json({code, price: formatMoney(price.amountCents, price.currency, t.tag)});

@@ -54,7 +54,7 @@ function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boo
           , create one. Open it, then Keys, Add key, JSON. A file downloads.
         </li>
         <li>
-          On this app’s Secrets page in your EzyStudio dashboard, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
+          On this app’s Secrets page in the dashboard where you manage this site, add <code>{connection.secretName}</code> and paste everything in that file. Never paste it anywhere else.
         </li>
       </ol>
     </FormGroup>

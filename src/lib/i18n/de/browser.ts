@@ -164,7 +164,7 @@ export const browser: Same<typeof source> = {
   'pay.atLocation': '{amount}, zahlbar vor Ort',
   'pay.failed': 'Die Zahlung ist fehlgeschlagen, die Zeit wurde wieder freigegeben. Bitte wählen Sie eine Zeit und versuchen Sie es erneut.',
   'pay.again': 'Die Zahlung ist fehlgeschlagen. Es wurde nichts abgebucht. Bitte versuchen Sie es erneut.',
-  'pay.closed': 'Das Zahlungsfenster wurde vor der Zahlung geschlossen. Klicken Sie auf die Schaltfläche, um es wieder zu öffnen.',
+  'pay.closed': 'Noch nicht bezahlt. Klicken Sie auf die Schaltfläche, um das Zahlungsfenster wieder zu öffnen. Sie bezahlen dort gerade noch? Diese Seite geht von selbst weiter.',
   'pay.notOpened': 'Das Zahlungsfenster konnte nicht geöffnet werden. Bitte versuchen Sie es erneut.',
   'pay.notHere': 'Diese Zahlungsart lässt sich auf dieser Seite nicht öffnen. Wählen Sie eine andere oder versuchen Sie es später erneut.',
   'pay.finish': 'Bitte schließen Sie die Zahlung im Zahlungsfenster ab.',

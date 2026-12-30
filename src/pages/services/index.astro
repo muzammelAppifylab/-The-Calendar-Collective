@@ -15,13 +15,13 @@ import Base from '../../layouts/Base.astro';
 import {type BookingSettings, durationsText, locationIcon, locationsText} from '../../lib/booking';
 import {themeAttr} from '../../lib/booking-page';
 import type {EventCard} from '../../lib/events';
-import {priceText, type ShownPrice} from '../../lib/prices';
+import {allPrices, priceText, type ShownPrice} from '../../lib/prices';
 import {serviceHosts, type ServiceListItem} from '../../lib/services';
-import {listPrices} from '../../platform/payments';
 import {inLanguage} from '../../lib/own-texts';
 import {backend, read} from '../../server/backend';
 import {pageLanguage} from '../../server/client-language';
 import {pageContext} from '../../server/page';
+import {builtInPrices} from '../../server/payments/settings';
 
 export const prerender = false;
 
@@ -49,7 +49,7 @@ if (services?.some(s => !s.free)) {
   prices =
     selling && selling.provider !== 'platform'
       ? selling.prices
-      : await listPrices(Astro.url, {ttlSeconds: 60})
+      : await builtInPrices(Astro.url, {need: services.flatMap(s => allPrices(s, s.durationOptions))})
           .then(c => (c.ok ? c.data.prices : []))
           .catch(() => []);
 }

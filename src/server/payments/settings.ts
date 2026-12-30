@@ -2,7 +2,7 @@ import type {PriceOption} from '../../lib/booking';
 import {SiteKeyMissing} from '../../platform/api';
 import type {PrismaClient} from '../../platform/db';
 import {isProvider, type Mode, type Provider, providerMode} from '../../platform/payment-providers';
-import {listPrices} from '../../platform/payments';
+import {type Catalogue, listPrices, type PaymentResult} from '../../platform/payments';
 
 /**
  * How paid bookings are paid: the owner's pick (docs/agent/payments-providers.md). `platform` is the site's
@@ -53,6 +53,25 @@ export async function providerPriceOptions(db: Pick<PrismaClient, 'providerPrice
   return rows.map(priceOptionOf);
 }
 
+export interface PriceRead {
+  /** Ask again instead of using the kept list: for the owner's own screens and what they save. */
+  now?: boolean;
+  /** The prices this page is about: when the kept list misses one, it is asked again (at most every 5 seconds). */
+  need?: readonly string[];
+}
+
+/**
+ * The built-in payments' prices. They are made OUTSIDE this site, so nothing here knows when one is added: the list
+ * is kept for a minute for visitors, and never trusted to say that a price does not exist.
+ */
+export async function builtInPrices(requestUrl: string | URL, {now = false, need = []}: PriceRead = {}): Promise<PaymentResult<Catalogue>> {
+  if (now) return listPrices(requestUrl);
+  const kept = await listPrices(requestUrl, {ttlSeconds: 60});
+  if (!kept.ok || need.every(key => kept.data.prices.some(p => p.key === key))) return kept;
+  const again = await listPrices(requestUrl, {ttlSeconds: 5});
+  return again.ok ? again : kept;
+}
+
 /**
  * The one-time prices an appointment can charge, from the catalogue the owner picked:
  * `{ok: true, provider, prices}`, or `{ok: false, message}` when the platform's catalogue can't be read. `unset`: there is
@@ -60,14 +79,15 @@ export async function providerPriceOptions(db: Pick<PrismaClient, 'providerPrice
  */
 export async function sellingCatalogue(
   db: Pick<PrismaClient, 'providerSettings' | 'providerPrice'>,
-  requestUrl: string | URL
+  requestUrl: string | URL,
+  wanted: PriceRead = {}
 ): Promise<{ok: true; provider: PaymentChoice; mode: Mode | null; ready: boolean; prices: PriceOption[]} | {ok: false; message: string; unset?: true}> {
   const picked = await pickedProvider(db);
   if (picked) {
     const prices = await providerPriceOptions(db, picked.provider, picked.mode);
     return {ok: true, provider: picked.provider, mode: picked.mode, ready: picked.mode !== null, prices};
   }
-  const catalogue = await listPrices(requestUrl, {ttlSeconds: 60}).catch(error => {
+  const catalogue = await builtInPrices(requestUrl, wanted).catch(error => {
     if (error instanceof SiteKeyMissing) return null;
     throw error;
   });

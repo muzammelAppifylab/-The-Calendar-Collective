@@ -364,6 +364,15 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
       ['POST', `/site-api/bookings/admin/${ids.booking}/meeting/start`],
       ['PUT', `/site-api/bookings/admin/${ids.booking}/note`, {note: 'demo'}],
       ['POST', '/site-api/exports', {kind: 'contacts', filter: {}}],
+      // Its own account, which every visitor of the store shares
+      ['PATCH', '/site-api/auth/me', {name: 'Changed by the demo'}],
+      ['POST', '/site-api/auth/change-password', {currentPassword: DEMO_PASSWORD, newPassword: 'a new password, long enough'}],
+      ['POST', '/site-api/auth/email', {email: 'taken@example.test', password: DEMO_PASSWORD}],
+      ['POST', '/site-api/auth/email/cancel'],
+      ['POST', '/site-api/auth/two-factor/setup', {password: DEMO_PASSWORD}],
+      ['DELETE', '/site-api/auth/sessions/1'],
+      ['POST', '/site-api/auth/logout-all'],
+      ['POST', '/site-api/auth/delete-account', {password: DEMO_PASSWORD}],
       // Users and roles
       ['PUT', `/site-api/admin/users/${hostId}/roles`, {roles: ['member', 'admin']}],
       ['POST', '/site-api/admin/roles', {slug: 'demo-made', name: 'Demo made', permissions: []}],
@@ -377,6 +386,10 @@ describe.skipIf(!DATABASE_URL)('the read-only demo admin (integration, real Post
     }
     expect(wrong).toEqual([]);
     expect(await snapshot()).toEqual(before);
+    // It still signs out and in again; everybody else goes on changing their own account.
+    expect((await demo.post('/site-api/auth/logout')).status).toBe(200);
+    expect((await demo.post('/site-api/auth/login', {email: DEMO_EMAIL, password: DEMO_PASSWORD})).status).toBe(200);
+    expect((await host.request('PATCH', '/site-api/auth/me', {name: 'The Host'})).status).toBe(200);
     // The snapshot does see a change: the same PATCH by the owner goes through and shows.
     expect((await owner.request('PATCH', `/site-api/appointments/manage/${ids.ownerAppointment}`, {title: 'Changed by the owner'})).status).toBe(200);
     expect(await snapshot()).not.toEqual(before);

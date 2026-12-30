@@ -145,7 +145,7 @@ export const otherPages = {
   'checkout.goesOn': 'This page goes on by itself once your payment is through.',
   'checkout.reopen': 'Reopen the payment window',
   'checkout.cancel': 'Cancel',
-  'checkout.youClosed': 'You closed the payment window. Nothing was charged.',
+  'checkout.youClosed': 'Not paid yet. Press the button to open the payment window again. Still paying there? This page goes on by itself.',
   'checkout.finishing': 'Finishing in the payment window…',
   'checkout.cantShow': 'This payment method cannot be shown on this page. Go back and try again later.',
   'checkout.formFailed': 'The payment form did not load. Reload the page to try again.',
