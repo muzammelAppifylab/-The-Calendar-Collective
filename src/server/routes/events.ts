@@ -19,11 +19,10 @@ import {canLeave, eventPage, loadTicket, publicEvents, type Ticket, ticketPage} 
 import {kickTicketEmails} from '../event-notices';
 import {dropSignUp, EventStop, lockSignUp, takeSeats, ticketMessage, ticketPath} from '../events';
 import {ownerAddress} from '../owner-address';
-import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
+import {checkoutParam, confirmOpenSales, confirmSale, gatewayBody, openSale, takeSale, wayToPay} from '../sale-checkout';
 import {refHolds, refId} from '../signed-ref';
 import {loadBookingSettings} from './booking-settings';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
-import {gatewayBody} from './pay-links';
 
 /**
  * Events, for who comes (docs/API.md; seats: src/server/events.ts; staff: routes/event-admin.ts).

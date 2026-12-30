@@ -1,39 +1,11 @@
 import {readdirSync, readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {describe, expect, it} from 'vitest';
+import {expect, it} from 'vitest';
 
 import {ACTIVITY_KINDS, type ActivityRow} from '../src/lib/activity';
 import {describe as inWords} from '../src/portal/activity-words';
-import {fromSimple, simpleOf} from '../src/portal/screens/routing-simple';
 import {coverResult} from '../src/portal/screens/availability';
 import {roleId} from '../src/portal/screens/roles';
-
-let at = 100;
-const nextKey = () => at++;
-const question = (over = {}) => ({key: 1, label: 'Topic?', kind: 'select' as const, required: true, options: 'Tax\nLaw\nOther', showIf: null, ...over});
-const rule = (answer: string, toId: number | null, over = {}) => ({key: nextKey(), id: toId, name: answer, conditions: [{key: nextKey(), question: 1, op: 'is' as const, text: '', picks: [answer]}], to: 'SERVICE' as const, toId, toText: '', tags: [], ...over}) as never;
-
-describe('a form as one question and a service per answer', () => {
-  it('opens a form that says no more than that, and writes the same rules back', () => {
-    const rules = [rule('Tax', 7), rule('Law', 8)];
-    const simple = simpleOf([question()] as never, rules, nextKey)!;
-    expect(simple.rows.map(r => [r.answer, r.service])).toEqual([['Tax', '7'], ['Law', '8'], ['Other', '']]);
-    const back = fromSimple(simple, question() as never, nextKey);
-    expect(back.questions).toMatchObject([{key: 1, label: 'Topic?', options: 'Tax\nLaw\nOther'}]);
-    expect(back.rules).toMatchObject([{id: 7, toId: 7, conditions: [{question: 1, op: 'is', picks: ['Tax']}]}, {id: 8, toId: 8}]);
-  });
-
-  it('a form that says more opens in the whole editor', () => {
-    const rules = [rule('Tax', 7)];
-    expect(simpleOf([question(), question({key: 2})] as never, rules, nextKey)).toBeNull();
-    expect(simpleOf([question({kind: 'text'})] as never, rules, nextKey)).toBeNull();
-    expect(simpleOf([question({required: false})] as never, rules, nextKey)).toBeNull();
-    expect(simpleOf([question()] as never, [rule('Tax', 7, {to: 'HOST'})], nextKey)).toBeNull();
-    expect(simpleOf([question()] as never, [rule('Tax', 7), rule('Tax', 8)], nextKey)).toBeNull();
-    // Its service was deleted: shown there, never dropped quietly.
-    expect(simpleOf([question()] as never, [rule('Tax', null)], nextKey)).toBeNull();
-  });
-});
 
 it('time off says what clients will see before it is saved', () => {
   const kim = {id: 2, name: 'Kim'};

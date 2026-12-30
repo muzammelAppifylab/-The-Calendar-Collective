@@ -9,7 +9,7 @@ import {bookingApi} from '../booking-api';
 import {copyText, formatMoney, localDateKey} from '../booking-shared';
 import {couponsQuery} from '../queries';
 import {Badge, Blank, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNote, Field, Menu, type MenuItem, Select, useConfirm, useForm, useToast} from '../ui';
-import {dayText, PriceSelect} from './pay-links';
+import {dayText, PriceSelect} from './sale-parts';
 
 /** Coupons (the Payments screen's Coupons tab, `/site-api/coupons`): a code opens a cheaper price of one service. */
 const EMPTY = {code: '', service: '', minutes: '', priceKey: '', until: '', times: ''};

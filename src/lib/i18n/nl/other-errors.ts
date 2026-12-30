@@ -17,11 +17,6 @@ export const otherErrors: Same<typeof source> = {
   'err.rate.max': 'Gebruik hoogstens {max} tekens.',
   'err.rate.over': 'Dit kan niet meer worden gewijzigd. Bedankt voor uw beoordeling.',
 
-  'err.sale.link': 'Deze betaallink werkt niet. Vraag om een nieuwe.',
-  'err.sale.paid': 'Dit is al betaald. U hoeft niets meer te betalen.',
-  'err.sale.refunded': 'Dit is betaald en weer terugbetaald. Vraag om een nieuwe link.',
-  'err.sale.stopped': 'Deze betaallink is stopgezet. Vraag om een nieuwe.',
-  'err.sale.expired': 'Deze betaallink is verlopen. Vraag om een nieuwe.',
   'err.sale.reload': 'Laad de pagina opnieuw en probeer het nog eens.',
   'err.sale.cant': 'Dit kan nu niet worden betaald. Probeer het later opnieuw, of neem contact met ons op.',
   'err.sale.one': 'Tickets betaalt u hier één voor één. Kies er een en meld u daarna opnieuw aan voor het volgende.',
@@ -36,7 +31,6 @@ export const otherErrors: Same<typeof source> = {
   'err.room.gone': 'Deze ruimte bestaat niet. Vraag opnieuw om de link.',
   'err.room.down': 'Online afspraken reageren niet. Probeer het over een minuut opnieuw.',
 
-  'err.start.gone': 'Dit formulier bestaat niet.',
 
   'err.event.none': 'Dit evenement bestaat niet.',
   'err.event.ticket': 'Deze ticketlink werkt niet. Gebruik de hele link, of vraag ons om hem opnieuw te sturen.',

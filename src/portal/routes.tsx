@@ -587,7 +587,7 @@ const appointmentsRoute = createRoute({
   // `?poll=12`: that meeting poll (its emails link here), also while Meeting polls is switched off.
   // `?tab=events&event=12&code=K7QM2XRA`: the Events tab, one of them, and a ticket's code (its QR opens this).
   // `?status=&type=&hostId=&length=&place=&search=`: the services list's filters, so a filtered list can be shared or reloaded.
-  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; poll?: number; tab?: 'events' | 'templates' | 'forms'; event?: number; code?: string} & ServiceSearch => {
+  validateSearch: (search: Record<string, unknown>): {new?: 1; edit?: number; limits?: 1; poll?: number; tab?: 'events' | 'templates'; event?: number; code?: string} & ServiceSearch => {
     const edit = Number(search.edit);
     const poll = Number(search.poll);
     if (search.tab === 'events') {
@@ -595,7 +595,7 @@ const appointmentsRoute = createRoute({
       const code = readCode(String(search.code ?? ''));
       return {tab: 'events' as const, ...(Number.isSafeInteger(event) && event > 0 ? {event, ...(code ? {code} : {})} : {})};
     }
-    if (search.tab === 'templates' || search.tab === 'forms') return {tab: search.tab};
+    if (search.tab === 'templates') return {tab: 'templates' as const};
     return {...newSearch(search), ...(Number.isSafeInteger(edit) && edit > 0 ? {edit} : {}), ...(Number(search.limits) === 1 ? {limits: 1 as const} : {}), ...(Number.isSafeInteger(poll) && poll > 0 ? {poll} : {}), ...readServiceSearch(search)};
   },
   // The address is read here, not in `loaderDeps`: a changed filter then never holds the screen back.
@@ -651,7 +651,7 @@ const paymentsRoute = createRoute({
   path: '/payments',
   staticData: {title: 'Payments'},
   // `?tab=`: links from other screens (a price to add) open the right one.
-  validateSearch: (search: Record<string, unknown>): {tab?: 'links' | 'packages' | 'coupons'} => (search.tab === 'links' || search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
+  validateSearch: (search: Record<string, unknown>): {tab?: 'packages' | 'coupons'} => (search.tab === 'packages' || search.tab === 'coupons' ? {tab: search.tab} : {}),
   loader: ({context: {queryClient}}) => warm(queryClient.ensureQueryData(paymentsQuery)),
   component: lazyRouteComponent(() => import('./screens/payments'), 'Payments'),
 });

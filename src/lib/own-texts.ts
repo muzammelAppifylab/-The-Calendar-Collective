@@ -25,7 +25,7 @@ export function inLanguage<T extends object>(thing: T & {texts?: unknown}, lang:
 
 /**
  * The field of a choice. The choice itself is stored and sent as it was typed, whatever language it is shown in: staff,
- * exports, "only if" and routing all read that one.
+ * exports, "only if" and matching hosts all read that one.
  */
 export const choiceKey = (choice: string) => `=${choice}`;
 export const choiceText = (question: {texts?: unknown}, choice: string, lang: Lang): string => ownText(question.texts, choiceKey(choice), lang) || choice;

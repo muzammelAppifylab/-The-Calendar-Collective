@@ -38,7 +38,7 @@ const language = pageLanguage(Astro.request, contact, null, ['form', 'wait.joini
 const {t} = language;
 const title = !room ? (missing ? t('join.broken') : t('page.unavailable')) : room.title;
 const lede = !room
-  ? missing ? t('paylink.missing') : t('page.ourSide')
+  ? missing ? t('page.cutLink') : t('page.ourSide')
   : !room.open ? t('room.ended')
   : room.host ? t('room.invites', {name: room.host}) : t('room.invited');
 ---

@@ -38,7 +38,6 @@ const READERS: Record<string, readonly string[]> = {
   appointment: SETUP,
   meeting_poll: SETUP,
   automation: SETUP,
-  routing_form: SETUP,
   event: SETUP,
   schedule: [P.SETUP_READ, P.SCHEDULE_MANAGE],
   group: [P.SETUP_READ, P.GROUP_MANAGE],
@@ -51,7 +50,6 @@ const READERS: Record<string, readonly string[]> = {
   package: PAYMENTS,
   client_package: PAYMENTS,
   sale: PAYMENTS,
-  pay_link: PAYMENTS,
   provider_price: PAYMENTS,
   webhook: [P.WEBHOOK_READ, P.WEBHOOK_MANAGE],
   api_key: [P.API_KEY_MANAGE],
@@ -105,7 +103,6 @@ async function namesOf(c: Context, db: PrismaClient, targets: Target[]): Promise
     UNION ALL SELECT t."type", t."key", a."title", NULL FROM t JOIN "meeting_polls" x ON x."id" = t."id" JOIN "appointments" a ON a."id" = x."appointment_id" WHERE t."type" = 'meeting_poll'
     UNION ALL SELECT t."type", t."key", NULLIF(x."subject", ''), COALESCE(a."title", 'Every appointment')
       FROM t JOIN "notification_rules" x ON x."id" = t."id" LEFT JOIN "appointments" a ON a."id" = x."appointment_id" WHERE t."type" = 'automation'
-    UNION ALL SELECT t."type", t."key", x."title", NULL FROM t JOIN "routing_forms" x ON x."id" = t."id" WHERE t."type" = 'routing_form'
     UNION ALL SELECT t."type", t."key", x."title", NULL FROM t JOIN "events" x ON x."id" = t."id" WHERE t."type" = 'event'
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "availability_schedules" x ON x."id" = t."id" WHERE t."type" = 'schedule'
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "host_groups" x ON x."id" = t."id" WHERE t."type" = 'group'
@@ -120,7 +117,6 @@ async function namesOf(c: Context, db: PrismaClient, targets: Target[]): Promise
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "packages" x ON x."id" = t."id" WHERE t."type" = 'package'
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "client_packages" x ON x."id" = t."id" WHERE t."type" = 'client_package'
     UNION ALL SELECT t."type", t."key", x."title", NULL FROM t JOIN "sales" x ON x."id" = t."id" WHERE t."type" = 'sale'
-    UNION ALL SELECT t."type", t."key", x."title", NULL FROM t JOIN "pay_links" x ON x."id" = t."id" WHERE t."type" = 'pay_link'
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "provider_prices" x ON x."id" = t."id" WHERE t."type" = 'provider_price'
     UNION ALL SELECT t."type", t."key", x."url", NULL FROM t JOIN "webhook_subscriptions" x ON x."id" = t."id" WHERE t."type" = 'webhook'
     UNION ALL SELECT t."type", t."key", x."name", NULL FROM t JOIN "api_keys" x ON x."id" = t."id" WHERE t."type" = 'api_key'

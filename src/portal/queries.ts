@@ -568,15 +568,7 @@ export const latestExportQuery = (kind: ExportKind) =>
     refetchInterval: q => (q.state.data?.status === 'running' ? 2000 : false),
   });
 
-/** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
-/** Payment links, newest first (the Payments screen). */
-export const payLinksQuery = (show: string) =>
-  infiniteQueryOptions({
-    queryKey: ['pay-links', 'list', show],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({pageParam}) => bookingApi.payLinks(show, pageParam),
-    getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
-  });
+/** What a package can cost. */
 export const salePricesQuery = queryOptions({queryKey: ['prices', 'sales'], queryFn: () => bookingApi.salePrices(), staleTime: 5 * 60_000, retry: false});
 /** The switch of the text reminders, its keys and its last problem (the card under the booking emails). */
 export const textRemindersQuery = queryOptions({queryKey: ['text-reminders'], queryFn: () => bookingApi.textReminders()});
@@ -594,8 +586,8 @@ export const packageBuyersQuery = (id: number) =>
   });
 export const boughtPackageQuery = (id: number) => queryOptions({queryKey: ['packages', 'bought', id], queryFn: () => bookingApi.boughtPackage(id)});
 export const myPackagesQuery = queryOptions({queryKey: ['my-packages'], queryFn: () => bookingApi.myPackages()});
-export const payLinkQuery = (id: number) => queryOptions({queryKey: ['pay-links', 'one', id], queryFn: () => bookingApi.payLink(id)});
 
+/** How paid bookings are paid: the pick, each provider's key status, the picked provider's prices. */
 export const paymentsQuery = queryOptions({
   queryKey: ['payments'],
   queryFn: () => bookingApi.payments(),

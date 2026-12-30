@@ -18,9 +18,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.rate.why': 'Es dauert nur ein paar Sekunden und hilft uns, besser zu werden.',
   'mail.rate.open': 'Termin bewerten',
 
-  'mail.greet': 'Guten Tag,',
-  'mail.paylink.subject': 'Zu bezahlen: {title}',
-  'mail.paylink': 'Hier ist der Link, um {title} zu bezahlen. Den Betrag sehen Sie auf der Seite, bevor Sie bezahlen.',
 
   'mail.wait.subject': 'Sie stehen auf der Warteliste: {title}',
   'mail.wait': 'Sie stehen auf der Warteliste für {title}, von {from} bis {until}. Wir schreiben Ihnen, sobald an diesen Tagen eine Zeit frei wird.',

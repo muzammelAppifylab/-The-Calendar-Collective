@@ -48,7 +48,6 @@ import {OneOffMeetingDrawer} from './one-off-meeting';
 import {PauseDialog, pausedWords} from './pause-dialog';
 import {PollsDrawer} from './polls';
 import {WaitingListDrawer} from './waiting-list';
-import {RoutingForms} from './routing';
 import {Templates} from './templates';
 import {myGroupsQuery} from '../team-api';
 
@@ -102,10 +101,8 @@ export function Appointments() {
   // Templates: whoever manages every service, and a team's admins. Everyone else sees the list alone, as before.
   const mine = useQuery({...myGroupsQuery, enabled: Boolean(abilities?.manageOwnAppointments && !abilities.manageAppointments)});
   const seesTemplates = Boolean(abilities?.manageAppointments || abilities?.seeSetup || mine.data?.items.length);
-  /** Forms send to any service: only for whoever manages them all. */
-  const seesForms = Boolean(abilities?.manageAppointments || abilities?.seeSetup);
   // In the address, so a refresh or a link stays on the tab.
-  const view = params.tab === 'templates' && seesTemplates ? 'templates' : params.tab === 'forms' && seesForms ? 'forms' : 'services';
+  const view = params.tab === 'templates' && seesTemplates ? 'templates' : 'services';
   // The bigger tools show once the owner turned them on. A link to one opens it all the same (a ticket's code at the door).
   const extras = useQuery(extrasQuery).data?.on ?? [];
 
@@ -148,7 +145,6 @@ export function Appointments() {
   const onEvents = eventsOnly || params.tab === 'events';
   const [newEvent, setNewEvent] = useState(false);
   const [newTemplate, setNewTemplate] = useState(false);
-  const [newForm, setNewForm] = useState(false);
   const editingId = typeof drawer === 'number' ? drawer : null;
   const editing = useQuery({...appointmentQuery(editingId ?? 0), enabled: editingId !== null});
   // Always read again: the form fills once, and saving an older copy would undo what another drawer or screen changed.
@@ -592,7 +588,6 @@ export function Appointments() {
     ...(eventsOnly ? [] : [{value: 'services', label: 'Appointments'} as const]),
     ...(onEvents || extras.includes('events') ? [{value: 'events', label: 'Events'} as const] : []),
     ...(!eventsOnly && seesTemplates && (view === 'templates' || extras.includes('templates')) ? [{value: 'templates', label: 'Templates'} as const] : []),
-    ...(!eventsOnly && seesForms && (view === 'forms' || extras.includes('routing')) ? [{value: 'forms', label: 'Forms'} as const] : []),
   ];
   const panel = onEvents ? (
     <Events
@@ -605,8 +600,6 @@ export function Appointments() {
     />
   ) : view === 'templates' ? (
     <Templates readOnly={readOnly} teams={mine.data?.items ?? []} creating={newTemplate} onCreating={setNewTemplate} />
-  ) : view === 'forms' ? (
-    <RoutingForms readOnly={readOnly} creating={newForm} onCreating={setNewForm} />
   ) : (
     services
   );
@@ -649,8 +642,8 @@ export function Appointments() {
                 </Button>
               )}
               {!readOnly && (
-                <Button icon="plus" onClick={() => (view === 'templates' ? setNewTemplate(true) : view === 'forms' ? setNewForm(true) : setDrawer('new'))}>
-                  {view === 'templates' ? 'New template' : view === 'forms' ? 'New form' : 'New appointment'}
+                <Button icon="plus" onClick={() => (view === 'templates' ? setNewTemplate(true) : setDrawer('new'))}>
+                  {view === 'templates' ? 'New template' : 'New appointment'}
                 </Button>
               )}
             </>

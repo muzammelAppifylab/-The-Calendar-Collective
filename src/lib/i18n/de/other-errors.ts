@@ -17,11 +17,6 @@ export const otherErrors: Same<typeof source> = {
   'err.rate.max': 'Höchstens {max} Zeichen.',
   'err.rate.over': 'Ihre Bewertung kann nicht mehr geändert werden. Vielen Dank für Ihre Rückmeldung.',
 
-  'err.sale.link': 'Dieser Zahlungslink funktioniert nicht. Bitten Sie uns um einen neuen.',
-  'err.sale.paid': 'Das ist bereits bezahlt. Es ist nichts mehr offen.',
-  'err.sale.refunded': 'Diese Zahlung wurde erstattet. Bitten Sie uns um einen neuen Link.',
-  'err.sale.stopped': 'Dieser Zahlungslink wurde deaktiviert. Bitten Sie uns um einen neuen.',
-  'err.sale.expired': 'Dieser Zahlungslink ist abgelaufen. Bitten Sie uns um einen neuen.',
   'err.sale.reload': 'Laden Sie die Seite neu und versuchen Sie es erneut.',
   'err.sale.cant': 'Das kann zurzeit nicht bezahlt werden. Versuchen Sie es später erneut oder melden Sie sich bei uns.',
   'err.sale.one': 'Tickets können hier nur einzeln bezahlt werden. Wählen Sie eines und buchen Sie das nächste danach.',
@@ -36,7 +31,6 @@ export const otherErrors: Same<typeof source> = {
   'err.room.gone': 'Diesen Raum gibt es nicht. Bitten Sie noch einmal um den Link.',
   'err.room.down': 'Online-Meetings sind gerade nicht erreichbar. Bitte versuchen Sie es in einer Minute erneut.',
 
-  'err.start.gone': 'Dieses Formular gibt es nicht.',
 
   'err.event.none': 'Diese Veranstaltung gibt es nicht.',
   'err.event.ticket': 'Dieser Ticketlink funktioniert nicht. Nutzen Sie den vollständigen Link oder bitten Sie uns, ihn noch einmal zu schicken.',

@@ -4,7 +4,7 @@ import {validator} from 'hono/validator';
 
 import {Prisma} from '../../generated/prisma/client';
 import {joinPath, MEMBER_LIMITS, plansOf} from '../../lib/members';
-import {type BoughtDetail, type BoughtPackage, type EntryKind, type Money, type MyPackage, type PackageAdmin, type PackageInput, type PackageOffer, packageState, SALE_LIMITS as L, type ValidUnit} from '../../lib/sales';
+import {type BoughtDetail, type BoughtPackage, type EntryKind, type Money, type MyPackage, type PackageAdmin, type PackageInput, type PackageOffer, packageState, SALE_LIMITS as L, type SaleItem, type ValidUnit} from '../../lib/sales';
 import {audit} from '../../platform/auth';
 import type {PrismaClient} from '../../platform/db';
 import {forbidden, problem, requireAuth, requirePermission, withDb, withViewer} from '../../platform/guards';
@@ -18,11 +18,10 @@ import {packagesFor} from '../packages';
 import {sellingCatalogue} from '../payments/settings';
 import {isPaused, notPaused} from '../paused';
 import {PERMISSIONS} from '../permissions';
-import {checkoutParam, confirmOpenSales, confirmSale, openSale, takeSale, wayToPay} from '../sale-checkout';
+import {checkoutParam, confirmOpenSales, confirmSale, gatewayBody, openSale, takeSale, wayToPay} from '../sale-checkout';
 import {clearSiteMenu} from '../site-menu';
 import {clearAppointmentCaches} from './appointments';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
-import {gatewayBody, saleItem, saleSelect} from './pay-links';
 import {textsOf} from '../../lib/own-texts';
 
 /**
@@ -41,7 +40,7 @@ import {textsOf} from '../../lib/own-texts';
  *   GET  /site-api/packages/admin/bought/:id     one of those: its lines and its payment
  *   POST /site-api/packages/admin                makes one;  POST /site-api/packages/admin/:id saves it
  *   POST /site-api/packages/admin/bought/:id/correct   {visits, reason, expiresAt?}: adds or takes visits
- * Its payment is marked refunded at `POST /site-api/pay-links/sales/:id/refunded`.
+ * Its payment is marked refunded at `POST /site-api/sales/:id/refunded`.
  */
 const PAGE = 20;
 
@@ -343,6 +342,18 @@ export const packageRoutes = new Hono()
     await audit(db, {actorUserId: me, action: 'package_corrected', target: ['client_package', id!], meta: {visits, ...(expiresAt ? {last_day: expiresAt.toISOString().slice(0, 10)} : {})}});
     return c.json((await boughtDetail(c, db, id!))!);
   });
+
+const saleSelect = {id: true, amountMinor: true, currency: true, email: true, paidAt: true, needsRefund: true, refundedAt: true, partRefundMinor: true} as const;
+/** Its payment as staff see it; the payer's address in full only for who may see addresses. */
+const saleItem = (s: Prisma.SaleGetPayload<{select: typeof saleSelect}>, fullEmails: boolean): SaleItem => ({
+  id: s.id,
+  amount: {amountMinor: s.amountMinor, currency: s.currency},
+  email: s.email && !fullEmails ? maskEmail(s.email) : s.email,
+  paidAt: s.paidAt?.toISOString() ?? null,
+  needsRefund: s.needsRefund,
+  refundedAt: s.refundedAt?.toISOString() ?? null,
+  partRefund: s.partRefundMinor && !s.refundedAt ? {amountMinor: s.partRefundMinor, currency: s.currency} : null,
+});
 
 async function boughtDetail(c: Context, db: PrismaClient, id: number): Promise<BoughtDetail | null> {
   const [row, entries, full] = await Promise.all([

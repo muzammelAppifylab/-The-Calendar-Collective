@@ -34,13 +34,8 @@ export const scripts = {
   'address.done': 'This address gets booking emails',
   'news.done': 'You get our news by email from now on',
 
-  // A form that sends people to the right place (start-flow.ts).
-  'start.tick': 'Tick this box to go on.',
-  'start.sending': 'One moment…',
-  'start.failed': 'Something went wrong. Try again.',
-  'start.found': 'We found the right place for you. It opens in a new tab.',
-
   // An event, and a ticket (event-form.ts, events.ts).
+  'event.sending': 'One moment…',
   'event.when': '{date}, {from} to {until}',
   'event.days': '{date}, {from} to {last}, {until}',
   'event.yours': 'On your clock: {when}',

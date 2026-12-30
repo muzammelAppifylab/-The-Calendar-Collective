@@ -3,27 +3,33 @@ import {STATS_TIMEZONE} from '../lib/analytics';
 import {type PublicRating, RATING_LIMITS as L, type RatingReport, type RatingSaid} from '../lib/ratings';
 import {DontRetry} from '../platform/background';
 import {cache} from '../platform/cache';
-import {config} from '../platform/config';
 import type {PrismaClient} from '../platform/db';
 import type {AnalyticsScope} from './analytics';
 import {hostOfSql} from './booking-queries';
-import {bookingPath, formatWhen, sendNotice, signedToken} from './booking-notices';
+import {bookingPath, formatWhen, sendNotice} from './booking-notices';
 import {wantsNotice} from './notice-choices';
 import {withOwnerAddress} from './owner-address';
-import {signedId} from './pay-links';
 import {peopleOf} from './reach';
+import {refHolds, refId, signedRef} from './signed-ref';
 
 /**
  * Ratings: after a visit its client gets one email (the site's own automation, `notification_rules.ask_rating`) with a link
  * to `/rate/<id>.<token>/`. The token is made from the booking's id with the site's secret: nothing is stored for it, it
  * says nothing about the client and can do nothing but rate that visit. One row per booking (`booking_ratings`).
  */
-const tokenFor = async (id: number) => (await signedToken(`${id}:rate`)).token;
+const messageOf = (id: number) => `${id}:rate`;
 
 /** The visit's rating page; null without the site's secret (a bare local run). */
-export const ratePath = async (id: number): Promise<string | null> => (config.jwtSecret ? `/rate/${id}.${await tokenFor(id)}/` : null);
+export async function ratePath(id: number): Promise<string | null> {
+  const ref = await signedRef(id, messageOf(id));
+  return ref && `/rate/${ref}/`;
+}
 
-export const ratedBookingId = (ref: string) => signedId(ref, tokenFor);
+/** The visit a rating link is for, or null. Checked before the database is asked anything. */
+export async function ratedBookingId(ref: string): Promise<number | null> {
+  const id = refId(ref);
+  return id && (await refHolds(ref, messageOf(id))) ? id : null;
+}
 
 /* ------------------------------- the site's own email ------------------------------- */
 

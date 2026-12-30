@@ -18,9 +18,6 @@ export const otherEmails: Same<typeof source> = {
   'mail.rate.why': 'জানাতে কয়েক সেকেন্ড লাগবে, আর এতে আমরা আরও ভালো করতে পারব।',
   'mail.rate.open': 'রেটিং দিন',
 
-  'mail.greet': 'শুভেচ্ছা নিন,',
-  'mail.paylink.subject': 'টাকা দিতে হবে: {title}',
-  'mail.paylink': '{title}-এর জন্য টাকা দেওয়ার লিংকটি দেওয়া হলো। টাকা দেওয়ার আগে পেজটিতে পরিমাণ দেখতে পাবেন।',
 
   'mail.wait.subject': 'আপনি অপেক্ষমাণ তালিকায় আছেন: {title}',
   'mail.wait': 'আপনি {title}-এর অপেক্ষমাণ তালিকায় আছেন, {from} থেকে {until} পর্যন্ত। এই দিনগুলোতে কোনো সময় খালি হলে ইমেইলে জানাব।',

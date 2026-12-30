@@ -242,21 +242,6 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
     expect((await guest().request('POST', `/site-api/ratings/${ref}`, {stars: 9}, said('es'))).status).toBe(422);
   });
 
-  it('a payment link is written in the site’s own language: staff send it to somebody who chose none', async () => {
-    const link = (await owner.request('POST', '/site-api/pay-links', {title: 'Logo', priceKey: 'long-50', email: 'client@example.test', reusable: false, validUntil: null}, key())).json.link as Json;
-    expect((await owner.request('PUT', '/site-api/booking-settings', {clientLanguage: 'es', clientLanguages: ['en']})).status).toBe(200);
-    expect((await owner.post(`/site-api/pay-links/${link.id}/send`)).status).toBe(200);
-    expect(mail('client').map(m => m.subject)).toEqual(['Pago pendiente: Logo']);
-    expect(mail('client')[0]!.text).not.toMatch(ENGLISH);
-    // Its page and what it refuses are in the language of who opens it.
-    await owner.post(`/site-api/pay-links/${link.id}/stop`, {stopped: true});
-    const pay = (lang: string) => guest().request('POST', `/site-api/pay/${String(link.path).split('/')[2]}/checkout`, {}, {...key(), ...said(lang)});
-    const [en, es] = [await pay('en'), await pay('es')];
-    expect([es.status, es.json.error]).toEqual([en.status, en.json.error]);
-    expect(es.json.message).toBe('Este enlace de pago se ha desactivado. Pide uno nuevo.');
-    expect(en.json.message).not.toBe(es.json.message);
-  });
-
   it('a language not offered any more isn’t used; and it goes with the person who asks to be forgotten', async () => {
     const e = await makeEvent();
     const maria = await signUp(e, 'Maria', 'es');

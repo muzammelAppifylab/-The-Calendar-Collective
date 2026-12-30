@@ -11,7 +11,7 @@ import {useMe} from '../shared';
 import {Badge, Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, LoadMore, Menu, type MenuItem, Notice, SearchBox, SegmentedControl, Toolbar, useConfirm, useToast} from '../ui';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
-import {moneyText} from './pay-links';
+import {moneyText} from './sale-parts';
 
 /** Who comes to one event: letting them in by their code, the list, cancelling one, and what has to be paid back. */
 const REASONS: Record<LostReason, string> = {expired: 'Not paid in time', left: 'Gave it back', full: 'Paid too late', refunded: 'Refunded', staff: 'Cancelled by your team', event: 'The event was cancelled'};

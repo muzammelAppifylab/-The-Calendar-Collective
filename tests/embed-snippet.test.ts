@@ -46,12 +46,10 @@ describe('link for one client', () => {
   });
 });
 
-describe('the pages other websites show in a frame', () => {
-  it('add it to Astro’s own policy: a header of theirs would be replaced by it, and every browser would refuse the frame', () => {
-    for (const page of ['[slug]', 'start/[slug]']) {
-      const source = readFileSync(new URL(`../src/pages/embed/${page}.astro`, import.meta.url), 'utf8');
-      expect(source).toContain("Astro.csp?.insertDirective('frame-ancestors *')");
-      expect(source).not.toContain("headers.set('Content-Security-Policy'");
-    }
+describe('the page other websites show in a frame', () => {
+  it('adds it to Astro’s own policy: a header of its own would be replaced by it, and every browser would refuse the frame', () => {
+    const source = readFileSync(new URL('../src/pages/embed/[slug].astro', import.meta.url), 'utf8');
+    expect(source).toContain("Astro.csp?.insertDirective('frame-ancestors *')");
+    expect(source).not.toContain("headers.set('Content-Security-Policy'");
   });
 });

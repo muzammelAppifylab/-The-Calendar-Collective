@@ -17,7 +17,6 @@ import {ImportContacts} from './contact-import';
 import {ContactSetupDrawer, ItemForm} from './contact-setup';
 import {useEraseClient} from './erase-client';
 import {ExportCsv} from './export-csv';
-import {NewPayLink, PayLinkDrawer} from './pay-links';
 import {type BookFor, NewBooking} from './staff-booking';
 import {
   Badge,
@@ -90,8 +89,6 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
   const saved = useQuery(contactCardQuery(id));
   const setup = useQuery(contactSetupQuery);
   const [editing, setEditing] = useState(false);
-  const [paying, setPaying] = useState(false);
-  const [payLink, setPayLink] = useState<number | null>(null);
   const abilities = useMe().data?.abilities;
   const contact = detail.data?.pages[0]?.contact;
   const bookings = detail.data?.pages.flatMap(page => page.bookings);
@@ -102,8 +99,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
   const askErase = () => contact && erase({id, name: contact.name, account: contact.kind === 'user', saved: contact.kind === 'saved', onErased: onClose});
   const book = () => contact && onBook({id: contact.id, ...splitName(contact.name === 'Unknown' ? '' : contact.name), email: contact.email, phone: contact.phone, hidden: !rights.emails});
   const more: MenuItem[] = [
-    ...(abilities?.managePayments && contact?.email ? [{label: 'Send a payment link', icon: 'credit-card' as const, onSelect: () => setPaying(true)}] : []),
-    ...(rights.manageAll && contact ? [...(abilities?.managePayments && contact.email ? ['separator' as const] : []), {label: 'Erase details', icon: 'trash' as const, danger: true, onSelect: askErase}] : []),
+    ...(rights.manageAll && contact ? [{label: 'Erase details', icon: 'trash' as const, danger: true, onSelect: askErase}] : []),
   ];
   return (
     <Drawer
@@ -202,16 +198,6 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
               <DealsCard id={id} card={card} />
             </>
           )}
-          <NewPayLink
-            open={paying}
-            person={{id, name: contact.name}}
-            onClose={() => setPaying(false)}
-            onMade={made => {
-              setPaying(false);
-              setPayLink(made);
-            }}
-          />
-          <PayLinkDrawer id={payLink} canManage onClose={() => setPayLink(null)} />
           {editing && card && <EditContact contact={contact} card={card} hidden={!rights.emails} canSetUp={rights.setup} onClose={() => setEditing(false)} />}
         </div>
       )}

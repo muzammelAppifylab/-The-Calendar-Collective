@@ -27,10 +27,7 @@ export const scripts: Same<typeof source> = {
   'address.done': 'Este endereço recebe os e-mails de agendamentos',
   'news.done': 'A partir de agora você recebe nossas novidades por e-mail',
 
-  'start.tick': 'Marque esta caixa para continuar.',
-  'start.sending': 'Um momento…',
-  'start.failed': 'Algo deu errado. Tente de novo.',
-  'start.found': 'Encontramos o lugar certo para você. Ele abre em uma nova aba.',
+  'event.sending': 'Um momento…',
 
   'event.when': '{date}, das {from} às {until}',
   'event.days': '{date}, às {from}, até {last}, às {until}',

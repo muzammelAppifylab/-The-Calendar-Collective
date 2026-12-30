@@ -389,7 +389,7 @@ export const paymentHooks = definePaymentHooks({
     // Idempotent on its own (a conditional update): runs for the event AND the thanks page's confirm.
     await confirmPaidBooking(checkout);
     if (checkout.metadata?.bookingId) return;
-    // A payment link or a package (sales.ts); anything else the site sells has no such row.
+    // A package or a ticket (sales.ts); anything else the site sells has no such row.
     const saleId = userIdOf(checkout.metadata?.saleId);
     await settleSale(database(), {checkoutId: checkout.id, saleId, amountMinor: checkout.amountCents, currency: checkout.currency, email: checkout.email});
   },

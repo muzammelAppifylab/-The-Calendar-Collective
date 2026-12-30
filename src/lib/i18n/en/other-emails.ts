@@ -22,10 +22,6 @@ export const otherEmails = {
   'mail.rate.why': 'It takes a few seconds, and it helps us do better.',
   'mail.rate.open': 'Rate your visit',
 
-  // A payment link, when staff send it (pay-links.ts).
-  'mail.greet': 'Hi,',
-  'mail.paylink.subject': 'To pay: {title}',
-  'mail.paylink': 'Here is the link to pay for {title}. The page shows the amount before you pay.',
 
   // The waiting list (waitlist.ts), and a booking somebody didn’t finish (unfinished.ts).
   'mail.wait.subject': 'You are on the waiting list: {title}',

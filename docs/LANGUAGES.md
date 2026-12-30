@@ -26,8 +26,7 @@ whoever or whatever sends them: the client, staff, a job. Changing the language 
 too. A booking staff make, or another program does, has none.
 
 So do a ticket, a poll answer, a place on the waiting list, a request to talk now and a booking not finished (their own
-`locale`). News of an event goes to each holder in the language of their ticket. A payment link is staff's, so its email is in
-the default. An erased person's ticket loses its language.
+`locale`). News of an event goes to each holder in the language of their ticket. An erased person's ticket loses its language.
 
 There is one address per page. `?lang=es` in a link opens it in Spanish, once; the page then takes it off the address. The "Book a time"
 button for other websites takes `data-lang="es"`.
@@ -78,7 +77,7 @@ typed them (not there with one language). A text left empty is what they typed.
 - **Stored** in the `texts` column of the same row, as `{field: {language: text}}`, so nothing more is read for it. It is saved
   with its form, by whoever may save that; in a host's copy of a template it is locked with its field.
 - **A choice has one stored value**, the one that was typed. Its texts are the field `=<choice>`, and only the page shows them:
-  staff, exports, conditions, routing and reports read what was typed.
+  staff, exports, conditions, matching hosts and reports read what was typed.
 - **Read it** with `src/lib/own-texts.ts`: select `texts` with the row, answer it with `...textsOf(row.texts, FIELDS)`, and say the
   thing in the reader's language with `inLanguage(thing, lang)` (`titleIn` for a title alone, `serviceIn` with its questions,
   `choiceText` for a choice, `bookingIn` for a booking).

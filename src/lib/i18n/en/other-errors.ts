@@ -21,12 +21,7 @@ export const otherErrors = {
   'err.rate.max': 'At most {max} characters.',
   'err.rate.over': 'This can’t be changed any more. Thank you for telling us.',
 
-  // Paying a link, a package or a ticket.
-  'err.sale.link': 'This payment link does not work. Ask for a new one.',
-  'err.sale.paid': 'This has been paid already. Nothing more is owed.',
-  'err.sale.refunded': 'This was paid and sent back. Ask for a new link.',
-  'err.sale.stopped': 'This payment link was stopped. Ask for a new one.',
-  'err.sale.expired': 'This payment link has run out. Ask for a new one.',
+  // Paying a package or a ticket.
   'err.sale.reload': 'Reload the page and try again.',
   'err.sale.cant': 'This can’t be paid right now. Try again later, or contact us.',
   'err.sale.one': 'Tickets are paid one at a time here. Choose one, then sign up again for the next.',
@@ -41,9 +36,6 @@ export const otherErrors = {
   'err.wait.gone': 'You are not on this waiting list any more.',
   'err.room.gone': 'This room does not exist. Ask for the link again.',
   'err.room.down': 'Meetings aren’t answering. Try again in a minute.',
-
-  // A form that sends people to the right place.
-  'err.start.gone': 'No such form.',
 
   // Signing up for an event, and a ticket.
   'err.event.none': 'No such event.',

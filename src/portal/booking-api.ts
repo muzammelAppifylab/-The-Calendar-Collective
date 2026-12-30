@@ -81,7 +81,7 @@ import type {PollDetail, PollSummary} from '../lib/polls';
 import type {TextReminders} from '../lib/text-reminders';
 import type {MemberPlanChoices, MemberRulesInput, MembershipCard} from '../lib/members';
 import type {CouponInput, CouponItem, CouponService} from '../lib/coupons';
-import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput, PayLinkRow, SaleItem} from '../lib/sales';
+import type {BoughtDetail, BoughtPackage, MyPackage, PackageAdmin, PackageInput} from '../lib/sales';
 import type {SlackNotices, WebhookDeliveryItem, WebhookEvent, WebhookSubscription} from '../lib/webhooks';
 import type {NewProviderPrice, PaymentChoice, PaymentsSettings, ProviderPriceItem} from '../lib/provider-payments';
 import {siteFetch} from '../platform/browser';
@@ -714,17 +714,9 @@ export const bookingApi = {
   payments: () => read<PaymentsSettings>(siteFetch(`${BASE}/payments`)),
   pickProvider: (provider: PaymentChoice) => read<{provider: PaymentChoice}>(siteFetch(`${BASE}/payments`, json('PUT', {provider}))),
   createProviderPrice: (body: NewProviderPrice) => read<{price: ProviderPriceItem}>(siteFetch(`${BASE}/payments/prices`, json('POST', body))),
-  payLinks: (show: string, before?: string) => read<{items: PayLinkRow[]; nextBefore: number | null}>(siteFetch(`${BASE}/pay-links?${new URLSearchParams({...(show ? {show} : {}), ...(before ? {before} : {})})}`)),
-  salePrices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/pay-links/prices`)),
-  payLink: (id: number) => read<{link: PayLinkRow; payments: SaleItem[]}>(siteFetch(`${BASE}/pay-links/${id}`)),
-  createPayLink: (body: {title: string; priceKey: string; email: string | null; contactId: string | null; reusable: boolean; validUntil: string | null}, key: string) => {
-    const init = json('POST', body);
-    return read<{link: PayLinkRow}>(siteFetch(`${BASE}/pay-links`, {...init, headers: {...init.headers, 'idempotency-key': key}}));
-  },
-  stopPayLink: (id: number, stopped: boolean) => read<{link: PayLinkRow}>(siteFetch(`${BASE}/pay-links/${id}/stop`, json('POST', {stopped}))),
-  sendPayLink: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/pay-links/${id}/send`, json('POST'))),
-  /** One payment of a link or a package went back. */
-  saleRefunded: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/pay-links/sales/${id}/refunded`, json('POST'))),
+  salePrices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/sales/prices`)),
+  /** One payment of a package or a ticket went back. */
+  saleRefunded: (id: number) => read<{ok: true}>(siteFetch(`${BASE}/sales/${id}/refunded`, json('POST'))),
   packages: () => read<{items: PackageAdmin[]}>(siteFetch(`${BASE}/packages/admin`)),
   packageServices: () => read<{items: {id: number; title: string}[]}>(siteFetch(`${BASE}/packages/admin/services`)),
   savePackage: (id: number | null, body: PackageInput) => read<{package: PackageAdmin}>(siteFetch(`${BASE}/packages/admin${id ? `/${id}` : ''}`, json('POST', body))),

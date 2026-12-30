@@ -1,6 +1,6 @@
 # Feature list: Calendly + Cal.com, and what EzyStudio supports
 
-**Since then:** 85 of the 86 features in Part 2 are built and merged. On 25 December five more were built (C34, C40, C65, C69, K68) and many screens were made simpler; that work is not merged yet. In short: [WHAT-IS-NEW.md](WHAT-IS-NEW.md).
+**Since then:** 85 of the 86 features in Part 2 are built and merged. On 25 December five more were built (C34, C40, C65, C69, K68) and many screens were made simpler; that work is not merged yet. On 30 December C38, C48 and K56 were taken out again. In short: [WHAT-IS-NEW.md](WHAT-IS-NEW.md).
 
 This is the one list we follow. Checked on 23 December 2026 by reading code and official pages. **Nothing was run live.**
 
@@ -157,7 +157,7 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C38 | Payment links for other work | Missing | S | Built, not tried on a real site yet |
+| [ ] | C38 | Payment links for other work | Missing | S | Left out: this is for appointments, not other sales |
 | [ ] | C39 | Packages of prepaid sessions | Missing | M | Built, not tried on a real site yet |
 | [ ] | K49 | A price for each length | Partly | S | Built, not tried on a real site yet |
 | [ ] | K51 | "Pay at the location" | Missing | S | Built, not tried on a real site yet |
@@ -166,12 +166,12 @@ These are in the code. Before we sell them as working, try one real paid booking
 
 | Done | ID | Feature | Today | Size | Note |
 |---|---|---|---|---|---|
-| [ ] | C48 | Routing forms | Missing | L | Built, not tried on a real site yet |
+| [ ] | C48 | Routing forms | Missing | L | Left out: a service matches clients to hosts itself (K55) |
 | [ ] | C50 | Managed events: an admin template with locked parts | Missing | L | Built, not tried on a real site yet |
 | [ ] | C51 | Groups with their own admins | Missing | M | Built, not tried on a real site yet |
 | [ ] | C52 | Team page | Partly | S | Built, not tried on a real site yet |
 | [ ] | K55 | Match a client to staff by skill or language | Missing | L | Built, not tried on a real site yet |
-| [ ] | K56 | Routing checks and history | Missing | M | Built, not tried on a real site yet |
+| [ ] | K56 | Routing checks and history | Missing | M | Left out with C48 |
 
 ### B9. Contacts and reports (5)
 

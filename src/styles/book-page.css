@@ -132,10 +132,10 @@ body[data-bare] .book-page:has(:is(.book-panel, .bk-manage)) {
 }
 
 /* What the owner typed may be in a language read from the other side: its full stop stays at its end, the lines at our side. */
-:is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+:is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .bk-choice-hint, [data-confirm-where]) {
   unicode-bidi: plaintext;
 }
-[dir='rtl'] :is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .start-title, .start-intro p, .start-message, .bk-choice-hint, [data-confirm-where]) {
+[dir='rtl'] :is(.summary-title, .book-description :is(p, li), .bk-policy > p, .bk-policy-text, .host-item-desc, .ms-embed-title, .host-bio p, .ev-text :is(p, li), .host-item-desc :is(p, li), .bk-choice-hint, [data-confirm-where]) {
   text-align: right;
 }
 
@@ -2096,38 +2096,6 @@ section + section > .bk-step-title {
   margin: var(--space-4) var(--space-5) 0;
 }
 
-/* A form that sends people to the right place (StartForm.astro). */
-.start-panel {
-  max-width: 640px;
-  margin-inline: auto;
-  padding: var(--space-6);
-}
-
-.start-title {
-  margin: 0 0 var(--space-3);
-  font-family: var(--font-display);
-  font-size: 1.75rem;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-
-.start-title:focus {
-  outline: none;
-}
-
-.start-intro {
-  color: var(--muted);
-}
-
-.start-form {
-  margin-top: var(--space-5);
-}
-
-.start-message {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 640px) {
   .book-pane :is(.bk-durations, .bk-ticks, .bk-match) {
     margin-inline: var(--space-4);
@@ -2139,9 +2107,5 @@ section + section > .bk-step-title {
 
   .bk-extra-below {
     padding-inline: var(--space-4);
-  }
-
-  .start-panel {
-    padding: var(--space-4);
   }
 }

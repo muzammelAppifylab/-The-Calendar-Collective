@@ -67,7 +67,6 @@ import {BANNER_ID_RE} from '../../lib/banner';
 import {answersOf, normalizeDomain} from '../../lib/booking-page';
 import {type MemberRules, memberRulesOf, type MemberRulesInput, plansOf} from '../../lib/members';
 import {isPriced, keepOffered, type LengthPrice, PAY_WHERE, type PayWhere} from '../../lib/prices';
-import {START_HEADER} from '../../lib/routing';
 import {Prisma} from '../../generated/prisma/client';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {background} from '../../platform/auth/kit';
@@ -81,7 +80,6 @@ import type {Viewer} from '../../platform/types';
 import {PERMISSIONS} from '../permissions';
 import {copyOf, managedNow, managedProblems, managedSelect, pushTemplate} from '../managed';
 import {type LiveMatch, matchOf, matchOption, matchSelect, narrow} from '../match';
-import {startedBy} from '../started';
 import {isPaused, pauseColumns, pausedNow} from '../paused';
 import {peopleOf, type Reach, readReachOf, reachesHost, reachOf, serviceSql, servicesOfWho} from '../reach';
 import {ofHost, ofLength, ofPlace} from '../service-filters';
@@ -268,12 +266,10 @@ export const priceSelect = {
 export const lengthPricesOf = (row: {lengthPrices: {durationMin: number; priceKey: string}[]}): LengthPrice[] =>
   row.lengthPrices.map(p => ({minutes: p.durationMin, priceKey: p.priceKey}));
 
-/** What every question has: a service's, and a start form's (src/server/routing.ts). */
-export const plainQuestionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true} as const;
 /** A service's question, with what the owner wrote in other languages. */
-export const questionSelect = {...plainQuestionSelect, texts: true} as const;
+export const questionSelect = {id: true, label: true, kind: true, required: true, choices: true, showIfPosition: true, showIfAnswer: true, texts: true} as const;
 
-export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof plainQuestionSelect}> & {texts?: Prisma.JsonValue}): InviteeQuestion => ({
+export const questionOf = (q: Prisma.InviteeQuestionGetPayload<{select: typeof questionSelect}>): InviteeQuestion => ({
   id: q.id,
   label: q.label,
   kind: q.kind as QuestionKind,
@@ -3006,8 +3002,7 @@ export const appointmentRoutes = new Hono()
     const durationMin = duration ?? chosen.durationMin;
     if (!chosen.durationOptions.includes(durationMin)) return c.json(invalid({duration: t('err.durationOffered')}), 422);
     c.header('Cache-Control', 'no-store');
-    const started = await startedBy(c.var.db, c.req.header(START_HEADER), chosen.id);
-    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), started?.ask, t);
+    const matched = await narrow(c.var.db, chosen, matchOption(chosen, match), t);
     if ('nobody' in matched) {
       // Ours: as the owner corrected it (read only now, and never for English).
       const nobody = matched.nobody === t('err.nobody') ? (await answerWith(c, () => loadBookingSettings(c.var.db)))('err.nobody') : matched.nobody;

@@ -1,7 +1,6 @@
 import {whenText} from './booking-picker';
 import type {SlotsAnswer} from './booking';
 import {languageHeader, t} from './i18n/page';
-import {START_HEADER} from './routing';
 import {isEvery, type RepeatAnswer, type RepeatVisit} from './series';
 import {siteFetch} from '../platform/browser';
 
@@ -27,7 +26,7 @@ type Line = RepeatVisit & {out: boolean};
 const NOTHING: Repeat = {show: () => {}, body: () => ({}), problem: () => null, refresh: () => {}, away: () => {}};
 
 /** `asks`: what narrows whom they can meet, as the calendar sends it (`booking-ask.ts`). */
-export function startRepeat(root: HTMLElement, slug: string, changed: () => void, asks: {match: () => number | null; startToken: string | null}): Repeat {
+export function startRepeat(root: HTMLElement, slug: string, changed: () => void, asks: {match: () => number | null}): Repeat {
   const box = root.querySelector<HTMLElement>('[data-repeat]');
   if (!box) return NOTHING;
   const everySelect = box.querySelector<HTMLSelectElement>('[data-repeat-every]')!;
@@ -52,7 +51,7 @@ export function startRepeat(root: HTMLElement, slug: string, changed: () => void
     note.hidden = !text;
   };
 
-  const reading = () => ({accept: 'application/json', ...languageHeader(), ...(asks.startToken ? {[START_HEADER]: asks.startToken} : {})});
+  const reading = () => ({accept: 'application/json', ...languageHeader()});
   const narrow = (query: URLSearchParams) => {
     const place = asks.match();
     if (place !== null) query.set('match', String(place));

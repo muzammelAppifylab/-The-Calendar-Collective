@@ -648,8 +648,6 @@ model Appointment {
   copies          Appointment[]            @relation("copies")
   managed         ManagedTemplate?
   matchQuestion   InviteeQuestion?         @relation("matchQuestion", fields: [matchQuestionId], references: [id], onDelete: SetNull)
-  routingRules    RoutingRule[]
-  routingEntries  RoutingEntry[]
 
   @@unique([templateId, hostId])
   @@index([groupId, id])
@@ -1043,7 +1041,6 @@ model Booking {
   offers            BookingOffer[]
   rating            BookingRating?
   matchTags         BookingMatchTag[]
-  routingEntries    RoutingEntry[]
 
   /// Only in migrations (Prisma can't hold them): `bookings_needs_refund_idx` (partial on `needs_refund`); `bookings_to_pay_idx` (partial: to pay at the location); one live booking per person per appointment
   /// (`bookings_appointment_user_active_key`, `bookings_appointment_email_active_key`, partial on CONFIRMED and
@@ -1935,7 +1932,7 @@ model ProviderPrice {
 /// `provider_payment_id`: what a refund event names (Stripe `pi_…`, Ezypay `pay_…`, PayPal capture id).
 model ProviderCheckout {
   id                Int       @id @default(autoincrement())
-  /// What it pays for: a booking, or a sale (a payment link or a package). Exactly one, CHECK in the migration.
+  /// What it pays for: a booking, or a sale (a package or a ticket). Exactly one, CHECK in the migration.
   bookingId         Int?      @map("booking_id")
   saleId            Int?      @map("sale_id")
   /// The buyer (`users.id`, no foreign key: a payment outlives the account); null = they paid without an account.
@@ -2160,31 +2157,6 @@ model ApiKey {
   @@map("api_keys")
 }
 
-/// A payment link (`/pay/<token>/`, src/server/pay-links.ts): asks for one of the prices, once or many times. Its token is
-/// signed from the id, never stored. `email`: who it is for, staff only.
-model PayLink {
-  id          Int       @id @default(autoincrement())
-  /// What it is for, shown on its page.
-  title       String    @db.VarChar(120)
-  priceKey    String    @map("price_key") @db.VarChar(63)
-  email       String?   @db.VarChar(254)
-  reusable    Boolean   @default(false)
-  validUntil  DateTime? @map("valid_until") @db.Timestamptz(3)
-  /// Staff stopped it.
-  closedAt    DateTime? @map("closed_at") @db.Timestamptz(3)
-  /// When staff last emailed it to `email`.
-  sentAt      DateTime? @map("sent_at") @db.Timestamptz(3)
-  /// Who made it (`users.id`, no foreign key).
-  createdById Int       @map("created_by_id")
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  sales Sale[]
-
-  @@index([email])
-  @@map("pay_links")
-}
-
 /// A package of prepaid visits as it is sold (`/packages/`, src/server/packages.ts).
 model Package {
   id          Int      @id @default(autoincrement())
@@ -2238,14 +2210,14 @@ model PackageService {
   @@map("package_services")
 }
 
-/// One payment for a link or a package (src/server/sales.ts). Made when the buyer starts to pay, `PAID` only from the
-/// provider's word. A second payment of a single link is kept and owed back (`needs_refund`). Erasing a client clears
+/// One payment for a package or an event's ticket (src/server/sales.ts). Made when the buyer starts to pay, `PAID` only from the
+/// provider's word. A second payment of the same sale is kept and owed back (`needs_refund`). Erasing a client clears
 /// `user_id` and `email`. Partial index in the migration: `sales_needs_refund_idx`.
 model Sale {
   id            Int       @id @default(autoincrement())
-  /// `LINK`, `PACKAGE` or `EVENT`: exactly one of the three ids below. CHECK in the migration.
+  /// `PACKAGE` or `EVENT`: exactly one of the two ids below. CHECK in the migration. (A site that sold with the old payment
+  /// links keeps those rows as `LINK`, with their column and table: migration remove_payment_links.)
   kind          String    @db.VarChar(7)
-  payLinkId     Int?      @map("pay_link_id")
   packageId     Int?      @map("package_id")
   eventSignupId Int?      @map("event_signup_id")
   /// The buyer's account (`users.id`, no foreign key); null = they paid without one.
@@ -2269,13 +2241,11 @@ model Sale {
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  payLink           PayLink?           @relation(fields: [payLinkId], references: [id], onDelete: Restrict)
   package           Package?           @relation(fields: [packageId], references: [id], onDelete: Restrict)
   eventSignup       EventSignup?       @relation(fields: [eventSignupId], references: [id], onDelete: Restrict)
   clientPackage     ClientPackage?
   providerCheckouts ProviderCheckout[]
 
-  @@index([payLinkId, id])
   @@index([packageId, id])
   @@index([eventSignupId, id])
   @@index([userId, id])
@@ -2520,7 +2490,6 @@ model HostGroup {
 
   members      HostGroupMember[]
   appointments Appointment[]
-  routingRules RoutingRule[]
 
   @@map("host_groups")
 }
@@ -2563,7 +2532,6 @@ model HostTag {
 
   people   HostTagPerson[]
   bookings BookingMatchTag[]
-  rules    RoutingRuleTag[]
 
   @@map("host_tags")
 }
@@ -2591,117 +2559,6 @@ model BookingMatchTag {
   @@id([bookingId, tagId])
   @@index([tagId])
   @@map("booking_match_tags")
-}
-
-/// A few questions that send somebody to the right place, `/start/<slug>/` (src/server/routes/routing.ts).
-model RoutingForm {
-  id        Int      @id @default(autoincrement())
-  slug      String   @unique @db.VarChar(60)
-  title     String   @db.VarChar(120)
-  intro     String   @default("") @db.VarChar(1000)
-  /// `DRAFT` or `LIVE`.
-  status    String   @default("DRAFT") @db.VarChar(8)
-  version   Int      @default(1)
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  questions RoutingQuestion[]
-  rules     RoutingRule[]
-  entries   RoutingEntry[]
-
-  @@map("routing_forms")
-}
-
-/// As `invitee_questions`.
-model RoutingQuestion {
-  id             Int     @id @default(autoincrement())
-  formId         Int     @map("form_id")
-  label          String  @db.VarChar(200)
-  kind           String  @default("text") @db.VarChar(12)
-  required       Boolean @default(false)
-  choices        Json    @default("[]") @db.JsonB
-  position       Int     @db.SmallInt
-  showIfPosition Int?    @map("show_if_position") @db.SmallInt
-  showIfAnswer   String? @map("show_if_answer") @db.VarChar(100)
-
-  form RoutingForm @relation(fields: [formId], references: [id], onDelete: Cascade)
-
-  @@unique([formId, position])
-  @@map("routing_questions")
-}
-
-/// Read top to bottom: the first whose `conditions` hold decides; `isLast` = "otherwise". `toKind`: `SERVICE`, `HOST`,
-/// `GROUP`, `LINK` or `MESSAGE`. With tags, only hosts who have every one of them; nobody has: `nobody`.
-model RoutingRule {
-  id              Int     @id @default(autoincrement())
-  formId          Int     @map("form_id")
-  position        Int     @db.SmallInt
-  name            String  @default("") @db.VarChar(60)
-  isLast          Boolean @default(false) @map("is_last")
-  matchAll        Boolean @default(true) @map("match_all")
-  conditions      Json    @default("[]") @db.JsonB
-  toKind          String  @map("to_kind") @db.VarChar(8)
-  toAppointmentId Int?    @map("to_appointment_id")
-  /// `users.id`, no foreign key.
-  toHostId        Int?    @map("to_host_id")
-  toGroupId       Int?    @map("to_group_id")
-  toUrl           String? @map("to_url") @db.VarChar(500)
-  toText          String? @map("to_text") @db.VarChar(500)
-  nobody          String  @default("ANYONE") @db.VarChar(8)
-  nobodyText      String  @default("") @map("nobody_text") @db.VarChar(300)
-
-  form        RoutingForm      @relation(fields: [formId], references: [id], onDelete: Cascade)
-  appointment Appointment?     @relation(fields: [toAppointmentId], references: [id], onDelete: SetNull)
-  group       HostGroup?       @relation(fields: [toGroupId], references: [id], onDelete: SetNull)
-  tags        RoutingRuleTag[]
-  entries     RoutingEntry[]
-
-  @@index([formId, position])
-  @@index([toAppointmentId])
-  @@index([toGroupId])
-  @@map("routing_rules")
-}
-
-model RoutingRuleTag {
-  ruleId Int @map("rule_id")
-  tagId  Int @map("tag_id")
-
-  rule RoutingRule @relation(fields: [ruleId], references: [id], onDelete: Cascade)
-  tag  HostTag     @relation(fields: [tagId], references: [id], onDelete: Restrict)
-
-  @@id([ruleId, tagId])
-  @@index([tagId])
-  @@map("routing_rule_tags")
-}
-
-/// Somebody who answered a routing form. Personal data: kept 90 days (src/server/background.ts), and taken out by erase.
-model RoutingEntry {
-  id            BigInt   @id @default(autoincrement())
-  formId        Int      @map("form_id")
-  /// SHA-256 of what the visitor's browser keeps.
-  tokenHash     String   @unique @map("token_hash") @db.Char(64)
-  /// As `bookings.answers`.
-  answers       Json     @default("[]") @db.JsonB
-  email         String?  @db.VarChar(254)
-  ruleId        Int?     @map("rule_id")
-  ruleName      String   @default("") @map("rule_name") @db.VarChar(60)
-  toKind        String   @map("to_kind") @db.VarChar(8)
-  toLabel       String   @default("") @map("to_label") @db.VarChar(200)
-  appointmentId Int?     @map("appointment_id")
-  tagIds        Int[]    @default([]) @map("tag_ids")
-  nobody        String   @default("ANYONE") @db.VarChar(8)
-  nobodyText    String   @default("") @map("nobody_text") @db.VarChar(300)
-  bookingId     Int?     @map("booking_id")
-  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-
-  form        RoutingForm  @relation(fields: [formId], references: [id], onDelete: Cascade)
-  rule        RoutingRule? @relation(fields: [ruleId], references: [id], onDelete: SetNull)
-  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: SetNull)
-  booking     Booking?     @relation(fields: [bookingId], references: [id], onDelete: SetNull)
-
-  @@index([formId, id])
-  @@index([createdAt])
-  @@map("routing_entries")
 }
 
 /// Something with a date that people sign up for (`/events/<slug>/`, src/server/events.ts): not a service. Once public it takes its host's time.

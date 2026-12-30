@@ -27,10 +27,7 @@ export const scripts: Same<typeof source> = {
   'address.done': 'يستقبل هذا العنوان رسائل الحجوزات',
   'news.done': 'ستصلك أخبارنا عبر البريد الإلكتروني من الآن فصاعدًا',
 
-  'start.tick': 'ضع علامة في هذا المربع للمتابعة.',
-  'start.sending': 'لحظة من فضلك…',
-  'start.failed': 'حدث خطأ ما. حاول مرة أخرى.',
-  'start.found': 'وجدنا المكان المناسب لك. يُفتح في علامة تبويب جديدة.',
+  'event.sending': 'لحظة من فضلك…',
 
   'event.when': '{date}، من {from} إلى {until}',
   'event.days': 'من {date}، {from} إلى {last}، {until}',

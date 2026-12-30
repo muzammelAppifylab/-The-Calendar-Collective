@@ -3841,7 +3841,7 @@ legend > .field-label-row {
   font-size: 0.8rem;
 }
 
-/* ---- Appointments: the Templates and Routing tabs ---- */
+/* ---- Appointments: the tabs ---- */
 .screen-appointments .users-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -3880,81 +3880,6 @@ legend > .field-label-row {
 .match-form .match-table thead th {
   color: var(--muted);
   font-size: 0.8rem;
-}
-
-/* ---- Appointments: the forms that send people to the right place ---- */
-.routing-simple {
-  width: 100%;
-  border-collapse: collapse;
-}
-
-.routing-simple th {
-  padding: 0 var(--space-2) var(--space-1) 0;
-  color: var(--muted);
-  font-size: 0.8rem;
-  font-weight: 400;
-  text-align: left;
-}
-
-.routing-simple td {
-  padding: var(--space-1) var(--space-2) var(--space-1) 0;
-}
-
-.routing-simple td:last-child {
-  width: 1%;
-  padding-inline-end: 0;
-}
-
-.routing-form .routing-conditions {
-  display: grid;
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.routing-form .routing-condition {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-
-.routing-history .match-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.9rem;
-}
-
-.routing-history .match-table caption {
-  margin-bottom: var(--space-2);
-  font-weight: 600;
-  text-align: left;
-}
-
-.routing-history .match-table th,
-.routing-history .match-table td {
-  padding: var(--space-2) var(--space-3) var(--space-2) 0;
-  border-bottom: 1px solid var(--line);
-  font-weight: 400;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.routing-history .match-table thead th {
-  color: var(--muted);
-  font-size: 0.8rem;
-}
-
-.routing-history .routing-answers {
-  display: grid;
-  gap: var(--space-1);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  overflow-wrap: anywhere;
 }
 
 /* Booking settings: the owner's texts still to be written in a language, what they typed under each box. */

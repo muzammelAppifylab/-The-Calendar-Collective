@@ -16,7 +16,7 @@ import {sellingCatalogue} from '../payments/settings';
 import {PERMISSIONS} from '../permissions';
 import {clearAppointmentCaches, durationsOf, lengthPricesOf, loadBookableAppointment, priceSelect} from './appointments';
 import {idOf, invalid, overLimit, tooMany} from './bookings';
-import {canSee} from './pay-links';
+import {canSee} from './sales';
 
 /**
  * Coupons: a code opens a cheaper ready price of a service, which nothing shows without it (docs/API.md, src/server/coupons.ts).

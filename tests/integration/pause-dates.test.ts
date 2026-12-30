@@ -172,19 +172,6 @@ describe.skipIf(!DATABASE_URL)('a pause that ends by itself (integration, real P
     expect([(await items()).length, await closed(), (await buy()).status]).toEqual([1, false, 201]);
   });
 
-  it('a form leads elsewhere while its service is paused', async () => {
-    const id = await service({}, owner);
-    const to = (over: Json) => ({name: '', matchAll: true, conditions: [], to: 'MESSAGE', toId: null, toText: 'We will write.', tags: [], nobody: 'ANYONE', nobodyText: '', ...over});
-    const saved = await owner.post('/site-api/routing', {title: 'Start', slug: 'begin', intro: '', live: true, questions: [{label: 'Topic', kind: 'select', required: true, options: ['Tax', 'Law'], showIf: null}], rules: [to({conditions: [{question: 0, op: 'is', values: ['Tax']}], to: 'SERVICE', toId: id, toText: ''})], last: to({})});
-    expect(saved.status, JSON.stringify(saved.json)).toBe(201);
-    const question = (await db.routingQuestion.findFirstOrThrow({select: {id: true}})).id;
-    const send = async () => ((await guest().post('/site-api/start', {form: 'begin', answers: {[question]: 'Tax'}})).json.answer as Json).to;
-    const choice = async () => ((await owner.get('/site-api/routing/choices')).json.services as Json[])[0];
-    expect([await send(), (await choice())!.paused]).toEqual(['SERVICE', false]);
-    await pause(id, {}, owner);
-    expect([await send(), (await choice())!.paused]).toEqual(['MESSAGE', true]);
-  });
-
   it('staff are told: the overview’s count, New booking, talk now', async () => {
     const id = await service({connectNow: true});
     await service({title: 'Theirs', paused: true}, owner);

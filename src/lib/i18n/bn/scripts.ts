@@ -27,10 +27,7 @@ export const scripts: Same<typeof source> = {
   'address.done': 'এই ঠিকানায় বুকিংয়ের ইমেইল যাবে',
   'news.done': 'এখন থেকে আপনি আমাদের খবর ইমেইলে পাবেন',
 
-  'start.tick': 'এগিয়ে যেতে এই ঘরে টিক দিন।',
-  'start.sending': 'একটু অপেক্ষা করুন…',
-  'start.failed': 'কোনো একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।',
-  'start.found': 'আপনার জন্য সঠিক জায়গাটি পেয়েছি। এটি নতুন ট্যাবে খুলবে।',
+  'event.sending': 'একটু অপেক্ষা করুন…',
 
   'event.when': '{date}, {from} থেকে {until}',
   'event.days': '{date}, {from} থেকে {last}, {until}',

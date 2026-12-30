@@ -23,7 +23,7 @@ import {forgetLinkValues, prefillForm, takeLinkValues, utmOfValues} from './book
 import {type CheckoutResult, openCheckout} from './checkout-session';
 import {ticketParts, timeOf, whenText} from './booking-picker';
 import {openPicker} from './booking-picker-views';
-import {bindMatch, carriedBy, forgetStart, takeStart} from './booking-ask';
+import {bindMatch} from './booking-ask';
 import {bindSteps, forgetStep, keptStep} from './booking-step';
 import {offerReminder, openAgain} from './booking-unfinished';
 import {couponCode} from './coupons';
@@ -70,7 +70,6 @@ export function keepForLater(root: HTMLElement): void {
   const slug = root.dataset.slug ?? '';
   if (root.dataset.link === '1') takeLinkToken(slug);
   takeHeld(slug);
-  takeStart(slug);
   takeLinkValues(slug);
 }
 
@@ -398,7 +397,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   showQuestions();
   form.addEventListener('change', showQuestions);
 
-  // The question that picks who they can meet, above the calendar; and the form they came from, whose answers fill this one in.
+  // The question that picks who they can meet, above the calendar.
   const picking = bindMatch(root, inForm => {
     others = [];
     if (inForm && !details.hidden) return timeGone(t('match.changed'));
@@ -406,14 +405,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     picker?.reload();
   });
   picking.sync(true);
-  const startToken = takeStart(slug);
-  if (startToken) {
-    void carriedBy(startToken, slug, framed).then(values => {
-      prefillForm(form, values);
-      showQuestions();
-      picking.sync();
-    });
-  }
 
   const returnPath = () => {
     const back = new URLSearchParams();
@@ -478,7 +469,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     initialStart: held ? null : initialStart,
     linkToken: () => linkToken,
     match: picking.place,
-    startToken: () => startToken,
     onInitial(slot) {
       if (emailed === null) {
         if (!slot) timeNote(t('cal.gone'));
@@ -541,7 +531,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   }
 
   /** "Repeat": several visits booked in one go. */
-  const repeat = startRepeat(root, slug, () => showLabel(), {match: picking.place, startToken});
+  const repeat = startRepeat(root, slug, () => showLabel(), {match: picking.place});
 
   /* ---- offering several times ---- */
   function setAdding(on: boolean) {
@@ -623,7 +613,7 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     if (hold === held?.token) hold = null;
     if (!holdMin || !mode) return;
     void queueHold(async () => {
-      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, match: picking.place(), ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {}), ...(startToken ? {started: startToken} : {})});
+      const {data} = await post(framed, '/hold', {appointment: slug, start: slot.start, duration: durationInputs.length ? chosenDuration() : null, match: picking.place(), ...choices.body(), hold, ...(linkToken ? {link: linkToken} : {})});
       if (data?.error === 'slot_unavailable' || data?.error === 'no_match' || data?.error === 'membership_ends') {
         hold = null;
         // Chosen another meanwhile, or booked already: nothing to say.
@@ -879,7 +869,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       ...(others.length ? {offers: others.map(o => o.start)} : {}),
       ...(hold ? {hold} : {}),
       ...(form.querySelector<HTMLInputElement>('input[name="news"]')?.checked ? {news: true} : {}),
-      ...(startToken ? {started: startToken} : {}),
       successPath: '/thanks/',
       cancelPath: `/book/${encodeURIComponent(slug)}/`,
     };
@@ -927,7 +916,6 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
       }
       // Booked: what the link filled in was for this time. (Kept for a paid one until it is paid: they may come back.)
       forgetLinkValues(slug);
-      forgetStart(slug);
       const booking = data.booking as ConfirmedBooking;
       confirmed(booking, as === 'guest' ? value('email') : '', typeof data.redirectUrl === 'string' ? data.redirectUrl : null);
       return {ok: true};

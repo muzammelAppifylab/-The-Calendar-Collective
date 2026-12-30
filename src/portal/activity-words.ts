@@ -260,6 +260,7 @@ function words(event: ActivityRow): Line {
       return {who, what: `marked ${booking} as paid at the location`, icon: 'credit-card'};
     case 'booking_not_paid':
       return {who, what: `took back that ${booking} was paid`, icon: 'credit-card'};
+    // Payment links are gone; these lines are history.
     case 'pay_link_created':
       return {who, what: `made ${the('payment link')}`, icon: 'link'};
     case 'pay_link_stopped':
@@ -395,6 +396,7 @@ function words(event: ActivityRow): Line {
       return {who, what: `changed how much ${onSelf ? 'they' : user} can be booked`, icon: 'clock'};
     case 'translation_changed':
       return {who, what: `changed the ${typeof meta.language === 'string' ? `${languageName(meta.language)} ` : ''}words clients read`, icon: 'pencil'};
+    // Question forms are gone; these lines, and the one of their downloads, are history.
     case 'routing_form_created':
       return {who, what: `made ${the('form')}`, icon: 'list'};
     case 'routing_form_changed':

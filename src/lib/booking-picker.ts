@@ -21,7 +21,6 @@ import {weekdaySpan} from './booking-window';
 import {LANG_PARAM, languageOf} from './i18n/languages';
 import {isRtl, languageHeader, pageTag, SLOT, t, withNodes} from './i18n/page';
 import {LINK_HEADER} from './one-off-link';
-import {START_HEADER} from './routing';
 import {siteFetch} from '../platform/browser';
 
 export interface PickerOptions {
@@ -63,9 +62,8 @@ export interface PickerOptions {
   duration?: () => number | null;
   /** More of what the times are for (who joins, …): added to every read. Call `reload()` after it changes. */
   extra?: () => Record<string, string>;
-  /** The place of the answer that picks who the client can meet, and the form they came from (`src/lib/booking-ask.ts`). */
+  /** The place of the answer that picks who the client can meet (`src/lib/booking-ask.ts`). */
   match?: () => number | null;
-  startToken?: () => string | null;
   /**
    * Where the time zone select lives (the booking page's details column: a globe row with
    * an always-visible select). Without it, a "Times in … · change" line sits under the grid.
@@ -299,11 +297,10 @@ export async function readSlots(options: PickerOptions, range: {from: string; to
     if (duration) qs.set('duration', String(duration));
     const match = options.match?.() ?? null;
     if (match !== null) qs.set('match', String(match));
-    const start = options.startToken?.() ?? null;
     if (opening && !options.slotsPath) qs.set('first', '1');
     const link = options.linkToken?.() ?? null;
     const path = options.slotsPath ?? `/site-api/appointments/${encodeURIComponent(options.slug)}/slots`;
-    const res = await siteFetch(`${path}?${qs}`, {headers: {accept: 'application/json', ...languageHeader(), ...(link ? {[LINK_HEADER]: link} : {}), ...(start ? {[START_HEADER]: start} : {})}});
+    const res = await siteFetch(`${path}?${qs}`, {headers: {accept: 'application/json', ...languageHeader(), ...(link ? {[LINK_HEADER]: link} : {})}});
     if (!res.ok) return null;
     const answer = (await res.json()) as SlotsAnswer;
     applyTag(options.root, answer.tag);

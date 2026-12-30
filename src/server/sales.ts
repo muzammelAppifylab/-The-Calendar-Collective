@@ -4,9 +4,8 @@ import {kickTicketEmails} from './event-notices';
 import {dropSignUp, lockSignUp, paySeats} from './events';
 
 /**
- * Money for something else than a booking: a payment link (`pay_links`), a package of visits (`packages`) or tickets of an
- * event (`event_signups`). One `sales`
- * row per payment, made by OUR server with the catalogue's price before the buyer pays (src/server/sale-checkout.ts), and
+ * Money for something else than a booking: a package of visits (`packages`) or tickets of an event (`event_signups`).
+ * One `sales` row per payment, made by OUR server with the catalogue's price before the buyer pays (src/server/sale-checkout.ts), and
  * settled here whoever took the money: the built-in checkout (`checkout_id` = `pcs_…`) or the owner's own provider
  * (`ppc_<provider_checkouts.id>`).
  *
@@ -26,7 +25,6 @@ export interface Paid {
 type SaleRow = {
   id: number;
   kind: string;
-  pay_link_id: number | null;
   package_id: number | null;
   event_signup_id: number | null;
   user_id: number | null;
@@ -39,8 +37,7 @@ type SaleRow = {
 };
 
 /**
- * This payment came through. A link for one payment that somebody else paid meanwhile, or a second payment of the same
- * sale, is kept and marked "Refund owed": money is never ignored. A payment after the link ran out or was stopped counts.
+ * This payment came through. A second payment of the same sale is kept and marked "Refund owed": money is never ignored.
  */
 export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
   const named = paid.saleId ?? null;
@@ -48,14 +45,12 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
     where: {OR: [{checkoutId: paid.checkoutId}, ...(named ? [{id: named}] : [])]},
     // The one with this checkout first, when a lost write left two.
     orderBy: {checkoutId: {sort: 'asc', nulls: 'last'}},
-    select: {id: true, payLinkId: true, eventSignupId: true},
+    select: {id: true, eventSignupId: true},
   });
   if (!found) return;
   await db.$transaction(async tx => {
     // Tickets: the event's row and the sign-up's first (events.ts).
     const seats = found.eventSignupId ? await lockSignUp(tx, found.eventSignupId) : null;
-    // The link's row first, then the sale's: everybody takes them in this order.
-    const link = found.payLinkId ? (await tx.$queryRaw<{reusable: boolean}[]>`SELECT "reusable" FROM "pay_links" WHERE "id" = ${found.payLinkId} FOR UPDATE`)[0] : undefined;
     const [sale] = await tx.$queryRaw<SaleRow[]>`SELECT * FROM "sales" WHERE "id" = ${found.id} FOR UPDATE`;
     if (!sale) return;
     const settled = sale.status === 'PAID' || sale.status === 'REFUNDED';
@@ -63,21 +58,17 @@ export async function settleSale(db: PrismaClient, paid: Paid): Promise<void> {
     const values = {amountMinor: paid.amountMinor, currency: paid.currency, status: 'PAID', paidAt: new Date()};
     if (settled) {
       await tx.sale.createMany({
-        data: [{...values, kind: sale.kind, payLinkId: sale.pay_link_id, packageId: sale.package_id, eventSignupId: sale.event_signup_id, userId: sale.user_id, email: sale.erased_at ? null : (paid.email ?? null), title: sale.title, priceKey: sale.price_key, gateway: sale.gateway, checkoutId: paid.checkoutId, needsRefund: true}],
+        data: [{...values, kind: sale.kind, packageId: sale.package_id, eventSignupId: sale.event_signup_id, userId: sale.user_id, email: sale.erased_at ? null : (paid.email ?? null), title: sale.title, priceKey: sale.price_key, gateway: sale.gateway, checkoutId: paid.checkoutId, needsRefund: true}],
         skipDuplicates: true,
       });
       return;
     }
-    const twice =
-      link && !link.reusable
-        ? (await tx.sale.count({where: {payLinkId: sale.pay_link_id, status: {in: ['PAID', 'REFUNDED']}, id: {not: sale.id}}})) > 0
-        : false;
     // A package belongs to an account: one erased while it was being paid has nobody to give the visits to.
     const nobody = sale.kind === 'PACKAGE' && sale.user_id === null;
     const noSeats = seats ? await paySeats(tx, seats) : false;
     await tx.$executeRaw`
       UPDATE "sales" SET "status" = 'PAID', "paid_at" = now(), "checkout_id" = ${paid.checkoutId}, "amount_minor" = ${paid.amountMinor}, "currency" = ${paid.currency},
-        "email" = CASE WHEN "erased_at" IS NULL THEN COALESCE("email", ${paid.email?.toLowerCase() ?? null}) END, "needs_refund" = ${twice || nobody || noSeats}, "updated_at" = now()
+        "email" = CASE WHEN "erased_at" IS NULL THEN COALESCE("email", ${paid.email?.toLowerCase() ?? null}) END, "needs_refund" = ${nobody || noSeats}, "updated_at" = now()
       WHERE "id" = ${sale.id}`;
     if (sale.kind === 'PACKAGE' && !nobody) {
       await tx.$executeRaw`

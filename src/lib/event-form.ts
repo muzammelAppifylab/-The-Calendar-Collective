@@ -78,7 +78,7 @@ export function bindEventForm(form: HTMLFormElement): void {
   const guest = form.elements.namedItem('email') !== null;
   bindForm(form, {
     rules: {kindId: [value => (value ? null : t('event.choose'))], ...(guest ? {name: [rules.required(t('form.name')), rules.maxLength(80, t('form.max', {max: 80}))], email: [rules.required(t('form.emailNeeded')), rules.email(t('form.email')), rules.maxLength(254, t('form.max', {max: 254}))]} : {})},
-    pendingLabel: t('start.sending'),
+    pendingLabel: t('event.sending'),
     submit: async values => {
       const body = {kindId: Number(values.kindId), quantity: Number(values.quantity ?? 1), ...(guest ? {name: values.name, email: values.email} : {})};
       const attempt = ['event', slug, body];

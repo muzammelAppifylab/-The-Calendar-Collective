@@ -262,7 +262,7 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     const gone = (await people(e, '?show=cancelled'))[0]!;
     expect(gone).toMatchObject({refund: 'owed', reason: 'staff'});
     expect((await guest().get(t.api)).json).toMatchObject({status: 'CANCELLED', reason: 'staff', refund: 'owed'});
-    expect((await owner.post(`/site-api/pay-links/sales/${gone.owed[0]}/refunded`)).status).toBe(200);
+    expect((await owner.post(`/site-api/sales/${gone.owed[0]}/refunded`)).status).toBe(200);
     expect((await guest().get(t.api)).json).toMatchObject({refund: 'sent'});
     // The seat is anybody's again.
     await signUp(e, 'Ben');
@@ -290,7 +290,7 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     const sale = await db.sale.findUniqueOrThrow({where: {checkoutId: ben.checkout}, select: {id: true, eventSignupId: true, priceKey: true}});
     // He paid twice: the second one goes back, his ticket stays.
     const second = await db.sale.create({data: {kind: 'EVENT', eventSignupId: sale.eventSignupId, title: 'Autumn talk', priceKey: sale.priceKey, amountMinor: 2000, currency: 'GBP', status: 'PAID', paidAt: new Date(), needsRefund: true, checkoutId: 'pcs_second00001'}, select: {id: true}});
-    const mark = (id: number) => owner.post(`/site-api/pay-links/sales/${id}/refunded`);
+    const mark = (id: number) => owner.post(`/site-api/sales/${id}/refunded`);
     expect((await mark(second.id)).status).toBe(200);
     expect(await own(ben)).toMatchObject({status: 'CONFIRMED', refund: 'sent'});
     expect([(await mark(sale.id)).status, (await mark(sale.id)).status]).toEqual([200, 200]);
@@ -551,5 +551,22 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
     expect((await erase()).status).toBe(200);
     expect(JSON.stringify([await db.eventSignup.findMany(), await db.sale.findMany()])).not.toMatch(/maria/i);
     expect((await erase()).status).toBe(404);
+  });
+
+  // Payment links are gone; a site that took money with them kept the table (migration remove_payment_links).
+  it('an erased address leaves the old payment links of a site that kept them', async () => {
+    const e = await make({kinds: [seat({name: 'Free'})]});
+    await signUp(e, 'Maria');
+    const [maria] = await people(e);
+    const email = (await db.eventSignup.findFirstOrThrow({select: {email: true}})).email;
+    await db.event.update({where: {id: e.id}, data: {startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000)}});
+    await db.$executeRaw`CREATE TABLE "pay_links" ("email" VARCHAR(254), "updated_at" TIMESTAMPTZ(3))`;
+    try {
+      await db.$executeRaw`INSERT INTO "pay_links" ("email") VALUES (${email}), ('other@example.test')`;
+      expect((await owner.post(`/site-api/contacts/t${maria!.id}/erase`, {})).status).toBe(200);
+      expect(await db.$queryRaw`SELECT "email" FROM "pay_links" ORDER BY "email"`).toEqual([{email: 'other@example.test'}, {email: null}]);
+    } finally {
+      await db.$executeRaw`DROP TABLE "pay_links"`;
+    }
   });
 });

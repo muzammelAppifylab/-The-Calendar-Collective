@@ -21,7 +21,6 @@ import {ownTextRoutes} from './routes/own-texts';
 import {memberBookingRoutes} from './routes/member-booking';
 import {packageRoutes} from './routes/packages';
 import {couponRoutes} from './routes/coupons';
-import {payLinkRoutes, payRoutes} from './routes/pay-links';
 import {ratingRoutes} from './routes/ratings';
 import {connectRoutes} from './routes/connect';
 import {realtimeRoutes} from './routes/realtime';
@@ -61,12 +60,11 @@ import {oneOffLinkRoutes} from './routes/one-off-links';
 import {oneOffMeetingRoutes} from './routes/one-off-meetings';
 import {roleAccessRoutes} from './routes/role-access';
 import {roomRoutes} from './routes/rooms';
-import {routingRoutes} from './routes/routing';
+import {saleRoutes} from './routes/sales';
 import {scheduleHolidayRoutes} from './routes/schedule-holidays';
 import {scheduleRoutes} from './routes/schedules';
 import {serviceRoutes} from './routes/services';
 import {siteRoutes} from './routes/site';
-import {startRoutes} from './routes/start';
 import {timeOffRoutes} from './routes/time-off';
 import {comboRoutes} from './routes/combos';
 import {repeatRoutes} from './routes/repeat';
@@ -111,7 +109,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   *    /packages/...          prepaid visits                       routes/packages.ts
  *   *    /text-reminders  texts beside the reminder emails     routes/text-reminders.ts
  *   *    /coupons/...   codes that open a cheaper price         routes/coupons.ts
- *   *    /pay/..., /pay-links/...  payment links                 routes/pay-links.ts
+ *   *    /sales/...     what a package can cost, refunds marked  routes/sales.ts
  *   *    /events/...    events, sign-up, a ticket's own page     routes/events.ts; staff: /events/admin/... routes/event-admin.ts
  *   POST /embed-bookings book inside another website's frame     routes/embed-bookings.ts
  *   *    /blocked-clients who may not book online                routes/blocked-clients.ts
@@ -141,7 +139,7 @@ import {webhookRoutes} from './routes/webhooks';
  * with its own authentication).
  */
 /** A path safe to log: a manage link's token (`/bookings/by-token/<token>/…`) never reaches a log. */
-export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|news|pay|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
+export const redactPath = (path: string) => path.replace(/(\/(?:by-token|by-link|coming|confirm|connect|news|poll|rate|room-invite|ticket|waiting)\/)[^/]+/g, '$1[token]');
 
 export const app = new Hono()
   .basePath('/site-api')
@@ -224,8 +222,7 @@ export const app = new Hono()
   .route('/memberships', membershipRoutes)
   .route('/payments', providerAdminRoutes)
   .route('/provider-checkout', providerCheckoutRoutes)
-  .route('/pay', payRoutes)
-  .route('/pay-links', payLinkRoutes)
+  .route('/sales', saleRoutes)
   .route('/member-booking', memberBookingRoutes)
   .route('/packages', packageRoutes)
   .route('/coupons', couponRoutes)
@@ -255,8 +252,6 @@ export const app = new Hono()
   .route('/groups', groupRoutes)
   .route('/templates', managedRoutes)
   .route('/host-tags', hostTagRoutes)
-  .route('/routing', routingRoutes)
-  .route('/start', startRoutes)
   .route('/services', serviceRoutes)
   .route('/own-texts', ownTextRoutes)
   .route('/automations', automationRoutes)

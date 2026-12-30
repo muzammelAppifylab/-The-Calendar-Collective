@@ -26,7 +26,7 @@ import {clearAddresses, questionOf, questionSelect} from './appointments';
  *   GET    /site-api/host-tags/people      who can have one
  *   POST   /site-api/host-tags             {kind, name, people}
  *   PUT    /site-api/host-tags/:id         the same, whole
- *   DELETE /site-api/host-tags/:id         refused while a routing form asks for it
+ *   DELETE /site-api/host-tags/:id         gone from whoever had it
  *   GET    /site-api/host-tags/match/:id   how service :id matches, and what it could match by
  *   POST   /site-api/host-tags/match/:id/ask {kind}: makes the question from the list ("Which language…?"), and matches by it
  *   PUT    /site-api/host-tags/match/:id   {match: {questionId, kind, nobody, text} | null}
@@ -291,14 +291,8 @@ export const hostTagRoutes = new Hono()
     const db = c.var.db;
     const id = idOf(c.req.param('id'));
     if (!id) return noTag(c);
-    try {
-      const {count} = await db.hostTag.deleteMany({where: {id}});
-      if (!count) return noTag(c);
-    } catch (error) {
-      // P2003: a rule of a routing form asks for it (Restrict); without it, the rule would send everybody to anybody.
-      if ((error as {code?: unknown} | null)?.code === 'P2003') return c.json(problem('tag_in_use', 'A form’s rules use this. Take it out of those rules first, then delete it.'), 409);
-      throw error;
-    }
+    const {count} = await db.hostTag.deleteMany({where: {id}});
+    if (!count) return noTag(c);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'host_tag_deleted', target: ['host_tag', id]});
     return c.json({ok: true});
   });

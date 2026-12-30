@@ -1,4 +1,5 @@
 import type {Context} from 'hono';
+import {validator} from 'hono/validator';
 
 import type {PriceOption} from '../lib/booking';
 import type {SaleStatus} from '../lib/sales';
@@ -30,6 +31,12 @@ export interface Way {
   /** How many of it (an event's tickets); everything else is one. */
   quantity: number;
 }
+
+/** `{gateway?}`: the way to pay, where the buyer picked one. */
+export const gatewayBody = validator('json', value => {
+  const gateway = (value as {gateway?: unknown} | null)?.gateway;
+  return {gateway: typeof gateway === 'string' && /^[a-z0-9_-]{1,40}$/.test(gateway) ? gateway : null};
+});
 
 /** What `priceKey` costs now and how it is paid, or the answer that stops it (choose a way to pay, not for sale). */
 export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, chosen: string | null, quantity = 1): Promise<Way | Response> {
@@ -66,37 +73,35 @@ export async function wayToPay(c: Context, db: PrismaClient, priceKey: string, c
 /** Ezypay charges a price once: it can't be told "three of these". */
 export const maxPerSale = (provider: string | null | undefined) => (provider === 'ezypay' ? 1 : 99);
 
-type Target = {payLinkId: number} | {packageId: number; userId: number} | {eventSignupId: number; userId: number | null};
-const targetOf = (t: Target) => ('payLinkId' in t ? {payLinkId: t.payLinkId} : 'packageId' in t ? {packageId: t.packageId, userId: t.userId} : {eventSignupId: t.eventSignupId, userId: t.userId});
+type Target = {packageId: number; userId: number} | {eventSignupId: number; userId: number | null};
+const targetOf = (t: Target) => ('packageId' in t ? {packageId: t.packageId, userId: t.userId} : {eventSignupId: t.eventSignupId, userId: t.userId});
 
 /**
  * The sale of this attempt, in the caller's transaction and behind the caller's lock: the one still open for the same
- * price and way to pay (a second click, the page opened again), else a new one. `fresh`: always a new one.
+ * price and way to pay (a second click, the page opened again), else a new one.
  */
-export async function takeSale(tx: Prisma.TransactionClient, target: Target, way: Way, o: {title: string; email: string | null; fresh?: boolean}): Promise<number> {
+export async function takeSale(tx: Prisma.TransactionClient, target: Target, way: Way, o: {title: string; email: string | null}): Promise<number> {
   const {price, own, gateway} = way;
   const amountMinor = price.amountCents * way.quantity;
-  if (!o.fresh) {
-    const open = await tx.sale.findFirst({
-      where: {
-        ...targetOf(target), status: 'OPEN', priceKey: price.key, amountMinor, currency: price.currency, gateway, createdAt: {gt: new Date(Date.now() - REUSE_MS)},
-        ...(own ? {providerCheckouts: {some: {status: 'open', priceId: own.id}}} : {providerCheckouts: {none: {}}}),
-      },
-      orderBy: {id: 'desc'},
-      select: {id: true},
-    });
-    if (open) return open.id;
-  }
+  const open = await tx.sale.findFirst({
+    where: {
+      ...targetOf(target), status: 'OPEN', priceKey: price.key, amountMinor, currency: price.currency, gateway, createdAt: {gt: new Date(Date.now() - REUSE_MS)},
+      ...(own ? {providerCheckouts: {some: {status: 'open', priceId: own.id}}} : {providerCheckouts: {none: {}}}),
+    },
+    orderBy: {id: 'desc'},
+    select: {id: true},
+  });
+  if (open) return open.id;
   const sale = await tx.sale.create({
     data: {
-      ...targetOf(target), kind: 'payLinkId' in target ? 'LINK' : 'packageId' in target ? 'PACKAGE' : 'EVENT', title: o.title, email: o.email, priceKey: price.key, amountMinor, currency: price.currency, gateway,
+      ...targetOf(target), kind: 'packageId' in target ? 'PACKAGE' : 'EVENT', title: o.title, email: o.email, priceKey: price.key, amountMinor, currency: price.currency, gateway,
     },
     select: {id: true},
   });
   // At the owner's own provider: its checkout row with it, so a payment always finds its sale.
   if (own) {
     const row = await tx.providerCheckout.create({
-      data: {saleId: sale.id, userId: 'userId' in target ? target.userId : null, priceId: own.id, provider: own.provider, mode: own.mode},
+      data: {saleId: sale.id, userId: target.userId, priceId: own.id, provider: own.provider, mode: own.mode},
       select: {id: true},
     });
     await tx.sale.update({where: {id: sale.id}, data: {checkoutId: bookingCheckoutId(row.id)}, select: {id: true}});

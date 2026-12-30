@@ -7,9 +7,10 @@ import {english} from './client-language';
 import type {LiveAppointment} from './routes/appointments';
 
 /**
- * A service whose hosts take turns and that matches its clients to its hosts by tags (`host_tags`): the answer to one of its questions, or
- * what a routing form's rule asks for, leaves only the hosts who have every tag (a fixed host always joins). Decided here, on the server, for the times
- * shown, a time kept, a booking, a request approved and a move by the client. Who has a tag is read fresh each time.
+ * A service whose hosts take turns and that matches its clients to its hosts by tags (`host_tags`): the answer to one of its
+ * questions leaves only the hosts who have that tag (a fixed host always joins). Decided here, on the
+ * server, for the times shown, a time kept, a booking, a request approved and a move by the client. Who has a tag is read fresh
+ * each time.
  * The pool is narrowed BEFORE the usual round robin, whose locks, order and counts stay as they are.
  */
 
@@ -39,13 +40,6 @@ export function matchOf(
 /** The hosts one is picked from (`rotatingOf`, which this file can't read: services read it). Pure. */
 const turnsOf = (a: LiveAppointment) => (a.pool ?? []).filter(p => a.assignment === 'ROUND_ROBIN' || !p.fixed);
 
-/** What a routing form asked of the hosts. */
-export interface RoutedAsk {
-  tags: number[];
-  nobody: Nobody;
-  text: string;
-}
-
 /** `tags`: kept with the booking, so a later move asks for them again. */
 export type Narrowed = {a: LiveAppointment; tags: number[]} | {nobody: string};
 
@@ -58,23 +52,21 @@ export function matchAnswer(a: LiveAppointment, answers: readonly {questionId: n
 export const matchOption = (a: LiveAppointment, place: number | null): string | null => (a.match && place !== null ? (a.match.options[place] ?? null) : null);
 
 /**
- * `a` with only the hosts who have every tag asked for. No query for a service that matches nothing. An answer no tag is
- * named after asks for nothing ("I don't mind"). Nobody has them all: everybody, or the owner's message.
+ * `a` with only the hosts who have the tag asked for. No query for a service that matches nothing. An answer no tag is
+ * named after asks for nothing ("I don't mind"). Nobody has it: everybody, or the owner's message.
  */
-export async function narrow(db: Raw, a: LiveAppointment, answer: string | null, routed: RoutedAsk | null = null, t: Say = english): Promise<Narrowed> {
+export async function narrow(db: Raw, a: LiveAppointment, answer: string | null, t: Say = english): Promise<Narrowed> {
   const pooled = a.pool ?? [];
-  if (!isRotating(a.assignment) || (!answer && !routed?.tags.length)) return {a, tags: []};
+  if (!isRotating(a.assignment) || !answer) return {a, tags: []};
   const rows = await db.$queryRaw<{id: number; hosts: number[] | null}[]>`
     SELECT t."id", ARRAY(SELECT p."user_id" FROM "host_tag_people" p WHERE p."tag_id" = t."id" AND p."user_id" = ANY(${pooled.map(p => p.userId)}::int[])) AS "hosts"
     FROM "host_tags" t
-    WHERE t."id" = ANY(${routed?.tags ?? []}::int[])
-      OR (lower(t."kind") = lower(${(answer && a.match?.kind) || ''}::text) AND lower(t."name") = lower(${answer ?? ''}::text))`;
+    WHERE lower(t."kind") = lower(${a.match?.kind ?? ''}::text) AND lower(t."name") = lower(${answer}::text)`;
   if (!rows.length) return {a, tags: []};
   const turns = turnsOf(a).filter(p => rows.every(r => r.hosts?.includes(p.userId)));
   const pool = pooled.filter(p => turns.includes(p) || !turnsOf(a).includes(p));
   if (turns.length) return {a: {...a, pool}, tags: rows.map(r => r.id)};
-  const said = a.match?.nobody === 'MESSAGE' && answer ? ownText(a.texts, 'matchText', t.lang) || a.match.text : routed?.nobody === 'MESSAGE' ? routed.text : null;
-  return said === null ? {a, tags: []} : {nobody: said || t('err.nobody')};
+  return a.match?.nobody === 'MESSAGE' ? {nobody: ownText(a.texts, 'matchText', t.lang) || a.match.text || t('err.nobody')} : {a, tags: []};
 }
 
 /** What was asked of the hosts of a booking just made, in its transaction. A tag deleted meanwhile is left out. */

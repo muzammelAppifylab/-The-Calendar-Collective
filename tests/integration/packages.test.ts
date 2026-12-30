@@ -240,11 +240,29 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await left(pack)).toBe(0);
     await correct({visits: 2});
     const {payment} = await detail(pack);
-    expect((await owner.post(`/site-api/pay-links/sales/${payment.id}/refunded`)).status).toBe(200);
+    expect((await owner.post(`/site-api/sales/${payment.id}/refunded`)).status).toBe(200);
+    // Pressed twice: the same answer, once in the activity.
+    expect((await owner.post(`/site-api/sales/${payment.id}/refunded`)).status).toBe(200);
+    expect(await db.auditEvent.count({where: {action: 'sale_refunded'}})).toBe(1);
     expect(await left(pack)).toBe(0);
     expect((await detail(pack)).bought.state).toBe('refunded');
     expect((await correct({})).status).toBe(409);
     expect((await book(pack, {start: slot(18)})).json.message).toContain('was refunded');
+  });
+
+  it('prices and refunds are for who may see or change payments', async () => {
+    const {payment} = await detail(await bought());
+    const refund = `/site-api/sales/${payment.id}/refunded`;
+    const viewer = await signedIn(app, 'viewer@example.test', undefined, '203.0.113.6');
+    const role = await db.role.create({data: {slug: 'viewer', name: 'Viewer'}, select: {id: true}});
+    const {id: permissionId} = await db.permission.findUniqueOrThrow({where: {codename: 'site:payments:view'}, select: {id: true}});
+    await db.rolePermission.create({data: {roleId: role.id, permissionId}});
+    await db.userRole.create({data: {userId: await userId('viewer@example.test'), roleId: role.id}});
+    const guest = new Browser(app, '198.51.100.9');
+    expect([(await guest.get('/site-api/sales/prices')).status, (await member.get('/site-api/sales/prices')).status, (await viewer.get('/site-api/sales/prices')).status]).toEqual([401, 403, 200]);
+    expect([(await guest.post(refund)).status, (await member.post(refund)).status, (await viewer.post(refund)).status]).toEqual([401, 403, 403]);
+    expect((await owner.post('/site-api/sales/999999/refunded')).status).toBe(404);
+    expect(await db.sale.findMany({select: {status: true}})).toEqual([{status: 'PAID'}]);
   });
 
   it('refunded at the provider: the same, and a visit cancelled later doesn’t bring it back', async () => {

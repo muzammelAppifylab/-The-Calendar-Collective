@@ -43,7 +43,7 @@ if (!event) {
 }
 Astro.response.headers.set('Cache-Control', 'private, no-store');
 
-const language = pageLanguage(Astro.request, own, null, ['form', 'start.sending', 'event']);
+const language = pageLanguage(Astro.request, own, null, ['form', 'event']);
 const {t} = language;
 const when = event ? t('when.zone', {when: eventWhen(event.startsAt, event.endsAt, event.timezone, t), zone: zoneText(event.timezone, t)}) : '';
 /** The programme by day, when it has more than one. */

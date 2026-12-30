@@ -27,10 +27,7 @@ export const scripts: Same<typeof source> = {
   'address.done': 'Dit adres krijgt e-mails over boekingen',
   'news.done': 'U krijgt ons nieuws voortaan per e-mail',
 
-  'start.tick': 'Vink dit vakje aan om verder te gaan.',
-  'start.sending': 'Een ogenblik…',
-  'start.failed': 'Er ging iets mis. Probeer het opnieuw.',
-  'start.found': 'We hebben de juiste plek voor u gevonden. Die wordt in een nieuw tabblad geopend.',
+  'event.sending': 'Een ogenblik…',
 
   'event.when': '{date}, {from} tot {until}',
   'event.days': '{date} om {from} tot {last} om {until}',

@@ -12,7 +12,7 @@ import {enqueueFrom} from './effects';
  * is deleted, for somebody who never booked too.
  * The bookings themselves stay (time, service, host, status, what was paid) so the numbers still add up.
  *
- * What they paid for links, packages and tickets (`sales`) keeps its amount and loses the person; what they wrote about a visit goes.
+ * What they paid for packages and tickets (`sales`) keeps its amount and loses the person; what they wrote about a visit goes.
  *
  * Asked for from their contact, or from their row among the people of an event (`t<sign-up>`): somebody who only ever got a
  * ticket isn't in Contacts.
@@ -78,14 +78,11 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
         UPDATE "event_signups" SET "name" = 'Erased client', "email" = NULL, "user_id" = NULL, "locale" = NULL, "tell" = NULL, "tell_at" = NULL, "erased_at" = now(), "updated_at" = now()
         WHERE "id" = ANY(${tickets.map(t => t.id)}::int[])
       ),
-      pl AS (UPDATE "pay_links" SET "email" = NULL, "updated_at" = now() WHERE "email" = ANY(${emails}::text[])),
       pc AS (UPDATE "provider_checkouts" SET "user_id" = NULL WHERE "sale_id" = ANY(${saleIds}::int[])),
       cp AS (UPDATE "client_packages" SET "user_id" = NULL, "updated_at" = now() WHERE "id" = ANY(${packages}::int[])),
       pe AS (UPDATE "package_entries" SET "note" = NULL WHERE "client_package_id" = ANY(${packages}::int[]) AND "note" IS NOT NULL),
       rt AS (UPDATE "booking_ratings" SET "comment" = '', "updated_at" = now() WHERE "booking_id" = ANY(${ids}::int[])),
       g AS (DELETE FROM "booking_guests" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
-      -- What they answered on the way to a booking (or to none).
-      re AS (DELETE FROM "routing_entries" WHERE "booking_id" = ANY(${ids}::int[]) OR "email" = ANY(${emails}::text[])),
       d AS (
         DELETE FROM "webhook_deliveries"
         WHERE "subscription_id" IN (SELECT "id" FROM "webhook_subscriptions") AND "booking_id" = ANY(${ids}::int[])
@@ -114,6 +111,9 @@ export async function eraseClient(db: PrismaClient, handle: EraseHandle): Promis
         "location_value" = CASE WHEN "location_kind" = 'PHONE_INVITEE' THEN '' ELSE "location_value" END,
         "attending_at" = NULL, "membership_use_id" = NULL, "text_phone" = NULL, "text_yes_at" = NULL, "erased_at" = now(), "updated_at" = now()
       WHERE "id" = ANY(${ids}::int[])`;
+    // A site that took money with the old payment links kept them (migration remove_payment_links), addresses too.
+    const [kept] = await tx.$queryRaw<{there: boolean}[]>`SELECT to_regclass('pay_links') IS NOT NULL AS "there"`;
+    if (kept?.there) await tx.$executeRaw`UPDATE "pay_links" SET "email" = NULL, "updated_at" = now() WHERE "email" = ANY(${emails}::text[])`;
     return {done: ids.length};
   });
 }

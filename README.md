@@ -9,19 +9,19 @@ It is a template for EzyStudio, built to match Calendly and Cal.com.
 
 ## Where we are
 
-*29 December 2026*
+*30 December 2026*
 
-**111 of the 147 features we found in Calendly and Cal.com are built.** 23 were here before, and 88 are new.
+**108 of the 147 features we found in Calendly and Cal.com are built.** 23 were here before, and 85 are new.
 Two more work in part: Zapier and the Calendly import. On top of those come [17 more options](#new-17-more-options), added
 after comparing with EzyCourse.
 
 | | Features |
 | --- | --- |
-| 🟩 Built | **111** |
+| 🟩 Built | **108** |
 | 🟪 Phone app: a paid EzyStudio add-on, made separately | 1 |
 | 🟨 Needs the owner's account at another company (Zoom, WhatsApp and more) | 14 |
 | 🟥 Needs work in EzyStudio first (one-click Google and Outlook calendars, refunds and more) | 17 |
-| ⬜ Left out: not a fit | 4 |
+| ⬜ Left out: not a fit | 7 |
 
 The automatic tests pass. **It has not run on a real site yet:** a real payment, email, online meeting and
 Google calendar still need a try.
@@ -42,13 +42,13 @@ One square is one feature.
 | [Time and calendars](#time-and-calendars) | 17 of 22 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟥🟥🟥🟥 |
 | [Online meetings](#online-meetings) | 2 of 8 | 🟩🟩🟨🟨🟥🟥🟥🟥 |
 | [Emails and messages](#emails-and-messages) | 13 of 15 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩🟨🟥 |
-| [Payments](#payments) | 6 of 10 | 🟩🟩🟩🟩🟩🟩🟥🟥🟥🟥 |
-| [Teams and routing](#teams-and-routing) | 7 of 8 | 🟩🟩🟩🟩🟩🟩🟩🟨 |
+| [Payments](#payments) | 5 of 10 | 🟩🟩🟩🟩🟩🟥🟥🟥🟥⬜ |
+| [Teams and routing](#teams-and-routing) | 5 of 8 | 🟩🟩🟩🟩🟩🟨⬜⬜ |
 | [Contacts and reports](#contacts-and-reports) | 7 of 10 | 🟩🟩🟩🟩🟩🟩🟩🟨🟨🟥 |
 | [Connections and AI](#connections-and-ai) | 3 of 9 | 🟩🟩🟩🟨🟨🟨🟨🟨🟨 |
 | [Staff, sign-in and privacy](#staff-sign-in-and-privacy) | 6 of 10 | 🟩🟩🟩🟩🟩🟩🟥🟥🟥⬜ |
 | [Apps](#apps) | 0 of 4 | 🟪⬜⬜⬜ |
-| **All** | **111 of 147** | |
+| **All** | **108 of 147** | |
 
 ## What a business can do
 
@@ -56,8 +56,8 @@ One square is one feature.
 | --- | --- |
 | **Take bookings** | One-to-one, group, team and repeating bookings, events with tickets, polls and waiting lists |
 | **Give each host a page** | One link with their photo, words and services, in their own colours and borders |
-| **Get paid** | Paid bookings, coupons, packages of visits, payment links, or pay at the location |
-| **Run a team** | Team pages, group admins, shared bookings, and forms that send each client to the right person |
+| **Get paid** | Paid bookings, coupons, packages of visits, or pay at the location |
+| **Run a team** | Team pages, group admins, shared bookings, and hosts matched to each client by skill or language |
 | **Control time** | Holidays, time off, travel, booking limits, and several calendars per host |
 | **Keep clients** | Contacts, companies, deals, reminders by email and text, automatic messages and ratings |
 | **Work worldwide** | Booking pages and client emails in nine languages, in each client's time zone |
@@ -117,9 +117,9 @@ Good to know:
 | **Overview** | See what needs an answer, what is next, and a set-up list you can hide |
 | **Bookings** | A list by tab (upcoming, requests, unpaid, past, cancelled) or a calendar. Click a booking to see it, move it or cancel it |
 | **Contacts** | Clients and companies |
-| **Payments** | Who takes the payment, payment links, packages and coupons |
+| **Payments** | Who takes the payment, packages and coupons |
 | **Analytics** | Bookings, cancellations, no-shows, busy times and ratings |
-| **Appointments** | Services, events, templates, question forms and meeting polls |
+| **Appointments** | Services, events, templates and meeting polls |
 | **Availability** | Working hours, time off and connected calendars |
 | **Emails** | Every email a booking sends, in the order it happens. Turn some off, or add your own |
 | **Your page** | One public page for each host |
@@ -265,7 +265,7 @@ Everything marked ✅ is built, and still needs a try on a real site. 🟡 Partl
 | # | Feature | In our template | EzyStudio supports it | To do |
 | --- | --- | --- | --- | --- |
 | 97 | Pay without making an account | ✅ Yes | ✅ Yes | – |
-| 98 | Payment links for other work | ✅ Yes | ✅ Yes | – |
+| 98 | Payment links for other work | ➖ Left out | – | Nothing. This is for appointments, not other sales |
 | 99 | Packages of prepaid sessions | ✅ Yes | ✅ Yes | – |
 | 100 | A price for each length | ✅ Yes | ✅ Yes | – |
 | 101 | "Pay at the location" | ✅ Yes | ✅ Yes | – |
@@ -279,13 +279,13 @@ Everything marked ✅ is built, and still needs a try on a real site. 🟡 Partl
 
 | # | Feature | In our template | EzyStudio supports it | To do |
 | --- | --- | --- | --- | --- |
-| 107 | Routing forms | ✅ Yes | ✅ Yes | – |
+| 107 | Routing forms | ➖ Left out | – | Nothing. A service can match clients to hosts itself (112) |
 | 108 | Managed events: an admin template with locked parts | ✅ Yes | ✅ Yes | – |
 | 109 | Groups with their own admins | ✅ Yes | ✅ Yes | – |
 | 110 | Team page | ✅ Yes | ✅ Yes | – |
 | 111 | Give one host more bookings than another, by percent | ✅ Yes | ✅ Yes | – |
 | 112 | Match a client to staff by skill or language | ✅ Yes | ✅ Yes | – |
-| 113 | Routing checks and history | ✅ Yes | ✅ Yes | – |
+| 113 | Routing checks and history | ➖ Left out | – | Nothing. Part of routing forms (107) |
 | 114 | Route by HubSpot or Salesforce owner | ❌ No | 🔑 Allowed, with the owner's account | Connect HubSpot or Salesforce first, then this |
 
 ### Contacts and reports

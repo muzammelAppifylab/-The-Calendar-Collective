@@ -1,14 +1,12 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {START_HEADER} from '../../lib/routing';
 import {isEvery, SERIES_LIMITS} from '../../lib/series';
 import {problem, withDb} from '../../platform/guards';
 import {checkRepeat, parseStarts, repeatMax, repeatStarts} from '../booking-sets';
 import {answerIn} from '../client-language';
 import {matchOption, narrow} from '../match';
 import {bookingSpan} from '../slots';
-import {startedBy} from '../started';
 import {loadLiveAppointment, slotRulesOf} from './appointments';
 import {invalid} from './bookings';
 
@@ -16,7 +14,7 @@ import {invalid} from './bookings';
  * The dates of a repeat, before it is booked (`POST /site-api/bookings` with `repeat`), for a service whose clients may:
  *   GET /site-api/repeat/:slug?start=&every=WEEK|TWO_WEEKS|MONTH&count=&duration=   the first time, and how it goes on
  *   GET /site-api/repeat/:slug?starts=<ISO>,<ISO>,…&duration=                       these times (one was changed)
- * `match` and the form somebody came from say whom they can meet, as for the times (match.ts).
+ * `match` says whom they can meet, as for the times (match.ts).
  * Says of each only what the calendar of the page says too: free, taken, or not a time people can book.
  */
 const repeatQuery = validator('query', (value, c) => {
@@ -48,7 +46,7 @@ export const repeatRoutes = new Hono().get('/:slug', repeatQuery, withDb, async 
   const starts = q.starts ?? repeatStarts(a.timezone, q.start, q.every, q.count);
   if (starts.length > max) return c.json(invalid({repeat: t('err.maxVisits', {count: max})}), 422);
   c.header('Cache-Control', 'no-store');
-  const matched = await narrow(c.var.db, a, matchOption(a, q.match), (await startedBy(c.var.db, c.req.header(START_HEADER), a.id))?.ask, t);
+  const matched = await narrow(c.var.db, a, matchOption(a, q.match), t);
   if ('nobody' in matched) return c.json(problem('no_match', matched.nobody), 409);
   return c.json(await checkRepeat(c.var.db, matched.a, starts, durationMin, now));
 });

@@ -17,11 +17,6 @@ export const otherErrors: Same<typeof source> = {
   'err.rate.max': 'Al massimo {max} caratteri.',
   'err.rate.over': 'Questa valutazione non si può più modificare. Grazie per averla inviata.',
 
-  'err.sale.link': 'Questo link di pagamento non funziona. Ce ne chieda uno nuovo.',
-  'err.sale.paid': 'Il pagamento è già stato effettuato. Non c’è altro da pagare.',
-  'err.sale.refunded': 'Questo pagamento è stato effettuato e poi rimborsato. Ci chieda un nuovo link.',
-  'err.sale.stopped': 'Questo link di pagamento è stato disattivato. Ce ne chieda uno nuovo.',
-  'err.sale.expired': 'Questo link di pagamento è scaduto. Ce ne chieda uno nuovo.',
   'err.sale.reload': 'Ricarichi la pagina e riprovi.',
   'err.sale.cant': 'Al momento non è possibile pagare. Riprovi più tardi o ci contatti.',
   'err.sale.one': 'Qui i biglietti si pagano uno alla volta. Ne scelga uno, poi si iscriva di nuovo per il successivo.',
@@ -36,7 +31,6 @@ export const otherErrors: Same<typeof source> = {
   'err.room.gone': 'Questa riunione non esiste. Si faccia inviare di nuovo il link.',
   'err.room.down': 'Il servizio di riunioni online non risponde. Riprovi tra un minuto.',
 
-  'err.start.gone': 'Modulo non trovato.',
 
   'err.event.none': 'Evento non trovato.',
   'err.event.ticket': 'Questo link del biglietto non funziona. Usi il link intero o ci chieda di inviarlo di nuovo.',

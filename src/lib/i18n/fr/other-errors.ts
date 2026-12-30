@@ -17,11 +17,6 @@ export const otherErrors: Same<typeof source> = {
   'err.rate.max': '{max} caractères au maximum.',
   'err.rate.over': 'Cet avis ne peut plus être modifié. Merci de nous l’avoir donné.',
 
-  'err.sale.link': 'Ce lien de paiement ne fonctionne pas. Demandez-en un nouveau.',
-  'err.sale.paid': 'Ce paiement a déjà été effectué. Il ne reste rien à régler.',
-  'err.sale.refunded': 'Ce paiement a été effectué, puis remboursé. Demandez un nouveau lien.',
-  'err.sale.stopped': 'Ce lien de paiement a été désactivé. Demandez-en un nouveau.',
-  'err.sale.expired': 'Ce lien de paiement a expiré. Demandez-en un nouveau.',
   'err.sale.reload': 'Rechargez la page et réessayez.',
   'err.sale.cant': 'Le paiement est impossible pour le moment. Réessayez plus tard ou contactez-nous.',
   'err.sale.one': 'Ici, les billets se paient un par un. Choisissez-en un, puis inscrivez-vous à nouveau pour le suivant.',
@@ -36,7 +31,6 @@ export const otherErrors: Same<typeof source> = {
   'err.room.gone': 'Cette salle n’existe pas. Demandez à recevoir à nouveau le lien.',
   'err.room.down': 'Le service de réunion ne répond pas. Réessayez dans une minute.',
 
-  'err.start.gone': 'Ce formulaire est introuvable.',
 
   'err.event.none': 'Cet événement est introuvable.',
   'err.event.ticket': 'Ce lien de billet ne fonctionne pas. Utilisez le lien en entier ou demandez-nous de vous le renvoyer.',

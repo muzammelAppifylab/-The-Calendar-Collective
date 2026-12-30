@@ -8,7 +8,7 @@ import {bookingApi} from '../booking-api';
 import {formatWhen, localDateKey} from '../booking-shared';
 import {boughtPackageQuery, packageBuyersQuery, packageServicesQuery, packagesQuery} from '../queries';
 import {Badge, Button, Card, Checkbox, type Column, DataTable, DefinitionList, Drawer, EmptyState, ErrorNote, Field, FormattedTextarea, FormGroup, LoadingBlock, LoadMore, Menu, Notice, Select, Switch, useForm, useToast} from '../ui';
-import {dayText, moneyText, PriceSelect, SalePayments} from './pay-links';
+import {dayText, moneyText, PriceSelect, SalePayments} from './sale-parts';
 
 /**
  * Packages (the "Packages" tab of Payments, `/site-api/packages/admin`): visits clients pay for in advance, who bought them,

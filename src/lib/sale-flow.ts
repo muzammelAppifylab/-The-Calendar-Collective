@@ -1,5 +1,5 @@
 /**
- * BROWSER: the "Pay" button of a payment link (`/pay/…`) and of a package (`/packages/`). The server starts the checkout
+ * BROWSER: the "Pay" button of a package (`/packages/`) and of a ticket (`/ticket/…`). The server starts the checkout
  * (POST `data-pay`, the amount is its own) and only it says what was paid: this opens the payment and comes back to
  * `data-back?checkout=…`, which asks.
  */
@@ -19,7 +19,7 @@ const whyNot = (error: unknown): string => {
   return message && t.lang === SOURCE ? message : t('pay.notOpened');
 };
 
-/** Every `<form data-pay="/site-api/…" data-status="/site-api/…/status" data-back="/pay/…/">` on the page. */
+/** Every `<form data-pay="/site-api/…" data-status="/site-api/…/status" data-back="/ticket/…/">` on the page. */
 export function bindPayForms(root: ParentNode = document): void {
   for (const form of root.querySelectorAll<HTMLFormElement>('form[data-pay]')) bindPayForm(form);
 }

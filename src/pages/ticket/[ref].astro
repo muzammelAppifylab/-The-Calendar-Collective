@@ -63,7 +63,7 @@ const mine = ticket?.status === 'CONFIRMED' && !event!.cancelled;
 const lost = ticket && !held && !mine ? (event!.cancelled ? 'event' : (ticket.reason ?? 'staff')) : null;
 /** They came back from a payment nobody confirmed yet; also when their seats ran out meanwhile. */
 const paidWait = ticket?.payment?.status === 'open' && (held || lost === 'expired');
-const title = !ticket ? t(missing ? 'paylink.broken' : 'page.unavailable') : t(held ? 'ticket.pay' : paidWait ? 'ticket.wait' : lost ? (lost === 'event' ? 'ticket.off' : 'ticket.invalid') : event!.over ? 'ticket.thanks' : 'ticket.coming');
+const title = !ticket ? t(missing ? 'page.badLink' : 'page.unavailable') : t(held ? 'ticket.pay' : paidWait ? 'ticket.wait' : lost ? (lost === 'event' ? 'ticket.off' : 'ticket.invalid') : event!.over ? 'ticket.thanks' : 'ticket.coming');
 const again = lost && lost !== 'event' && !event!.over;
 const keep = cut(t('ticket.keep', {count: ticket?.quantity ?? 1, time: SLOT}));
 ---

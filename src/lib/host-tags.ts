@@ -1,9 +1,9 @@
 /**
  * What hosts speak or know (`host_tags`): the owner's own list, as "Language: French" or "Skill: Tax", and who has each.
  * A round-robin service may match its clients by one of its questions: the answer "French" leaves the hosts with the tag
- * French of the kind chosen (`src/server/match.ts`). A routing form's rule may ask for tags too.
+ * French of the kind chosen (`src/server/match.ts`).
  */
-export const TAG_LIMITS = {tags: 200, kind: 40, name: 60, people: 500, nobodyText: 300, perRule: 5} as const;
+export const TAG_LIMITS = {tags: 200, kind: 40, name: 60, people: 500, nobodyText: 300} as const;
 
 export interface HostTag {
   id: number;

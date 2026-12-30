@@ -12,7 +12,7 @@ import {couponsQuery, paymentsQuery, pricesQuery} from '../queries';
 import {CouponsCard} from './coupons';
 import {MembershipsCard} from './memberships-card';
 import {PackagesPanel} from './packages';
-import {dayText, PayLinksPanel} from './pay-links';
+import {dayText} from './sale-parts';
 import {
   Badge,
   Button,
@@ -45,10 +45,9 @@ import {
  */
 
 const PLATFORM = 'Built-in payments';
-type PaymentsTab = 'setup' | 'links' | 'packages' | 'coupons';
+type PaymentsTab = 'setup' | 'packages' | 'coupons';
 const ABOUT: Record<PaymentsTab, string> = {
   setup: 'How you are paid, and what you charge.',
-  links: 'For work that isn’t a booking: make a link, send it, and see when it is paid.',
   packages: 'Clients pay for several visits at once, then book each one without paying again.',
   coupons: 'A code that gives a service for a lower price. The booking form asks for it only when the service has one.',
 };
@@ -402,7 +401,7 @@ export function Payments() {
             <ReadOnlyBadge />
           ) : tab === 'setup' || (tab === 'coupons' && !coupons.data?.services.length) ? undefined : (
             <Button icon="plus" onClick={() => setMaking(true)}>
-              {tab === 'links' ? 'New payment link' : tab === 'packages' ? 'New package' : 'New coupon'}
+              {tab === 'packages' ? 'New package' : 'New coupon'}
             </Button>
           )
         }
@@ -414,11 +413,10 @@ export function Payments() {
         onChange={setTab}
         items={[
           {value: 'setup', label: 'Set up'},
-          {value: 'links', label: 'Payment links'},
           {value: 'packages', label: 'Packages'},
           {value: 'coupons', label: 'Coupons'},
         ]}>
-        {tab === 'links' ? <PayLinksPanel canManage={canManage} making={making} onMade={made} /> : tab === 'packages' ? <PackagesPanel canManage={canManage} making={making} onMade={made} /> : tab === 'coupons' ? <CouponsCard canManage={canManage} making={making} onMade={made} /> : setup}
+        {tab === 'packages' ? <PackagesPanel canManage={canManage} making={making} onMade={made} /> : tab === 'coupons' ? <CouponsCard canManage={canManage} making={making} onMade={made} /> : setup}
       </Tabs>
 
       {picked && <PriceDrawer open={drawer} providerName={picked.name} onClose={() => setDrawer(false)} />}

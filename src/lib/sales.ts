@@ -1,12 +1,10 @@
 import type {Say} from './i18n/translate';
 import type {OwnTexts} from './own-texts';
 
-/** Payment links and packages: what the pages, the dashboard and the Site API share. Browser-safe. */
+/** Packages, and the payments of packages and tickets: what the pages, the dashboard and the Site API share. Browser-safe. */
 
 export const SALE_LIMITS = {
   title: 120,
-  /** Days a payment link may stay valid. */
-  linkDays: 730,
   packages: 50,
   packageServices: 50,
   description: 500,
@@ -16,20 +14,6 @@ export const SALE_LIMITS = {
   reason: 200,
 } as const;
 
-/** What a payment link says about itself. One for many payments is never `paid`. */
-export type PayLinkState = 'open' | 'paid' | 'refunded' | 'stopped' | 'expired';
-
-export const PAY_LINK_WORDS: Record<PayLinkState, string> = {open: 'Not paid yet', paid: 'Paid', refunded: 'Refunded', stopped: 'Stopped', expired: 'Ran out'};
-
-/** Pure. A payment counts whenever it came: a paid link stays paid after its last day. */
-export function payLinkState(link: {reusable: boolean; closedAt: Date | string | null; validUntil: Date | string | null; paid: number; refunded: number}, now = Date.now()): PayLinkState {
-  if (!link.reusable && link.paid > 0) return 'paid';
-  if (!link.reusable && link.refunded > 0) return 'refunded';
-  if (link.closedAt) return 'stopped';
-  if (link.validUntil && new Date(link.validUntil).getTime() <= now) return 'expired';
-  return 'open';
-}
-
 export interface Money {
   amountMinor: number;
   currency: string;
@@ -37,41 +21,7 @@ export interface Money {
 
 export type SaleStatus = 'open' | 'paid' | 'failed' | 'refunded';
 
-/** `GET /site-api/pay/:token`. */
-export interface PayPage {
-  title: string;
-  state: PayLinkState;
-  reusable: boolean;
-  /** What it costs now; null = its price isn't for sale right now. */
-  price: Money | null;
-  validUntil: string | null;
-  /** The payment this browser came back from (`?checkout=`). */
-  payment: {status: SaleStatus; amount: Money} | null;
-}
-
-/** A row of the Payments screen's links (`GET /site-api/pay-links`). */
-export interface PayLinkRow {
-  id: number;
-  title: string;
-  priceKey: string;
-  /** What it costs now; null = not for sale. */
-  price: Money | null;
-  state: PayLinkState;
-  reusable: boolean;
-  /** In full only for holders of `site:booking:emails`; masked otherwise. */
-  email: string | null;
-  validUntil: string | null;
-  sentAt: string | null;
-  createdAt: string;
-  /** Payments that came through and weren't sent back. */
-  paid: number;
-  /** A payment of it has to go back (paid twice). */
-  refundOwed: boolean;
-  /** Its page; only for who may change payments. */
-  path: string | null;
-}
-
-/** One payment of a link or a package. */
+/** The payment of a package. */
 export interface SaleItem {
   id: number;
   amount: Money;
@@ -85,9 +35,6 @@ export interface SaleItem {
 
 /** Where staff send money back: nothing is refunded from this dashboard. */
 export const REFUND_HOW = 'Send the money back first. Paid with EzyStudio payments: in EzyStudio, open Payments, pick the payment and press Refund. Paid with your own Stripe, PayPal or Ezypay: do it there.';
-
-export const PAY_LINK_FILTERS = ['open', 'paid', 'refund'] as const;
-export type PayLinkFilter = (typeof PAY_LINK_FILTERS)[number];
 
 /* ------------------------------- packages ------------------------------- */
 

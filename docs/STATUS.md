@@ -2,6 +2,7 @@
 
 Calendly and Cal.com have 147 features between them. **108 are in our template. 39 are not.**
 All of the code is merged. 1,540 tests pass and the build works. It has not run on a real site yet.
+On 30 December payment links and routing forms, with their checks and history (3 of the 108), were taken out again: this is for appointments.
 
 | | Features |
 |---|---|
@@ -15,10 +16,10 @@ All of the code is merged. 1,540 tests pass and the build works. It has not run 
 
 | EzyStudio gives | What we built on it |
 |---|---|
-| Database and site hosting | Booking pages, 1-to-1, group, team and repeating bookings, polls, events, waiting lists, routing forms, contacts, reports, 8 more languages |
+| Database and site hosting | Booking pages, 1-to-1, group, team and repeating bookings, polls, events, waiting lists, contacts, reports, 8 more languages |
 | Email | Confirmations, reminders, message flows, emails to many contacts, monthly summary |
 | Background jobs | Reminders, follow-ups, calendar checks |
-| Payments | Paid bookings, packages, payment links, a price for each length |
+| Payments | Paid bookings, packages, a price for each length |
 | Meeting rooms | Online meetings, "Connect now", a room without a booking |
 | Files | Banners and downloads |
 | Sign-in and roles | Staff, admins, group admins, two-step sign-in |

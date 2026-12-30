@@ -28,13 +28,12 @@ They are in the template's main version now. They are not on a live site yet: th
 - The owner can write their own texts in each language, and correct ours.
 
 **Get paid**
-- Sell packages of visits, and send payment links for other work.
+- Sell packages of visits.
 - Ask a different price for each length, or take payment at the location.
 - Let clients pay without making an account.
 
 **Run a team**
 - Teams with their own page and their own admins.
-- A short form that sends each client to the right person or service.
 - Match clients to staff by skill or language, and share bookings by percent.
 - One service set up by the admin and used by every host.
 
@@ -58,8 +57,8 @@ Almost all new options are off until the owner turns them on, so a simple busine
 
 **Simpler**
 - One screen, **Emails**, for everything the site sends: booking emails, news, and what the team gets. "Automations" is gone.
-- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Booking settings › More tools. A site that uses one already keeps it on.
-- A new form starts with one question and a service for each answer. A new host sees one line of hours, not a table.
+- Bigger tools (events, polls, templates, teams) stay hidden until the owner turns them on in Booking settings › More tools. A site that uses one already keeps it on.
+- A new host sees one line of hours, not a table.
 - The type "Magic Slot" is gone: every live service has an embed code.
 - One main colour for all booking pages and embeds, out of six that are easy to read.
 

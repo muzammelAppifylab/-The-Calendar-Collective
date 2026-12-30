@@ -16,7 +16,6 @@ import {bookEndedPolls, runPollBooking, tellEndedPolls} from './poll-booking';
 import {pollCleanup} from './polls';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
-import {purgeRoutingEntries} from './started';
 
 /**
  * This site's BACKGROUND JOBS: one handler per list (docs/agent/background-jobs.md).
@@ -80,7 +79,7 @@ export const background = defineBackground({
       }
     }
     // Each off until the owner (or the reader) turned it on; one that fails doesn't hold back the rest.
-    for (const step of [recordingNotices, sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, bookEndedPolls, tellEndedPolls, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup, purgeRoutingEntries]) {
+    for (const step of [recordingNotices, sendUnfinished, startAutoMessages, wakeCampaigns, sendMonthly, purgeCampaigns, bookEndedPolls, tellEndedPolls, pollCleanup, waitlistCleanup, connectCleanup, eventCleanup]) {
       await step(db).catch((error: Error) => console.warn(`[cleanup] ${step.name}: ${error.message}`.slice(0, 200)));
     }
     if (failed.length) throw failed[0];

@@ -20,11 +20,11 @@ describe.skipIf(!DATABASE_URL)('more tools (integration, real Postgres)', () => 
 
   it('none to begin with; the owner turns them on one at a time, two at once lose neither', async () => {
     expect((await owner.get(PATH)).json).toEqual({on: []});
-    const both = await Promise.all([set(owner, {name: 'routing', on: true}), set(owner, {name: 'events', on: true})]);
+    const both = await Promise.all([set(owner, {name: 'teams', on: true}), set(owner, {name: 'events', on: true})]);
     expect(both.map(r => r.status)).toEqual([200, 200]);
     // Twice is once, always in the same order.
-    expect((await set(owner, {name: 'events', on: true})).json).toEqual({on: ['events', 'routing']});
-    expect((await set(owner, {name: 'routing', on: false})).json).toEqual({on: ['events']});
+    expect((await set(owner, {name: 'events', on: true})).json).toEqual({on: ['events', 'teams']});
+    expect((await set(owner, {name: 'teams', on: false})).json).toEqual({on: ['events']});
     expect((await member.get(PATH)).json).toEqual({on: ['events']});
     // Never in the answer every visitor reads.
     expect(JSON.stringify((await new Browser(app).get('/site-api/booking-settings')).json)).not.toContain('events');

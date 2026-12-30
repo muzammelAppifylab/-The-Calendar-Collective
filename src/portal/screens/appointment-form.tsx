@@ -104,7 +104,7 @@ import {
  */
 
 
-export const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
+const QUESTION_KIND_LABELS: Record<QuestionKind, string> = {
   text: 'Short answer',
   long_text: 'Paragraph',
   email: 'Email address',
@@ -374,7 +374,7 @@ export const optionsOf = (q: Question) =>
     .map(o => o.trim())
     .filter(Boolean);
 
-export function checkQuestions(list: Question[]): string | null {
+function checkQuestions(list: Question[]): string | null {
   if (list.length > L.questions) return `Add at most ${L.questions} questions.`;
   for (const q of list) {
     const label = q.label.trim();
@@ -517,7 +517,7 @@ function fromAppointment(a: AppointmentAdmin) {
 }
 
 /** "Ask this": always, or only after an earlier question got one of its answers. Nothing when no earlier one can be followed. */
-export function FollowOn({questions, index, onChange}: {questions: Question[]; index: number; onChange: (showIf: Question['showIf']) => void}) {
+function FollowOn({questions, index, onChange}: {questions: Question[]; index: number; onChange: (showIf: Question['showIf']) => void}) {
   const q = questions[index]!;
   const answers = (x: Question) => answersOf({kind: x.kind, options: optionsOf(x)});
   const parents = questions.slice(0, index).filter(x => isAskable(x.kind) && x.label.trim() && answers(x).length);

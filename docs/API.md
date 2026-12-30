@@ -24,8 +24,8 @@ in `src/server/automations.ts`.
 - `tz` / `timezone` are IANA zones (`Europe/London`); in the browser:
   `Intl.DateTimeFormat().resolvedOptions().timeZone`.
 - Languages (off until the owner offers more than English, `docs/LANGUAGES.md`): a page for clients sends its language as
-  `x-client-language: es`; the `message` and `fields` of the routes for clients (booking, events, polls, ratings, payment
-  links, packages, the waiting list, talk now, rooms, start forms) are then in it, `error` never changes. A booking, a ticket, a
+  `x-client-language: es`; the `message` and `fields` of the routes for clients (booking, events, polls, ratings,
+  packages, the waiting list, talk now, rooms) are then in it, `error` never changes. A booking, a ticket, a
   poll answer, a place on the waiting list and a request to talk now keep it, while the owner offers it: `BookingView`, a ticket
   (`/events/by-link/:ref`), a rating, a waiting place, a request and the joining answer have `language` only then. Shared
   answers never depend on it.
@@ -217,22 +217,6 @@ list: LIVE and `PUBLIC` only (never a draft, an UNLISTED one or one they hid), b
 Auth: none. The page `/team/<slug>/` renders: a team whose page is on (else 404). `{team: {slug, name, text, members: [{name,
 slug}], appointments}}`: active members in the owner's order (`slug`: their own page, null without one) and the team's listed
 services, as a host page lists them. Never an id or an address.
-
-## Public: forms that send people to the right place
-
-`/start/<slug>/` (and `/embed/start/<slug>/` in another website's frame) asks a form's questions, then goes where the first rule
-that fits says (`src/lib/routing.ts`, decided on the server).
-
-| Method + path | Answer |
-| --- | --- |
-| `GET /site-api/start/:slug` | `{form: {slug, title, intro, questions}}`, a live form's only (else 404); never its rules |
-| `POST /site-api/start` | `{form, answers: {questionId: …}}` → `{answer}`: `{to: "SERVICE", slug, token}`, `{to: "PAGE", path}`, `{to: "LINK", url}` or `{to: "MESSAGE", text}`; 422 `fields["answers.<id>"]`; 429 past 30 in 10 minutes from one address |
-| `POST /site-api/start/carry` | `{token, appointment}` → `{values}`: what the answers fill in on that service's form (`name`, `email`, `phone`, `a1`…); `{}` when the token is wrong, old or another service's |
-
-The answers never go into an address: the browser keeps the `token` (this tab's storage, or the fragment, which no server sees). It
-opens that one entry, for the service it was sent to, for 4 hours. Sent along (`x-booking-start` with the times, `started` with a hold
-and a booking), it narrows a round robin to the hosts the rule asks for, and the booking keeps the answers the service doesn't ask
-itself. A place that is gone, a draft or off: "otherwise".
 
 ## Public: booking
 
@@ -540,7 +524,7 @@ location: {kind, value, pin?}, canChange, platformMeeting, host, offers?, fromMe
 | `GET /site-api/own-texts/:language` | `site:appointment:manage` or **read** `site:setup:read` | — | `{language, items, more}`: what the owner wrote for clients (live services, their questions and choices, emails) and nobody wrote in this language yet, at most 100 at once. Our own ready texts are never in it. 404 for English and languages not offered |
 | `PUT /site-api/own-texts/questions/:id` | `site:appointment:manage` | `{texts}`: a question's, each field in every language | `{ok: true}`; 404; 422. A service's and an email's texts are saved where they always were |
 | `GET /site-api/booking-settings/email` | `site:booking:settings` or **read** `site:setup:read` | — | `{problem: {code, message, since} \| null}`: why booking emails can't go out (`not_set_up`, `no_emails`, `domain_not_verified`, `paused`, `trial_recipient`; `marketing_not_set_up`, `marketing_not_included`: only the ones that bring a client back, cleared by the next news that goes), in our own words, shown on the dashboard overview; recorded by a refused send (at most once an hour per problem), cleared by the next email that goes |
-| `GET /site-api/booking-settings/extras` | signed in | — | `{on: ["events" \| "polls" \| "templates" \| "teams" \| "routing"]}`: the bigger tools the dashboard shows (`src/lib/extras.ts`), none to begin with. Only screens: a public page of one keeps working while it is off |
+| `GET /site-api/booking-settings/extras` | signed in | — | `{on: ["events" \| "polls" \| "templates" \| "teams"]}`: the bigger tools the dashboard shows (`src/lib/extras.ts`), none to begin with. Only screens: a public page of one keeps working while it is off |
 | `PUT /site-api/booking-settings/extras` | `site:booking:settings` | `{name, on: boolean}` | `{on}` after it; 422; audited |
 | `GET /site-api/booking-settings/video` | `site:appointment:manage` / `_own` or **read** | — | `{room: "ok" \| "full" \| "off" \| null}`: whether a recording could be saved as a video now, cached 5 minutes; null when the platform doesn't say. Never the hours |
 | `GET /site-api/booking-settings/meetings` | `site:booking:settings` or **read** | — | `{available: boolean \| null}`: whether online meetings are set up; null when the platform doesn't say. The overview warns when a live service needs them and they aren't |
@@ -721,20 +705,6 @@ follows in the same transaction.
 An admin of a team has their team's templates, for the team's people.
 A price for each length and where it is paid go with the price; the waiting list, "talk now" and repeats with who can book; the reply
 address with the texts. Services to add after it (`combos`) are each host's own.
-
-### Forms that send people to the right place (`site:appointment:manage`; read `site:setup:read`)
-
-| Method + path | Answer |
-| --- | --- |
-| `GET /site-api/routing` | `{items}`, each with `answered` and `booked` in the last 90 days |
-| `GET /site-api/routing/choices` | what a rule can lead to: services, hosts, teams, tags |
-| `GET /site-api/routing/:id`, `POST`, `PUT /:id`, `DELETE /:id` | a whole form: at most 10 questions, 20 rules of 1 to 5 conditions, and `last` ("otherwise"); at most 50 forms. `PUT` sends the `version` it read: `409 changed` when somebody saved since. A rule keeps its `id`, and so its numbers |
-| `POST /site-api/routing/:id/try` | `{answers: {place: …}}` → `{result: {rule, name, to, label, gone, hosts, nobody}}`; nothing is kept |
-| `GET /site-api/routing/:id/numbers` | per rule: answered, booked. Also needs `site:booking:read`, as the two below |
-| `GET /site-api/routing/:id/history?rule=&booked=&before=` | 50 at a time, newest first; addresses and numbers masked without `site:booking:emails` |
-| `GET /site-api/routing/:id/history.csv` | the same, at most 5,000 rows; needs `site:booking:export` |
-
-What people answered is deleted after 90 days, with the form, and when the client is erased.
 
 ## Staff: automations (`site:appointment:manage`, or `_own` for appointments they host)
 
@@ -971,7 +941,7 @@ The GET is also **read** (`site:setup:read`: any active host's); the PUT is not.
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/host-tags`, `/people` | the owner's list with who has each (`{kind: "Language", name: "French"}`); who can have one |
-| `POST /site-api/host-tags`, `PUT /:id`, `DELETE /:id` | `{kind, name, people}`; `409 tag_in_use` while a form's rule asks for it |
+| `POST /site-api/host-tags`, `PUT /:id`, `DELETE /:id` | `{kind, name, people}`; a deleted one leaves whoever had it |
 | `GET`, `PUT /site-api/host-tags/match/:id` | how round-robin service `:id` matches (whoever manages the service): `{match: {questionId, kind, nobody: "ANYONE" or "MESSAGE", text} or null}`. The question has one answer out of a list and is asked of everybody; an answer named as a tag of that kind leaves its hosts, any other asks for nothing |
 | `POST /site-api/host-tags/match/:id/ask` | `{kind}`: asks clients for it: uses the service's question that offers the whole list, or adds a required one at the end (the names on the list and "No preference"), and matches by it. Answers as `GET`; 422 `fields.kind`: nothing of that kind, too many to choose from, or a template's copy whose questions are locked |
 
@@ -1196,7 +1166,7 @@ scope). TWO statements, side by side.
 ### `POST /site-api/contacts/:id/erase`
 `site:booking:manage`. For a client who asks to be forgotten → `{ok: true, bookings: n}`. Their name, address, phone, answers,
 notes, reasons and guests leave every booking they made, with every host, and their address the bookings they were a
-guest of and these bookings' orders. What they paid for links, packages and tickets keeps its amount without them, their tickets of events stay counted without a name or address, and what they wrote about a visit is cleared. Everything saved about them goes too: their contact row with its fields, lists,
+guest of and these bookings' orders. What they paid for packages and tickets keeps its amount without them, their tickets of events stay counted without a name or address, and what they wrote about a visit is cleared. Everything saved about them goes too: their contact row with its fields, lists,
 notes, deals, and every staff member's reminders and favourites (`c…`: that is all there is). An account (`u…`): also the bookings staff or they made with its address without
 signing in. A guest (`g…`): every guest booking with that address, and those of the account that has it; a client staff booked without one isn't in Contacts, and is
 erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
@@ -1321,33 +1291,11 @@ abandoned one is freed by the hold's 30 minutes. A refund at the provider is rec
 a part of it on the booking or the sale (`partRefund: {amountMinor, currency}` in staff answers; it stays paid);
 the booking itself is cancelled by staff as usual.
 
-## Payment links (`site:payments:manage`; look only: `site:payments:view`)
-
-Money for other work than a booking (`src/server/routes/pay-links.ts`, `src/server/sales.ts`, `src/server/sale-checkout.ts`).
-A link is a page, `/pay/<id>.<token>/`: the token is an HMAC of the id with the site's secret, so nothing is stored for it.
-Each payment is one row in `sales`, made by the server with the catalogue's price BEFORE the buyer pays, through whichever
-payments the owner picked; only the provider's word makes it paid, and every event can come twice, late or out of order. A
-link for one payment gives everybody the same open checkout and refuses once it is paid; a second payment that comes through
-all the same is kept with `needsRefund`. A payment after the link ran out or was stopped still counts. Refunds are made at
-the provider (its event marks them) or marked by hand.
-
-| Method + path | Answer |
-| --- | --- |
-| `GET /site-api/pay/:ref?checkout=` | PUBLIC: `{title, state: open \| paid \| refunded \| stopped \| expired, reusable, price: {amountMinor, currency} \| null, validUntil, payment: {status, amount} \| null}`; `payment` is this link's checkout, asked about where the money is; 404 for a wrong ref; `private, no-store` |
-| `GET /site-api/pay/:ref/status?checkout=` | `{status}`: what is recorded, while a payment window is open; 404 when the checkout isn't this link's |
-| `POST /site-api/pay/:ref/checkout` | `{gateway?}` with an `Idempotency-Key` → 201 `{checkout: {id, mode, embedded, redirectUrl}}` as a booking's. 409 `link_paid` · 410 `link_refunded` / `link_stopped` / `link_expired` · 409 `choose_gateway` with `gateways` · 409 `price_unavailable` · 409 `checkout_over` · 502/503 `checkout_failed` · 429 (20 per 10 minutes per IP) |
-| `GET /site-api/pay-links?show=open\|paid\|refund&before=` | `{items, nextBefore}`, 20 at a time, newest first (`PayLinkRow` in `src/lib/sales.ts`); the client's address in full only with `site:booking:emails`; `path` only for who may change payments |
-| `GET /site-api/pay-links/prices` | `{prices}`: what a link or a package can cost |
-| `GET /site-api/pay-links/:id` | `{link, payments}` (the newest 100) |
-| `POST /site-api/pay-links` | `{title, priceKey, email?, contactId?, reusable, validUntil?}` with an `Idempotency-Key` → 201 `{link}`; `contactId` = a contact the viewer may see (else 404); 422 `fields`; audited `pay_link_created` |
-| `POST /site-api/pay-links/:id/stop` | `{stopped}` → `{link}`: stops it, or lets it be paid again; audited |
-| `POST /site-api/pay-links/:id/send` | emails it to its client, only on this press (two presses in a minute: one email); 409 `no_email` / `not_allowed`; 503 `email_not_sent`; 429; audited `pay_link_sent` |
-| `POST /site-api/pay-links/sales/:id/refunded` | writes down that a payment (a link's or a package's) went back; of a package, what is left stops; repeating it answers the same; 409 when it wasn't paid; audited `sale_refunded` |
-
 ## Packages: prepaid visits (`site:payments:manage`; look only: `site:payments:view`)
 
 `src/server/routes/packages.ts`, `src/server/packages.ts`. A package on sale shows on `/packages/` and is linked from the
-services it covers. It is sold to an account, as a `sales` row like a payment link's. What a client bought is a
+services it covers. It is sold to an account, as a `sales` row, made by the server with the catalogue's price BEFORE the buyer pays, through
+whichever payments the owner picked; only the provider's word makes it paid, and every event can come twice, late or out of order. What a client bought is a
 `client_packages` row with its services, visits and last day as they were then. `visits_left` only changes in the statement
 that also writes its line in `package_entries`, which adds up to it: a booking takes one visit in its own INSERT statement
 (only when the time is free), and a cancel by the client in time or by the host gives it back in its own. A no-show and a
@@ -1358,11 +1306,13 @@ refunded package give nothing back.
 | `GET /site-api/packages` | PUBLIC: `{items}` on sale (`PackageOffer`), with the live services they cover (`paused` on each); one whose services are all paused is left out; 503 when some are on sale and the prices can't be read |
 | `GET /site-api/packages/mine` | signed in: `{items, closed}` (`closed`: ids on sale whose live services are all for members they aren't one of; buying one is 403 `members_only`); with `?appointment=<slug>`: `{usable: [{id, name, left, expiresAt}]}` for the booking form |
 | `GET /site-api/packages/payment?checkout=` · `/payment/status?checkout=` | the viewer's own payment: `{status, title, amount}`, asked at the provider · `{status}` as recorded; else 404 |
-| `POST /site-api/packages/:id/checkout` | `{gateway?}`, signed in → 201 `{checkout}`; a double click gets the same checkout; 409 `package_paid` when an earlier one turns out to be paid just now; 404 not on sale; otherwise as a payment link's |
+| `POST /site-api/packages/:id/checkout` | `{gateway?}`, signed in → 201 `{checkout}`; a double click gets the same checkout; 409 `package_paid` when an earlier one turns out to be paid just now; 404 not on sale; otherwise as a booking's: 409 `choose_gateway` with `gateways` · 409 `price_unavailable` · 409 `checkout_over` · 502/503 `checkout_failed` · 429 |
 | `POST /site-api/bookings` | `package: <id>` (from `mine`) books a priced service with a visit: `CONFIRMED`, no checkout, `booking.fromPackage: true`. 409 `package_unavailable` in plain words (used up, ran out, ends before the visit, another service, refunded); 401 for a guest; 422 `fields.package` |
 | `GET /site-api/packages/admin` · `/services` | `{items}`: every package (50 at most; `closed`: none of its services takes bookings now, so it isn’t shown) · the services one can cover |
 | `POST /site-api/packages/admin` · `/:id` | `{name, description, visits, priceKey, validFor, validUnit: DAYS \| MONTHS, serviceIds, onSale}` → `{package}`; once bought (or perhaps being paid for), its visits, services and time can't change: 409 `package_sold`; 422; audited `package_created` / `package_edited` |
 | `GET /site-api/packages/admin/:id/bought?before=` | `{items, nextBefore}`: who bought it, 20 at a time; addresses in full only with `site:booking:emails` |
+| `GET /site-api/sales/prices` | `{prices}`: what a package can cost (`src/server/routes/sales.ts`) |
+| `POST /site-api/sales/:id/refunded` | writes down that a payment went back; of a package, what is left stops; repeating it answers the same; 409 when it wasn't paid; audited `sale_refunded` |
 | `GET /site-api/packages/admin/bought/:id` | `{bought, entries, payment}`: its lines (the newest 200) |
 | `POST /site-api/packages/admin/bought/:id/correct` | `{visits: -100..100, reason, expiresAt?}` → the same; never below none left (409); audited `package_corrected` without the reason |
 
@@ -1491,8 +1441,7 @@ statement; every answer's `paused` is that rule's, never the stored column. The 
 owner's words name the day already. `paused: true` on a service that isn't paused starts without a day unless one is sent;
 `paused: false` takes it away. The bulk `pause` clears the words and the day of an earlier pause, and a duplicate has neither.
 
-While it is paused: a package none of whose services takes bookings isn't listed or sold (`closed` in `/packages/admin`), a form that
-leads to it falls back as for a draft, and it doesn't count for "I'm available now". `GET /site-api/appointments/manage/paused` →
+While it is paused: a package none of whose services takes bookings isn't listed or sold (`closed` in `/packages/admin`), and it doesn't count for "I'm available now". `GET /site-api/appointments/manage/paused` →
 `{services}`: how many of the viewer's live services are paused (to 100), for the overview.
 
 ### Talk now (`connectNow` of a service; off to begin with)
@@ -1548,7 +1497,7 @@ Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, 
 
 - **Seats** are counted under the event's row lock, for the event and for the kind of ticket, so none is sold twice. A paid
   ticket is kept for 30 minutes while somebody pays; what is not paid by then goes back on sale by itself.
-- **Paying** is a sale (`sales.event_signup_id`) with a quantity, by the rules of payment links: only the provider's word makes it
+- **Paying** is a sale (`sales.event_signup_id`) with a quantity, by the rules of packages: only the provider's word makes it
   paid. Paid after the seats went back: they get them if there is still room, else `needsRefund`. With Ezypay one ticket per payment.
 - **A full refund** (from the provider, or marked by staff) of what pays for a ticket cancels it (`reason: "refunded"`), frees its
   seats and tells them. It stays when only a second payment went back, for a part of the amount, and once the event is over.
@@ -1649,14 +1598,13 @@ and script (`src/lib/booking-flow.ts`), but books through:
 | --- | --- | --- |
 | `POST /site-api/embed-bookings` | none, always a guest | body, header and answers of `POST /site-api/bookings`; `409 open_site`: a paid service, or one that wants an account |
 | `POST /site-api/embed-bookings/hold` | none | as `POST /site-api/bookings/hold` |
-| `POST /site-api/embed-bookings/start`, `/carry` | none | as `POST /site-api/start` and `/start/carry` |
 
 They take no CSRF token (a frame on another website gets no cookie from this one) and never read who is signed in, so a
 forged post can do only what anybody can. `sameOrigin` still holds: the frame's page is this site's. What the page itself needs:
 
 - Frameable: every other path sends `X-Frame-Options: DENY` (`src/platform/headers.ts`, managed).
   The embed page adds `frame-ancestors *` to Astro's own `Content-Security-Policy` (`Astro.csp.insertDirective`; a header set there is replaced), which
-  browsers apply instead of X-Frame-Options; `/embed/start/<slug>/` does too; nothing else is frameable.
+  browsers apply instead of X-Frame-Options; nothing else is frameable.
 - Query: `mode=inline|pill`, `accent=1…6` (or `tag-1…6`; without it the owner's `bookingAccent`), `theme=auto|light|dark`,
   `text=` (the pill's words, trimmed, ≤ 40 characters, default "Book a time").
 - Snippets (from `/dashboard/embeds`): inline is an `<iframe>` of `/embed/<slug>/`; the floating

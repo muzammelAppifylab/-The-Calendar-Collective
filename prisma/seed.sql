@@ -152,7 +152,7 @@ ON CONFLICT ("token_hash") DO NOTHING;
 -- The bigger tools, each with something in it, so none of them opens empty. Switched on (Booking settings › More tools)
 -- together with ratings, unless somebody chose already.
 INSERT INTO "platform_settings" ("id", "updated_at") VALUES (1, now()) ON CONFLICT DO NOTHING;
-UPDATE "platform_settings" SET "extras" = ARRAY['events', 'polls', 'templates', 'teams', 'routing'], "ratings_enabled" = true, "ratings_public" = true
+UPDATE "platform_settings" SET "extras" = ARRAY['events', 'polls', 'templates', 'teams'], "ratings_enabled" = true, "ratings_public" = true
 WHERE "id" = 1 AND "extras" = '{}';
 
 -- Five visits that are over, each with a rating (a page shows its average from five different clients on).
@@ -286,23 +286,5 @@ VALUES ('Advice team (sample)', 'sample-advice-team', 'The people who help you p
 ON CONFLICT ("slug") DO NOTHING;
 INSERT INTO "host_tags" ("kind", "name")
 SELECT 'Language', t.name FROM (VALUES ('English'), ('French')) AS t(name) WHERE NOT EXISTS (SELECT 1 FROM "host_tags");
-
--- A form: one question, and a service for each answer.
-INSERT INTO "routing_forms" ("slug", "title", "status", "updated_at")
-VALUES ('sample-where-to-start', 'Where should I start? (sample)', 'LIVE', now())
-ON CONFLICT ("slug") DO NOTHING;
-INSERT INTO "routing_questions" ("form_id", "label", "kind", "required", "choices", "position")
-SELECT f."id", 'What do you need?', 'select', true, '["A quick chat", "A plan for my project", "Something else"]'::jsonb, 0
-FROM "routing_forms" f WHERE f."slug" = 'sample-where-to-start'
-ON CONFLICT DO NOTHING;
-INSERT INTO "routing_rules" ("form_id", "position", "name", "is_last", "conditions", "to_kind", "to_appointment_id", "to_text")
-SELECT f."id", r.position, r.name, r.last, r.conditions::jsonb, r.kind, a."id", r.text
-FROM "routing_forms" f CROSS JOIN (VALUES
-  (0, 'A quick chat', false, '[{"question":0,"op":"is","values":["A quick chat"]}]', 'SERVICE', 'sample-intro-call', NULL),
-  (1, 'A plan for my project', false, '[{"question":0,"op":"is","values":["A plan for my project"]}]', 'SERVICE', 'sample-strategy-session', NULL),
-  (2, '', true, '[]', 'MESSAGE', NULL, 'Please write to us, and we will help you choose.')
-) AS r(position, name, last, conditions, kind, service, text)
-LEFT JOIN "appointments" a ON a."slug" = r.service
-WHERE f."slug" = 'sample-where-to-start' AND NOT EXISTS (SELECT 1 FROM "routing_rules" x WHERE x."form_id" = f."id");
 
 COMMIT;

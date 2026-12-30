@@ -48,24 +48,15 @@ export const otherPages = {
   'rate.send': 'Send',
   'rate.until': 'You can change this until {date}.',
 
-  // Paying a link.
+  // Paying a package, a ticket or a membership.
   'sale.wait': 'If you have just paid, this page says so in a few seconds.',
   'sale.again': 'The payment did not go through. Nothing was charged. You can try again.',
   'sale.pay': 'Pay {amount}',
   'test.mode': 'Test mode',
   'test.text': 'Payments here are tests: no real money moves.',
-  'paylink.broken': 'This link doesn’t work',
-  'paylink.missing': 'It may have been cut off. Ask for the link again.',
-  'paylink.paid': 'Paid. Thank you.',
-  'paylink.back': 'This was paid back',
-  'paylink.closed': 'This link is closed',
-  'paylink.for': '{amount} for {title}.',
-  'paylink.done': '{title} is paid. Nothing more is owed.',
-  'paylink.returned': 'The payment for {title} was sent back.',
-  'paylink.over': 'It can’t be paid any more. Ask for a new link.',
-  'paylink.next': 'You pay on the next step.',
-  'paylink.later': 'It can’t be paid right now. Try again later.',
-  'paylink.until': 'You can pay until {date}.',
+  // A private link with a letter missing.
+  'page.badLink': 'This link doesn’t work',
+  'page.cutLink': 'It may have been cut off. Ask for the link again.',
 
   // The packages, and the client’s own.
   'packs.title': 'Packages',
@@ -229,14 +220,7 @@ export const otherPages = {
   'news.yes': 'Yes, send me news',
   'news.stop': 'Every news email has a link to stop them.',
 
-  // A form that sends people to the right place, and an address without a page.
-  'start.go': 'Continue',
-  'start.noscript': 'Turn on JavaScript to send this form.',
-  'start.again': 'Change my answers',
-  'start.notFound': 'Form not found',
-  'start.gone': 'This form isn’t available',
-  'start.down': 'This form isn’t available right now',
-  'start.goneText': 'The link may be old or the form closed.',
+  // An address without a page.
   'page.down': 'This page is not available right now',
   'missing.title': 'Page not found',
   'missing.none': 'This page does not exist',

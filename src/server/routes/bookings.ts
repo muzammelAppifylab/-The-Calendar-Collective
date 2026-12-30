@@ -61,10 +61,8 @@ import {cancelledQuietly, EMAIL_CLIENT_WRONG, emailClientOf} from '../cancel-qui
 import {cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
 import {freshenBusy} from '../calendar-sync';
 import {keepTags, matchAnswer, matchOption, narrow, narrowMove} from '../match';
-import {markBooked, startedBy} from '../started';
 import {isLinkOf} from '../one-off-access';
 import {hostsOfBookings} from '../booking-hosts';
-import {keptAnswers} from '../../lib/routing';
 import {afterBookingUrl, calendarView, calendarWords, cleanUtm, emailRefusal, isAsked} from '../../lib/booking-page';
 import {inLanguage, ownText, textsOf, titleIn} from '../../lib/own-texts';
 import {hostNameFor, joinNames} from '../owner-address';
@@ -256,8 +254,6 @@ const LIMITS = {
   /** Ticking "Email me if I don't finish", or opening the link of that email. */
   unfinished: {max: 30, windowMin: 10},
   export: {max: 30, windowMin: 60},
-  /** Forms that send people to the right place, answered from one IP (routes/start.ts). */
-  start: {max: 30, windowMin: 10},
   /** Coupon codes tried from one IP (routes/coupons.ts). */
   code: {max: 20, windowMin: 10},
 } as const;
@@ -1373,8 +1369,6 @@ export const readBooking = (value: unknown, c: Context) => {
     hosts: hosts ?? null,
     repeat: repeat ?? null,
     extras: extras ?? [],
-    /** The answers they gave on the way here (`/start/<slug>/`, started.ts). */
-    started: typeof v.started === 'string' && LINK_TOKEN_RE.test(v.started) ? v.started : null,
     location,
     phone,
     duration,
@@ -2207,9 +2201,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   if (set && 'fields' in set) Object.assign(fields, set.fields);
   if (Object.keys(fields).length) return c.json(invalid(fields), 422);
   // A round robin that matches its clients (match.ts): only the hosts who have what this one asked for.
-  // What a form that sent them here asked (`/start/<slug>/`): its answers go with the booking, and its rule narrows the hosts.
-  const came = await startedBy(db, input.started, a.id);
-  const matched = await narrow(db, a, matchAnswer(a, parsed.answers), came?.ask, t);
+  const matched = await narrow(db, a, matchAnswer(a, parsed.answers), t);
   if ('nobody' in matched) return c.json(problem('no_match', matched.nobody), 409);
   const among = matched.a;
   const together = set && !('fields' in set) ? {...set, visits: set.visits.map(v => (v.a === a ? {...v, a: among} : v))} : null;
@@ -2287,7 +2279,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     status: pays ? 'PENDING_PAYMENT' : request ? 'PENDING_APPROVAL' : 'CONFIRMED',
     timezone: input.timezone,
     locale: localeOf(c, settings),
-    answers: came ? [...parsed.answers, ...keptAnswers(came.answers, a.questions)] : parsed.answers,
+    answers: parsed.answers,
     priceKey,
     due,
     // A request waits until the last time offered would start.
@@ -2333,13 +2325,11 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
           ...(offers.length > 1 ? {offers: offers.map(o => o.toISOString())} : {}),
           ...(a.chosen ? {hosts: calendarKeysOf(a)} : {}),
           ...(together ? {set: together.visits.map(v => [v.a.id, v.start.toISOString()])} : {}),
-          ...(came ? {started: String(came.id)} : {}),
         },
       },
       async tx => {
         const ids = together ? await bookSet(tx, together, draft) : [await insertIfFree(tx, among, draft)];
         for (const booked of ids) await keepTags(tx, booked, matched.tags);
-        if (came) await markBooked(tx, came.id, ids[0]!);
         // The words are the owner's as they are now (or ours, in the page's language), not what the page says it showed.
         if (input.news && settings.newsEnabled && bookerEmail) {
           const wording = ownText(settings.texts, 'newsText', t.lang) || settings.newsText || t('news.default');
@@ -2555,7 +2545,6 @@ export const holdBody = validator('json', (value, c) => {
     hold: typeof v.hold === 'string' && LINK_TOKEN_RE.test(v.hold) ? v.hold : null,
     /** The single-use link it is opened with: a one-off meeting has no times without it. */
     link: typeof v.link === 'string' && LINK_TOKEN_RE.test(v.link) ? v.link : null,
-    started: typeof v.started === 'string' && LINK_TOKEN_RE.test(v.started) ? v.started : null,
   };
 });
 
@@ -2569,9 +2558,8 @@ interface HoldInput {
   hosts: string[] | null;
   /** Services added to it: the time of all of them is kept. */
   extras: string[];
-  /** Which answer was given to the question that picks a host (match.ts), and the form they came from (started.ts). */
+  /** Which answer was given to the question that picks a host (match.ts). */
   match?: number | null;
-  started?: string | null;
 }
 
 /** Keeps one time on these calendars (`slot_holds`) until `until`, under their locks as a booking is. `forClient`: not while the service is paused. False: it isn't free. */
@@ -2638,7 +2626,7 @@ export async function keepTime(c: Context, db: PrismaClient, input: HoldInput, v
     await letGo();
     return c.json({hold: null, until: null});
   }
-  const matched = await narrow(db, found, matchOption(found, input.match ?? null), (await startedBy(db, input.started, found.id))?.ask, t);
+  const matched = await narrow(db, found, matchOption(found, input.match ?? null), t);
   if ('nobody' in matched) {
     await letGo();
     return c.json(problem('no_match', matched.nobody), 409);
