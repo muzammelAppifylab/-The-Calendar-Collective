@@ -20,7 +20,7 @@ import {
 } from '../../platform/payments';
 import {answerIn} from '../client-language';
 import {refuseDemo} from '../demo-guard';
-import {membershipOffers} from '../membership-offers';
+import {membershipOffers, onlyStopped} from '../membership-offers';
 import {claimedBooking} from '../claims';
 import {paidBookingFor} from '../paid-booking';
 import {paymentHooks, recordMembership} from '../payments-hooks';
@@ -163,9 +163,13 @@ export const checkoutRoutes = new Hono()
       if (c.var.form) return c.redirect(redirectUrl, 303);
       return c.json({redirectUrl, ...extra}, status);
     };
+    const db = getDb();
+    // A package staff stopped selling: its payment would give no slots.
+    if (db && (await onlyStopped(db, input.price))) {
+      return c.var.form ? c.redirect('/packages/', 303) : c.json(problem('not_found', answerIn(c)('err.sale.package')), 404);
+    }
     // A membership they have already, and that renews: never sold twice.
-    const db = signedIn ? getDb() : null;
-    if (db && (await db.membership.findFirst({where: {AND: [{priceKey: input.price, status: {in: ['active', 'trialing', 'past_due']}, accessEndsAt: null}, ownedBy(viewer)]}, select: {id: true}}))) {
+    if (db && signedIn && (await db.membership.findFirst({where: {AND: [{priceKey: input.price, status: {in: ['active', 'trialing', 'past_due']}, accessEndsAt: null}, ownedBy(viewer)]}, select: {id: true}}))) {
       return c.var.form ? c.redirect('/memberships/', 303) : c.json(problem('already_member', answerIn(c)('err.member.have')), 409);
     }
     // Several ways to pay this price and none chosen yet: the buyer chooses on the checkout page.

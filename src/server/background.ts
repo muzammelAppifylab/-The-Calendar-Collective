@@ -14,6 +14,7 @@ import {sendMonthly} from './monthly';
 import {recordingNotices} from './recordings';
 import {bookEndedPolls, runPollBooking, tellEndedPolls} from './poll-booking';
 import {pollCleanup} from './polls';
+import {giveSlots} from './slots-monthly';
 import {sendUnfinished} from './unfinished';
 import {waitlistCleanup} from './waitlist';
 
@@ -36,7 +37,7 @@ import {waitlistCleanup} from './waitlist';
  *   booking-cleanup    (schedule, every 15 minutes) the outbox's next run asked for again, holds, the rate-limit ledger, confirmations to queue again, old notices,
  *                      single-use links 30 days after they expire, webhook deliveries after 30 days, form answers after 90, the files
  *                      of CSV exports a day after they were made; staff's own reminders about contacts that are due;
- *                      recordings to save or to watch (src/server/recordings.ts); automatic emails to contacts, the one about an unfinished booking, the monthly summary
+ *                      the new month's slots of subscriptions (src/server/slots-monthly.ts); recordings to save or to watch (src/server/recordings.ts); automatic emails to contacts, the one about an unfinished booking, the monthly summary
  *   booking-reminders  RETIRED in step 2.2: old jobs still waiting arm their booking's notices
  *   booking-emails     old per-change jobs from before the outbox: each queues its booking for the drain
  *   stats-rollup       (schedule, daily 04:00 UTC = STATS_TIMEZONE) analytics: yesterday's counts into
@@ -71,7 +72,7 @@ export const background = defineBackground({
     // Each runs even when another failed, and the job is then tried again. `scheduleNextRun`: the backstop for a kick or a
     // wake the platform refused. `purgeExports`: CSV files a day old (step 2.9).
     const failed: unknown[] = [];
-    for (const step of [runBookingCleanup, purgeExports, () => scheduleNextRun(db, null), askForCalendarSync, sendContactReminders, purgeContactLeftovers]) {
+    for (const step of [runBookingCleanup, purgeExports, () => scheduleNextRun(db, null), askForCalendarSync, sendContactReminders, purgeContactLeftovers, giveSlots]) {
       try {
         await step(db);
       } catch (error) {

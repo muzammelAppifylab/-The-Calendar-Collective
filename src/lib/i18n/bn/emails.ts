@@ -14,7 +14,7 @@ export const emails: Same<typeof source> = {
   'mail.aHost': 'আপনার {@host}',
   'mail.anotherHost': 'অন্য একজন',
   'mail.paid': 'পরিশোধ করা হয়েছে: {amount}',
-  'mail.paidPackage': 'প্যাকেজের একটি অ্যাপয়েন্টমেন্ট দিয়ে পরিশোধ করা হয়েছে।',
+  'mail.paidPackage': 'আপনার প্যাকেজের 1টি ক্রেডিট দিয়ে বুক করা হয়েছে।',
   'mail.membership': 'আপনার মেম্বারশিপে অন্তর্ভুক্ত।',
 
   'mail.where': 'কোথায়: {place}',

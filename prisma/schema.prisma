@@ -408,6 +408,7 @@ model Membership {
 
   @@index([userId, priceKey])
   @@index([email, priceKey])
+  @@index([priceKey])
   @@map("memberships")
 }
 
@@ -2157,17 +2158,17 @@ model ApiKey {
   @@map("api_keys")
 }
 
-/// A package of prepaid visits as it is sold (`/packages/`, src/server/packages.ts).
+/// A package of slots (`visits`) as it is sold: once, or with a monthly or yearly price that many each month (`/packages/`, src/server/packages.ts).
 model Package {
   id          Int      @id @default(autoincrement())
   name        String   @db.VarChar(120)
   description String   @default("") @db.VarChar(500)
   visits      Int      @db.SmallInt
   priceKey    String   @map("price_key") @db.VarChar(63)
-  /// Good for this many `DAYS` or `MONTHS` from the day it is paid.
-  validFor    Int      @map("valid_for") @db.SmallInt
-  validUnit   String   @map("valid_unit") @db.VarChar(6)
   onSale      Boolean  @default(false) @map("on_sale")
+  /// Not used any more; to be dropped in the release after the one that stopped reading them.
+  validFor    Int      @default(6) @map("valid_for") @db.SmallInt @ignore
+  validUnit   String   @default("MONTHS") @map("valid_unit") @db.VarChar(6) @ignore
   createdById Int      @map("created_by_id")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -2176,6 +2177,7 @@ model Package {
   sales    Sale[]
   bought   ClientPackage[]
 
+  @@index([priceKey])
   @@map("packages")
 }
 
@@ -2258,29 +2260,34 @@ model Sale {
 model ClientPackage {
   id             Int       @id @default(autoincrement())
   packageId      Int       @map("package_id")
-  saleId         Int       @unique @map("sale_id")
+  /// Bought once; else null.
+  saleId         Int?      @unique @map("sale_id")
+  /// One month of this subscription (`memberships.id`, no foreign key); else null. src/server/slots-monthly.ts.
+  membershipId   Int?      @map("membership_id")
   /// Whose it is (`users.id`, no foreign key); null once they were erased.
   userId         Int?      @map("user_id")
   name           String    @db.VarChar(120)
   appointmentIds Int[]     @map("appointment_ids")
   visits         Int       @db.SmallInt
   visitsLeft     Int       @map("visits_left") @db.SmallInt
-  expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
+  /// When the month is over; null = bought once, no end (one sold before 2027 may have its last day).
+  expiresAt      DateTime? @map("expires_at") @db.Timestamptz(3)
   /// Its payment went back: what is left can't be used.
   refundedAt     DateTime? @map("refunded_at") @db.Timestamptz(3)
   createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt      DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   package Package        @relation(fields: [packageId], references: [id], onDelete: Restrict)
-  sale    Sale           @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  sale    Sale?          @relation(fields: [saleId], references: [id], onDelete: Restrict)
   entries PackageEntry[]
 
+  @@unique([membershipId, packageId, expiresAt])
   @@index([userId, expiresAt])
   @@index([packageId, id])
   @@map("client_packages")
 }
 
-/// The ledger of a bought package: `BOUGHT`, `VISIT` (a booking took one), `BACK` (it was cancelled), `STAFF` (added or
+/// The ledger of a bought package: `BOUGHT`, `MONTHLY` (a subscription's new month), `VISIT` (a booking took one), `BACK` (it was cancelled), `STAFF` (added or
 /// corrected, with a reason) and `REFUNDED`. One `VISIT` and one `BACK` per booking (partial unique index in the migration).
 model PackageEntry {
   id              Int      @id @default(autoincrement())

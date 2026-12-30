@@ -274,9 +274,9 @@ function words(event: ActivityRow): Line {
     case 'package_edited':
       return {who, what: `changed ${the('package')}`, icon: 'pencil'};
     case 'package_corrected':
-      return {who, what: `corrected the visits of a client’s ${the('package')}`, icon: 'pencil'};
+      return {who, what: `corrected the slots of a client’s ${the('package')}`, icon: 'pencil'};
     case 'membership_corrected':
-      return {who, what: 'corrected the included visits of a client’s membership', icon: 'pencil'};
+      return {who, what: 'corrected the slots of a client’s membership', icon: 'pencil'};
     case 'coupon_created':
       return {who, what: `made ${the('coupon')}`, icon: 'plus'};
     case 'coupon_stopped':

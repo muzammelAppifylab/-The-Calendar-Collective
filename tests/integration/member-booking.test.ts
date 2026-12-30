@@ -9,7 +9,7 @@ import {env} from './support/cloudflare-workers';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 import {money, resetMoney, useStripe} from './support/money';
 
-/** Services for members: nobody else books one, and the last visit a membership includes is never spent twice. */
+/** Services for members: nobody else books one, and the last slot a membership includes is never spent twice. */
 const day = (days: number) => addDays(new Date().toISOString().slice(0, 10), days);
 const slot = (hour = 10, days = 2) => `${day(days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 const DAY = 86_400_000;
@@ -248,7 +248,7 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect(await used()).toEqual([0]);
   });
 
-  it('the last included visit goes to one of ten bookings at once, by two accounts on one membership', async () => {
+  it('the last included slot goes to one of ten bookings at once, by two accounts on one membership', async () => {
     await service('Yoga', {members: {...FREE, visits: 2}, priceKeys: ['short-20'], capacity: 20});
     await join({email: 'other@example.test'});
     expect((await book({member: true, start: slot(1)})).status).toBe(201);
@@ -263,13 +263,13 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect((await book({start: slot(20)})).json.checkout).toMatchObject({id: expect.any(String)});
   });
 
-  it('the same attempt sent twice takes one visit, and a time that is gone takes none', async () => {
+  it('the same attempt sent twice takes one slot, and a time that is gone takes none', async () => {
     await service('Yoga', {members: {...FREE, visits: 1}, priceKeys: ['short-20']});
     await join();
     const key = crypto.randomUUID();
     const send = () => member.request('POST', '/site-api/bookings', {appointment: 'yoga', start: slot(), timezone: 'UTC', answers: {}, member: true}, {'idempotency-key': key});
     expect((await Promise.all([send(), send()])).map(r => r.status)).toEqual([201, 201]);
-    // Asked again after the last visit went: the first answer, not "used up".
+    // Asked again after the last slot went: the first answer, not "used up".
     expect((await send()).status).toBe(201);
     expect([await used(), await db.booking.count()]).toEqual([[1], 1]);
     await join({userId: await userId('other@example.test')});
@@ -277,7 +277,7 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect(await used()).toEqual([1]);
   });
 
-  it('counts by billing period; cancelling in time gives it back once, moving keeps it, a no-show doesn’t', async () => {
+  it('counts by month; cancelling in time gives it back once, moving keeps it, a no-show doesn’t', async () => {
     await service('Yoga', {members: {...FREE, visits: 1}, priceKeys: ['short-20']});
     const {id: owned} = await join();
     await book({member: true});
@@ -290,8 +290,8 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect((await book({member: true, start: slot(12)})).status).toBe(201);
     const second = await last();
 
-    // It renewed: a new count. What is cancelled now goes back to the period it came from.
-    await db.membership.update({where: {id: owned}, data: {currentPeriodEnd: new Date(Date.now() + 50 * DAY)}});
+    // A month later: a new count. What is cancelled now goes back to the month it came from.
+    await db.$executeRaw`UPDATE "membership_uses" SET "period_end" = "period_end" - interval '1 month' WHERE "membership_id" = ${owned}`;
     expect(await mine()).toEqual({member: true, included: {left: 1}, until: expect.any(String)});
     expect((await book({member: true, start: slot(13)})).status).toBe(201);
     expect(await used()).toEqual([1, 1]);
@@ -307,7 +307,7 @@ describe.skipIf(!DATABASE_URL)('services for members (integration, real Postgres
     expect(await used()).toEqual([0, 1]);
   });
 
-  it('a cancelled group session gives everybody’s visit back', async () => {
+  it('a cancelled group session gives everybody’s slot back', async () => {
     await service('Yoga', {members: {...FREE, visits: 3}, priceKeys: ['short-20'], capacity: 5});
     await join();
     await join({userId: await userId('other@example.test')});

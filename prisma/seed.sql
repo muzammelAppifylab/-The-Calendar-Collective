@@ -244,8 +244,8 @@ WHERE e."slug" = 'sample-open-evening'
 ON CONFLICT DO NOTHING;
 
 -- A package. Not on sale: it needs a price of this site first.
-INSERT INTO "packages" ("name", "description", "visits", "price_key", "valid_for", "valid_unit", "created_by_id", "updated_at")
-SELECT 'Five sessions (sample)', 'Five strategy sessions, to use within six months.', 5, 'sample-five-sessions', 6, 'MONTHS', 0, now()
+INSERT INTO "packages" ("name", "description", "visits", "price_key", "created_by_id", "updated_at")
+SELECT 'Five sessions (sample)', 'Five slots for a strategy session.', 5, 'sample-five-sessions', 0, now()
 WHERE NOT EXISTS (SELECT 1 FROM "packages");
 INSERT INTO "package_services" ("package_id", "appointment_id")
 SELECT p."id", a."id" FROM "packages" p JOIN "appointments" a ON a."slug" = 'sample-strategy-session'

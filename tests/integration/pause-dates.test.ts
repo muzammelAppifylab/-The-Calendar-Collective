@@ -156,7 +156,7 @@ describe.skipIf(!DATABASE_URL)('a pause that ends by itself (integration, real P
 
   it('a package is sold only while one of its services takes bookings', async () => {
     const [a, b] = [await service({priceKeys: ['short-20']}, owner), await service({title: 'Massage', priceKeys: ['short-20']}, owner)];
-    const made = await owner.post('/site-api/packages/admin', {name: '3 visits', description: '', visits: 3, priceKey: 'long-50', validFor: 6, validUnit: 'MONTHS', serviceIds: [a, b], onSale: true});
+    const made = await owner.post('/site-api/packages/admin', {name: '3 slots', description: '', visits: 3, priceKey: 'long-50', serviceIds: [a, b], onSale: true});
     expect(made.status, JSON.stringify(made.json)).toBe(201);
     const pack = (made.json.package as Json).id as number;
     const items = async () => (await guest().get('/site-api/packages')).json.items as Json[];

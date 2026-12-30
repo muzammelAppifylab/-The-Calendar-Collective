@@ -124,7 +124,7 @@ describe.skipIf(!DATABASE_URL)('becoming a member (integration, real Postgres)',
     expect(await db.membership.findUniqueOrThrow({where: {id: own.id}, select: {status: true, accessEndsAt: true}})).toEqual({status: 'active', accessEndsAt: null});
   });
 
-  it('says until when the visits left count', async () => {
+  it('says until when the slots left count', async () => {
     await service('Yoga', {plans: ['club-month'], only: false, free: true, visits: 2}, {priceKeys: ['short-20']});
     const mine = async () => (await member.get('/site-api/member-booking/mine?appointment=yoga')).json;
     expect(await mine()).toEqual({member: false, included: null});
@@ -146,7 +146,7 @@ describe.skipIf(!DATABASE_URL)('becoming a member (integration, real Postgres)',
     const yoga = await service('Yoga', only(), {priceKeys: ['short-20']});
     const massage = await service('Massage', null, {priceKeys: ['short-20']});
     const pack = async (name: string, serviceIds: number[]) => {
-      const made = await owner.post('/site-api/packages/admin', {name, description: '', visits: 3, priceKey: 'long-50', validFor: 6, validUnit: 'MONTHS', serviceIds, onSale: true});
+      const made = await owner.post('/site-api/packages/admin', {name, description: '', visits: 3, priceKey: 'long-50', serviceIds, onSale: true});
       expect(made.status, JSON.stringify(made.json)).toBe(201);
       return (made.json.package as {id: number}).id;
     };

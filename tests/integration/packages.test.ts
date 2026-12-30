@@ -6,7 +6,7 @@ import {addDays} from '../../src/server/slots';
 import {Browser, configureEnv, DATABASE_URL, db, emails, ownerSignedIn, resetDatabase, signedIn, userId} from './support/harness';
 import {money, payPlatform, payStripe, refundPlatform, resetMoney, useStripe} from './support/money';
 
-/** Packages (C39): a visit is taken with the booking, given back when it is cancelled, and the last one is never spent twice. */
+/** Packages (C39) paid once: a slot is taken with the booking, given back when it is cancelled, never ends, and the last one is never spent twice. */
 const slot = (hour = 10, days = 2) => `${addDays(new Date().toISOString().slice(0, 10), days)}T${String(hour).padStart(2, '0')}:00:00.000Z`;
 type Entry = {kind: string; delta: number; note: string | null; by: string | null};
 
@@ -19,6 +19,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
   beforeEach(async () => {
     await resetDatabase();
     resetMoney();
+    money.prices.push({key: 'four-month', name: 'Four', amountCents: 3000, currency: 'GBP', interval: 'month'});
     owner = await ownerSignedIn(app, undefined, '203.0.113.1');
     member = await signedIn(app, 'member@example.test', undefined, '203.0.113.3');
     serviceId = await service('Massage');
@@ -41,7 +42,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(made.status, JSON.stringify(made.json)).toBe(201);
     return (made.json.appointment as {id: number}).id;
   };
-  const body = (over: Record<string, unknown> = {}) => ({name: '3 massages', description: 'Cheaper together', visits: 3, priceKey: 'long-50', validFor: 6, validUnit: 'MONTHS', serviceIds: [serviceId], onSale: true, ...over});
+  const body = (over: Record<string, unknown> = {}) => ({name: '3 massages', description: 'Cheaper together', visits: 3, priceKey: 'long-50', serviceIds: [serviceId], onSale: true, ...over});
   const make = async (over: Record<string, unknown> = {}) => {
     const made = await owner.post('/site-api/packages/admin', body(over));
     expect(made.status, JSON.stringify(made.json)).toBe(201);
@@ -63,6 +64,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     return p.visitsLeft;
   };
   const detail = async (id: number) => (await owner.get(`/site-api/packages/admin/bought/${id}`)).json as unknown as {bought: {left: number; state: string; client: {name: string; email: string}}; entries: Entry[]; payment: {id: number}};
+  const said = (r: {status: number; json: Record<string, unknown>}) => [r.status, r.json.error];
   const lastBooking = () => db.booking.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true, status: true, priceKey: true, checkoutId: true, clientPackageId: true, needsRefund: true}});
 
   it('nothing shows until one is on sale; then it is sold for the catalogue’s price, once, to an account', async () => {
@@ -76,7 +78,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect((await buy(id)).status).toBe(404);
     expect((await owner.post(`/site-api/packages/admin/${id}`, body())).status).toBe(200);
     expect((await guest.get('/site-api/site/menu')).json).toMatchObject({events: false, packages: true});
-    expect((await guest.get('/site-api/packages')).json.items).toEqual([{id, name: '3 massages', description: 'Cheaper together', visits: 3, validFor: 6, validUnit: 'MONTHS', price: {amountMinor: 5000, currency: 'GBP'}, services: [{title: 'Massage', slug: 'massage', paused: false}]}]);
+    expect((await guest.get('/site-api/packages')).json.items).toEqual([{id, name: '3 massages', description: 'Cheaper together', visits: 3, price: {amountMinor: 5000, currency: 'GBP'}, renews: null, trialDays: 0, priceKey: 'long-50', services: [{title: 'Massage', slug: 'massage', paused: false}]}]);
     expect((await page()).packages).toBe(true);
     expect((await buy(id, guest)).status).toBe(401);
     // A double click: one checkout. Told three times: one package.
@@ -86,11 +88,9 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(money.checkouts.get(a!)).toMatchObject({price: 'long-50', amountCents: 5000});
     await payPlatform(a!, {tell: 3});
     expect(await db.clientPackage.count()).toBe(1);
-    const mine = (await member.get('/site-api/packages/mine')).json.items as {id: number; expiresAt: string}[];
-    expect(mine).toEqual([expect.objectContaining({name: '3 massages', visits: 3, left: 3, state: 'open'})]);
-    const months = (new Date(mine[0]!.expiresAt).getTime() - Date.now()) / (30.4 * 86_400_000);
-    expect(months).toBeGreaterThan(5.8);
-    expect(months).toBeLessThan(6.2);
+    const mine = (await member.get('/site-api/packages/mine')).json.items as object[];
+    // Bought once: they never end, and no new ones come.
+    expect(mine).toEqual([{id: expect.any(Number), name: '3 massages', visits: 3, left: 3, state: 'open', monthly: false, expiresAt: null, nextAt: null, cancelled: false}]);
     expect((await member.get(`/site-api/packages/payment?checkout=${a}`)).json).toEqual({status: 'paid', title: '3 massages', amount: {amountMinor: 5000, currency: 'GBP'}});
     // Somebody else's payment is nobody's business.
     const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.4');
@@ -115,7 +115,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await db.clientPackage.findMany({select: {visitsLeft: true}})).toEqual([{visitsLeft: 3}]);
   });
 
-  it('books with a visit: confirmed at once, no checkout, said as what it is', async () => {
+  it('books with a slot: confirmed at once, no checkout, said as what it is', async () => {
     const pack = await bought();
     expect((await member.get('/site-api/packages/mine?appointment=massage')).json.usable).toEqual([expect.objectContaining({id: pack, left: 3})]);
     const started = money.started;
@@ -125,15 +125,15 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(money.started).toBe(started);
     expect(await lastBooking()).toMatchObject({status: 'CONFIRMED', priceKey: null, checkoutId: null, clientPackageId: pack});
     expect(await left(pack)).toBe(2);
-    expect(emails.find(e => e.subject?.startsWith('Confirmed: Massage'))?.text).toContain('Paid with a visit from a package.');
-    // Pressed again with the same key: the same booking, one visit.
+    expect(emails.find(e => e.subject?.startsWith('Confirmed: Massage'))?.text).toContain('Booked with 1 slot from your package.');
+    // Pressed again with the same key: the same booking, one slot.
     const same = {'idempotency-key': `test-${crypto.randomUUID()}`};
     const twice = await Promise.all([1, 2].map(() => member.request('POST', '/site-api/bookings', {appointment: 'massage', start: slot(14), timezone: 'UTC', answers: {}, package: pack}, same)));
     expect(twice.map(r => r.status)).toEqual([201, 201]);
     expect(await left(pack)).toBe(1);
   });
 
-  it('the last visit is never spent twice: nine bookings at once', async () => {
+  it('the last slot is never spent twice: nine bookings at once', async () => {
     const pack = await bought({visits: 1});
     const all = await Promise.all(Array.from({length: 9}, (_, i) => book(pack, {start: slot(8 + i)})));
     expect(all.filter(r => r.status === 201)).toHaveLength(1);
@@ -141,10 +141,10 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await db.booking.count({where: {status: 'CONFIRMED'}})).toBe(1);
     expect(await left(pack)).toBe(0);
     await db.$executeRaw`DELETE FROM "booking_attempts"`;
-    expect((await book(pack, {start: slot(20)})).json.message).toContain('has no visits left');
+    expect((await book(pack, {start: slot(20)})).json.message).toContain('no slots left in “3 massages”');
   });
 
-  it('two people after one time: whoever doesn’t get it keeps their visit', async () => {
+  it('two people after one time: whoever doesn’t get it keeps their slot', async () => {
     const mine = await bought({visits: 1});
     const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.4');
     const theirs = await bought({visits: 1, name: 'Theirs'}, other);
@@ -153,7 +153,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect([await left(mine), await left(theirs)].sort()).toEqual([0, 1]);
   });
 
-  it('round robin takes one visit too', async () => {
+  it('round robin takes one slot too', async () => {
     const me = await userId('member@example.test');
     const host = await db.user.findFirstOrThrow({where: {id: {not: me}}, select: {id: true}});
     const pooled = await service('Pooled', {assignment: 'ROUND_ROBIN', hosts: [{userId: host.id, priority: 1}]});
@@ -163,7 +163,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await left(pack)).toBe(0);
   });
 
-  it('is only for its owner, its services and its time, and says why not', async () => {
+  it('is only for its owner and its services, on any day, and says why not', async () => {
     const pack = await bought();
     const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.4');
     expect((await book(pack, {}, other)).status).toBe(409);
@@ -172,18 +172,41 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     await service('Facial');
     expect((await book(pack, {appointment: 'facial'})).json.message).toContain('doesn’t cover this');
     expect((await book(null, {package: 'x'})).json.fields).toHaveProperty('package');
-    // Good until tomorrow, the visit is after that.
-    await db.clientPackage.update({where: {id: pack}, data: {expiresAt: new Date(Date.now() + 86_400_000)}});
-    expect((await book(pack)).json.message).toContain('is good until');
-    await db.clientPackage.update({where: {id: pack}, data: {expiresAt: new Date(Date.now() - 86_400_000)}});
-    expect((await book(pack)).json.message).toContain('ran out on');
     expect(await left(pack)).toBe(3);
     expect(await db.booking.count()).toBe(0);
+    // Bought long ago: it doesn't end.
+    await db.clientPackage.update({where: {id: pack}, data: {createdAt: new Date(Date.now() - 800 * 86_400_000)}});
+    expect((await book(pack, {start: slot(10, 50)})).status).toBe(201);
+    expect(await left(pack)).toBe(2);
+    // One sold with a last day, before they had none, keeps it.
+    await db.clientPackage.update({where: {id: pack}, data: {expiresAt: new Date(Date.now() - 86_400_000)}});
+    expect(said(await book(pack, {start: slot(12)}))).toEqual([409, 'package_unavailable']);
+    expect((await member.get('/site-api/packages/mine')).json.items).toEqual([expect.objectContaining({state: 'ended', left: 2})]);
+    expect(await left(pack)).toBe(2);
     // Without it the service costs what it always did.
     expect((await book(null)).json).toMatchObject({booking: {status: 'PENDING_PAYMENT', fromPackage: false}});
   });
 
-  it('gives the visit back when the client cancels in time or the host cancels, once, and not for a no-show', async () => {
+  it('a subscription’s slots say why they can’t be used: it ends before the day, it ended, or their month is over', async () => {
+    await make({name: 'Four', visits: 4, priceKey: 'four-month'});
+    const {id: sub} = await db.membership.create({data: {subscriptionId: 'sub_four', priceKey: 'four-month', userId: await userId('member@example.test'), status: 'active', currentPeriodEnd: new Date(Date.now() + 20 * 86_400_000)}, select: {id: true}});
+    const pack = ((await member.get('/site-api/packages/mine')).json.items as {id: number}[])[0]!.id;
+    const why = async (days = 4) => {
+      const refused = await book(pack, {start: slot(10, days)});
+      expect(refused.status).toBe(409);
+      return refused.json.message;
+    };
+    await db.membership.update({where: {id: sub}, data: {status: 'canceled', accessEndsAt: new Date(Date.now() + 2 * 86_400_000)}});
+    expect(await why()).toContain('“Four” ends on');
+    await db.membership.update({where: {id: sub}, data: {accessEndsAt: new Date(Date.now() - 1000)}});
+    expect(await why()).toContain('“Four” has ended');
+    await db.membership.update({where: {id: sub}, data: {status: 'active', accessEndsAt: null}});
+    await db.clientPackage.update({where: {id: pack}, data: {expiresAt: new Date(Date.now() - 1000)}});
+    expect(await why()).toContain('from “Four” ended on');
+    expect([await left(pack), await db.booking.count()]).toEqual([4, 0]);
+  });
+
+  it('gives the slot back when the client cancels in time or the host cancels, once, and not for a no-show', async () => {
     const pack = await bought();
     await book(pack);
     const first = await lastBooking();
@@ -208,7 +231,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect((await detail(pack)).entries.map(e => e.kind)).toEqual(['VISIT', 'BACK', 'BACK', 'VISIT', 'VISIT', 'BACK', 'VISIT', 'BOUGHT']);
   });
 
-  it('a cancelled group session gives everybody’s visit back', async () => {
+  it('a cancelled group session gives everybody’s slot back', async () => {
     const group = await service('Class', {capacity: 5});
     const mine = await bought({serviceIds: [group], visits: 1});
     const other = await signedIn(app, 'other@example.test', undefined, '203.0.113.4');
@@ -219,17 +242,15 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect([await left(mine), await left(theirs)]).toEqual([1, 1]);
   });
 
-  it('staff add or take visits with a reason; refunded, what is left stops', async () => {
+  it('staff add or take slots with a reason; refunded, what is left stops', async () => {
     const pack = await bought();
     const correct = (over: Record<string, unknown>, by = owner) => by.post(`/site-api/packages/admin/bought/${pack}/correct`, {visits: 1, reason: 'One on us', ...over});
     expect((await correct({reason: ' '})).json.fields).toHaveProperty('reason');
     expect((await correct({visits: 0})).json.fields).toHaveProperty('visits');
     expect((await correct({visits: 1.5})).status).toBe(422);
-    expect((await correct({})).status).toBe(200);
+    expect((await correct({})).json).toMatchObject({bought: {left: 4, expiresAt: null}});
     expect((await correct({visits: -9})).status).toBe(409);
-    const until = new Date(Date.now() + 400 * 86_400_000).toISOString();
-    expect((await correct({visits: 0, expiresAt: until, reason: 'Was ill'})).json).toMatchObject({bought: {left: 4, expiresAt: until}});
-    expect((await detail(pack)).entries[1]).toMatchObject({kind: 'STAFF', delta: 1, note: 'One on us', by: expect.any(String)});
+    expect((await detail(pack)).entries[0]).toMatchObject({kind: 'STAFF', delta: 1, note: 'One on us', by: expect.any(String)});
     expect(await left(pack)).toBe(4);
     // The reason is not copied into the activity.
     expect(JSON.stringify(await db.auditEvent.findMany({where: {action: 'package_corrected'}, select: {meta: true}}))).not.toContain('One on us');
@@ -265,7 +286,7 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
     expect(await db.sale.findMany({select: {status: true}})).toEqual([{status: 'PAID'}]);
   });
 
-  it('refunded at the provider: the same, and a visit cancelled later doesn’t bring it back', async () => {
+  it('refunded at the provider: the same, and a booking cancelled later doesn’t bring it back', async () => {
     const id = await make();
     const checkout = ((await buy(id)).json.checkout as {id: string}).id;
     await payPlatform(checkout);
@@ -281,20 +302,22 @@ describe.skipIf(!DATABASE_URL)('packages (integration, real Postgres)', () => {
 
   it('what a package holds stays as it was bought', async () => {
     const id = await make();
-    expect((await owner.post(`/site-api/packages/admin/${id}`, body({visits: 4}))).status).toBe(200);
+    expect((await owner.post(`/site-api/packages/admin/${id}`, body({visits: 4}))).json.package).toMatchObject({visits: 4, renews: null, locked: null});
     await buy(id);
+    expect((await owner.get('/site-api/packages/admin')).json.items).toEqual([expect.objectContaining({id, locked: 'all'})]);
     const changed = await owner.post(`/site-api/packages/admin/${id}`, body({visits: 1}));
     expect([changed.status, changed.json.error]).toEqual([409, 'package_sold']);
-    // Its name, price and sale may change.
+    // Paid once stays paid once; its name, price and sale may change.
+    expect((await owner.post(`/site-api/packages/admin/${id}`, body({visits: 4, priceKey: 'four-month'}))).json.error).toBe('package_sold');
     expect((await owner.post(`/site-api/packages/admin/${id}`, body({visits: 4, name: 'Four', onSale: false}))).status).toBe(200);
     expect((await owner.post('/site-api/packages/admin/999999', body())).status).toBe(404);
-    for (const [field, value] of Object.entries({name: '', visits: 101, priceKey: 'gone-1', validFor: 0, serviceIds: [], description: 'x'.repeat(501)})) {
+    for (const [field, value] of Object.entries({name: '', visits: 101, priceKey: 'gone-1', serviceIds: [], description: 'x'.repeat(501)})) {
       expect((await owner.post('/site-api/packages/admin', body({[field]: value}))).json.fields, field).toHaveProperty(field);
     }
     expect((await owner.post('/site-api/packages/admin', body({serviceIds: [999_999]}))).json.fields).toHaveProperty('serviceIds');
   });
 
-  it('erasing the client: not while visits are left; after that nothing names them', async () => {
+  it('erasing the client: not while slots are left; after that nothing names them', async () => {
     const pack = await bought({visits: 1});
     await book(pack);
     const {id} = await lastBooking();

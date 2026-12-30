@@ -45,7 +45,6 @@ export function MembersField({value, onChange, paid, oneAtATime, apart, error}: 
   const kept = value.plans.filter(p => !offered.some(o => o.key === p.key));
   const picked = (key: string) => value.plans.some(p => p.key === key);
   const tick = (plan: MemberPlan) => (ticked: boolean) => onChange({...value, plans: ticked ? [...value.plans, {key: plan.key, name: plan.name}] : value.plans.filter(p => p.key !== plan.key)});
-  const intervals = new Set(offered.filter(p => picked(p.key)).map(p => p.interval));
   const full = value.plans.length >= MEMBER_LIMITS.plans;
   return (
     <>
@@ -59,14 +58,23 @@ export function MembersField({value, onChange, paid, oneAtATime, apart, error}: 
         onChange={free => onChange({...value, free})}
       />
       {value.free && paid && (
-        <Field id="f-memberVisits" label="How often" hint={value.visits ? 'Counted for this appointment only. The count starts again when their membership renews: each month or each year. Used up, they pay the normal price.' : undefined}>
+        <Field id="f-memberVisits" label="How often" hint={value.visits ? 'Counted for this appointment only. New each month, also with a yearly membership, and unused ones don’t carry over. Used up, they pay the normal price.' : undefined}>
           <Select
             id="f-memberVisits"
             value={value.visits}
             onChange={event => onChange({...value, visits: event.target.value})}
-            options={[{value: '', label: 'Every time'}, ...Array.from({length: MEMBER_LIMITS.visits}, (_, i) => ({value: String(i + 1), label: i ? `${i + 1} times a billing period` : 'Once a billing period'}))]}
+            options={[{value: '', label: 'Every time'}, ...Array.from({length: MEMBER_LIMITS.visits}, (_, i) => ({value: String(i + 1), label: `${i + 1} ${i ? 'slots' : 'slot'} a month`}))]}
           />
         </Field>
+      )}
+      {value.free && paid && value.visits && (abilities?.managePayments || abilities?.seePayments) && (
+        <p className="field-hint">
+          To share slots over several services, make a{' '}
+          <a href="/dashboard/payments?tab=packages" target="_blank" rel="noopener noreferrer">
+            package under Payments (opens a new tab)
+          </a>
+          .
+        </p>
       )}
       {value.free && paid && value.visits !== '1' && oneAtATime && (
         <p className="field-hint">A client can have only one upcoming booking of this appointment, so members book the next visit after the last one. Change “Upcoming bookings per client” below to let them book ahead.</p>
@@ -98,11 +106,6 @@ export function MembersField({value, onChange, paid, oneAtATime, apart, error}: 
           {kept.map(p => (
             <Checkbox key={p.key} label={p.name} description={choices.data && !choices.data.unavailable ? 'Not on sale now. People who have it can still use it.' : undefined} checked onChange={tick(p)} />
           ))}
-          {value.free && paid && value.visits && intervals.size > 1 && (
-            <Notice tone="warning" title={`${value.visits === '1' ? 'Once' : `${value.visits} times`} a month for some, a year for others`}>
-              You chose a monthly and a yearly membership. Monthly members get this many visits every month, yearly members the same number for the whole year.
-            </Notice>
-          )}
           {error && (
             <p className="field-error editor-error" role="alert" tabIndex={-1}>
               {error}

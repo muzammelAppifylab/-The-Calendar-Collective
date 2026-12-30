@@ -211,16 +211,20 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
   // Paid at the visit: always, or as the client ticks. Null: nothing to pay for this length.
   const payChoice = form.querySelector<HTMLElement>('[data-pay-choice]');
   const payNote = form.querySelector<HTMLElement>('[data-pay-note]');
-  // Prepaid visits of the signed-in client that can pay for this (`GET /site-api/packages/mine`); one is ticked to start with.
+  // Slots the signed-in client can use for this (`GET /site-api/packages/mine`); one is ticked to start with.
   const packageBox = form.querySelector<HTMLElement>('[data-packages]');
   const packageTitle = packageBox?.querySelector('[data-package-title]');
   const packageWords = packageTitle?.textContent ?? '';
-  let packages: {id: number; name: string; left: number; expiresAt: string}[] = [];
+  let packages: {id: number; name: string; left: number; expiresAt: string | null}[] = [];
+  /** Subscriptions that end before a time they chose (`package_ends`): from which time on their slots aren't offered. */
+  const endsBy = new Map<number, string>();
   // What their membership includes here (`GET /site-api/member-booking/mine`): ticked before any package. Null: nothing.
   let included: {left: number | null} | null = null;
   const memberOffer = () => (cost()?.keys.length && included && included.left !== 0 ? included : null);
   const usesMember = () => Boolean(memberOffer()) && packageBox?.querySelector<HTMLInputElement>('input:checked')?.value === 'member';
-  const usable = () => (cost()?.keys.length ? packages.filter(p => !chosen || p.expiresAt > chosen.start) : []);
+  // A month's slots are used in that month, for a time on any later day too.
+  const monthOver = (p: (typeof packages)[number]) => p.expiresAt !== null && Date.parse(p.expiresAt) <= Date.now();
+  const usable = () => (cost()?.keys.length ? packages.filter(p => !monthOver(p) && !(chosen && endsBy.has(p.id) && Date.parse(chosen.start) >= Date.parse(endsBy.get(p.id)!))) : []);
   const usedPackage = (): number | null => {
     const id = Number(packageBox?.querySelector<HTMLInputElement>('input:checked')?.value);
     return usable().some(p => p.id === id) ? id : null;
@@ -245,13 +249,13 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     for (const el of [payChoice, payNote, codeBox]) if (el) el.hidden = visit || !now?.keys.length;
     if (now && !submit.disabled) submit.textContent = paid && approval === 'ALWAYS' ? t('book.request') : payLabel(now, payAt() !== 'ONLINE', t);
     $('[data-gateways]', form).hidden = !gatewaysShown || payAt() !== 'ONLINE';
-    // A visit already paid for (a package, a membership) is only asked for: no link to pay follows.
+    // With a slot or a membership it is only asked for: no link to pay follows.
     const note = form.querySelector<HTMLElement>('[data-request-note]');
     if (note && paid && approval === 'ALWAYS') note.textContent = (visit ? note.dataset.covered : note.dataset.pays) ?? '';
   };
   payChoice?.addEventListener('change', showPay);
   packageBox?.addEventListener('change', showPay);
-  /** The packages good for the chosen time, the first one ticked, and paying as usual after them. */
+  /** The slots they can use for the chosen time, the first ones ticked, and paying as usual after them. */
   const showPackages = () => {
     if (!packageBox) return;
     const before = packageBox.querySelector<HTMLInputElement>('input:checked')?.value;
@@ -329,8 +333,9 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
     showCost();
   });
   let packagesAsked = false;
-  const askPackages = async () => {
-    if (!packageBox || packagesAsked) return showPackages();
+  /** `again`: they changed meanwhile. */
+  const askPackages = async (again = packages.some(monthOver)) => {
+    if (!packageBox || (packagesAsked && !again)) return showPackages();
     packagesAsked = true;
     const res = await siteFetch(`/site-api/packages/mine?appointment=${encodeURIComponent(slug)}`, {headers: {accept: 'application/json'}}).catch(() => null);
     const body = res?.ok ? ((await res.json().catch(() => null)) as {usable?: typeof packages} | null) : null;
@@ -977,6 +982,12 @@ export function startBooking(root: HTMLElement, {framed = false}: {framed?: bool
         included = null;
         showPackages();
       }
+      return result;
+    }
+    if (refused === 'package_unavailable' || refused === 'package_ends' || refused === 'membership_unavailable') {
+      // Used up, a month that is over, a subscription that ended: what they can still use, or paying as usual.
+      if (visit && refused === 'package_ends') endsBy.set(visit, chosen.start);
+      await askPackages(true);
       return result;
     }
     if (refused === 'sign_in_required') {

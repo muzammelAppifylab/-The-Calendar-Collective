@@ -719,7 +719,7 @@ export const bookingApi = {
   savePackage: (id: number | null, body: PackageInput) => read<{package: PackageAdmin}>(siteFetch(`${BASE}/packages/admin${id ? `/${id}` : ''}`, json('POST', body))),
   packageBuyers: (id: number, before?: string) => read<{items: BoughtPackage[]; nextBefore: number | null}>(siteFetch(`${BASE}/packages/admin/${id}/bought${before ? `?before=${before}` : ''}`)),
   boughtPackage: (id: number) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}`)),
-  correctPackage: (id: number, body: {visits: number; reason: string; expiresAt: string | null}) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}/correct`, json('POST', body))),
+  correctPackage: (id: number, body: {visits: number; reason: string}) => read<BoughtDetail>(siteFetch(`${BASE}/packages/admin/bought/${id}/correct`, json('POST', body))),
   textReminders: () => read<TextReminders>(siteFetch(`${BASE}/text-reminders`)),
   textRemindersOn: (on: boolean) => read<TextReminders>(siteFetch(`${BASE}/text-reminders`, json('PUT', {on}))),
   coupons: () => read<{items: CouponItem[]; services: CouponService[]}>(siteFetch(`${BASE}/coupons`)),

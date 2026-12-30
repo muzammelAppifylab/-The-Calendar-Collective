@@ -633,7 +633,7 @@ export interface BookingView {
   /** On its manage page, once cancelled: how a request ended (`not_paid`: approved, and never paid), and whether the money is owed back or was sent. */
   ended?: 'declined' | 'withdrawn' | 'not_answered' | 'not_paid';
   refund?: 'owed' | 'sent';
-  /** A visit of a package they bought paid for it. */
+  /** Booked with a slot of a package of theirs. */
   fromPackage: boolean;
   /** Their membership includes it: nothing is paid. */
   fromMembership: boolean;
@@ -980,7 +980,7 @@ export interface BookingAdminRow {
   };
   priceKey: string | null;
   /** Paid at the location, not online: what it costs, and when and how staff took it (`paidAt` null = still to pay). */
-  /** Paid with a visit of a package the client bought. */
+  /** Booked with a slot of a package of the client's. */
   fromPackage: boolean;
   /** Included in the client's membership: nothing is paid. */
   fromMembership: boolean;
@@ -1155,7 +1155,7 @@ export interface MyBooking {
   offers?: string[];
   /** A visit of their membership: nothing is paid, and cancelling gives the visit back. */
   fromMembership: boolean;
-  /** A visit of a package they bought: cancelling gives it back. */
+  /** Booked with a slot of a package of theirs: cancelling gives it back. */
   fromPackage: boolean;
   /** Paid: cancelling it owes the money back. */
   paid?: true;

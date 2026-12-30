@@ -48,7 +48,7 @@ const PLATFORM = 'Built-in payments';
 type PaymentsTab = 'setup' | 'packages' | 'coupons';
 const ABOUT: Record<PaymentsTab, string> = {
   setup: 'How you are paid, and what you charge.',
-  packages: 'Clients pay for several visits at once, then book each one without paying again.',
+  packages: 'Slots clients pay for once or every month, then book with. One slot is one booking.',
   coupons: 'A code that gives a service for a lower price. The booking form asks for it only when the service has one.',
 };
 
@@ -221,7 +221,7 @@ function PlatformPrices() {
   return (
     <Card
       title="Prices"
-      description="One-time prices a service can charge. Tick one under Payment when you edit the service. To add one: in EzyStudio, open Payments, Products, Add product, and choose One-time."
+      description="One-time prices a service or a package can charge. Tick one under Payment when you edit the service. To add one: in EzyStudio, open Payments, Products, Add product, and choose One-time."
       flush={Boolean(prices.data?.prices.length)}>
         {prices.error && !prices.data ? (
           <Notice tone="warning">{prices.error instanceof Error ? prices.error.message : 'The prices can’t be read right now.'}</Notice>
@@ -362,7 +362,7 @@ export function Payments() {
       {picked && (
         <Card
           title={`${picked.name} prices`}
-          description="One-time prices a service can charge. Tick one under Payment when you edit the service."
+          description="One-time prices a service or a package can charge. Tick one under Payment when you edit the service."
           actions={
             canManage ? (
               <Button size="sm" variant="secondary" icon="plus" onClick={() => setDrawer(true)} disabled={!picked.ready}>

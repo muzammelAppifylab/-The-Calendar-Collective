@@ -2,6 +2,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 
 import {type MembershipCard as Mine, membershipDate} from '../../lib/members';
+import {slotsText} from '../../lib/sales';
 import {bookingApi} from '../booking-api';
 import {formatDay} from '../booking-shared';
 import {myMembershipsQuery} from '../queries';
@@ -13,10 +14,21 @@ const STATES: Record<Mine['state'], {word: string; tone: 'success' | 'warning' |
   ending: {word: 'Cancelled', tone: 'warning'},
   over: {word: 'Ended', tone: 'neutral'},
 };
-const visits = (n: number) => `${n} visit${n === 1 ? '' : 's'}`;
-const givesText = (s: Mine['services'][number]): string => (!s.free ? 'You can book it' : s.left === null ? 'Included every time' : `${s.left} of ${visits(s.visits!)} left in this billing period`);
+/** "2 of 4 slots left"; with more left than it gives (staff added some), "5 slots left". */
+export const slotsLeft = (left: number, of: number): string => (left > of ? `${slotsText(left, false)} left` : `${left} of ${slotsText(of, false)} left`);
 
-/** "Your membership" in the account screen: until when, the visits left, and Cancel. Nothing at all for somebody who never had one. */
+/** The slots of a membership's package: "2 of 4 slots left, new ones on 15 Feb." */
+export function packageSlots(m: Pick<Mine, 'state' | 'endsAt'>, s: NonNullable<Mine['slots']>): string {
+  const left = slotsLeft(s.left, s.visits);
+  if (m.state === 'past_due') return `${left}, until ${formatDay(s.until)}. New ones come once the payment goes through.`;
+  // Cancelled: new ones come only while the time that is paid for goes on.
+  if (m.state === 'ending' && !(m.endsAt && Date.parse(m.endsAt) > Date.parse(s.until))) return `${left}, until ${formatDay(s.until)}. No new ones after that.`;
+  return `${left}, new ones on ${formatDay(s.until)}.`;
+}
+
+const givesText = (s: Mine['services'][number]): string => (!s.free ? 'You can book it' : s.left === null ? 'Included every time' : `${slotsLeft(s.left, s.visits!)} this month`);
+
+/** "Your membership" in the account screen: until when, the slots left, and Cancel. Nothing at all for somebody who never had one. */
 export function YourMembership() {
   const queryClient = useQueryClient();
   const confirm = useConfirm();
@@ -28,7 +40,7 @@ export function YourMembership() {
   const ask = (m: Mine) =>
     void confirm({
       title: `Cancel ${m.name}?`,
-      body: `It won’t renew, and nothing more is charged. ${m.renewsAt ? `You can use it until ${formatDay(m.renewsAt)}. ` : ''}Bookings you have made stay.`,
+      body: `It won’t renew, and nothing more is charged. ${m.renewsAt ? `You can use it until ${formatDay(m.renewsAt)}. ${m.slots ? 'Slots you haven’t used by then are gone. ' : ''}` : ''}Bookings you have made stay.`,
       confirmLabel: 'Cancel membership',
       cancelLabel: 'Keep it',
       pendingLabel: 'Cancelling…',
@@ -50,6 +62,19 @@ export function YourMembership() {
               </Button>
             )}
           </li>,
+          ...(m.slots
+            ? [
+                <li key={`${m.id}-slots`} className="list-row">
+                  <span className="list-row-text">
+                    <span>{m.slots.name}</span>
+                    <span className="list-row-sub num">{packageSlots(m, m.slots)}</span>
+                  </span>
+                  <a className={buttonClass({variant: 'secondary', size: 'sm'})} href="/packages/" aria-label={`See ${m.slots.name}`}>
+                    See it
+                  </a>
+                </li>,
+              ]
+            : []),
           ...m.services.map(s => (
             <li key={`${m.id}-${s.id}`} className="list-row">
               <span className="list-row-text">
@@ -67,13 +92,13 @@ export function YourMembership() {
   );
 }
 
-/** The same in one line above "Your bookings", while there is one to use. */
+/** The same in one line above "Your bookings", while there is one to use. One that only gives a package's slots is said there already (`MyPackages`), unless it is cancelled or its payment is late. */
 export function MembershipNotice() {
   const {data} = useQuery(myMembershipsQuery);
-  const open = data?.memberships.filter(m => m.state !== 'over') ?? [];
+  const open = data?.memberships.filter(m => m.state !== 'over' && !(m.state === 'open' && m.slots && !m.services.length)) ?? [];
   if (!open.length) return null;
   const line = (m: Mine) => {
-    const left = m.services.filter(s => s.left !== null).map(s => `${s.title}: ${s.left} of ${visits(s.visits!)} left`);
+    const left = m.services.filter(s => s.left !== null).map(s => `${s.title}: ${slotsLeft(s.left!, s.visits!)} this month`);
     return `${m.name}. ${membershipDate(m, formatDay)}${left.length ? ` ${left.join(', ')}.` : ''}`;
   };
   return (

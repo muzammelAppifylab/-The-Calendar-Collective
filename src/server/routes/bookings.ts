@@ -375,7 +375,7 @@ export interface NewBooking {
   claimed?: number | null;
   /** Staff booked it for the client: who, and the hosts' own note. */
   staff?: {createdById: number; note: string | null};
-  /** Paid with a visit of this package of theirs (`client_packages.id`), taken in the statement that books. */
+  /** Booked with a slot of this package of theirs (`client_packages.id`), taken in the statement that books. */
   packageId?: number | null;
   /** Included in this membership of theirs (`memberships.id`), counted in the statement that books. */
   membership?: {id: number; who: Member} | null;
@@ -387,7 +387,7 @@ export interface NewBooking {
   series?: {id: number; position: number; again: boolean};
 }
 
-/** What a booking takes one of, beside its time: a visit of a package or a membership, or a use of a coupon. */
+/** What a booking takes one of, beside its time: a slot of a package or a membership, or a use of a coupon. */
 type Spent = 'package' | 'member' | 'coupon';
 const spentBy = (b: NewBooking): Spent | null => (b.packageId ? 'package' : b.membership ? 'member' : b.couponId ? 'coupon' : null);
 
@@ -872,7 +872,7 @@ export async function insertIfFree(db: Prisma.TransactionClient, a: LiveAppointm
         FROM "one_off_links" l WHERE l."token_hash" = ${b.linkHash} AND l."appointment_id" = ${a.id})`,
         }
       : {cte: Prisma.empty, gate: Prisma.empty, state: Prisma.sql`NULL::text`, id: Prisma.sql`NULL::int`};
-    const visit = b.packageId && b.userId ? takeVisit(b.packageId, b.userId, a.id, b.start, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
+    const visit = b.packageId && b.userId ? takeVisit(b.packageId, b.userId, a.id, lastOf(b.start, b.offers), Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const member = b.membership ? takeMemberVisit(b.membership.id, b.membership.who, a.id, lastOf(b.start, b.offers), Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const coupon = b.couponId ? takeCoupon(b.couponId, a.id, b.priceKey, Prisma.sql`(SELECT ${free} ${link.gate} FROM chk)`) : null;
     const sql = Prisma.sql`
@@ -1990,7 +1990,7 @@ async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date,
   const late = askedToMove(row) ? undefined : chain?.parts.find(p => !changesOf(p, p.appointment).canMove);
   if (late) return noMove(c, late, t);
   // Taken from a membership that ends: moved within it, unless the host asked for another time.
-  const ends = askedToMove(row) ? null : await endsBefore(db, row.membershipUseId, start);
+  const ends = askedToMove(row) ? null : await endsBefore(db, row.membershipUseId, start, row.clientPackageId);
   if (ends) return c.json(problem('membership_ends', t('err.member.endsMove', {date: formatDate(ends.toISOString(), t.tag)})), 409);
   // Only for members: a booking isn't moved to where they couldn't make one.
   const over = askedToMove(row) || row.membershipUseId || !own.members?.only ? null : await lastsUntil(db, own.id, row.userId, start);
@@ -2128,7 +2128,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   if (!signedIn && !guestMayBook(a, settings)) {
     return c.json(problem('sign_in_required', t(a.members?.only ? 'err.member.signIn' : paid ? 'err.signInPaid' : 'err.signInBook')), 401);
   }
-  // Paid with a visit of a package they bought before: no price to choose, and no checkout.
+  // Booked with a slot of a package of theirs: no price to choose, and no checkout.
   const packageId = paid ? input.package : null;
   if (packageId && !signedIn) return c.json(problem('sign_in_required', t('err.signInPackage')), 401);
   // Members: nobody else books it, or their membership includes it. Whether a visit is left is decided in the statement that books.
@@ -2350,6 +2350,8 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
       if (error.reason === 'busy') return busy(c);
       if (error.reason === 'package') {
         const why = await packageProblem(db, packageId!, userId!, a.id, input.start, t);
+        // Only this time is too late for it: an earlier one can still use it.
+        if (why && (await endsBefore(db, null, input.start, packageId))) return c.json(problem('package_ends', why), 409);
         // Nothing is wrong with it: the single-use link was used in the same moment.
         return why ? c.json(problem('package_unavailable', why), 409) : input.link ? linkProblem(c, 'link_used') : c.json(problem('package_unavailable', t('err.package')), 409);
       }

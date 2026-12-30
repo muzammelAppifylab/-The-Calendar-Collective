@@ -301,7 +301,7 @@ Analytics counts it as booked on the day it was approved (`bookings.approved_at`
 `ONLINE`; off, everything is as before. Every booking of it by a client is a request (201, `checkout: null`, nothing charged; its price, and
 the one a coupon opened, are written on it). Approved, it is `PENDING_PAYMENT` with `bookings.pay_asked_at`: `BookingView.payUntil` (and
 `payAmount`), the earlier of `payWithinHours` from then and its start. The client gets "Approved: pay to confirm" with their link; the hosts'
-"New booking", reminders and automations wait for the payment. One paid with a package's visit, of a free length, or approved with
+"New booking", reminders and automations wait for the payment. One booked with a package's slot, of a free length, or approved with
 `{free: true}` is CONFIRMED at once. The payment confirms it as any paid booking's does. Not paid in time: CANCELLED (`payment_timeout`),
 its time, link and coupon free again, the client and the hosts told; a payment that still arrives confirms it when its time is free, else
 it is a refund owed. The client is reminded once, a day before the deadline or halfway when they have less than two days
@@ -735,7 +735,7 @@ A rule to the `host` follows each host's own choices (`/site-api/notice-choices`
 | `cancelled` | when a confirmed booking is cancelled (once) | minutes after |
 | `no_show` | when it is marked as a no-show (once) | minutes after |
 | `requested`, `approved`, `declined` | when a request comes in, is approved, is declined (once each) | minutes after |
-| `paid` | when it is paid online (never for a package visit or one paid at the location) | minutes after |
+| `paid` | when it is paid online (never for one booked with a slot or paid at the location) | minutes after |
 | `refund_owed` | when a paid booking was cancelled; not sent once the money went back | minutes after |
 | `guests_changed` | each time its guest list changes | minutes after |
 
@@ -1170,7 +1170,7 @@ signing in. A guest (`g…`): every guest booking with that address, and those o
 erased one booking at a time as `g<bookingId>` (the booking's menu). The stored webhook deliveries of these bookings go
 too. The bookings stay (time, service, host, status, price), so the numbers add up. It can't be undone, and an account, if they have one, stays theirs to delete. `t<id>`: whoever has that
 ticket of an event (`people[].id`), who may be in no contact; the same everywhere. 409 `has_upcoming` (a booking or a ticket still to come: cancel it first) /
-`refund_owed` (settle it first) / `has_visits` (prepaid visits are left: refund the package first); 404; audited `contact_erased` with the number of bookings, never whose. Emails already
+`refund_owed` (settle it first) / `has_visits` (slots bought once are left: refund the package or take them away first); 404; audited `contact_erased` with the number of bookings, never whose. Emails already
 sent, CSV files made before (kept 24 hours) and what a webhook already delivered are out of reach.
 
 ### What staff keep about a person
@@ -1289,30 +1289,38 @@ abandoned one is freed by the hold's 30 minutes. A refund at the provider is rec
 a part of it on the booking or the sale (`partRefund: {amountMinor, currency}` in staff answers; it stays paid);
 the booking itself is cancelled by staff as usual.
 
-## Packages: prepaid visits (`site:payments:manage`; look only: `site:payments:view`)
+## Packages: slots to book with (`site:payments:manage`; look only: `site:payments:view`)
 
-`src/server/routes/packages.ts`, `src/server/packages.ts`. A package on sale shows on `/packages/` and is linked from the
-services it covers. It is sold to an account, as a `sales` row, made by the server with the catalogue's price BEFORE the buyer pays, through
-whichever payments the owner picked; only the provider's word makes it paid, and every event can come twice, late or out of order. What a client bought is a
-`client_packages` row with its services, visits and last day as they were then. `visits_left` only changes in the statement
-that also writes its line in `package_entries`, which adds up to it: a booking takes one visit in its own INSERT statement
-(only when the time is free), and a cancel by the client in time or by the host gives it back in its own. A no-show and a
-refunded package give nothing back.
+`src/server/routes/packages.ts`, `src/server/packages.ts`, `src/server/slots-monthly.ts`. A package on sale shows on `/packages/` and is
+linked from the services it covers. It gives slots (`visits` in the code and the database); a booking of any of its services uses one. Its price says how:
+
+- **Paid once**: its slots are given once and don't end. Sold to an account as a `sales` row, made by the server with the catalogue's
+  price BEFORE the buyer pays, through whichever payments the owner picked; only the provider's word makes it paid, and every event can come twice, late or out of order.
+- **Monthly or yearly**: a subscription of the site's built-in payments (`memberships`), paid with `POST /site-api/checkout` and cancelled like a
+  membership. `visits` is how many slots come EVERY MONTH, with a yearly price too. A month follows the day it renews (`slot_month_end`), and its slots
+  end with it: nothing carries over. No new month while a payment is late or before the renewal is paid; a cancelled one goes on until its paid time
+  ends. Given when the payments tell us, when the client looks or books, and every 15 minutes (`giveSlots`), each month once. Changed slots and
+  services count from each client's next month. One package per subscription price.
+
+What a client has is a `client_packages` row (one per month of a subscription) with its services and slots as they were then. `visits_left` only
+changes in the statement that also writes its line in `package_entries`, which adds up to it: a booking takes one slot in its own INSERT statement
+(only when the time is free), and a cancel by the client in time or by the host gives it back in its own. From a month that is over, a client's
+cancel gives nothing usable back; the host's puts it into the month of now, or on top of the next one. A no-show and a refunded package give nothing back.
 
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/packages` | PUBLIC: `{items}` on sale (`PackageOffer`), with the live services they cover (`paused` on each); one whose services are all paused is left out; 503 when some are on sale and the prices can't be read |
-| `GET /site-api/packages/mine` | signed in: `{items, closed}` (`closed`: ids on sale whose live services are all for members they aren't one of; buying one is 403 `members_only`); with `?appointment=<slug>`: `{usable: [{id, name, left, expiresAt}]}` for the booking form |
+| `GET /site-api/packages/mine` | signed in: `{items, closed}` (`closed`: ids on sale whose live services are all for members they aren't one of; buying one is 403 `members_only`); with `?appointment=<slug>`: `{usable: [{id, name, left, expiresAt}]}` for the booking form (`expiresAt` null: they don’t end) |
 | `GET /site-api/packages/payment?checkout=` · `/payment/status?checkout=` | the viewer's own payment: `{status, title, amount}`, asked at the provider · `{status}` as recorded; else 404 |
 | `POST /site-api/packages/:id/checkout` | `{gateway?}`, signed in → 201 `{checkout}`; a double click gets the same checkout; 409 `package_paid` when an earlier one turns out to be paid just now; 404 not on sale; otherwise as a booking's: 409 `choose_gateway` with `gateways` · 409 `price_unavailable` · 409 `checkout_over` · 502/503 `checkout_failed` · 429 |
-| `POST /site-api/bookings` | `package: <id>` (from `mine`) books a priced service with a visit: `CONFIRMED`, no checkout, `booking.fromPackage: true`. 409 `package_unavailable` in plain words (used up, ran out, ends before the visit, another service, refunded); 401 for a guest; 422 `fields.package` |
+| `POST /site-api/bookings` | `package: <id>` (from `mine`) books a priced service with a slot: `CONFIRMED`, no checkout, `booking.fromPackage: true`. 409 `package_unavailable` in plain words (used up, its month is over, another service, refunded, subscription ended) · 409 `package_ends`: the subscription ends before that time; 401 for a guest; 422 `fields.package` |
 | `GET /site-api/packages/admin` · `/services` | `{items}`: every package (50 at most; `closed`: none of its services takes bookings now, so it isn’t shown) · the services one can cover |
-| `POST /site-api/packages/admin` · `/:id` | `{name, description, visits, priceKey, validFor, validUnit: DAYS \| MONTHS, serviceIds, onSale}` → `{package}`; once bought (or perhaps being paid for), its visits, services and time can't change: 409 `package_sold`; 422; audited `package_created` / `package_edited` |
-| `GET /site-api/packages/admin/:id/bought?before=` | `{items, nextBefore}`: who bought it, 20 at a time; addresses in full only with `site:booking:emails` |
-| `GET /site-api/sales/prices` | `{prices}`: what a package can cost (`src/server/routes/sales.ts`) |
+| `POST /site-api/packages/admin` · `/:id` | `{name, description, visits, priceKey, serviceIds, onSale}` → `{package}`; bought once (or perhaps being paid for), its slots and services can't change, and with subscribers its price can't: 409 `package_sold`; 422 (also a subscription price another package has); audited `package_created` / `package_edited` |
+| `GET /site-api/packages/admin/:id/bought?before=` | `{items, nextBefore}`: who bought or subscribed to it (their newest month), 20 at a time; addresses in full only with `site:booking:emails` |
+| `GET /site-api/sales/prices` | `{prices}`: the one-off prices (`src/server/routes/sales.ts`) |
 | `POST /site-api/sales/:id/refunded` | writes down that a payment went back; of a package, what is left stops; repeating it answers the same; 409 when it wasn't paid; audited `sale_refunded` |
-| `GET /site-api/packages/admin/bought/:id` | `{bought, entries, payment}`: its lines (the newest 200) |
-| `POST /site-api/packages/admin/bought/:id/correct` | `{visits: -100..100, reason, expiresAt?}` → the same; never below none left (409); audited `package_corrected` without the reason |
+| `GET /site-api/packages/admin/bought/:id` | `{bought, entries, payment}`: its lines, of every month (the newest 200); `payment` null for a subscription |
+| `POST /site-api/packages/admin/bought/:id/correct` | `{visits: -100..100, reason}` → the same; of a subscription: this month only; never below none left (409); audited `package_corrected` without the reason |
 
 ### Members
 
@@ -1326,11 +1334,11 @@ past due still counts, cancelled until its end). Theirs when bought signed in, o
   site; "talk now" isn't offered. A service can be added to it only when both are for the same members. Staff, the public API and MCP
   book for anybody, as by hand. A booking made before the membership ended stays, and can be moved or cancelled.
 - `free`: on a priced service, members may send `member: true` with `POST /bookings`: `CONFIRMED`, no checkout, `booking.fromMembership: true`.
-  `visits` (1–99, null = every time) is how often in a billing period, counted per membership and service when it is booked, by the
-  day the period ends (`membership_uses`); without such a day, by calendar month. Used up: 409 `membership_unavailable`; without
-  `member` they pay the normal price. A client's cancel gives the visit back as a package does, to the period it was taken from: once that
-  is over it is gone, and the booking's page doesn't promise it (`visitBackUntil`, on `GET /bookings/by-token/:token`: the day the period
-  ends, or null). A cancel by the host, a decline or an unanswered request gives it back into the period of now. Moving keeps it.
+  `visits` (1–99, null = every time) is how many slots a month (a yearly membership's too), counted per membership and service when it is booked, by the
+  day the month ends (`membership_uses`); without such a day, by calendar month. Used up: 409 `membership_unavailable`; without
+  `member` they pay the normal price. A client's cancel gives the slot back as a package does, to the month it was taken from: once that
+  is over it is gone, and the booking's page doesn't promise it (`visitBackUntil`, on `GET /bookings/by-token/:token`: the day the month
+  ends, or null). A cancel by the host, a decline or an unanswered request gives it back into the month of now. Moving keeps it.
 - A membership that ends (`accessEndsAt`) covers visits that start before then, on both kinds of service: later ones are a 409
   `membership_ends` with the date (`/bookings`, `/bookings/hold`, and moving an included visit, unless the host asked for a new time),
   and the waiting list offers its holder no later time.
@@ -1340,7 +1348,7 @@ past due still counts, cancelled until its end). Theirs when bought signed in, o
 | `GET /site-api/member-booking/mine?appointment=<slug>` | signed in: `{member, included: {left} \| null, until?}`; `left: null` = every time; `until`: the last day counted visits are for |
 | `GET /site-api/member-booking/memberships` | signed in: `{memberships: [{id, subscriptionId, name, state, renewsAt, endsAt, theirs, services: [{id, slug, title, only, free, visits, used, left}]}]}`, the newest 10, open ones first; `state`: `open`, `past_due`, `ending`, `over`; only services on public pages. Cancel: `POST /site-api/memberships/:subscriptionId/cancel` |
 | `GET /site-api/contacts/:id/memberships` | staff who may see the contact: `{memberships, offered, canCorrect}`, the same without `subscriptionId`; `_own`: only the services they reach. `theirs: false`: bought with their address, which no account has verified |
-| `POST /site-api/contacts/:id/memberships/:membership/visits` | `site:payments:manage`: `{serviceId, visits: 1 \| -1}` adds or takes one included visit in the billing period of now → the same as the GET; 409 with none left to take; audited `membership_corrected` |
+| `POST /site-api/contacts/:id/memberships/:membership/visits` | `site:payments:manage`: `{serviceId, visits: 1 \| -1}` adds or takes one slot in the month of now → the same as the GET; 409 with none left to take; audited `membership_corrected` |
 | `GET /site-api/memberships/plans` | PUBLIC: `{ready, items}`: the monthly and yearly prices (`MembershipOffer`), each with the listed services only its holders book (`opens`) and those it includes; 503 when the prices can't be read |
 | `POST /site-api/checkout` | for a membership the signed-in buyer has already and that renews: 409 `already_member` |
 | `GET /site-api/member-booking/plans` | staff who manage services, or see payments: `{plans, unavailable, ownProvider}`. `unavailable`: why the catalogue can't be read (no Site Key); chosen ones stay, new ones are a 422. `ownProvider`: bookings are paid to the owner's own account, which sells no memberships |

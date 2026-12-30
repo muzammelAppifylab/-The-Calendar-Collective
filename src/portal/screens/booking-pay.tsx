@@ -17,7 +17,7 @@ export function paymentText(b: BookingAdminRow, priceName: (key: string) => stri
     const amount = formatMoney(b.due.amountMinor, b.due.currency);
     return b.due.paidAt ? `${amount}, ${b.priceKey ? 'paid at the location' : 'paid outside the site'}` : b.status === 'CANCELLED' ? `${amount}, not paid` : toPayText(amount);
   }
-  if (b.fromPackage) return 'Paid with a package';
+  if (b.fromPackage) return 'Paid with a slot from a package';
   if (b.fromMembership) return 'Included in membership';
   if (!b.priceKey) return 'Free';
   const amount = priceName(b.priceKey);
