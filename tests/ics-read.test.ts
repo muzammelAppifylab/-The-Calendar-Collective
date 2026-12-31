@@ -179,4 +179,13 @@ describe('cleanLink', () => {
   it('drops a query and a fragment it doesn’t know', () => {
     expect(cleanLink('https://calendar.google.com/calendar/ical/a/public/basic.ics?next=https://evil.test#x')?.url).toBe('https://calendar.google.com/calendar/ical/a/public/basic.ics');
   });
+
+  it('many small events that together take too long to work out: the file is too big; as many everyday ones are not', () => {
+    const file = (n: number, start: string, rule: string) =>
+      ['BEGIN:VCALENDAR', ...Array.from({length: n}, (_, i) => `BEGIN:VEVENT\r\nUID:e${i}\r\nDTSTART:${start}\r\nDURATION:PT30M\r\nRRULE:${rule}\r\nEND:VEVENT`), 'END:VCALENDAR', ''].join('\r\n');
+    const span = [new Date('2027-03-01T00:00:00Z'), new Date('2027-04-01T00:00:00Z'), 'UTC'] as const;
+    expect(readIcs(file(300, '19750101T090000Z', 'FREQ=DAILY;COUNT=19500'), ...span)).toEqual({ok: false, why: 'too_big'});
+    expect(readIcs(file(300, '20200106T090000Z', 'FREQ=WEEKLY'), ...span)).toMatchObject({ok: true, unread: 0});
+    expect(readIcs(file(300, '19800310T090000Z', 'FREQ=YEARLY'), ...span)).toMatchObject({ok: true, unread: 0});
+  });
 });

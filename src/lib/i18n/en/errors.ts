@@ -109,5 +109,5 @@ export const errors = {
   'err.listFull': 'The waiting list is full. Try again another day.',
   'err.noCalls': 'This appointment is not taking calls right now.',
   'err.nobodyFree': 'Nobody is free right now. Choose a time instead.',
-  'err.twice': 'You asked twice at once. Press the button again.',
+  'err.twice': 'This address is already waiting for an answer. Go back to that page, or close it and try again in a minute.',
 } as const satisfies Catalogue;

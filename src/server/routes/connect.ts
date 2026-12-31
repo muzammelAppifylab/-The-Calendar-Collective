@@ -79,7 +79,9 @@ export const connectRoutes = new Hono()
     if (refused) return c.json(invalid({email: refused}), 422);
     if (await isBlocked(db, input.email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
     if (!(await anybodyThere(db, a.id))) return c.json(problem('nobody_free', t('err.nobodyFree')), 409);
-    const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone, locale: localeOf(c, settings)});
+    const {viewer} = c.var;
+    const theirs = viewer.state === 'user' && viewer.emailVerified === true && normalizeEmail(viewer.email) === input.email;
+    const asked = await askNow(db, {appointmentId: a.id, name: input.name, email: input.email, timezone: input.timezone, locale: localeOf(c, settings)}, theirs);
     const path = asked && (await connectPath(asked));
     if (asked) background(c, hostsThere(db, a.id).then(ids => tellChannels(c.req.url, ids.map(hostChannel))));
     return path ? c.json({path}, 201) : c.json(problem('try_again', t('err.twice')), 409);

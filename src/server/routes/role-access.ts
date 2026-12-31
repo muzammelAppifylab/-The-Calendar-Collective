@@ -1,7 +1,7 @@
 import {Hono} from 'hono';
 import {validator} from 'hono/validator';
 
-import {audit, canDelegate, CORE, getAccess, normalizeEmail, SYSTEM_ROLES} from '../../platform/auth';
+import {audit, canDelegate, CORE, getAccess, grants, normalizeEmail, SYSTEM_ROLES} from '../../platform/auth';
 import {randomBytes, sha256Hex, toBase64Url} from '../../platform/auth/encoding';
 import {subjectHash} from '../../platform/auth/keys';
 import type {PrismaClient} from '../../platform/db';
@@ -22,7 +22,8 @@ import {problem, requireAuth, requirePermission, requireVerified, withAuthCore, 
  * Same anti-escalation as the admin API: you only give, take or act on access you hold yourself,
  * `owner` is never handed out here, nobody gives themselves a role. An invitation stores only the
  * token's SHA-256 and a keyed hash of the address (never the address); accepting needs the
- * signed-in account whose verified address matches, so a leaked link alone grants nothing.
+ * signed-in account whose verified address matches, so a leaked link alone grants nothing. Whoever
+ * invited must still be active and able to give the role as it is NOW: their leaving ends their invitations.
  */
 
 type Env = {Variables: {db: PrismaClient; secret: string; viewer: import('../../platform/types').Viewer}};
@@ -63,6 +64,13 @@ async function permissionsOfUser(db: PrismaClient, userId: number): Promise<Set<
     take: 50,
   });
   return new Set(rows.flatMap(r => r.role.permissions.map(p => p.permission.codename)));
+}
+
+/** Whoever invited could still give this role now: an active account that may, with everything the role holds today. */
+async function inviterStillMay(db: PrismaClient, invitedBy: number | null, codenames: string[]): Promise<boolean> {
+  if (!invitedBy) return false;
+  const [inviter, permissions] = await Promise.all([db.user.findFirst({where: {id: invitedBy, status: 'active'}, select: {id: true}}), permissionsOfUser(db, invitedBy)]);
+  return inviter !== null && grants(permissions, CORE.USER_UPDATE) && canDelegate(permissions, codenames);
 }
 
 const held = async (c: import('hono').Context) => new Set((await getAccess(c.req.raw)).permissions);
@@ -318,14 +326,22 @@ export const roleAccessRoutes = new Hono<Env>()
       if (!email) return invalid();
       const invite = await db.roleInvite.findUnique({
         where: {tokenHash: await sha256Hex(c.req.valid('json').token)},
-        select: {id: true, emailHash: true, expiresAt: true, acceptedAt: true, role: {select: {id: true, slug: true, name: true}}},
+        select: {
+          id: true,
+          emailHash: true,
+          expiresAt: true,
+          acceptedAt: true,
+          invitedBy: true,
+          role: {select: {id: true, slug: true, name: true, permissions: {select: {permission: {select: {codename: true}}}, take: 500}}},
+        },
       });
       if (
         !invite ||
         invite.acceptedAt ||
         invite.expiresAt <= new Date() ||
         invite.emailHash !== (await subjectHash(c.var.secret, 'email', email)) ||
-        invite.role.slug === SYSTEM_ROLES.OWNER
+        invite.role.slug === SYSTEM_ROLES.OWNER ||
+        !(await inviterStillMay(db, invite.invitedBy, invite.role.permissions.map(p => p.permission.codename)))
       ) {
         return invalid();
       }

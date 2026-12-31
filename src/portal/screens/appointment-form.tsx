@@ -540,6 +540,7 @@ export function AppointmentDrawer({
   onSaved: (appointment: AppointmentAdmin, created: boolean) => void;
 }) {
   const me = useMe();
+  const mayShare = Boolean(me.data?.abilities.seeBookingEmails);
   const abilities = me.data?.abilities;
   const viewerId = me.data?.viewer.id ?? null;
   // A read-only viewer sees the host and schedule an appointment has (the pickers list them, disabled).
@@ -1441,9 +1442,14 @@ export function AppointmentDrawer({
           {Boolean(String(v.confirmationRedirectUrl).trim()) && (
             <Checkbox
               label="Send the booking’s details to that page"
-              description="The service, time, host and the client’s name and email are added to its address. Turn it on only for a page you trust."
+              description={
+                mayShare
+                  ? 'The service, time, host and the client’s name and email are added to its address. Turn it on only for a page you trust.'
+                  : 'The service, time, host and the client’s name and email are added to its address. Only someone who may see clients’ email addresses can turn it on.'
+              }
               checked={Boolean(v.redirectDetails)}
               onChange={on => form.set('redirectDetails', on)}
+              disabled={!mayShare && !v.redirectDetails}
             />
           )}
           </Locked>

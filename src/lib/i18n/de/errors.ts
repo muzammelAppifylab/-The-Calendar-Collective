@@ -109,5 +109,5 @@ export const errors: Same<typeof source> = {
   'err.listFull': 'Die Warteliste ist voll. Bitte versuchen Sie es an einem anderen Tag erneut.',
   'err.noCalls': 'Hier sind zurzeit keine Anrufe möglich.',
   'err.nobodyFree': 'Gerade ist niemand frei. Bitte wählen Sie stattdessen eine Zeit.',
-  'err.twice': 'Sie haben zweimal gleichzeitig angefragt. Bitte klicken Sie noch einmal auf die Schaltfläche.',
+  'err.twice': 'Mit dieser Adresse wartet schon jemand auf eine Antwort. Gehen Sie zu jener Seite zurück oder schließen Sie sie und versuchen Sie es in einer Minute noch einmal.',
 };

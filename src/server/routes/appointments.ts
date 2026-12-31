@@ -1651,6 +1651,26 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
 
 const invalid = (fields: Fields) => ({...problem('invalid_input', Object.values(fields)[0] ?? 'Check the form.'), fields});
 
+/**
+ * The client's name and address go to the owner's own page (`redirectDetails`): only somebody who may see addresses turns
+ * that on, or says which page while it is on. A service that has it can still be edited by its host.
+ */
+async function detailsProblem(
+  c: Context,
+  input: {confirmationRedirectUrl?: string | null; redirectDetails?: boolean},
+  now: {confirmationRedirectUrl: string | null; redirectDetails: boolean} | null
+): Promise<Record<string, string> | null> {
+  const on = input.redirectDetails ?? now?.redirectDetails ?? false;
+  if (!on) return null;
+  const page = input.confirmationRedirectUrl === undefined ? (now?.confirmationRedirectUrl ?? null) : input.confirmationRedirectUrl;
+  const turned = !now?.redirectDetails;
+  const moved = page !== null && page !== now?.confirmationRedirectUrl;
+  if ((!turned && !moved) || (await can(c, PERMISSIONS.BOOKING_EMAILS))) return null;
+  return turned
+    ? {redirectDetails: 'Only someone who may see clients’ email addresses can send the booking’s details to a page.'}
+    : {confirmationRedirectUrl: 'This page gets clients’ names and emails, so only someone who may see them can change it. Stop sending the details first.'};
+}
+
 const appointmentBody = (partial: boolean) =>
   validator('json', (value, c) => {
     const {input, fields} = parseAppointment(value, partial);
@@ -2332,6 +2352,8 @@ export const appointmentRoutes = new Hono()
 
   .post('/manage', appointmentBody(false), withViewer, requireAuth, requirePermission(PERMISSIONS.APPOINTMENT_MANAGE, {orOwn: true}), withDb, async c => {
     const input = c.req.valid('json');
+    const sends = await detailsProblem(c, input, null);
+    if (sends) return c.json(invalid(sends), 422);
     const db = c.var.db;
     const me = c.var.viewer.id!;
     const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
@@ -2433,6 +2455,8 @@ export const appointmentRoutes = new Hono()
             lengthPrices: adminSelect.lengthPrices,
             bannerFileId: true,
             oneOff: true,
+            confirmationRedirectUrl: true,
+            redirectDetails: true,
             ...managedSelect,
           },
         })
@@ -2440,6 +2464,8 @@ export const appointmentRoutes = new Hono()
     if (!found) return c.json(problem('not_found', 'No such service.'), 404);
     const managed = managedProblems(found, {...input}, found);
     if (Object.keys(managed).length) return c.json(invalid(managed), 422);
+    const sends = await detailsProblem(c, input, found);
+    if (sends) return c.json(invalid(sends), 422);
     if (found.oneOff && input.visibility === 'PUBLIC') return c.json(invalid({visibility: 'A one-off meeting is only booked through its own link, so it can’t be public.'}), 422);
     if (input.hostId !== undefined && input.hostId !== found.hostId && !reachesHost(reach, input.hostId)) return forbidden(c);
     // Locations: the list sent replaces them all; the old fields (one location) are merged with the

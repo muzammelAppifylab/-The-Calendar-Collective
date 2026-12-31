@@ -344,7 +344,8 @@ leave the checkout and book again. It never opens the manage page: that is the e
 lets a running hold go.
 
 **`redirectUrl`** is the service's own thank-you page. With `redirectDetails`, its address also gets `service`, `start`,
-`end`, `timezone`, `host`, `first_name`, `last_name`, `email` and the `utm_…` tags; what it already had stays.
+`end`, `timezone`, `host`, `first_name`, `last_name`, `email` and the `utm_…` tags; what it already had stays. Turning it on, or changing the page while it is on, needs
+`site:booking:emails` (else 422 on that field).
 
 **Links that fill the form in** (`src/lib/booking-prefill.ts`, in the browser): `/book/<slug>/?name=&first_name=&last_name=&email=&phone=&guests=&a1=…&a20=`
 (`a1` = the first question; several ticks with commas) and `utm_source`, `utm_medium`, `utm_campaign`, `utm_term`,
@@ -742,7 +743,7 @@ Variables, in the subject or the body as `{{name}}` (an unknown one or a lone `{
 or the appointment's for hosts), `duration`, `location` (where, or how to join), `host_name`,
 `booking_url` (the booking page), and in a rule of one service `answer_<question id>` (what they answered; without an answer
 `answerFallback`, ≤ 80). In an email to a fixed address, answers that are an email or a phone number stay out unless whoever wrote the rule
-may see addresses (`site:booking:emails`). The platform fills each reader's values in and escapes them
+may see addresses (`site:booking:emails`). In one to the host only the email stays out, as on their dashboard. The platform fills each reader's values in and escapes them
 (`sendEmail` `template`); the server never builds html per person.
 
 | Method + path | Answer |
@@ -818,7 +819,7 @@ delivery failed for 24 hours). Never the secret: `secretHint` is its last 4 char
 | --- | --- |
 | `GET /site-api/webhooks` | `{items: WebhookSubscription[], events, max, slack}` (`slack`: below); `private, no-store` |
 | `POST /site-api/webhooks` | body `{url, events: ('booking.created' \| 'booking.rescheduled' \| 'booking.cancelled' \| 'booking.no_show')[], notifyEmail?, includeClient?}`; 201 `{subscription, secret}`: the ONLY time the secret is shown; 409 `too_many_webhooks`; 403 `includeClient` without `site:booking:emails`; 422 (`fields.url` / `events` / `notifyEmail`); audited (`webhook_created`) |
-| `PATCH /site-api/webhooks/:id` | any of `{url, events, enabled, notifyEmail, includeClient}`; without `site:booking:emails`: 403 to turn `includeClient` on, or to give a webhook that has it another `url`; `enabled: true` turns it on and restarts its failing clock, `false` turns it off (its waiting deliveries are cancelled, not sent); `{subscription}`; audited |
+| `PATCH /site-api/webhooks/:id` | any of `{url, events, enabled, notifyEmail, includeClient}`; without `site:booking:emails`: 403 to turn `includeClient` on, or to give a webhook that keeps it another `url`; turning it off deletes its messages not delivered yet; `enabled: true` turns it on and restarts its failing clock, `false` turns it off (its waiting deliveries are cancelled, not sent); `{subscription}`; audited |
 | `POST /site-api/webhooks/:id/rotate` | `{subscription, secret}`: a new secret, shown once; the old one stops at once (waiting retries are signed with the new one) |
 | `DELETE /site-api/webhooks/:id` | with its deliveries; `{ok: true}` |
 | `POST /site-api/webhooks/:id/test` | one signed `webhook.test` now, no retry, kept in its deliveries, never moves its failing clock: `{ok, status, error, eventId}`; 429 `too_many_tests` within 10 s of the last |
@@ -1070,7 +1071,7 @@ booking for them too. Decided under a lock per client, so bookings sent at once 
 | Method + path | Answer |
 | --- | --- |
 | `POST /site-api/bookings/admin/:id/ask-move` | body `{message?}` → `{ok: true}`: emails the client their manage link, asking for a new time. The booking stays as it is until they choose. 409 `not_allowed` / `not_bookable` / `no_email` / `booking_changed`; 422; 429; 503 `email_not_sent`; audited `booking_move_asked` |
-| `GET /site-api/bookings/admin/:id/guests/links` | `{guests: GuestLink[]}`: each guest's own link again, for who may change the booking (`site:booking:manage` / `_own`) |
+| `GET /site-api/bookings/admin/:id/guests/links` | `{guests: GuestLink[]}`: each guest's own link again (its calendar file names nobody), for who may change the booking (`site:booking:manage` / `_own`) |
 | `POST /site-api/bookings/admin/:id/guests` | body `{add: string[], remove: number[]}` (`remove`: their `position`) → `{guests: GuestLink[]}`, addresses masked without `site:booking:emails`. Nobody is emailed. 409 `not_allowed` / `booking_changed`; 422 `fields.add`; audited `booking_guests_changed` (how many, never who) |
 | `POST /site-api/bookings/admin/:id/guests/:position/no-show` | body `{missed: boolean}`; once it has started (409 before); nobody is emailed; audited |
 | `POST /site-api/bookings/admin/:id/host-no-show` | `site:booking:manage` only: body `{missed: boolean}`, the same |
@@ -1361,7 +1362,7 @@ host who pressed "I'm available now" (two hours at most, while their dashboard i
 | Method + path | Answer |
 | --- | --- |
 | `GET /site-api/connect/available?appointment=<slug>` | PUBLIC: `{available}` |
-| `POST /site-api/connect/requests` | `{appointment, name, email, timezone}` → 201 `{path}`, the page to wait on (`/connect/<id>.<token>/`); one waiting request per address, the newest (the older one's page says nobody is free); 409 `nobody_free`; 403 `not_allowed` (a blocked person); 404; 422; 429 |
+| `POST /site-api/connect/requests` | `{appointment, name, email, timezone}` → 201 `{path}`, the page to wait on (`/connect/<id>.<token>/`); one waiting request per address: 409 `try_again` while another page waits with it (a page closed for 45 seconds makes way, and an account's own always does); 409 `nobody_free`; 403 `not_allowed` (a blocked person); 404; 422; 429 |
 | `GET /site-api/connect/by-link/:ref` | `{title, slug, state: waiting \| taken \| nobody, joinPath, until}`; asked every 10 seconds (every 30 with Realtime, which says it at once), which keeps the request alive; it waits 3 minutes at most |
 | `POST /site-api/connect/by-link/:ref/leave` | stops waiting |
 | `GET /site-api/connect/mine` | hosts: `{services, until, requests}`: only for the services they host, without addresses; asking also says they are there |
@@ -1378,7 +1379,7 @@ choose who joins, or where their answer picks the host: nor is "talk now".
 
 | Method + path | Answer |
 | --- | --- |
-| `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`), `null` without an account: the page is emailed, since anybody can type somebody else's address; joining again changes the days; 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
+| `POST /site-api/waiting-list` | `{appointment, name, email?, timezone, from, until}` (60 days at most; an account's own address) → 201 `{path}` (`/waiting/<id>.<token>/`), `null` without an account: the page is emailed, since anybody can type somebody else's address; joining again changes an account's days; without an account the entry stays as it is and is emailed again (3 an hour per address); 409 `times_free` with `start` / `list_full`; 401 `sign_in_required` as for booking; 403; 404; 422; 429 |
 | `GET /site-api/waiting-list/by-link/:ref` | `{title, from, until, offer: {start, until, path} \| null}`; 404 once booked, left or over |
 | `POST /site-api/waiting-list/by-link/:ref/leave` | off the list; a time kept for them goes to the next one |
 | `GET /site-api/waiting-list?appointmentId=` | staff (`site:booking:read`, or a host for their own service): `{items}` in the order they are asked; addresses in full only with `site:booking:emails` |
@@ -1429,9 +1430,10 @@ Words, limits and types: `src/lib/events.ts`. Not a service: no hours, no host, 
 
 ## Also served (each file's header has its requests and answers)
 
-- `/site-api/checkout`: the template's payments routes (`src/server/routes/checkout.ts`, `docs/agent/payments.md`).
+- `/site-api/checkout`: the template's payments routes (`src/server/routes/checkout.ts`, `docs/agent/payments.md`). Starting one: 429 after
+  20 in 10 minutes from one IP (or one account).
 - `/site-api/role-access/*` (`site:role:read`, changes `site:user:update`): who has a role, and invitations to one
-  (`src/server/routes/role-access.ts`).
+  (`src/server/routes/role-access.ts`). An invitation works while whoever sent it is active and may still give the role.
 - `GET /site-api/activity?before=&kind=&period=&who=&work=1` (`site:audit:read`): the audit log, filtered; `work=1` leaves
   out sign-ins; `targetName` is the service (a one-client link's too), booking, client or schedule by name for `site:booking:read`
   (`src/server/routes/activity.ts`).

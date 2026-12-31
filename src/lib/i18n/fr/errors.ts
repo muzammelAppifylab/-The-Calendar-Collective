@@ -110,5 +110,5 @@ export const errors: Same<typeof source> = {
   'err.listFull': 'La liste d’attente est complète. Réessayez un autre jour.',
   'err.noCalls': 'Les appels ne sont pas possibles ici pour le moment.',
   'err.nobodyFree': 'Personne n’est disponible en ce moment. Choisissez plutôt un créneau.',
-  'err.twice': 'Vous avez fait deux demandes en même temps. Cliquez à nouveau sur le bouton.',
+  'err.twice': 'Cette adresse attend déjà une réponse. Revenez à cette page, ou fermez-la et réessayez dans une minute.',
 };

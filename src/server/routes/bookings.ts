@@ -42,7 +42,7 @@ import {STATS_TIMEZONE} from '../../lib/analytics';
 import {cleanHostNote, CONTACT_LIMITS} from '../../lib/contacts';
 import {audit, normalizeEmail} from '../../platform/auth';
 import {sha256Hex} from '../../platform/auth/encoding';
-import {background} from '../../platform/auth/kit';
+import {background, clientIp, rateLimitIp} from '../../platform/auth/kit';
 import {subjectHash} from '../../platform/auth/keys';
 import {config} from '../../platform/config';
 import type {PrismaClient} from '../../platform/db';
@@ -250,8 +250,9 @@ const LIMITS = {
 type Attempt = {kind: keyof typeof LIMITS; key?: string; account?: number; weight?: number; repeats?: string};
 const REPEAT_MAX = 10;
 
+/** An IPv6 network counts as one address, as it does for sign-in (`rateLimitIp`). */
 async function ipHashOf(c: Context): Promise<string> {
-  const ip = c.req.header('cf-connecting-ip') ?? 'local';
+  const ip = rateLimitIp(clientIp(c));
   const secret = config.jwtSecret;
   return secret ? subjectHash(secret, 'ip', ip) : sha256Hex(`booking-ip:${ip}`);
 }
@@ -264,7 +265,9 @@ const limitHash = async (kind: 'booking-account' | 'booking-email', value: strin
   config.jwtSecret ? subjectHash(config.jwtSecret, kind as 'email', value) : sha256Hex(`${kind}:${value}`);
 
 /**
- * Records these attempts and says whether any is over its limit. ONE statement, however many.
+ * Records these attempts and says whether any is over its limit. Two statements, however many: each attempt is
+ * saved BEFORE the count, so of many at the same moment every one sees those saved before it, and never more than
+ * the limit get through. No lock: a burst holds no connections (all of a burst over the limit may be refused).
  * `key` (a guest's email, lowercased) limits per address, so one person can't be mailed in bulk
  * through this form; without it the attempt counts for the IP.
  */
@@ -286,17 +289,14 @@ export async function overLimit(c: Context, db: PrismaClient, ...attempts: Attem
     }))
   );
   const weights = attempts.map(a => Math.max(1, Math.min(100, Math.trunc(a.weight ?? 1))));
-  // The CTE's insert is not visible to the sums: each is the attempts BEFORE this one, plus this one's weight.
+  await db.$executeRaw`
+    INSERT INTO "booking_attempts" ("kind", "ip_hash", "weight") VALUES ${Prisma.join(rows.map((r, i) => Prisma.sql`(${r.kind}, ${r.hash}, ${weights[i]!}::smallint)`))}`;
+  // This one is counted too: it is saved by now.
   const over = Prisma.join(
-    rows.map(
-      (r, i) =>
-        Prisma.sql`(SELECT coalesce(sum("weight"), 0) FROM "booking_attempts" WHERE "kind" = ${r.kind} AND "ip_hash" = ${r.hash} AND "created_at" > ${r.since}) + ${weights[i]!} > ${r.max}`
-    ),
+    rows.map(r => Prisma.sql`(SELECT coalesce(sum("weight"), 0) FROM "booking_attempts" WHERE "kind" = ${r.kind} AND "ip_hash" = ${r.hash} AND "created_at" > ${r.since}) > ${r.max}`),
     ' OR '
   );
-  const result = await db.$queryRaw<{over: boolean}[]>`
-    WITH ins AS (INSERT INTO "booking_attempts" ("kind", "ip_hash", "weight") VALUES ${Prisma.join(rows.map((r, i) => Prisma.sql`(${r.kind}, ${r.hash}, ${weights[i]!}::smallint)`))} RETURNING "id")
-    SELECT (${over}) AS over`;
+  const result = await db.$queryRaw<{over: boolean}[]>`SELECT (${over}) AS over`;
   return result[0]?.over === true;
 }
 
@@ -2697,7 +2697,8 @@ export const bookingRoutes = new Hono()
         joinUrl,
         t,
         manageUrl: found.guest ? null : `${site}${managePath(token)}`,
-        attendees: (found.guest ? [found.guest] : row.guests).map(g => ({email: g.email})),
+        // A guest's own file names nobody: staff who see addresses masked hand out these links too.
+        attendees: found.guest ? [] : row.guests.map(g => ({email: g.email})),
         siteHost: new URL(site).host,
         now: new Date(),
       })

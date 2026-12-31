@@ -96,6 +96,7 @@ const MESSAGES: Record<string, string> = {
   e_price_not_found: t('checkout.gone'),
   e_quantity: t('checkout.quantity'),
   e_site_payments_gateway_unavailable: t('checkout.wayGone'),
+  rate_limited: t('err.tooMany'),
 };
 const message = error ? (MESSAGES[error.toLowerCase()] ?? t('checkout.goBackAgain')) : null;
 const total = checkout ? formatMoney(checkout.amountCents, checkout.currency, tag) : '';

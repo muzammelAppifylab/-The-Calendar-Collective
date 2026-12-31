@@ -156,13 +156,13 @@ describe.skipIf(!DATABASE_URL)('guests, cancel reason, cutoff (integration, real
     const create = meetingCalls.find(c => c.method === 'POST' && c.path === '');
     expect((create?.body as {maxParticipants: number}).maxParticipants).toBe(6);
 
-    // A guest's token: their own calendar file (only them as attendee, no manage link) and join; never manage.
+    // A guest's token: their own calendar file (no address in it, no manage link) and join; never manage.
     const ana = guestToken('ana@example.test');
     const anaIcs = await browser().get(`/site-api/bookings/by-token/${ana}/invite.ics`);
     expect(anaIcs.status).toBe(200);
     const anaFile = String(anaIcs.json.text ?? '').replace(/\r\n /g, '');
-    expect(anaFile).toContain('mailto:ana@example.test');
-    expect(anaFile).not.toContain('ben@example.test');
+    expect(anaFile).toContain('BEGIN:VEVENT');
+    expect(anaFile).not.toContain('@example.test');
     expect(anaFile).not.toContain('manage');
     expect((await browser().get(`/site-api/bookings/by-token/${ana}`)).status).toBe(404);
     expect((await browser().post(`/site-api/bookings/by-token/${ana}/cancel`)).status).toBe(404);

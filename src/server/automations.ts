@@ -486,7 +486,9 @@ export function variablesFor(n: LoadedNotice, people: Map<number, Person>, reade
 }
 
 /** Kinds of answer that reach the client: an address or a number. */
-const CONTACT_ANSWERS = new Set(['email', 'phone']);
+const CONTACT_ANSWERS: ReadonlySet<string> = new Set(['email', 'phone']);
+const EMAIL_ANSWERS: ReadonlySet<string> = new Set(['email']);
+const NOTHING: ReadonlySet<string> = new Set();
 
 /** Everything the rule may say, in every language: every answer it can ask for. */
 const everyText = ({subject, body, texts}: {subject: string; body: string; texts: unknown}) =>
@@ -499,13 +501,15 @@ const everyText = ({subject, body, texts}: {subject: string; body: string; texts
 export function answerValues(n: LoadedNotice, lang: Lang = SOURCE, choices: Batch['choices'] = new Map()): Record<string, string> {
   const toClient = n.rule.recipient === 'guest';
   const fallback = (toClient && ownText(n.rule.texts, 'answerFallback', lang)) || n.rule.answerFallback;
-  const hidden = n.rule.recipient === 'address' && !n.rule.showsContact;
+  // Written by somebody who may not see addresses: a fixed address is told neither an address nor a number, a host no
+  // address (their dashboard masks it too, and shows the number).
+  const hidden = toClient || n.rule.showsContact ? NOTHING : n.rule.recipient === 'address' ? CONTACT_ANSWERS : EMAIL_ANSWERS;
   const said = answersOf(n);
   return Object.fromEntries(
     answersIn(everyText(n.rule)).map(id => {
       const a = said.find(x => x.questionId === id);
       const told = (value: string) => (toClient ? choiceText({texts: choices.get(id)}, value, lang) : value);
-      const text = a && !(hidden && CONTACT_ANSWERS.has(a.kind ?? '')) ? (a.values?.length ? a.values.map(told).join(', ') : told(a.value ?? '')) : '';
+      const text = a && !hidden.has(a.kind ?? '') ? (a.values?.length ? a.values.map(told).join(', ') : told(a.value ?? '')) : '';
       return [answerTag(id), text.trim() || fallback];
     })
   );
