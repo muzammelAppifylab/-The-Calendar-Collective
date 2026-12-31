@@ -17,6 +17,7 @@ import {problem, requireAuth, requirePermission, withDb, withViewer} from '../..
 import {meetingUsage} from '../../platform/meetings';
 import {ourTexts, rolesOf} from '../client-language';
 import {OWNER_EMAIL_PROBLEMS} from '../email-status';
+import {readPick} from '../payments/settings';
 import {PERMISSIONS} from '../permissions';
 import {setRatingEmail} from '../ratings';
 import {requireReadOr} from '../read-access';
@@ -295,6 +296,10 @@ export const bookingSettingsRoutes = new Hono()
   // One at a time, in one statement: two people turning on two of them at once lose neither.
   .put('/extras', extraBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_SETTINGS), withDb, async c => {
     const {name, on} = c.req.valid('json');
+    // Hidden while clients pay through it, nobody would see that a key is gone.
+    if (name === 'ownpay' && !on && (await readPick(c.var.db)) !== 'platform') {
+      return c.json(problem('in_use', 'Clients pay with your own account now. Go back to the built-in payments first, in Settings, under Payments.'), 409);
+    }
     const [row] = await c.var.db.$queryRaw<{extras: string[]}[]>`
       INSERT INTO "platform_settings" AS p ("id", "extras", "updated_at") VALUES (1, CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, now())
       ON CONFLICT ("id") DO UPDATE SET "extras" = array_remove(p."extras", ${name}::text) || CASE WHEN ${on} THEN ARRAY[${name}::text] ELSE '{}'::text[] END, "updated_at" = now()

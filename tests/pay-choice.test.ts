@@ -10,8 +10,8 @@ import type {Abilities} from '../src/lib/types';
 import {routeTree} from '../src/portal/routes';
 
 /**
- * No Payments screen: the built-in payments are managed where the site is managed. Settings has a tab with
- * the choice the store asks of an app that sells (STORE-LISTING.md "Payments: the owner picks the provider").
+ * No Payments screen: the built-in payments are managed where the site is managed. The choice the store asks of an app
+ * that sells (STORE-LISTING.md "Payments: the owner picks the provider") is a tool in Extra tools; on, it is a tab.
  */
 
 const own = (provider: ProviderName, name: string, set = false) => ({
@@ -36,7 +36,7 @@ const parts = (html: string) => {
   return {before, tag: rest.slice(0, rest.indexOf('>')), summary: rest.slice(0, rest.indexOf('</summary>')), inside: rest.slice(rest.indexOf('</summary>'), rest.indexOf('</details>'))};
 };
 
-async function open(path: string, {on = [], payments = PAYMENTS, abilities = ADMIN, owner = false, catalogue = {ready: false, mode: null}}: Opened = {}) {
+async function open(path: string, {on = ['ownpay'], payments = PAYMENTS, abilities = ADMIN, owner = false, catalogue = {ready: false, mode: null}}: Opened = {}) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response('{}', {status: 500})));
   const queryClient = new QueryClient({defaultOptions: {queries: {retry: false, staleTime: Infinity}}});
   queryClient.setQueryData(['me'], {viewer: {state: 'user', id: 1, name: 'Ada', platformOwner: owner}, roles: ['admin'], abilities});
@@ -57,8 +57,23 @@ async function open(path: string, {on = [], payments = PAYMENTS, abilities = ADM
 afterEach(() => vi.unstubAllGlobals());
 
 describe('how the site is paid', () => {
-  it('the old Payments address leads to the tab on Settings', async () => {
+  it('off, as it starts: nothing about payments in Settings, for the owner or an admin', async () => {
+    for (const owner of [true, false]) {
+      const {html} = await open('/settings?tab=payments', {on: [], owner});
+      for (const text of ['How you get paid', 'Clients pay with', 'type="radio" name="payment-provider"', '>Payments<']) expect(html, text).not.toContain(text);
+      expect(html).toContain('Extra tools');
+    }
+  });
+
+  it('Extra tools has it, and names all three for whoever looks for the choice', async () => {
+    const {html} = await open('/settings?tab=tools', {on: []});
+    expect(html).toContain('Your own payment account');
+    expect(html).toContain('your own Ezypay, Stripe or PayPal keys');
+  });
+
+  it('the old Payments address leads to the tab, or to where it is turned on', async () => {
     expect((await open('/payments')).at).toBe('/settings?tab=payments');
+    expect((await open('/payments', {on: []})).at).toBe('/settings?tab=tools');
   });
 
   it('Settings has no Payments screen, only a tab with every choice the store asks for', async () => {
@@ -70,23 +85,16 @@ describe('how the site is paid', () => {
     for (const text of ['SECRET_KEY', 'Webhook address', 'New price']) expect(html, text).not.toContain(text);
   });
 
-  it('the built-in payments ask for nothing: every other choice is behind one closed line that names all three', async () => {
-    const {before, tag, summary, inside} = parts((await open('/settings?tab=payments', {owner: true, catalogue: {ready: true, mode: 'test'}})).html);
-    expect(before).toContain('Clients pay with the built-in payments.');
-    expect(before).toContain('Nothing to set up here.');
-    expect(before).toContain('only test cards work');
-    expect(before).not.toContain('type="radio"');
-    expect(tag).not.toContain('open');
-    // The store's reviewer finds the choice without opening anything.
-    expect(summary).toContain('Use my own Ezypay, Stripe or PayPal account instead');
-    expect(inside.match(/type="radio"/g)).toHaveLength(4);
-    // PayPal can be connected in the built-in payments and still be "Not set up" here.
-    expect(inside).toContain('what you connected there does not show here');
-    expect(inside).not.toContain('Save');
+  it('on, with the built-in payments: says how clients pay, then the choice, with nothing to save yet', async () => {
+    const {html} = await open('/settings?tab=payments', {owner: true, catalogue: {ready: true, mode: 'test'}});
+    for (const text of ['Clients pay with the built-in payments.', 'Nothing to set up here.', 'only test cards work', 'what you connected there does not show here']) expect(html, text).toContain(text);
+    expect(html.match(/type="radio"/g)).toHaveLength(4);
+    expect(html).not.toContain('<details class="form-group"');
+    expect(html).not.toContain('Save');
   });
 
   it('says whether the built-in payments can take a payment, to the owner and to an admin', async () => {
-    const line = async (owner: boolean, catalogue: Catalogue) => parts((await open('/settings?tab=payments', {owner, catalogue})).html).before;
+    const line = async (owner: boolean, catalogue: Catalogue) => (await open('/settings?tab=payments', {owner, catalogue})).html;
     expect(await line(true, {ready: false, mode: null})).toContain('No payment company is connected yet, so clients can’t pay online.');
     expect(await line(true, {ready: true, mode: 'live'})).toContain('They are ready.');
     const admin = await line(false, {ready: true, mode: 'live'});

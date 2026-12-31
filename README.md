@@ -32,8 +32,8 @@ business runs everything from one dashboard: bookings, staff, payments, reminder
 | **Clients** | Everybody who booked or was added, with notes and lists |
 | **Settings** | Everything set once: emails, booking rules, team, access |
 
-Eleven bigger tools are off until the owner turns them on in **Settings › Extra tools**: events, polls, templates, teams,
-question forms, packages, coupons, payment links, news emails, webhooks and API keys.
+Twelve bigger tools are off until the owner turns them on in **Settings › Extra tools**: events, polls, templates, teams,
+question forms, packages, coupons, payment links, news emails, webhooks, API keys and the owner's own payment account.
 
 ---
 
@@ -69,9 +69,9 @@ the brand styles (`src/styles/`, `src/components/home/`, `src/components/ui/`), 
 A paid booking that is cancelled is flagged "Refund owed" in the dashboard; the owner refunds it in the payment provider.
 
 **Payments: the owner picks the provider.** There is no payments screen here: the site's built-in payments are the default, and their
-prices, payments and refunds are in the dashboard where the site is managed. **Settings › Payments** says so and asks for
-nothing. One closed line there, "Use my own Ezypay, Stripe or PayPal account instead" (`site:payments:manage`; the read-only
-demo role can open it), lets the owner switch to the owner's own **Ezypay**, **Stripe** or **PayPal** account. It is separate from
+prices, payments and refunds are in the dashboard where the site is managed. So Settings says
+nothing about them. **Settings › Extra tools › Your own payment account** (off to begin with) adds a **Payments** tab (`site:payments:manage`;
+the read-only demo role can open it) that lets the owner switch to the owner's own **Ezypay**, **Stripe** or **PayPal** account. It is separate from
 what is connected in the built-in payments, and a site uses one of them at a time. Choose one to see its setup: the names of the keys still missing on the app's Secrets page (sandbox
 values under Staging, live ones under Production) and the webhook address to paste at the provider (`<site>/site-api/payment-webhooks/<provider>`). Then add one-time prices there (a key, a
 name, an amount); an appointment's payment plans charge them by key, so the same key at another provider keeps an

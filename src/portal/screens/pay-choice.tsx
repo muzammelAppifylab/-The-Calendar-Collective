@@ -16,9 +16,9 @@ import {Badge, Button, Card, type Column, DataTable, Drawer, EmptyState, ErrorNo
  * Settings › Payments (`site:payments:manage` to change, `site:payments:view` to look: the read-only demo admin). The
  * built-in payments are the default and are managed where the site is managed: the screen says so and asks for nothing.
  * An app that sells must also let the owner pick their own Ezypay, Stripe or PayPal in its admin (STORE-LISTING.md
- * "Payments: the owner picks the provider"): one closed line that names all three, with the keys to add and the webhook
- * address inside. It opens by itself while the picked account can't take payments. Key VALUES never reach this screen:
- * only which names are set.
+ * "Payments: the owner picks the provider"): this tab, there once "Your own payment account" is on in Extra tools. The
+ * keys and the webhook address show for the account looked at; once one is picked they fold away, and open by themselves
+ * while it can't take payments. Key VALUES never reach this screen: only which names are set.
  */
 
 const PLATFORM = 'Built-in payments';
@@ -256,6 +256,33 @@ export function PayChoice() {
     },
   ];
 
+  const choices = data && (
+    <>
+      <p className="muted">This is separate from the built-in payments: what you connected there does not show here. A site uses one of them at a time.</p>
+      <RadioCards
+        legend="Clients pay with"
+        name="payment-provider"
+        value={choice}
+        onChange={setPicking}
+        columns={2}
+        options={[
+          {value: 'platform' as PaymentChoice, title: PLATFORM, description: 'Recommended. No keys to copy.', disabled: !canManage},
+          // Any can be looked at; Save waits until its keys are all set.
+          ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: `${ABOUT[p.provider]} ${statusLine(p)}`, disabled: !canManage})),
+        ]}
+      />
+      {selected && <ProviderSetup provider={selected} owner={owner} />}
+      {canManage && choice !== data.provider && (
+        <div className="pay-save">
+          <Button disabled={Boolean(selected && !selected.ready)} onClick={change}>
+            Save
+          </Button>
+          {selected && !selected.ready && <span className="muted">Add the {selected.name} keys first. Until then nothing changes.</span>}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <>
       <Card title="How you get paid" description={!data ? undefined : picked ? `Clients pay with your own ${picked.name} account.` : 'Clients pay with the built-in payments.'}>
@@ -312,33 +339,13 @@ export function PayChoice() {
               </Card>
             )}
 
-            <FormGroup
-              title={picked ? 'Change how clients pay' : 'Use my own Ezypay, Stripe or PayPal account instead'}
-              summary={picked ? `${picked.name} keys, or another way to be paid.` : 'Advanced. Most sites don’t need this.'}
-              invalid={Boolean(picked && !picked.ready)}>
-              <p className="muted">This is separate from the built-in payments: what you connected there does not show here. A site uses one of them at a time.</p>
-              <RadioCards
-                legend="Clients pay with"
-                name="payment-provider"
-                value={choice}
-                onChange={setPicking}
-                columns={2}
-                options={[
-                  {value: 'platform' as PaymentChoice, title: PLATFORM, description: 'Recommended. No keys to copy.', disabled: !canManage},
-                  // Any can be looked at; Save waits until its keys are all set.
-                  ...data.providers.map(p => ({value: p.provider as PaymentChoice, title: p.name, description: `${ABOUT[p.provider]} ${statusLine(p)}`, disabled: !canManage})),
-                ]}
-              />
-              {selected && <ProviderSetup provider={selected} owner={owner} />}
-              {canManage && choice !== data.provider && (
-                <div className="pay-save">
-                  <Button disabled={Boolean(selected && !selected.ready)} onClick={change}>
-                    Save
-                  </Button>
-                  {selected && !selected.ready && <span className="muted">Add the {selected.name} keys first. Until then nothing changes.</span>}
-                </div>
-              )}
-            </FormGroup>
+            {picked ? (
+              <FormGroup title="Change how clients pay" summary={`${picked.name} keys, or another way to be paid.`} invalid={!picked.ready}>
+                {choices}
+              </FormGroup>
+            ) : (
+              choices
+            )}
           </div>
         )}
       </Card>

@@ -16,17 +16,21 @@ export const allowed = (item: Gate, abilities: Abilities | undefined) =>
 /** Works here, in any way: a client holds no ability at all. */
 export const isStaff = (abilities: Abilities | undefined) => Boolean(abilities && Object.values(abilities).some(Boolean));
 
-/** Settings is ONE screen, a tab for each thing somebody comes to set. */
+/**
+ * Settings is ONE screen, a tab for each thing somebody comes to set. The built-in payments are managed where the site
+ * is, so Payments is a tab only for a site that wants its own account (`extra`).
+ */
 export const SETTINGS_TABS = [
   {value: 'general', label: 'Contact', ability: ['manageBookingSettings', 'seeSetup']},
   {value: 'booking', label: 'Booking rules', ability: ['manageBookingSettings', 'seeSetup']},
   {value: 'look', label: 'Look and words', ability: ['manageBookingSettings', 'seeSetup']},
-  {value: 'payments', label: 'Payments', ability: ['managePayments', 'seePayments']},
+  {value: 'payments', label: 'Payments', ability: ['managePayments', 'seePayments'], extra: 'ownpay'},
   {value: 'tools', label: 'Extra tools', ability: ['manageBookingSettings', 'seeSetup']},
-] as const satisfies ({value: string; label: string} & Gate)[];
+] as const satisfies ({value: string; label: string; extra?: Extra} & Gate)[];
 export type SettingsTab = (typeof SETTINGS_TABS)[number]['value'];
 
-export const settingsTabsFor = (abilities: Abilities | undefined) => SETTINGS_TABS.filter(tab => allowed({ability: [...tab.ability]}, abilities));
+export const settingsTabsFor = (abilities: Abilities | undefined, on: readonly Extra[]) =>
+  SETTINGS_TABS.filter(tab => allowed({ability: [...tab.ability]}, abilities) && (!('extra' in tab) || on.includes(tab.extra)));
 export const SETTINGS_GATE: Gate = {ability: ['manageBookingSettings', 'seeSetup', 'managePayments', 'seePayments']};
 
 /** The tools on `/payments`, each once it is on. */
