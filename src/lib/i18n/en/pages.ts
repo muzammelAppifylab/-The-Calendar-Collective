@@ -186,6 +186,7 @@ export const pages = {
   'page.home': 'Home',
   'page.backHome': 'Back to home',
   'link.using': 'You are booking through a single-use link.',
+  'pay.notDone': 'The payment did not go through, so nothing is booked yet. Choose a time and try again.',
   'noscript.book': 'Turn on JavaScript to see the open times and book.',
   'noscript.link': 'Turn on JavaScript to open this link and book.',
   'gate.title': 'Opening your link',

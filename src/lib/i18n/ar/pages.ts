@@ -239,6 +239,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'الرئيسية',
   'page.backHome': 'العودة إلى الرئيسية',
   'link.using': 'أنت تحجز عبر رابط مخصص لاستخدام واحد.',
+  'pay.notDone': 'لم تكتمل عملية الدفع، لذلك لم يُحجز أي موعد بعد. اختر موعدًا وحاول مرة أخرى.',
   'noscript.book': 'فعّل JavaScript لرؤية المواعيد المتاحة والحجز.',
   'noscript.link': 'فعّل JavaScript لفتح هذا الرابط والحجز.',
   'gate.title': 'جارٍ فتح رابطك',

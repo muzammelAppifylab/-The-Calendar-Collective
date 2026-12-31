@@ -187,6 +187,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'Accueil',
   'page.backHome': 'Retour à l’accueil',
   'link.using': 'Vous réservez avec un lien à usage unique.',
+  'pay.notDone': 'Le paiement n’a pas abouti, rien n’est donc encore réservé. Choisissez un créneau et réessayez.',
   'noscript.book': 'Activez JavaScript pour voir les créneaux libres et réserver.',
   'noscript.link': 'Activez JavaScript pour ouvrir ce lien et réserver.',
   'gate.title': 'Ouverture de votre lien',

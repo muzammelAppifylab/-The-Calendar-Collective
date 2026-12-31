@@ -186,6 +186,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'হোম',
   'page.backHome': 'হোমে ফিরে যান',
   'link.using': 'আপনি একবার ব্যবহারের লিংক দিয়ে বুক করছেন।',
+  'pay.notDone': 'পেমেন্ট হয়নি, তাই এখনও কিছু বুক হয়নি। একটি সময় বেছে নিয়ে আবার চেষ্টা করুন।',
   'noscript.book': 'খালি সময় দেখতে ও বুক করতে JavaScript চালু করুন।',
   'noscript.link': 'এই লিংক খুলতে ও বুক করতে JavaScript চালু করুন।',
   'gate.title': 'আপনার লিংক খোলা হচ্ছে',
