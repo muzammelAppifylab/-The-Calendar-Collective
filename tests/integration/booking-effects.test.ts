@@ -283,12 +283,13 @@ describe.skipIf(!DATABASE_URL)('booking effects (integration, real Postgres)', (
     const due = Math.ceil(row!.nextAt.getTime() / 60_000);
     expect(sent).toEqual([{list: 'booking-effects', at: new Date(due * 60_000), key: `fx-${due}`}]);
 
-    // A row long overdue (every ask was refused): the 15-minute cleanup asks for the next minute.
+    // A row long overdue (every ask was refused): the 15-minute cleanup asks for a run over a minute ahead (sooner would run at once, and use up its key).
     sent.length = 0;
     await db.bookingFxQueue.updateMany({data: {nextAt: new Date(Date.now() - 3_600_000)}});
     await background.handlers['booking-cleanup']!({}, {id: 'job', list: 'booking-cleanup', attempt: 1, maxAttempts: 2, scheduledFor: new Date().toISOString(), group: null, local: false} as never);
-    const next = Math.floor(Date.now() / 60_000) + 1;
-    expect(sent).toEqual([{list: 'booking-effects', at: new Date(next * 60_000), key: `fx-${next}`}]);
+    const next = Math.ceil((Date.now() + 75_000) / 60_000);
+    // The run for that very minute may be asked for already (above): then it isn't asked for twice.
+    expect(sent).toEqual(next === due ? [] : [{list: 'booking-effects', at: new Date(next * 60_000), key: `fx-${next}`}]);
   });
 
   it('email not set up: the owner is told on the dashboard (never a visitor), and the notice goes once an email goes', async () => {

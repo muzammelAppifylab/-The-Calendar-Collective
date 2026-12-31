@@ -1550,9 +1550,10 @@ own as Analytics shows them. Always sent: a booking handed over, a new place, a 
 Every email goes through the platform's `sendEmail()` (`src/platform/email.ts`, transactional, keys
 from the booking's ids). Nothing outside the database runs in a booking request: the booking's own
 statement (book, reschedule, cancel, no-show; a paid booking once paid) upserts its row in the
-outbox `booking_fx_queue`, and the request then asks for one run (`booking-effects`, keyed
-`fx-<minute>`: at most one job added a minute however many bookings arrive). A refused ask loses
-nothing: the row waits, and the 15-minute cleanup asks for a run again. No schedule polls the outbox:
+outbox `booking_fx_queue`, and the request then asks for a run at once (`booking-effects`, keyed
+`fx-<minute>`, then `fx-<minute>-2` and `-3`); the rest of that minute's changes share one run 75 to 135 s
+later (the platform runs a job due in under 60 s at once, before the change it was for), so few jobs are
+added a minute however many bookings arrive. A refused ask loses nothing: the row waits, and the 15-minute cleanup asks for a run again. No schedule polls the outbox:
 every run ends by asking for one job at the minute the next row is due (an outbox back-off, the next
 automation email, the next webhook retry; keyed `fx-<minute>`, so it collapses with the kicks). A run (`src/server/effects.ts`) claims due rows
 with `FOR UPDATE SKIP LOCKED` (two runs never take the same booking), works up to 4 at once for at

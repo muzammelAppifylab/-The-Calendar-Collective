@@ -19,9 +19,9 @@ import {drainWebhooks, WEBHOOK_BUDGET_MS, WEBHOOK_TIMEOUT_MS, type WebhookDrainR
  *
  *   1. The booking's OWN statement upserts its `booking_fx_queue` row (`enqueueFrom`, a CTE in the book,
  *      reschedule, cancel and no-show statements): the change and its "to do" commit together.
- *   2. After the commit, ONE keyed kick (`kickEffects`): `sendJob('booking-effects', {}, {key: fx-<minute>})`,
- *      so at most one job is added a minute however many bookings arrive (Event `jobs/outbox.ts`). A kick
- *      the platform refuses loses nothing: the row is there.
+ *   2. After the commit, a keyed kick (`kickEffects`): `sendJob('booking-effects', {}, {key: fx-<minute>})`,
+ *      run at once; at most KICKS_A_MINUTE a minute, then one run a little later for all the rest, however many
+ *      bookings arrive (Event `jobs/outbox.ts`). A kick the platform refuses loses nothing: the row is there.
  *   3. No schedule polls the table (`background-jobs.md` › Never): every run ends by sending ONE job for
  *      the minute the next row is due (`scheduleNextRun`: the outbox's back-off, the next automation email,
  *      the next webhook retry), keyed `fx-<minute>` like the kick, so it collapses with them. The 15-minute
@@ -105,40 +105,57 @@ export async function enqueueEffects(db: Pick<PrismaClient, '$executeRaw'>, book
 export const kickDeps = {send: sendJob, local: runsJobsLocally};
 
 const minuteNow = () => Math.floor(Date.now() / 60_000);
-let lastKickMinute = -1;
+/** Runs asked for at once in one minute (the platform takes 10 jobs a minute from a site, everything together). */
+const KICKS_A_MINUTE = 3;
+/**
+ * The platform runs a job due less than 60 s ahead NOW (`background-jobs.md`), and its key is then used up: asked
+ * for "the next minute", a run came too early and what changed after it waited for the 15-minute cleanup. So a
+ * run for later is asked for this far ahead at least: the 60 s, and the time the call may take.
+ */
+const LATER_MS = 75_000;
+/** The first minute a run for later can be asked for: 75 to 135 s from `now`. */
+const laterMinute = (now: number) => Math.ceil((now + LATER_MS) / 60_000);
+let kicks = {minute: -1, used: 0};
 let lastChainMinute = -1;
 
 /**
- * Asks for a drain now, AFTER the statement that queued the booking committed. Live: one job a minute,
- * keyed `fx-<minute>` so every Worker shares it; a second kick in the same minute asks for one at the
- * start of the next minute instead. Locally (the Preview, a developer's machine, tests) the drain runs
- * right here, now. Never throws: a refused kick is fine, the schedule drains the row within a minute.
+ * Asks for a drain now, AFTER the statement that queued the booking committed. Live: a job that runs at once,
+ * keyed `fx-<minute>`, then `fx-<minute>-2`…, so every Worker shares the KICKS_A_MINUTE of a minute; once they are
+ * used, one a little later for everything since. Locally (the Preview, a developer's machine, tests) the drain
+ * runs right here, now. Never throws: a refused kick is fine, the cleanup asks again.
  */
 export async function kickEffects(requestUrl: string | URL | null): Promise<void> {
   const url = requestUrl ?? baseUrl();
-  const local = kickDeps.local();
+  const label = 'Booking emails and meetings';
   const minute = minuteNow();
-  if (!local && lastKickMinute === minute) return chainEffects(url);
-  lastKickMinute = minute;
+  if (kicks.minute !== minute) kicks = {minute, used: 0};
+  const mine = kicks;
   try {
-    const sent = await kickDeps.send(url, EFFECTS_LIST, {}, local ? {label: 'Booking emails and meetings'} : {key: `fx-${minute}`, label: 'Booking emails and meetings'});
-    // This minute's run already happened: ask for the next one.
-    if (sent.deduplicated) await chainEffects(url);
+    if (kickDeps.local()) return void (await kickDeps.send(url, EFFECTS_LIST, {}, {label}));
+    while (mine.used < KICKS_A_MINUTE) {
+      const n = ++mine.used;
+      const sent = await kickDeps.send(url, EFFECTS_LIST, {}, {key: n === 1 ? `fx-${minute}` : `fx-${minute}-${n}`, label});
+      if (!sent.deduplicated) return;
+      // Another Worker's, and it may have run already: the next one.
+    }
   } catch (error) {
-    if (!(error instanceof JobRejected && error.code === 'E_JOBS_RATE_LIMITED')) lastKickMinute = -1;
+    // Too many jobs this minute: no more of them now.
+    if (error instanceof JobRejected && error.code === 'E_JOBS_RATE_LIMITED') mine.used = KICKS_A_MINUTE;
     console.info(`[bookings] effects run not requested now (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the cleanup asks again.`);
+    return;
   }
+  await chainEffects(url);
 }
 
-/** A run at the start of the next minute (live only; at most once a minute per Worker). Never throws. */
+/** One run a little later, for every change since the last one (live only; asked for once by each Worker). Never throws. */
 async function chainEffects(url: string | URL): Promise<void> {
-  if (kickDeps.local()) return;
-  const minute = minuteNow() + 1;
+  const minute = laterMinute(Date.now());
   if (lastChainMinute === minute) return;
   lastChainMinute = minute;
   try {
     await kickDeps.send(url, EFFECTS_LIST, {}, {at: new Date(minute * 60_000), key: `fx-${minute}`, label: 'Booking emails and meetings'});
   } catch (error) {
+    lastChainMinute = -1;
     console.info(`[bookings] next effects run not requested (${error instanceof Error ? error.message.slice(0, 120) : 'failed'}); the cleanup asks again.`);
   }
 }
@@ -160,7 +177,7 @@ export async function nextDueAt(db: Pick<PrismaClient, '$queryRaw'>): Promise<Da
 let lastWakeMinute = -1;
 
 /**
- * Sends the run for the minute the next row is due (never earlier than the next minute), keyed `fx-<minute>`:
+ * Sends the run for the minute the next row is due (never sooner than `laterMinute`: it would run before), keyed `fx-<minute>`:
  * the kicks and every Worker share it, so a minute gets one run however many ask. Live only (locally the
  * kick drains at once and nothing waits on the clock). Never throws. Returns the minute asked for.
  */
@@ -170,7 +187,7 @@ export async function scheduleNextRun(db: Pick<PrismaClient, '$queryRaw'>, reque
   try {
     const at = await nextDueAt(db);
     if (!at) return null;
-    const minute = Math.max(Math.ceil(at.getTime() / 60_000), Math.floor(now / 60_000) + 1);
+    const minute = Math.max(Math.ceil(at.getTime() / 60_000), laterMinute(now));
     const when = new Date(minute * 60_000);
     if (minute === lastWakeMinute) return when;
     await kickDeps.send(requestUrl ?? baseUrl(), EFFECTS_LIST, {}, {at: when, key: `fx-${minute}`, label: 'Booking emails and meetings'});
