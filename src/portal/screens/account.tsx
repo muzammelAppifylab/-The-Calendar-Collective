@@ -204,11 +204,11 @@ function EmailSection({viewer}: {viewer: Viewer}) {
           setSent(null);
           change.mutate({email: values.email, password: values.password});
         })}>
-        <Field id="f-newEmail" label="New email address" error={form.error('email')}>
+        <Field id="f-email" label="New email address" error={form.error('email')}>
           <input {...form.field('email')} type="email" autoComplete="email" inputMode="email" />
         </Field>
         {needsPassword && (
-          <Field id="f-emailPassword" label="Current password" error={form.error('password')}>
+          <Field id="f-password" label="Current password" error={form.error('password')}>
             <PasswordInput {...form.field('password')} autoComplete="current-password" />
           </Field>
         )}
@@ -374,7 +374,7 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
   }
 
   const passwordField = needsPassword && (
-    <Field id="f-2faPassword" label="Current password" error={passwordForm.error('password')}>
+    <Field id="f-password" label="Current password" error={passwordForm.error('password')}>
       <PasswordInput {...passwordForm.field('password')} autoComplete="current-password" />
     </Field>
   );
@@ -471,7 +471,7 @@ function TwoFactorSection({codes, setCodes}: {codes: string[] | null; setCodes: 
             <p className="muted account-secret">
               Can't scan? Enter this key in the app: <code>{setup.secret}</code>
             </p>
-            <Field id="f-2faCode" label="6-digit code" error={codeForm.error('code')}>
+            <Field id="f-code" label="6-digit code" error={codeForm.error('code')}>
               <input {...codeForm.field('code')} autoComplete="one-time-code" inputMode="numeric" maxLength={8} />
             </Field>
             {formError(enable.error)}
@@ -618,11 +618,11 @@ function DeleteSection() {
         noValidate
         onSubmit={form.submit(values => remove.mutate({password: values.password, confirm: values.confirm.trim()}))}>
         {needsPassword && (
-          <Field id="f-deletePassword" label="Current password" error={form.error('password')}>
+          <Field id="f-password" label="Current password" error={form.error('password')}>
             <PasswordInput {...form.field('password')} autoComplete="current-password" />
           </Field>
         )}
-        <Field id="f-deleteConfirm" label="Type DELETE to confirm" error={form.error('confirm')}>
+        <Field id="f-confirm" label="Type DELETE to confirm" error={form.error('confirm')}>
           <input {...form.field('confirm')} autoComplete="off" spellCheck={false} />
         </Field>
         {formError(remove.error)}
