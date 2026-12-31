@@ -1911,6 +1911,7 @@ legend > .field-label-row {
 .radio-card-body {
   display: grid;
   gap: 0.15rem;
+  align-content: start;
   flex: 1;
 }
 
