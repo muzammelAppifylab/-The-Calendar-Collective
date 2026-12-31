@@ -821,6 +821,8 @@ export interface BookingAdminRow {
     id: number;
     slug: string;
     title: string;
+    /** Its colour (1 to 6); null = by its id, as everywhere (`tagOf`). */
+    tag: number | null;
     /** Several clients share one session. */
     group: boolean;
   };
@@ -1099,10 +1101,10 @@ export interface ScheduleSummary {
   /** How many appointments use it (editing it changes every one of them). */
   appointmentCount: number;
   updatedAt: string;
+  weeklyHours: WeeklyHoursInput[];
 }
 
 export interface ScheduleDetail extends ScheduleSummary {
-  weeklyHours: WeeklyHoursInput[];
   dateOverrides: DateOverrideInput[];
   /** "I'm in another time zone from … to …", by start. */
   trips: TripInput[];

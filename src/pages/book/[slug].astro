@@ -47,6 +47,7 @@ import BookingSummary from '../../components/booking/BookingSummary.astro';
 import ConnectNow from '../../components/booking/ConnectNow.astro';
 import ContactLine from '../../components/booking/ContactLine.astro';
 import PickNotes from '../../components/booking/PickNotes.astro';
+import Icon from '../../components/home/Icon.astro';
 import NotFound from '../../components/NotFound.astro';
 import TestModeBadge from '../../components/payments/TestModeBadge.astro';
 import WaitingList from '../../components/booking/WaitingList.astro';
@@ -135,6 +136,12 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
     <Base site={site} viewer={viewer} title={t('page.book', {title: appointment.title})} description={description} noindex={unlisted || viaLink} secretInUrl={viaLink} bare privacyUrl={own?.privacyUrl} image={appointment.bannerUrl} theme={themeAttr(own?.bookingTheme)} accent={own?.bookingAccent} language={language}>
       <main id="main" tabindex="-1" class="book-page">
         <div class="wrap">
+        {!unlisted && !viaLink && (
+          <a class="bk-services" href="/services/">
+            <Icon name="arrow-left" size={16} />
+            {t('services.list')}
+          </a>
+        )}
         {paid && <TestModeBadge t={t} />}
         {appointment.bannerUrl && <img class="bk-banner" src={appointment.bannerUrl} alt="" width="1600" height="400" decoding="async" fetchpriority="high" data-banner />}
         <div

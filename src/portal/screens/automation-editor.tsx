@@ -250,7 +250,7 @@ export function RuleDrawer({
               </span>
             </Field>
           )}
-          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Booking settings.' : undefined}>
+          <Field id="f-recipient" label="To" hint={editing?.askRating ? 'Always the client: it has a “Rate your visit” button. Turn ratings on or off in Settings.' : undefined}>
             <Select
               {...form.field('recipient')}
               onChange={event => pick({recipient: event.target.value as Recipient})}

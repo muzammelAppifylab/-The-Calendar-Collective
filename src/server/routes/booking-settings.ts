@@ -362,7 +362,7 @@ export const bookingSettingsRoutes = new Hono()
       });
     }
     if (!row) {
-      const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} emails of your own for every appointment already. Delete one first: this email is one more.`};
+      const fields = {ratingsEnabled: `There are ${AUTOMATION_LIMITS.globalRules} emails of your own for every service already. Delete one first: this email is one more.`};
       return c.json({...problem('invalid_input', fields.ratingsEnabled), fields}, 422);
     }
     const settings = settingsOf(row);

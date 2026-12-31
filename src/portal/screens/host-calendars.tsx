@@ -30,7 +30,7 @@ const general = (error: Error | null) => (error && !(error instanceof ApiError &
 
 /** What the owner does once, before anyone can connect. */
 function TurnOn({connection, owner}: {connection: CalendarConnection; owner: boolean}) {
-  if (!owner) return <p className="muted">Google Calendar isn’t turned on for this site yet. The site’s owner can turn it on from this screen.</p>;
+  if (!owner) return <p className="muted">Google Calendar isn’t turned on for this site yet. The site’s owner can turn it on from this screen. A private calendar link works without it.</p>;
   return (
     <div className="form-stack">
       {connection.state === 'invalid' && (
@@ -400,7 +400,7 @@ export function HostCalendarsCard({hostId, readOnly}: {hostId: number | null; re
           )}
           {googles.length > 0 && !googles.some(c => c.addsBookings) && <p className="muted">New bookings aren’t added to any calendar. To choose one, open its settings.</p>}
           {googles.length > 0 && <p className="muted">Move a booking here, not in Google Calendar: the client only hears about changes made here. An event marked “Free” doesn’t block bookings.</p>}
-          {data.state !== 'ready' && !readOnly && <TurnOn connection={data} owner={Boolean(abilities?.manageBookingSettings)} />}
+          {data.state !== 'ready' && !readOnly && <TurnOn connection={data} owner={Boolean(me.data?.viewer.platformOwner)} />}
           {!readOnly && (
             <div className="form-actions">
               {data.state === 'ready' && (

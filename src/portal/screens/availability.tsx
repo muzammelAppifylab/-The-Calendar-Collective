@@ -1,4 +1,5 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
+import {useSearch} from '@tanstack/react-router';
 import {useEffect, useMemo, useRef, useState} from 'react';
 
 import {BOOKING_LIMITS as L, type Colleagues, type ScheduleDetail, type ScheduleSummary, type TimeOff} from '../../lib/booking';
@@ -16,6 +17,7 @@ import {
   timeZones,
   weekOf,
   weeklyPayload,
+  weekLines,
 } from '../hours-editor';
 import {checkTrips, type Trip, TripsEditor, tripsOf, tripsPayload} from '../hours-extras';
 import {HostCalendarsCard} from './host-calendars';
@@ -72,6 +74,7 @@ function ScheduleDrawer({
   open,
   editingId,
   ownerId,
+  ownerName,
   onClose,
   readOnly,
 }: {
@@ -80,6 +83,8 @@ function ScheduleDrawer({
   editingId: number | null;
   /** Whose (null = the viewer's): only for a new one. */
   ownerId: number | null;
+  /** Their name, when they are not the viewer. */
+  ownerName?: string;
   onClose: () => void;
   /** Shown, never saved (`seeSetup` only). */
   readOnly: boolean;
@@ -139,7 +144,7 @@ function ScheduleDrawer({
         isNew
           ? `Saved “${schedule.name}”.`
           : used
-            ? `Saved. ${plural(used, 'appointment uses', 'appointments use')} the new hours.`
+            ? `Saved. ${plural(used, 'service uses', 'services use')} the new hours.`
             : 'Changes saved.'
       );
       onClose();
@@ -176,15 +181,15 @@ function ScheduleDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={readOnly ? (editing?.name ?? 'Schedule') : isNew ? 'New schedule' : 'Edit schedule'}
+      title={readOnly ? (editing?.name ?? 'Schedule') : isNew ? `New schedule${ownerName ? ` for ${ownerName}` : ''}` : 'Edit schedule'}
       description={
         readOnly
           ? 'You can see this schedule but not change it.'
           : isNew
-          ? 'Hours you can reuse: pick this schedule in any appointment’s Availability.'
+          ? 'Hours you can reuse: pick this schedule in any service’s Availability.'
           : editing?.appointmentCount
-            ? `${plural(editing.appointmentCount, 'appointment uses', 'appointments use')} this schedule: saving changes the hours of every one of them.`
-            : 'No appointment uses this schedule yet.'
+            ? `${plural(editing.appointmentCount, 'service uses', 'services use')} this schedule: saving changes the hours of every one of them.`
+            : 'No service uses this schedule yet.'
       }
       onSubmit={event => {
         event.preventDefault();
@@ -227,7 +232,7 @@ function ScheduleDrawer({
             </Field>
             <Switch
               label="Default schedule"
-              description={editing?.isDefault ? 'New appointments start on it. To change that, make another schedule the default.' : 'New appointments start on it.'}
+              description={editing?.isDefault ? 'New services start on it. To change that, make another schedule the default.' : 'New services start on it.'}
               checked={makeDefault}
               onChange={setMakeDefault}
               disabled={Boolean(editing?.isDefault)}
@@ -292,7 +297,7 @@ function describeTimeOff(t: TimeOff): string {
   return `${dateTimeFormat.format(start)} – ${dateTimeFormat.format(end)}`;
 }
 
-function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing: TimeOff | null; hostId: number | null; onClose: () => void}) {
+function TimeOffDrawer({open, editing, hostId, hostName, onClose}: {open: boolean; editing: TimeOff | null; hostId: number | null; hostName?: string; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const form = useForm<TimeOffValues>(TIME_OFF_EMPTY, TIME_OFF_RULES);
@@ -397,8 +402,8 @@ function TimeOffDrawer({open, editing, hostId, onClose}: {open: boolean; editing
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={editing ? 'Edit time off' : 'Add time off'}
-      description="Nobody can book any of the host’s appointments during it. What is already booked stays, until you move or cancel it."
+      title={editing ? 'Edit time off' : `Add time off${hostName ? ` for ${hostName}` : ''}`}
+      description="Nobody can book any of the host’s services during it. What is already booked stays, until you move or cancel it."
       onSubmit={event => {
         event.preventDefault();
         setTried(true);
@@ -484,9 +489,16 @@ export function Availability() {
   const confirm = useConfirm();
   const toast = useToast();
 
-  // The host shown: null = the viewer.
-  const [hostId, setHostId] = useState<number | null>(null);
+  // The host shown: null = the viewer. Until one is picked, somebody who sets everybody's hours and has none of their own
+  // (an admin, the owner) sees the first host instead of an empty list.
+  const [picked, setPicked] = useState<number | null | undefined>(useSearch({from: '/availability'}).mine === 1 ? null : undefined);
+  const mine = useQuery(schedulesQuery(null));
+  const noHoursOfMine = picked === undefined && canPickHost && !hosts.teams.length && mine.data?.items.length === 0;
+  const others = (hosts.data?.users ?? []).filter(u => u.id !== viewerId);
+  const hostId = picked !== undefined ? picked : noHoursOfMine ? (others[0]?.id ?? null) : null;
+  const hostName = others.find(u => u.id === hostId)?.name;
   const schedules = useQuery(schedulesQuery(hostId));
+  const choosing = noHoursOfMine && hosts.isPending;
   const timeOff = useInfiniteQuery(timeOffQuery(hostId));
   const timeOffRows = timeOff.data?.pages.flatMap(page => page.items);
 
@@ -541,7 +553,7 @@ export function Availability() {
           title: `Delete “${s.name}”?`,
           body: s.isDefault
             ? 'It is removed for good, and your oldest other schedule becomes the default.'
-            : 'It is removed for good. No appointment uses it.',
+            : 'It is removed for good. No service uses it.',
           confirmLabel: 'Delete schedule',
           pendingLabel: 'Deleting…',
           action: () => removeSchedule.mutateAsync(s.id),
@@ -559,12 +571,28 @@ export function Availability() {
         </span>
       ),
     },
+    {
+      key: 'hours',
+      header: 'Hours',
+      cell: s => {
+        const lines = weekLines(s.weeklyHours);
+        return lines.length ? (
+          <span className="schedule-hours">
+            {lines.map(line => (
+              <span key={line}>{line}</span>
+            ))}
+          </span>
+        ) : (
+          <span className="muted">Closed every day</span>
+        );
+      },
+    },
     {key: 'zone', header: 'Time zone', width: 'shrink', hideOnMobile: true, cell: s => s.timezone.replaceAll('_', ' ')},
     {
       key: 'used',
       header: 'Used by',
       width: 'shrink',
-      cell: s => (s.appointmentCount ? plural(s.appointmentCount, 'appointment', 'appointments') : <span className="muted">No appointments</span>),
+      cell: s => (s.appointmentCount ? plural(s.appointmentCount, 'service', 'services') : <span className="muted">No services</span>),
     },
     {key: 'actions', header: 'Actions', actions: true, cell: s => <Menu label={`Actions for ${s.name}`} items={scheduleMenu(s)} />},
   ];
@@ -619,7 +647,7 @@ export function Availability() {
     <div className="app-page screen-availability">
       <PageHeader
         title="Availability"
-        description="Reusable schedules and time off. An appointment that uses a schedule follows every change to it; time off blocks every appointment of the host."
+        description="Reusable schedules and time off. A service that uses a schedule follows every change to it; time off blocks every service of the host."
         actions={
           <>
             <Button variant="secondary" icon="search" onClick={() => setWhyOpen(true)}>
@@ -641,7 +669,7 @@ export function Availability() {
             <Select
               id="f-availability-host"
               value={hostId ? String(hostId) : ''}
-              onChange={event => setHostId(event.target.value ? Number(event.target.value) : null)}
+              onChange={event => setPicked(event.target.value ? Number(event.target.value) : null)}
               options={hostOptions}
               disabled={hosts.isPending}
             />
@@ -650,8 +678,8 @@ export function Availability() {
       )}
       <Card
         flush
-        title="Schedules"
-        description={full ? `A host keeps at most ${L.schedulesPerHost} schedules.` : holidaysMissing ? `The public holidays of ${nextYear} are not in your schedules yet.` : 'Pick one in an appointment’s Availability; the default is where new appointments start.'}
+        title={hostName ? `${hostName}’s schedules` : 'Schedules'}
+        description={full ? `A host keeps at most ${L.schedulesPerHost} schedules.` : holidaysMissing ? `The public holidays of ${nextYear} are not in your schedules yet.` : 'Pick one in a service’s Availability; the default is where new services start.'}
         actions={
           readOnly || !schedules.data?.items.length ? undefined : (
             <Button variant="secondary" icon="calendar" onClick={() => setHolidaysOpen(true)}>
@@ -662,15 +690,15 @@ export function Availability() {
         <DataTable
           caption="Schedules"
           columns={scheduleColumns}
-          rows={schedules.data?.items}
+          rows={choosing ? undefined : schedules.data?.items}
           rowKey={s => s.id}
-          loading={schedules.isPending}
+          loading={choosing || schedules.isPending}
           error={schedules.error}
           busyKey={scheduleBusy}
           empty={
             <EmptyState
               icon="clock"
-              title="No schedules yet"
+              title="No shared hours yet"
               action={
                 readOnly ? undefined : (
                   <Button icon="plus" onClick={() => setScheduleDrawer('new')}>
@@ -678,7 +706,7 @@ export function Availability() {
                   </Button>
                 )
               }>
-              Make one for your usual hours, then use it in as many appointments as you like.
+              Until there is one, each service keeps the hours set in it. Make a schedule to use the same hours in several services.
             </EmptyState>
           }
         />
@@ -704,14 +732,14 @@ export function Availability() {
           busyKey={removeTimeOff.isPending ? removeTimeOff.variables : null}
           empty={
             <EmptyState icon="calendar" title="No time off coming up">
-              Add a holiday or a day away: none of the host’s appointments can be booked then.
+              Add a holiday or a day away: none of the host’s services can be booked then.
             </EmptyState>
           }
         />
       </Card>
       <LoadMore query={timeOff} />
       <HostCalendarsCard key={hostId ?? 'me'} hostId={hostId} readOnly={readOnly} />
-      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
+      <ScheduleDrawer open={scheduleDrawer !== null} editingId={typeof scheduleDrawer === 'number' ? scheduleDrawer : null} ownerId={hostId} ownerName={hostName} onClose={() => setScheduleDrawer(null)} readOnly={readOnly} />
       <WhyNotDrawer
         open={whyOpen}
         onClose={() => setWhyOpen(false)}
@@ -721,7 +749,7 @@ export function Availability() {
         }}
       />
       {!readOnly && <HolidaysDrawer open={holidaysOpen} schedules={schedules.data?.items ?? []} onClose={() => setHolidaysOpen(false)} />}
-      <TimeOffDrawer open={timeOffDrawer !== null} editing={typeof timeOffDrawer === 'object' ? timeOffDrawer : null} hostId={hostId} onClose={() => setTimeOffDrawer(null)} />
+      <TimeOffDrawer open={timeOffDrawer !== null} editing={typeof timeOffDrawer === 'object' ? timeOffDrawer : null} hostId={hostId} hostName={hostName} onClose={() => setTimeOffDrawer(null)} />
     </div>
   );
 }

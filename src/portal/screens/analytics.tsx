@@ -1,4 +1,3 @@
-import {OverviewTabs} from '../overview-tabs';
 import {useQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
 import {type FormEvent, useState} from 'react';
@@ -138,11 +137,11 @@ export function Analytics() {
   // The filters' choices: what the unfiltered range has, plus the one chosen if it isn't there.
   const base = unfiltered.data;
   const appointmentOptions = [
-    {value: '', label: 'All appointments'},
-    ...(base?.appointments.items ?? []).map(a => ({value: String(a.id), label: a.title ?? `Deleted appointment #${a.id}`})),
+    {value: '', label: 'All services'},
+    ...(base?.appointments.items ?? []).map(a => ({value: String(a.id), label: a.title ?? `Deleted service #${a.id}`})),
   ];
   if (filter.appointmentId && !appointmentOptions.some(o => o.value === String(filter.appointmentId))) {
-    appointmentOptions.push({value: String(filter.appointmentId), label: `Appointment #${filter.appointmentId}`});
+    appointmentOptions.push({value: String(filter.appointmentId), label: `Service #${filter.appointmentId}`});
   }
   const hostOptions = [{value: '', label: 'All hosts'}, ...(base?.hosts.items ?? []).map(h => ({value: String(h.id), label: h.name ?? `Deleted user #${h.id}`}))];
   if (filter.hostId && !hostOptions.some(o => o.value === String(filter.hostId))) hostOptions.push({value: String(filter.hostId), label: `Host #${filter.hostId}`});
@@ -152,11 +151,11 @@ export function Analytics() {
   const appointmentColumns: Column<AnalyticsAppointmentRow>[] = [
     {
       key: 'title',
-      header: 'Appointment',
+      header: 'Service',
       cell: a => (
         <span className={`cell-title analytics-appointment ${tagClass(a)}`}>
           <i className="type-dot" aria-hidden="true" />
-          {a.title ?? <span className="muted">Deleted appointment</span>}
+          {a.title ?? <span className="muted">Deleted service</span>}
         </span>
       ),
     },
@@ -203,165 +202,163 @@ export function Analytics() {
     <div className="app-page screen-analytics">
       <PageHeader
         title="Analytics"
-        description={`${own ? 'Your bookings' : 'Every booking'}: made, cancelled, moved and missed, on the day each happened (days in ${STATS_TIMEZONE}). Today counts as it happens.`}
+        description={`${own ? 'Your bookings' : 'Every booking'}: made, cancelled, moved and missed, on the day each happened.`}
       />
 
-      <OverviewTabs value="numbers">
-        <div className="overview-panel">
-          <div className="analytics-toolbar">
-            <SegmentedControl label="Days" value={custom ? 'custom' : preset} onChange={pickPreset} options={PRESETS} />
+      <div className="overview-panel">
+        <div className="analytics-toolbar">
+          <SegmentedControl label="Days" value={custom ? 'custom' : preset} onChange={pickPreset} options={PRESETS} />
+          <div className="analytics-filter">
+            <label htmlFor="analytics-appointment">Service</label>
+            <Select
+              id="analytics-appointment"
+              value={filter.appointmentId ? String(filter.appointmentId) : ''}
+              onChange={event => go({...search, appointment: event.target.value ? Number(event.target.value) : undefined})}
+              options={appointmentOptions}
+            />
+          </div>
+          {!own && (
             <div className="analytics-filter">
-              <label htmlFor="analytics-appointment">Appointment</label>
+              <label htmlFor="analytics-host">Host</label>
               <Select
-                id="analytics-appointment"
-                value={filter.appointmentId ? String(filter.appointmentId) : ''}
-                onChange={event => go({...search, appointment: event.target.value ? Number(event.target.value) : undefined})}
-                options={appointmentOptions}
+                id="analytics-host"
+                value={filter.hostId ? String(filter.hostId) : ''}
+                onChange={event => go({...search, host: event.target.value ? Number(event.target.value) : undefined})}
+                options={hostOptions}
               />
             </div>
-            {!own && (
-              <div className="analytics-filter">
-                <label htmlFor="analytics-host">Host</label>
-                <Select
-                  id="analytics-host"
-                  value={filter.hostId ? String(filter.hostId) : ''}
-                  onChange={event => go({...search, host: event.target.value ? Number(event.target.value) : undefined})}
-                  options={hostOptions}
+          )}
+          {filtered && (
+            <button type="button" className="link-button" onClick={() => go({from: search.from, to: search.to})}>
+              Clear filters
+            </button>
+          )}
+        </div>
+
+        {custom && (
+          <form className="analytics-range" onSubmit={applyRange} noValidate aria-label="Custom days">
+            <div className="analytics-range-fields">
+              <div className="field" data-invalid={rangeError ? '' : undefined}>
+                <label htmlFor="analytics-from">From</label>
+                <input
+                  id="analytics-from"
+                  type="date"
+                  value={draft.from}
+                  max={statsToday()}
+                  onChange={e => setDraft(r => ({...r, from: e.target.value}))}
+                  aria-invalid={rangeError ? true : undefined}
+                  aria-describedby={rangeError ? 'analytics-range-error' : undefined}
                 />
               </div>
-            )}
-            {filtered && (
-              <button type="button" className="link-button" onClick={() => go({from: search.from, to: search.to})}>
-                Clear filters
-              </button>
-            )}
-          </div>
-
-          {custom && (
-            <form className="analytics-range" onSubmit={applyRange} noValidate aria-label="Custom days">
-              <div className="analytics-range-fields">
-                <div className="field" data-invalid={rangeError ? '' : undefined}>
-                  <label htmlFor="analytics-from">From</label>
-                  <input
-                    id="analytics-from"
-                    type="date"
-                    value={draft.from}
-                    max={statsToday()}
-                    onChange={e => setDraft(r => ({...r, from: e.target.value}))}
-                    aria-invalid={rangeError ? true : undefined}
-                    aria-describedby={rangeError ? 'analytics-range-error' : undefined}
-                  />
-                </div>
-                <div className="field" data-invalid={rangeError ? '' : undefined}>
-                  <label htmlFor="analytics-to">To</label>
-                  <input
-                    id="analytics-to"
-                    type="date"
-                    value={draft.to}
-                    max={statsToday()}
-                    onChange={e => setDraft(r => ({...r, to: e.target.value}))}
-                    aria-invalid={rangeError ? true : undefined}
-                    aria-describedby={rangeError ? 'analytics-range-error' : undefined}
-                  />
-                </div>
-                <Button type="submit" variant="secondary" pending={report.isFetching && !report.data} pendingLabel="Loading…">
-                  Show
-                </Button>
+              <div className="field" data-invalid={rangeError ? '' : undefined}>
+                <label htmlFor="analytics-to">To</label>
+                <input
+                  id="analytics-to"
+                  type="date"
+                  value={draft.to}
+                  max={statsToday()}
+                  onChange={e => setDraft(r => ({...r, to: e.target.value}))}
+                  aria-invalid={rangeError ? true : undefined}
+                  aria-describedby={rangeError ? 'analytics-range-error' : undefined}
+                />
               </div>
-              {rangeError && (
-                <p className="field-error" id="analytics-range-error" role="alert">
-                  {rangeError}
-                </p>
-              )}
-            </form>
-          )}
-
-          {report.error && <ErrorNote error={report.error} />}
-          {data?.gap && (
-            <Notice tone="warning" title="Some days aren’t counted yet">
-              {fmtLong(data.gap.from)} to {fmtLong(data.gap.to)} are counted by the nightly job, which hasn’t reached them yet. They show here once it
-              runs (the Jobs tab shows its runs).
-            </Notice>
-          )}
-          {data?.countsFrom && data.countsFrom > data.from && (
-            <Notice tone="info">Analytics counts from {fmtLong(data.countsFrom)}: earlier days show as zero.</Notice>
-          )}
-
-          <div className="stat-grid">
-            {STAT_KEYS.map(key => {
-              const values = bars.map(b => b.counts[key]);
-              return (
-                <Stat key={key} label={STAT_LABELS[key].label} icon={ICONS[key]} value={data ? number.format(data.summary[key]) : report.error ? '–' : null} hint={STAT_LABELS[key].help}>
-                  {data && values.length > 1 && (
-                    <Sparkline values={values} label={`${STAT_LABELS[key].label} from ${fmtLong(data.from)} to ${fmtLong(data.to)}: ${values.join(', ')}`} />
-                  )}
-                </Stat>
-              );
-            })}
-          </div>
-
-          <Card
-            title="Over time"
-            description={data ? `${fmtLong(data.from)} – ${fmtLong(data.to)}${bars.length < (data.series.length || 1) ? `, ${Math.ceil(data.series.length / bars.length)} days a bar` : ', a bar a day'}` : undefined}
-            actions={
-              <SegmentedControl
-                label="Show on the chart"
-                value={metric}
-                onChange={setMetric}
-                options={STAT_KEYS.map(key => ({value: key, label: STAT_LABELS[key].label}))}
-              />
-            }>
-            {!data ? (
-              report.error ? null : <div className="analytics-chart-loading" aria-hidden="true" />
-            ) : nothing ? (
-              empty
-            ) : (
-              <BarChart data={bars.map(b => ({label: b.label, value: b.counts[metric]}))} label={`${STAT_LABELS[metric].label} over time`} format={v => number.format(v)} />
+              <Button type="submit" variant="secondary" pending={report.isFetching && !report.data} pendingLabel="Loading…">
+                Show
+              </Button>
+            </div>
+            {rangeError && (
+              <p className="field-error" id="analytics-range-error" role="alert">
+                {rangeError}
+              </p>
             )}
-          </Card>
+          </form>
+        )}
 
-          <PopularTimesCard filter={filter} filtered={filtered} />
-          <RatingsCard filter={filter} filtered={filtered} />
-          <CampaignsCard filter={filter} />
+        {report.error && <ErrorNote error={report.error} />}
+        {data?.gap && (
+          <Notice tone="warning" title="Some days aren’t counted yet">
+            {fmtLong(data.gap.from)} to {fmtLong(data.gap.to)} are counted by the nightly job, which hasn’t reached them yet. They show here once it
+            has run.
+          </Notice>
+        )}
+        {data?.countsFrom && data.countsFrom > data.from && (
+          <Notice tone="info">Analytics counts from {fmtLong(data.countsFrom)}: earlier days show as zero.</Notice>
+        )}
 
-          <div className="analytics-tables">
-            <Card title="By appointment" description="Most booked first." flush>
-              <DataTable
-                caption="Bookings by appointment"
-                columns={appointmentColumns}
-                rows={data?.appointments.items}
-                rowKey={a => a.id}
-                loading={report.isPending}
-                error={report.error}
-                empty={empty}
-              />
-              {data?.appointments.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
-            </Card>
-            <Card
-              title={own ? 'You as a host' : 'By host'}
-              description={own ? 'Bookings you were booked with.' : 'Bookings each host was booked with: a collective booking counts for each of its hosts.'}
-              flush>
-              <DataTable
-                caption="Bookings by host"
-                columns={hostColumns}
-                rows={data?.hosts.items}
-                rowKey={h => h.id}
-                loading={report.isPending}
-                error={report.error}
-                empty={
-                  <EmptyState icon="users" title="No hosts in these days">
-                    Bookings with a host show here.
-                  </EmptyState>
-                }
-              />
-              {data?.hosts.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
-            </Card>
-          </div>
-          <p className="muted analytics-foot">
-            <Icon name="info" size={14} /> Booked counts bookings on the day they were made; a booking moved twice in one day counts once.
-          </p>
+        <div className="stat-grid">
+          {STAT_KEYS.map(key => {
+            const values = bars.map(b => b.counts[key]);
+            return (
+              <Stat key={key} label={STAT_LABELS[key].label} icon={ICONS[key]} value={data ? number.format(data.summary[key]) : report.error ? '–' : null} hint={STAT_LABELS[key].help}>
+                {data && values.length > 1 && (
+                  <Sparkline values={values} label={`${STAT_LABELS[key].label} from ${fmtLong(data.from)} to ${fmtLong(data.to)}: ${values.join(', ')}`} />
+                )}
+              </Stat>
+            );
+          })}
         </div>
-      </OverviewTabs>
+
+        <Card
+          title="Over time"
+          description={data ? `${fmtLong(data.from)} – ${fmtLong(data.to)}${bars.length < (data.series.length || 1) ? `, ${Math.ceil(data.series.length / bars.length)} days a bar` : ', a bar a day'}` : undefined}
+          actions={
+            <SegmentedControl
+              label="Show on the chart"
+              value={metric}
+              onChange={setMetric}
+              options={STAT_KEYS.map(key => ({value: key, label: STAT_LABELS[key].label}))}
+            />
+          }>
+          {!data ? (
+            report.error ? null : <div className="analytics-chart-loading" aria-hidden="true" />
+          ) : nothing ? (
+            empty
+          ) : (
+            <BarChart data={bars.map(b => ({label: b.label, value: b.counts[metric]}))} label={`${STAT_LABELS[metric].label} over time`} format={v => number.format(v)} />
+          )}
+        </Card>
+
+        <PopularTimesCard filter={filter} filtered={filtered} />
+        <RatingsCard filter={filter} filtered={filtered} />
+        <CampaignsCard filter={filter} />
+
+        <div className="analytics-tables">
+          <Card title="By service" description="Most booked first." flush>
+            <DataTable
+              caption="Bookings by service"
+              columns={appointmentColumns}
+              rows={data?.appointments.items}
+              rowKey={a => a.id}
+              loading={report.isPending}
+              error={report.error}
+              empty={empty}
+            />
+            {data?.appointments.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
+          </Card>
+          <Card
+            title={own ? 'You as a host' : 'By host'}
+            description={own ? 'Bookings you were booked with.' : 'Bookings each host was booked with: a collective booking counts for each of its hosts.'}
+            flush>
+            <DataTable
+              caption="Bookings by host"
+              columns={hostColumns}
+              rows={data?.hosts.items}
+              rowKey={h => h.id}
+              loading={report.isPending}
+              error={report.error}
+              empty={
+                <EmptyState icon="users" title="No hosts in these days">
+                  Bookings with a host show here.
+                </EmptyState>
+              }
+            />
+            {data?.hosts.more && <p className="analytics-more muted">Showing the {ANALYTICS_LIMITS.breakdownRows} most booked.</p>}
+          </Card>
+        </div>
+        <p className="muted analytics-foot">
+          <Icon name="info" size={14} /> Booked counts bookings on the day they were made; a booking moved twice in one day counts once. A day runs from midnight to midnight {STATS_TIMEZONE}, the same for everyone.
+        </p>
+      </div>
     </div>
   );
 }

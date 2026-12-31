@@ -62,13 +62,14 @@ export const BOOKING_STATUS: Record<BookingStatus, {label: string; tone: Tone; d
 };
 
 /** Dot + icon + word, never colour alone (`.booking-status[data-status]`). */
-export function BookingStatusBadge({status}: {status: BookingStatus}) {
+export function BookingStatusBadge({status, endsAt}: {status: BookingStatus; /** A confirmed one that is over reads "Completed". */ endsAt?: string}) {
   const info = BOOKING_STATUS[status] ?? BOOKING_STATUS.CONFIRMED;
+  const over = status === 'CONFIRMED' && endsAt !== undefined && Date.parse(endsAt) <= Date.now();
   return (
     <span className="booking-status" data-status={info.data}>
       <span className="booking-status-dot" aria-hidden="true" />
       <Icon name={info.icon} size={14} className="booking-status-icon" />
-      {info.label}
+      {over ? 'Completed' : info.label}
     </span>
   );
 }
@@ -81,20 +82,14 @@ export function formatDuration(minutes: number): string {
   return m ? `${h} h ${m} min` : `${h} h`;
 }
 
-/** "Group · 8 seats" / "1:1". */
-export const capacityLabel = (capacity: number) => (capacity > 1 ? `Group · ${capacity} seats` : '1:1');
+/** "Group · 8 seats" / "One person". */
+export const capacityLabel = (capacity: number) => (capacity > 1 ? `Group · ${capacity} seats` : 'One person');
 
 /** The public booking page of an appointment. */
 export const bookingUrl = (slug: string) => `${window.location.origin}/book/${encodeURIComponent(slug)}/`;
 
-/** "£45.00" from minor units. */
-export const formatMoney = (amountCents: number, currency: string) => {
-  try {
-    return new Intl.NumberFormat(undefined, {style: 'currency', currency}).format(amountCents / 100);
-  } catch {
-    return `${(amountCents / 100).toFixed(2)} ${currency}`;
-  }
-};
+/** The same amount reads the same here and on the public pages. */
+export {formatMoney} from '../lib/format';
 
 /** Hand a file to the browser's downloads. */
 export function saveBlob(blob: Blob, name: string): void {

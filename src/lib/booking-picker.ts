@@ -728,21 +728,26 @@ export function createPicker(options: PickerOptions): Picker | null {
   }
 
   /* ---- behaviour ---- */
+  /** A chosen time of another day than the one shown is let go, and the page told: it must never be booked unseen. */
+  function dropSlot() {
+    if (!selectedSlot || dateIn(selectedSlot.start, tz) === selectedDate) return;
+    selectedSlot = null;
+    options.onSelect?.(null, tz);
+  }
+
   function selectDate(iso: string, moveFocus: boolean) {
     if (monthOf(iso) !== month) {
       focusDate = iso;
       selectedDate = iso;
       dir = iso > `${month}-31` ? 'next' : 'prev';
       month = monthOf(iso);
+      dropSlot();
       void load(moveFocus);
       return;
     }
     selectedDate = iso;
     focusDate = iso;
-    if (selectedSlot && dateIn(selectedSlot.start, tz) !== iso) {
-      selectedSlot = null;
-      options.onSelect?.(null, tz);
-    }
+    dropSlot();
     renderGrid(false);
     renderSlots('ready');
     if (moveFocus) tbody.querySelector<HTMLButtonElement>(`[data-date="${iso}"]`)?.focus();
@@ -754,6 +759,7 @@ export function createPicker(options: PickerOptions): Picker | null {
     dir = step > 0 ? 'next' : 'prev';
     month = target;
     if (selectedDate && monthOf(selectedDate) !== month) selectedDate = null;
+    dropSlot();
     if (!keepFocus) focusDate = null;
     void load(keepFocus);
   }
@@ -878,6 +884,7 @@ export function createPicker(options: PickerOptions): Picker | null {
       dir = target > current ? 'next' : 'prev';
       month = monthOf(target);
       if (selectedDate && monthOf(selectedDate) !== month) selectedDate = null;
+      dropSlot();
       void load(true);
       return;
     }

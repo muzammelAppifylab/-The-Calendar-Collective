@@ -5,7 +5,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import {useNavigate} from '@tanstack/react-router';
-import {type FormEvent, useState} from 'react';
+import {useState} from 'react';
 
 import type {HostLeaving} from '../../lib/booking';
 import type {AdminUser} from '../../lib/types';
@@ -13,7 +13,7 @@ import {api, read} from '../api';
 import {extrasQuery, leavingQuery, rolesQuery, usersQuery} from '../queries';
 import {formatWhen} from '../booking-shared';
 import {allInvitesQuery, type OpenInviteRow} from '../role-queries';
-import {ago, useMe, when} from '../shared';
+import {ago, useMe, useSearchBox, when} from '../shared';
 import {InviteUser} from './invite-user';
 import {HostTags} from './host-tags';
 import {Teams} from './teams';
@@ -46,7 +46,7 @@ type StatusTab = 'all' | 'active' | 'suspended' | 'invites' | 'teams';
 
 /** The status filter as underline tabs over the table (Zapier's "Members · Invites"). */
 const STATUS_TABS: {value: StatusTab; label: string}[] = [
-  {value: 'all', label: 'All users'},
+  {value: 'all', label: 'Everyone'},
   {value: 'active', label: 'Active'},
   {value: 'suspended', label: 'Suspended'},
   {value: 'invites', label: 'Invitations'},
@@ -74,7 +74,7 @@ function Leaving({left}: {left: HostLeaving}) {
       {left.services.length > 0 && (
         <span className="users-leaving">
           <strong>{left.services.length === 1 ? 'This service stops' : 'These services stop'} taking bookings</strong>
-          <span>{left.services.map(s => s.title).join(', ')}. Choose another host in Appointments to open {left.services.length === 1 ? 'it' : 'them'} again.</span>
+          <span>{left.services.map(s => s.title).join(', ')}. Choose another host in Services to open {left.services.length === 1 ? 'it' : 'them'} again.</span>
         </span>
       )}
     </>
@@ -135,7 +135,7 @@ function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () =
           <EmptyState
             icon="user-plus"
             title="No open invitations"
-            action={onInvite && <Button icon="user-plus" onClick={onInvite}>Invite user</Button>}>
+            action={onInvite && <Button icon="user-plus" onClick={onInvite}>Invite someone</Button>}>
             Invite someone by email, give them a role, and they show here until they accept.
           </EmptyState>
         }
@@ -146,7 +146,7 @@ function Invitations({canChange, onInvite}: {canChange: boolean; onInvite?: () =
 
 /**
  * `/users` (site:user:read): every account, newest first, keyset-paged.
- * Find one by its exact email. Actions need site:user:update; the server
+ * Found by part of a name (the owner: by a whole address too). Actions need site:user:update; the server
  * refuses anything that would act on someone with more access than you.
  */
 export function Users() {
@@ -157,18 +157,18 @@ export function Users() {
   const confirm = useConfirm();
   const toast = useToast();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('');
-  const [filter, setFilter] = useState<{email: string; status: StatusFilter}>({
-    email: '',
-    status: '',
-  });
+  const [filter, setFilter] = useState<{find: string; status: StatusFilter}>({find: '', status: ''});
+  const box = useSearchBox(filter.find, find => setFilter(current => ({...current, find})));
   const [editing, setEditing] = useState<AdminUser | null>(null);
   const [inviting, setInviting] = useState(false);
   const [tab, setTab] = useState<StatusTab>('all');
   // Inviting hands out a role: it needs both abilities, and the server checks again.
   const canInvite = Boolean(abilities?.updateUsers && abilities?.manageRoles);
 
-  const users = useInfiniteQuery(usersQuery(filter));
+  // Only the owner may look somebody up by their address; everyone else is told so instead of refused.
+  const owner = Boolean(me.data?.viewer.platformOwner);
+  const byAddress = filter.find.includes('@') && !owner;
+  const users = useInfiniteQuery({...usersQuery(filter), enabled: !byAddress});
   // Role names for the badges; only people who may see roles can read them.
   const roles = useQuery({...rolesQuery, enabled: Boolean(abilities?.manageRoles)});
   const roleNames = new Map(roles.data?.roles.map(role => [role.slug, role.name]));
@@ -194,12 +194,7 @@ export function Users() {
     (endSessions.isPending && endSessions.variables) ||
     (disableTwoFactor.isPending && disableTwoFactor.variables) ||
     null;
-  const rows = users.data?.pages.flatMap(page => page.users);
-
-  const search = (event: FormEvent) => {
-    event.preventDefault();
-    setFilter(current => ({...current, email: email.trim()}));
-  };
+  const rows = byAddress ? [] : users.data?.pages.flatMap(page => page.users);
 
   const askEndSessions = async (user: AdminUser) => {
     const done = await confirm({
@@ -375,18 +370,18 @@ export function Users() {
     });
   }
 
-  const filtered = Boolean(filter.email || filter.status);
+  const filtered = Boolean(filter.find || filter.status);
   const extras = useQuery(extrasQuery).data?.on ?? [];
 
   return (
     <div className="app-page screen-users">
       <PageHeader
-        title="Users"
+        title="People"
         description="Everyone with an account on this site, their roles and when they last signed in."
         actions={
           canInvite && tab !== 'teams' && (
             <Button icon="user-plus" onClick={() => setInviting(true)}>
-              Invite user
+              Invite someone
             </Button>
           )
         }
@@ -413,61 +408,58 @@ export function Users() {
         ) : (
         <div className="users-panel">
           <div className="toolbar admin-toolbar">
-            <form className="users-search" role="search" onSubmit={search} noValidate>
+            <form className="users-search" role="search" onSubmit={box.onSubmit} noValidate>
               <SearchInput
-                label="Find a user by their exact email"
-                placeholder="Exact email, then Enter"
-                value={email}
+                label={owner ? 'Search people by name, or a whole email address' : 'Search people by name'}
+                placeholder={owner ? 'Name or whole email' : 'Name'}
+                value={box.text}
                 maxLength={254}
                 autoComplete="off"
-                onChange={event => {
-                  setEmail(event.target.value);
-                  // The box's clear button: show everyone again.
-                  if (!event.target.value && filter.email)
-                    setFilter(current => ({...current, email: ''}));
-                }}
+                onChange={event => box.setText(event.target.value)}
               />
             </form>
           </div>
 
           <Card flush>
             <DataTable
-              caption="Users"
+              caption="People"
               columns={columns}
               rows={rows}
               rowKey={user => user.id}
-              loading={users.isPending}
-              error={users.error}
+              loading={users.isPending && !byAddress}
+              error={byAddress ? null : users.error}
               busyKey={busyId}
               empty={
                 filtered ? (
                   <EmptyState
                     icon="search"
-                    title={filter.email ? 'No user has that email' : 'Nobody here'}
+                    title={byAddress ? 'Search by name' : filter.find ? 'Nobody matches' : 'Nobody here'}
                     action={
                       <Button
                         variant="secondary"
                         onClick={() => {
-                          setEmail('');
-                          setFilter({email: '', status: ''});
+                          setTab('all');
+                          setFilter({find: '', status: ''});
                         }}>
                         Show everyone
                       </Button>
                     }>
-                    {filter.email
-                      ? 'Check the spelling: the search needs the whole address.'
-                      : filter.status === 'suspended'
+                    {byAddress
+                      ? 'Only the site owner can look somebody up by their email address.'
+                      : filter.find
+                        ? 'Try another part of the name.'
+                        : filter.status === 'suspended'
                         ? 'No account is suspended right now.'
                         : 'No account matches this status.'}
                   </EmptyState>
                 ) : (
                   <EmptyState
                     icon="users"
-                    title="No users yet"
+                    title="Nobody yet"
                     action={
                       canInvite && (
                         <Button icon="user-plus" onClick={() => setInviting(true)}>
-                          Invite user
+                          Invite someone
                         </Button>
                       )
                     }>

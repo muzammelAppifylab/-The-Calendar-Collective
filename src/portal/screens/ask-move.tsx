@@ -26,6 +26,7 @@ export function AskMove({booking: b, onClose}: {booking: BookingAdminRow; onClos
       open
       onClose={onClose}
       dismissible={!send.isPending}
+      unsaved={message.trim() !== ''}
       title={`Ask ${b.invitee.name} for a new time`}
       description={`${b.appointment.title}, ${formatWhen(b.startsAt)}`}
       footer={

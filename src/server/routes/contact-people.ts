@@ -12,7 +12,7 @@ import {permissionScope, problem, requireAuth, requirePermission, withDb, withVi
 import {can} from '../can';
 import {readCard, readNotes} from '../contact-cards';
 import {handleOf} from '../contact-queries';
-import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, type Handle, isContactGone, lockContacts, type PersonRef} from '../contact-store';
+import {contactOfSql, contactScope, type ContactScope, ensureContact, findPerson, type Handle, isContactGone, lockContacts, type PersonRef, seenSql} from '../contact-store';
 import {refuseDemo} from '../demo-guard';
 import {PERMISSIONS} from '../permissions';
 import {loadFields} from './contact-setup';
@@ -21,6 +21,7 @@ import {loadFields} from './contact-setup';
  * What staff keep about a person (docs/API.md; who may see and change it: src/server/contact-store.ts).
  *
  *   POST   /site-api/contacts                    `site:booking:manage`: add somebody who hasn't booked
+ *   GET    /site-api/contacts/company-names?search=  the companies already written on people they may see (8), to pick from
  *   GET    /site-api/contacts/:id/card           everything saved about them
  *   PATCH  /site-api/contacts/:id/card           only what is sent changes: {firstName, lastName, phone, company, values}
  *   PUT    /site-api/contacts/:id/favourite      {on}: your own
@@ -87,6 +88,12 @@ const peopleBody = validator('json', (value, c) => {
   return {handles: handles as Handle[]};
 });
 
+const companyQuery = validator('query', (value, c) => {
+  const search = cleanLine(value.search);
+  if (!search) return c.json(invalid({search: 'Type the start of a company’s name.'}), 422);
+  return search.length > L.company ? c.json(invalid({search: `Use at most ${L.company} characters.`}), 422) : {search};
+});
+
 const flagBody = validator('json', (value, c) => {
   const flag = objectOf(value).on;
   return typeof flag === 'boolean' ? {flag} : c.json(invalid({on: 'Say yes or no.'}), 422);
@@ -118,6 +125,19 @@ export const contactPeopleRoutes = new Hono()
     if (isContactGone(error)) return noContact(c);
     throw error;
   })
+  .get('/company-names', companyQuery, ...read, async c => {
+    const {search} = c.req.valid('query');
+    const reach = await contactScope(c, PERMISSIONS.BOOKING_READ);
+    const like = `%${search.replace(/[\\%_]/g, '\\$&')}%`;
+    // Written two ways (“Acme”, “acme”): once.
+    const rows = await c.var.db.$queryRaw<{company: string}[]>`
+      SELECT min(ct."company") AS "company" FROM "contacts" ct
+      WHERE ct."company" IS NOT NULL AND ct."company" ILIKE ${like} AND ${seenSql(reach)}
+      GROUP BY lower(ct."company") ORDER BY lower(ct."company") LIMIT 8`;
+    c.header('Cache-Control', 'private, no-store');
+    return c.json({items: rows.map(r => r.company)});
+  })
+
   .post('/', addBody, withViewer, requireAuth, requirePermission(PERMISSIONS.BOOKING_MANAGE), withDb, async c => {
     const p = c.req.valid('json');
     const db = c.var.db;

@@ -1073,7 +1073,7 @@ export function durationPlan(
   const others = sent.durationOptions ?? stored.options;
   const all = [...new Set([durationMin, ...others])];
   if (all.length > L.durationOptions) return {fields: {durationOptions: `Offer at most ${L.durationOptions} durations.`}};
-  if (all.length > 1 && capacity !== 1) return {fields: {durationOptions: 'Several durations are for one-to-one appointments (1 seat per time).'}};
+  if (all.length > 1 && capacity !== 1) return {fields: {durationOptions: 'Several durations are for one-to-one services (1 seat per time).'}};
   return {durationMin, durationOptions: all.length > 1 ? all : []};
 }
 
@@ -1236,10 +1236,10 @@ export function parsePool(raw: unknown, fields: Fields): NonNullable<Appointment
 export function poolProblems(assignment: Assignment, capacity: number, hosts: readonly {active: boolean; fixed?: boolean}[], hostsSent: boolean): Fields {
   const fields: Fields = {};
   if (assignment === 'SINGLE') {
-    if (hostsSent && hosts.length) fields.hosts = 'Only an appointment for a team has a pool of hosts.';
+    if (hostsSent && hosts.length) fields.hosts = 'Only a service for a team has a pool of hosts.';
     return fields;
   }
-  if (capacity !== 1) fields.capacity = 'An appointment with a team of hosts has one seat per time.';
+  if (capacity !== 1) fields.capacity = 'A service with a team of hosts has one seat per time.';
   if (!hosts.some(h => h.active)) fields.hosts = 'Add at least one host who takes bookings.';
   else if (assignment === 'FIXED_ROTATING') {
     if (!hosts.some(h => h.active && h.fixed)) fields.hosts = 'Choose who is always there.';
@@ -1358,7 +1358,7 @@ export function parseAppointment(raw: unknown, partial: boolean): {input: Appoin
     input.legacyLocation = legacy;
     if (!partial && legacy.locationKind) {
       if (legacy.locationKind === 'IN_PERSON' && !legacy.locationText) {
-        if (!fields.locationText) fields.locationText = 'Add the address for an in-person appointment.';
+        if (!fields.locationText) fields.locationText = 'Add the address for an in-person service.';
       } else {
         input.locations = [legacyLocation({locationKind: legacy.locationKind, locationText: legacy.locationText ?? null, meetingUrl: legacy.meetingUrl ?? null})];
       }
@@ -2042,7 +2042,7 @@ export function isOverlapError(error: unknown): boolean {
   );
 }
 
-export const NOT_HOSTS_SCHEDULE = "Choose one of the host's schedules, or this appointment's own hours.";
+export const NOT_HOSTS_SCHEDULE = "Choose one of the host's schedules, or this service's own hours.";
 
 /** True when `scheduleId` is null (its own hours) or a schedule `hostId` owns. One indexed read. */
 export async function scheduleOf(db: PrismaClient, hostId: number | null, scheduleId: number | null | undefined): Promise<boolean> {
@@ -2318,7 +2318,7 @@ export const appointmentRoutes = new Hono()
     const row = id
       ? await c.var.db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: adminSelect})
       : null;
-    if (!row) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!row) return c.json(problem('not_found', 'No such service.'), 404);
     const hosts = await hostNames(c.var.db, poolIds(row));
     return c.json({appointment: toAdmin(row, hosts)});
   })
@@ -2430,7 +2430,7 @@ export const appointmentRoutes = new Hono()
           },
         })
       : null;
-    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!found) return c.json(problem('not_found', 'No such service.'), 404);
     const managed = managedProblems(found, {...input}, found);
     if (Object.keys(managed).length) return c.json(invalid(managed), 422);
     if (found.oneOff && input.visibility === 'PUBLIC') return c.json(invalid({visibility: 'A one-off meeting is only booked through its own link, so it can’t be public.'}), 422);
@@ -2444,7 +2444,7 @@ export const appointmentRoutes = new Hono()
       const kind = l.locationKind ?? (current.kind === 'IN_PERSON' ? 'IN_PERSON' : 'ONLINE');
       const text = l.locationText !== undefined ? l.locationText : current.kind === 'IN_PERSON' ? current.value : null;
       const link = l.meetingUrl !== undefined ? l.meetingUrl : current.kind === 'LINK' ? current.value : null;
-      if (kind === 'IN_PERSON' && !text) return c.json(invalid({locationText: 'Add the address for an in-person appointment.'}), 422);
+      if (kind === 'IN_PERSON' && !text) return c.json(invalid({locationText: 'Add the address for an in-person service.'}), 422);
       locations = [legacyLocation({locationKind: kind, locationText: text, meetingUrl: link})];
     }
     const storedOptions = Array.isArray(found.durationOptions) && found.durationOptions.length ? durationsOf(found) : [];
@@ -2584,9 +2584,9 @@ export const appointmentRoutes = new Hono()
     } catch (error) {
       if (error instanceof EditRefused && error.reason === 'managed') return c.json(problem('changed', 'Your admin just changed what is the same for everybody. Reload the page and try again.'), 409);
       if (error instanceof EditRefused && error.reason === 'texts') return c.json(invalid({texts: TOO_MUCH}), 422);
-      if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such appointment.'), 404);
+      if (error instanceof EditRefused && error.reason === 'gone') return c.json(problem('not_found', 'No such service.'), 404);
       if ((error instanceof EditRefused && error.reason === 'host_busy') || isOverlapError(error)) {
-        return c.json(invalid({hostId: 'That host already has bookings or time off at times this appointment has bookings. Choose another host.'}), 409);
+        return c.json(invalid({hostId: 'That host already has bookings or time off at times this service has bookings. Choose another host.'}), 409);
       }
       if (isSlugTaken(error)) return c.json(invalid({slug: 'That address is taken. Choose another.'}), 409);
       throw error;
@@ -2626,7 +2626,7 @@ export const appointmentRoutes = new Hono()
     const id = idOf(c.req.param('id'));
     const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const found = id ? await db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: {id: true, hostId: true}}) : null;
-    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!found) return c.json(problem('not_found', 'No such service.'), 404);
     // The ones `takeOverBookings` moves: one already handed to somebody else stays with them.
     const bookings = await db.booking.count({
       where: {appointmentId: found.id, status: 'CONFIRMED', endsAt: {gt: new Date()}, OR: [{hostId: null}, {hostId: found.hostId}]},
@@ -2646,7 +2646,7 @@ export const appointmentRoutes = new Hono()
     const found = id
       ? await db.appointment.findFirst({where: {id, ...servicesOfWho(reach)}, select: {id: true, locations: {where: {kind}, select: {value: true}, take: L.locations}}})
       : null;
-    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!found) return c.json(problem('not_found', 'No such service.'), 404);
     const to = found.locations[0]?.value;
     if (found.locations.length !== 1 || !to) return c.json(problem('not_allowed', 'This service has no single place of that kind now. Change each booking on its own instead.'), 409);
     const [row] = await db.$queryRaw<{changed: number}[]>`
@@ -2680,16 +2680,16 @@ export const appointmentRoutes = new Hono()
     const reach = await reachOf(c, PERMISSIONS.APPOINTMENT_MANAGE);
     const where = {id: id ?? 0, ...servicesOfWho(reach)};
     const found = id ? await db.appointment.findFirst({where, select: {id: true, slug: true, bannerFileId: true, isTemplate: true, templateId: true}}) : null;
-    if (!found) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!found) return c.json(problem('not_found', 'No such service.'), 404);
     if (found.isTemplate) return c.json(problem('template', 'Delete a template in Templates: its copies are looked after there.'), 409);
     if (found.templateId) return c.json(problem('managed', 'Your admin gave this service to its host. Set it to Draft to hide it, or take the host off the template.'), 409);
     try {
       const {count} = await db.appointment.deleteMany({where});
-      if (!count) return c.json(problem('not_found', 'No such appointment.'), 404);
+      if (!count) return c.json(problem('not_found', 'No such service.'), 404);
     } catch (error) {
       // P2003: bookings point at it (Restrict). Their history stays; the appointment can go to Draft.
       if ((error as {code?: unknown} | null)?.code === 'P2003') {
-        return c.json(problem('has_bookings', 'This appointment has bookings, so it cannot be deleted. Set it to Draft to hide it.'), 409);
+        return c.json(problem('has_bookings', 'This service has bookings, so it cannot be deleted. Set it to Draft to hide it.'), 409);
       }
       throw error;
     }
@@ -2741,7 +2741,7 @@ export const appointmentRoutes = new Hono()
 
   .get('/:slug', withDb, async c => {
     const [appointment, settings] = await Promise.all([loadLiveAppointment(c.var.db, c.req.param('slug')), loadBookingSettings(c.var.db)]);
-    if (!appointment || appointment.hostGone || !(await mayOpen(c, c.var.db, appointment))) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!appointment || appointment.hostGone || !(await mayOpen(c, c.var.db, appointment))) return c.json(problem('not_found', 'No such service.'), 404);
     if (appointment.visibility === 'UNLISTED') {
       // Reachable by its link only: kept out of search, and no shared cache may keep or replay it
       // (Event `routes/events.ts`). Its link still books.

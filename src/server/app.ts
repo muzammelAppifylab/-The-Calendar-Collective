@@ -21,6 +21,7 @@ import {activityRoutes} from './routes/activity';
 import {ownTextRoutes} from './routes/own-texts';
 import {packageRoutes} from './routes/packages';
 import {couponRoutes} from './routes/coupons';
+import {peopleRoutes} from './routes/people';
 import {payLinkRoutes, payRoutes} from './routes/pay-links';
 import {ratingRoutes} from './routes/ratings';
 import {connectRoutes} from './routes/connect';
@@ -126,6 +127,7 @@ import {webhookRoutes} from './routes/webhooks';
  *   GET  /analytics     booking numbers per day, appointment, host routes/analytics.ts
  *   *    /contacts/...  the people who booked or were added, what staff keep about them  routes/contacts.ts, contact-*.ts
  *   *    /exports/...   CSV exports of bookings and contacts       routes/exports.ts
+ *   GET  /people        accounts by part of their name            routes/people.ts
  *   *    /mobile/v1/...  the phone app's own API, by version      mobile/ (docs/agent/mobile-api.md)
  *
  * Add a feature as a new `routes/<name>.ts` and one `.route()` line below,
@@ -269,6 +271,7 @@ export const app = new Hono()
   .route('/contacts', contactRoutes)
   .route('/exports', exportRoutes)
   .route('/activity', activityRoutes)
+  .route('/people', peopleRoutes)
   // The phone app's own routes, one folder per API version (src/server/mobile/). Keep this line.
   .route('/mobile', mobileRoutes)
 

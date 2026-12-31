@@ -16,7 +16,8 @@ const WHAT: Record<TextReminders['keys'][number]['name'], string> = {
 export function TextRemindersCard() {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const abilities = useMe().data?.abilities;
+  const me = useMe().data;
+  const abilities = me?.abilities;
   const canManage = Boolean(abilities?.manageBookingSettings);
   const {data, error} = useQuery({...textRemindersQuery, enabled: canManage || Boolean(abilities?.seeSetup)});
   const turn = useMutation({
@@ -38,7 +39,13 @@ export function TextRemindersCard() {
         <LoadingBlock rows={2} />
       ) : (
         <div className="form-stack">
-          {wrong.length > 0 && (
+          {/* The keys are kept where only the owner of the site can open them. */}
+          {wrong.length > 0 && !me?.viewer.platformOwner && (
+            <Notice tone={data.on ? 'warning' : 'info'} title="Not set up yet">
+              Texts are sent with the site owner’s own Twilio account. Once the owner has added it on this screen, you can turn them on here.
+            </Notice>
+          )}
+          {wrong.length > 0 && me?.viewer.platformOwner && (
             <Notice tone={data.on || wrong.some(k => k.state === 'invalid') ? 'warning' : 'info'} title="Add your Twilio keys first">
               Texts go through your own Twilio account, and Twilio charges you for each one. Open this app’s Secrets page in the dashboard where you manage this site and save:{' '}
               {wrong.map((k, i) => (
@@ -53,7 +60,7 @@ export function TextRemindersCard() {
           )}
           {data.on && !data.reminds && (
             <Notice tone="warning" title="No reminder to go with">
-              Your clients get no reminder email before their appointment, so they get no text either. Add a reminder email above.
+              Your clients get no reminder email before their booking, so they get no text either. Add a reminder email above.
             </Notice>
           )}
           {data.on && data.problem && (

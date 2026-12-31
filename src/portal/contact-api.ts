@@ -1,4 +1,4 @@
-import {infiniteQueryOptions, queryOptions} from '@tanstack/react-query';
+import {infiniteQueryOptions, keepPreviousData, queryOptions} from '@tanstack/react-query';
 
 import type {ImportPart, ImportResult} from '../lib/contact-import';
 import type {ContactCard, ContactSetup, FieldKind, NotesPage} from '../lib/contacts';
@@ -38,6 +38,7 @@ type NewsText = {subject: string; body: string};
 
 export const contactApi = {
   add: (body: {firstName: string; lastName: string; email: string; phone: string; company: string}) => send<{id: string}>('POST', '', body),
+  companies: (search: string) => get<{items: string[]}>(`/company-names?search=${encodeURIComponent(search)}`),
   card: (id: string) => get<ContactCard>(`/${id}/card`),
   edit: (id: string, body: CardPatch) => send<Done>('PATCH', `/${id}/card`, body),
   favourite: (id: string, on: boolean) => send<Done>('PUT', `/${id}/favourite`, {on}),
@@ -67,6 +68,8 @@ export const contactApi = {
 
 /** The owner's fields and lists. */
 export const contactSetupQuery = queryOptions({queryKey: ['contacts', 'setup'], queryFn: () => get<ContactSetup>('/setup')});
+/** Companies already saved, by part of their name. */
+export const companiesQuery = (search: string) => queryOptions({queryKey: ['contacts', 'companies', search], queryFn: () => contactApi.companies(search), enabled: search.length > 0, staleTime: 60_000, placeholderData: keepPreviousData});
 /** Everything staff keep about one contact. */
 export const contactCardQuery = (id: string) => queryOptions({queryKey: ['contacts', 'card', id], queryFn: () => contactApi.card(id)});
 /** How many said yes to news emails, and the automatic ones. */

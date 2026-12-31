@@ -1,12 +1,13 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
-import {type FormEvent, useState} from 'react';
+import {useNavigate, useSearch} from '@tanstack/react-router';
+import {useEffect, useState} from 'react';
 
 import {splitName} from '../../lib/contact-import';
 import {type ContactFilter, CONTACT_LIMITS as L, type ContactRow} from '../../lib/contacts';
 import {BookingStatusBadge, formatDay, formatTimeRange, formatWhen} from '../booking-shared';
 import {contactApi, contactCardQuery, contactSetupQuery} from '../contact-api';
 import {contactQuery, contactsQuery, extrasQuery} from '../queries';
-import {useMe} from '../shared';
+import {useMe, useSearchBox} from '../shared';
 import {ListsCard, NotesCard} from './contact-card';
 import {NewsYes} from './contact-emails';
 import {AddContact, EditContact} from './contact-form';
@@ -19,6 +20,7 @@ import {type BookFor, NewBooking} from './staff-booking';
 import {
   Button,
   Card,
+  CloseButton,
   type Column,
   DataTable,
   DefinitionList,
@@ -37,7 +39,7 @@ import {
   useToast,
 } from '../ui';
 
-const dateOf = (iso: string | null) => (iso ? <span className="num">{formatWhen(iso)}</span> : <span className="muted">None</span>);
+const dateOf = (iso: string | null) => (iso ? <span className="num">{formatWhen(iso)}</span> : null);
 
 const BOOKED_AS = {guest: 'No account', user: 'Signed-in account', saved: 'Not booked yet'} as const;
 
@@ -101,14 +103,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
       description={contact ? (contact.kind === 'saved' ? 'Hasn’t booked yet' : `${contact.bookings} booking${contact.bookings === 1 ? '' : 's'} you can see`) : undefined}
       footer={
         <>
-          {rights.manageAll && contact && (
-            <Button variant="danger" icon="trash" onClick={askErase}>
-              Erase details
-            </Button>
-          )}
-          <Button variant="secondary" onClick={onClose}>
-            Close
-          </Button>
+          <CloseButton />
           {card?.canEdit && contact && (
             <Button icon="calendar" onClick={book}>
               Book
@@ -137,6 +132,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
                     Edit
                   </Button>
                 )}
+                {rights.manageAll && <Menu label={`More for ${contact.name}`} items={[{label: 'Erase details', icon: 'trash', danger: true, onSelect: askErase}]} />}
               </>
             }>
             <DefinitionList
@@ -149,7 +145,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
                 ...(setup.data?.fields.flatMap(f => (card?.values[f.id] ? [{label: f.name, value: card.values[f.id]}] : [])) ?? []),
                 {label: 'News emails', value: <NewsYes id={id} canStop={Boolean(card?.canEdit)} />},
                 {label: 'Booked as', value: BOOKED_AS[contact.kind]},
-                ...(contact.kind === 'saved' ? [] : [{label: 'Last booking', value: dateOf(contact.lastAt)}, {label: 'Next booking', value: dateOf(contact.nextAt)}]),
+                ...(contact.kind === 'saved' ? [] : [{label: 'Last booking', value: dateOf(contact.lastAt) ?? 'None'}, {label: 'Next booking', value: dateOf(contact.nextAt) ?? 'None'}]),
               ]}
             />
           </Card>
@@ -168,7 +164,7 @@ function ContactDrawer({id, rights, onBook, onClose}: {id: string; rights: Right
                         <span className="visually-hidden">Has a host note</span>
                       </span>
                     )}
-                    <BookingStatusBadge status={b.status} />
+                    <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
                   </li>
                 ))}
               </ul>
@@ -258,8 +254,8 @@ function TickBar({ids, shown, canSetUp, onTick, onClose}: {ids: string[]; shown:
 function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}) {
   const {emails} = rights;
   const setup = useQuery(contactSetupQuery);
-  const [typed, setTyped] = useState('');
   const [search, setSearch] = useState('');
+  const box = useSearchBox(search, setSearch);
   const [show, setShow] = useState('');
   // Ticking people for a list; null while that is off.
   const [ticked, setTicked] = useState<ReadonlySet<string> | null>(null);
@@ -275,14 +271,8 @@ function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}
   const lists = setup.data?.lists ?? [];
   const narrowed = Boolean(search || show);
   const everyone = () => {
-    setTyped('');
     setSearch('');
     setShow('');
-  };
-
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setSearch(typed.trim().replace(/\s+/g, ' '));
   };
 
   const columns: Column<ContactRow>[] = [
@@ -307,7 +297,7 @@ function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}
         </button>
       ),
     },
-    {key: 'phone', header: 'Phone', hideOnMobile: true, width: 'shrink', cell: c => (c.phone ? <span className="num">{c.phone}</span> : <span className="muted">None</span>)},
+    {key: 'phone', header: 'Phone', hideOnMobile: true, width: 'shrink', cell: c => (c.phone ? <span className="num">{c.phone}</span> : null)},
     {
       key: 'bookings',
       header: 'Bookings',
@@ -315,8 +305,8 @@ function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}
       width: 'shrink',
       cell: c => <span className="num">{c.bookings}</span>,
     },
-    {key: 'last', header: 'Last booking', width: 'shrink', hideOnMobile: true, cell: c => dateOf(c.lastAt)},
-    {key: 'next', header: 'Next booking', width: 'shrink', cell: c => dateOf(c.nextAt)},
+    {key: 'last', header: 'Last booking', width: 'shrink', hideOnMobile: true, cell: c => dateOf(c.lastAt) ?? <span className="muted">—</span>},
+    {key: 'next', header: 'Next booking', width: 'shrink', cell: c => dateOf(c.nextAt) ?? <span className="muted">—</span>},
     {
       key: 'actions',
       header: '',
@@ -333,22 +323,15 @@ function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}
   return (
     <>
       <div className="toolbar">
-        <form className="contacts-search" role="search" onSubmit={onSearch} noValidate>
+        <form className="contacts-search" role="search" onSubmit={box.onSubmit} noValidate>
           <SearchInput
-            label={emails ? 'Search clients by the start of a name, company or email' : 'Search clients by the start of a name or company'}
+            label={emails ? 'Search clients by name, company or the start of an email' : 'Search clients by name or company'}
             placeholder={emails ? 'Name, company or email' : 'Name or company'}
-            value={typed}
+            value={box.text}
             maxLength={L.search}
             autoComplete="off"
-            onChange={event => {
-              setTyped(event.target.value);
-              // The box's clear button: everyone again.
-              if (!event.target.value && search) setSearch('');
-            }}
+            onChange={event => box.setText(event.target.value)}
           />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
         </form>
         <div className="toolbar-group">
           <Select
@@ -384,11 +367,11 @@ function People({rights, onOpen}: {rights: Rights; onOpen: (id: string) => void}
                     Show everyone
                   </Button>
                 }>
-                {search ? (emails ? 'Search by the start of a first name, last name, company or email.' : 'Search by the start of a first name, last name or company.') : 'Open a person to add them here.'}
+                {search ? (emails ? 'Try another part of the name or company, or the start of the email.' : 'Try another part of the name or company.') : 'Open a person to add them here.'}
               </EmptyState>
             ) : (
               <EmptyState icon="users" title="No clients yet">
-                People show here once they book one of your appointments{rights.manageAll ? ', or when you add them' : ''}.
+                People show here once they book one of your services{rights.manageAll ? ', or when you add them' : ''}.
               </EmptyState>
             )
           }
@@ -417,6 +400,18 @@ export function Contacts() {
   const [viewing, setViewing] = useState<string | null>(null);
   const [open, setOpen] = useState<'add' | 'import' | 'setup' | null>(null);
   const [booking, setBooking] = useState<BookFor | null>(null);
+  // The sidebar's Create menu: open the form, then drop `?new=1` so a reload or Back does not open it again.
+  const navigate = useNavigate();
+  const search = useSearch({from: '/contacts'});
+  const asked = search.new === 1;
+  // A client's name on a booking: their card, the same way.
+  const {client} = search;
+  useEffect(() => {
+    if (!asked && !client) return;
+    if (asked && rights.manageAll) setOpen('add');
+    if (client) setViewing(client);
+    void navigate({to: '/contacts', search: {}, replace: true});
+  }, [asked, client, rights.manageAll, navigate]);
   const more = [
     ...(rights.manageAll ? [{label: 'Import from a file', icon: 'file' as const, onSelect: () => setOpen('import')}] : []),
     ...(rights.setup || abilities?.seeSetup ? [{label: 'Set up fields and lists', icon: 'settings' as const, onSelect: () => setOpen('setup')}] : []),

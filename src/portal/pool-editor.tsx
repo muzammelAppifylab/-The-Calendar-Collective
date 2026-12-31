@@ -146,7 +146,7 @@ export function PoolEditor({
       {rotating && <RadioCards legend="How meetings are shared" name="rr-mode" value={rrMode as RrMode} onChange={onMode} columns={3} options={MODES} />}
       <div className="form-stack" data-invalid={error ? '' : undefined}>
         <p className="muted">
-          {words} The appointment’s hours apply to every host; each host’s own bookings, time off and limits count too.
+          {words} The service’s hours apply to every host; each host’s own bookings, time off and limits count too.
           {byShare && ' A free host furthest below their share gets the meeting; a host who is not free is passed over and catches up later.'}
         </p>
         {pool.map(h => (

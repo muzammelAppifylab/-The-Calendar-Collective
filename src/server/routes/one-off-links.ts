@@ -85,7 +85,7 @@ const ACTIVE = Prisma.sql`l."uses" < l."max_uses" AND l."expires_at" > now()`;
 
 const listQuery = validator('query', (value, c) => {
   const appointmentId = idOf(value.appointmentId);
-  return appointmentId ? {appointmentId} : c.json(problem('not_found', 'No such appointment.'), 404);
+  return appointmentId ? {appointmentId} : c.json(problem('not_found', 'No such service.'), 404);
 });
 
 /** A create, checked field by field. Pure. */
@@ -93,7 +93,7 @@ export function parseLink(raw: unknown): {input: {appointmentId: number; maxUses
   const v = (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
   const fields: Fields = {};
   const appointmentId = typeof v.appointmentId === 'number' ? idOf(v.appointmentId) : undefined;
-  if (!appointmentId) fields.appointmentId = 'Choose an appointment.';
+  if (!appointmentId) fields.appointmentId = 'Choose a service.';
   const maxUses = v.maxUses === undefined || v.maxUses === null ? L.linkUses.default : v.maxUses;
   if (typeof maxUses !== 'number' || !Number.isInteger(maxUses) || maxUses < L.linkUses.min || maxUses > L.linkUses.max) {
     fields.maxUses = `Allow ${L.linkUses.min} to ${L.linkUses.max} bookings.`;
@@ -132,7 +132,7 @@ export const oneOffLinkRoutes = new Hono()
         ORDER BY l."id" DESC LIMIT ${L.linksPerAppointment}
       ) l ON true
       WHERE a."id" = ${appointmentId} AND ${scope}`;
-    if (!rows.length) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!rows.length) return c.json(problem('not_found', 'No such service.'), 404);
     c.header('Cache-Control', 'private, no-store');
     return c.json({items: rows.filter((r): r is LinkRow => r.id !== null).map(toLink)});
   })
@@ -159,9 +159,9 @@ export const oneOffLinkRoutes = new Hono()
         SELECT a."slug", n.active, (SELECT row_to_json(ins) FROM ins) AS link FROM a, n`,
     ]);
     const row = rows[0];
-    if (!row) return c.json(problem('not_found', 'No such appointment.'), 404);
+    if (!row) return c.json(problem('not_found', 'No such service.'), 404);
     if (!row.link) {
-      return c.json(problem('too_many_links', `An appointment keeps at most ${L.linksPerAppointment} active single-use links. Revoke one first.`), 409);
+      return c.json(problem('too_many_links', `A service keeps at most ${L.linksPerAppointment} active single-use links. Revoke one first.`), 409);
     }
     const link = toLink(row.link);
     await audit(db, {actorUserId: c.var.viewer.id, action: 'one_off_link_created', target: ['one_off_link', link.id], meta: {appointmentId: link.appointmentId}});

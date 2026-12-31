@@ -1,12 +1,11 @@
 import {useInfiniteQuery} from '@tanstack/react-query';
 import {useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, useEffect, useState} from 'react';
 
 import {ACTIVITY_KIND_OPTIONS, ACTIVITY_KINDS, ACTIVITY_PERIOD_OPTIONS, ACTIVITY_SEARCH_MAX, type ActivityKind, type ActivityPeriod} from '../../lib/activity';
 import type {AuditRow} from '../../lib/types';
 import {describe} from '../activity-words';
 import {activityQuery, type ActivityFilter} from '../queries';
-import {ago, when} from '../shared';
+import {ago, useSearchBox, when} from '../shared';
 import {
   Avatar,
   Badge,
@@ -31,7 +30,7 @@ const KIND_BADGE: Record<ActivityKind, {label: string; tone: 'neutral' | 'info' 
   accounts: {label: 'Account', tone: 'success'},
   security: {label: 'Security', tone: 'warning'},
   roles: {label: 'Access', tone: 'info'},
-  appointments: {label: 'Appointment', tone: 'neutral'},
+  appointments: {label: 'Service', tone: 'neutral'},
   bookings: {label: 'Booking', tone: 'neutral'},
   events: {label: 'Event', tone: 'neutral'},
   payments: {label: 'Payment', tone: 'neutral'},
@@ -48,10 +47,10 @@ function whenLabel(iso: string): string {
   const today = new Date();
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
-  const time = new Intl.DateTimeFormat('en-GB', {timeStyle: 'short'}).format(date);
+  const time = new Intl.DateTimeFormat(undefined, {timeStyle: 'short'}).format(date);
   if (dayKey(date) === dayKey(today)) return `Today, ${time}`;
   if (dayKey(date) === dayKey(yesterday)) return `Yesterday, ${time}`;
-  const day = new Intl.DateTimeFormat('en-GB', {
+  const day = new Intl.DateTimeFormat(undefined, {
     weekday: 'short',
     day: 'numeric',
     month: 'short',
@@ -146,31 +145,12 @@ export function Activity() {
     });
   };
 
-  // The name box: typed freely, applied after a short pause (or at once with Enter).
-  const [who, setWho] = useState(filter.who);
-  const [appliedWho, setAppliedWho] = useState(filter.who);
-  if (appliedWho !== filter.who) {
-    // The URL changed under us (Clear all, back button): the box follows it.
-    setAppliedWho(filter.who);
-    setWho(filter.who);
-  }
-  useEffect(() => {
-    const words = who.trim();
-    if (words === filter.who) return;
-    const timer = window.setTimeout(() => setFilter({who: words}), 350);
-    return () => window.clearTimeout(timer);
-    // Only the typed words restart the pause.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [who]);
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setFilter({who: who.trim()});
-  };
+  const {text: who, setText: setWho, onSubmit: onSearch} = useSearchBox(filter.who, words => setFilter({who: words}));
   const clearAll = () => void navigate({to: '/activity', search: {}, replace: true});
 
   return (
     <div className="app-page screen-activity">
-      <PageHeader title="Activity" description="Sign-ups, sign-ins, role changes, appointments and bookings: who did what, and when." />
+      <PageHeader title="Activity" description="Sign-ups, sign-ins, role changes, services and bookings: who did what, and when." />
 
       <Card flush>
         <div className="activity-toolbar">
@@ -235,7 +215,7 @@ export function Activity() {
               </EmptyState>
             ) : (
               <EmptyState icon="activity" title="Nothing yet">
-                Sign-ups, sign-ins, role changes, appointments and bookings show here as they happen.
+                Sign-ups, sign-ins, role changes, services and bookings show here as they happen.
               </EmptyState>
             )
           }

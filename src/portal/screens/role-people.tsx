@@ -6,14 +6,16 @@ import type {RoleRow} from '../../lib/types';
 import {api, ApiError, read} from '../api';
 import {usersQuery} from '../queries';
 import {roleInvitesQuery, roleMembersQuery, type RoleMember} from '../role-queries';
+import {inviteEmail} from './invite-user';
 import {
   Button,
+  buttonClass,
   Card,
+  CloseButton,
   Drawer,
   EmptyState,
   ErrorNote,
   Field,
-  Icon,
   LoadingBlock,
   Notice,
   Person,
@@ -22,6 +24,7 @@ import {
   useConfirm,
   useForm,
   useToast,
+  useUnsaved,
 } from '../ui';
 
 const EMAIL_RULES = {email: [rules.required('Enter an email address.'), rules.maxLength(254)]};
@@ -82,9 +85,7 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
       title={`${role.name} · People`}
       description="Who has this role, and who is invited to it."
       footer={
-        <Button variant="secondary" onClick={onClose}>
-          Done
-        </Button>
+        <CloseButton>Done</CloseButton>
       }>
       <div className="form-stack role-people">
         {canChange && <InviteForm role={role} onCreated={refresh} />}
@@ -133,7 +134,7 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
           ) : people.length === 0 ? (
             <Card>
               <EmptyState icon="users" title="Nobody yet">
-                Add someone above, or invite them by email.
+                Add someone above, or invite somebody new.
               </EmptyState>
             </Card>
           ) : (
@@ -178,18 +179,20 @@ export function RolePeople({role, canChange, onClose}: {role: RoleRow; canChange
   );
 }
 
-/** Invite by email: the server answers with a one-time link, shown once to copy and send. */
+/** Invite somebody new: the server answers with a one-time link, shown once to copy and send. */
 function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}) {
   const form = useForm({email: ''}, EMAIL_RULES);
+  useUnsaved(form.values.email.trim() !== '');
   const [link, setLink] = useState<{url: string; to: string} | null>(null);
   const [copied, setCopied] = useState(false);
   const create = useMutation({
     mutationFn: (values: {email: string}) =>
-      read<{invite: {email: string}; path: string}>(
+      read<{path: string}>(
         api['role-access'][':slug'].invites.$post({param: {slug: role.slug}, json: {email: values.email.trim()}})
       ),
-    onSuccess: async data => {
-      setLink({url: `${window.location.origin}${data.path}`, to: data.invite.email});
+    onSuccess: async (data, values) => {
+      // As typed: the answer's address is masked for most roles, and this one is written to.
+      setLink({url: `${window.location.origin}${data.path}`, to: values.email.trim()});
       setCopied(false);
       form.reset();
       await onCreated();
@@ -211,14 +214,14 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
   return (
     <section aria-labelledby="rp-invite">
       <h3 id="rp-invite" className="role-people-heading">
-        Invite by email
+        Invite somebody new
       </h3>
-      <form noValidate onSubmit={form.submit(values => create.mutate(values))} className="role-people-invite">
+      <form noValidate onSubmit={form.submit(values => create.mutate(values))} className="role-people-new">
         <Field
-          id="rp-email"
+          id="f-email"
           label="Email address"
           error={form.error('email')}
-          hint="They must sign in or sign up with this address to accept.">
+          hint="We don’t email them: you get a link to send. It only works for somebody who signs in with this address.">
           <input {...form.field('email')} type="email" autoComplete="off" maxLength={254} placeholder="maya@example.com" />
         </Field>
         <Button type="submit" icon="user-plus" pending={create.isPending} pendingLabel="Creating…">
@@ -228,12 +231,15 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
       {create.error && !fieldFailed && <ErrorNote error={create.error} />}
       {link && (
         <Notice tone="success" title={`Invitation for ${link.to}`}>
-          <p>Send them this link. It works once, for 7 days, and is not shown again.</p>
+          <p>Now send them this link. It works once, for 7 days, and is not shown again.</p>
           <div className="role-people-link">
             <input readOnly value={link.url} aria-label="Invitation link" onFocus={e => e.currentTarget.select()} />
             <Button variant="secondary" icon={copied ? 'check-circle' : 'copy'} onClick={() => void copy()}>
               {copied ? 'Copied' : 'Copy link'}
             </Button>
+            <a className={buttonClass({variant: 'secondary'})} href={inviteEmail(link.to, role.name, link.url)}>
+              Open in your email
+            </a>
           </div>
         </Notice>
       )}
@@ -245,7 +251,7 @@ function InviteForm({role, onCreated}: {role: RoleRow; onCreated: () => unknown}
 function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const users = useInfiniteQuery(usersQuery({email: '', status: 'active'}));
+  const users = useInfiniteQuery(usersQuery({find: '', status: 'active'}));
   const [picked, setPicked] = useState('');
   const candidates = (users.data?.pages.flatMap(page => page.users) ?? []).filter(
     u => !memberIds.has(u.id) && !u.platformOwner && !u.roles.includes(role.slug)
@@ -295,7 +301,7 @@ function AddPerson({role, memberIds}: {role: RoleRow; memberIds: Set<number>}) {
       )}
       {add.error && <ErrorNote error={add.error} />}
       <p className="muted">
-        <Icon name="lock" size={14} /> You can only give a role whose permissions you hold, and never to yourself.
+        You can only give a role whose permissions you hold, and never to yourself.
       </p>
     </section>
   );

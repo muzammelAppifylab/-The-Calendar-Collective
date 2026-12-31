@@ -617,11 +617,12 @@ export const bookingApi = {
   // ---- the payments catalogue's one-time prices, for "Payment plans" ----
   // `GET /site-api/appointments/prices` → {prices, ready, mode} (staff only, one-time prices).
   /** `ready`: these prices can be paid now. */
-  prices: () => read<{prices: PriceOption[]; ready: boolean; mode: 'test' | 'live' | null}>(siteFetch(`${BASE}/appointments/prices`)),
+  prices: () => read<{prices: PriceOption[]; ready: boolean; mode: 'test' | 'live' | null; provider: PaymentChoice}>(siteFetch(`${BASE}/appointments/prices`)),
 
   // ---- how paid bookings are paid (site:payments:view to read, site:payments:manage to change) ----
   payments: () => read<PaymentsSettings>(siteFetch(`${BASE}/payments`)),
   pickProvider: (provider: PaymentChoice) => read<{provider: PaymentChoice}>(siteFetch(`${BASE}/payments`, json('PUT', {provider}))),
+  askForPrice: (body: {name: string; amount: string; currency: string; note: string}) => read<{ok: true}>(siteFetch(`${BASE}/payments/price-request`, json('POST', body))),
   createProviderPrice: (body: NewProviderPrice) => read<{price: ProviderPriceItem}>(siteFetch(`${BASE}/payments/prices`, json('POST', body))),
   payLinks: (show: string, before?: string) => read<{items: PayLinkRow[]; nextBefore: number | null}>(siteFetch(`${BASE}/pay-links?${new URLSearchParams({...(show ? {show} : {}), ...(before ? {before} : {})})}`)),
   salePrices: () => read<{prices: PriceOption[]}>(siteFetch(`${BASE}/pay-links/prices`)),

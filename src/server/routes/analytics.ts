@@ -59,7 +59,7 @@ export function parseAnalyticsQuery(
   else if (isCalendarDate(to) && from > to) fields.from = 'The start must be on or before the end.';
   else if (isCalendarDate(to) && rangeLength(from, to) > L.rangeDays) fields.from = `Choose at most ${L.rangeDays} days.`;
   const appointmentId = given('appointmentId') ? idOf(value.appointmentId) : null;
-  if (appointmentId === undefined) fields.appointmentId = 'Choose an appointment.';
+  if (appointmentId === undefined) fields.appointmentId = 'Choose a service.';
   const hostId = given('hostId') ? idOf(value.hostId) : null;
   if (hostId === undefined) fields.hostId = 'Choose a host.';
   if (Object.keys(fields).length) return {fields};

@@ -87,9 +87,9 @@ export const HOME = {
   },
   /** The illustrative booking widget beside the headline (aria-hidden, not data). */
   visual: {
-    host: 'Maya Okafor',
-    title: 'Coaching session',
-    tag: 'Coaching',
+    host: 'Your host',
+    title: 'First session',
+    tag: 'One-to-one',
     duration: '45 min',
     month: 'November',
     day: 'Thursday 12',
@@ -100,10 +100,12 @@ export const HOME = {
       {time: '16:30', left: 0, selected: false},
     ],
     /** A group class peeking out behind the booking panel. */
-    group: {title: 'Pottery class', when: 'Sat', date: '14', time: '10:00 – 12:00', seats: 8, taken: 5, price: '€35'},
+    group: {title: 'Group class', when: 'Sat', date: '14', time: '10:00 – 12:00', seats: 8, taken: 5},
     /** The note that lands after a booking. */
     confirm: {title: 'You’re booked', body: 'Thu 12, 11:00', meta: 'Confirmation sent'},
   },
+  /** The site's real services, read by the browser (hidden while there are none). */
+  services: {title: 'What you can book', all: 'See every service'},
   proof: [
     {figure: 'Open', label: 'times only: one that is taken is never offered to you'},
     {figure: 'Local', label: 'times, shown in your own time zone'},
@@ -128,13 +130,13 @@ export const HOME = {
     ],
     /** The first step's picture: a few services (an illustration, not this site's list). */
     services: [
-      {tag: 1, title: 'Coaching session', facts: '45 min · Free'},
-      {tag: 3, title: 'Pottery class', facts: '2 h · €35'},
-      {tag: 6, title: 'Consultation', facts: '30 min · €50'},
+      {tag: 1, title: 'One-to-one', facts: 'Just you'},
+      {tag: 3, title: 'Group class', facts: 'A few places'},
+      {tag: 6, title: 'Consultation', facts: 'Online or in person'},
     ],
     times: ['09:30', '11:00', '14:00', '16:30'],
     notes: [
-      {icon: 'check', title: 'Booking confirmed', body: 'Coaching session, Thu 11:00'},
+      {icon: 'check', title: 'Booking confirmed', body: 'Thu 12, 11:00'},
       {icon: 'mail', title: 'Check your email', body: 'Your confirmation and calendar file'},
     ],
   },

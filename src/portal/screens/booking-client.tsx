@@ -34,6 +34,7 @@ export function MessageClient({booking: b, onClose}: {booking: BookingAdminRow; 
       open
       onClose={onClose}
       dismissible={!send.isPending}
+      unsaved={message.trim() !== ''}
       title={`Email ${b.invitee.name}`}
       description={b.appointment.title}
       footer={
@@ -47,7 +48,7 @@ export function MessageClient({booking: b, onClose}: {booking: BookingAdminRow; 
         </>
       }>
       <form id="message-client-form" className="form-stack" onSubmit={onSubmit} noValidate>
-        <Field id="client-message" label="Message" error={error} hint={`It says which booking it is about. ${settings.data && !settings.data.settings.contactEmail ? 'They can’t reply: no contact email is set in Booking settings.' : 'Replies go to the contact email in Booking settings.'}`}>
+        <Field id="client-message" label="Message" error={error} hint={`It says which booking it is about. ${settings.data && !settings.data.settings.contactEmail ? 'They can’t reply: no contact email is set in Settings.' : 'Replies go to the contact email in Settings.'}`}>
           <textarea
             id="client-message"
             rows={6}

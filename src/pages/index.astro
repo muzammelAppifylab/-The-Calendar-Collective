@@ -7,7 +7,8 @@
  *
  * The visitor is filled in by the browser (`<Base isStatic>`): signed-in people get "Your bookings"
  * (`data-user-only`) beside the main button, guests "See how it works" (`data-guest-only`). Every widget on
- * this page is an illustration (`aria-hidden`, `inert`), never data. The latest posts come from
+ * this page is an illustration (`aria-hidden`, `inert`), never data; the list of services is real and read by the
+ * browser (`GET /site-api/services`). The latest posts come from
  * `src/content/blog/` at build time.
  */
 import '../styles/booking.css';
@@ -87,6 +88,25 @@ const secondary = HOME.hero.demoSlug
             ))
           }
         </ul>
+      </div>
+    </section>
+
+    <!-- The site's real services: the page is built once, so the browser reads them (script below). -->
+    <section class="home-section" aria-labelledby="home-services-title" data-home-services hidden>
+      <div class="wrap">
+        <div class="home-head home-head-row">
+          <h2 id="home-services-title" class="t-display-m">{HOME.services.title}</h2>
+          <a class="home-more" href={servicesHref}>
+            {HOME.services.all}
+            <Icon name="arrow-right" size={16} />
+          </a>
+        </div>
+        <ul class="home-services"></ul>
+        <template>
+          <li>
+            <a class="home-service"><b><i class="type-dot" aria-hidden="true"></i><span></span></b><small></small></a>
+          </li>
+        </template>
       </div>
     </section>
 
@@ -294,6 +314,32 @@ const secondary = HOME.hero.demoSlug
 </Base>
 
 <script>
+  import {durationsText} from '../lib/booking';
+  import {serviceHosts, type ServiceListItem} from '../lib/services';
+  import {siteFetch} from '../platform/browser';
+
+  /** The first services of this site. None, or no answer: the section stays hidden and the buttons still lead to them. */
+  const SHOWN = 6;
+  document.addEventListener('astro:page-load', async () => {
+    const section = document.querySelector<HTMLElement>('[data-home-services]');
+    const list = section?.querySelector('ul');
+    const item = section?.querySelector('template');
+    if (!section || !list || !item || list.childElementCount) return;
+    const answer = await siteFetch('/site-api/services', {headers: {accept: 'application/json'}}).catch(() => null);
+    const services: ServiceListItem[] = answer?.ok ? (((await answer.json().catch(() => null)) as {services?: ServiceListItem[]} | null)?.services ?? []) : [];
+    if (!services.length || list.childElementCount) return;
+    for (const service of services.slice(0, SHOWN)) {
+      const row = item.content.cloneNode(true) as DocumentFragment;
+      const link = row.querySelector('a')!;
+      link.href = `/book/${encodeURIComponent(service.slug)}/`;
+      if (service.tag !== null && service.tag >= 1 && service.tag <= 6) link.classList.add(`tag-${service.tag}`);
+      row.querySelector('b span')!.textContent = service.title;
+      row.querySelector('small')!.textContent = [durationsText(service.durationOptions), `with ${serviceHosts(service).replace(/^One of/, 'one of')}`, service.free ? 'Free' : 'Paid'].join(' · ');
+      list.append(row);
+    }
+    section.hidden = false;
+  });
+
   // Sections rise into view as they are scrolled to (home.css `.rv`). Nothing is hidden until this
   // runs, and not at all with reduced motion.
   document.addEventListener('astro:page-load', () => {

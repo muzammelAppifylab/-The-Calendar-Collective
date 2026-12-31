@@ -42,7 +42,7 @@ const idOf = (value: unknown) => {
 };
 const objectOf = (raw: unknown) => (raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
 const noTag = (c: Context) => c.json(problem('not_found', 'No such tag.'), 404);
-const noService = (c: Context) => c.json(problem('not_found', 'No such appointment.'), 404);
+const noService = (c: Context) => c.json(problem('not_found', 'No such service.'), 404);
 const isUnique = (error: unknown) => (error as {code?: unknown} | null)?.code === 'P2002';
 const TAKEN = {name: 'That one is on the list already.'};
 const NOT_PEOPLE = {people: 'Choose active people from the list.'};

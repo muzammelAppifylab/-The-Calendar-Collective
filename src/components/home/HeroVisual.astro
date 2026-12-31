@@ -31,13 +31,12 @@ const [dayName = '', dayNum = ''] = v.day.split(' ');
         <span class="seat-chip">{v.group.seats - v.group.taken} left</span>
       </span>
     </div>
-    <span class="hv-ticket-price num">{v.group.price}</span>
   </div>
 
   <!-- The booking panel -->
   <div class="hv-card tag-1">
     <div class="hv-host">
-      <span class="hv-avatar">MO</span>
+      <span class="hv-avatar"><Icon name="user" size={18} /></span>
       <span class="hv-host-text">
         <span class="hv-host-name">{v.host}</span>
         <span class="hv-host-sub">{v.title}</span>

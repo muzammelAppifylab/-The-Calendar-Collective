@@ -84,6 +84,7 @@ function KeyDrawer({open, onClose}: {open: boolean; onClose: () => void}) {
         if (!save.isPending) onClose();
       }}
       dismissible={!save.isPending}
+      unsaved={secret ? false : undefined}
       title={secret ? 'Your new key' : 'New API key'}
       description={secret ? undefined : 'It acts as you: it can never do more than you can do here, and stops working if you lose access.'}
       onSubmit={event => {

@@ -318,6 +318,9 @@ const STEP2_FIELDS = new Set([
   'weeklyHours',
   'dateOverrides',
   'extraHours',
+  'priceKeys',
+  'lengthPrices',
+  'payWhere',
 ]);
 /** Server field → form field. */
 const SERVER_FIELD: Record<string, string> = {groupId: 'teamId', bannerFileId: 'banner', durationMin: 'durationCustom', minNoticeMin: 'minNotice', cancelCutoffMin: 'cutoff'};
@@ -600,7 +603,7 @@ export function AppointmentDrawer({
     // Only the place we picked ourselves: whatever they chose stays.
     setPlaces(current => (current.length === 1 && current[0]!.kind === 'PLATFORM_MEETING' && !placePicked.current ? [{...current[0]!, kind: ''}] : current));
   }, [open, isNew, noRooms]);
-  const prices = useQuery({...pricesQuery, enabled: open && (step === 3 || !isNew)});
+  const prices = useQuery({...pricesQuery, enabled: open});
 
   // Fill the drawer each time it opens (create: defaults; edit: the saved appointment).
   const openedFor = useRef<number | 'new' | null>(null);
@@ -989,7 +992,7 @@ export function AppointmentDrawer({
     }));
     // A linked schedule the list doesn't show (still loading, or not the viewer's to list).
     if (scheduleId && !list.some(o => o.value === scheduleId)) list.unshift({value: scheduleId, label: 'A schedule from Availability'});
-    return [...list, {value: '', label: 'Custom hours for this appointment'}];
+    return [...list, {value: '', label: 'Custom hours for this service'}];
   }, [schedules.data, scheduleId]);
   /** No schedule yet: the hours set here become their first one, so the next service starts with them. */
   const firstHours = isNew && !template && canPickSchedule && !scheduleId && schedules.data?.items.length === 0;
@@ -1007,32 +1010,6 @@ export function AppointmentDrawer({
           <Field id="f-title" label="Title" error={err('title')} info="Clients see it on the booking page.">
             <input {...fld('title')} autoComplete="off" placeholder="Intro call" />
           </Field>
-          <fieldset className="tag-picker" aria-describedby={err('tag') ? 'tag-error' : 'tag-hint'}>
-            <legend>
-              <span className="field-label-row">
-                Colour
-                <InfoTip id="tag-hint" label="About colour">
-                  Marks it in the dashboard and on its booking page. Not picked: a colour is chosen for you.
-                </InfoTip>
-              </span>
-            </legend>
-            <div className="tag-swatches">
-              {TAGS.map(n => (
-                <label key={n} className={`tag-swatch tag-${n}`} title={TAG_NAMES[n]}>
-                  <input type="radio" name="appointment-tag" value={n} checked={tag === n} onChange={() => setTag(n)} className="tag-swatch-input" />
-                  <span className="tag-swatch-mark" aria-hidden="true">
-                    <Icon name="check" size={14} />
-                  </span>
-                  <span className="visually-hidden">{TAG_NAMES[n]}</span>
-                </label>
-              ))}
-            </div>
-            {err('tag') && (
-              <p className="field-error editor-error" id="tag-error" role="alert" tabIndex={-1}>
-                {err('tag')}
-              </p>
-            )}
-          </fieldset>
           </Locked>
           <Locked when={lock('length')}>
           <RadioCards
@@ -1060,7 +1037,7 @@ export function AppointmentDrawer({
                 <span className="field-label-row">
                   Also offer<span className="muted"> (optional)</span>
                   <InfoTip id="durations-hint" label="About several durations">
-                    Clients choose how long when they book; the duration above comes first. Up to {L.durationOptions - 1} more, for one-to-one appointments.
+                    Clients choose how long when they book; the duration above comes first. Up to {L.durationOptions - 1} more, for one-to-one services.
                   </InfoTip>
                 </span>
               </legend>
@@ -1085,6 +1062,34 @@ export function AppointmentDrawer({
               )}
             </fieldset>
           )}
+          </Locked>
+          <Locked when={lock('title')}>
+          <fieldset className="tag-picker" aria-describedby={err('tag') ? 'tag-error' : 'tag-hint'}>
+            <legend>
+              <span className="field-label-row">
+                Colour
+                <InfoTip id="tag-hint" label="About colour">
+                  Marks it in the dashboard and on its booking page. Not picked: a colour is chosen for you.
+                </InfoTip>
+              </span>
+            </legend>
+            <div className="tag-swatches">
+              {TAGS.map(n => (
+                <label key={n} className={`tag-swatch tag-${n}`} title={TAG_NAMES[n]}>
+                  <input type="radio" name="appointment-tag" value={n} checked={tag === n} onChange={() => setTag(n)} className="tag-swatch-input" />
+                  <span className="tag-swatch-mark" aria-hidden="true">
+                    <Icon name="check" size={14} />
+                  </span>
+                  <span className="visually-hidden">{TAG_NAMES[n]}</span>
+                </label>
+              ))}
+            </div>
+            {err('tag') && (
+              <p className="field-error editor-error" id="tag-error" role="alert" tabIndex={-1}>
+                {err('tag')}
+              </p>
+            )}
+          </fieldset>
           </Locked>
         </div>
       </fieldset>
@@ -1199,7 +1204,7 @@ export function AppointmentDrawer({
               id="f-scheduleId"
               label="Hours"
               error={err('scheduleId')}
-              info="A schedule from the Availability screen is shared: editing it changes every appointment that uses it. Custom hours belong to this appointment only."
+              info="A schedule from the Availability screen is shared: editing it changes every service that uses it. Custom hours belong to this service only."
               hint={schedules.error ? 'The schedules could not load.' : undefined}>
               <Select
                 id="f-scheduleId"
@@ -1260,8 +1265,8 @@ export function AppointmentDrawer({
               id="f-hostId"
               label={pooled ? 'Owner' : 'Who hosts it'}
               error={err('hostId')}
-              info={pooled ? 'Manages the appointment; they meet clients only if they are in the pool.' : 'Their other bookings block these times too.'}
-              hint={hosts.error ? 'The list of people could not load; you host it.' : picksAnyone ? 'Somebody missing? Give them the Host role under Users.' : undefined}
+              info={pooled ? 'Manages the service; they meet clients only if they are in the pool.' : 'Their other bookings block these times too.'}
+              hint={hosts.error ? 'The list of people could not load; you host it.' : picksAnyone ? 'Somebody missing? Give them the Host role in People.' : undefined}
             >
               <Select {...fld('hostId')} options={hostOptions} disabled={hosts.isPending} />
             </Field>
@@ -1316,11 +1321,74 @@ export function AppointmentDrawer({
   const cutoffMin = Number(v.cutoff);
   const domains = parseDomains(String(v.emailDomains)).domains;
   const invalid = (...names: string[]) => names.some(name => Boolean(err(name)));
-  const shortDay = (date: unknown) => (date ? new Intl.DateTimeFormat('en-GB', {day: 'numeric', month: 'short', timeZone: 'UTC'}).format(new Date(`${date}T00:00:00Z`)) : '…');
+  const shortDay = (date: unknown) => (date ? new Intl.DateTimeFormat(undefined, {day: 'numeric', month: 'short', timeZone: 'UTC'}).format(new Date(`${date}T00:00:00Z`)) : '…');
   const hostWord = hosts.data?.users.find(u => String(u.id) === v.hostId)?.name || editing?.host?.name || me.data?.viewer.name || 'you';
   const example = calendarWords(
     {title: String(v.title).trim() || 'Intro call', calendarTitle: String(v.calendarTitle), calendarText: String(v.calendarText)},
     {client: v.group && !pooled ? null : 'Ana', host: hostWord}
+  );
+
+  const priceWords = (key: string) => {
+    const price = oneTimePrices.find(p => p.key === key);
+    return price ? formatMoney(price.amountCents, price.currency) : '1 price';
+  };
+  /** With the essentials: whether it is free is no extra. */
+  const payment = (
+    <div className="form-groups">
+      <FormGroup title="Payment" summary={words([
+          priceKeys.length ? priceKeys.map(priceWords).join(' or ') : paid ? '' : 'Free',
+          keepOffered(lengthPrices, lengths).length > 0 && 'a price for each length',
+          paid && v.payWhere !== 'ONLINE' && (v.payWhere === 'LOCATION' ? 'paid at the location' : 'paid online or at the location'),
+        ])} invalid={invalid('priceKeys', 'lengthPrices', 'payWhere')}>
+        <Locked when={lock('price')}>
+        {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
+        {prices.isPending ? (
+          <LoadingBlock rows={1} />
+        ) : prices.error ? (
+          <Notice tone="warning" title="Prices could not load">
+            {priceKeys.length ? `It keeps its ${priceKeys.length} price${priceKeys.length === 1 ? '' : 's'}. ` : 'It stays free. '}
+            {prices.error.message}
+          </Notice>
+        ) : oneTimePrices.length === 0 ? (
+          <p className="field-hint">
+            Free. <AddPrice />
+          </p>
+        ) : (
+          <div className="form-stack">
+            {oneTimePrices.map(price => (
+              <Checkbox
+                key={price.key}
+                label={`${price.name} · ${formatMoney(price.amountCents, price.currency)}`}
+                checked={priceKeys.includes(price.key)}
+                disabled={!priceKeys.includes(price.key) && priceKeys.length >= L.priceKeys}
+                onChange={on => setPriceKeys(current => (on ? [...current, price.key] : current.filter(k => k !== price.key)))}
+              />
+            ))}
+            <p className="field-hint">
+              Another amount? <AddPrice />
+            </p>
+          </div>
+        )}
+        {err('priceKeys') && (
+          <p className="field-error editor-error" role="alert" tabIndex={-1}>
+            {err('priceKeys')}
+          </p>
+        )}
+        {lengths.length > 1 && (oneTimePrices.length > 0 || lengthPrices.length > 0) && (
+          <LengthPrices lengths={lengths} prices={oneTimePrices} value={lengthPrices} onChange={setLengthPrices} error={err('lengthPrices')} />
+        )}
+        {paid && (
+          <Field
+            id="f-payWhere"
+            label="Where clients pay"
+            error={err('payWhere')}
+            hint={v.payWhere === 'ONLINE' ? undefined : 'Paid at the location, it is booked at once. Mark it as paid in the booking.'}>
+            <Select {...fld('payWhere')} options={PAY_WHERE_OPTIONS} />
+          </Field>
+        )}
+        </Locked>
+      </FormGroup>
+    </div>
   );
 
   const optionalStep = (
@@ -1620,7 +1688,7 @@ export function AppointmentDrawer({
             <span className="field-label-row">
               Meeting limits
               <InfoTip id="limits-hint" label="About meeting limits">
-                The most meetings of this appointment people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your appointments are under Appointments, Meeting limits.
+                The most meetings of this service people can book, counted in its time zone (weeks run Monday to Sunday). A group slot counts as one meeting. Leave a field empty for no limit. Your own limits across all your services are under Services, Meeting limits.
               </InfoTip>
             </span>
           </legend>
@@ -1655,57 +1723,6 @@ export function AppointmentDrawer({
             </Field>
           )}
         </div>
-        </Locked>
-      </FormGroup>
-
-      <FormGroup title="Payment" summary={words([
-          priceKeys.length ? `${priceKeys.length} ${priceKeys.length === 1 ? 'price' : 'prices'}` : paid ? '' : 'Free',
-          keepOffered(lengthPrices, lengths).length > 0 && 'a price for each length',
-          paid && v.payWhere !== 'ONLINE' && (v.payWhere === 'LOCATION' ? 'paid at the location' : 'paid online or at the location'),
-        ])} invalid={invalid('priceKeys', 'lengthPrices', 'payWhere')}>
-        <Locked when={lock('price')}>
-        {!prices.isPending && !prices.error && oneTimePrices.length > 0 && <p className="field-hint">None ticked: free. Clients pick one of the ticked prices when they book.</p>}
-        {prices.isPending ? (
-          <LoadingBlock rows={1} />
-        ) : prices.error ? (
-          <Notice tone="warning" title="Prices could not load">
-            {priceKeys.length ? `It keeps its ${priceKeys.length} price${priceKeys.length === 1 ? '' : 's'}. ` : 'It stays free. '}
-            {prices.error.message}
-          </Notice>
-        ) : oneTimePrices.length === 0 ? (
-          <p className="field-hint">
-            Free. {abilities?.managePayments ? <AddPrice /> : 'To charge for it, the site owner adds a one-time price first.'}
-          </p>
-        ) : (
-          <div className="form-stack">
-            {oneTimePrices.map(price => (
-              <Checkbox
-                key={price.key}
-                label={`${price.name} · ${formatMoney(price.amountCents, price.currency)}`}
-                checked={priceKeys.includes(price.key)}
-                disabled={!priceKeys.includes(price.key) && priceKeys.length >= L.priceKeys}
-                onChange={on => setPriceKeys(current => (on ? [...current, price.key] : current.filter(k => k !== price.key)))}
-              />
-            ))}
-          </div>
-        )}
-        {err('priceKeys') && (
-          <p className="field-error editor-error" role="alert" tabIndex={-1}>
-            {err('priceKeys')}
-          </p>
-        )}
-        {lengths.length > 1 && (oneTimePrices.length > 0 || lengthPrices.length > 0) && (
-          <LengthPrices lengths={lengths} prices={oneTimePrices} value={lengthPrices} onChange={setLengthPrices} error={err('lengthPrices')} />
-        )}
-        {paid && (
-          <Field
-            id="f-payWhere"
-            label="Where clients pay"
-            error={err('payWhere')}
-            hint={v.payWhere === 'ONLINE' ? undefined : 'Paid at the location, it is booked at once. Mark it as paid in the booking.'}>
-            <Select {...fld('payWhere')} options={PAY_WHERE_OPTIONS} />
-          </Field>
-        )}
         </Locked>
       </FormGroup>
 
@@ -1838,7 +1855,7 @@ export function AppointmentDrawer({
             </p>
           )}
           <Locked when={lock('texts')}>
-          <Field id="f-replyTo" label="Replies go to" optional error={err('replyTo')} hint="When a client replies to an email about this service. Empty: the contact address in Booking settings.">
+          <Field id="f-replyTo" label="Replies go to" optional error={err('replyTo')} hint="When a client replies to an email about this service. Empty: the contact address in Settings.">
             <input {...fld('replyTo')} type="email" autoComplete="off" placeholder="name@example.com" />
           </Field>
           <Field
@@ -1942,14 +1959,14 @@ export function AppointmentDrawer({
       open={open}
       onClose={close}
       dismissible={!save.isPending}
-      title={readOnly ? (editing?.title ?? 'Appointment') : isNew ? (template ? 'New template' : 'New appointment') : isTemplate ? 'Edit template' : 'Edit appointment'}
+      title={readOnly ? (editing?.title ?? 'Service') : isNew ? (template ? 'New template' : 'New service') : isTemplate ? 'Edit template' : 'Edit service'}
       description={
         readOnly
-          ? 'You can see this appointment but not change it.'
+          ? 'You can see this service but not change it.'
           : isTemplate
           ? 'Nobody books a template. What you lock is the same on every host’s copy; a change here reaches them all.'
           : isNew
-          ? 'Two short steps. Saving it publishes the booking page.'
+          ? 'Two steps: what they book, then extras you may skip.'
           : editing?.status === 'LIVE'
             ? 'It is live: changes show on the booking page at once.'
             : 'It is a draft: nobody can book it yet.'
@@ -1976,6 +1993,7 @@ export function AppointmentDrawer({
             <ReadOnlyFields readOnly={readOnly}>
               <div className="form-stack">
                 {(!isNew || step === 2) && requiredStep}
+                {(!isNew || step === 2) && payment}
                 {(!isNew || step === 3) && optionalStep}
                 {saveFailed && <ErrorNote error={save.error!} />}
               </div>

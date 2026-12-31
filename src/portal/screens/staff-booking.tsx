@@ -12,6 +12,7 @@ import {formatMoney, formatWhen, LOCATION_LABELS, localDateKey} from '../booking
 import {timeZones} from '../hours-editor';
 import {bookingQuery, browserTimeZone, handoverHostsQuery, pricesQuery, staffServicesQuery} from '../queries';
 import {Button, Checkbox, Drawer, ErrorNote, Field, LoadingBlock, Notice, Select, useForm, useToast} from '../ui';
+import {ClientPicker} from './client-picker';
 import {OutsideTime} from './outside-time';
 import {TimePicker, today} from './time-picker';
 
@@ -35,10 +36,13 @@ export interface BookFor {
 }
 
 /** "New booking": staff book a client who phoned, wrote or walked in. Confirmed at once; no payment is taken. */
-export function NewBooking({open, onClose, person}: {open: boolean; onClose: () => void; person?: BookFor}) {
+export function NewBooking({open, onClose, person: from}: {open: boolean; onClose: () => void; person?: BookFor}) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const services = useQuery({...staffServicesQuery, enabled: open});
+  /** Chosen here, from the clients they already have. */
+  const [picked, setPicked] = useState<BookFor | null>(null);
+  const person = picked ?? from;
   const [date, setDate] = useState(today);
   const [start, setStart] = useState('');
   const [timeError, setTimeError] = useState<string>();
@@ -80,12 +84,26 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
     setStart('');
   };
 
+  const clientOf = (p: BookFor | null | undefined) => ({
+    firstName: p?.firstName ?? '',
+    lastName: p?.lastName ?? '',
+    email: p && !p.hidden ? (p.email ?? '') : '',
+    phone: p && !p.hidden ? (p.phone ?? '') : '',
+  });
+  const onFileOf = (p: BookFor | null | undefined) => ({email: Boolean(p?.hidden && p.email), phone: Boolean(p?.hidden && p.phone)});
+  /** Somebody else, or null: nobody chosen after all. The service and the time stay. */
+  const pickClient = (p: BookFor | null) => {
+    setPicked(p);
+    for (const [name, value] of Object.entries(clientOf(p))) form.set(name as keyof typeof EMPTY, value);
+    setOnFile(onFileOf(p));
+  };
+
   // Each opening starts empty, in this browser's zone.
   useEffect(() => {
     if (!open) return;
-    const shown = person && !person.hidden ? {email: person.email ?? '', phone: person.phone ?? ''} : {};
-    form.reset({...EMPTY, timezone: browserTimeZone(), ...(person ? {firstName: person.firstName, lastName: person.lastName, ...shown} : {})});
-    setOnFile({email: Boolean(person?.hidden && person.email), phone: Boolean(person?.hidden && person.phone)});
+    setPicked(null);
+    form.reset({...EMPTY, timezone: browserTimeZone(), ...clientOf(from)});
+    setOnFile(onFileOf(from));
     setDate(today());
     setStart('');
     setTimeError(undefined);
@@ -167,7 +185,7 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
       ) : !services.data ? (
         <LoadingBlock rows={4} />
       ) : !services.data.items.length ? (
-        <Notice title="No services to book">Publish an appointment first: only live ones can be booked.</Notice>
+        <Notice title="No services to book">Publish a service first: only live ones can be booked.</Notice>
       ) : (
         <div className="form-stack">
           <Field id="f-service" label="Service" error={form.error('service')} hint={services.data.truncated ? 'The first 100 services, by name.' : undefined}>
@@ -275,6 +293,20 @@ export function NewBooking({open, onClose, person}: {open: boolean; onClose: () 
               )}
             </>
           )}
+          {!from &&
+            (picked ? (
+              <Notice
+                title={`For ${[picked.firstName, picked.lastName].filter(Boolean).join(' ') || 'this client'}`}
+                action={
+                  <Button variant="secondary" size="sm" onClick={() => pickClient(null)}>
+                    Somebody else
+                  </Button>
+                }>
+                One of your clients. This booking goes with their others.
+              </Notice>
+            ) : (
+              <ClientPicker onPick={pickClient} />
+            ))}
           <Field id="f-firstName" label="Client’s first name" error={form.error('firstName')}>
             <input {...form.field('firstName')} type="text" autoComplete="off" maxLength={L.firstName} />
           </Field>

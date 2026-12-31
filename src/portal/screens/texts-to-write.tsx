@@ -18,7 +18,7 @@ const saveText = (item: TextToWrite, language: Lang, text: string): Promise<unkn
 };
 
 /**
- * Booking settings › Languages for clients › Texts not translated yet: everything the owner wrote for clients that nobody
+ * Settings › Look and words › Languages for clients › Texts not translated yet: everything the owner wrote for clients that nobody
  * wrote in a language yet, each with a box. Each one is saved by itself and leaves the list. Not there with one language.
  */
 export function TextsToWriteGroup({settings, readOnly}: {settings: BookingSettings; readOnly: boolean}) {

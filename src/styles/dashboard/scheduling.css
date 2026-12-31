@@ -604,6 +604,30 @@
   gap: var(--space-5);
 }
 
+/* Which emails: a line above the lists, not a card of its own. */
+.emails-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  justify-content: space-between;
+  gap: var(--space-3) var(--space-4);
+}
+
+.emails-scope > .field {
+  flex: 0 1 360px;
+  min-width: 0;
+}
+
+.schedule-hours {
+  display: grid;
+  gap: 2px;
+}
+
+/* One block, so a phone's row keeps the client's line above the host's. */
+.booking-email {
+  display: block;
+}
+
 .booking-email-line {
   display: block;
 }
@@ -860,9 +884,8 @@
 
 .analytics-tables {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-5);
-  align-items: start;
 }
 
 .analytics-appointment {

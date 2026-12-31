@@ -8,7 +8,7 @@ import {ErrorNote, Field, Select, useToast} from '../ui';
 /** Monday first: the usual one, then the rest in order. */
 const DAYS = [1, 2, 3, 4, 5, 6, 0];
 
-/** Booking settings: the day a week starts on, for clients and staff. Applies at once, like a switch. */
+/** Settings › Look and words: the day a week starts on, for clients and staff. Applies at once, like a switch. */
 export function WeekStartSetting({value, readOnly}: {value: number; readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();

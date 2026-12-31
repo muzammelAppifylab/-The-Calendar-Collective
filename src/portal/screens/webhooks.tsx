@@ -188,6 +188,7 @@ function WebhookDrawer({open, editing, onClose}: {open: boolean; editing: Webhoo
       open={open}
       onClose={close}
       dismissible={!save.isPending}
+      unsaved={done ? false : undefined}
       title={editing ? 'Edit webhook' : 'New webhook'}
       description="Booking events are sent to this address as signed JSON (the Standard Webhooks format), within a minute of the change."
       onSubmit={event => {
@@ -405,7 +406,7 @@ const TABS = [
 ] as const;
 
 /**
- * Both ways booking data leaves the site. Tabs only for whoever may see both and has both turned on (Settings › More tools);
+ * Both ways booking data leaves the site. Tabs only for whoever may see both and has both turned on (Settings › Extra tools);
  * else the one there is. With neither on (a link from an email), what they may see shows as before.
  */
 export function Webhooks() {

@@ -1,6 +1,6 @@
 import {useInfiniteQuery, useMutation, useQuery, useQueryClient} from '@tanstack/react-query';
 import {Link, useNavigate, useSearch} from '@tanstack/react-router';
-import {type FormEvent, type ReactNode, useEffect, useState} from 'react';
+import {type ReactNode, useEffect, useState} from 'react';
 
 import {type AppointmentAdmin, type AppointmentSummary, isRotating} from '../../lib/booking';
 import {EXTRAS} from '../../lib/extras';
@@ -8,7 +8,7 @@ import {allPrices, isPriced} from '../../lib/prices';
 import {type AppointmentFilter, bookingApi} from '../booking-api';
 import {ASSIGNMENT_LABELS, bookingUrl, copyText, formatDuration, formatMoney, LOCATION_ICONS, LOCATION_LABELS, TypeTile} from '../booking-shared';
 import {appointmentQuery, appointmentsQuery, extrasQuery, NO_APPOINTMENT_FILTER, pricesQuery} from '../queries';
-import {useMe} from '../shared';
+import {useMe, useSearchBox} from '../shared';
 import {
   Badge,
   Button,
@@ -91,7 +91,7 @@ export function Appointments() {
   const extras = useQuery(extrasQuery).data?.on ?? [];
 
   const [filter, setFilter] = useState<AppointmentFilter>(NO_APPOINTMENT_FILTER);
-  const [search, setSearch] = useState('');
+  const box = useSearchBox(filter.search, search => setFilter(current => ({...current, search})));
   const list = useInfiniteQuery({...appointmentsQuery(filter), enabled: !eventsOnly});
   const rows = list.data?.pages.flatMap(page => page.items);
   const prices = useQuery({...pricesQuery, enabled: Boolean(rows?.some(isPriced))});
@@ -157,9 +157,9 @@ export function Appointments() {
       title: `Delete “${a.title}”?`,
       body:
         a.status === 'LIVE'
-          ? 'Its booking page stops working at once. An appointment with bookings cannot be deleted: set it to Draft to hide it and keep its history.'
-          : 'It is removed for good. An appointment with bookings cannot be deleted: keep it as a draft instead.',
-      confirmLabel: 'Delete appointment',
+          ? 'Its booking page stops working at once. A service with bookings cannot be deleted: set it to Draft to hide it and keep its history.'
+          : 'It is removed for good. A service with bookings cannot be deleted: keep it as a draft instead.',
+      confirmLabel: 'Delete service',
       pendingLabel: 'Deleting…',
       action: () => remove.mutateAsync(a.id),
     }).then(ok => ok && toast.success(`Deleted “${a.title}”.`));
@@ -229,11 +229,10 @@ export function Appointments() {
               ) : (
                 <Chip icon="map-pin">{`${a.locationKinds.length} locations`}</Chip>
               )}
-              <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : '1:1'}</Chip>
+              <Chip icon={a.capacity > 1 ? 'users' : 'user'}>{a.capacity > 1 ? `Group · ${a.capacity}` : 'One person'}</Chip>
               {priceChip(a)}
               {a.assignment !== 'SINGLE' && <Chip icon="users">{ASSIGNMENT_LABELS[a.assignment]}</Chip>}
               {a.host && <Chip icon="user">{a.assignment === 'SINGLE' ? a.host.name : `Owner: ${a.host.name}`}</Chip>}
-              {a.visibility === 'PUBLIC' && <Chip icon="list">Place {a.position}</Chip>}
             </ul>
           </div>
         </div>
@@ -298,10 +297,6 @@ export function Appointments() {
 
   const filtered = Boolean(filter.status || filter.type || filter.search);
   const rowError = setStatus.error;
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setFilter(current => ({...current, search: search.trim()}));
-  };
 
   const head = (
     <div className="appt-head" aria-hidden="true">
@@ -341,14 +336,11 @@ export function Appointments() {
     filtered ? (
       <EmptyState
         icon="search"
-        title="No appointments match"
+        title="No services match"
         action={
           <Button
             variant="secondary"
-            onClick={() => {
-              setSearch('');
-              setFilter(NO_APPOINTMENT_FILTER);
-            }}>
+            onClick={() => setFilter(NO_APPOINTMENT_FILTER)}>
             Clear filters
           </Button>
         }>
@@ -357,11 +349,11 @@ export function Appointments() {
     ) : (
       <EmptyState
         icon="calendar"
-        title="No appointments yet"
+        title="No services yet"
         action={
           readOnly ? undefined : (
             <Button icon="plus" onClick={() => setDrawer('new')}>
-              New appointment
+              New service
             </Button>
           )
         }>
@@ -371,7 +363,7 @@ export function Appointments() {
   ) : (
     <>
       {head}
-      <ul className="appt-list" aria-label="Appointments">
+      <ul className="appt-list" aria-label="Services">
         {rows.map(row)}
       </ul>
     </>
@@ -401,11 +393,8 @@ export function Appointments() {
             ]}
           />
         </div>
-        <form className="toolbar-group appt-search" role="search" onSubmit={onSearch} noValidate>
-          <SearchInput label="Search appointments by title" placeholder="Search by title" value={search} maxLength={80} onChange={event => setSearch(event.target.value)} />
-          <Button type="submit" variant="secondary">
-            Search
-          </Button>
+        <form className="toolbar-group appt-search" role="search" onSubmit={box.onSubmit} noValidate>
+          <SearchInput label="Search services by title" placeholder="Search by title" value={box.text} maxLength={80} onChange={event => box.setText(event.target.value)} />
         </form>
       </div>
 
@@ -416,7 +405,7 @@ export function Appointments() {
         {rows && rows.length > 0 && (
           <p className="appt-count num">
             {rows.length}
-            {list.hasNextPage ? '+' : ''} {rows.length === 1 && !list.hasNextPage ? 'appointment' : 'appointments'}
+            {list.hasNextPage ? '+' : ''} {rows.length === 1 && !list.hasNextPage ? 'service' : 'services'}
           </p>
         )}
         <LoadMore query={list} />
@@ -427,7 +416,7 @@ export function Appointments() {
   return (
     <div className="app-page screen-appointments">
       <PageHeader
-        title={eventsOnly ? 'Events' : 'Appointments'}
+        title={eventsOnly ? 'Events' : 'Services'}
         description={eventsOnly ? 'Who comes to each event, and letting them in.' : 'What people can book: each one has its own booking page, hours and questions.'}
         actions={
           onEvents ? (
@@ -447,7 +436,7 @@ export function Appointments() {
                   ...(readOnly ? [] : [{label: 'One-off meeting', icon: 'link', onSelect: () => setOneOffOpen(true)} as MenuItem]),
                   {label: 'Meeting limits', icon: 'clock', onSelect: () => setLimitsOpen(true)},
                   ...(abilities?.manageBookingSettings && extras.length < EXTRAS.length
-                    ? ['separator', {label: 'More tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/settings', hash: 'more-tools'})}] as MenuItem[]
+                    ? ['separator', {label: 'Extra tools: events, teams…', icon: 'plus', onSelect: () => void navigate({to: '/settings', search: {tab: 'tools'}})}] as MenuItem[]
                     : []),
                 ]}
               />
@@ -458,7 +447,7 @@ export function Appointments() {
               )}
               {!readOnly && view === 'services' && (
                 <Button icon="plus" onClick={() => setDrawer('new')}>
-                  New appointment
+                  New service
                 </Button>
               )}
             </>

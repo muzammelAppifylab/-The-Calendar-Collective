@@ -1,56 +1,51 @@
-import {useQuery} from '@tanstack/react-query';
-import {Link} from '@tanstack/react-router';
+import {useNavigate, useSearch} from '@tanstack/react-router';
 
-import {extrasQuery} from '../queries';
-import {settingsFor} from '../settings-nav';
+import {settingsTabsFor} from '../settings-nav';
 import {useMe} from '../shared';
-import {Card, EmptyState, ErrorNote, Icon, LoadingBlock, PageHeader} from '../ui';
+import {EmptyState, ErrorNote, LoadingBlock, PageHeader, ReadOnlyBadge, Tabs} from '../ui';
+import {BookingRules, ContactSettings, LookAndWords} from './booking-settings';
 import {MoreTools} from './more-tools';
 import {PayChoice} from './pay-choice';
 
-/** `/dashboard/settings`: every screen somebody sets once and seldom opens again, in a few groups, then the tools to turn on. */
+/**
+ * `/dashboard/settings`: everything somebody sets once and seldom opens again, on ONE screen with a tab for each subject
+ * (`?tab=`). What people open every day is in the menu, not here. A viewer with only `seeSetup` or `seePayments` (the
+ * store demo) sees the settings without changing them.
+ */
 export function Settings() {
   const me = useMe();
-  const extras = useQuery(extrasQuery);
+  const navigate = useNavigate();
+  const search = useSearch({from: '/settings'});
   const abilities = me.data?.abilities;
-  const groups = settingsFor(abilities, extras.data?.on);
-  const pay = Boolean(abilities?.managePayments || abilities?.seePayments);
-  const tools = Boolean(abilities?.manageBookingSettings || abilities?.seeSetup);
+  const tabs = settingsTabsFor(abilities);
+  const tab = tabs.find(item => item.value === search.tab)?.value ?? tabs[0]?.value;
+  const readOnly = !(tab === 'payments' ? abilities?.managePayments : abilities?.manageBookingSettings);
   return (
-    <div className="app-page app-page-narrow screen-settings">
-      <PageHeader title="Settings" description="Emails, your page, your team and the rest." />
+    <div className="app-page app-page-narrow screen-settings screen-booking-settings">
+      <PageHeader title="Settings" description="Set these once. They apply to every service." actions={abilities && tab && readOnly ? <ReadOnlyBadge /> : undefined} />
       {me.error && !abilities ? (
         <ErrorNote error={me.error} />
       ) : !abilities ? (
         <LoadingBlock rows={6} />
-      ) : !groups.length && !pay && !tools ? (
+      ) : !tab ? (
         <EmptyState icon="settings" title="Nothing here for your role">
           Ask whoever manages this site.
         </EmptyState>
       ) : (
-        groups.map(group => (
-          <Card key={group.title} title={group.title} flush>
-            <ul className="list">
-              {group.items.map(item => (
-                <li key={item.to} className="list-row checklist-row">
-                  <Link className="checklist-link" to={item.to}>
-                    <span className="list-row-icon">
-                      <Icon name={item.icon} size={16} />
-                    </span>
-                    <span className="list-row-text">
-                      <span className="list-row-title">{item.label}</span>
-                      <span className="list-row-sub">{item.detail}</span>
-                    </span>
-                    <Icon name="chevron-right" size={16} className="muted" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </Card>
-        ))
+        <Tabs label="Settings" value={tab} onChange={next => void navigate({to: '/settings', search: next === tabs[0]?.value ? {} : {tab: next}, replace: true})} items={tabs.map(({value, label}) => ({value, label}))}>
+          {tab === 'payments' ? (
+            <PayChoice />
+          ) : tab === 'tools' ? (
+            <MoreTools readOnly={readOnly} />
+          ) : tab === 'look' ? (
+            <LookAndWords readOnly={readOnly} />
+          ) : tab === 'booking' ? (
+            <BookingRules readOnly={readOnly} />
+          ) : (
+            <ContactSettings readOnly={readOnly} />
+          )}
+        </Tabs>
       )}
-      {pay && <PayChoice />}
-      {tools && <MoreTools readOnly={!abilities?.manageBookingSettings} />}
     </div>
   );
 }

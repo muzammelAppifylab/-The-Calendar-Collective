@@ -3,6 +3,7 @@ import {queryOptions, useQuery} from '@tanstack/react-query';
 import {isPriced} from '../lib/prices';
 import {bookingApi} from './booking-api';
 import {bookingSettingsQuery, emailProblemQuery, hostCalendarsQuery, meetingsReadyQuery, NO_APPOINTMENT_FILTER, ownerSettingsQuery, paymentsQuery, pricesQuery, schedulesQuery} from './queries';
+import type {SettingsTab} from './settings-nav';
 import type {Me} from './shared';
 import type {IconName} from './ui';
 
@@ -13,7 +14,10 @@ export interface SetupStep {
   /** Still being read. `done` undefined without it: it could not be read, and nothing waits for it. */
   waiting?: boolean;
   to?: string;
-  hash?: string;
+  /** A tab of Settings. */
+  tab?: SettingsTab;
+  /** On Availability: this person's own hours, never the first host's. */
+  mine?: boolean;
   icon: IconName;
 }
 
@@ -58,14 +62,15 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       done: schedules.data ? schedules.data.items.length > 0 || Boolean(items?.length) : undefined,
       waiting: schedules.isPending,
       to: '/availability',
+      mine: true,
       icon: 'clock',
     });
     // Said only when it stopped working: connecting one is a choice.
     if (calendar.data?.calendars.some(c => c.vanished)) {
-      steps.push({label: 'Look at your calendar settings', detail: 'Many bookings’ entries disappeared from your calendar at once. No booking was cancelled.', done: false, to: '/availability', icon: 'calendar'});
+      steps.push({label: 'Look at your calendar settings', detail: 'Many bookings’ entries disappeared from your calendar at once. No booking was cancelled.', done: false, to: '/availability', mine: true, icon: 'calendar'});
     }
     if (calendar.data?.calendars.some(c => c.problem)) {
-      steps.push({label: 'Reconnect your calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', icon: 'calendar'});
+      steps.push({label: 'Reconnect your calendar', detail: 'It can’t be read any more, so new events in it don’t block bookings.', done: false, to: '/availability', mine: true, icon: 'calendar'});
     }
   }
   if (services) {
@@ -78,7 +83,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       detail: 'An email or phone number, shown on booking pages and in emails.',
       done: contact ? Boolean(contact.contactEmail || contact.contactPhone) : undefined,
       waiting: booking.isPending,
-      to: '/booking-settings',
+      to: '/settings',
       icon: 'phone',
     });
     if (isOwner) {
@@ -87,7 +92,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
         detail: 'Your account has no email address here, so new bookings can’t reach you yet.',
         done: owner.data && contact ? Boolean(owner.data.ownerEmail || contact.contactEmail) : undefined,
         waiting: owner.isPending || booking.isPending,
-        to: '/booking-settings',
+        to: '/settings',
         icon: 'mail',
       });
     }
@@ -103,7 +108,7 @@ export function useBookingSetup(me: Me | undefined): SetupStep[] {
       done: ready,
       waiting: !own && prices.isPending,
       // The built-in payments are not set up here.
-      ...(own ? {to: '/settings', hash: 'get-paid'} : {}),
+      ...(own ? {to: '/settings', tab: 'payments' as const} : {}),
       icon: 'credit-card',
     });
   }

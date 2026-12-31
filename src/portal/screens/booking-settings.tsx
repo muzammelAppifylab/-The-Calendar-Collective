@@ -14,42 +14,45 @@ import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
-import {Button, Card, EmptyState, ErrorNote, Field, FormGroup, LoadingBlock, PageHeader, RadioCards, ReadOnlyBadge, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
+import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, RadioCards, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
- * `/dashboard/booking-settings` (holders of `manageBookingSettings`): the
- * site-wide booking rules. A switch applies at once (PUT /site-api/booking-settings).
- * Layout (after Zapier Settings): the big page title, then a section card per topic with a bold
- * title and a muted line; each setting one row: label + description left, its control right.
- * A viewer with only `seeSetup` (the store demo) sees the settings, their switches off-limits.
+ * The parts of Settings (`settings.tsx`) kept in the booking settings: how clients reach the business, the rules for who may
+ * book, and the look and words of the booking pages. A switch or a choice applies at once (PUT /site-api/booking-settings);
+ * what is typed has its own Save.
  */
-export function BookingSettings() {
-  const me = useMe();
-  const readOnly = Boolean(me.data && !me.data.abilities.manageBookingSettings);
-  const queryClient = useQueryClient();
-  const toast = useToast();
+function LoadFailed() {
   const settings = useQuery(bookingSettingsQuery);
-  const owner = useQuery({...ownerSettingsQuery, enabled: Boolean(me.data?.abilities.manageBookingSettings)});
-  const save = useMutation({
-    mutationFn: (body: Partial<Pick<Settings, 'guestBookingEnabled' | 'guestPayEnabled'>>) => bookingApi.saveSettings(body),
-    onSuccess: (data, body) => {
-      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
-      if (body.guestPayEnabled !== undefined) toast.success(body.guestPayEnabled ? 'People can pay without an account.' : 'People now need an account to pay.');
-      else toast.success(body.guestBookingEnabled ? 'Clients can book without an account.' : 'Clients now need an account to book.');
-    },
-  });
-  const saved = {...settings.data?.settings, ...(save.isPending ? save.variables : {})};
-
   return (
-    <div className="app-page app-page-narrow screen-booking-settings">
-      <PageHeader title="Booking settings" description="Rules for every appointment on this site." actions={readOnly ? <ReadOnlyBadge /> : undefined} />
+    <EmptyState
+      icon="alert"
+      title="The settings could not load"
+      action={
+        <Button variant="secondary" icon="refresh" onClick={() => void settings.refetch()} pending={settings.isFetching} pendingLabel="Trying…">
+          Try again
+        </Button>
+      }>
+      {settings.error?.message}
+    </EmptyState>
+  );
+}
 
+const useOwnerSettings = (readOnly: boolean) => useQuery({...ownerSettingsQuery, enabled: !readOnly});
+
+/** Settings › Contact. */
+export function ContactSettings({readOnly}: {readOnly: boolean}) {
+  const queryClient = useQueryClient();
+  const settings = useQuery(bookingSettingsQuery);
+  const owner = useOwnerSettings(readOnly);
+  if (settings.isPending) return <LoadingBlock rows={6} />;
+  if (!settings.data) return <LoadFailed />;
+  return (
+    <>
       <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
-        {settings.data ? <ContactForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={2} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
+        <ContactForm settings={settings.data.settings} readOnly={readOnly} />
       </Card>
-
-      {me.data?.abilities.manageBookingSettings && (
-        <Card title="The site owner’s own bookings" description="The owner signs in from the dashboard where you manage this site, so their account has no email here. When they host, their booking emails go to this address.">
+      {!readOnly && (
+        <Card title="The site owner’s own bookings" description="The owner signs in from the dashboard where they manage this site, so their account has no email here. When they host, their booking emails go to this address.">
           {owner.data ? (
             <OneSetting
               name="ownerEmail"
@@ -67,92 +70,102 @@ export function BookingSettings() {
           )}
         </Card>
       )}
+      <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
+        <OneSetting
+          name="privacyUrl"
+          label="Link to your privacy policy"
+          type="url"
+          value={settings.data.settings.privacyUrl}
+          readOnly={readOnly}
+          hint="Like https://example.com/privacy."
+          check={v => (/^https:\/\/\S+\.\S+$/.test(v) ? null : 'Enter a link that starts with https://, or leave it empty.')}
+          onSaved={() => queryClient.invalidateQueries({queryKey: bookingSettingsQuery.queryKey, exact: true})}
+        />
+      </Card>
+    </>
+  );
+}
 
+/** Settings › Booking rules. */
+export function BookingRules({readOnly}: {readOnly: boolean}) {
+  const me = useMe();
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const settings = useQuery(bookingSettingsQuery);
+  const owner = useOwnerSettings(readOnly);
+  const save = useMutation({
+    mutationFn: (body: Partial<Pick<Settings, 'guestBookingEnabled' | 'guestPayEnabled'>>) => bookingApi.saveSettings(body),
+    onSuccess: (data, body) => {
+      queryClient.setQueryData(bookingSettingsQuery.queryKey, data);
+      if (body.guestPayEnabled !== undefined) toast.success(body.guestPayEnabled ? 'People can pay without an account.' : 'People now need an account to pay.');
+      else toast.success(body.guestBookingEnabled ? 'Clients can book without an account.' : 'Clients now need an account to book.');
+    },
+  });
+  const saved = {...settings.data?.settings, ...(save.isPending ? save.variables : {})};
+  if (settings.isPending) return <LoadingBlock rows={6} />;
+  if (!settings.data) return <LoadFailed />;
+  return (
+    <>
       <Card title="Who can book" description="A service can still ask its own clients to sign in: under Before it is booked, when you edit it.">
-        {settings.error ? (
-          <EmptyState
-            icon="alert"
-            title="The settings could not load"
-            action={
-              <Button variant="secondary" icon="refresh" onClick={() => void settings.refetch()} pending={settings.isFetching} pendingLabel="Trying…">
-                Try again
-              </Button>
-            }>
-            {settings.error.message}
-          </EmptyState>
-        ) : settings.isPending ? (
-          <LoadingBlock rows={1} />
-        ) : (
-          <div className="bs-rows">
+        <div className="bs-rows">
+          <div className="bs-row">
+            <Switch
+              label="Allow booking without an account"
+              description="On: people can book free services with just their name and email. Off: they sign in or create an account first."
+              checked={Boolean(saved.guestBookingEnabled)}
+              pending={save.isPending && save.variables.guestBookingEnabled !== undefined}
+              disabled={readOnly || save.isPending}
+              onChange={on => save.mutate({guestBookingEnabled: on})}
+            />
+          </div>
+          {saved.guestBookingEnabled && (
             <div className="bs-row">
               <Switch
-                label="Allow booking without an account"
-                description="On: people can book free appointments with just their name and email. Off: they sign in or create an account first."
-                checked={Boolean(saved.guestBookingEnabled)}
-                pending={save.isPending && save.variables.guestBookingEnabled !== undefined}
+                label="Allow paying without an account"
+                description="On: people can book and pay for paid services without an account too. Off: they sign in or create an account to pay."
+                checked={Boolean(saved.guestPayEnabled)}
+                pending={save.isPending && save.variables.guestPayEnabled !== undefined}
                 disabled={readOnly || save.isPending}
-                onChange={on => save.mutate({guestBookingEnabled: on})}
+                onChange={on => save.mutate({guestPayEnabled: on})}
               />
             </div>
-            {saved.guestBookingEnabled && (
-              <div className="bs-row">
-                <Switch
-                  label="Allow paying without an account"
-                  description="On: people can book and pay for paid appointments without an account too. Off: they sign in or create an account to pay."
-                  checked={Boolean(saved.guestPayEnabled)}
-                  pending={save.isPending && save.variables.guestPayEnabled !== undefined}
-                  disabled={readOnly || save.isPending}
-                  onChange={on => save.mutate({guestPayEnabled: on})}
-                />
-              </div>
-            )}
-            {save.error && <ErrorNote error={save.error} title="Not saved" />}
-          </div>
-        )}
+          )}
+          {save.error && <ErrorNote error={save.error} title="Not saved" />}
+        </div>
       </Card>
 
-      {me.data?.abilities.manageBookingSettings && (
+      {!readOnly && (
         <Card title="When nobody can find a time" description="A booking page without a single free time turns people away, and nobody tells you.">
-          {owner.data ? <TellNoTimes on={owner.data.tellNoTimes} reachable={Boolean(owner.data.ownerEmail || settings.data?.settings.contactEmail)} /> : owner.error ? <ErrorNote error={owner.error} /> : <LoadingBlock rows={1} />}
+          {owner.data ? <TellNoTimes on={owner.data.tellNoTimes} reachable={Boolean(owner.data.ownerEmail || settings.data.settings.contactEmail)} /> : owner.error ? <ErrorNote error={owner.error} /> : <LoadingBlock rows={1} />}
         </Card>
       )}
 
-      <RatingSettings settings={settings.data?.settings} loading={settings.isPending} readOnly={readOnly} />
+      <RatingSettings settings={settings.data.settings} loading={false} readOnly={readOnly} />
 
       {me.data?.abilities.manageBookings && <BlockedPeople />}
+    </>
+  );
+}
 
-      <Card title="Privacy policy" description="Linked from the booking form and the bottom of your website. Many countries require one when you collect names and emails.">
-        {settings.data ? (
-          <OneSetting
-            name="privacyUrl"
-            label="Link to your privacy policy"
-            type="url"
-            value={settings.data.settings.privacyUrl}
-            readOnly={readOnly}
-            hint="Like https://example.com/privacy."
-            check={v => (/^https:\/\/\S+\.\S+$/.test(v) ? null : 'Enter a link that starts with https://, or leave it empty.')}
-            onSaved={() => queryClient.invalidateQueries({queryKey: bookingSettingsQuery.queryKey, exact: true})}
-          />
-        ) : settings.error ? (
-          <p className="muted">The settings could not load. Try again under “Who can book”.</p>
-        ) : (
-          <LoadingBlock rows={1} />
-        )}
+/** Settings › Look and words. */
+export function LookAndWords({readOnly}: {readOnly: boolean}) {
+  const settings = useQuery(bookingSettingsQuery);
+  if (settings.isPending) return <LoadingBlock rows={6} />;
+  if (!settings.data) return <LoadFailed />;
+  const now = settings.data.settings;
+  return (
+    <>
+      <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
+        <LookSetting theme={now.bookingTheme} accent={now.bookingAccent} readOnly={readOnly} />
       </Card>
-
-      <FormGroup title="Look and words" summary="Light or dark, main colour, first day of the week, your own words, languages.">
-        <Card title="Look of your booking pages" description="Your booking pages, thank-you pages and host pages. The rest of your website stays as it is.">
-          {settings.data ? <LookSetting theme={settings.data.settings.bookingTheme} accent={settings.data.settings.bookingAccent} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
-        </Card>
-        <Card title="First day of the week" description="In the calendar clients book from, in your own calendar and in “This week”.">
-          {settings.data ? <WeekStartSetting value={settings.data.settings.weekStartsOn} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={1} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
-        </Card>
-        <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
-          {settings.data ? <WordsForm settings={settings.data.settings} readOnly={readOnly} /> : settings.isPending ? <LoadingBlock rows={3} /> : <p className="muted">The settings could not load. Try again under “Who can book”.</p>}
-        </Card>
-        {settings.data && <ClientLanguages settings={settings.data.settings} readOnly={readOnly} />}
-      </FormGroup>
-    </div>
+      <Card title="First day of the week" description="In the calendar clients book from, in your own calendar and in “This week”.">
+        <WeekStartSetting value={now.weekStartsOn} readOnly={readOnly} />
+      </Card>
+      <Card title="Your own words" description="What clients read on your booking pages and in booking emails. Your dashboard keeps its own words.">
+        <WordsForm settings={now} readOnly={readOnly} />
+      </Card>
+      <ClientLanguages settings={now} readOnly={readOnly} />
+    </>
   );
 }
 
@@ -214,13 +227,13 @@ function TellNoTimes({on, reachable}: {on: boolean; reachable: boolean}) {
     <div className="form-stack">
       <Switch
         label="Email me when visitors find no free time"
-        description="At most once a week for each service. It goes to the owner’s email above, or the contact email."
+        description="At most once a week for each service. It goes to the owner’s email, or the contact email (both under Contact)."
         checked={save.isPending ? save.variables : on}
         pending={save.isPending}
         disabled={save.isPending}
         onChange={value => save.mutate(value)}
       />
-      {on && !reachable && <p className="field-error">There is no address to send it to yet: enter the owner’s email or a contact email above.</p>}
+      {on && !reachable && <p className="field-error">There is no address to send it to yet: enter the owner’s email or a contact email under Contact.</p>}
       {save.error && <ErrorNote error={save.error} title="Not saved" />}
     </div>
   );

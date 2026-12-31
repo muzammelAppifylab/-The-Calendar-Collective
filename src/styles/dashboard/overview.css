@@ -1,8 +1,7 @@
 /* Dashboard: overview screens. Loaded after app.css and booking.css (App.astro), so rules here refine the kit for these screens only. Tokens only, no hex.
-   Style: Zapier's home + Zap history (sections with a bold title, quick-start cards with an
-   accent icon tile, stat cards with icon + label on top), Kit's calm airy spacing. */
+   Style: Zapier's home + Zap history (stat cards with icon + label on top), Kit's calm airy spacing. */
 
-/* ---- Rhythm: header, notices, quick start, tiles, then the work, with even calm gaps. ---- */
+/* ---- Rhythm: header, notices, tiles, then the work, with even calm gaps. ---- */
 .screen-overview {
   gap: var(--space-6);
 }
@@ -12,7 +11,7 @@
   margin-bottom: 0;
 }
 
-/* The part under the Today and Analytics tabs. */
+/* Everything under the page header. */
 .overview-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -21,141 +20,6 @@
 
 .screen-analytics .overview-panel {
   gap: var(--space-5);
-}
-
-/* ---- Sections: a bold title above, like Zapier's "Start from scratch". ---- */
-.screen-overview .overview-section {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-
-.screen-overview .overview-section-title {
-  margin: 0;
-  font-size: 1.0625rem;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-/* ---- Quick start: small white link cards, accent icon tile + title + one muted line. ---- */
-.screen-overview .quick-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-3);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.screen-overview .quick-grid > li {
-  min-width: 0;
-}
-
-/* Never an orphan: one row when all fit, else two by two, else one column. */
-.screen-overview .overview-section {
-  container-type: inline-size;
-}
-
-@container (min-width: 440px) {
-  .screen-overview .quick-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (min-width: 880px) {
-  .screen-overview .quick-grid {
-    grid-template-columns: none;
-    grid-auto-columns: minmax(0, 1fr);
-    grid-auto-flow: column;
-  }
-}
-
-.screen-overview .quick-card {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  height: 100%;
-  min-width: 0;
-  padding: var(--space-4);
-  background: var(--card);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  color: var(--ink);
-  text-decoration: none;
-  transition:
-    border-color var(--dur-fast) ease,
-    box-shadow var(--dur-fast) ease;
-}
-
-.screen-overview .quick-card:hover {
-  border-color: var(--line-strong);
-  box-shadow: var(--shadow-sm);
-}
-
-.screen-overview .quick-card:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.screen-overview .quick-card-icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-  transition:
-    background-color var(--dur-fast) ease,
-    color var(--dur-fast) ease;
-}
-
-.screen-overview .quick-card:hover .quick-card-icon {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-
-.screen-overview .quick-card-text {
-  display: grid;
-  flex: 1;
-  gap: 2px;
-  min-width: 0;
-}
-
-.screen-overview .quick-card-title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  line-height: 1.3;
-}
-
-.screen-overview .quick-card-sub {
-  font-size: 0.8rem;
-  line-height: 1.35;
-  color: var(--muted);
-}
-
-/* The arrow slides in on hover (always shown on a phone, below). */
-.screen-overview .quick-card-go {
-  flex: none;
-  color: var(--accent-text);
-  opacity: 0;
-  transform: translateX(-4px);
-  transition:
-    opacity var(--dur-fast) ease,
-    transform var(--dur) var(--ease-out);
-}
-
-.screen-overview .quick-card:hover .quick-card-go,
-.screen-overview .quick-card:focus-visible .quick-card-go {
-  opacity: 1;
-  transform: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .screen-overview .quick-card-go {
-    transform: none;
-  }
 }
 
 /* ---- Stat cards: icon + label on one line (the label never wraps beside the icon), the
@@ -279,10 +143,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.screen-overview .account-card .card-body {
-  padding-top: var(--space-3);
-}
-
 /* Empty states inside cards: lighter, so an empty dashboard still feels calm. */
 .screen-overview .card-panel .empty-state {
   padding: var(--space-6) var(--space-5);
@@ -304,11 +164,6 @@
     justify-content: center;
   }
 
-  .screen-overview .quick-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-2);
-  }
-
   .screen-overview .stat-grid,
   .screen-overview .stat-grid:has(> :nth-child(6)) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -328,11 +183,6 @@
   .screen-overview .stat-value {
     margin-top: var(--space-2);
     font-size: 1.4rem;
-  }
-
-  .screen-overview .quick-card-go {
-    opacity: 1;
-    transform: none;
   }
 
   .screen-overview .card-head,

@@ -58,16 +58,21 @@ export const firstUsersQuery = queryOptions({
 });
 export const firstAuditQuery = queryOptions({
   queryKey: ['audit', 'first'],
-  queryFn: () => read<AuditPage>(api.admin.audit.$get({query: {before: ''}})),
+  // Without the sign-ins: they would push what matters off a short list.
+  queryFn: () => read<AuditPage>(api.activity.$get({query: {before: '', kind: '', period: '', who: '', work: '1'}})),
 });
 
-/** `/dashboard/users`: every account, newest first, filtered by exact email and status. */
-export const usersQuery = (filter: {email: string; status: string}) =>
+/** `/dashboard/users`: every account, newest first, by part of a name (or, for the owner, a whole address) and status. */
+export const usersQuery = (filter: {find: string; status: string}) =>
   infiniteQueryOptions({
     queryKey: ['users', filter],
     initialPageParam: undefined as string | undefined,
     queryFn: ({pageParam}) =>
-      read<UsersPage>(api.admin.users.$get({query: {before: pageParam ?? '', email: filter.email, status: filter.status}})),
+      read<UsersPage>(
+        filter.find && !filter.find.includes('@')
+          ? api.people.$get({query: {before: String(pageParam ?? ''), name: filter.find, status: filter.status}})
+          : api.admin.users.$get({query: {before: pageParam ?? '', email: filter.find, status: filter.status}})
+      ),
     getNextPageParam: last => (last.nextBefore ? String(last.nextBefore) : undefined),
   });
 
@@ -80,7 +85,7 @@ export const activityQuery = (filter: ActivityFilter) =>
   infiniteQueryOptions({
     queryKey: ['audit', 'filtered', filter],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({pageParam}) => read<AuditPage>(api.activity.$get({query: {before: pageParam ?? '', ...filter}})),
+    queryFn: ({pageParam}) => read<AuditPage>(api.activity.$get({query: {before: pageParam ?? '', ...filter, work: ''}})),
     getNextPageParam: last => last.nextBefore ?? undefined,
   });
 
@@ -303,7 +308,7 @@ export const translationsQuery = (language: Lang) =>
   });
 
 /** Where the site owner's own booking emails go: only for who may change the settings. */
-/** The bigger tools that are on (Settings › More tools). */
+/** The bigger tools that are on (Settings › Extra tools). */
 export const extrasQuery = queryOptions({queryKey: ['booking-settings', 'extras'], queryFn: () => bookingApi.extras(), staleTime: 60_000});
 
 export const ownerSettingsQuery = queryOptions({

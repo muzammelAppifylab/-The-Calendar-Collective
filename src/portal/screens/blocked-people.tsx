@@ -7,7 +7,7 @@ import {bookingApi} from '../booking-api';
 import {blockedClientsQuery} from '../queries';
 import {Button, Card, ErrorNote, Field, IconButton, LoadingBlock, useToast} from '../ui';
 
-/** People (or whole domains) who can't book online: in Booking settings, for staff who manage every booking. */
+/** People (or whole domains) who can't book online: in Settings › Booking rules, for staff who manage every booking. */
 export function BlockedPeople() {
   const queryClient = useQueryClient();
   const toast = useToast();

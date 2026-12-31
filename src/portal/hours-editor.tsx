@@ -23,6 +23,26 @@ export const WEEKDAYS = [
 export type Range = {start: string; end: string};
 export type Override = {key: number; date: string; closed: boolean; start: string; end: string};
 
+const clock = new Intl.DateTimeFormat(undefined, {hour: 'numeric', minute: '2-digit', timeZone: 'UTC'});
+const clockText = (time: string) => clock.format(new Date(`2026-01-01T${time === '24:00' ? '00:00' : time}:00Z`));
+
+/** Weekly hours in a line each: "Mon – Fri, 9:00 – 17:00". Days in a row with the same hours are one line. */
+export function weekLines(hours: readonly WeeklyHoursInput[]): string[] {
+  const lines: {first: string; last: string; times: string}[] = [];
+  let before = '';
+  for (const {day, short} of WEEKDAYS) {
+    const times = hours
+      .filter(h => h.weekday === day)
+      .map(h => `${clockText(h.start)} – ${clockText(h.end)}`)
+      .join(' and ');
+    const line = lines.at(-1);
+    if (times && line && times === before) line.last = short;
+    else if (times) lines.push({first: short, last: short, times});
+    before = times;
+  }
+  return lines.map(l => `${l.first === l.last ? l.first : `${l.first} – ${l.last}`}, ${l.times}`);
+}
+
 let keySeq = 1;
 export const nextKey = () => keySeq++;
 

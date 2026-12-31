@@ -58,7 +58,7 @@ Almost all new options are off until the owner turns them on, so a simple busine
 
 **Simpler**
 - One screen, **Emails**, for everything the site sends: booking emails, news, and what the team gets. "Automations" is gone.
-- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Settings › More tools. A site that uses one already keeps it on.
+- Bigger tools (events, polls, templates, teams, forms) stay hidden until the owner turns them on in Settings › Extra tools. A site that uses one already keeps it on.
 - A new form starts with one question and a service for each answer. A new host sees one line of hours, not a table.
 - The type "Magic Slot" is gone: every live service has an embed code.
 - One main colour for all booking pages and embeds, out of six that are easy to read.

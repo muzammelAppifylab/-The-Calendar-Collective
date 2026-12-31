@@ -1758,6 +1758,7 @@ function toAdminRow(
       id: row.appointment.id,
       slug: row.appointment.slug,
       title: row.appointment.title,
+      tag: row.appointment.tag,
       group: row.appointment.capacity > 1,
     },
     // In full: staff and hosts call the invitee's number and use the host's link.

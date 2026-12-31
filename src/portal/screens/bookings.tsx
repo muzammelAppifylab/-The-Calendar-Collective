@@ -32,7 +32,7 @@ import {
   defaultBookingView,
   pricesQuery,
 } from '../queries';
-import {useMe, when} from '../shared';
+import {useMe, useSearchBox, when} from '../shared';
 import {useHostChoices} from '../team-api';
 import {AnswerRequest} from './answer-request';
 import {AskMove} from './ask-move';
@@ -52,6 +52,7 @@ import {
   Button,
   buttonClass,
   Card,
+  CloseButton,
   DefinitionList,
   Drawer,
   EmptyState,
@@ -61,9 +62,9 @@ import {
   IconButton,
   LoadingBlock,
   LoadMore,
-  Notice,
   Menu,
   type MenuItem,
+  Notice,
   PageHeader,
   SearchInput,
   SegmentedControl,
@@ -72,6 +73,7 @@ import {
   Tabs,
   useConfirm,
   useToast,
+  useUnsaved,
 } from '../ui';
 
 const DATE_OPTIONS: {value: BookingDate; label: string}[] = [
@@ -114,7 +116,7 @@ const EMPTY_TITLES: Record<BookingTab, string> = {
   cancelled: 'No cancelled bookings',
 };
 const EMPTY_TEXT: Record<BookingTab, string> = {
-  upcoming: 'Bookings show here, by day, as people book your appointments.',
+  upcoming: 'Bookings show here, by day, as people book your services.',
   pending: 'Paid bookings wait here until the client finishes paying (30 minutes at most).',
   past: 'Bookings move here once their time has passed.',
   cancelled: 'Bookings cancelled by a client, a host or an unfinished payment show here.',
@@ -187,6 +189,17 @@ function AnswerValue({answer}: {answer: BookingAnswer}) {
  * The hosts' own note on a booking (step 2.8): written by a host of the booking or staff who manage bookings,
  * read by everyone who may see the booking here, never by the client. Plain text; saved as typed (trimmed).
  */
+/** The client's name, opening their card; plain text for somebody with no account and no address, who has none. */
+function ClientLink({booking: b}: {booking: BookingAdminRow}) {
+  const client = b.invitee.userId !== null ? `u${b.invitee.userId}` : b.invitee.email ? `g${b.id}` : null;
+  if (!client) return <span className="bk-client">{b.invitee.name}</span>;
+  return (
+    <Link className="link-button bk-client" to="/contacts" search={{client}}>
+      {b.invitee.name}
+    </Link>
+  );
+}
+
 function HostNote({id, note, canEdit}: {id: number; note: string | null; canEdit: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -202,6 +215,7 @@ function HostNote({id, note, canEdit}: {id: number; note: string | null; canEdit
     },
     onError: failure => setError(failure.message),
   });
+  useUnsaved(canEdit && text.trim() !== (note ?? '').trim());
   if (!canEdit) {
     return note ? (
       <Card title="Host note">
@@ -293,7 +307,9 @@ export function Bookings() {
   // Whose bookings: only for people who see everyone's, and may read who the hosts are.
   const hosts = useHostChoices(Boolean(abilities?.seeBookings && abilities.manageUsers), !calendar);
   const canPickHost = hosts.canPick;
-  const [search, setSearch] = useState('');
+  const box = useSearchBox(view.search, search => setView(current => ({...current, search})));
+  // On a phone the filters wait behind one button.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [range, setRange] = useState({from: '', to: ''});
   const [rangeError, setRangeError] = useState<string | null>(null);
   const list = useInfiniteQuery({...bookingsQuery(filter), enabled: !calendar && (filter.when !== 'range' || Boolean(filter.from && filter.to))});
@@ -310,6 +326,12 @@ export function Bookings() {
   const details = useQuery({...bookingQuery(viewing ?? 0), enabled: viewing !== null});
 
   const [creating, setCreating] = useState(false);
+  // The sidebar's Create menu: open the form, then drop `?new=1` so a reload or Back does not open it again.
+  useEffect(() => {
+    if (params.new !== 1) return;
+    setCreating(true);
+    void navigate({to: '/bookings', search: {}, replace: true});
+  }, [params.new, navigate]);
   const [movingId, setMovingId] = useState<number | null>(null);
   const [correcting, setCorrecting] = useState<Row | null>(null);
   const [messaging, setMessaging] = useState<Row | null>(null);
@@ -326,7 +348,7 @@ export function Bookings() {
   const askBlock = (b: Row) =>
     void confirm({
       title: `Block ${b.invitee.name}?`,
-      body: 'They can no longer book online with this email address. This booking stays as it is. You can let them book again in Booking settings.',
+      body: 'They can no longer book online with this email address. This booking stays as it is. You can let them book again in Settings › Booking rules.',
       confirmLabel: 'Block',
       pendingLabel: 'Blocking…',
       action: () => block.mutateAsync(b.id),
@@ -412,10 +434,6 @@ export function Bookings() {
       action: () => refunded.mutateAsync(b.id),
     }).then(ok => ok && toast.success(`${b.invitee.name}'s refund is recorded.`));
 
-  const onSearch = (event: FormEvent) => {
-    event.preventDefault();
-    setView(current => ({...current, search: search.trim()}));
-  };
   const applyRange = (event: FormEvent) => {
     event.preventDefault();
     if (!DATE_RE.test(range.from) || !DATE_RE.test(range.to)) return setRangeError('Choose both dates.');
@@ -426,7 +444,6 @@ export function Bookings() {
     setView(current => ({...current, date: 'range', from: range.from, to: range.to}));
   };
   const clearFilters = () => {
-    setSearch('');
     setRange({from: '', to: ''});
     setRangeError(null);
     setView(defaultBookingView(tab));
@@ -641,7 +658,7 @@ export function Bookings() {
                   {/* Like a Zap run: the status first, as an icon + word. */}
                   <div className="bk-status">
                     {bulk.on && <input type="checkbox" className="bk-pick" checked={bulk.has(b.id)} disabled={bulk.full && !bulk.has(b.id)} onChange={() => bulk.toggle(b.id)} aria-label={`Choose ${b.invitee.name}’s booking, ${formatWhen(b.startsAt)}`} />}
-                    <BookingStatusBadge status={b.status} />
+                    <BookingStatusBadge status={b.status} endsAt={b.endsAt} />
                   </div>
                   <div className="bk-when">
                     <time className="bk-time" dateTime={b.startsAt}>
@@ -660,8 +677,10 @@ export function Bookings() {
                       </button>
                     </p>
                     <p className="bk-guest">
-                      with <strong>{b.invitee.name}</strong>
+                      <ClientLink booking={b} />
                       {b.guestCount > 0 && ` + ${b.guestCount} guest${b.guestCount === 1 ? '' : 's'}`}
+                      {/* Everybody's bookings: whose this one is. */}
+                      {abilities?.seeBookings && b.hosts.length > 0 && ` · with ${b.hosts.map(h => h.name).join(', ')}`}
                     </p>
                     {b.attending && b.status === 'CONFIRMED' && (
                       <p>
@@ -739,7 +758,21 @@ export function Bookings() {
 
       {/* Zapier's Zap history: one row of outlined filter fields (icon + label + value), then "Clear all". */}
       <div className="bk-filter-bar">
-        <div className="bk-filter-row">
+        <div className="bk-filter-row" data-open={filtersOpen ? '' : undefined}>
+          {!calendar && (
+            <form className="bk-search" role="search" onSubmit={box.onSubmit} noValidate>
+              <SearchInput
+                label={abilities?.seeBookingEmails ? 'Search bookings by client name or email' : 'Search bookings by client name'}
+                placeholder={abilities?.seeBookingEmails ? 'Client name or email' : 'Client name'}
+                value={box.text}
+                maxLength={80}
+                onChange={event => box.setText(event.target.value)}
+              />
+              <Button variant="secondary" className="bk-filter-toggle" aria-expanded={filtersOpen} onClick={() => setFiltersOpen(value => !value)}>
+                Filters
+              </Button>
+            </form>
+          )}
           {!calendar && (
             <div className="bk-filter">
             <Icon name="calendar" size={16} className="bk-filter-icon" />
@@ -780,20 +813,6 @@ export function Bookings() {
                 options={[{value: '', label: 'Everyone'}, ...(hosts.data?.users ?? []).map(u => ({value: String(u.id), label: u.name || `User ${u.id}`}))]}
               />
             </div>
-          )}
-          {!calendar && (
-          <form className="bk-search" role="search" onSubmit={onSearch} noValidate>
-            <SearchInput
-              label={abilities?.seeBookingEmails ? 'Search bookings by client name or email' : 'Search bookings by client name'}
-              placeholder={abilities?.seeBookingEmails ? 'Name or email' : 'Search by name'}
-              value={search}
-              maxLength={80}
-              onChange={event => setSearch(event.target.value)}
-            />
-            <Button type="submit" variant="secondary">
-              Search
-            </Button>
-          </form>
           )}
           {filtered && (
             <button type="button" className="link-button bk-clear" onClick={clearFilters}>
@@ -859,9 +878,7 @@ export function Bookings() {
         description={d ? `${d.appointment.title} · ${formatWhen(d.startsAt)}` : undefined}
         footer={
           <>
-            <Button variant="secondary" onClick={() => setViewing(null)}>
-              Close
-            </Button>
+            <CloseButton />
             {/* The way to move a booking without dragging it on the calendar. */}
             {d && canManage && d.canEditNote && d.status === 'CONFIRMED' && Date.parse(d.endsAt) > Date.now() && (
               <Button
@@ -885,7 +902,7 @@ export function Bookings() {
             {canManage && d.status === 'PENDING_APPROVAL' && <AnswerRequest key={`answer-${d.id}`} booking={d} onDone={() => setViewing(null)} />}
             <DefinitionList
               items={[
-                {label: 'Client', value: d.invitee.name},
+                {label: 'Client', value: <ClientLink booking={d} />},
                 // The full address only reaches holders of `site:booking:emails` (masked otherwise, by the server).
                 ...(d.invitee.email ? [{label: 'Email', value: d.invitee.email}] : []),
                 {label: 'Booked as', value: d.bookedBy ? `Booked by staff (${d.bookedBy})` : d.invitee.kind === 'guest' ? 'No account' : 'Signed-in account'},
@@ -893,7 +910,7 @@ export function Bookings() {
                 ...(d.offers.length > 1 ? [] : [{label: 'When', value: <span className="num">{`${formatDay(d.startsAt)}, ${formatTimeRange(d.startsAt, d.endsAt)}`}</span>}]),
                 {label: 'Client’s time zone', value: d.timezone.replaceAll('_', ' ')},
                 {
-                  label: 'Appointment',
+                  label: 'Service',
                   value: (
                     <span className={`agenda-appt ${tagClass(d.appointment)}`}>
                       <i className="type-dot" aria-hidden="true" />
@@ -902,7 +919,7 @@ export function Bookings() {
                   ),
                 },
                 ...(d.hosts.length ? [{label: d.hosts.length > 1 ? 'Hosts' : 'Host', value: d.hosts.map(h => h.name).join(', ')}] : []),
-                {label: 'Status', value: <BookingStatusBadge status={d.status} />},
+                {label: 'Status', value: <BookingStatusBadge status={d.status} endsAt={d.endsAt} />},
                 ...(d.attending ? [{label: 'Coming?', value: 'Yes, they said so in the reminder.'}] : []),
                 {label: 'Payment', value: paymentOf(d)},
                 ...(d.needsRefund ? [{label: 'Refund', value: `Refund owed. ${d.due ? 'Give it back the way they paid.' : REFUND_HOW} Then mark it as refunded.`}] : []),
