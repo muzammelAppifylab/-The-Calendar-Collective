@@ -236,10 +236,10 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     expect(stored.manageTokenHash).toHaveLength(64);
     expect(stored.confirmationSentAt).not.toBeNull();
 
-    // Same email again (any slot): one booking per email per appointment.
+    // Same email again (any slot): one booking per email per appointment. The page doesn't say so (limits-and-privacy.test.ts).
     const again = await visitor.post('/site-api/bookings', guest({start: slot(12), email: 'MARIA@example.test', answers: {[qid]: 'x'}}));
-    expect(again.status).toBe(409);
-    expect(again.json.error).toBe('already_booked');
+    expect([again.status, again.json.check]).toEqual([201, 'one']);
+    expect(await db.booking.count({where: {email: 'maria@example.test'}})).toBe(1);
     // Someone else, the same one-to-one slot: taken.
     const taken = await visitor.post('/site-api/bookings', guest({email: 'li@example.test', answers: {[qid]: 'x'}}));
     expect(taken.status).toBe(409);
@@ -253,7 +253,7 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     await admin.post('/site-api/appointments/manage', appointment({questions: []}));
     const visitor = new Browser(app, '198.51.100.70');
     expect((await visitor.post('/site-api/bookings', guest())).status).toBe(201);
-    // (While it is still to come, the same email again is 409 already_booked: the test above; the guest
+    // (While it is still to come, the same email again books nothing: the test above; the guest
     // address limit is 3 an hour, so this one books three times.)
 
     // The session took place (it is in the past now).
@@ -263,12 +263,13 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     await db.booking.update({where: {id: first.id}, data: {startsAt: past, endsAt: pastEnd}});
     await db.bookingHost.updateMany({where: {bookingId: first.id}, data: {blockedFrom: past, blockedTo: pastEnd}});
 
-    // Next week's session: booked (it was 409 already_booked for ever).
+    // Next week's session: booked.
     const again = await visitor.post('/site-api/bookings', guest({start: slot(12)}));
     expect(again.status).toBe(201);
     expect(await db.booking.count({where: {email: 'maria@example.test', status: 'CONFIRMED'}})).toBe(2);
     // And still never two to come at once.
-    expect((await visitor.post('/site-api/bookings', guest({start: slot(14)}))).json.error).toBe('already_booked');
+    expect((await visitor.post('/site-api/bookings', guest({start: slot(14)}))).status).toBe(201);
+    expect(await db.booking.count({where: {email: 'maria@example.test', status: 'CONFIRMED'}})).toBe(2);
 
     // A signed-in client too (one per account).
     expect((await member.post('/site-api/bookings', guest({start: slot(15), email: undefined, firstName: undefined, lastName: undefined}))).status).toBe(201);
@@ -281,7 +282,8 @@ describe.skipIf(!DATABASE_URL)('bookings (integration, real Postgres)', () => {
     const racers = await Promise.all(
       [17, 18, 19].map((h, i) => new Browser(app, `198.51.100.${80 + i}`).post('/site-api/bookings', guest({start: slot(h), email: 'race@example.test'})))
     );
-    expect(racers.map(r => r.status).sort()).toEqual([201, 409, 409]);
+    expect(racers.map(r => r.status)).toEqual([201, 201, 201]);
+    expect(await db.booking.count({where: {email: 'race@example.test'}})).toBe(1);
   });
 
   it('a signed-in booker counts for their account, not the shared IP (an office behind one address)', async () => {

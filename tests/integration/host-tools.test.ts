@@ -182,7 +182,10 @@ describe.skipIf(!DATABASE_URL)('host tools (integration, real Postgres)', () => 
       await booked({start: slot(10)}, member);
       const third = await book({start: slot(11)}, member);
       expect([third.status, third.json.error]).toEqual([409, 'too_many_bookings']);
-      expect((await book({start: slot(11), email: 'member@example.test'})).json.error).toBe('too_many_bookings');
+      // A visitor typing that address isn't told, and books nothing.
+      expect((await book({start: slot(11), email: 'member@example.test'})).json.check).toBe('many');
+      expect(await db.booking.count()).toBe(2);
+      await db.slotHold.deleteMany();
       const byStaff = await staffBook(sara, {appointmentId: a.id, start: slot(11), email: 'member@example.test'});
       expect([byStaff.status, byStaff.json.error]).toEqual([409, 'too_many_bookings']);
       expect(byStaff.json.message).toContain('This client already has 2');
@@ -194,8 +197,8 @@ describe.skipIf(!DATABASE_URL)('host tools (integration, real Postgres)', () => 
     it('eight at once, with two hosts to take them: never more than allowed', async () => {
       await make({maxUpcoming: 2, assignment: 'ROUND_ROBIN', hosts: [{userId: saraId}, {userId: bobId}]});
       const answers = await Promise.all(Array.from({length: 8}, (_, i) => book({start: slot(9 + (i % 4), 2 + Math.floor(i / 4))})));
-      const statuses = answers.map(r => r.status);
-      expect(statuses.filter(s => s === 201), JSON.stringify(answers.map(r => r.json))).toHaveLength(2);
+      // The page tells none of them which were booked.
+      expect(answers.filter(r => r.status === 201 && r.json.check !== 'many').map(r => r.json)).toEqual([]);
       expect(await db.booking.count({where: {status: 'CONFIRMED'}})).toBe(2);
     });
 

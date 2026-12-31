@@ -395,7 +395,7 @@ goes on with the hosts still active. An address may book 3 times an hour (`guest
 Errors: `401 sign_in_required` (guest booking off, a service that wants an account, or paid without `guestPayEnabled`) · `403 not_allowed` (blocked) · `401 token_expired` · `404
 not_found` (not LIVE) · `409 slot_unavailable` (taken / not a slot / a meeting limit is
 reached / inside the host's time off; reload slots) · `409
-already_booked` (one UPCOMING booking per email or account per appointment, unless it has `allowRepeat`: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
+already_booked` (somebody signed in; a visitor: see "The page doesn't say who has a booking") (one UPCOMING booking per email or account per appointment, unless it has `allowRepeat`: a booking whose meeting has ended is released (`released_at`) when the same person books again, so a repeat client books the next session) · `409 choose_gateway` with
 `gateways: [{slug, name}]` (ask, then post again with `gateway`) · `422 invalid_input` ·
 `429 rate_limited` · `400 idempotency_key_required` · `409 idempotency_conflict` · `502/503` payments
 problem (message in words). At the owner's own provider: `409 price_unavailable` (the picked provider has no price
@@ -455,6 +455,15 @@ moves (they are asked again). Opening the page changes nothing, since mail scann
 | --- | --- | --- | --- |
 | `GET /site-api/bookings/coming/:ref` | the link | `{booking: {status, startsAt, endsAt, timezone, title, tag, attending, allowCancel, allowMove}}` | 404 |
 | `POST /site-api/bookings/coming/:ref` | the link | the same, `attending: true`; repeating it answers the same | 404, 409 `not_active`, 429 |
+
+**The page doesn't say who has a booking.** Anybody can type anybody's address. So where a service has a limit per client, a
+visitor's free booking (or request) answers the same 201 with `check` (`one`: one upcoming booking each; `many`: `maxUpcoming`)
+whether it was made or skipped, because that address has its bookings already. The page then says "Check your email", and
+`host` and the host's own place are `null` in a round robin. Skipped: nothing is booked, the time is kept for 30 minutes
+(`slot_holds`; their own link may still move there, and cancelling frees it) and the address gets one email with the links to what
+it has. A free ticket of an event the same way: `{path: null, pay: false, heldUntil: null, check: true}`, and the ticket is
+emailed (again). Still 409 `already_booked` / `too_many_bookings` / `already_signed_up`: signed in, staff, anything paid online,
+and while the site's emails don't go out.
 
 **The link is lost.** `/book/manage/` ("Find your booking") asks for the address and calls `POST /site-api/bookings/find-links`
 `{email}`: always 202 `{ok, message}`, whether or not somebody booked with it (the lookup runs after the answer), 422 for no
@@ -1065,7 +1074,7 @@ free times: the service's hours and its start times don't count, everything else
 seats, limits; never in the past). 409 `slot_unavailable`.
 
 **A limit per client.** With `maxUpcoming`, a client (account or address) at the limit gets 409 `too_many_bookings`, staff
-booking for them too. Decided under a lock per client, so bookings sent at once can't pass it.
+booking for them too (a visitor isn't told: "The page doesn't say who has a booking"). Decided under a lock per client, so bookings sent at once can't pass it.
 
 ### More on a booking (`site:booking:manage` / `_own`)
 

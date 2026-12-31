@@ -6,6 +6,7 @@ import {app} from '../../src/server/app';
 import {wakeCampaigns} from '../../src/server/campaigns';
 import {pageLanguage} from '../../src/server/client-language';
 import {runEffectsJob} from '../../src/server/effects';
+import {ticketPath} from '../../src/server/events';
 import {loadBookingSettings} from '../../src/server/routes/booking-settings';
 import {addDays} from '../../src/server/slots';
 import {sendUnfinished} from '../../src/server/unfinished';
@@ -89,7 +90,8 @@ describe.skipIf(!DATABASE_URL)('languages for clients, besides bookings (integra
   const signUp = async (e: Json, name: string, lang: string, over: Json = {}) => {
     const r = await guest().request('POST', `/site-api/events/by-slug/${e.slug}/sign-up`, {kindId: e.kinds[0].id, quantity: 1, name, email: `${name.toLowerCase()}@example.test`, ...over}, {...key(), ...said(lang)});
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    return `/site-api/events/by-link/${String(r.json.path).split('/')[2]}`;
+    const path = await ticketPath((await db.eventSignup.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true}})).id);
+    return `/site-api/events/by-link/${path!.split('/')[2]}`;
   };
 
   it('a ticket got in Spanish: its email, its page and what is told to everybody later are Spanish; others’ are theirs', async () => {

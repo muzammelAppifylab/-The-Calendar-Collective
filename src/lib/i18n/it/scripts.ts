@@ -37,4 +37,6 @@ export const scripts: Same<typeof source> = {
   'event.choose': 'Scelga un biglietto.',
   'event.get': 'Ottieni il biglietto',
   'event.pay': 'Vai al pagamento',
+  'event.check': 'Controlli la sua e-mail.',
+  'event.checkLede': 'Se {email} non aveva ancora un biglietto, ora ne ha uno. Se aveva già i suoi biglietti, non è stato aggiunto nulla. In entrambi i casi abbiamo inviato i biglietti a quell’indirizzo.',
 };

@@ -4,6 +4,7 @@ import '../../src/server/background';
 import {app} from '../../src/server/app';
 import {wakeCampaigns} from '../../src/server/campaigns';
 import {remindEvents, startNotice} from '../../src/server/event-notices';
+import {ticketPath} from '../../src/server/events';
 import {addDays} from '../../src/server/slots';
 import {appEmailMode, Browser, configureEnv, DATABASE_URL, db, emails, meetingCap, meetings, ownerSignedIn, resetDatabase, signedIn, storedFiles, userId} from './support/harness';
 import {chargeOf, payPlatform, payStripe, refundPlatform, resetMoney, sessionOf, stripeSays, useStripe} from './support/money';
@@ -45,7 +46,9 @@ describe.skipIf(!DATABASE_URL)('events: staff (integration, real Postgres)', () 
   const signUp = async (e: Json, name: string, over: Json = {}) => {
     const r = await guest().request('POST', `/site-api/events/by-slug/${e.slug}/sign-up`, {kindId: e.kinds[0].id, quantity: 1, name, email: `${name.toLowerCase()}@example.test`, ...over}, key());
     expect(r.status, JSON.stringify(r.json)).toBe(201);
-    return {path: r.json.path as string, api: `/site-api/events/by-link/${String(r.json.path).split('/')[2]}`};
+    // A visitor's free ticket: its link is in their email only.
+    const path = (r.json.path as string | null) ?? (await ticketPath((await db.eventSignup.findFirstOrThrow({orderBy: {id: 'desc'}, select: {id: true}})).id))!;
+    return {path, api: `/site-api/events/by-link/${path.split('/')[2]}`};
   };
   const buy = async (e: Json, name: string, over: Json = {}) => {
     const t = await signUp(e, name, over);

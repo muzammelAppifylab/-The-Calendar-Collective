@@ -194,11 +194,15 @@ describe.skipIf(!DATABASE_URL)('services back to back (integration, real Postgre
 
     // She has a Wash coming: nothing of the next chain is booked.
     const again = await book(at(5), ['wash'], {email: 'maria@example.test'});
-    expect(again.json.error).toBe('already_booked');
+    expect([again.status, again.json.check]).toEqual([201, 'one']);
     expect((await edit(cut, {allowRepeat: true})).status).toBe(200);
+    await db.slotHold.deleteMany();
     const next = await book(at(5), ['wash'], {email: 'maria@example.test'});
-    expect([next.json.error, next.json.message]).toEqual(['already_booked', expect.stringContaining('“Wash”')]);
+    // Said by email, about the one that was in the way.
+    expect([next.status, next.json.check]).toEqual([201, 'one']);
+    expect(mails('maria@example.test').at(-1)).toMatchObject({subject: 'Nothing new was booked: Wash'});
     expect(await db.booking.count()).toBe(3);
+    await db.slotHold.deleteMany();
 
     // Who may book, guests, a repeat: said on the form.
     expect((await edit(colour, {emailRule: 'ALLOW', emailDomains: ['work.example']})).status).toBe(200);

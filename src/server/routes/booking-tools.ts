@@ -35,6 +35,7 @@ import {
   noMove,
   overLimit,
   parseGuests,
+  skippedFor,
   staffWhere,
   tokenParam,
   tooMany,
@@ -112,7 +113,10 @@ async function ownSlots(c: Context, db: PrismaClient, row: ViewRow, q: {from: st
   const range = {start: zonedToUtc(q.from, 0, q.tz), end: zonedToUtc(addDays(q.to, 1), 0, q.tz)};
   const chain = await chainOf(db, row.id, async (service, part) => ({a: (await withOwnHosts(db, service, part.id)) ?? service, covering: false}));
   if (chain === 'gone') return c.json(problem('not_bookable', t('err.chainGone')), 409);
-  const free = async () => (chain ? chainMoveSlots(db, chain, range, now, true) : slotsOf(a, await loadIntervals(db, a, range, row.id, true), range, now, minutesOf(row)));
+  // A time kept because they were booked already (`holdSkipped`) is theirs to move to.
+  const email = row.email ?? (row.userId ? (await db.user.findUnique({where: {id: row.userId}, select: {email: true}}))?.email : null);
+  const holds = email ? {but: await skippedFor(email)} : true;
+  const free = async () => (chain ? chainMoveSlots(db, chain, range, now, holds) : slotsOf(a, await loadIntervals(db, a, range, row.id, holds), range, now, minutesOf(row)));
   const slots = range.end.getTime() <= now.getTime() ? [] : (await free()).filter(slot => slot.start.getTime() !== row.startsAt.getTime());
   const answer: SlotsAnswer = {tag: a.tag ?? null, timezone: q.tz, from: q.from, to: q.to, days: groupByDate(slots, q.tz)};
   return c.json(answer);

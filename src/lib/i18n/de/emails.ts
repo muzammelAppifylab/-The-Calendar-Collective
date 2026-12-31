@@ -101,6 +101,9 @@ export const emails: Same<typeof source> = {
     one: 'Sie haben den Link zu Ihrer Buchung angefordert. Öffnen Sie ihn, um die Buchung anzusehen und zu ändern.',
     other: 'Sie haben die Links zu Ihren Buchungen angefordert. Öffnen Sie einen, um die Buchung anzusehen und zu ändern.',
   },
+  'mail.twice.subject': 'Es wurde nichts Neues gebucht: {title}',
+  'mail.twice': 'Jemand, vermutlich Sie, wollte mit dieser E-Mail-Adresse {title} für {when} buchen. Es wurde nichts Neues gebucht, weil es für diese Adresse bereits eine Buchung oder Anfrage dafür gibt.',
+  'mail.twice.change': 'Unten können Sie sie öffnen, ansehen und ändern.',
   'mail.ignore': 'Wenn Sie das nicht angefordert haben, können Sie diese E-Mail ignorieren.',
 
   'mail.set.confirmed.subject': {one: 'Bestätigt: Ihre Buchung', other: 'Bestätigt: Ihre {count} Buchungen'},

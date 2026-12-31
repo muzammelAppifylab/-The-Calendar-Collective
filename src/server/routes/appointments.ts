@@ -183,6 +183,7 @@ const pageSelect = {
   chooseMin: true,
   chooseMax: true,
   seriesMax: true,
+  allowRepeat: true,
   maxUpcoming: true,
   allowCancel: true,
   allowMove: true,
@@ -224,6 +225,7 @@ const pageOf = (row: Prisma.AppointmentGetPayload<{select: typeof pageSelect}>) 
   chooseMin: row.chooseMin,
   chooseMax: row.chooseMax,
   seriesMax: row.seriesMax,
+  allowRepeat: row.allowRepeat,
   maxUpcoming: row.maxUpcoming,
   allowCancel: row.allowCancel,
   allowMove: row.allowMove,
@@ -312,6 +314,8 @@ export interface LiveAppointment {
   payWhere: PayWhere;
   /** Made for one meeting: books only through a working single-use link (`one-off-access.ts`). */
   oneOff: boolean;
+  /** One client may have several upcoming bookings of it. */
+  allowRepeat: boolean;
   /** Upcoming bookings one client may have, where they may have several; null = no limit. */
   maxUpcoming: number | null;
   /** What the invitee may do by themselves, and for how many days after a visit they may still move it. */
@@ -700,9 +704,9 @@ export const blocksService = (id: number | Prisma.Sql, x: Prisma.Sql) =>
  * ran out are left out), their busy time (time off, `busy_blocks`) and, for round robin, the pool's
  * counts: ONE query. Each host's halves are a LATERAL read on their GiST index (`booking_hosts_no_overlap`,
  * `busy_blocks_host_range_idx`, `host_id = k.host`), so it reads those hosts' rows only, however many
- * bookings the site has. `except`: a booking being moved.
+ * bookings the site has. `except`: a booking being moved. `withHolds.but`: kept times that aren't in this client's way (`skippedFor`).
  */
-export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0, withHolds = false): Promise<LoadedIntervals> {
+export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range: {start: Date; end: Date}, except = 0, withHolds: boolean | {but: string} = false): Promise<LoadedIntervals> {
   const rules = slotRulesOf(a);
   const hosts = isPooled(a) ? a.pool : [];
   // The pool's limits count too: the read has to reach as far back as any of them.
@@ -725,6 +729,7 @@ export async function loadIntervals(db: PrismaClient, a: LiveAppointment, range:
       UNION ALL
       SELECT "host_id", 'h', ("seat_key" >> 32)::int, ("seat_key" & 4294967295)::int, "blocked_from", "blocked_to", NULL, NULL, NULL
       FROM "slot_holds" WHERE "host_id" = ANY(${keys}::int[]) AND "expires_at" > now()
+        ${typeof withHolds === 'object' ? Prisma.sql`AND NOT starts_with("token_hash", ${withHolds.but})` : Prisma.empty}
         AND "blocked_from" < ${window.end}::timestamptz AND "blocked_to" > ${window.start}::timestamptz`
     : Prisma.empty;
   // A limit a year: counted here, meeting by meeting it would be thousands of rows.
@@ -1723,7 +1728,6 @@ const adminSelect = {
   notifyCancelled: true,
   notifyNoShow: true,
   allowGuests: true,
-  allowRepeat: true,
   cancelCutoffMin: true,
   ...pageSelect,
   banner: {select: {fileId: true, url: true}},
@@ -1841,7 +1845,6 @@ function toAdmin(row: AdminRow, hosts: Map<number, string>): AppointmentAdmin {
     notifyCancelled: row.notifyCancelled,
     notifyNoShow: row.notifyNoShow,
     allowGuests: row.allowGuests,
-    allowRepeat: row.allowRepeat,
     cancelCutoffMin: row.cancelCutoffMin,
     ...pageOf(row),
     banner: row.banner?.url ? {fileId: row.banner.fileId, url: row.banner.url} : null,

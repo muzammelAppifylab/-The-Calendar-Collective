@@ -54,8 +54,9 @@ import {ezypayGateways, inCurrentMode} from '../../platform/payment-providers';
 import {createCheckout, isSitePath, listGateways} from '../../platform/payments';
 import type {Viewer} from '../../platform/types';
 import {bookingIcs} from '../../domain/ics';
-import {isRequestEnd, joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, newManageToken, resendLink, sendClientMessage, sendMyLinks} from '../booking-notices';
+import {isRequestEnd, joinPath, managePath, MANAGE_TOKEN_RE, PLATFORM_MEETING, newManageToken, resendLink, sendClientMessage, sendMyLinks, tellTwice} from '../booking-notices';
 import {appointmentLocationSelect, bookingLocationOf, calendarLocation, forInvitee, isPlatformMeeting, type StoredLocation} from '../locations';
+import {emailsGoOut} from '../email-status';
 import {enqueueFrom, kickEffects} from '../effects';
 import {cancelBookings, cancelRefusal, declineBookings, declineRefusal, markNoShow, noShowRefusal} from '../booking-actions';
 import {freshenBusy} from '../calendar-sync';
@@ -382,6 +383,8 @@ const spentBy = (b: NewBooking): Spent | null => (b.packageId ? 'package' : b.co
 export class Refused extends Error {
   /** Which of several bookings made in one go it is about. */
   at?: {start: Date; title: string};
+  /** With `already` / `many`: what somebody without those bookings would have been told; null = they would have booked. */
+  instead: 'slot' | 'limit' | null = null;
   /** `changed`: the time is free, but the booking was changed (moved, cancelled) meanwhile. `many`: the client has as many upcoming bookings of it as they may. `nobody`: no host is free at every one of several times. */
   constructor(readonly reason: 'slot' | 'nobody' | 'limit' | 'already' | 'many' | 'busy' | 'changed' | Spent | LinkProblem) {
     super(reason);
@@ -716,6 +719,8 @@ async function firstFree(
   return backstop(() =>
     inTransaction(db, async tx => {
       let last: Refused['reason'] = 'slot';
+      /** They may not have another one, but this host wasn't free either: another host may be. */
+      let theirs: Refused | null = null;
       /** Hosts someone else was booking right then (try-lock lost): not known to be taken. */
       const busy: number[] = [];
       /** The highest host whose lock this transaction holds. */
@@ -725,8 +730,12 @@ async function firstFree(
         if (row?.id) return row.id;
         const bad = (spends ? spentRefusal(row, spends) : null) ?? (viaLink ? linkRefusal(row) : null);
         if (bad) throw bad;
-        if (row?.many) throw new Refused('many');
-        if (row?.dup) throw new Refused('already');
+        if (row?.many || row?.dup) {
+          theirs = refusal(row);
+          if (!theirs.instead) throw theirs;
+          last = theirs.instead;
+          return null;
+        }
         if (!viaLink && row?.has_seat && !row.clash && !row.over_limit) throw new Refused('changed');
         if (row?.over_limit) last = 'limit';
         return null;
@@ -739,7 +748,7 @@ async function firstFree(
           const id = await tryHost(key);
           if (id) return id;
         }
-        throw new Refused(last);
+        throw theirs ?? new Refused(last);
       }
       for (const key of tries) {
         const [k1, k2] = lockArgs(key);
@@ -765,7 +774,7 @@ async function firstFree(
         const id = await tryHost(key);
         if (id) return id;
       }
-      throw new Refused(last);
+      throw theirs ?? new Refused(last);
     })
   );
 }
@@ -786,10 +795,15 @@ function linkRefusal(row: CheckRow | undefined): Refused | null {
 const spentRefusal = (row: CheckRow | undefined, spends: Spent): Refused | null =>
   row?.has_seat && !row.clash && !row.over_limit && !row.dup && !row.many && (row.link === null || row.link === undefined || row.link === 'ok') ? new Refused(spends) : null;
 
-const refusal = (row: CheckRow | undefined, viaLink = false, spends: Spent | null = null): Refused =>
-  (spends ? spentRefusal(row, spends) : null) ??
-  (viaLink ? linkRefusal(row) : null) ??
-  new Refused(row?.many ? 'many' : row?.dup ? 'already' : row?.over_limit ? 'limit' : row?.has_seat && !row.clash ? 'changed' : 'slot');
+function refusal(row: CheckRow | undefined, viaLink = false, spends: Spent | null = null): Refused {
+  const other = (spends ? spentRefusal(row, spends) : null) ?? (viaLink ? linkRefusal(row) : null);
+  if (other) return other;
+  const taken = row?.over_limit ? 'limit' : row?.has_seat && !row.clash ? null : 'slot';
+  if (!row?.many && !row?.dup) return new Refused(taken ?? 'changed');
+  const refused = new Refused(row.many ? 'many' : 'already');
+  refused.instead = taken;
+  return refused;
+}
 
 /**
  * Round robin's order for a meeting at `start` (read fresh, ONE query: the pool's intervals and counts):
@@ -1871,6 +1885,7 @@ async function moveMine(c: Context, db: PrismaClient, row: ViewRow, start: Date,
   const offered = chain ? await chainFits(db, chain.links, chainStart(chain, start), new Date(), seatsOf(chain)) : await isOffered(db, a, [start], new Date(), durationMin, row.id);
   if (!offered) return c.json(problem('slot_unavailable', t('err.notAvailable')), 409);
   const end = new Date(start.getTime() + durationMin * MINUTE);
+  await freeSkipped(db, chain ? chain.parts.map(p => p.appointmentId) : [row.appointmentId], row);
   try {
     // Lock, hold sweep, then ONE statement that moves the booking (and its time zone) and its interval.
     if (chain) {
@@ -1956,6 +1971,42 @@ const moveSelect = {
   appointment: {select: {slug: true, ...appointmentLocationSelect}},
 } as const;
 
+/** What the kept times of an address's skipped bookings start with (`slot_holds.token_hash`): its own client isn't kept out of them. */
+export const skippedFor = async (email: string): Promise<string> => (await sha256Hex(`skipped:${email.trim().toLowerCase()}`)).slice(0, 32);
+
+/** How long a time stays off the page after a visitor's booking of it was skipped. */
+const SKIPPED_HOLD_MS = 30 * MINUTE;
+
+/**
+ * A visitor's booking that isn't made, because the address they typed has its booking already: the page says the same as
+ * for one that is made (`check`), and for a while the time is taken just the same. Not free after all: `Refused`, as for
+ * anybody. Their own link may still move their booking there (`skippedFor`).
+ */
+async function holdSkipped(db: PrismaClient, email: string, visits: readonly {a: LiveAppointment; start: Date; end: Date; title: string}[]): Promise<void> {
+  const until = new Date(Date.now() + SKIPPED_HOLD_MS);
+  const whose = await skippedFor(email);
+  const hashes: string[] = [];
+  try {
+    for (const {a, start, end, title} of visits) {
+      const hash = whose + (await newManageToken()).hash.slice(whose.length);
+      hashes.push(hash);
+      if (await keepSeat(db, a, {start, end, hash, until})) continue;
+      const refused = new Refused('slot');
+      refused.at = {start, title};
+      throw refused;
+    }
+  } catch (error) {
+    await db.slotHold.deleteMany({where: {tokenHash: {in: hashes}}});
+    throw error;
+  }
+}
+
+/** Their old booking is gone, or on its way to another time: what their skipped one kept isn't in their way. */
+async function freeSkipped(db: PrismaClient, appointmentIds: number[], who: {email: string | null; userId: number | null}): Promise<void> {
+  const email = who.email ?? (who.userId ? (await db.user.findUnique({where: {id: who.userId}, select: {email: true}}))?.email : null);
+  if (email) await db.slotHold.deleteMany({where: {appointmentId: {in: appointmentIds}, tokenHash: {startsWith: await skippedFor(email)}}});
+}
+
 /** One step of the booking form as sent. */
 type BookInput = Exclude<Awaited<ReturnType<typeof readBooking>>, Response>;
 
@@ -1976,7 +2027,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     attempts.push({kind: 'guests', weight: input.guests.length}, ...input.guests.map(g => ({kind: 'guestInvite' as const, key: g})));
   }
   // The limits and the appointment side by side (one round trip): an attempt over the limit is still counted.
-  const [over, live, settings] = await Promise.all([overLimit(c, db, ...attempts), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
+  const [over, live, settings, emails] = await Promise.all([overLimit(c, db, ...attempts), loadBookableAppointment(db, input.appointment), loadBookingSettings(db), signedIn ? false : emailsGoOut(db)]);
   if (over) return tooMany(c);
   const t = answerIn(c, settings);
   // A one-off meeting without its link answers like an address nobody has.
@@ -2150,10 +2201,15 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     textPhone,
   };
   const already = () => c.json(problem('already_booked', t('err.already')), 409);
+  // Anybody can type anybody's address, so the page never says whether that one has a booking here: a visitor reads the
+  // same words either way (`check`), and only the address itself is told which it was. Not for a payment, which has to
+  // start or not, and not while the site's emails don't go out: nobody would ever know.
+  const limited = (together?.visits.map(v => v.a) ?? [a]).filter(s => !s.allowRepeat || s.maxUpcoming !== null);
+  const check = !signedIn && !pays && emails && limited.length ? (limited.some(s => !s.allowRepeat) ? 'one' : 'many') : null;
   await checkCalendars(db, among, input.start, together?.visits.at(-1)!.end ?? end);
   try {
     // The key and the booking commit together; a refusal rolls both back, so the key is free for a new try.
-    const done = await idempotent(
+    const once = (work: (tx: Prisma.TransactionClient) => Promise<{id: number}>) => idempotent(
       db,
       {
         scope,
@@ -2180,6 +2236,9 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
           ...(came ? {started: String(came.id)} : {}),
         },
       },
+      work
+    );
+    const made = () => once(
       async tx => {
         const ids = together ? await bookSet(tx, together, draft) : [await insertIfFree(tx, among, draft)];
         for (const booked of ids) await keepTags(tx, booked, matched.tags);
@@ -2194,6 +2253,24 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
         return {id: ids[0]!};
       }
     );
+    const done = await made().catch(async (error: unknown) => {
+      const theirs = error instanceof Refused ? error.reason === 'already' || error.reason === 'many' : isUniqueViolation(error);
+      if (!check || !theirs) throw error;
+      const refused = error instanceof Refused ? error : null;
+      if (refused?.instead) throw Object.assign(new Refused(refused.instead), {at: refused.at});
+      // Theirs already: nothing is booked, the answer is kept under the same key, and their own address hears of it.
+      if (draft.holdHash) await db.slotHold.deleteMany({where: {tokenHash: draft.holdHash}});
+      const visit = {start: input.start, end, title: a.title};
+      if (chain) await holdSkipped(db, email!, [{...visit, a: wholeOf([{...chain[0]!, a: among}, ...chain.slice(1)])}]);
+      else if (offers.length < 2) await holdSkipped(db, email!, together?.visits.map(v => ({a: v.a, start: v.start, end: v.end, title: v.a.title})) ?? [{...visit, a: among}]);
+      const skipped = await once(async () => ({id: 0}));
+      if (!skipped.replayed) {
+        const about = together?.visits.find(v => v.a.title === refused?.at?.title)?.a ?? a;
+        const mailKey = (await sha256Hex(`${scope}:${key}`)).slice(0, 24);
+        background(c, tellTwice(db, email!, {appointmentId: about.id, title: titleIn(about, t.lang), start: refused?.at?.start ?? input.start, timezone: input.timezone, locale: draft.locale ?? null, key: mailKey}));
+      }
+      return skipped;
+    });
     id = done.value.id;
   } catch (error) {
     if (error instanceof Refused) {
@@ -2225,13 +2302,14 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
   }
 
   // At their host's own link, number or address, when they have one.
+  // Whose turn it was, and where they meet, would say that there is a booking: with `check` it is in the email only.
   const place: StoredLocation = hasOwnPlace(a, location.kind)
-    ? {kind: location.kind, value: (await db.booking.findUnique({where: {id}, select: {locationValue: true}}))?.locationValue ?? location.value}
+    ? check ? {kind: location.kind, value: null} : {kind: location.kind, value: (await db.booking.findUnique({where: {id}, select: {locationValue: true}}))?.locationValue ?? location.value}
     : location;
   // Known from the service, except whose turn it was in a round robin.
   const host =
     isRotating(a.assignment)
-      ? ((await hostsOfBookings(db, [id])).get(id) ?? null)
+      ? check ? null : ((await hostsOfBookings(db, [id])).get(id) ?? null)
       : joinNames((isPooled(a) ? a.pool.map(p => p.name) : [a.hostName]).flatMap(n => hostNameFor(n) ?? [])) || null;
   /** The page shows its answer in the language it is in. */
   const said = inLanguage({title: a.title, policyText: a.policyText, calendarTitle: a.calendarTitle, calendarText: a.calendarText, texts: a.texts}, t.lang);
@@ -2275,7 +2353,7 @@ export async function book(c: Context, db: PrismaClient, input: BookInput, viewe
     // The booking's effects are queued with it: ask for a run now (a refused ask loses nothing).
     background(c, kickEffects(c.req.url));
     // The owner's thank-you page is for a booking: a request isn't one yet.
-    return c.json({booking: view, redirectUrl: request ? null : redirectUrl, checkout: null}, 201);
+    return c.json({booking: view, redirectUrl: request ? null : redirectUrl, checkout: null, ...(check ? {check} : {})}, 201);
   }
 
   // A guest has no account to find this booking by: their browser keeps a claim to it.
@@ -2637,6 +2715,7 @@ export const bookingRoutes = new Hono()
       const t = await answerWith(c, () => loadBookingSettings(db));
       return c.json(row.status === 'CONFIRMED' && !row.appointment.allowCancel ? turnedOff('cancelled', t) : tooLate('cancelled', row.appointment.cancelCutoffMin, t), 409);
     }
+    await freeSkipped(db, [row.appointmentId], row);
     background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
   })
@@ -2813,6 +2892,7 @@ export const bookingRoutes = new Hono()
       if (row.status === 'CANCELLED') return c.json({booking: toView(row)});
       return c.json(row.status === 'CONFIRMED' && !row.appointment.allowCancel ? turnedOff('cancelled', answerIn(c)) : tooLate('cancelled', row.appointment.cancelCutoffMin, answerIn(c)), 409);
     }
+    await freeSkipped(db, [row.appointmentId], row);
     background(c, kickEffects(c.req.url));
     return c.json({booking: toView(row)});
   })

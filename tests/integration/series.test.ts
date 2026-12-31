@@ -139,13 +139,14 @@ describe.skipIf(!DATABASE_URL)('a booking that repeats (integration, real Postgr
     const [first] = await rowsOf('maria@example.test');
     await db.booking.update({where: {id: first!.id}, data: {startsAt: new Date(Date.now() - 7_200_000), endsAt: new Date(Date.now() - 3_600_000)}});
     const again = async (starts: string[]) => {
-      await db.bookingAttempt.deleteMany();
+      await Promise.all([db.bookingAttempt.deleteMany(), db.slotHold.deleteMany()]);
       return book(starts, {email: 'maria@example.test'});
     };
-    expect((await again([at(4, 15)])).json.error).toBe('already_booked');
-    expect((await again(weekly(2, 16))).json.error).toBe('already_booked');
+    expect((await again([at(4, 15)])).json.check).toBe('one');
+    expect((await again(weekly(2, 16))).json.check).toBe('one');
     expect((await admin.request('PATCH', `/site-api/appointments/manage/${id}`, {maxUpcoming: 4})).status).toBe(200);
-    expect((await again(weekly(3, 16))).json.error).toBe('too_many_bookings');
+    expect((await again(weekly(3, 16))).json.check).toBe('many');
+    expect(await db.booking.count()).toBe(3);
     expect((await again(weekly(2, 16))).status).toBe(201);
     expect(await db.booking.count()).toBe(5);
   });
@@ -170,7 +171,8 @@ describe.skipIf(!DATABASE_URL)('a booking that repeats (integration, real Postgr
     await db.busyBlock.create({data: {hostId: ana, startsAt: new Date(at(17)), endsAt: new Date(at(17, 11))}});
     const made = await book(weekly(5), {email: 'maria@example.test'});
     expect(made.status).toBe(201);
-    expect((made.json.booking as {host: string}).host).toBe('Ben');
+    // Whose turn it was is in their email: here it would say that there is a booking.
+    expect((made.json.booking as {host: string | null}).host).toBeNull();
     expect((await rowsOf('maria@example.test')).map(r => r.hostId)).toEqual(Array(5).fill(ben));
     expect((await db.appointmentHost.findMany({where: {appointmentId: id}, orderBy: {userId: 'asc'}, select: {rrCount: true}})).map(h => h.rrCount)).toEqual([0, 5]);
     // Now nobody has all of them, though each date has somebody.

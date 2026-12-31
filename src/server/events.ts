@@ -25,6 +25,8 @@ export async function ticketPath(id: number): Promise<string | null> {
 
 /** Thrown inside a transaction: it is rolled back, and this is the answer. */
 export class EventStop extends Error {
+  /** With `already_signed_up`: what somebody without a ticket would have been told; null = they would have got one. */
+  instead: EventStop | null = null;
   constructor(readonly code: string, message: string, readonly status: 404 | 409 | 410 | 422 = 409, readonly fields: Record<string, string> | null = null, readonly extra: Record<string, unknown> | null = null) {
     super(message);
   }
@@ -84,17 +86,18 @@ export async function takeSeats(tx: Tx, input: NewSignUp, t: Say = english): Pro
   const own = await tx.$queryRaw<{status: string; n: number}[]>`
     SELECT "status", sum("quantity")::int AS n FROM "event_signups" WHERE "event_id" = ${event.id} AND "kind_id" = ${kind.id} AND ("email" = ${input.email} OR "user_id" = ${input.userId}::int) AND ${TAKEN} GROUP BY "status"`;
   const mine = own.reduce((sum, r) => sum + r.n, 0);
+  const taken = await takenSeats(tx, event.id);
+  const left = seatsLeft({seats: event.seats, taken: taken.all}, {seats: kind.seats, taken: taken.of(kind.id)});
+  const few = left !== null && left < input.quantity ? new EventStop(left ? 'few_left' : 'sold_out', left ? t('err.event.left', {count: left}) : t('err.event.full')) : null;
   if (mine + input.quantity > kind.maxPerPerson) {
     const you = Boolean(input.userId);
     if (input.quantity > kind.maxPerPerson) throw new EventStop('invalid_input', t('err.event.max', {max: kind.maxPerPerson}), 422, {quantity: t('err.event.maxField', {max: kind.maxPerPerson})});
     if (own.some(r => r.status === 'HELD')) throw new EventStop('already_started', t(you ? 'err.event.waitingYou' : 'err.event.waitingAddress', {minutes: L.holdMin}));
-    throw new EventStop('already_signed_up', kind.maxPerPerson === 1 ? t(you ? 'err.event.oneYou' : 'err.event.oneAddress') : t(you ? 'err.event.someYou' : 'err.event.someAddress', {mine, max: kind.maxPerPerson}));
+    const already = new EventStop('already_signed_up', kind.maxPerPerson === 1 ? t(you ? 'err.event.oneYou' : 'err.event.oneAddress') : t(you ? 'err.event.someYou' : 'err.event.someAddress', {mine, max: kind.maxPerPerson}));
+    already.instead = few;
+    throw already;
   }
-  const taken = await takenSeats(tx, event.id);
-  const left = seatsLeft({seats: event.seats, taken: taken.all}, {seats: kind.seats, taken: taken.of(kind.id)});
-  if (left !== null && left < input.quantity) {
-    throw new EventStop(left ? 'few_left' : 'sold_out', left ? t('err.event.left', {count: left}) : t('err.event.full'));
-  }
+  if (few) throw few;
   const paid = kind.priceKey !== null;
   const heldUntil = paid ? new Date(Date.now() + L.holdMin * 60_000) : null;
   const row = await tx.eventSignup.create({

@@ -101,6 +101,9 @@ export const emails: Same<typeof source> = {
     one: 'U hebt om de link naar uw boeking gevraagd. Open hem om de boeking te bekijken en te wijzigen.',
     other: 'U hebt om de links naar uw boekingen gevraagd. Open er een om de boeking te bekijken en te wijzigen.',
   },
+  'mail.twice.subject': 'Er is niets nieuws geboekt: {title}',
+  'mail.twice': 'Iemand, waarschijnlijk uzelf, wilde met dit e-mailadres {title} boeken voor {when}. Er is niets nieuws geboekt, omdat dit adres er al een boeking of aanvraag voor heeft.',
+  'mail.twice.change': 'Open die hieronder om hem te bekijken of te wijzigen.',
   'mail.ignore': 'Hebt u hier niet om gevraagd? Dan kunt u deze e-mail negeren.',
 
   'mail.set.confirmed.subject': {one: 'Bevestigd: uw boeking', other: 'Bevestigd: uw {count} boekingen'},

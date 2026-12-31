@@ -37,4 +37,6 @@ export const scripts: Same<typeof source> = {
   'event.choose': 'Kies een ticket.',
   'event.get': 'Mijn ticket bestellen',
   'event.pay': 'Door naar betalen',
+  'event.check': 'Kijk in uw e-mail.',
+  'event.checkLede': 'Als {email} hiervoor nog geen ticket had, is er nu een. Had dit adres zijn tickets al, dan is er niets bijgekomen. In beide gevallen hebben we de tickets naar dat adres gestuurd.',
 };

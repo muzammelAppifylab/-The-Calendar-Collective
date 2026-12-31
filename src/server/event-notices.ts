@@ -154,6 +154,12 @@ async function sendTicket(db: PrismaClient, s: Due, key: string): Promise<void> 
   });
 }
 
+/** Signed up again with an address that has its tickets (`check` in routes/events.ts): they go to that address once more. */
+export async function sendTicketsTo(db: PrismaClient, eventId: number, kindId: number, email: string): Promise<void> {
+  const rows = await db.eventSignup.findMany({where: {eventId, kindId, email, status: 'CONFIRMED'}, select: {id: true}, orderBy: {id: 'asc'}, take: 10});
+  for (const {id} of rows) await sendTicketAgain(db, id);
+}
+
 /** Staff send somebody their ticket again (they lost the link). Pressed twice in a minute: one email. False: it didn't go. */
 export async function sendTicketAgain(db: PrismaClient, id: number): Promise<boolean> {
   const s = await db.eventSignup.findUnique({where: {id}, include});

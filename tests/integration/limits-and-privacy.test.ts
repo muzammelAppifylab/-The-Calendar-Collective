@@ -89,6 +89,84 @@ describe.skipIf(!DATABASE_URL)('limits and privacy (integration, real Postgres)'
     });
   });
 
+  describe('an address that has a booking already', () => {
+    const mails = (to: string) => emails.filter(m => m.to === to);
+    const free = async (hour: number, path = '/site-api/appointments/intro-call/slots', by = guest()) =>
+      JSON.stringify((await by.get(`${path}?from=${day()}&to=${day()}&tz=UTC`)).json).includes(`"start":"${at(hour)}"`);
+    const theirLink = async () => {
+      await runEffectsJob(db, {});
+      return mails('maria@example.test').map(m => m.path?.match(/^\/book\/manage\/([^/]+)\/$/)?.[1]).find(Boolean)!;
+    };
+
+    it('answers the page exactly as a new one, books nothing, keeps the time a while and tells the address itself', async () => {
+      await service();
+      expect((await book()).status).toBe(201);
+      const token = await theirLink();
+      emails.length = 0;
+      const headers = {'idempotency-key': 'a-stranger-looks-1'};
+      const by = guest();
+      const body = (over: Json) => ({appointment: 'intro-call', start: at(12), timezone: 'UTC', firstName: 'Maria', lastName: 'Lopez', email: 'maria@example.test', answers: {}, ...over});
+      const known = await by.request('POST', '/site-api/bookings', body({}), headers);
+      const fresh = await book({start: at(14), email: 'new@example.test'});
+      const plain = (r: Json) => JSON.parse(JSON.stringify(r).replaceAll(at(14), at(12)).replaceAll(at(15), at(13)).replaceAll(at(10), at(8)));
+      expect(known.status).toBe(fresh.status);
+      expect({...plain(known.json), booking: {...plain(known.json).booking, changesCloseAt: ''}}).toEqual({...plain(fresh.json), booking: {...plain(fresh.json).booking, changesCloseAt: ''}});
+      expect(known.json.check).toBe('one');
+      expect(await db.booking.count({where: {email: 'maria@example.test'}})).toBe(1);
+      // To everybody the time is taken as if booked: to look at, to book, and with the same key.
+      expect([await free(12), await free(14), await free(16)]).toEqual([false, false, true]);
+      expect((await book({start: at(12), email: 'other@example.test'})).json.error).toBe('slot_unavailable');
+      expect((await by.request('POST', '/site-api/bookings', body({}), headers)).json).toEqual(known.json);
+      await db.bookingAttempt.deleteMany();
+      expect((await by.request('POST', '/site-api/bookings', body({start: at(16)}), headers)).json.error).toBe('idempotency_conflict');
+      // The address hears of it once, with the link to what it has.
+      const told = mails('maria@example.test');
+      expect(told.map(m => m.subject)).toEqual(['Nothing new was booked: Intro call']);
+      expect(told[0]!.text).toContain(`/book/manage/${token}/`);
+      expect(JSON.stringify([told[0]!.sent!.subject, told[0]!.sent!.text])).not.toContain('Intro call');
+      // Its own link may still move there.
+      expect(await free(12, `/site-api/bookings/by-token/${token}/slots`)).toBe(true);
+      expect((await guest().post(`/site-api/bookings/by-token/${token}/reschedule`, {start: at(12)})).status).toBe(200);
+    });
+
+    it('says a taken time is taken, as to anybody, and frees the kept one when the old booking is cancelled', async () => {
+      await service();
+      expect((await book()).status).toBe(201);
+      const token = await theirLink();
+      expect((await book({start: at(12), email: 'other@example.test'})).status).toBe(201);
+      expect((await book({start: at(12)})).json.error).toBe('slot_unavailable');
+      expect((await book({start: at(14)})).json.check).toBe('one');
+      expect(await free(14)).toBe(false);
+      expect((await guest().post(`/site-api/bookings/by-token/${token}/cancel`, {})).status).toBe(200);
+      expect(await free(14)).toBe(true);
+      await db.bookingAttempt.deleteMany();
+      expect((await book({start: at(14)})).status).toBe(201);
+      expect(await db.booking.count({where: {email: 'maria@example.test', status: 'CONFIRMED'}})).toBe(1);
+    });
+
+    it('an account’s address typed by a visitor too; who is signed in, and staff, are still told', async () => {
+      const {id} = await service();
+      const member = await signedIn(app, 'member@example.test', undefined, '203.0.113.9');
+      const mine = (hour: number) => member.post('/site-api/bookings', {appointment: 'intro-call', start: at(hour), timezone: 'UTC', firstName: 'Mem', lastName: 'Ber', answers: {}});
+      const first = await mine(10);
+      expect([first.status, 'check' in first.json]).toEqual([201, false]);
+      expect((await book({start: at(12), email: 'member@example.test'})).json.check).toBe('one');
+      expect((await mine(14)).json.error).toBe('already_booked');
+      expect(await db.booking.count()).toBe(1);
+      // No rule, nothing to hide: the page says "You're booked".
+      expect((await host.request('PATCH', `/site-api/appointments/manage/${id}`, {allowRepeat: true})).status).toBe(200);
+      const open = await book({start: at(16)});
+      expect([open.status, 'check' in open.json]).toEqual([201, false]);
+    });
+
+    it('while emails can’t go out nobody would hear of it: the page says so itself', async () => {
+      await service();
+      expect((await book()).status).toBe(201);
+      await db.platformSetting.upsert({where: {id: 1}, create: {id: 1, emailProblem: 'E_EMAIL_NOT_SET_UP'}, update: {emailProblem: 'E_EMAIL_NOT_SET_UP'}});
+      expect((await book({start: at(12)})).json.error).toBe('already_booked');
+    });
+  });
+
   describe('the waiting list', () => {
     const join = (over: Json = {}, by = guest()) => by.post('/site-api/waiting-list', {appointment: 'intro-call', name: 'Maria', email: 'maria@example.test', timezone: 'UTC', from: day(400), until: day(401), ...over});
     const entry = () => db.waitlistEntry.findFirstOrThrow({where: {email: 'maria@example.test'}, select: {name: true, timezone: true, fromDate: true}});

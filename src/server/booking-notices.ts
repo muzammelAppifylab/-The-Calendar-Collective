@@ -1376,6 +1376,49 @@ export async function sendMyLinks(db: PrismaClient, email: string): Promise<void
   );
 }
 
+/**
+ * Somebody booked with an address that has its booking of this service already (or as many as it may): nothing was made, and
+ * the page didn't say so (`check` in routes/bookings.ts). Told here, to the address itself, with the links to what it has.
+ */
+export async function tellTwice(db: PrismaClient, email: string, tried: {appointmentId: number; title: string; start: Date; timezone: string; locale: string | null; key: string}): Promise<void> {
+  const account = await db.user.findFirst({where: {email, status: 'active'}, select: {id: true}});
+  const [rows, settings] = await Promise.all([
+    db.booking.findMany({
+      where: {
+        appointmentId: tried.appointmentId,
+        AND: [
+          {OR: [{status: 'CONFIRMED', endsAt: {gt: new Date()}, confirmationSentAt: {not: null}}, {status: 'PENDING_APPROVAL', holdExpiresAt: {gt: new Date()}, manageTokenHash: {not: null}}]},
+          {OR: [{email}, ...(account ? [{userId: account.id, email: null}] : [])]},
+        ],
+      },
+      select: {id: true, version: true, manageTokenHash: true, startsAt: true, timezone: true},
+      orderBy: [{startsAt: 'asc'}, {id: 'asc'}],
+      take: 10,
+    }),
+    loadBookingSettings(db),
+  ]);
+  const language = bookingLanguage(tried.locale, settings);
+  const {t} = language;
+  const links: NonNullable<Notice['links']> = [];
+  for (const row of rows) {
+    const token = await manageLinkToken(db, row);
+    if (token) links.push({label: formatWhen(row.startsAt, row.timezone, whenTag(language)), url: siteLink(managePath(token))});
+  }
+  await bestEffort(
+    {
+      to: email,
+      contact: settings,
+      language,
+      subject: t('mail.twice.subject', {title: '{{title}}'}),
+      key: `booking-twice-${tried.key}`,
+      text: [t('mail.hello'), t('mail.twice', {title: '{{title}}', when: '{{when}}'}), ...(links.length ? [t('mail.twice.change')] : []), t('mail.ignore')].join('\n\n'),
+      links,
+      template: {ref: 'booking-twice', variables: {title: tried.title, when: formatWhen(tried.start, tried.timezone, whenTag(language))}},
+    },
+    'booked already'
+  );
+}
+
 /* -------------------------------- handlers -------------------------------- */
 
 /**

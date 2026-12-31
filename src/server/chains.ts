@@ -103,7 +103,7 @@ export interface Seat {
  * The starts in `range` where every service of the chain fits. One read of the calendar per service (their calendars,
  * limits and time off may differ), side by side; then in memory, as `computeSlots`. A slot's `end` is the chain's.
  */
-export async function chainSlots(db: PrismaClient, links: readonly Link[], range: {start: Date; end: Date}, now: Date, o: {moving?: readonly Seat[]; withHolds?: boolean} = {}): Promise<ComputedSlot[]> {
+export async function chainSlots(db: PrismaClient, links: readonly Link[], range: {start: Date; end: Date}, now: Date, o: {moving?: readonly Seat[]; withHolds?: boolean | {but: string}} = {}): Promise<ComputedSlot[]> {
   const {moving = [], withHolds = false} = o;
   const first = links[0]!;
   const long = chainMin(links) * MINUTE;
