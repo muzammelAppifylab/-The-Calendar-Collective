@@ -420,6 +420,14 @@
  * with a bold title and a muted line, one row per setting (text left, control right).
  * ===================================================================== */
 
+/* A tab holds several cards: spaced like cards straight on a page (`.app-page`). */
+:is(.screen-settings, .screen-webhooks) .tab-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  align-content: start;
+}
+
 .screen-booking-settings .card-head {
   padding: var(--space-5) var(--space-5) var(--space-4);
   border-bottom: 1px solid var(--line);
