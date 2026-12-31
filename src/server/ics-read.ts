@@ -21,9 +21,15 @@ const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** Steps of one repeating event, and busy times of a file, at most. */
 const STEPS_MAX = 20_000;
+/** Days looked at for ALL the repeating events and time zones of a file: each event alone may be small. */
+const WORK_MAX = 500_000;
+/** What is left of `WORK_MAX`, shared by everything read from one file. */
+interface Work {
+  left: number;
+}
+class TooMuchWork extends Error {}
 const EVENTS_MAX = 20_000;
-/** Work on the repeating events of one file, in `costOf`, and days a rule may name: a made-up file can't keep the server busy. */
-const FILE_WORK = 1_000_000;
+/** Days a rule may name (`BYDAY`). */
 const RULE_DAYS_MAX = 60;
 const LONGEST_DAYS = 400;
 
@@ -43,7 +49,7 @@ interface Local {
   date: string;
   sec: number;
 }
-type Zone = {kind: 'utc'} | {kind: 'iana'; name: string} | {kind: 'own'; rules: Onset[]; years: Map<string, {at: number; to: number}[]>};
+type Zone = {kind: 'utc'} | {kind: 'iana'; name: string} | {kind: 'own'; rules: Onset[]; years: Map<string, {at: number; to: number}[]>; work: Work};
 interface Onset {
   /** The first change to this offset, in the wall clock before it. */
   at: Local;
@@ -155,7 +161,7 @@ function ownOffset(zone: Extract<Zone, {kind: 'own'}>, l: Local): number {
     // At most one change a year of each kind: this year's and the one before are enough.
     const [lo, hi] = [Date.parse(`${year}-01-01T00:00:00Z`) - 800 * DAY, Date.parse(`${year}-12-31T00:00:00Z`) + 2 * DAY];
     changes = zone.rules
-      .flatMap(o => [flat(o.at), ...o.dates.map(flat), ...(o.rule ? [...occurrences(o.at, o.rule, lo, hi)].map(flat) : [])].map(at => ({at, to: o.to})))
+      .flatMap(o => [flat(o.at), ...o.dates.map(flat), ...(o.rule ? [...occurrences(o.at, o.rule, lo, hi, zone.work)].map(flat) : [])].map(at => ({at, to: o.to})))
       .sort((a, b) => a.at - b.at);
     zone.years.set(year, changes);
   }
@@ -270,8 +276,11 @@ function monthDates(year: number, month: number, rule: Rule, own: number): strin
   return own <= length ? [span[own - 1]!] : [];
 }
 
-/** About how much working out one period takes: the days looked at, for each day named. */
-const costOf = (rule: Rule) => ({DAILY: 1, WEEKLY: 2, MONTHLY: 10, YEARLY: 40})[rule.freq] * Math.max(1, rule.freq === 'DAILY' || rule.freq === 'WEEKLY' ? 1 : rule.byDay.length);
+/** The days `periodDates` looks at for one step; a rule naming more than a week's worth of days looks at them again for each week's worth. */
+function costOf(rule: Rule): number {
+  const days = {DAILY: 1, WEEKLY: 7, MONTHLY: 31, YEARLY: rule.byMonth.length ? 31 * rule.byMonth.length : rule.byDay.length || rule.byMonthDay.length ? 366 : 31}[rule.freq];
+  return days * Math.max(1, Math.ceil(rule.byDay.length / 7));
+}
 
 /** The dates one period (day, week, month, year) of the rule gives, in order. */
 function periodDates(start: string, rule: Rule, index: number): string[] | null {
@@ -305,9 +314,10 @@ function periodDates(start: string, rule: Rule, index: number): string[] | null 
 
 /**
  * The wall-clock starts of a rule from `lo` to `hi` (ms of the flat clock), the event's own start first. UNTIL as a
- * moment in UTC is the caller's (`untilUtc`); as a date or a floating time it is compared here. Throws past STEPS_MAX, or once the file's `work` is used up.
+ * moment in UTC is the caller's (`untilUtc`); as a date or a floating time it is compared here. Throws past STEPS_MAX, and `TooMuchWork` once the file's `work` is used up.
  */
-function* occurrences(start: Local, rule: Rule, lo: number, hi: number, work = {left: FILE_WORK}): Generator<Local> {
+function* occurrences(start: Local, rule: Rule, lo: number, hi: number, work: Work): Generator<Local> {
+  const cost = costOf(rule);
   const until = rule.until ? localOf(rule.until)! : null;
   const last = until && !until.utc ? (until.dateOnly ? flat({date: until.date, sec: 86_399}) : flat(until)) : Infinity;
   const days = {DAILY: 1, WEEKLY: 7, MONTHLY: 31, YEARLY: 366}[rule.freq] * rule.interval;
@@ -315,13 +325,13 @@ function* occurrences(start: Local, rule: Rule, lo: number, hi: number, work = {
   // Without a COUNT what is long past needn't be walked through.
   let index = rule.count ? 0 : Math.max(0, Math.floor((lo - flat(start)) / (days * DAY)) - 1);
   let steps = 0;
-  const cost = costOf(rule);
   if (index === 0) {
     count = 1;
     yield start;
   }
   for (; ; index++) {
-    if (++steps > STEPS_MAX || (work.left -= cost) < 0) throw new Error('too many');
+    if (++steps > STEPS_MAX) throw new Error('too many');
+    if ((work.left -= cost) < 0) throw new TooMuchWork();
     const dates = periodDates(start.date, rule, index);
     if (!dates) return;
     for (const date of dates) {
@@ -349,7 +359,7 @@ function wallUntil(until: string, offset: number): string {
   return `${wall.date.replaceAll('-', '')}T${two(wall.sec / 3600)}${two((wall.sec % 3600) / 60)}${two(wall.sec % 60)}`;
 }
 
-function zonesOf(root: Component): Map<string, Zone> {
+function zonesOf(root: Component, work: Work): Map<string, Zone> {
   const out = new Map<string, Zone>();
   for (const c of root.children) {
     if (c.name !== 'VTIMEZONE') continue;
@@ -364,7 +374,7 @@ function zonesOf(root: Component): Map<string, Zone> {
       if (raw && !rule) continue;
       rules.push({at, rule: rule && {...rule, until: rule.until && wallUntil(rule.until, from)}, dates: part.props.filter(p => p.name === 'RDATE').flatMap(p => p.value.split(',').flatMap(v => localOf(v) ?? [])), from, to});
     }
-    if (id && rules.length) out.set(id, {kind: 'own', rules, years: new Map()});
+    if (id && rules.length) out.set(id, {kind: 'own', rules, years: new Map(), work});
   }
   return out;
 }
@@ -377,15 +387,23 @@ const isFree = (c: Component) =>
  * its own (`X-WR-TIMEZONE`).
  */
 export function readIcs(text: string, from: Date, to: Date, zone: string): IcsRead {
+  try {
+    return readFile(text, from, to, zone, {left: WORK_MAX});
+  } catch (error) {
+    if (error instanceof TooMuchWork) return {ok: false, why: 'too_big'};
+    throw error;
+  }
+}
+
+function readFile(text: string, from: Date, to: Date, zone: string, work: Work): IcsRead {
   if (!/^\uFEFF?\s*BEGIN:VCALENDAR/i.test(text.slice(0, 200))) return {ok: false, why: 'not_a_calendar'};
   const root = treeOf(text.trimStart());
   if (!root) return {ok: false, why: 'cut_off'};
-  const own = zonesOf(root);
+  const own = zonesOf(root, work);
   const said = first(root, 'X-WR-TIMEZONE')?.value.trim();
   const floating: Zone = (said && zoneOf(said, own, {kind: 'utc'})) || {kind: 'iana', name: zone};
   const [lo, hi] = [from.getTime(), to.getTime()];
   const events: IcsEvent[] = [];
-  const work = {left: FILE_WORK};
   let unread = 0;
 
   // Changed or cancelled single dates of a repeating event, by the moment they stood for.
@@ -477,7 +495,8 @@ export function readIcs(text: string, from: Date, to: Date, zone: string): IcsRe
           if (m) add(start.zone === m.zone || m.wholeDay ? m : localIn(instant(m, m.zone), start.zone, m));
         }
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof TooMuchWork) throw error;
       unread++;
     }
     if (events.length > EVENTS_MAX) return {ok: false, why: 'too_big'};

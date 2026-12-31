@@ -22,6 +22,7 @@ import {refuseDemo} from '../demo-guard';
 import {claimedBooking} from '../claims';
 import {paidBookingFor} from '../paid-booking';
 import {paymentHooks, recordMembership} from '../payments-hooks';
+import {overLimit, tooMany} from './bookings';
 
 /**
  * Payments, the site's side (docs/agent/payments.md).
@@ -160,6 +161,11 @@ export const checkoutRoutes = new Hono()
       if (c.var.form) return c.redirect(redirectUrl, 303);
       return c.json({redirectUrl, ...extra}, status);
     };
+    // Each one opens a checkout at the platform: so many from one place, as for a payment link.
+    const db = getDb();
+    if (db && (await overLimit(c, db, signedIn ? {kind: 'manage', account: viewer.id!} : {kind: 'manage'}))) {
+      return c.var.form ? c.redirect(`${CHECKOUT_PAGE}?error=rate_limited`, 303) : tooMany(c);
+    }
     // Several ways to pay this price and none chosen yet: the buyer chooses on the checkout page.
     let gateway = input.gateway;
     if (!gateway) {

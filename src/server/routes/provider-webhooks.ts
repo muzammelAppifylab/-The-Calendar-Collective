@@ -1,9 +1,11 @@
 import {type Context, Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 
+import {rateLimitIp} from '../../platform/auth/kit';
 import {getDb, type PrismaClient} from '../../platform/db';
 import {
   getEzypayPayment,
+  getStripeCheckout,
   type ProviderEvent,
   providerMode,
   verifyEzypayWebhook,
@@ -11,7 +13,7 @@ import {
   verifyStripeWebhook,
   webhookIpAllowed,
 } from '../../platform/payment-providers';
-import {checkoutSelect, confirmProviderCheckout, type ProviderCheckoutRow, recordProviderPartRefund, recordProviderRefund} from '../payments/provider-checkout';
+import {checkoutSelect, confirmProviderCheckout, failProviderCheckout, type ProviderCheckoutRow, recordProviderPartRefund, recordProviderRefund} from '../payments/provider-checkout';
 import {getPaypalCapture, getPaypalRefunded, isPaypalOrderId} from '../payments/paypal-orders';
 import {getStripeCharge} from '../payments/stripe-charges';
 
@@ -26,7 +28,7 @@ import {getStripeCharge} from '../payments/stripe-charges';
  *   5. each event id once (`provider_events`, its primary key);
  *   6. the payment RE-READ from the provider: nothing is ever taken from the event's body but which object
  *      to read. Then the same confirm as the thanks page (`confirmProviderCheckout`).
- * A failure after the event was recorded deletes it and answers 500, so the provider's retry runs it again.
+ * The event is recorded once it is done. A failure answers 500 and records nothing, so the provider's retry runs it again.
  *
  * Events handled (one-time booking payments):
  *   stripe  checkout.session.completed, checkout.session.async_payment_succeeded,
@@ -40,9 +42,15 @@ import {getStripeCharge} from '../payments/stripe-charges';
 
 type Kind = 'stripe' | 'paypal' | 'ezypay';
 
+/** Who posts, an IPv6 network as one. None (a local run): not limited. */
+const ipOf = (c: Context) => {
+  const ip = c.req.header('cf-connecting-ip');
+  return ip && rateLimitIp(ip);
+};
+
 export const providerWebhooks = new Hono()
   // Per-IP limit FIRST, before the body is read: anyone can post here, and a post can cost a call to the provider.
-  .use(async (c, next) => (webhookIpAllowed(c.req.header('cf-connecting-ip')) ? next() : c.json({error: 'rate_limited'}, 429)))
+  .use(async (c, next) => (webhookIpAllowed(ipOf(c)) ? next() : c.json({error: 'rate_limited'}, 429)))
   .use(bodyLimit({maxSize: 256 * 1024, onError: c => c.json({error: 'too_large'}, 413)}))
   .post('/stripe', async c => handle(c, 'stripe', await verifyStripeWebhook(await c.req.text(), c.req.header('stripe-signature'))))
   .post('/paypal', async c => handle(c, 'paypal', await verifyPaypalWebhook(c.req.raw.headers, await c.req.text())))
@@ -54,15 +62,16 @@ async function handle(c: Context, provider: Kind, event: ProviderEvent | null) {
   if (event.mode !== providerMode(provider)) return c.json({ok: true});
   const db = getDb();
   if (!db) return c.json({error: 'retry'}, 503);
-  // Once per event id: the primary key refuses a second insert.
-  const fresh = await db.providerEvent.createMany({data: [{provider, eventId: event.id.slice(0, 120)}], skipDuplicates: true});
-  if (fresh.count === 0) return c.json({ok: true});
+  // Written down only once it is DONE: a run that fails or is cut off leaves nothing, so the provider's retry runs it.
+  // The same event twice at once runs twice, which every step of `act` allows (it re-reads, then settles once).
+  const key = {provider, eventId: event.id.slice(0, 120)};
   try {
+    if (await db.providerEvent.findUnique({where: {provider_eventId: key}, select: {provider: true}})) return c.json({ok: true});
     await act(db, provider, event);
+    await db.providerEvent.createMany({data: [key], skipDuplicates: true});
     return c.json({ok: true});
   } catch (error) {
     console.error(`[payment-webhooks] ${provider} ${event.type}: ${error instanceof Error ? error.message : String(error)}`.slice(0, 300));
-    await db.providerEvent.deleteMany({where: {provider, eventId: event.id.slice(0, 120)}}); // let the retry run it
     return c.json({error: 'retry'}, 500);
   }
 }
@@ -85,8 +94,19 @@ async function confirm(db: PrismaClient, row: ProviderCheckoutRow | null, mustSe
 async function act(db: PrismaClient, provider: Kind, event: ProviderEvent) {
   const id = event.objectId;
   if (provider === 'stripe') {
+    if (event.type === 'checkout.session.async_payment_failed' && id?.startsWith('cs_')) {
+      // A slow method (a bank debit) that didn't go through. The session stays `complete` and unpaid for good, which reads
+      // like one still on its way: only this event says it is over. Re-read first: one that is paid stays paid.
+      const row = await byRef(db, 'stripe', id);
+      if (row?.status !== 'open') return;
+      const session = await getStripeCheckout(id);
+      if (!session.ok) throw new Error('session re-read failed');
+      if (session.data.status === 'paid') await confirm(db, row, true);
+      else if (session.data.ref === String(row.id)) await failProviderCheckout(db, row.id);
+      return;
+    }
     if (event.type.startsWith('checkout.session.') && id?.startsWith('cs_')) {
-      const settles = event.type === 'checkout.session.completed' || event.type.startsWith('checkout.session.async_payment_') || event.type === 'checkout.session.expired';
+      const settles = event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded' || event.type === 'checkout.session.expired';
       // A completed session paid by a slow method (a bank debit) is confirmed by its async event later.
       const paidNow = event.type !== 'checkout.session.completed' || event.object?.payment_status === 'paid';
       if (settles) await confirm(db, await byRef(db, 'stripe', id), paidNow);

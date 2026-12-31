@@ -99,10 +99,14 @@ describe.skipIf(!DATABASE_URL)('talk now and the waiting list (integration, real
       await on();
       const path = (await ask()).json.path as string;
       const id = (await mine()).requests[0].id;
-      // A second window of the same person waits once.
+      // Anybody can type an address: a second request never ends the one that waits.
+      expect(await ask({name: 'Not Maria'})).toMatchObject({status: 409, json: {error: 'try_again'}});
+      expect((await mine()).requests).toEqual([expect.objectContaining({id, name: 'Maria Lopez'})]);
+      expect(await pageOf(path)).toMatchObject({state: 'waiting'});
+      // Its page gone, the newer one waits; the older page never leads into the newer one's meeting.
+      await db.$executeRaw`UPDATE "connect_requests" SET "seen_at" = now() - interval '1 minute'`;
       const newer = (await ask({name: 'Maria L'})).json.path as string;
       expect((await mine()).requests).toHaveLength(1);
-      // Anybody can type an address: the older page never leads into the newer one's meeting.
       expect(newer).not.toBe(path);
       expect(await pageOf(path)).toMatchObject({state: 'nobody', joinPath: null});
       expect(await pageOf(newer)).toMatchObject({state: 'waiting'});

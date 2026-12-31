@@ -40,23 +40,37 @@ export async function openTimes(db: PrismaClient, a: LiveAppointment, from: stri
   return range.end <= range.start ? [] : slotsOf(a, await loadIntervals(db, a, range, 0, true), range, now);
 }
 
-/** Puts somebody on the list, or changes their days. False: the list is full. */
-export async function joinList(db: Pick<PrismaClient, '$queryRaw'>, e: {appointmentId: number; name: string; email: string; timezone: string; from: string; until: string; locale?: string | null}): Promise<number | null> {
+/**
+ * Puts somebody on the list. On it already: their account changes their days (`theirs`); for an address somebody typed the
+ * entry stays as it is, and the email says which days it has and how to leave. Null: the list is full.
+ */
+export async function joinList(
+  db: Pick<PrismaClient, '$queryRaw'>,
+  e: {appointmentId: number; name: string; email: string; timezone: string; from: string; until: string; locale?: string | null},
+  theirs: boolean
+): Promise<number | null> {
   const [row] = await db.$queryRaw<{id: number}[]>`
     INSERT INTO "waitlist_entries" AS w ("appointment_id", "name", "email", "timezone", "from_date", "until_date", "locale")
     SELECT ${e.appointmentId}, ${e.name}, ${e.email}, ${e.timezone}, ${e.from}::date, ${e.until}::date, ${e.locale ?? null}
     WHERE (SELECT count(*) FROM "waitlist_entries" x WHERE x."appointment_id" = ${e.appointmentId} AND x."email" <> ${e.email}) < ${L.people}
-    ON CONFLICT ("appointment_id", "email") DO UPDATE SET "name" = EXCLUDED."name", "timezone" = EXCLUDED."timezone", "from_date" = EXCLUDED."from_date", "until_date" = EXCLUDED."until_date", "locale" = EXCLUDED."locale"
+    ON CONFLICT ("appointment_id", "email") DO UPDATE SET
+      "name" = CASE WHEN ${theirs} THEN EXCLUDED."name" ELSE w."name" END,
+      "timezone" = CASE WHEN ${theirs} THEN EXCLUDED."timezone" ELSE w."timezone" END,
+      "from_date" = CASE WHEN ${theirs} THEN EXCLUDED."from_date" ELSE w."from_date" END,
+      "until_date" = CASE WHEN ${theirs} THEN EXCLUDED."until_date" ELSE w."until_date" END,
+      "locale" = CASE WHEN ${theirs} THEN EXCLUDED."locale" ELSE w."locale" END
     RETURNING "id"`;
   return row?.id ?? null;
 }
 
-/** "You are on the list", with their page: how somebody without an account sees or leaves it. The same days again: one email. */
-export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
+/** "You are on the list", with their page: how somebody without an account sees or leaves it. The same days again: one email. Other
+ * days than the entry has (`asked`; it was not changed): once a day more, saying the days it has. */
+export async function tellJoined(db: PrismaClient, id: number, asked?: {from: string; until: string}): Promise<void> {
   const e = await db.waitlistEntry.findUnique({where: {id}, include: {appointment: {select: {title: true, texts: true, replyTo: true}}}});
   const path = e && (await waitPath(id));
   if (!e || !path) return;
   const [from, until] = [dayText(e.fromDate), dayText(e.untilDate)];
+  const kept = asked && (asked.from !== from || asked.until !== until) ? `-kept-${dayText(new Date())}` : '';
   const settings = await loadBookingSettings(db);
   const language = bookingLanguage(e.locale, settings);
   const {t} = language;
@@ -69,7 +83,7 @@ export async function tellJoined(db: PrismaClient, id: number): Promise<void> {
     text: [t('mail.dear', {name: '{{name}}'}), from === until ? t('mail.waitDay', {title: '{{title}}', day: '{{from}}'}) : t('mail.wait', {title: '{{title}}', from: '{{from}}', until: '{{until}}'}), t('mail.wait.page')].join('\n\n'),
     path,
     // Asked again on the page in another language: that email goes too.
-    key: `waiting-joined-${id}-${from}-${until}${language.lang === SOURCE ? '' : `-${language.lang}`}`,
+    key: `waiting-joined-${id}-${from}-${until}${language.lang === SOURCE ? '' : `-${language.lang}`}${kept}`,
     template: {ref: from === until ? 'waiting-joined-day' : 'waiting-joined', variables: {name: e.name, title: titleIn(e.appointment, language.lang), from: say(e.fromDate), ...(from === until ? {} : {until: say(e.untilDate)})}},
   });
 }

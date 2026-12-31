@@ -611,6 +611,59 @@ describe.skipIf(!DATABASE_URL)('payments at the owner’s own provider (integrat
     expect(callsTo(STRIPE, 'GET').some(c => c.path === '/charges/ch_fake0000001')).toBe(true);
   });
 
+  it('Stripe: a slow payment that fails frees the time and is answered once; one that is paid after all stays paid', async () => {
+    await sellWith('stripe');
+    const start = async (hour: number) => {
+      expect((await book(member, {}, slot(hour))).status).toBe(201);
+      return {id: await lastBookingId(), ...(await db.providerCheckout.findFirstOrThrow({orderBy: {id: 'desc'}, select: {providerRef: true}}))};
+    };
+    const first = await start(10);
+    // Complete and not paid yet: how a bank debit looks until it is decided.
+    fake.stripeSessions.get(first.providerRef!)!.status = 'complete';
+    const waiting = await stripeEvent('checkout.session.completed', {id: first.providerRef, payment_status: 'unpaid'});
+    expect((await postWebhook('stripe', waiting.raw, waiting.headers)).status).toBe(200);
+    expect((await bookingOf(first.id)).status).toBe('PENDING_PAYMENT');
+    const failed = await stripeEvent('checkout.session.async_payment_failed', {id: first.providerRef, payment_status: 'unpaid'});
+    expect((await postWebhook('stripe', failed.raw, failed.headers)).status).toBe(200);
+    expect((await bookingOf(first.id)).status).toBe('CANCELLED');
+    expect(await db.providerCheckout.findFirstOrThrow({where: {providerRef: first.providerRef}, select: {status: true}})).toEqual({status: 'failed'});
+    const reads = callsTo(STRIPE, 'GET').length;
+    expect((await postWebhook('stripe', failed.raw, failed.headers)).status).toBe(200);
+    expect(callsTo(STRIPE, 'GET')).toHaveLength(reads);
+
+    const second = await start(12);
+    Object.assign(fake.stripeSessions.get(second.providerRef!)!, {status: 'complete', paid: true});
+    const wrong = await stripeEvent('checkout.session.async_payment_failed', {id: second.providerRef, payment_status: 'unpaid'});
+    expect((await postWebhook('stripe', wrong.raw, wrong.headers)).status).toBe(200);
+    expect((await bookingOf(second.id)).status).toBe('CONFIRMED');
+  });
+
+  it('an event is written down only once it is done: until then its retry runs it', async () => {
+    await sellWith('stripe');
+    expect((await book(member)).status).toBe(201);
+    const id = await lastBookingId();
+    const {providerRef} = await db.providerCheckout.findFirstOrThrow({select: {providerRef: true}});
+    Object.assign(fake.stripeSessions.get(providerRef!)!, {status: 'complete', paid: true});
+    const paid = await stripeEvent('checkout.session.completed', {id: providerRef, payment_status: 'paid'});
+    // What was written down at the moment the payment is read again: nothing, so a run cut off there is not lost.
+    const seen: number[] = [];
+    const outer = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      if (String(input instanceof Request ? input.url : input).includes('/checkout/sessions/')) seen.push(await db.providerEvent.count());
+      return outer(input, init);
+    };
+    try {
+      // The same event twice at once: confirmed once.
+      const both = await Promise.all([postWebhook('stripe', paid.raw, paid.headers), postWebhook('stripe', paid.raw, paid.headers)]);
+      expect(both.map(r => r.status)).toEqual([200, 200]);
+    } finally {
+      globalThis.fetch = outer;
+    }
+    expect(seen[0]).toBe(0);
+    expect(await bookingOf(id)).toMatchObject({status: 'CONFIRMED', needsRefund: false});
+    expect(await db.providerEvent.count()).toBe(1);
+  });
+
   it('webhooks: a bad, a stale or a missing signature is 400 and changes nothing; a good one is accepted cross-site with no CSRF token', async () => {
     await sellWith('stripe');
     expect((await book(member)).status).toBe(201);

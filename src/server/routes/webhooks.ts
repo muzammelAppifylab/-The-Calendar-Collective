@@ -278,7 +278,15 @@ export const webhookRoutes = new Hono()
       full || input.includeClient === false || (input.url === undefined && input.includeClient === undefined)
         ? {}
         : {OR: [...(input.includeClient ? [] : [{includeClient: false}]), {includeClient: true, ...(input.url === undefined ? {} : {url: input.url})}]};
-    const {count} = await db.webhookSubscription.updateMany({where: {id, kind: 'webhook', ...guard}, data});
+    const count = await db.$transaction(async tx => {
+      const [was] = await tx.$queryRaw<{include_client: boolean}[]>`SELECT "include_client" FROM "webhook_subscriptions" WHERE "id" = ${id} AND "kind" = 'webhook' FOR UPDATE`;
+      const saved = await tx.webhookSubscription.updateMany({where: {id, kind: 'webhook', ...guard}, data});
+      // Off: the messages not delivered yet were written with who booked, and would go to whatever address it has next.
+      if (saved.count && was?.include_client && input.includeClient === false) {
+        await tx.webhookDelivery.deleteMany({where: {subscriptionId: id, status: {in: ['pending', 'failed']}}});
+      }
+      return saved.count;
+    });
     if (!count) return (await db.webhookSubscription.count({where: {id, kind: 'webhook'}})) ? clientRefused(c) : notFound(c);
     const row = await db.webhookSubscription.findUniqueOrThrow({where: {id}, select});
     await audit(db, {

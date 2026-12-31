@@ -61,11 +61,17 @@ export const waitlistRoutes = new Hono()
     const {viewer} = c.var;
     c.header('Cache-Control', 'private, no-store');
     const input = c.req.valid('json');
-    const [over, a, settings] = await Promise.all([overLimit(c, db, {kind: 'book'}), loadBookableAppointment(db, input.appointment), loadBookingSettings(db)]);
+    const signedIn = viewer.id !== null && viewer.id !== undefined;
+    // A guest types any address, and each may get an email: so many an hour, whoever asks. A budget of its own, so
+    // waiting for a time never stops them booking the one that opens.
+    const [over, a, settings] = await Promise.all([
+      overLimit(c, db, {kind: 'book'}, ...(!signedIn && input.email ? [{kind: 'findEmail' as const, key: `waiting:${input.email}`}] : [])),
+      loadBookableAppointment(db, input.appointment),
+      loadBookingSettings(db),
+    ]);
     if (over) return tooMany(c);
     const t = answerIn(c, settings);
     if (!a || !waitOf(a)) return c.json(problem('not_found', t('err.noList')), 404);
-    const signedIn = viewer.id !== null && viewer.id !== undefined;
     if (!signedIn && !guestMayBook(a, settings)) return c.json(problem('sign_in_required', t('err.signInList')), 401);
     // An account's own address and name; a guest's as they type them.
     const email = signedIn ? normalizeEmail(viewer.email) : input.email;
@@ -79,10 +85,10 @@ export const waitlistRoutes = new Hono()
     if (await isBlocked(db, email)) return c.json(problem('not_allowed', t('err.blocked')), 403);
     const [free] = await openTimes(db, a, input.from, input.until);
     if (free) return c.json({...problem('times_free', t('err.timesFree')), start: free.start}, 409);
-    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until, locale: localeOf(c, settings)});
+    const id = await joinList(db, {appointmentId: a.id, name, email: email!, timezone: input.timezone, from: input.from, until: input.until, locale: localeOf(c, settings)}, signedIn);
     if (!id) return c.json(problem('list_full', t('err.listFull')), 409);
     if (signedIn) return c.json({path: await waitPath(id)}, 201);
-    background(c, tellJoined(db, id));
+    background(c, tellJoined(db, id, input));
     return c.json({path: null}, 201);
   })
 

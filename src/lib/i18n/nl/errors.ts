@@ -109,5 +109,5 @@ export const errors: Same<typeof source> = {
   'err.listFull': 'De wachtlijst is vol. Probeer het op een andere dag opnieuw.',
   'err.noCalls': 'Bellen is hier nu niet mogelijk.',
   'err.nobodyFree': 'Er is nu niemand beschikbaar. Kies in plaats daarvan een tijd.',
-  'err.twice': 'U hebt het twee keer tegelijk gevraagd. Klik nog eens op de knop.',
+  'err.twice': 'Dit adres wacht al op antwoord. Ga terug naar die pagina, of sluit die en probeer het over een minuut opnieuw.',
 };

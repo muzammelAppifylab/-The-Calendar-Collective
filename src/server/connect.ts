@@ -89,12 +89,15 @@ export async function setPresence(db: Pick<PrismaClient, '$executeRaw'>, hostId:
 }
 
 /**
- * Asks. An address that waits already (a second window, another service) waits once, for the newest: the older one stops, and
- * its page never leads into the newer one's meeting (nobody proved the address is theirs). Null: asked twice in this moment.
+ * Asks. An address waits once. One that waits already keeps its place while its page is open: anybody can type an address, so
+ * a new request never ends somebody else's. Their own account's (`theirs`), or one whose page is gone or whose time is over,
+ * makes way for the new one, and its page never leads into the newer one's meeting. Null: the address is waiting already.
  */
-export async function askNow(db: PrismaClient, r: {appointmentId: number; name: string; email: string; timezone: string; locale?: string | null}): Promise<number | null> {
+export async function askNow(db: PrismaClient, r: {appointmentId: number; name: string; email: string; timezone: string; locale?: string | null}, theirs: boolean): Promise<number | null> {
   return db.$transaction(async tx => {
-    await tx.connectRequest.updateMany({where: {email: r.email, status: 'waiting'}, data: {status: 'left'}});
+    await tx.$executeRaw`
+      UPDATE "connect_requests" SET "status" = 'left'
+      WHERE "email" = ${r.email} AND "status" = 'waiting' AND (${theirs} OR "created_at" <= ${WAITED} OR "seen_at" <= ${GONE})`;
     const [row] = await tx.$queryRaw<{id: number}[]>`
       INSERT INTO "connect_requests" ("appointment_id", "name", "email", "timezone", "locale") VALUES (${r.appointmentId}, ${r.name}, ${r.email}, ${r.timezone}, ${r.locale ?? null})
       ON CONFLICT ("email") WHERE "status" = 'waiting' DO NOTHING RETURNING "id"`;
