@@ -88,15 +88,17 @@ function StaffOverview() {
       done: viewer?.emailVerified,
       icon: 'mail',
     },
-    {
+  ];
+  // The owner signs in through the platform: there is no two-step sign-in to turn on here (account.tsx).
+  if (viewer && !viewer.platformOwner)
+    steps.push({
       label: 'Turn on two-step sign-in',
       detail: 'A code from your phone, so a password alone is not enough.',
       done: twoFactor.data?.enabled,
       waiting: twoFactor.isPending,
       to: '/account',
       icon: 'lock',
-    },
-  ];
+    });
   if (abilities?.manageUsers)
     steps.push({
       label: 'Give someone else admin access',

@@ -250,7 +250,7 @@ export function BookingEmails({appointment, onAppointment, emailing, onComeBack}
           </span>
         ) : row.kind === 'unfinished' ? (
           <span className="booking-email">
-            <span className="muted">Client:</span> {`A link to go on, ${settings?.unfinishedHours ?? 24} hours later. Only to signed-in clients who ticked “${UNFINISHED_WORDING}”`}
+            <span className="muted">Client:</span> {`A link to go on, ${settings?.unfinishedHours === 1 ? '1 hour' : `${settings?.unfinishedHours ?? 24} hours`} later. Only to signed-in clients who ticked “${UNFINISHED_WORDING}”`}
           </span>
         ) : (
           <span className="booking-email">

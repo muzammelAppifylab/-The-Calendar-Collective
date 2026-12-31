@@ -1,6 +1,9 @@
+import {useIsFetching, useQueryClient} from '@tanstack/react-query';
 import {Link} from '@tanstack/react-router';
 import type {ReactNode} from 'react';
 
+import {ApiError} from '../api';
+import {Button} from './button';
 import {Icon, type IconName} from './icon';
 
 /**
@@ -316,10 +319,29 @@ export function Notice({
   );
 }
 
-/** A failed read or action, in words, next to what failed. */
+/** Worth asking again: the server's own trouble, too many requests, or no answer at all; not "no access" or "not found". */
+const passing = (error: Error) => !(error instanceof ApiError) || error.status >= 500 || error.status === 429;
+
+/**
+ * A failed read or action, in words, next to what failed. A failed READ also gets "Try again": it asks once more for
+ * everything on the screen that failed (one press, however many parts did). A failed action has its own button.
+ */
 export function ErrorNote({error, title}: {error: Error; title?: ReactNode}) {
+  const queryClient = useQueryClient();
+  const isThis = {predicate: (query: {state: {error: unknown}}) => query.state.error === error};
+  const trying = useIsFetching(isThis) > 0;
+  const again = passing(error) && queryClient.getQueryCache().findAll(isThis).length > 0;
   return (
-    <Notice tone="danger" title={title}>
+    <Notice
+      tone="danger"
+      title={title}
+      action={
+        again && (
+          <Button variant="secondary" size="sm" icon="refresh" pending={trying} pendingLabel="Trying…" onClick={() => void queryClient.refetchQueries({type: 'active', predicate: query => query.state.status === 'error'})}>
+            Try again
+          </Button>
+        )
+      }>
       {error.message}
     </Notice>
   );

@@ -1346,6 +1346,19 @@ main.app-gate {
   text-align: center;
 }
 
+.bar-chart-labels span {
+  display: grid;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+/* A phone has no room for every day's name: every second one is enough to read the chart. */
+@media (max-width: 640px) {
+  .bar-chart-labels:has(span:nth-child(8)) span:nth-child(even) {
+    visibility: hidden;
+  }
+}
+
 .progress {
   display: block;
   width: 100%;

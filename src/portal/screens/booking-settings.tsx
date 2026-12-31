@@ -14,29 +14,13 @@ import {ClientLanguages} from './client-languages';
 import {OtherLanguages} from './other-languages';
 import {RatingSettings} from './ratings';
 import {WeekStartSetting} from './week-start';
-import {Button, Card, EmptyState, ErrorNote, Field, LoadingBlock, RadioCards, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
+import {Button, Card, ErrorNote, Field, LoadingBlock, RadioCards, ReadOnlyFields, Switch, useForm, useToast} from '../ui';
 
 /**
  * The parts of Settings (`settings.tsx`) kept in the booking settings: how clients reach the business, the rules for who may
  * book, and the look and words of the booking pages. A switch or a choice applies at once (PUT /site-api/booking-settings);
  * what is typed has its own Save.
  */
-function LoadFailed() {
-  const settings = useQuery(bookingSettingsQuery);
-  return (
-    <EmptyState
-      icon="alert"
-      title="The settings could not load"
-      action={
-        <Button variant="secondary" icon="refresh" onClick={() => void settings.refetch()} pending={settings.isFetching} pendingLabel="Trying…">
-          Try again
-        </Button>
-      }>
-      {settings.error?.message}
-    </EmptyState>
-  );
-}
-
 const useOwnerSettings = (readOnly: boolean) => useQuery({...ownerSettingsQuery, enabled: !readOnly});
 
 /** Settings › Contact. */
@@ -45,7 +29,7 @@ export function ContactSettings({readOnly}: {readOnly: boolean}) {
   const settings = useQuery(bookingSettingsQuery);
   const owner = useOwnerSettings(readOnly);
   if (settings.isPending) return <LoadingBlock rows={6} />;
-  if (!settings.data) return <LoadFailed />;
+  if (!settings.data) return <ErrorNote error={settings.error} title="The settings could not load" />;
   return (
     <>
       <Card title="How clients reach you" description="Shown on your booking pages and at the end of booking emails. Replies to those emails go to this address.">
@@ -103,7 +87,7 @@ export function BookingRules({readOnly}: {readOnly: boolean}) {
   });
   const saved = {...settings.data?.settings, ...(save.isPending ? save.variables : {})};
   if (settings.isPending) return <LoadingBlock rows={6} />;
-  if (!settings.data) return <LoadFailed />;
+  if (!settings.data) return <ErrorNote error={settings.error} title="The settings could not load" />;
   return (
     <>
       <Card title="Who can book" description="A service can still ask its own clients to sign in: under Before it is booked, when you edit it.">
@@ -151,7 +135,7 @@ export function BookingRules({readOnly}: {readOnly: boolean}) {
 export function LookAndWords({readOnly}: {readOnly: boolean}) {
   const settings = useQuery(bookingSettingsQuery);
   if (settings.isPending) return <LoadingBlock rows={6} />;
-  if (!settings.data) return <LoadFailed />;
+  if (!settings.data) return <ErrorNote error={settings.error} title="The settings could not load" />;
   const now = settings.data.settings;
   return (
     <>

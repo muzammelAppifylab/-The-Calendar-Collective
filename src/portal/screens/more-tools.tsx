@@ -9,7 +9,8 @@ import {Card, ErrorNote, LoadingBlock, Switch, useToast} from '../ui';
 export function MoreTools({readOnly}: {readOnly: boolean}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const extras = useQuery(extrasQuery);
+  // Settings reads this too and shows its own loading: asking again on mount would send the two round in a circle.
+  const extras = useQuery({...extrasQuery, retryOnMount: false});
   const save = useMutation({
     mutationFn: ({name, on}: {name: Extra; on: boolean}) => bookingApi.setExtra(name, on),
     onSuccess: (data, {name, on}) => {

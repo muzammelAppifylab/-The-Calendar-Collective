@@ -585,7 +585,19 @@ function WebhooksPanel({readOnly, frame}: {readOnly: boolean; frame: (children: 
           <Card
             flush
             title="Receivers"
-            description={full ? `At most ${max} webhooks. Delete one to add another.` : 'Each request carries webhook-id, webhook-timestamp and webhook-signature headers. docs/API.md shows how to check them.'}>
+            description={
+              full ? (
+                `At most ${max} webhooks. Delete one to add another.`
+              ) : (
+                <>
+                  Each request is signed the{' '}
+                  <a href="https://www.standardwebhooks.com" target="_blank" rel="noopener noreferrer">
+                    Standard Webhooks
+                  </a>{' '}
+                  way, so your developer can check it came from this site.
+                </>
+              )
+            }>
             <DataTable
               caption="Webhooks"
               columns={columns}
