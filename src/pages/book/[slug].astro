@@ -113,6 +113,8 @@ if (appointment && !appointment.free) {
 }
 const paid = Boolean(appointment && !appointment.free);
 const signedIn = viewer.state === 'user';
+// Back from a payment that was declined or left (`cancelPath`; a paid one goes to `/thanks/`).
+const notPaid = paid && Astro.url.searchParams.has('checkout');
 const backPath = `/book/${encodeURIComponent(slug)}/`;
 const loginHref = `/account/login/?next=${encodeURIComponent(backPath)}`;
 const registerHref = `/account/register/?next=${encodeURIComponent(backPath)}`;
@@ -143,6 +145,11 @@ const tag = appointment && typeof appointment.tag === 'number' && appointment.ta
           </a>
         )}
         {paid && <TestModeBadge t={t} />}
+        {notPaid && (
+          <p class="notice notice-error" role="alert" data-not-paid>
+            {t('pay.notDone')}
+          </p>
+        )}
         {appointment.bannerUrl && <img class="bk-banner" src={appointment.bannerUrl} alt="" width="1600" height="400" decoding="async" fetchpriority="high" data-banner />}
         <div
           class:list={['booking-shell', 'book-panel', tag]}

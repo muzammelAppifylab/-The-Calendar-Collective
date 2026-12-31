@@ -187,6 +187,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'Home',
   'page.backHome': 'Torna alla home',
   'link.using': 'Sta prenotando con un link monouso.',
+  'pay.notDone': 'Il pagamento non è andato a buon fine, quindi non c’è ancora nessuna prenotazione. Scelga un orario e riprovi.',
   'noscript.book': 'Attivi JavaScript per vedere gli orari liberi e prenotare.',
   'noscript.link': 'Attivi JavaScript per aprire questo link e prenotare.',
   'gate.title': 'Apertura del link',

@@ -186,6 +186,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'Home',
   'page.backHome': 'Terug naar home',
   'link.using': 'U boekt via een eenmalige link.',
+  'pay.notDone': 'De betaling is niet gelukt, dus er is nog niets geboekt. Kies een tijd en probeer het opnieuw.',
   'noscript.book': 'Zet JavaScript aan om de vrije tijden te zien en te boeken.',
   'noscript.link': 'Zet JavaScript aan om deze link te openen en te boeken.',
   'gate.title': 'Uw link wordt geopend',

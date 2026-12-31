@@ -186,6 +186,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'Startseite',
   'page.backHome': 'Zur Startseite',
   'link.using': 'Sie buchen über einen Einmal-Link.',
+  'pay.notDone': 'Die Zahlung ist fehlgeschlagen, daher ist noch nichts gebucht. Bitte wählen Sie eine Zeit und versuchen Sie es erneut.',
   'noscript.book': 'Aktivieren Sie JavaScript, um freie Zeiten zu sehen und zu buchen.',
   'noscript.link': 'Aktivieren Sie JavaScript, um diesen Link zu öffnen und zu buchen.',
   'gate.title': 'Ihr Link wird geöffnet',

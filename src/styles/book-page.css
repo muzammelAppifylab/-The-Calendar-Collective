@@ -1958,8 +1958,9 @@ section + section > .bk-step-title {
 
 /* The way back to every service, above the panel. */
 .bk-services {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  width: fit-content;
   gap: var(--space-1);
   min-height: 44px;
   color: var(--muted);

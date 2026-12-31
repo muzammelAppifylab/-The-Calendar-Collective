@@ -187,6 +187,7 @@ export const pages: Same<typeof source> = {
   'page.home': 'Início',
   'page.backHome': 'Voltar ao início',
   'link.using': 'Você está agendando com um link de uso único.',
+  'pay.notDone': 'O pagamento não foi concluído, então nada foi agendado ainda. Escolha um horário e tente de novo.',
   'noscript.book': 'Ative o JavaScript para ver os horários livres e agendar.',
   'noscript.link': 'Ative o JavaScript para abrir este link e agendar.',
   'gate.title': 'Abrindo seu link',
