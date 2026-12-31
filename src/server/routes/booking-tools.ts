@@ -47,6 +47,7 @@ import {
  *
  *   GET  /by-token/:token/slots, /mine/:id/slots     free times to move one's own booking to
  *   PUT  /by-token/:token/guests, /mine/:id/guests   {guests} the client changes who they bring
+ *   GET  /mine/:id/guests/links                      each guest's own links again
  *   POST /admin/:id/ask-move                         {message?} ask the client to choose a new time
  *   POST /admin/:id/guests                           {add, remove} staff change the guests (by their place)
  *   POST /admin/:id/guests/:position/no-show         {missed}
@@ -185,6 +186,15 @@ export const bookingToolRoutes = new Hono()
     if (!id) return c.json(problem('not_found', NO_BOOKING), 404);
     const me = c.var.viewer.id!;
     return editMine(c, c.var.db, {id, userId: me}, c.req.valid('json').guests, NO_BOOKING, me);
+  })
+  // The same links as after a change, whenever the client needs them again.
+  .get('/mine/:id/guests/links', withViewer, requireAuth, refuseDemo, withDb, async c => {
+    const id = idOf(c.req.param('id'));
+    c.header('Cache-Control', 'private, no-store');
+    const row = id ? await c.var.db.booking.findFirst({where: {id, userId: c.var.viewer.id!}, select: {id: true, status: true, endsAt: true, erasedAt: true}}) : null;
+    if (!row) return c.json(problem('not_found', NO_BOOKING), 404);
+    if (row.status !== 'CONFIRMED' || row.erasedAt || row.endsAt.getTime() <= Date.now()) return c.json({guests: []});
+    return c.json({guests: await guestLinks(c.var.db, row.id)});
   })
 
   // The booking stays as it is until the client chooses: their link lets them, even past the cutoff.

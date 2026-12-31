@@ -82,6 +82,11 @@
   margin: 0;
 }
 
+.guest-links h3 {
+  margin: var(--space-4) 0 0;
+  font-size: 1rem;
+}
+
 .guest-links-actions {
   display: flex;
   flex-wrap: wrap;
@@ -91,12 +96,17 @@
 .guest-add {
   display: flex;
   flex-wrap: wrap;
-  align-items: end;
+  align-items: start;
   gap: var(--space-2);
 }
 
 .guest-add .field {
   flex: 1 1 14rem;
+}
+
+/* Beside the box, under its label: an error below the box doesn't move it. */
+.guest-add > .button {
+  margin-top: calc(0.875rem * 1.6 + 0.45rem);
 }
 
 .agenda-rows > .bk-together {

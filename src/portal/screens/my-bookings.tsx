@@ -163,8 +163,8 @@ export function MyBookings() {
                 )}
                 {b.moveAsked && <Badge tone="warning">The host asks for a new time</Badge>}
                 {b.canEditGuests && (
-                  <Button variant="secondary" size="sm" onClick={() => setGuestsOf(b)} aria-label={`Guests of ${b.appointment.title}`}>
-                    Guests
+                  <Button variant="secondary" size="sm" onClick={() => setGuestsOf(b)} aria-label={`${b.guests.length ? 'Guests' : 'Add guests'}: ${b.appointment.title}`}>
+                    {b.guests.length ? `Guests (${b.guests.length})` : 'Add guests'}
                   </Button>
                 )}
                 {b.canMove && (

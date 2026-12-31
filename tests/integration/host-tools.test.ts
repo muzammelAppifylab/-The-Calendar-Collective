@@ -378,6 +378,20 @@ describe.skipIf(!DATABASE_URL)('host tools (integration, real Postgres)', () => 
       expect((await visitor().get(`/site-api/bookings/admin/${id}/guests/links`)).status).toBe(401);
     });
 
+    it('the client finds each guest’s links again later, the same ones; only their own booking’s', async () => {
+      await make();
+      const id = await booked({guests: ['ann@example.test']}, member);
+      const path = `/site-api/bookings/mine/${id}/guests/links`;
+      const saved = await member.request('PUT', `/site-api/bookings/mine/${id}/guests`, {guests: ['ann@example.test', 'cy@example.test']});
+      const later = await member.get(path);
+      expect(later.json.guests).toEqual(saved.json.guests);
+      expect((later.json.guests as {calendarUrl: string}[]).map(g => Boolean(g.calendarUrl))).toEqual([true, true]);
+      expect((await sara.get(path)).status).toBe(404);
+      expect((await visitor().get(path)).status).toBe(401);
+      expect((await member.request('POST', `/site-api/bookings/mine/${id}/cancel`, {})).status).toBe(200);
+      expect((await member.get(path)).json.guests).toEqual([]);
+    });
+
     it('two changes at once: one is refused, never a mix; none where the service takes no guests', async () => {
       const a = await make();
       const id = await booked({guests: ['ann@example.test']});
