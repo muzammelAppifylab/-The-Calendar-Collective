@@ -163,66 +163,104 @@ export function WhoCame({booking: b, canManage, onClient}: {booking: BookingAdmi
   );
 }
 
-/** The signed-in client changes who they bring to their own booking. */
+/** The signed-in client: who comes along to their own booking, and the link to send each one. A change is saved at once. */
 export function MyGuests({booking: b, onClose}: {booking: MyBooking; onClose: () => void}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [text, setText] = useState(b.guests.join('\n'));
+  const [email, setEmail] = useState('');
   const [error, setError] = useState<string>();
-  const [links, setLinks] = useState<GuestLink[] | null>(null);
+  const linksKey = ['my-guest-links', b.id];
+  const links = useQuery({queryKey: linksKey, queryFn: () => bookingApi.myGuestLinks(b.id), enabled: b.guests.length > 0, staleTime: 0, gcTime: 0});
+  const guests: Pick<GuestLink, 'email' | 'calendarUrl' | 'joinUrl'>[] = links.data?.guests ?? b.guests.map(address => ({email: address, calendarUrl: null, joinUrl: null}));
   const save = useMutation({
-    mutationFn: (guests: string[]) => bookingApi.saveMyGuests(b.id, guests),
-    onSuccess: answer => {
-      setLinks(answer.guests);
-      setText(answer.guests.map(g => g.email).join('\n'));
-      toast.success('Saved.');
+    mutationFn: ({list}: {list: string[]; added: boolean}) => bookingApi.saveMyGuests(b.id, list),
+    onSuccess: (answer, {added}) => {
+      queryClient.setQueryData(linksKey, answer);
+      if (added) setEmail('');
+      toast.success(added ? 'Added. Now send them their link.' : 'Removed.');
       return queryClient.invalidateQueries({queryKey: ['my-bookings']});
     },
     onError: failure => setError(serverMessage(failure, ['guests'])),
   });
+  const copy = async (url: string, what: string) => ((await copyText(url)) ? toast.success(`${what} copied. Send it to them.`) : toast.danger('Copy did not work.'));
+  const busy = save.isPending || links.isFetching;
   return (
     <Drawer
       open
       onClose={onClose}
       dismissible={!save.isPending}
-      title="Your guests"
+      unsaved={email.trim() !== ''}
+      title="Bring someone with you"
       description={`${b.appointment.title}, ${formatWhen(b.startsAt)}`}
       onSubmit={event => {
         event.preventDefault();
-        const guests = [...new Set(text.split(/[\s,;]+/).filter(Boolean))];
-        if (guests.length > L.guests) return setError(`Add at most ${L.guests} guests.`);
-        const wrong = guests.find(g => !ANSWER_EMAIL_RE.test(g));
-        if (wrong) return setError(`“${wrong.slice(0, 60)}” is not an email address.`);
+        const address = email.trim().toLowerCase();
+        if (!ANSWER_EMAIL_RE.test(address)) return setError('Enter one email address, like name@example.com.');
+        if (guests.some(g => g.email === address)) return setError('They are on the list already.');
         setError(undefined);
-        save.mutate(guests);
+        save.mutate({list: [...guests.map(g => g.email), address], added: true});
       }}
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
-            Close
-          </Button>
-          <Button type="submit" pending={save.isPending} pendingLabel="Saving…">
-            Save guests
-          </Button>
-        </>
+        <Button variant="secondary" onClick={onClose} disabled={save.isPending}>
+          Close
+        </Button>
       }>
       <div className="form-stack">
-        <Field id="my-guests" label="Email addresses" error={error} hint={`One per line, at most ${L.guests}. Leave it empty for nobody.`}>
-          <textarea
-            id="my-guests"
-            rows={5}
-            spellCheck={false}
-            value={text}
-            onChange={event => {
-              setText(event.target.value);
-              if (error) setError(undefined);
-            }}
-            aria-invalid={error ? true : undefined}
-            aria-describedby={error ? 'my-guests-error' : 'my-guests-hint'}
-          />
-        </Field>
+        <p className="muted">Is a friend or colleague coming too? Add their email, then copy their link and send it to them. It puts the meeting in their calendar. We don’t email them, and they can’t change your booking.</p>
+        {guests.length < L.guests ? (
+          <div className="guest-add">
+            <Field id="my-guest" label="Their email" error={error}>
+              <input
+                id="my-guest"
+                type="email"
+                autoComplete="off"
+                maxLength={L.email}
+                placeholder="name@example.com"
+                value={email}
+                onChange={event => {
+                  setEmail(event.target.value);
+                  if (error) setError(undefined);
+                }}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? 'my-guest-error' : undefined}
+              />
+            </Field>
+            <Button type="submit" pending={save.isPending && save.variables.added} pendingLabel="Adding…" disabled={busy}>
+              Add
+            </Button>
+          </div>
+        ) : (
+          <p className="muted">{`That is everybody: a booking takes at most ${L.guests} people more.`}</p>
+        )}
         {save.error && !error && <ErrorNote error={save.error} />}
-        {links && <GuestLinks links={links} />}
+        {links.error && <ErrorNote error={links.error} />}
+        {guests.length > 0 && (
+          <section className="guest-links" aria-label="Coming with you">
+            <h3>Coming with you</h3>
+            <ul>
+              {guests.map(g => (
+                <li key={g.email}>
+                  <span className="answer-text">{g.email}</span>
+                  <span className="guest-links-actions">
+                    {g.calendarUrl && (
+                      <Button variant="secondary" size="sm" icon="copy" onClick={() => void copy(g.calendarUrl!, 'Calendar link')} aria-label={`Copy the calendar link for ${g.email}`}>
+                        Copy calendar link
+                      </Button>
+                    )}
+                    {g.joinUrl && (
+                      <Button variant="secondary" size="sm" icon="copy" onClick={() => void copy(g.joinUrl!, 'Joining link')} aria-label={`Copy the joining link for ${g.email}`}>
+                        Copy joining link
+                      </Button>
+                    )}
+                    <Button variant="ghost" size="sm" icon="x" disabled={busy} onClick={() => save.mutate({list: guests.filter(o => o.email !== g.email).map(o => o.email), added: false})} aria-label={`Remove ${g.email}`}>
+                      Remove
+                    </Button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
     </Drawer>
   );

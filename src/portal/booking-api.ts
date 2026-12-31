@@ -344,6 +344,8 @@ export const bookingApi = {
   moveMyBooking: (id: number, body: {start: string; timezone: string}) => read<{booking: unknown}>(siteFetch(`${BASE}/bookings/mine/${id}/reschedule`, json('POST', body))),
   /** The times my own booking can move to (its own time isn't in its way). */
   mySlots: (id: number, days: SlotDays) => read<SlotsAnswer>(siteFetch(`${BASE}/bookings/mine/${id}/slots${qs(days)}`)),
+  /** Each guest's own links again, to copy later. */
+  myGuestLinks: (id: number) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/mine/${id}/guests/links`)),
   saveMyGuests: (id: number, guests: string[]) => read<{guests: GuestLink[]}>(siteFetch(`${BASE}/bookings/mine/${id}/guests`, json('PUT', {guests}))),
   /** The times the public booking page offers; `token`: opened with a single-use link. */
   publicSlots: (slug: string, days: SlotDays, duration: number, token: string | null) =>

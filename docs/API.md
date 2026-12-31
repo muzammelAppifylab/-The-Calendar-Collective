@@ -494,6 +494,7 @@ The dashboard's **Your bookings** screen (`/dashboard/my-bookings`, every signed
 | `GET /site-api/bookings/mine/:id/join` | signed in, own booking | `{url, expiresAt}`: a fresh link into its meeting; the same answers and errors as `by-token/:token/join`; 404 not mine |
 | `POST /site-api/bookings/mine/:id/cancel` | signed in, own booking | body `{reason?}` (≤ 500); `{booking: BookingView}`; 404 not mine, 409 `too_late` (the appointment's cutoff; an unpaid hold can be let go at any time), 422 |
 | `GET /site-api/bookings/mine/:id/slots`, `PUT /site-api/bookings/mine/:id/guests` | signed in, own booking | as `by-token/:token/slots` and `by-token/:token/guests`; 404 not mine |
+| `GET /site-api/bookings/mine/:id/guests/links` | signed in, own booking | `{guests: GuestLink[]}`: each guest's own link again; empty once it is over or cancelled; 404 not mine |
 | `POST /site-api/bookings/mine/:id/reschedule` | signed in, own booking | body `{start, timezone?}`; the same rules, answers and errors as `by-token/:token/reschedule`; 404 not mine |
 
 `MyBooking` = `{id, status, startsAt, endsAt, timezone, appointment: {slug, title, durationMin},
