@@ -343,6 +343,33 @@ describe.skipIf(!DATABASE_URL)('outgoing webhooks (integration, real Postgres)',
     expect((await owner.post('/site-api/webhooks/slack/test')).status).toBe(409);
   });
 
+  it('Slack answers too late: it may have the message, so it isn’t sent again; not reached at all, it is', async () => {
+    env[SLACK_SECRET] = 'https://hooks.slack.com/services/T000/B000/s3cr3t';
+    await owner.request('PUT', '/site-api/webhooks/slack', {on: true});
+    const again = async () => {
+      await db.$executeRaw`UPDATE "webhook_deliveries" SET "next_at" = now() - interval '1 second' WHERE "status" = 'pending'`;
+      await drainWebhooks(db);
+    };
+    answer = () => {
+      throw Object.assign(new Error('The operation was aborted due to timeout'), {name: 'TimeoutError'});
+    };
+    await book();
+    answer = () => new Response('ok');
+    await again();
+    expect(posts).toHaveLength(1);
+    expect(await deliveries()).toMatchObject([{status: 'failed', attempts: 1, lastError: 'timeout'}]);
+
+    answer = () => {
+      throw new TypeError('fetch failed');
+    };
+    await book('second@example.test', 15);
+    answer = () => new Response('ok');
+    await again();
+    await again();
+    expect(posts).toHaveLength(3);
+    expect((await deliveries()).at(-1)).toMatchObject({status: 'delivered', attempts: 2});
+  });
+
   it('only the events a subscription asked for; an off one gets nothing; a no-show is announced', async () => {
     await subscribe(owner, {events: ['booking.no_show']});
     const off = await subscribe(owner, {url: 'https://off.example.com/x'});

@@ -889,7 +889,8 @@ one email. Turn it back on here once the receiver works; deliveries are kept 30 
 December 10:00, with Sam` (the service's own time zone; never who the client is). Off by default. The link is Slack's
 [incoming webhook](https://docs.slack.dev/messaging/sending-messages-using-incoming-webhooks/): a secret, so it is the site
 secret `SLACK_WEBHOOK_URL`, never in the database or an answer. Only `https://hooks.slack.com/…` is ever called. Same queue,
-retries and turning off as above (`src/server/webhooks/slack.ts`); it isn't one of the 20 webhooks.
+retries and turning off as above (`src/server/webhooks/slack.ts`), but a line Slack takes over 5 s to answer isn't sent again:
+it is most likely in the channel already. It isn't one of the 20 webhooks.
 
 ## Host pages (`site:host_profile:manage`, or `_own` for their own)
 

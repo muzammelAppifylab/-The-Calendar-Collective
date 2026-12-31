@@ -596,7 +596,7 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   }
   // The meeting first (a skipped one changes what the emails say). A platform that isn't answering
   // doesn't hold the emails up: they link to the join page, which finds the meeting once it is made;
-  // the row is tried again for the meeting afterwards.
+  // the row is tried again for the meeting afterwards. The same for Google Calendar, below.
   let later: unknown = null;
   try {
     await meetingStep(db, requestUrl, loaded);
@@ -608,7 +608,11 @@ export async function runBookingEffects(db: PrismaClient, requestUrl: string | U
   // Its webhook event, queued (database only; the run posts it after the outbox, `drainWebhooks`).
   await webhookStep(db, loaded);
   await sendBookingNotices(db, loaded);
-  await calendarStep(db, loaded);
+  try {
+    await calendarStep(db, loaded);
+  } catch (error) {
+    later ??= error;
+  }
   // Chosen in a meeting poll: the people who answered it are its guests, whom no booking email reaches (polls.ts).
   if (b.appointment.oneOff) await tellVoters(db, b.id);
   // Its time may be free now, or somebody who waited has their time (waitlist.ts).

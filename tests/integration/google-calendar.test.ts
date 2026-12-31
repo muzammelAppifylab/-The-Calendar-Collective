@@ -245,6 +245,27 @@ describe.skipIf(!DATABASE_URL)('Google Calendar (integration, real Postgres)', (
     expect(await db.bookingFxQueue.count()).toBe(1);
   });
 
+  it('Google away: who waits for a time still hears at once that it is free, and once only', async () => {
+    const day = slot(10).slice(0, 10);
+    await db.appointment.updateMany({data: {waitMin: 15}});
+    await db.weeklyHours.updateMany({data: {startMin: 600, endMin: 660}});
+    await connect(ana);
+    expect((await book(10)).status).toBe(201);
+    const wait = await new Browser(app, '198.51.100.200').post('/site-api/waiting-list', {appointment: 'haircut', name: 'Wanda', email: 'wanda@example.test', timezone: 'UTC', from: day, until: day});
+    expect(wait.status, JSON.stringify(wait.json)).toBe(201);
+    const told = () => emails.filter(e => e.to === 'wanda@example.test' && e.subject?.startsWith('A time opened')).length;
+    google = 'down';
+    const {id} = await db.booking.findFirstOrThrow({select: {id: true}});
+    expect((await ana.post(`/site-api/bookings/admin/${id}/cancel`, {})).status).toBe(200);
+    expect(told()).toBe(1);
+    // The event is still to be taken out.
+    expect(await db.bookingFxQueue.count()).toBe(1);
+    google = 'up';
+    await db.$executeRaw`UPDATE "booking_fx_queue" SET "next_at" = now()`;
+    await kickEffects(null);
+    expect([inAna().length, await db.bookingFxQueue.count(), told()]).toEqual([0, 0, 1]);
+  });
+
   it('no longer shared: the host is told, what it blocked stays, and sharing it again clears it', async () => {
     theirs('d1', slot(10), slot(11));
     await connect(ana);

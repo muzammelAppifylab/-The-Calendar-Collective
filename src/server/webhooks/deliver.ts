@@ -32,8 +32,8 @@ import {webhookUrlProblem} from './url';
  * Payloads hold ids, times and the appointment, never a token, an address, a phone number or a name; the client's own only in
  * a webhook whose owner ticked it (`include_client`). Erasing a client deletes the deliveries of their bookings (erase.ts).
  *
- * The Slack notices (`slack.ts`) are one more row of the same table (`kind = 'slack'`): the same queue, retries and turning off,
- * another message, and the site's own secret as its address.
+ * The Slack notices (`slack.ts`) are one more row of the same table (`kind = 'slack'`): the same queue, retries (but not after a
+ * timeout: it may be in the channel already) and turning off, another message, and the site's own secret as its address.
  */
 
 /** Tests swap `fetch` (no real outbound call in a test). */
@@ -482,7 +482,8 @@ export async function drainWebhooks(db: PrismaClient, opts: WebhookDrainOptions 
           note(row.subscription_id, 'gone');
           out.settled++;
         } else {
-          const last = attempts >= WEBHOOK_MAX_ATTEMPTS || r.error === 'refused_url';
+          // Slack that answers too late has most likely taken it, and can't know a repeat (a receiver knows `webhook-id`).
+          const last = attempts >= WEBHOOK_MAX_ATTEMPTS || r.error === 'refused_url' || (row.kind === 'slack' && r.error === 'timeout');
           settled.push({id: row.id, status: last ? 'failed' : 'retry', code: r.status, error: r.error});
           note(row.subscription_id, 'fail');
           if (last) out.settled++;
