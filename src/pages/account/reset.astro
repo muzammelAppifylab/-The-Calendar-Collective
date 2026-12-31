@@ -44,7 +44,7 @@ const {site, viewer} = await staticContext(Astro.request);
 </Base>
 
 <script>
-  import {replaceWithMessage, takeToken} from '../../lib/account';
+  import {isDeadLink, replaceWithMessage, takeToken} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {bindPasswordChecks, bindPasswordReveal} from '../../lib/password-checks';
   import {passwordMeetsRules} from '../../lib/rules';
@@ -75,9 +75,11 @@ const {site, viewer} = await staticContext(Astro.request);
       },
       pendingLabel: 'Saving…',
       async submit(values) {
-        const {result} = await postJson(siteFetch, '/site-api/auth/reset-password', {token, password: values.password});
+        const {result, data} = await postJson(siteFetch, '/site-api/auth/reset-password', {token, password: values.password});
         if (result.ok) {
           replaceWithMessage(form, result.message ?? 'Your password is changed.', {href: '/account/login/', text: 'Sign in'});
+        } else if (isDeadLink(data)) {
+          replaceWithMessage(form, 'This link has expired or was already used.', {href: '/account/forgot/', text: 'Get a new link'}, true);
         }
         return result;
       },

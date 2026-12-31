@@ -546,6 +546,7 @@ const withHost = cut(t('done.with', {host: SLOT}));
       }
       cancelBox!.hidden = true;
       actions?.remove();
+      q('[data-manage-calendar]')?.remove();
       q('[data-to-pay]')?.remove();
       q<HTMLElement>('[data-manage-policy]')?.remove();
       q<HTMLElement>('[data-reschedule]')?.remove();
@@ -554,6 +555,8 @@ const withHost = cut(t('done.with', {host: SLOT}));
       const badge = q<HTMLElement>('[data-status-badge]');
       if (badge) {
         badge.dataset.status = 'cancelled';
+        // The tick was for "Confirmed".
+        badge.querySelector('svg')?.remove();
         const text = badge.querySelector('[data-status-text]');
         if (text) text.textContent = t(root.dataset.request ? 'manage.takenBack' : 'status.CANCELLED');
       }

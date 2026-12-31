@@ -2517,7 +2517,8 @@ hr {
   border: 1px solid var(--line);
 }
 
-.notice-ok .button {
+.notice-ok .button,
+.notice-error .button {
   margin-top: 0.75rem;
 }
 

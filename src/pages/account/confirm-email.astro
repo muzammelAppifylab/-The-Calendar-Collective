@@ -27,7 +27,7 @@ const {site, viewer} = await staticContext(Astro.request);
 </Base>
 
 <script>
-  import {replaceWithMessage, takeToken} from '../../lib/account';
+  import {isDeadLink, replaceWithMessage, takeToken} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {siteFetch} from '../../platform/browser';
 
@@ -45,9 +45,11 @@ const {site, viewer} = await staticContext(Astro.request);
       rules: {},
       pendingLabel: 'Confirming…',
       async submit() {
-        const {result} = await postJson(siteFetch, '/site-api/auth/email/confirm', {token});
+        const {result, data} = await postJson(siteFetch, '/site-api/auth/email/confirm', {token});
         if (result.ok) {
           replaceWithMessage(form, result.message ?? 'Your email address is changed.', {href: '/account/login/', text: 'Sign in'});
+        } else if (isDeadLink(data)) {
+          replaceWithMessage(form, 'This link has expired or was already used. Your account shows which email it has now, and you can ask for a new link there.', {href: '/dashboard/account', text: 'Open your account'}, true);
         }
         return result;
       },

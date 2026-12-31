@@ -26,7 +26,7 @@ const {site, viewer} = await staticContext(Astro.request);
 </Base>
 
 <script>
-  import {replaceWithMessage} from '../../lib/account';
+  import {isDeadLink, replaceWithMessage} from '../../lib/account';
   import {bindForm, postJson} from '../../lib/form';
   import {siteFetch} from '../../platform/browser';
 
@@ -49,8 +49,9 @@ const {site, viewer} = await staticContext(Astro.request);
       rules: {},
       pendingLabel: 'Cancelling…',
       async submit() {
-        const {result} = await postJson(siteFetch, '/site-api/auth/email/cancel', {token});
+        const {result, data} = await postJson(siteFetch, '/site-api/auth/email/cancel', {token});
         if (result.ok) replaceWithMessage(form, result.message ?? 'The change is cancelled.');
+        else if (isDeadLink(data)) replaceWithMessage(form, 'This link has expired or was already used. Your account shows which email it has now.', {href: '/dashboard/account', text: 'Open your account'}, true);
         return result;
       },
     });

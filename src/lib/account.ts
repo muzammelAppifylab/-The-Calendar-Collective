@@ -41,11 +41,11 @@ export async function signedIn(): Promise<boolean> {
   }
 }
 
-/** Swaps a form for a message (after a success that has nothing else to show). */
-export function replaceWithMessage(form: HTMLFormElement, message: string, link?: {href: string; text: string}) {
+/** Swaps a form for a message (after a success, or a link that can't work any more: `bad`) and the way on. */
+export function replaceWithMessage(form: HTMLFormElement, message: string, link?: {href: string; text: string}, bad = false) {
   const box = document.createElement('div');
-  box.className = 'notice notice-ok';
-  box.setAttribute('role', 'status');
+  box.className = bad ? 'notice notice-error' : 'notice notice-ok';
+  box.setAttribute('role', bad ? 'alert' : 'status');
   const p = document.createElement('p');
   p.textContent = message;
   box.append(p);
@@ -60,6 +60,9 @@ export function replaceWithMessage(form: HTMLFormElement, message: string, link?
   box.tabIndex = -1;
   box.focus();
 }
+
+/** The server's answer to a used or expired emailed link: only then is there nothing left to press on this page. */
+export const isDeadLink = (data: Record<string, unknown> | null) => data?.error === 'invalid_token';
 
 const SIGN_UP_EMAIL = 'site-sign-up-email';
 

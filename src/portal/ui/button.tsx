@@ -1,4 +1,4 @@
-import type {ButtonHTMLAttributes, ReactNode} from 'react';
+import type {ButtonHTMLAttributes, MouseEvent, ReactNode} from 'react';
 
 import {Icon, type IconName} from './icon';
 
@@ -38,6 +38,18 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 };
 
 /**
+ * The second click of a double click is not a second order: it lands before `pending` is on the screen, so it sent the
+ * form twice (or pressed what the first click had just put there). Only where a press sends something.
+ */
+const onceADoubleClick = (sends: boolean, onClick: ButtonProps['onClick']) =>
+  !sends
+    ? onClick
+    : (event: MouseEvent<HTMLButtonElement>) => {
+        if (event.detail > 1) event.preventDefault();
+        else onClick?.(event);
+      };
+
+/**
  * `type="button"` unless you say `submit`, so a button inside a form never
  * submits it by accident. Disabled while `pending` OR `disabled`. Labels are
  * short verbs ("Save", "Invite people").
@@ -48,12 +60,13 @@ export function Button({
   icon,
   iconEnd,
   block,
-  pending = false,
+  pending,
   pendingLabel,
   disabled,
   type = 'button',
   className,
   children,
+  onClick,
   ...rest
 }: ButtonProps) {
   const iconSize = size === 'sm' ? 16 : 18;
@@ -61,6 +74,7 @@ export function Button({
     <button
       {...rest}
       type={type}
+      onClick={onceADoubleClick(type === 'submit' || pending !== undefined, onClick)}
       className={[buttonClass({variant, size, block}), className].filter(Boolean).join(' ')}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
@@ -81,10 +95,11 @@ export function IconButton({
   label,
   variant = 'ghost',
   size = 'md',
-  pending = false,
+  pending,
   disabled,
   type = 'button',
   className,
+  onClick,
   ...rest
 }: Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
   icon: IconName;
@@ -97,6 +112,7 @@ export function IconButton({
     <button
       {...rest}
       type={type}
+      onClick={onceADoubleClick(type === 'submit' || pending !== undefined, onClick)}
       className={[buttonClass({variant, size}), 'icon-button', className].filter(Boolean).join(' ')}
       aria-label={label}
       title={label}
